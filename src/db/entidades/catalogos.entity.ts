@@ -55,11 +55,8 @@ export class Tarifa extends Operativa {
   @Column(centavos)
   portaTag!: number;
 
-  @Column({ type: 'int', default: 11 })
+  @Column({ type: 'int', default: 12 })
   anualidadMesesCobrados!: number;
-
-  @Column({ type: 'boolean', default: true })
-  anualidadTarjetaSinPromo!: boolean;
 
   @Column({ type: 'int', default: 1600 })
   ivaBp!: number;

@@ -421,6 +421,419 @@
           "Privadas"
         ]
       }
+    },
+    "/api/v1/tarifas/vigente": {
+      "get": {
+        "operationId": "TarifasController_vigente_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TarifaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tarifas"
+        ]
+      }
+    },
+    "/api/v1/tarifas": {
+      "get": {
+        "operationId": "TarifasController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TarifaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tarifas"
+        ]
+      },
+      "post": {
+        "operationId": "TarifasController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearTarifaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TarifaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tarifas"
+        ]
+      }
+    },
+    "/api/v1/ciclos": {
+      "get": {
+        "operationId": "CiclosController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CicloDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ciclos"
+        ]
+      },
+      "post": {
+        "operationId": "CiclosController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearCicloDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CicloDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ciclos"
+        ]
+      }
+    },
+    "/api/v1/ciclos/{id}": {
+      "patch": {
+        "operationId": "CiclosController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarCicloDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CicloDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ciclos"
+        ]
+      }
+    },
+    "/api/v1/descuentos": {
+      "get": {
+        "operationId": "DescuentosController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DescuentoDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Descuentos"
+        ]
+      },
+      "post": {
+        "operationId": "DescuentosController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearDescuentoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DescuentoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Descuentos"
+        ]
+      }
+    },
+    "/api/v1/descuentos/{id}": {
+      "patch": {
+        "operationId": "DescuentosController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarDescuentoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DescuentoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Descuentos"
+        ]
+      }
+    },
+    "/api/v1/configuracion": {
+      "get": {
+        "operationId": "ConfiguracionController_leer_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfiguracionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      },
+      "patch": {
+        "operationId": "ConfiguracionController_cambiar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarConfiguracionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfiguracionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      }
+    },
+    "/api/v1/configuracion/logo": {
+      "put": {
+        "operationId": "ConfiguracionController_subir_v1",
+        "parameters": [
+          {
+            "name": "ambito",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "empresa",
+                "privada"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "archivo"
+                ],
+                "properties": {
+                  "archivo": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      },
+      "get": {
+        "operationId": "ConfiguracionController_ver_v1",
+        "parameters": [
+          {
+            "name": "variante",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "color",
+                "mono"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      },
+      "delete": {
+        "operationId": "ConfiguracionController_quitar_v1",
+        "parameters": [
+          {
+            "name": "ambito",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "empresa",
+                "privada"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      }
     }
   },
   "info": {
@@ -905,6 +1318,437 @@
           "folioInicial",
           "modalidadCobro"
         ]
+      },
+      "TarifaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "vigenteDesde": {
+            "type": "string"
+          },
+          "mensualResidente": {
+            "type": "number"
+          },
+          "mensualProveedor": {
+            "type": "number"
+          },
+          "mensualPersonalEspecial": {
+            "type": "number"
+          },
+          "cicloEscolar": {
+            "type": "number"
+          },
+          "nuevoTag": {
+            "type": "number"
+          },
+          "reposicion": {
+            "type": "number"
+          },
+          "portaTag": {
+            "type": "number"
+          },
+          "anualidadMesesCobrados": {
+            "type": "number"
+          },
+          "ivaBp": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "vigenteDesde",
+          "mensualResidente",
+          "mensualProveedor",
+          "mensualPersonalEspecial",
+          "cicloEscolar",
+          "nuevoTag",
+          "reposicion",
+          "portaTag",
+          "anualidadMesesCobrados",
+          "ivaBp"
+        ]
+      },
+      "CrearTarifaDto": {
+        "type": "object",
+        "properties": {
+          "mensualResidente": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "mensualProveedor": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "mensualPersonalEspecial": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "cicloEscolar": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "nuevoTag": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "reposicion": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "portaTag": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "anualidadMesesCobrados": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "ivaBp": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "vigenteDesde": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mensualResidente",
+          "mensualProveedor",
+          "mensualPersonalEspecial",
+          "cicloEscolar",
+          "nuevoTag",
+          "reposicion",
+          "portaTag",
+          "anualidadMesesCobrados",
+          "ivaBp"
+        ]
+      },
+      "CicloDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "inicio": {
+            "type": "string"
+          },
+          "fin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "inicio",
+          "fin"
+        ]
+      },
+      "CrearCicloDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "inicio": {
+            "type": "string"
+          },
+          "fin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nombre",
+          "inicio",
+          "fin"
+        ]
+      },
+      "EditarCicloDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "inicio": {
+            "type": "string"
+          },
+          "fin": {
+            "type": "string"
+          }
+        }
+      },
+      "DescuentoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tipo": {
+            "enum": [
+              "monto",
+              "porcentaje"
+            ],
+            "type": "string"
+          },
+          "valor": {
+            "type": "number"
+          },
+          "aplicaA": {
+            "enum": [
+              "reposicion",
+              "mensualidades",
+              "porta_tag",
+              "nuevo_tag"
+            ],
+            "type": "string"
+          },
+          "activo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tipo",
+          "valor",
+          "aplicaA",
+          "activo"
+        ]
+      },
+      "CrearDescuentoDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "monto",
+              "porcentaje"
+            ]
+          },
+          "valor": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "aplicaA": {
+            "type": "string",
+            "enum": [
+              "mensualidades",
+              "porta_tag",
+              "nuevo_tag",
+              "reposicion"
+            ]
+          },
+          "activo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nombre",
+          "tipo",
+          "valor",
+          "aplicaA"
+        ]
+      },
+      "EditarDescuentoDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "monto",
+              "porcentaje"
+            ]
+          },
+          "valor": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "aplicaA": {
+            "type": "string",
+            "enum": [
+              "mensualidades",
+              "porta_tag",
+              "nuevo_tag",
+              "reposicion"
+            ]
+          },
+          "activo": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MetodosPagoDto": {
+        "type": "object",
+        "properties": {
+          "activos": {
+            "type": "array",
+            "minItems": 0,
+            "items": {
+              "type": "string",
+              "enum": [
+                "efectivo",
+                "tarjeta",
+                "transferencia"
+              ]
+            }
+          },
+          "porOmision": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          }
+        },
+        "required": [
+          "activos",
+          "porOmision"
+        ]
+      },
+      "ConfiguracionDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "mesesGracia": {
+            "type": "number"
+          },
+          "diasAviso": {
+            "type": "number"
+          },
+          "formatoTicket": {
+            "enum": [
+              "carta",
+              "80mm"
+            ],
+            "type": "string"
+          },
+          "textoAgradecimiento": {
+            "type": "string",
+            "nullable": true
+          },
+          "textoPublicitario": {
+            "type": "string",
+            "nullable": true
+          },
+          "categoriasCarga": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "topeVigenciaEscolarMeses": {
+            "type": "number"
+          },
+          "metodosPago": {
+            "$ref": "#/components/schemas/MetodosPagoDto"
+          }
+        },
+        "required": [
+          "privadaId",
+          "nombre",
+          "mesesGracia",
+          "diasAviso",
+          "formatoTicket",
+          "textoAgradecimiento",
+          "textoPublicitario",
+          "categoriasCarga",
+          "topeVigenciaEscolarMeses",
+          "metodosPago"
+        ]
+      },
+      "CategoriasCargaDto": {
+        "type": "object",
+        "properties": {
+          "organizacion": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nombre": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "EditarConfiguracionDto": {
+        "type": "object",
+        "properties": {
+          "mesesGracia": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 12
+          },
+          "diasAviso": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "formatoTicket": {
+            "type": "string",
+            "enum": [
+              "carta",
+              "80mm"
+            ]
+          },
+          "textoAgradecimiento": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "textoPublicitario": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "categoriasCarga": {
+            "$ref": "#/components/schemas/CategoriasCargaDto"
+          },
+          "topeVigenciaEscolarMeses": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 24
+          },
+          "metodosPago": {
+            "$ref": "#/components/schemas/MetodosPagoDto"
+          }
+        }
       }
     }
   }

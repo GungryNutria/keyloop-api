@@ -14,7 +14,7 @@ import {
   sumarMesesFecha,
   ultimoDiaDelMes,
 } from './meses';
-import { cicloQueContiene, mesesCobradosAnualidad, precioMensual, rangoVigenciaEscolar, tarifaVigente } from './precios';
+import { cicloQueContiene, precioMensual, rangoVigenciaEscolar, tarifaVigente } from './precios';
 
 describe('dinero', () => {
   it('el IVA se redondea al centavo con la mitad hacia arriba', () => {
@@ -67,11 +67,6 @@ describe('precios', () => {
     expect(precioMensual(TARIFA_NORTE, 'personal_especial')).toBe(0);
     expect(precioMensual(TARIFA_NORTE, 'escolar')).toBeNull();
     expect(precioMensual(TARIFA_NORTE, 'visita_programada')).toBeNull();
-  });
-  it('REQ-59: meses cobrados de la anualidad', () => {
-    expect(mesesCobradosAnualidad(TARIFA_NORTE, 'efectivo', false)).toBe(11);
-    expect(mesesCobradosAnualidad(TARIFA_NORTE, 'tarjeta', false)).toBe(12);
-    expect(mesesCobradosAnualidad(TARIFA_NORTE, 'efectivo', true)).toBe(12);
   });
   it('REQ-95: el ciclo que contiene una fecha solo sirve para sugerir', () => {
     expect(cicloQueContiene(CICLOS_NORTE, '2026-12-05')?.nombre).toBe('2026-2027');

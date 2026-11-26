@@ -30,11 +30,15 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'plataforma.altaPrivada': `/api/v1/plataforma/empresas/${ids.empresas.accesosDemo}/privadas`,
     'bitacora.ver': '/api/v1/bitacora',
     'privada.elegir': '/api/v1/privadas',
+    // T-6: las tarifas vigentes, los ciclos y la configuración los lee quien cobra; el historial de tarifas, el administrador
+    'ticket.cobrar': '/api/v1/tarifas/vigente',
+    'config.administrar': '/api/v1/tarifas',
+    'descuento.catalogo': '/api/v1/descuentos',
   };
 
   it('AC-56: cada ruta existente se permite o se rechaza exactamente como dice la matriz, para los 4 roles', async () => {
     const casos = Object.entries(RUTAS).flatMap(([accion, ruta]) => ROLES.map((rol) => ({ accion: accion as Accion, ruta: ruta as string, rol })));
-    expect(casos.length).toBe(20);
+    expect(casos.length).toBe(32);
     for (const { accion, ruta, rol } of casos) {
       const r = await como(USUARIO_DE[rol]).get(ruta);
       const esperado = puede(accion, rol) ? 200 : 403;
@@ -45,10 +49,10 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     }
   });
 
-  it('AC-56: las acciones de la matriz sin ruta todavía están listadas (las cubren T-6 en adelante)', () => {
+  it('AC-56: las acciones de la matriz sin ruta todavía están listadas (las cubren las tareas siguientes)', () => {
     const sinRuta = ACCIONES.filter((a) => !RUTAS[a]);
     expect(sinRuta.length + Object.keys(RUTAS).length).toBe(ACCIONES.length);
-    expect(sinRuta).toContain('ticket.cobrar');
+    expect(sinRuta).toContain('ticket.reimprimir');
   });
 
   it('AC-78: super.norte no administra usuarios ni roles; admin.demo sí', async () => {

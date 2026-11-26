@@ -58,15 +58,19 @@ describe('ticket', () => {
     expect(t.renglones[1]).toMatchObject({ desdeMes: '2026-10', hastaMes: '2026-12', mesesCubiertos: 3 });
   });
 
-  it('AC-41: anualidad cobra 11 meses; con tarjeta o sin promoción, 12', () => {
+  it('AC-41: la anualidad cobra 12 meses ($1,080.00) con cualquier método y deja el pagado hasta en dic 2027', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
     const efectivo = calcularTicket(anual, ctx);
-    expect(efectivo.totalCentavos).toBe(99000);
+    expect(efectivo.totalCentavos).toBe(108000);
     expect(efectivo.tags[0].pagadoHastaNuevo).toBe('2027-12');
-    expect(calcularTicket({ ...anual, metodo: 'transferencia' }, { ...ctx, metodosActivos: ['transferencia'] }).totalCentavos).toBe(99000);
     expect(calcularTicket({ ...anual, metodo: 'tarjeta' }, ctx).totalCentavos).toBe(108000);
-    expect(calcularTicket({ ...anual, sinPromocion: true }, ctx).totalCentavos).toBe(108000);
-    expect(calcularTicket({ ...anual, metodo: 'tarjeta' }, { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadTarjetaSinPromo: false } }).totalCentavos).toBe(99000);
+    expect(calcularTicket({ ...anual, metodo: 'transferencia' }, { ...ctx, metodosActivos: ['transferencia'] }).totalCentavos).toBe(108000);
+  });
+
+  it('REQ-59: los meses que se cobran en la anualidad son configurables', () => {
+    const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
+    const t = calcularTicket(anual, { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 10 } });
+    expect([t.totalCentavos, t.renglones[0].mesesCobrados, t.renglones[0].mesesCubiertos]).toEqual([90000, 10, 12]);
   });
 
   it('AC-42: Jardines paga 3 meses: $345.00 y queda en feb 2027; una tarifa nueva no toca el ticket emitido', () => {
@@ -258,15 +262,15 @@ describe('ticket', () => {
     const mens = { esquema: 'mensual' as const, tag: t6, desde: '2026-09', meses: 3 };
     const anual = { esquema: 'anual' as const, tag: t6 };
 
-    it('trae primero 3 mensualidades y luego la anualidad: $1,260.00, o $1,350.00 con tarjeta', () => {
+    it('trae primero 3 mensualidades y luego la anualidad: $1,350.00 con cualquier método', () => {
       const t = calcularTicket(base({ renglones: [anual, mens] }), ctx);
-      expect(t.totalCentavos).toBe(126000);
+      expect(t.totalCentavos).toBe(135000);
       expect(t.renglones.map((l) => [l.tipo, l.desdeMes, l.hastaMes, l.importeCentavos, l.pagadoHastaAnterior])).toEqual([
         ['mensual', '2026-09', '2026-11', 27000, '2026-08'],
-        ['anual', '2026-12', '2027-11', 99000, '2026-11'],
+        ['anual', '2026-12', '2027-11', 108000, '2026-11'],
       ]);
       expect(t.tags).toEqual([{ tagId: '10000006', pagadoHastaAnterior: '2026-08', pagadoHastaNuevo: '2027-11', estadoNuevo: 'OK' }]);
-      expect(calcularTicket(base({ renglones: [mens, anual], metodo: 'tarjeta' }), ctx).totalCentavos).toBe(135000);
+      expect(calcularTicket(base({ renglones: [mens, anual], metodo: 'tarjeta' }), ctx).totalCentavos).toBe(135000); // ya no hay "sin promoción"
     });
 
     it('no se puede quitar una mensualidad vencida y conservar la anualidad', () => {

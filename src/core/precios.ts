@@ -1,6 +1,6 @@
 import type { Centavos } from './dinero';
 import { Fecha, Mes, normalizarMes, sumarDias, sumarMesesFecha, ultimoDiaDelMes } from './meses';
-import type { Metodo, TipoTitular } from './tipos';
+import type { TipoTitular } from './tipos';
 
 export interface Tarifa {
   id?: string;
@@ -12,10 +12,9 @@ export interface Tarifa {
   nuevoTag: Centavos;
   reposicion: Centavos;
   portaTag: Centavos;
-  /** Meses que se cobran en la anualidad (11). */
+  /** Meses que se cobran en la anualidad (12 por omisión; el administrador puede bajarlos). */
   anualidadMesesCobrados: number;
   /** Si la anualidad pagada con tarjeta pierde la promoción. */
-  anualidadTarjetaSinPromo: boolean;
   ivaBp: number;
 }
 
@@ -47,11 +46,6 @@ export function precioMensual(tarifa: Tarifa, tipo: TipoTitular): Centavos | nul
   }
 }
 
-/** Meses que se cobran en una anualidad (REQ-59): 12 con tarjeta (si pierde promoción) o "sin promoción". */
-export function mesesCobradosAnualidad(tarifa: Tarifa, metodo: Metodo, sinPromocion: boolean): number {
-  const pierde = sinPromocion || (metodo === 'tarjeta' && tarifa.anualidadTarjetaSinPromo);
-  return pierde ? 12 : tarifa.anualidadMesesCobrados;
-}
 
 /** Ciclo configurado que contiene la fecha (REQ-95: solo sirve para sugerir "Vigente hasta"). */
 export function cicloQueContiene(ciclos: readonly Ciclo[], fecha: Fecha): Ciclo | undefined {

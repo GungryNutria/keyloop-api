@@ -29,9 +29,6 @@ export class Ticket extends Operativa {
   observaciones!: string | null;
 
   @Column({ type: 'boolean', default: false })
-  sinPromocion!: boolean;
-
-  @Column({ type: 'boolean', default: false })
   requiereFactura!: boolean;
 
   /** Copia de los datos fiscales al cobrar. */

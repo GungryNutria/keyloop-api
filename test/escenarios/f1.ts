@@ -31,8 +31,7 @@ const PRECIOS_NORTE = {
   nuevoTag: 20000,
   reposicion: 15000,
   portaTag: 3000,
-  anualidadMesesCobrados: 11,
-  anualidadTarjetaSinPromo: true,
+  anualidadMesesCobrados: 12,
   ivaBp: 1600,
 };
 

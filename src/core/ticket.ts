@@ -12,7 +12,7 @@ import {
   sumarMeses,
 } from './meses';
 import { verificarMetodoActivo } from './metodos-pago';
-import { mesesCobradosAnualidad, precioMensual, rangoVigenciaEscolar, Tarifa } from './precios';
+import { precioMensual, rangoVigenciaEscolar, Tarifa } from './precios';
 import type { EstadoAdmin, EstadoCobranza, Metodo, TipoTitular } from './tipos';
 
 export interface TagCobro {
@@ -52,7 +52,6 @@ export interface BorradorTicket {
   renglones: RenglonCobro[];
   extras?: Extra[];
   metodo: Metodo;
-  sinPromocion?: boolean;
   requiereFactura?: boolean;
   /** Solo positivo (REQ-62); con motivo obligatorio. */
   ajuste?: { centavos: Centavos; motivo?: string };
@@ -180,7 +179,7 @@ function cobrarAnual(
   encadenada: Mes | null,
 ): RenglonCalculado {
   const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy);
-  const cobrados = mesesCobradosAnualidad(tarifa, borrador.metodo, borrador.sinPromocion ?? false);
+  const cobrados = tarifa.anualidadMesesCobrados;
   return {
     tipo: 'anual',
     tagId: r.tag.tagId,

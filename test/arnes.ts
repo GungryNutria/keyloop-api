@@ -79,7 +79,7 @@ export const ORIGEN = 'http://localhost:5173';
 export const PASSWORD = 'demo-f1-no-real';
 
 export async function appHttp(urlApp: string): Promise<INestApplication> {
-  Object.assign(process.env, { APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN });
+  Object.assign(process.env, { APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05' });
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = mod.createNestApplication({ logger: false });
   configurarApp(app);
@@ -103,6 +103,7 @@ export function cliente(app: INestApplication, cookie?: string, origen: string |
     put: (u: string, b?: object) => base('put', u).send(b),
     patch: (u: string, b?: object) => base('patch', u).send(b),
     delete: (u: string) => base('delete', u),
+    subir: (u: string, archivo: Buffer, nombre = 'logo.png') => base('put', u).attach('archivo', archivo, nombre),
   };
 }
 
@@ -110,4 +111,26 @@ export async function entrar(app: INestApplication, usuario: string, contrasena 
   const res = await cliente(app).post('/api/v1/sesion', { usuario, contrasena });
   const setCookie = (res.headers['set-cookie'] as unknown as string[] | undefined)?.[0];
   return { res, cookie: setCookie?.split(';')[0], setCookie, api: cliente(app, setCookie?.split(';')[0]) };
+}
+
+/** App + base aislada + sesiones ya abiertas (con Demo Norte activa) para los usuarios pedidos. */
+export async function escenarioHttp(usuarios: string[]) {
+  const base = await baseAislada();
+  const app = await appHttp(base.urlApp);
+  const ids = idsF1();
+  const sesiones: Record<string, Awaited<ReturnType<typeof entrar>>> = {};
+  for (const u of usuarios) {
+    sesiones[u] = await entrar(app, u);
+    if (sesiones[u].res.body.requiereElegirPrivada) await sesiones[u].api.put('/api/v1/sesion/privada', { privadaId: ids.privadas.norte });
+  }
+  return {
+    app,
+    ids,
+    base,
+    api: (u: string) => sesiones[u].api,
+    cerrar: async () => {
+      await app.close();
+      await base.destruir();
+    },
+  };
 }
