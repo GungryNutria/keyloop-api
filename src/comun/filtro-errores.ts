@@ -1,0 +1,36 @@
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
+import type { Response } from 'express';
+import type { CuerpoError } from './error-api';
+
+const POR_ESTADO: Record<number, { codigo: string; mensaje: string }> = {
+  400: { codigo: 'VALIDACION', mensaje: 'La solicitud no es válida.' },
+  401: { codigo: 'NO_AUTENTICADO', mensaje: 'Inicia sesión para continuar.' },
+  403: { codigo: 'SIN_PERMISO', mensaje: 'No tienes permiso para esta acción.' },
+  404: { codigo: 'NO_ENCONTRADO', mensaje: 'No se encontró lo que buscas.' },
+  429: { codigo: 'DEMASIADOS_INTENTOS', mensaje: 'Demasiados intentos; espera un momento.' },
+};
+
+function esCuerpoError(x: unknown): x is CuerpoError {
+  return typeof x === 'object' && x !== null && 'codigo' in x && 'mensaje' in x;
+}
+
+/** Todo error sale como { codigo, mensaje, campos?, detalles? } con mensaje en español. */
+@Catch()
+export class FiltroErrores implements ExceptionFilter {
+  private readonly log = new Logger(FiltroErrores.name);
+
+  catch(error: unknown, host: ArgumentsHost): void {
+    const res = host.switchToHttp().getResponse<Response>();
+
+    if (error instanceof HttpException) {
+      const estado = error.getStatus();
+      const cuerpo = error.getResponse();
+      const generico = POR_ESTADO[estado] ?? { codigo: 'ERROR_HTTP', mensaje: 'No se pudo completar la solicitud.' };
+      res.status(estado).json(esCuerpoError(cuerpo) ? cuerpo : generico);
+      return;
+    }
+
+    this.log.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    res.status(500).json({ codigo: 'ERROR_INTERNO', mensaje: 'Ocurrió un error inesperado.' } satisfies CuerpoError);
+  }
+}
