@@ -1,0 +1,208 @@
+import { Column, Entity } from 'typeorm';
+import { Operativa } from './base';
+
+@Entity('unidades')
+export class Unidad extends Operativa {
+  @Column('uuid')
+  calleId!: string;
+
+  @Column({ type: 'text', nullable: true })
+  edificio!: string | null;
+
+  @Column('text')
+  interior!: string;
+
+  @Column('text')
+  clave!: string;
+
+  @Column({ type: 'text', default: '' })
+  busqueda!: string;
+
+  @Column({ type: 'text', default: 'activa' })
+  estado!: string;
+}
+
+@Entity('titulares')
+export class Titular extends Operativa {
+  @Column('text')
+  tipo!: string;
+
+  @Column('text')
+  nombre!: string;
+
+  @Column({ type: 'text', default: '' })
+  busqueda!: string;
+
+  @Column({ type: 'text', nullable: true })
+  celular!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  correo!: string | null;
+
+  @Column({ type: 'text', default: 'activo' })
+  estado!: string;
+
+  @Column({ type: 'text', nullable: true })
+  motivoBaja!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  unidadId!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  tenencia!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  razonSocial!: string | null;
+
+  @Column({ type: 'boolean', default: false })
+  conFactura!: boolean;
+
+  @Column({ type: 'text', nullable: true })
+  escuela!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  puesto!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  alumno!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  nivel!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  dependenciaMotivo!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  comentarios!: string | null;
+
+  /** Llave natural de la importación (REQ-43). */
+  @Column({ type: 'text', nullable: true })
+  claveExterna!: string | null;
+}
+
+@Entity('vehiculos')
+export class Vehiculo extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column({ type: 'text', nullable: true })
+  marcaModelo!: string | null;
+
+  @Column('text')
+  placas!: string;
+
+  @Column('text')
+  placasNorm!: string;
+}
+
+@Entity('marbetes')
+export class Marbete extends Operativa {
+  @Column('text')
+  folio!: string;
+
+  @Column('text')
+  categoria!: string;
+
+  @Column({ type: 'text', default: 'disponible' })
+  estado!: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  vehiculoId!: string | null;
+}
+
+@Entity('marbete_asignaciones')
+export class MarbeteAsignacion extends Operativa {
+  @Column('uuid')
+  marbeteId!: string;
+
+  @Column('uuid')
+  vehiculoId!: string;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  desde!: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  hasta!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  por!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  motivo!: string | null;
+}
+
+@Entity('tags')
+export class Tag extends Operativa {
+  @Column({ type: 'char', length: 8 })
+  numero!: string;
+
+  /** `reverse(numero)`: búsqueda por los últimos dígitos con un índice `text_pattern_ops`. */
+  @Column({ type: 'text', generatedType: 'STORED', asExpression: 'reverse(numero)' })
+  numeroRev!: string;
+
+  @Column('uuid')
+  titularId!: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  unidadId!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  vehiculoId!: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  pagadoHasta!: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  pagadoHastaImportado!: string | null;
+
+  @Column({ type: 'boolean', default: false })
+  sinCobro!: boolean;
+
+  @Column({ type: 'text', default: 'activo' })
+  estadoAdmin!: string;
+
+  @Column({ type: 'text', nullable: true })
+  motivoEstado!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  estatusExcel!: string | null;
+
+  @Column({ name: 'repone_a_tag_id', type: 'uuid', nullable: true })
+  reponeATagId!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  avisadoPor!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  avisadoEn!: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  avisadoEstado!: string | null;
+}
+
+@Entity('datos_fiscales')
+export class DatosFiscales extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('text')
+  rfc!: string;
+
+  @Column('text')
+  razonSocial!: string;
+
+  @Column('text')
+  regimen!: string;
+
+  @Column('text')
+  cp!: string;
+
+  @Column('text')
+  usoCfdi!: string;
+
+  @Column({ type: 'text', nullable: true })
+  correo!: string | null;
+
+  @Column({ type: 'boolean', default: true })
+  activo!: boolean;
+}
