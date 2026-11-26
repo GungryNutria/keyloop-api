@@ -1,0 +1,83 @@
+import { ACCIONES, MATRIZ, nivel, puede, puedeAutorizar, puedeSolicitar, ROLES } from './matriz';
+import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './metodos-pago';
+
+describe('matriz de permisos', () => {
+  it('tiene todas las filas de la spec y 4 columnas cada una', () => {
+    expect(ACCIONES).toHaveLength(33);
+    for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(4);
+  });
+
+  it('el operador solo da de alta empresas y privadas', () => {
+    const delOperador = ACCIONES.filter((a) => puede(a, 'operador'));
+    expect(delOperador).toEqual(['plataforma.altaEmpresa', 'plataforma.altaPrivada']);
+  });
+
+  it('solo el administrador configura; el supervisor no', () => {
+    expect(ROLES.filter((r) => puede('config.administrar', r))).toEqual(['administrador']);
+    expect(ROLES.filter((r) => puede('usuarios.administrar', r))).toEqual(['administrador']);
+  });
+
+  it('anular un ticket: el cajero solicita, el supervisor autoriza, el administrador lo hace', () => {
+    expect([nivel('ticket.anular', 'cajero'), nivel('ticket.anular', 'supervisor'), nivel('ticket.anular', 'administrador')]).toEqual([
+      'solicita',
+      'autoriza',
+      'si',
+    ]);
+    expect(puedeSolicitar('ticket.anular', 'cajero')).toBe(true);
+    expect(puedeAutorizar('ticket.anular', 'cajero')).toBe(false);
+    expect(puedeAutorizar('ticket.anular', 'supervisor')).toBe(true);
+    expect(puedeAutorizar('ticket.anular', 'administrador')).toBe(true);
+    expect(puedeAutorizar('ticket.anular', 'operador')).toBe(false);
+  });
+
+  it('personal especial sin cobro: no para el cajero; reposición del cajero queda pendiente (D-1)', () => {
+    expect(puede('titular.altaSinCobro', 'cajero')).toBe(false);
+    expect(puede('titular.altaSinCobro', 'supervisor')).toBe(true);
+    expect(nivel('tag.reponer', 'cajero')).toBe('pendiente');
+    expect(nivel('tag.activarReposicion', 'supervisor')).toBe('autoriza');
+    expect(puede('tag.activarReposicion', 'cajero')).toBe(false);
+  });
+
+  it('cambio de modelo: privada activa y reportes por alcance', () => {
+    expect(nivel('privada.elegir', 'cajero')).toBe('asignadas');
+    expect(nivel('privada.elegir', 'administrador')).toBe('empresa');
+    expect(puede('privada.elegir', 'operador')).toBe(false);
+    expect([nivel('reportes.ver', 'cajero'), nivel('reportes.ver', 'supervisor'), nivel('reportes.ver', 'administrador')]).toEqual(['turno', 'dia-mes', 'todo']);
+  });
+
+  it('el supervisor no puede cambiar los métodos de pago (AC-118) y sí ver la bitácora', () => {
+    expect(puede('config.administrar', 'supervisor')).toBe(false);
+    expect(puede('bitacora.ver', 'supervisor')).toBe(true);
+    expect(puede('bitacora.ver', 'cajero')).toBe(false);
+  });
+
+  it('solicitar incluye captura y "si"', () => {
+    expect(puedeSolicitar('gasto.registrar', 'cajero')).toBe(true);
+    expect(puedeSolicitar('ticket.cobrar', 'cajero')).toBe(true);
+    expect(puedeSolicitar('config.administrar', 'cajero')).toBe(false);
+  });
+});
+
+describe('métodos de pago por privada (REQ-124)', () => {
+  it('AC-118: sin métodos activos o con una omisión desactivada se rechaza', () => {
+    expect(validarConfigMetodos({ activos: [], omision: 'efectivo' })?.codigo).toBe('METODOS_INVALIDOS');
+    expect(validarConfigMetodos({ activos: ['efectivo', 'tarjeta'], omision: 'transferencia' })?.codigo).toBe('METODOS_INVALIDOS');
+    expect(validarConfigMetodos({ activos: ['efectivo', 'efectivo'], omision: 'efectivo' })?.codigo).toBe('METODOS_INVALIDOS');
+    expect(validarConfigMetodos({ activos: ['cheque' as never], omision: 'cheque' as never })?.codigo).toBe('METODOS_INVALIDOS');
+  });
+
+  it('F1: Demo Norte (efectivo y tarjeta, omisión efectivo) y Demo Sur (los tres, omisión tarjeta) son válidos', () => {
+    expect(validarConfigMetodos({ activos: ['efectivo', 'tarjeta'], omision: 'efectivo' })).toBeNull();
+    expect(validarConfigMetodos({ activos: ['efectivo', 'tarjeta', 'transferencia'], omision: 'tarjeta' })).toBeNull();
+  });
+
+  it('AC-36: un método desactivado se rechaza con METODO_INACTIVO', () => {
+    expect(() => verificarMetodoActivo('efectivo', ['efectivo', 'tarjeta'])).not.toThrow();
+    expect(() => verificarMetodoActivo('transferencia', ['efectivo', 'tarjeta'])).toThrow(/no está activo/);
+  });
+
+  it('AC-29: el corte muestra los activos aunque vayan en cero y los desactivados con tickets', () => {
+    expect(metodosDelCorte(['efectivo', 'tarjeta'], ['efectivo', 'transferencia'])).toEqual(['efectivo', 'tarjeta', 'transferencia']);
+    expect(metodosDelCorte(['efectivo', 'tarjeta'], [])).toEqual(['efectivo', 'tarjeta']);
+  });
+});

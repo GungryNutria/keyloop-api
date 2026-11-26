@@ -4,5 +4,6 @@ module.exports = {
   testMatch: ['<rootDir>/src/**/*.spec.ts'],
   transform: { '^.+\\.ts$': ['ts-jest', {}] },
   testEnvironment: 'node',
+  coverageThreshold: { "./src/core/": { statements: 95, branches: 95, functions: 95, lines: 95 } },
   collectCoverageFrom: ['src/core/**/*.ts', '!src/core/**/*.spec.ts'],
 };
