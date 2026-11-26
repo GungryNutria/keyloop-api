@@ -1,6 +1,10 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
 import type { Response } from 'express';
+import { ErrorNegocio } from '../core/errores';
 import type { CuerpoError } from './error-api';
+
+/** Reglas del núcleo: 422 salvo estos conflictos, que son 409. */
+const CONFLICTOS = new Set(['MES_YA_PAGADO']);
 
 const POR_ESTADO: Record<number, { codigo: string; mensaje: string }> = {
   400: { codigo: 'VALIDACION', mensaje: 'La solicitud no es válida.' },
@@ -21,6 +25,12 @@ export class FiltroErrores implements ExceptionFilter {
 
   catch(error: unknown, host: ArgumentsHost): void {
     const res = host.switchToHttp().getResponse<Response>();
+
+    if (error instanceof ErrorNegocio) {
+      const cuerpo: CuerpoError = { codigo: error.codigo, mensaje: error.message, ...(error.detalles ? { detalles: error.detalles } : {}) };
+      res.status(CONFLICTOS.has(error.codigo) ? 409 : 422).json(cuerpo);
+      return;
+    }
 
     if (error instanceof HttpException) {
       const estado = error.getStatus();

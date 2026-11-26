@@ -40,7 +40,7 @@ La configuración se valida al arrancar y falla con todos los problemas juntos. 
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | pruebas unitarias y de módulo (`src/**/*.spec.ts`), sin base de datos |
 | `npm run test:cobertura` | igual, con cobertura; falla si `src/core` baja de 95 % |
-| `npm run test:integracion` | pruebas con Postgres 17 como `keyloop_app` (`test/**/*.e2e-spec.ts`): levanta un contenedor con Docker, o usa `TEST_PG_ADMIN_URL` si ya hay un servidor (CI) |
+| `npm run test:integracion` | pruebas con Postgres 17 como `keyloop_app` (`test/**/*.e2e-spec.ts`; corre con `--experimental-vm-modules` porque PDFKit usa módulos ESM): levanta un contenedor con Docker, o usa `TEST_PG_ADMIN_URL` si ya hay un servidor (CI) |
 | `npm run build` | compila a `dist/` |
 | `npm run migracion:generar -- src/db/migraciones/<nombre>` | genera una migración TypeORM |
 | `npm run migracion:crear -- src/db/migraciones/<nombre>` | crea una migración vacía |

@@ -1398,6 +1398,244 @@
           "Tags"
         ]
       }
+    },
+    "/api/v1/cobro/propuesta": {
+      "get": {
+        "operationId": "CobroController_propuesta_v1",
+        "parameters": [
+          {
+            "name": "titularId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropuestaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cobro"
+        ]
+      }
+    },
+    "/api/v1/cobro/vista-previa": {
+      "post": {
+        "operationId": "CobroController_vistaPrevia_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BorradorDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cobro"
+        ]
+      }
+    },
+    "/api/v1/tickets": {
+      "post": {
+        "operationId": "TicketsController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearTicketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketCreadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tickets"
+        ]
+      },
+      "get": {
+        "operationId": "TicketsController_listar_v1",
+        "parameters": [
+          {
+            "name": "desde",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasta",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cajeroId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "en_espera",
+                "vigente",
+                "anulado",
+                "descartado"
+              ]
+            }
+          },
+          {
+            "name": "privada",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "activa",
+                "todas"
+              ]
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaTicketsDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tickets"
+        ]
+      }
+    },
+    "/api/v1/tickets/{id}": {
+      "get": {
+        "operationId": "TicketsController_detalle_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDetalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tickets"
+        ]
+      }
+    },
+    "/api/v1/tickets/{id}/pdf": {
+      "get": {
+        "operationId": "TicketsController_verPdf_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tickets"
+        ]
+      }
     }
   },
   "info": {
@@ -3018,6 +3256,866 @@
           "antes",
           "despues",
           "motivo"
+        ]
+      },
+      "PropuestaRenglonDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "estadoActual": {
+            "type": "string"
+          },
+          "esquema": {
+            "type": "string",
+            "enum": [
+              "ciclo",
+              "mensual"
+            ]
+          },
+          "desdeMes": {
+            "type": "string",
+            "nullable": true
+          },
+          "meses": {
+            "type": "number"
+          },
+          "vigenteHastaSugerida": {
+            "type": "string",
+            "nullable": true
+          },
+          "rango": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "string"
+              },
+              "max": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ]
+          },
+          "anualidad": {
+            "type": "object",
+            "properties": {
+              "vencidas": {
+                "type": "object",
+                "properties": {
+                  "desde": {
+                    "type": "string"
+                  },
+                  "meses": {
+                    "type": "number"
+                  }
+                },
+                "selfRequired": true
+              },
+              "desde": {
+                "type": "string"
+              },
+              "hasta": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "vencidas",
+              "desde",
+              "hasta"
+            ]
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "estadoActual",
+          "esquema",
+          "desdeMes",
+          "meses",
+          "vigenteHastaSugerida",
+          "rango",
+          "anualidad"
+        ]
+      },
+      "AvisoPropuestaDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "SACADO",
+              "SIN_COBRO",
+              "CANCELADO",
+              "PENDIENTE_ACTIVAR"
+            ]
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "motivo"
+        ]
+      },
+      "PropuestaDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PropuestaRenglonDto"
+            }
+          },
+          "avisos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AvisoPropuestaDto"
+            }
+          }
+        },
+        "required": [
+          "titularId",
+          "nombre",
+          "renglones",
+          "avisos"
+        ]
+      },
+      "AltaDto": {
+        "type": "object",
+        "properties": {
+          "titular": {
+            "$ref": "#/components/schemas/CrearTitularDto"
+          },
+          "vehiculos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoNuevoDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagNuevoDto"
+            }
+          }
+        },
+        "required": [
+          "tags"
+        ]
+      },
+      "RenglonBorradorDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tagIndiceAlta": {
+            "type": "number",
+            "minimum": 0
+          },
+          "esquema": {
+            "type": "string",
+            "enum": [
+              "mensual",
+              "anual",
+              "ciclo"
+            ]
+          },
+          "meses": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "desde": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          },
+          "vigenteHasta": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "cicloId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "esquema"
+        ]
+      },
+      "ReposicionDto": {
+        "type": "object",
+        "properties": {
+          "tagAnteriorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "numeroNuevo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tagAnteriorId",
+          "numeroNuevo"
+        ]
+      },
+      "ExtrasDto": {
+        "type": "object",
+        "properties": {
+          "nuevoTag": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "reposicion": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReposicionDto"
+            }
+          },
+          "portaTag": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
+          }
+        }
+      },
+      "DescuentoBorradorDto": {
+        "type": "object",
+        "properties": {
+          "descuentoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "libre": {
+            "type": "object"
+          }
+        }
+      },
+      "AjusteDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 0
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "montoCentavos"
+        ]
+      },
+      "BorradorDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alta": {
+            "$ref": "#/components/schemas/AltaDto"
+          },
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenglonBorradorDto"
+            }
+          },
+          "extras": {
+            "$ref": "#/components/schemas/ExtrasDto"
+          },
+          "descuento": {
+            "$ref": "#/components/schemas/DescuentoBorradorDto"
+          },
+          "ajuste": {
+            "$ref": "#/components/schemas/AjusteDto"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          },
+          "referencia": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "observaciones": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "requiereFactura": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "renglones",
+          "metodo"
+        ]
+      },
+      "RenglonVistaDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "reposicion",
+              "porta_tag",
+              "nuevo_tag",
+              "ciclo",
+              "mensual",
+              "anual"
+            ]
+          },
+          "tagId": {
+            "type": "string",
+            "nullable": true
+          },
+          "numero": {
+            "type": "string",
+            "nullable": true
+          },
+          "desdeMes": {
+            "type": "string",
+            "nullable": true
+          },
+          "hastaMes": {
+            "type": "string",
+            "nullable": true
+          },
+          "mesesCubiertos": {
+            "type": "number",
+            "nullable": true
+          },
+          "mesesCobrados": {
+            "type": "number",
+            "nullable": true
+          },
+          "vigenteHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "cantidad": {
+            "type": "number"
+          },
+          "precioUnitarioCentavos": {
+            "type": "number"
+          },
+          "importeCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "tagId",
+          "numero",
+          "desdeMes",
+          "hastaMes",
+          "mesesCubiertos",
+          "mesesCobrados",
+          "vigenteHasta",
+          "cantidad",
+          "precioUnitarioCentavos",
+          "importeCentavos"
+        ]
+      },
+      "TagResultadoDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string",
+            "nullable": true
+          },
+          "numero": {
+            "type": "string"
+          },
+          "estadoActual": {
+            "type": "string"
+          },
+          "estadoNuevo": {
+            "type": "string"
+          },
+          "pagadoHastaAnterior": {
+            "type": "string",
+            "nullable": true
+          },
+          "pagadoHastaNuevo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "estadoActual",
+          "estadoNuevo",
+          "pagadoHastaAnterior",
+          "pagadoHastaNuevo"
+        ]
+      },
+      "VistaPreviaDto": {
+        "type": "object",
+        "properties": {
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenglonVistaDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagResultadoDto"
+            }
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          },
+          "descuentoCentavos": {
+            "type": "number"
+          },
+          "extrasCentavos": {
+            "type": "number"
+          },
+          "totalSinIvaCentavos": {
+            "type": "number"
+          },
+          "ivaBp": {
+            "type": "number"
+          },
+          "ivaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "renglones",
+          "tags",
+          "subtotalCentavos",
+          "ajusteCentavos",
+          "descuentoCentavos",
+          "extrasCentavos",
+          "totalSinIvaCentavos",
+          "ivaBp",
+          "ivaCentavos",
+          "totalCentavos"
+        ]
+      },
+      "CrearTicketDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "alta": {
+            "$ref": "#/components/schemas/AltaDto"
+          },
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenglonBorradorDto"
+            }
+          },
+          "extras": {
+            "$ref": "#/components/schemas/ExtrasDto"
+          },
+          "descuento": {
+            "$ref": "#/components/schemas/DescuentoBorradorDto"
+          },
+          "ajuste": {
+            "$ref": "#/components/schemas/AjusteDto"
+          },
+          "metodo": {
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ],
+            "type": "string"
+          },
+          "referencia": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "observaciones": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "requiereFactura": {
+            "type": "boolean"
+          },
+          "totalEsperadoCentavos": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "renglones",
+          "metodo",
+          "totalEsperadoCentavos"
+        ]
+      },
+      "ReposicionPendienteDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "solicitudId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "solicitudId"
+        ]
+      },
+      "TicketCreadoDto": {
+        "type": "object",
+        "properties": {
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenglonVistaDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagResultadoDto"
+            }
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          },
+          "descuentoCentavos": {
+            "type": "number"
+          },
+          "extrasCentavos": {
+            "type": "number"
+          },
+          "totalSinIvaCentavos": {
+            "type": "number"
+          },
+          "ivaBp": {
+            "type": "number"
+          },
+          "ivaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "reposicionPendiente": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReposicionPendienteDto"
+            }
+          }
+        },
+        "required": [
+          "renglones",
+          "tags",
+          "subtotalCentavos",
+          "ajusteCentavos",
+          "descuentoCentavos",
+          "extrasCentavos",
+          "totalSinIvaCentavos",
+          "ivaBp",
+          "ivaCentavos",
+          "totalCentavos",
+          "id",
+          "folio",
+          "estado",
+          "reposicionPendiente"
+        ]
+      },
+      "TicketFilaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "estado": {
+            "type": "string"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "titular": {
+            "type": "string"
+          },
+          "cajeroId": {
+            "type": "string"
+          },
+          "metodo": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "privada": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "estado",
+          "fecha",
+          "titular",
+          "cajeroId",
+          "metodo",
+          "totalCentavos",
+          "privada"
+        ]
+      },
+      "TotalPrivadaDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "privadaId",
+          "nombre",
+          "tickets",
+          "totalCentavos"
+        ]
+      },
+      "PaginaTicketsDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketFilaDto"
+            }
+          },
+          "cantidad": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "totalesPorPrivada": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TotalPrivadaDto"
+            }
+          }
+        },
+        "required": [
+          "items",
+          "cantidad",
+          "pagina",
+          "tamano",
+          "totalCentavos",
+          "totalesPorPrivada"
+        ]
+      },
+      "TicketDetalleDto": {
+        "type": "object",
+        "properties": {
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenglonVistaDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagResultadoDto"
+            }
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          },
+          "descuentoCentavos": {
+            "type": "number"
+          },
+          "extrasCentavos": {
+            "type": "number"
+          },
+          "totalSinIvaCentavos": {
+            "type": "number"
+          },
+          "ivaBp": {
+            "type": "number"
+          },
+          "ivaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "estado": {
+            "type": "string"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "titular": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          },
+          "cajero": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          },
+          "metodo": {
+            "type": "string"
+          },
+          "referencia": {
+            "type": "string",
+            "nullable": true
+          },
+          "observaciones": {
+            "type": "string",
+            "nullable": true
+          },
+          "anuladoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "anuladoMotivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "renglones",
+          "tags",
+          "subtotalCentavos",
+          "ajusteCentavos",
+          "descuentoCentavos",
+          "extrasCentavos",
+          "totalSinIvaCentavos",
+          "ivaBp",
+          "ivaCentavos",
+          "totalCentavos",
+          "id",
+          "folio",
+          "estado",
+          "fecha",
+          "titular",
+          "cajero",
+          "metodo",
+          "referencia",
+          "observaciones",
+          "anuladoEn",
+          "anuladoMotivo"
         ]
       }
     }

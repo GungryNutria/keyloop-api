@@ -14,7 +14,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "jest",
-    "test:integracion": "jest --config jest.integracion.config.cjs",
+    "test:integracion": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.integracion.config.cjs",
     "migracion:generar": "typeorm-ts-node-commonjs -d src/db/data-source-migraciones.ts migration:generate",
     "migracion:crear": "typeorm-ts-node-commonjs migration:create",
     "db:migrar": "typeorm-ts-node-commonjs -d src/db/data-source-migraciones.ts migration:run",

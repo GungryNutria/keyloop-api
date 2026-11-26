@@ -128,7 +128,7 @@ export class TitularesService {
     throw new ErrorApi(422, 'ALTA_REQUIERE_COBRO', 'Un TAG que se cobra se da de alta junto con su primer cobro (ticket).');
   }
 
-  private async verificarNumeros(numeros: string[]): Promise<void> {
+  async verificarNumeros(numeros: string[]): Promise<void> {
     if (numeros.length === 0) return;
     const existente = await this.m.findOne(Tag, { where: { privadaId: this.privadaId, numero: In(numeros) } });
     if (existente) {
@@ -142,6 +142,11 @@ export class TitularesService {
   // --- altas ---
 
   async crear(d: CrearTitularDto): Promise<TitularFichaDto> {
+    return this.ficha((await this.crearInterno(d, false)).id);
+  }
+
+  /** Alta de un titular (con vehículos y TAGs). Con `permitirCobrables`, la usa el ticket (REQ-54) y devuelve los TAGs en orden. */
+  async crearInterno(d: CrearTitularDto, permitirCobrables: boolean): Promise<{ id: string; tagIds: string[] }> {
     const s = this.contexto.sesion();
     const vehiculos = d.vehiculos ?? [];
     const tags = d.tags ?? [];
@@ -151,7 +156,7 @@ export class TitularesService {
     this.lanzar(campos);
 
     const regla = await this.reglaAlta(d.tipo);
-    if (tags.length > 0) this.exigirAltaSinCobro(d.tipo, regla);
+    if (tags.length > 0 && !permitirCobrables) this.exigirAltaSinCobro(d.tipo, regla);
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     await this.verificarNumeros(tags.map((t) => t.numero));
 
@@ -169,10 +174,37 @@ export class TitularesService {
       await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, marcaModelo: (v.marcaModelo as string).trim(), placas: (v.placas as string).trim(), placasNorm: placasNorm(v.placas as string) })));
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { tipo: d.tipo, nombre: d.nombre.trim(), dependenciaMotivo: d.dependenciaMotivo ?? null } });
+    const tagIds: string[] = [];
     for (const t of tags) {
-      await this.insertarTag(id, unidad?.id ?? null, t.numero, t.vehiculoIndice === undefined ? null : vehiculoIds[t.vehiculoIndice], regla.sinCobro);
+      tagIds.push(await this.insertarTag(id, unidad?.id ?? null, t.numero, t.vehiculoIndice === undefined ? null : vehiculoIds[t.vehiculoIndice], regla.sinCobro));
     }
-    return this.ficha(id);
+    return { id, tagIds };
+  }
+
+  /** TAGs (y vehículos) nuevos de un titular que ya existe, dentro del ticket (REQ-54). Devuelve los ids de los TAGs en orden. */
+  async agregarTagsInterno(titularId: string, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<string[]> {
+    const titular = await this.titular(titularId);
+    this.lanzar([...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)]);
+    const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
+    await this.verificarNumeros(tags.map((x) => x.numero));
+    const s = this.contexto.sesion();
+    const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
+    const vehiculoIds = vehiculos.map(() => randomUUID());
+    if (vehiculos.length > 0) {
+      await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId, marcaModelo: (v.marcaModelo as string).trim(), placas: (v.placas as string).trim(), placasNorm: placasNorm(v.placas as string) })));
+    }
+    const ids: string[] = [];
+    for (const x of tags) ids.push(await this.insertarTag(titularId, titular.unidadId, x.numero, x.vehiculoIndice === undefined ? null : vehiculoIds[x.vehiculoIndice], regla.sinCobro));
+    return ids;
+  }
+
+  /** Validaciones del alta sin escribir nada (vista previa del cobro). */
+  async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<void> {
+    const campos = [...(titular ? this.validar(titular, titular.tipo, true) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
+    if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
+    if (titular && CON_VEHICULO.includes(titular.tipo) && vehiculos.length === 0) campos.push({ campo: 'vehiculos', codigo: 'invalido', mensaje: 'Agrega al menos un vehículo.' });
+    this.lanzar(campos);
+    await this.verificarNumeros(tags.map((x) => x.numero));
   }
 
   private async insertarTag(titularId: string, unidadId: string | null, numero: string, vehiculoId: string | null, sinCobro: boolean): Promise<string> {

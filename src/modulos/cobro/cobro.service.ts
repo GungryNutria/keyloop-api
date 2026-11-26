@@ -1,0 +1,358 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { In, QueryFailedError } from 'typeorm';
+import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
+import { hoyEnZona } from '../../comun/hoy';
+import { estadoCobranza } from '../../core/estado-cobranza';
+import { Mes, normalizarMes, siguienteMes } from '../../core/meses';
+import { proponerAnualidad, proponerCobro } from '../../core/propuesta';
+import { BorradorTicket, calcularTicket, ContextoCobro, DescuentoCatalogo, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
+import type { Metodo, TipoTitular } from '../../core/tipos';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { CicloEscolar, Descuento, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular } from '../../db/entidades';
+import { BitacoraService } from '../bitacora/bitacora.service';
+import { TarifasService } from '../catalogos/catalogos.service';
+import { TitularesService } from '../titulares/titulares.service';
+import type { CrearTitularDto } from '../titulares/titulares.dto';
+import type {
+  AvisoPropuestaDto, BorradorDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
+} from './cobro.dto';
+import { TicketsService } from './tickets.service';
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const invalido = (campo: string, mensaje: string) =>
+  new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo, codigo: 'invalido', mensaje }] });
+const primerDia = (m: Mes): string => `${m}-01`;
+const NUMERO_TAG = /^\d{8}$/;
+
+interface Reposicion {
+  anterior: Tag;
+  numeroNuevo: string;
+}
+
+interface Resuelto {
+  titularId: string | null;
+  borrador: BorradorTicket;
+  ctx: ContextoCobro;
+  tarifaId: string;
+  tags: Map<string, { numero: string; tag: TagCobro }>;
+  reposiciones: Reposicion[];
+  descuentoId: string | null;
+  /** Solo en el modo real: ids de los TAGs creados en el alta, en orden. */
+  altaIds: string[];
+}
+
+/** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
+@Injectable()
+export class CobroService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    private readonly bitacora: BitacoraService,
+    private readonly titulares: TitularesService,
+    private readonly tarifas: TarifasService,
+    private readonly tickets: TicketsService,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  private get m() {
+    return this.contexto.manager();
+  }
+  private get privadaId(): string {
+    return this.contexto.sesion().privadaActivaId as string;
+  }
+
+  private async privada(): Promise<Privada> {
+    return this.m.findOneByOrFail(Privada, { id: this.privadaId });
+  }
+
+  private async contextoCobro(): Promise<{ ctx: ContextoCobro; tarifaId: string }> {
+    const [p, tarifa] = await Promise.all([this.privada(), this.tarifas.vigente()]);
+    return {
+      tarifaId: tarifa.id,
+      ctx: {
+        tarifa: { ...tarifa },
+        hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy),
+        mesesGracia: p.mesesGracia,
+        diasAviso: p.diasAviso,
+        metodosActivos: p.metodosPagoActivos as Metodo[],
+        topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
+      },
+    };
+  }
+
+  private cobro(t: Tag, tipo: TipoTitular): TagCobro {
+    return { tagId: t.id, titularId: t.titularId, tipoTitular: tipo, pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, estadoAdmin: t.estadoAdmin as TagCobro['estadoAdmin'] };
+  }
+
+  // --- propuesta (D-2, D-8, REQ-60, REQ-96) ---
+
+  async propuesta(titularId: string): Promise<PropuestaDto> {
+    const titular = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
+    if (!titular) throw NO_ENCONTRADO();
+    const { ctx } = await this.contextoCobro();
+    const tags = await this.m.find(Tag, { where: { titularId }, order: { numero: 'ASC' } });
+    const ciclos = await this.m.find(CicloEscolar, { where: { privadaId: this.privadaId } });
+    const tipo = titular.tipo as TipoTitular;
+    const items = proponerCobro(
+      tags.map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
+      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses },
+    );
+    const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
+      const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : null;
+      return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
+    });
+    return {
+      titularId,
+      nombre: titular.nombre,
+      avisos,
+      renglones: items.map((i) => {
+        const tag = tags.find((t) => t.id === i.tagId) as Tag;
+        const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy) : null;
+        return {
+          tagId: i.tagId, numero: i.numero, estadoActual: i.estado, esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
+          vigenteHastaSugerida: i.vigenteHastaSugerida, rango: i.rango, anualidad: a ? { vencidas: a.vencidas, desde: a.anual.desde, hasta: a.anual.hasta } : null,
+        };
+      }),
+    };
+  }
+
+  // --- borrador -> núcleo ---
+
+  /** Bloquea las filas de los TAGs del borrador (REQ-61: dos cajas no cobran el mismo mes). */
+  private async bloquear(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids) AND t.privadaId = :p', { ids, p: this.privadaId }).getMany();
+  }
+
+  private async resolver(d: BorradorDto, real: boolean): Promise<Resuelto> {
+    if (d.requiereFactura) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Las facturas llegan en una fase posterior.');
+    if (d.descuento?.libre) throw new ErrorApi(422, 'DESCUENTO_LIBRE_NO_DISPONIBLE', 'El descuento libre llega en una fase posterior.');
+    if ((d.titularId ? 1 : 0) + (d.alta?.titular ? 1 : 0) !== 1) throw invalido('titularId', 'Indica el titular existente o `alta.titular`, no los dos ni ninguno.');
+    const { ctx, tarifaId } = await this.contextoCobro();
+    const alta = d.alta ?? { tags: [], vehiculos: [] };
+    const reposDto = d.extras?.reposicion ?? [];
+
+    // 1. Filas que se bloquean: las del borrador antes de leerlas.
+    await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
+
+    // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
+    let titularId: string | null = d.titularId ?? null;
+    let tipoTitular: TipoTitular;
+    let altaIds: string[] = [];
+    if (d.alta?.titular) {
+      const nuevo = { ...d.alta.titular, vehiculos: alta.vehiculos ?? [], tags: alta.tags } as CrearTitularDto;
+      tipoTitular = nuevo.tipo;
+      if (real) {
+        const creado = await this.titulares.crearInterno(nuevo, true);
+        titularId = creado.id;
+        altaIds = creado.tagIds;
+      } else {
+        await this.titulares.validarAltaSinEscribir(nuevo, alta.vehiculos ?? [], alta.tags);
+      }
+    } else {
+      const t = await this.m.findOneBy(Titular, { id: titularId as string, privadaId: this.privadaId });
+      if (!t) throw NO_ENCONTRADO();
+      if (t.estado !== 'activo') throw new ErrorApi(422, 'TITULAR_EN_BAJA', 'El titular está dado de baja.');
+      tipoTitular = t.tipo as TipoTitular;
+      if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {
+        if (real) altaIds = await this.titulares.agregarTagsInterno(titularId as string, alta.vehiculos ?? [], alta.tags);
+        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags);
+      }
+    }
+
+    // 3. TAGs que intervienen: los existentes (de cualquier titular, para que D-8 los rechace) y los del alta.
+    const tags = new Map<string, { numero: string; tag: TagCobro }>();
+    const idsExistentes = [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))];
+    const existentes = idsExistentes.length ? await this.m.find(Tag, { where: { id: In(idsExistentes), privadaId: this.privadaId } }) : [];
+    if (existentes.length !== idsExistentes.length) throw NO_ENCONTRADO();
+    const titularesDe = existentes.length ? await this.m.find(Titular, { where: { id: In([...new Set(existentes.map((t) => t.titularId))]) } }) : [];
+    for (const t of existentes) tags.set(t.id, { numero: t.numero, tag: this.cobro(t, titularesDe.find((x) => x.id === t.titularId)?.tipo as TipoTitular) });
+    const tarifa = ctx.tarifa;
+    const altaTags = real
+      ? await this.m.find(Tag, { where: { id: In(altaIds.length ? altaIds : ['00000000-0000-0000-0000-000000000000']) } })
+      : [];
+    const refAlta = (i: number): string => (real ? altaIds[i] : `alta:${i}`);
+    alta.tags.forEach((x, i) => {
+      if (real) {
+        const t = altaTags.find((y) => y.id === altaIds[i]) as Tag;
+        tags.set(t.id, { numero: t.numero, tag: this.cobro(t, tipoTitular) });
+      } else {
+        const sinCobro = tipoTitular === 'visita_programada' || (tipoTitular === 'personal_especial' && tarifa.mensualPersonalEspecial === 0);
+        tags.set(refAlta(i), { numero: x.numero, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo' } });
+      }
+    });
+
+    // 4. Renglones.
+    const mesHoy = normalizarMes(ctx.hoy);
+    const renglones: RenglonCobro[] = d.renglones.map((r, i) => {
+      const ref = r.tagId ?? (r.tagIndiceAlta !== undefined ? refAlta(r.tagIndiceAlta) : null);
+      const entrada = ref ? tags.get(ref) : undefined;
+      if (!entrada) throw invalido(`renglones.${i}.tagId`, 'Indica un TAG existente (`tagId`) o uno del alta (`tagIndiceAlta`).');
+      const tag = entrada.tag;
+      if (r.esquema === 'anual') return { esquema: 'anual', tag };
+      if (r.esquema === 'ciclo') return { esquema: 'ciclo', tag, vigenteHasta: r.vigenteHasta ?? '', cicloId: r.cicloId };
+      if (!r.meses) throw invalido(`renglones.${i}.meses`, 'Indica cuántos meses se pagan.');
+      const desde = r.desde ?? (tag.pagadoHasta ? siguienteMes(normalizarMes(tag.pagadoHasta)) : mesHoy);
+      return { esquema: 'mensual', tag, desde, meses: r.meses };
+    });
+
+    // 5. Extras, reposiciones, descuento de catálogo y ajuste.
+    const extras: Extra[] = [];
+    if (d.extras?.nuevoTag) extras.push({ tipo: 'nuevo_tag', cantidad: d.extras.nuevoTag });
+    const reposiciones: Reposicion[] = [];
+    for (const [i, r] of reposDto.entries()) {
+      const anterior = existentes.find((t) => t.id === r.tagAnteriorId) as Tag;
+      if (!NUMERO_TAG.test(r.numeroNuevo)) throw invalido(`extras.reposicion.${i}.numeroNuevo`, 'El TAG debe tener exactamente 8 dígitos.');
+      if (anterior.estadoAdmin === 'cancelado' || anterior.estadoAdmin === 'pendiente_activar') {
+        throw new ErrorApi(422, 'TAG_NO_COBRABLE', 'Un TAG cancelado o pendiente de activar no se repone.', { detalles: { tagId: anterior.id } });
+      }
+      if (anterior.titularId !== (titularId ?? anterior.titularId)) throw new ErrorApi(422, 'TITULARES_DISTINTOS', 'Un ticket es de un solo titular.');
+      reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
+      extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
+    }
+    if (reposiciones.length > 0) {
+      const numeros = reposiciones.map((x) => x.numeroNuevo);
+      if (new Set(numeros).size !== numeros.length) throw invalido('extras.reposicion', 'Hay números de TAG repetidos.');
+      await this.titulares.verificarNumeros(numeros);
+    }
+    if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });
+
+    let descuento: DescuentoCatalogo | undefined;
+    let descuentoId: string | null = null;
+    if (d.descuento?.descuentoId) {
+      const x = await this.m.findOneBy(Descuento, { id: d.descuento.descuentoId, privadaId: this.privadaId, activo: true });
+      if (!x) throw NO_ENCONTRADO();
+      descuento = { tipo: x.tipo as 'monto' | 'porcentaje', valor: x.valor, aplicaA: x.aplicaA as DescuentoCatalogo['aplicaA'] };
+      descuentoId = x.id;
+    }
+
+    const borrador: BorradorTicket = {
+      renglones,
+      extras,
+      metodo: d.metodo,
+      descuento,
+      ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
+    };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, descuentoId, altaIds };
+  }
+
+  private vista(calc: TicketCalculado, r: Resuelto): VistaPreviaDto {
+    const numero = (tagId: string | undefined) => (tagId ? r.tags.get(tagId)?.numero ?? null : null);
+    return {
+      renglones: calc.renglones.map((l, i) => ({
+        tipo: l.tipo,
+        tagId: l.tipo === 'reposicion' ? null : (l.tagId?.startsWith('alta:') ? null : l.tagId ?? null),
+        numero: l.tipo === 'reposicion' ? r.reposiciones[calc.renglones.slice(0, i).filter((x) => x.tipo === 'reposicion').length]?.numeroNuevo ?? null : numero(l.tagId),
+        desdeMes: l.desdeMes ?? null,
+        hastaMes: l.hastaMes ?? null,
+        mesesCubiertos: l.mesesCubiertos ?? null,
+        mesesCobrados: l.mesesCobrados ?? null,
+        vigenteHasta: l.vigenteHasta ?? null,
+        cantidad: l.cantidad,
+        precioUnitarioCentavos: l.precioUnitarioCentavos,
+        importeCentavos: l.importeCentavos,
+      })),
+      tags: calc.tags.map((t): TagResultadoDto => ({
+        tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
+        numero: r.tags.get(t.tagId)?.numero as string,
+        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso }),
+        estadoNuevo: t.estadoNuevo,
+        pagadoHastaAnterior: t.pagadoHastaAnterior,
+        pagadoHastaNuevo: t.pagadoHastaNuevo,
+      })),
+      subtotalCentavos: calc.subtotalCentavos,
+      ajusteCentavos: calc.ajusteCentavos,
+      descuentoCentavos: calc.descuentoCentavos,
+      extrasCentavos: calc.extrasCentavos,
+      totalSinIvaCentavos: calc.baseIvaCentavos,
+      ivaBp: calc.ivaBp,
+      ivaCentavos: calc.ivaCentavos,
+      totalCentavos: calc.totalCentavos,
+    };
+  }
+
+  /** La cuenta la hace siempre el servidor con el núcleo; no escribe nada. */
+  async vistaPrevia(d: BorradorDto): Promise<VistaPreviaDto> {
+    const r = await this.resolver(d, false);
+    return this.vista(calcularTicket(r.borrador, r.ctx), r);
+  }
+
+  // --- ticket ---
+
+  async crear(d: CrearTicketDto, llave: string | undefined): Promise<TicketCreadoDto> {
+    if (!llave || llave.length > 100) throw invalido('Idempotency-Key', 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).');
+    const s = this.contexto.sesion();
+    const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
+    if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7)
+
+    const r = await this.resolver(d, true);
+    const calc = calcularTicket(r.borrador, r.ctx);
+    if (calc.totalCentavos !== d.totalEsperadoCentavos) {
+      throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: this.vista(calc, r) as unknown as Record<string, unknown> } });
+    }
+
+    // Folio consecutivo por privada: el UPDATE bloquea la fila, así que las cajas se serializan y un rollback no deja huecos (AC-13).
+    const [[fila]] = await this.m.query(
+      "UPDATE series_folio SET siguiente = siguiente + 1 WHERE privada_id = $1 AND serie = 'ticket' RETURNING siguiente - 1 AS folio",
+      [this.privadaId],
+    );
+    const folio = Number(fila.folio);
+    const id = randomUUID();
+    const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
+
+    // Reposición (D-1): el TAG nuevo queda pendiente de activar, con su solicitud.
+    const nuevos = r.reposiciones.map((x) => ({ ...x, nuevoId: randomUUID(), solicitudId: randomUUID() }));
+    for (const n of nuevos) {
+      await this.m.insert(Tag, {
+        ...base, id: n.nuevoId, numero: n.numeroNuevo, titularId: n.anterior.titularId, unidadId: n.anterior.unidadId, vehiculoId: n.anterior.vehiculoId,
+        pagadoHasta: n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, estadoAdmin: 'pendiente_activar', reponeATagId: n.anterior.id,
+      });
+    }
+
+    try {
+      await this.m.insert(Ticket, {
+        ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: s.usuarioId, metodo: d.metodo,
+        referencia: d.metodo === 'efectivo' ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId,
+        ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null, descuentoId: r.descuentoId, descuentoCentavos: calc.descuentoCentavos,
+        subtotalCentavos: calc.subtotalCentavos, extrasCentavos: calc.extrasCentavos, baseIvaCentavos: calc.baseIvaCentavos, ivaBp: calc.ivaBp,
+        ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, idempotencyKey: llave,
+      });
+    } catch (e) {
+      if (e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505') {
+        throw new ErrorApi(409, 'SOLICITUD_EN_CURSO', 'Ese ticket ya se está registrando; vuelve a intentar con la misma llave.');
+      }
+      throw e;
+    }
+
+    let rep = 0;
+    await this.m.insert(
+      TicketRenglon,
+      calc.renglones.map((l) => ({
+        ...base, ticketId: id,
+        tagId: l.tipo === 'reposicion' ? nuevos[rep++].nuevoId : l.tagId ?? null,
+        tipo: l.tipo, desdeMes: l.desdeMes ? primerDia(l.desdeMes) : null, hastaMes: l.hastaMes ? primerDia(l.hastaMes) : null,
+        mesesCubiertos: l.mesesCubiertos ?? null, mesesCobrados: l.mesesCobrados ?? null, cicloId: l.cicloId ?? null, vigenteHasta: l.vigenteHasta ?? null,
+        cantidad: l.cantidad, precioUnitarioCentavos: l.precioUnitarioCentavos, importeCentavos: l.importeCentavos,
+        pagadoHastaAnterior: l.pagadoHastaAnterior ? primerDia(l.pagadoHastaAnterior) : null,
+      })),
+    );
+    // REQ-63 y REQ-98: el pagado hasta (y con él el estado) cambia en el mismo momento.
+    for (const t of calc.tags) {
+      await this.m.update(Tag, { id: t.tagId }, { pagadoHasta: primerDia(t.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    }
+    for (const n of nuevos) {
+      await this.m.insert(Solicitud, {
+        ...base, id: n.solicitudId, tipo: 'activacion_reposicion', estado: 'pendiente', ticketId: id, tagId: n.nuevoId,
+        motivo: `Reposición del TAG ${n.anterior.numero}`, solicitadaPor: s.usuarioId, registroDineroPor: s.usuarioId,
+      });
+      await this.bitacora.registrar({ entidad: 'tag', entidadId: n.nuevoId, privadaId: this.privadaId, accion: 'crear', despues: { numero: n.numeroNuevo, estadoAdmin: 'pendiente_activar', reponeA: n.anterior.numero } });
+    }
+    await this.bitacora.registrar({
+      entidad: 'ticket', entidadId: id, privadaId: this.privadaId, accion: 'crear',
+      despues: { folio, totalCentavos: calc.totalCentavos, metodo: d.metodo, tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })) },
+    });
+    return this.tickets.respuesta(id);
+  }
+}

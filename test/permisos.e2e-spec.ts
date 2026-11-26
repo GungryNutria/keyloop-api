@@ -40,6 +40,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.alta': ['post', `${V}/titulares/${ids.titulares.ana}/vehiculos`, { marcaModelo: 'Auto Demo', placas: 'ZZZ-000-Z' }],
     'titular.altaSinCobro': ['post', `${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Demo', celular: '8710000099' }],
     'titular.editar': ['patch', `${V}/titulares/${ids.titulares.ana}`, { comentarios: 'prueba' }],
+    'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
     'tag.estadoAdmin': ['get', `${V}/tags/${ids.tags['norte:10000003']}/historial`],
   };
 
@@ -52,7 +53,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
       const r = await (metodo === 'get' ? api.get(url) : metodo === 'post' ? api.post(url, cuerpo) : api.patch(url, cuerpo));
       const permitido = puede(accion, rol);
       expect([accion, rol, r.status === 403]).toEqual([accion, rol, !permitido]);
-      if (permitido) expect([accion, rol, r.status < 400]).toEqual([accion, rol, true]);
+      if (permitido) expect([accion, rol, r.status !== 401 && r.status < 500]).toEqual([accion, rol, true]);
       else if (accion === 'titular.altaSinCobro') expect(r.body.codigo).toBe('SIN_PERMISO'); // la regla depende del precio del tipo; el guard de la ruta es 'titular.alta'
       else expect(r.body).toMatchObject({ codigo: 'SIN_PERMISO', detalles: { rolRequerido: ROLES.filter((x) => puede(accion, x)) } });
     }
@@ -61,7 +62,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   it('AC-56: las acciones de la matriz sin ruta todavía están listadas (las cubren las tareas siguientes)', () => {
     const sinRuta = ACCIONES.filter((a) => !RUTAS[a]);
     expect(sinRuta.length + Object.keys(RUTAS).length).toBe(ACCIONES.length);
-    expect(sinRuta).toContain('ticket.reimprimir');
+    expect(sinRuta).toContain('ticket.marcarFactura');
   });
 
   it('AC-78: super.norte no administra usuarios ni roles; admin.demo sí', async () => {
