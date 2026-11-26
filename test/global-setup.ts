@@ -1,0 +1,68 @@
+import { execFileSync } from 'node:child_process';
+import { Client } from 'pg';
+import { crearDs } from './arnes';
+import { sembrarF1 } from './escenarios/f1';
+import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-restricciones';
+import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
+import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
+
+const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+
+async function esperar(url: string): Promise<void> {
+  for (let i = 0; i < 60; i++) {
+    const c = new Client({ connectionString: url });
+    try {
+      await c.connect();
+      await c.query('SELECT 1');
+      await c.end();
+      return;
+    } catch {
+      await c.end().catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  throw new Error('Postgres no respondió a tiempo');
+}
+
+/**
+ * Levanta Postgres 17 (con Docker, o usa TEST_PG_ADMIN_URL si CI ya trae un servicio), crea los roles y la
+ * base, migra como `keyloop_owner` y siembra F1. Nada se simula: si no hay Postgres, las pruebas fallan.
+ */
+export default async function globalSetup(): Promise<void> {
+  let admin = process.env.TEST_PG_ADMIN_URL;
+  if (!admin) {
+    const nombre = `keyloop-pg-test-${process.pid}`;
+    docker('run', '-d', '--rm', '--name', nombre, '-e', 'POSTGRES_PASSWORD=postgres', '-p', '127.0.0.1::5432', 'postgres:17');
+    const puerto = docker('port', nombre, '5432/tcp').split('\n')[0].split(':').pop();
+    admin = `postgres://postgres:postgres@127.0.0.1:${puerto}/postgres`;
+    (globalThis as Record<string, unknown>).__keyloopContenedor = nombre;
+  }
+  await esperar(admin);
+
+  const c = new Client({ connectionString: admin });
+  await c.connect();
+  await c.query('DROP DATABASE IF EXISTS keyloop_test');
+  await c.query('DROP ROLE IF EXISTS keyloop_app');
+  await c.query('DROP ROLE IF EXISTS keyloop_owner');
+  await c.query("CREATE ROLE keyloop_owner LOGIN PASSWORD 'owner' CREATEROLE");
+  await c.query("CREATE ROLE keyloop_app LOGIN PASSWORD 'app'");
+  await c.query('CREATE DATABASE keyloop_test OWNER keyloop_owner');
+  await c.end();
+
+  const base = new URL(admin);
+  const url = (u: string, p: string) => `postgres://${u}:${p}@${base.host}/keyloop_test`;
+  process.env.TEST_DB_OWNER_URL = url('keyloop_owner', 'owner');
+  process.env.TEST_DB_APP_URL = url('keyloop_app', 'app');
+
+  const owner = crearDs(process.env.TEST_DB_OWNER_URL, 2);
+  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000] });
+  await owner.initialize();
+  await owner.runMigrations({ transaction: 'each' });
+  await owner.destroy();
+
+  // F1 se siembra con el rol de la app: las políticas de RLS son TO keyloop_app, así que el dueño no escribe datos.
+  const app = crearDs(process.env.TEST_DB_APP_URL as string, 2);
+  await app.initialize();
+  process.env.TEST_F1_IDS = JSON.stringify(await sembrarF1(app));
+  await app.destroy();
+}

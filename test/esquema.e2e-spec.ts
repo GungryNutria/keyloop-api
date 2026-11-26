@@ -1,0 +1,106 @@
+import { DataSource, EntityManager } from 'typeorm';
+import { Privada, Tag, Titular } from '../src/db/entidades';
+import { dsApp, idsF1, probar } from './arnes';
+
+describe('esquema: llaves compuestas, CHECKs y funciones', () => {
+  let ds: DataSource;
+  const ids = idsF1();
+  const { accesosDemo, otraEmpresaDemo } = ids.empresas;
+  const { norte, sur, poniente } = ids.privadas;
+  const admin = { empresaId: accesosDemo, privadas: [norte, sur], rol: 'administrador' } as const;
+  const enNorte = (fn: (m: EntityManager) => Promise<unknown>) => probar(ds, admin, fn);
+
+  beforeAll(async () => {
+    ds = dsApp();
+    await ds.initialize();
+  });
+  afterAll(() => ds.destroy());
+
+  it('F1 quedó sembrado completo en Demo Norte', async () => {
+    const [titulares, tags, sinCobro] = await probar(ds, admin, async (m) => [
+      await m.countBy(Titular, { privadaId: norte }),
+      await m.countBy(Tag, { privadaId: norte }),
+      await m.countBy(Tag, { privadaId: norte, sinCobro: true }),
+    ]);
+    expect([titulares, tags, sinCobro]).toEqual([7, 8, 2]);
+    const [{ rev }] = await enNorte((m) => m.query("SELECT numero_rev AS rev FROM tags WHERE numero = '10000001' AND privada_id = $1", [norte])) as { rev: string }[];
+    expect(rev).toBe('10000001'.split('').reverse().join(''));
+  });
+
+  it('una llave compuesta impide apuntar a otra privada de la misma empresa', async () => {
+    const tagSur = ids.tags['sur:10000001'];
+    await expect(enNorte((m) => m.query('UPDATE tags SET repone_a_tag_id = $1 WHERE id = $2', [tagSur, ids.tags['norte:10000001']]))).rejects.toThrow(/foreign key/);
+  });
+
+  it('un TAG de 8 dígitos y único por privada, pero repetible entre privadas', async () => {
+    const nuevo = (privadaId: string, numero: string) => (m: EntityManager) =>
+      m.insert(Tag, { empresaId: accesosDemo, privadaId, numero, titularId: privadaId === norte ? ids.titulares.ana : ids.titulares.sur } as Tag);
+    await expect(enNorte(nuevo(norte, '10000001'))).rejects.toThrow(/tags_numero_uq/);
+    await expect(enNorte(nuevo(norte, '1234'))).rejects.toThrow(/tags_numero_ck/);
+    await expect(enNorte(nuevo(sur, '10000099'))).resolves.toBeDefined();
+    expect(poniente).toBeDefined();
+  });
+
+  it('AC-118 (base): métodos de pago sin activos o con una omisión desactivada se rechazan', async () => {
+    const cambia = (activos: string[], omision: string) => (m: EntityManager) =>
+      m.update(Privada, { id: norte }, { metodosPagoActivos: activos, metodoPagoOmision: omision });
+    await expect(enNorte(cambia([], 'efectivo'))).rejects.toThrow(/privadas_metodos_pago_ck/);
+    await expect(enNorte(cambia(['efectivo', 'tarjeta'], 'transferencia'))).rejects.toThrow(/privadas_metodos_pago_ck/);
+    await expect(enNorte(cambia(['cheque'], 'cheque'))).rejects.toThrow(/privadas_metodos_pago_ck/);
+    await expect(enNorte(cambia(['transferencia'], 'transferencia'))).resolves.toBeDefined();
+  });
+
+  it('un residente necesita unidad y tenencia', async () => {
+    await expect(
+      enNorte((m) => m.insert(Titular, { empresaId: accesosDemo, privadaId: norte, tipo: 'residente', nombre: 'Sin unidad', busqueda: 'x' })),
+    ).rejects.toThrow(/titulares_residente_ck/);
+  });
+
+  it('dos ciclos escolares de una privada no se traslapan (AC-85)', async () => {
+    await expect(
+      enNorte((m) => m.query("INSERT INTO ciclos_escolares (empresa_id, privada_id, nombre, inicio, fin) VALUES ($1, $2, 'traslapa', '2027-01-01', '2027-12-31')", [accesosDemo, norte])),
+    ).rejects.toThrow(/ciclos_traslape_ex/);
+    await expect(
+      enNorte((m) => m.query("INSERT INTO ciclos_escolares (empresa_id, privada_id, nombre, inicio, fin) VALUES ($1, $2, 'sin traslape', '2028-08-01', '2029-07-31')", [accesosDemo, norte])),
+    ).resolves.toBeDefined();
+  });
+
+  it('un ticket con total cero no existe y el folio es único por privada', async () => {
+    const ticket = (total: number, folio: number) => (m: EntityManager) =>
+      m.query(
+        `INSERT INTO tickets (empresa_id, privada_id, folio, titular_id, cajero_id, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key)
+         SELECT $1, $2, $3, $4, $5, t.id, 'efectivo', $6, 0, $6, 0, $6, gen_random_uuid()::text FROM tarifas t WHERE t.privada_id = $2`,
+        [accesosDemo, norte, folio, ids.titulares.ana, ids.usuarios['caja.norte'], total],
+      );
+    await expect(enNorte(ticket(0, 40249))).rejects.toThrow(/tickets_total_positivo_ck/);
+    await expect(enNorte(async (m) => { await ticket(9000, 40249)(m); await ticket(9000, 40249)(m); })).rejects.toThrow(/tickets_folio_uq/);
+  });
+
+  it('principio 2: quien solicita o cobró no autoriza la solicitud', async () => {
+    const solicitud = (resueltaPor: string, registro: string | null) => (m: EntityManager) =>
+      m.query(
+        `INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, motivo, solicitada_por, registro_dinero_por, resuelta_por, resuelta_en)
+         VALUES ($1, $2, 'anulacion', 'aprobada', 'prueba', $3, $4, $5, now())`,
+        [accesosDemo, norte, ids.usuarios['caja.norte'], registro, resueltaPor],
+      );
+    await expect(enNorte(solicitud(ids.usuarios['caja.norte'], null))).rejects.toThrow(/solicitudes_dos_personas_ck/);
+    await expect(enNorte(solicitud(ids.usuarios['super.norte'], ids.usuarios['super.norte']))).rejects.toThrow(/solicitudes_dos_personas_ck/);
+    await expect(enNorte(solicitud(ids.usuarios['super.norte'], ids.usuarios['caja.norte']))).resolves.toBeDefined();
+  });
+
+  it('REQ-120: copiar_configuracion copia dentro de la empresa y rechaza otra empresa', async () => {
+    const op = { empresaId: null, privadas: [], rol: 'operador' } as const;
+    const nueva = '00000000-0000-4000-8000-0000000000aa';
+    const resultado = await probar(ds, op, async (m) => {
+      await m.query("INSERT INTO privadas (id, empresa_id, nombre, organizacion_carga) VALUES ($1, $2, 'Demo Oriente', 'ORIENTE')", [nueva, accesosDemo]);
+      await m.query('SELECT copiar_configuracion($1, $2)', [sur, nueva]);
+      const [p] = await m.query('SELECT metodos_pago_activos AS m, metodo_pago_omision AS o FROM privadas WHERE id = $1', [nueva]);
+      const [{ t }] = await m.query('SELECT count(*)::int AS t FROM tarifas WHERE privada_id = $1', [nueva]);
+      const [{ tit }] = await m.query('SELECT count(*)::int AS tit FROM titulares WHERE privada_id = $1', [nueva]);
+      return { p, t, tit };
+    });
+    expect(resultado).toEqual({ p: { m: ['efectivo', 'tarjeta', 'transferencia'], o: 'tarjeta' }, t: 1, tit: 0 });
+    await expect(probar(ds, op, (m) => m.query('SELECT copiar_configuracion($1, $2)', [norte, poniente]))).rejects.toThrow(/misma empresa/);
+    expect(otraEmpresaDemo).toBeDefined();
+  });
+});

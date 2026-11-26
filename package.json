@@ -18,7 +18,7 @@
     "migracion:generar": "typeorm-ts-node-commonjs -d src/db/data-source-migraciones.ts migration:generate",
     "migracion:crear": "typeorm-ts-node-commonjs migration:create",
     "db:migrar": "typeorm-ts-node-commonjs -d src/db/data-source-migraciones.ts migration:run",
-    "sembrar:f1": "node --env-file-if-exists=.env --import ts-node/register scripts/sembrar-f1.ts",
+    "sembrar:f1": "node --env-file-if-exists=.env -r ts-node/register/transpile-only scripts/sembrar-f1.ts",
     "test:cobertura": "jest --coverage"
   },
   "dependencies": {
