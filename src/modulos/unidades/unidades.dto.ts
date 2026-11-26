@@ -1,0 +1,36 @@
+import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { TagVistaDto } from '../titulares/titulares.dto';
+
+export class CrearUnidadDto {
+  @IsUUID() calleId!: string;
+  @IsOptional() @IsString() @MaxLength(40) edificio?: string;
+  @IsString() @MaxLength(40) interior!: string;
+}
+
+export class EditarUnidadDto {
+  @IsOptional() @IsUUID() calleId?: string;
+  @IsOptional() @IsString() @MaxLength(40) edificio?: string;
+  @IsOptional() @IsString() @MaxLength(40) interior?: string;
+}
+
+export class UnidadCreadaDto {
+  id!: string;
+  clave!: string;
+}
+
+export class TitularEnUnidadDto {
+  id!: string;
+  nombre!: string;
+  tipo!: string;
+  estado!: string;
+  tags!: TagVistaDto[];
+}
+
+export class UnidadFichaDto {
+  id!: string;
+  clave!: string;
+  calle!: string;
+  edificio!: string | null;
+  interior!: string;
+  titulares!: TitularEnUnidadDto[];
+}

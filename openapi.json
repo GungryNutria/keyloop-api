@@ -834,6 +834,570 @@
           "Configuracion"
         ]
       }
+    },
+    "/api/v1/calles": {
+      "get": {
+        "operationId": "CallesController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CalleDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      },
+      "post": {
+        "operationId": "CallesController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearCalleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      }
+    },
+    "/api/v1/calles/{id}": {
+      "patch": {
+        "operationId": "CallesController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarCalleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      }
+    },
+    "/api/v1/unidades": {
+      "post": {
+        "operationId": "UnidadesController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearUnidadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnidadCreadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Unidades"
+        ]
+      }
+    },
+    "/api/v1/unidades/{id}": {
+      "get": {
+        "operationId": "UnidadesController_ficha_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnidadFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Unidades"
+        ]
+      },
+      "patch": {
+        "operationId": "UnidadesController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarUnidadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnidadCreadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Unidades"
+        ]
+      }
+    },
+    "/api/v1/titulares": {
+      "post": {
+        "operationId": "TitularesController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}": {
+      "get": {
+        "operationId": "TitularesController_ficha_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      },
+      "patch": {
+        "operationId": "TitularesController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/baja": {
+      "post": {
+        "operationId": "TitularesController_baja_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BajaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/vehiculos": {
+      "post": {
+        "operationId": "TitularesController_crearVehiculo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearVehiculoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/tags": {
+      "post": {
+        "operationId": "TitularesController_crearTag_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearTagDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/vehiculos/{id}": {
+      "patch": {
+        "operationId": "VehiculosController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarVehiculoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vehiculos"
+        ]
+      }
+    },
+    "/api/v1/tags/{id}": {
+      "patch": {
+        "operationId": "TagsController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarTagDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tags"
+        ]
+      }
+    },
+    "/api/v1/tags/{id}/estado": {
+      "post": {
+        "operationId": "TagsController_estado_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarEstadoTagDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagVistaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tags"
+        ]
+      }
+    },
+    "/api/v1/tags/{id}/historial": {
+      "get": {
+        "operationId": "TagsController_historial_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistorialTagDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tags"
+        ]
+      }
     }
   },
   "info": {
@@ -1749,6 +2313,712 @@
             "$ref": "#/components/schemas/MetodosPagoDto"
           }
         }
+      },
+      "CalleDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "claveCorta": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "claveCorta"
+        ]
+      },
+      "CrearCalleDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "claveCorta": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{1,10}$"
+          }
+        },
+        "required": [
+          "nombre",
+          "claveCorta"
+        ]
+      },
+      "EditarCalleDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "claveCorta": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{1,10}$"
+          }
+        }
+      },
+      "CrearUnidadDto": {
+        "type": "object",
+        "properties": {
+          "calleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "edificio": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "interior": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "calleId",
+          "interior"
+        ]
+      },
+      "UnidadCreadaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "clave"
+        ]
+      },
+      "TagVistaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "estadoCobranza": {
+            "enum": [
+              "OK",
+              "AVISAR",
+              "MOROSO",
+              "SUSPENDER",
+              "SIN_PAGO"
+            ],
+            "type": "string"
+          },
+          "mesesAtraso": {
+            "type": "number"
+          },
+          "estadoAdmin": {
+            "enum": [
+              "activo",
+              "sacado",
+              "cancelado",
+              "pendiente_activar"
+            ],
+            "type": "string"
+          },
+          "sinCobro": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "numero",
+          "pagadoHasta",
+          "estadoCobranza",
+          "mesesAtraso",
+          "estadoAdmin",
+          "sinCobro"
+        ]
+      },
+      "TitularEnUnidadDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagVistaDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tipo",
+          "estado",
+          "tags"
+        ]
+      },
+      "UnidadFichaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "calle": {
+            "type": "string"
+          },
+          "edificio": {
+            "type": "string",
+            "nullable": true
+          },
+          "interior": {
+            "type": "string"
+          },
+          "titulares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitularEnUnidadDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "clave",
+          "calle",
+          "edificio",
+          "interior",
+          "titulares"
+        ]
+      },
+      "EditarUnidadDto": {
+        "type": "object",
+        "properties": {
+          "calleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "edificio": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "interior": {
+            "type": "string",
+            "maxLength": 40
+          }
+        }
+      },
+      "VehiculoNuevoDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "TagNuevoDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "vehiculoIndice": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "numero"
+        ]
+      },
+      "CrearTitularDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "nombre": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "celular": {
+            "type": "string"
+          },
+          "correo": {
+            "type": "string"
+          },
+          "unidadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenencia": {
+            "type": "string"
+          },
+          "razonSocial": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "conFactura": {
+            "type": "boolean"
+          },
+          "escuela": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "puesto": {
+            "type": "string"
+          },
+          "alumno": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "nivel": {
+            "type": "string"
+          },
+          "dependenciaMotivo": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "comentarios": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "vehiculos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoNuevoDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagNuevoDto"
+            }
+          }
+        },
+        "required": [
+          "tipo",
+          "nombre"
+        ]
+      },
+      "UnidadResumenDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "clave"
+        ]
+      },
+      "VehiculoVistaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "marcaModelo": {
+            "type": "string",
+            "nullable": true
+          },
+          "placas": {
+            "type": "string"
+          },
+          "marbete": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "marcaModelo",
+          "placas",
+          "marbete"
+        ]
+      },
+      "TicketResumenDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "estado": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "creadoEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "estado",
+          "totalCentavos",
+          "creadoEn"
+        ]
+      },
+      "DatosFiscalesVistaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rfc": {
+            "type": "string"
+          },
+          "razonSocial": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rfc",
+          "razonSocial"
+        ]
+      },
+      "TitularFichaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tipo": {
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ],
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "estado": {
+            "enum": [
+              "activo",
+              "baja"
+            ],
+            "type": "string"
+          },
+          "motivoBaja": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true
+          },
+          "conFactura": {
+            "type": "boolean"
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true
+          },
+          "puesto": {
+            "type": "string",
+            "nullable": true
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true
+          },
+          "dependenciaMotivo": {
+            "type": "string",
+            "nullable": true
+          },
+          "comentarios": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidad": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnidadResumenDto"
+              }
+            ]
+          },
+          "vehiculos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoVistaDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagVistaDto"
+            }
+          },
+          "ultimosTickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketResumenDto"
+            }
+          },
+          "datosFiscales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatosFiscalesVistaDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "nombre",
+          "celular",
+          "correo",
+          "estado",
+          "motivoBaja",
+          "tenencia",
+          "razonSocial",
+          "conFactura",
+          "escuela",
+          "puesto",
+          "alumno",
+          "nivel",
+          "dependenciaMotivo",
+          "comentarios",
+          "unidad",
+          "vehiculos",
+          "tags",
+          "ultimosTickets",
+          "datosFiscales"
+        ]
+      },
+      "EditarTitularDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "celular": {
+            "type": "string"
+          },
+          "correo": {
+            "type": "string"
+          },
+          "unidadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenencia": {
+            "type": "string"
+          },
+          "razonSocial": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "conFactura": {
+            "type": "boolean"
+          },
+          "escuela": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "puesto": {
+            "type": "string"
+          },
+          "alumno": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "nivel": {
+            "type": "string"
+          },
+          "dependenciaMotivo": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "comentarios": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "BajaDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "CrearVehiculoDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "CrearTagDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "vehiculoId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "numero"
+        ]
+      },
+      "EditarVehiculoDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "EditarTagDto": {
+        "type": "object",
+        "properties": {
+          "unidadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vehiculoId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CambiarEstadoTagDto": {
+        "type": "object",
+        "properties": {
+          "accion": {
+            "type": "string",
+            "enum": [
+              "sacar",
+              "reintegrar",
+              "cancelar"
+            ]
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "accion"
+        ]
+      },
+      "HistorialTagDto": {
+        "type": "object",
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "usuarioId": {
+            "type": "string"
+          },
+          "accion": {
+            "type": "string"
+          },
+          "antes": {
+            "type": "object"
+          },
+          "despues": {
+            "type": "object"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "en",
+          "usuarioId",
+          "accion",
+          "antes",
+          "despues",
+          "motivo"
+        ]
       }
     }
   }

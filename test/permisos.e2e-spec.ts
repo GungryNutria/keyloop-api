@@ -24,28 +24,37 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   });
 
   /** Rutas que ya existen para cada acción de la matriz; las demás las agregan las tareas siguientes. */
-  const RUTAS: Partial<Record<Accion, string>> = {
-    'usuarios.administrar': '/api/v1/usuarios',
-    'plataforma.altaEmpresa': '/api/v1/plataforma/empresas',
-    'plataforma.altaPrivada': `/api/v1/plataforma/empresas/${ids.empresas.accesosDemo}/privadas`,
-    'bitacora.ver': '/api/v1/bitacora',
-    'privada.elegir': '/api/v1/privadas',
+  type Ruta = ['get' | 'post' | 'patch', string, object?];
+  const V = '/api/v1';
+  const RUTAS: Partial<Record<Accion, Ruta>> = {
+    'usuarios.administrar': ['get', `${V}/usuarios`],
+    'plataforma.altaEmpresa': ['get', `${V}/plataforma/empresas`],
+    'plataforma.altaPrivada': ['get', `${V}/plataforma/empresas/${ids.empresas.accesosDemo}/privadas`],
+    'bitacora.ver': ['get', `${V}/bitacora`],
+    'privada.elegir': ['get', `${V}/privadas`],
     // T-6: las tarifas vigentes, los ciclos y la configuración los lee quien cobra; el historial de tarifas, el administrador
-    'ticket.cobrar': '/api/v1/tarifas/vigente',
-    'config.administrar': '/api/v1/tarifas',
-    'descuento.catalogo': '/api/v1/descuentos',
+    'ticket.cobrar': ['get', `${V}/tarifas/vigente`],
+    'config.administrar': ['get', `${V}/tarifas`],
+    'descuento.catalogo': ['get', `${V}/descuentos`],
+    // T-7: altas y ediciones de titulares, vehículos y TAGs
+    'titular.alta': ['post', `${V}/titulares/${ids.titulares.ana}/vehiculos`, { marcaModelo: 'Auto Demo', placas: 'ZZZ-000-Z' }],
+    'titular.altaSinCobro': ['post', `${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Demo', celular: '8710000099' }],
+    'titular.editar': ['patch', `${V}/titulares/${ids.titulares.ana}`, { comentarios: 'prueba' }],
+    'tag.estadoAdmin': ['get', `${V}/tags/${ids.tags['norte:10000003']}/historial`],
   };
 
   it('AC-56: cada ruta existente se permite o se rechaza exactamente como dice la matriz, para los 4 roles', async () => {
-    const casos = Object.entries(RUTAS).flatMap(([accion, ruta]) => ROLES.map((rol) => ({ accion: accion as Accion, ruta: ruta as string, rol })));
-    expect(casos.length).toBe(32);
+    const casos = Object.entries(RUTAS).flatMap(([accion, ruta]) => ROLES.map((rol) => ({ accion: accion as Accion, ruta: ruta as Ruta, rol })));
+    expect(casos.length).toBe(Object.keys(RUTAS).length * 4);
     for (const { accion, ruta, rol } of casos) {
-      const r = await como(USUARIO_DE[rol]).get(ruta);
-      const esperado = puede(accion, rol) ? 200 : 403;
-      expect([accion, rol, r.status]).toEqual([accion, rol, esperado]);
-      if (esperado === 403) {
-        expect(r.body).toMatchObject({ codigo: 'SIN_PERMISO', detalles: { rolRequerido: ROLES.filter((x) => puede(accion, x)) } });
-      }
+      const [metodo, url, cuerpo] = ruta;
+      const api = como(USUARIO_DE[rol]);
+      const r = await (metodo === 'get' ? api.get(url) : metodo === 'post' ? api.post(url, cuerpo) : api.patch(url, cuerpo));
+      const permitido = puede(accion, rol);
+      expect([accion, rol, r.status === 403]).toEqual([accion, rol, !permitido]);
+      if (permitido) expect([accion, rol, r.status < 400]).toEqual([accion, rol, true]);
+      else if (accion === 'titular.altaSinCobro') expect(r.body.codigo).toBe('SIN_PERMISO'); // la regla depende del precio del tipo; el guard de la ruta es 'titular.alta'
+      else expect(r.body).toMatchObject({ codigo: 'SIN_PERMISO', detalles: { rolRequerido: ROLES.filter((x) => puede(accion, x)) } });
     }
   });
 

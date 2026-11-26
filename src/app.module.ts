@@ -4,6 +4,9 @@ import { OrigenGuard, PermisoGuard, SesionGuard } from './comun/guards';
 import { TransaccionInterceptor } from './comun/transaccion.interceptor';
 import { DbModule } from './db/db.module';
 import { AuthModule } from './modulos/auth/auth.module';
+import { CallesModule } from './modulos/calles/calles.controller';
+import { TitularesModule } from './modulos/titulares/titulares.controller';
+import { UnidadesModule } from './modulos/unidades/unidades.controller';
 import { CatalogosModule } from './modulos/catalogos/catalogos.controller';
 import { ConfiguracionModule } from './modulos/configuracion/configuracion.controller';
 import { BitacoraModule } from './modulos/bitacora/bitacora.module';
@@ -13,7 +16,7 @@ import { SaludModule } from './modulos/salud/salud.module';
 import { UsuariosModule } from './modulos/usuarios/usuarios.controller';
 
 @Module({
-  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PlataformaModule, PrivadasModule, CatalogosModule, ConfiguracionModule],
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PlataformaModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule],
   providers: [
     // El orden importa: origen (CSRF), sesión y permiso; después la transacción con el contexto de RLS.
     { provide: APP_GUARD, useClass: OrigenGuard },

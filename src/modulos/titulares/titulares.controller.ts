@@ -1,0 +1,101 @@
+import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { ApiOkResponse } from '@nestjs/swagger';
+import { Permiso } from '../../comun/decoradores';
+import { CatalogosModule } from '../catalogos/catalogos.controller';
+import {
+  BajaDto, CambiarEstadoTagDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  HistorialTagDto, TagVistaDto, TitularFichaDto,
+} from './titulares.dto';
+import { TitularesService } from './titulares.service';
+
+@Controller('titulares')
+export class TitularesController {
+  constructor(private readonly titulares: TitularesService) {}
+
+  /** Sin TAGs o con TAGs sin cobro; los TAGs que se cobran se dan de alta en `POST /tickets` (REQ-54). */
+  @Post()
+  @Permiso('titular.alta')
+  @ApiOkResponse({ type: TitularFichaDto })
+  crear(@Body() d: CrearTitularDto): Promise<TitularFichaDto> {
+    return this.titulares.crear(d);
+  }
+
+  @Get(':id')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: TitularFichaDto })
+  ficha(@Param('id', ParseUUIDPipe) id: string): Promise<TitularFichaDto> {
+    return this.titulares.ficha(id);
+  }
+
+  @Patch(':id')
+  @Permiso('titular.editar')
+  @ApiOkResponse({ type: TitularFichaDto })
+  editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarTitularDto): Promise<TitularFichaDto> {
+    return this.titulares.editar(id, d);
+  }
+
+  @Post(':id/baja')
+  @HttpCode(200)
+  @Permiso('titular.editar')
+  @ApiOkResponse({ type: TitularFichaDto })
+  baja(@Param('id', ParseUUIDPipe) id: string, @Body() d: BajaDto): Promise<TitularFichaDto> {
+    return this.titulares.baja(id, d);
+  }
+
+  @Post(':id/vehiculos')
+  @Permiso('titular.alta')
+  @ApiOkResponse({ type: TitularFichaDto })
+  crearVehiculo(@Param('id', ParseUUIDPipe) id: string, @Body() d: CrearVehiculoDto): Promise<TitularFichaDto> {
+    return this.titulares.crearVehiculo(id, d);
+  }
+
+  @Post(':id/tags')
+  @Permiso('titular.alta')
+  @ApiOkResponse({ type: TitularFichaDto })
+  crearTag(@Param('id', ParseUUIDPipe) id: string, @Body() d: CrearTagDto): Promise<TitularFichaDto> {
+    return this.titulares.crearTag(id, d);
+  }
+}
+
+@Controller('vehiculos')
+export class VehiculosController {
+  constructor(private readonly titulares: TitularesService) {}
+
+  @Patch(':id')
+  @Permiso('titular.editar')
+  @ApiOkResponse({ type: TitularFichaDto })
+  editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarVehiculoDto): Promise<TitularFichaDto> {
+    return this.titulares.editarVehiculo(id, d);
+  }
+}
+
+/** No hay ninguna ruta que escriba el estado de cobranza (REQ-99): se calcula al leer. */
+@Controller('tags')
+export class TagsController {
+  constructor(private readonly titulares: TitularesService) {}
+
+  @Patch(':id')
+  @Permiso('titular.editar')
+  @ApiOkResponse({ type: TitularFichaDto })
+  editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarTagDto): Promise<TitularFichaDto> {
+    return this.titulares.editarTag(id, d);
+  }
+
+  @Post(':id/estado')
+  @HttpCode(200)
+  @Permiso('tag.estadoAdmin')
+  @ApiOkResponse({ type: TagVistaDto })
+  estado(@Param('id', ParseUUIDPipe) id: string, @Body() d: CambiarEstadoTagDto): Promise<TagVistaDto> {
+    return this.titulares.cambiarEstado(id, d);
+  }
+
+  @Get(':id/historial')
+  @Permiso('tag.estadoAdmin')
+  @ApiOkResponse({ type: [HistorialTagDto] })
+  historial(@Param('id', ParseUUIDPipe) id: string): Promise<HistorialTagDto[]> {
+    return this.titulares.historial(id);
+  }
+}
+
+@Module({ imports: [CatalogosModule], controllers: [TitularesController, VehiculosController, TagsController], providers: [TitularesService], exports: [TitularesService] })
+export class TitularesModule {}

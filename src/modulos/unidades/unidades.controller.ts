@@ -1,0 +1,121 @@
+import { Body, Controller, Get, Inject, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { ApiOkResponse } from '@nestjs/swagger';
+import type { Config } from '../../comun/config';
+import { Permiso } from '../../comun/decoradores';
+import { ErrorApi } from '../../comun/error-api';
+import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { Calle, Tag, Titular, Unidad } from '../../db/entidades';
+import { BitacoraService } from '../bitacora/bitacora.service';
+import { contextoEstado, vistaTag } from '../titulares/estado-tags';
+import { CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+
+/** Unidades (REQ-111 a REQ-113): la clave es `<calle>-<edificio>-<interior>` y es única por privada. */
+@Injectable()
+export class UnidadesService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    private readonly bitacora: BitacoraService,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  private get m() {
+    return this.contexto.manager();
+  }
+  private get privadaId(): string {
+    return this.contexto.sesion().privadaActivaId as string;
+  }
+
+  private async datos(calleId: string, edificio: string | undefined | null, interior: string) {
+    const calle = await this.m.findOneBy(Calle, { id: calleId, privadaId: this.privadaId });
+    if (!calle) throw NO_ENCONTRADO();
+    const edificioNorm = normalizarEdificio(edificio ?? '');
+    const interiorNorm = normalizarInterior(interior);
+    if (interiorNorm === '') {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'interior', codigo: 'invalido', mensaje: 'El depto o casa es obligatorio.' }] });
+    }
+    return {
+      calleId,
+      edificio: edificio?.trim() || null,
+      interior: interior.trim(),
+      clave: claveUnidad(calle.claveCorta, edificioNorm, interiorNorm),
+      busqueda: normalizarTexto(`${calle.nombre} ${edificio ?? ''} ${interior}`),
+    };
+  }
+
+  private async sinDuplicado(clave: string, excepto?: string): Promise<void> {
+    const otra = await this.m.findOneBy(Unidad, { privadaId: this.privadaId, clave });
+    if (otra && otra.id !== excepto) {
+      throw new ErrorApi(409, 'UNIDAD_DUPLICADA', `Ya existe la unidad ${otra.clave}.`, { detalles: { existente: { id: otra.id, clave: otra.clave } } });
+    }
+  }
+
+  async crear(d: CrearUnidadDto): Promise<UnidadCreadaDto> {
+    const s = this.contexto.sesion();
+    const datos = await this.datos(d.calleId, d.edificio, d.interior);
+    await this.sinDuplicado(datos.clave);
+    const id = (await this.m.insert(Unidad, { ...datos, empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId })).identifiers[0].id as string;
+    await this.bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { clave: datos.clave } });
+    return { id, clave: datos.clave };
+  }
+
+  async editar(id: string, d: EditarUnidadDto): Promise<UnidadCreadaDto> {
+    const actual = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
+    if (!actual) throw NO_ENCONTRADO();
+    const datos = await this.datos(d.calleId ?? actual.calleId, d.edificio ?? actual.edificio, d.interior ?? actual.interior);
+    await this.sinDuplicado(datos.clave, id);
+    await this.m.update(Unidad, { id }, { ...datos, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    await this.bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes: { clave: actual.clave }, despues: { clave: datos.clave } });
+    return { id, clave: datos.clave };
+  }
+
+  /** REQ-113: los titulares de la unidad con sus TAGs y su estado de cobranza. */
+  async ficha(id: string): Promise<UnidadFichaDto> {
+    const u = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
+    if (!u) throw NO_ENCONTRADO();
+    const ce = await contextoEstado(this.m, this.privadaId, this.config);
+    const calle = await this.m.findOneByOrFail(Calle, { id: u.calleId });
+    const titulares = await this.m.find(Titular, { where: { unidadId: id }, order: { nombre: 'ASC' } });
+    const tags = await this.m.find(Tag, { where: { unidadId: id }, order: { numero: 'ASC' } });
+    return {
+      id: u.id,
+      clave: u.clave,
+      calle: calle.nombre,
+      edificio: u.edificio,
+      interior: u.interior,
+      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce)) })),
+    };
+  }
+}
+
+@Controller('unidades')
+export class UnidadesController {
+  constructor(private readonly unidades: UnidadesService) {}
+
+  @Post()
+  @Permiso('titular.alta')
+  @ApiOkResponse({ type: UnidadCreadaDto })
+  crear(@Body() d: CrearUnidadDto): Promise<UnidadCreadaDto> {
+    return this.unidades.crear(d);
+  }
+
+  @Get(':id')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: UnidadFichaDto })
+  ficha(@Param('id', ParseUUIDPipe) id: string): Promise<UnidadFichaDto> {
+    return this.unidades.ficha(id);
+  }
+
+  @Patch(':id')
+  @Permiso('titular.editar')
+  @ApiOkResponse({ type: UnidadCreadaDto })
+  editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarUnidadDto): Promise<UnidadCreadaDto> {
+    return this.unidades.editar(id, d);
+  }
+}
+
+@Module({ controllers: [UnidadesController], providers: [UnidadesService] })
+export class UnidadesModule {}
