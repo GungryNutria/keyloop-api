@@ -25,11 +25,11 @@ class VariablesEntorno {
   KEYLOOP_HOY?: string;
 
   @IsOptional()
-  @Matches(/^[1-9]d{0,2}$/, { message: 'debe ser un número de horas' })
+  @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de horas' })
   SESION_INACTIVIDAD_HORAS?: string;
 
   @IsOptional()
-  @Matches(/^[1-9]d{0,2}$/, { message: 'debe ser un número de horas' })
+  @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de horas' })
   SESION_VIDA_MAXIMA_HORAS?: string;
 }
 
