@@ -23,6 +23,14 @@ class VariablesEntorno {
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'debe ser AAAA-MM-DD' })
   KEYLOOP_HOY?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]d{0,2}$/, { message: 'debe ser un número de horas' })
+  SESION_INACTIVIDAD_HORAS?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9]d{0,2}$/, { message: 'debe ser un número de horas' })
+  SESION_VIDA_MAXIMA_HORAS?: string;
 }
 
 export interface Config {
@@ -33,6 +41,10 @@ export interface Config {
   appOrigen: string;
   /** Fecha fija (AAAA-MM-DD) solo para pruebas; siempre undefined en producción. */
   keyloopHoy: string | undefined;
+  /** Horas sin actividad antes de cerrar la sesión (P2-7: 4). */
+  sesionInactividadHoras: number;
+  /** Vida máxima de una sesión en horas (P2-7: 14, cubre un turno de 11 a 21 h). */
+  sesionVidaMaximaHoras: number;
 }
 
 /** Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. */
@@ -52,5 +64,7 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
     databaseUrlMigraciones: vars.DATABASE_URL_MIGRACIONES,
     appOrigen: vars.APP_ORIGEN,
     keyloopHoy: vars.APP_ENV === 'production' ? undefined : vars.KEYLOOP_HOY,
+    sesionInactividadHoras: Number(vars.SESION_INACTIVIDAD_HORAS ?? 4),
+    sesionVidaMaximaHoras: Number(vars.SESION_VIDA_MAXIMA_HORAS ?? 14),
   };
 }

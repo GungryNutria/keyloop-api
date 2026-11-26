@@ -1,0 +1,30 @@
+import { Global, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { cargarConfig, Config } from '../comun/config';
+import { AccesoDb } from './acceso';
+import { ContextoSolicitud } from './contexto-solicitud';
+import { crearDataSourceApp } from './data-source';
+
+export const CONFIG = 'CONFIG';
+
+@Global()
+@Module({
+  providers: [
+    { provide: CONFIG, useFactory: (): Config => cargarConfig(process.env) },
+    {
+      provide: DataSource,
+      inject: [CONFIG],
+      useFactory: async (config: Config) => crearDataSourceApp(config.databaseUrl).initialize(),
+    },
+    AccesoDb,
+    ContextoSolicitud,
+  ],
+  exports: [CONFIG, DataSource, AccesoDb, ContextoSolicitud],
+})
+export class DbModule implements OnApplicationShutdown {
+  constructor(@Inject(DataSource) private readonly ds: DataSource) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    if (this.ds.isInitialized) await this.ds.destroy();
+  }
+}

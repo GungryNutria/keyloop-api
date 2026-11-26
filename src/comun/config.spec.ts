@@ -14,6 +14,12 @@ describe('cargarConfig', () => {
     expect(c.appOrigen).toBe('http://localhost:5173');
   });
 
+  it('la sesión dura 4 h de inactividad y 14 h como máximo, y es configurable', () => {
+    expect(cargarConfig(base)).toMatchObject({ sesionInactividadHoras: 4, sesionVidaMaximaHoras: 14 });
+    expect(cargarConfig({ ...base, SESION_INACTIVIDAD_HORAS: '2', SESION_VIDA_MAXIMA_HORAS: '10' })).toMatchObject({ sesionInactividadHoras: 2, sesionVidaMaximaHoras: 10 });
+    expect(() => cargarConfig({ ...base, SESION_VIDA_MAXIMA_HORAS: '0' })).toThrow(/SESION_VIDA_MAXIMA_HORAS/);
+  });
+
   it('falla juntando todos los problemas', () => {
     expect(() => cargarConfig({ APP_ENV: 'otro' })).toThrow(/APP_ENV.*DATABASE_URL.*APP_ORIGEN/s);
   });

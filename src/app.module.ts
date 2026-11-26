@@ -1,5 +1,23 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { OrigenGuard, PermisoGuard, SesionGuard } from './comun/guards';
+import { TransaccionInterceptor } from './comun/transaccion.interceptor';
+import { DbModule } from './db/db.module';
+import { AuthModule } from './modulos/auth/auth.module';
+import { BitacoraModule } from './modulos/bitacora/bitacora.module';
+import { PlataformaModule } from './modulos/plataforma/plataforma.controller';
+import { PrivadasModule } from './modulos/privadas/privadas.controller';
 import { SaludModule } from './modulos/salud/salud.module';
+import { UsuariosModule } from './modulos/usuarios/usuarios.controller';
 
-@Module({ imports: [SaludModule] })
+@Module({
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PlataformaModule, PrivadasModule],
+  providers: [
+    // El orden importa: origen (CSRF), sesión y permiso; después la transacción con el contexto de RLS.
+    { provide: APP_GUARD, useClass: OrigenGuard },
+    { provide: APP_GUARD, useClass: SesionGuard },
+    { provide: APP_GUARD, useClass: PermisoGuard },
+    { provide: APP_INTERCEPTOR, useClass: TransaccionInterceptor },
+  ],
+})
 export class AppModule {}

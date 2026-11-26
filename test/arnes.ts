@@ -1,4 +1,11 @@
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomBytes } from 'node:crypto';
+import { Client } from 'pg';
+import request from 'supertest';
 import { DataSource, EntityManager } from 'typeorm';
+import { configurarApp } from '../src/app';
+import { AppModule } from '../src/app.module';
 import { ContextoDb } from '../src/db/contexto';
 import { ENTIDADES } from '../src/db/entidades';
 import { NombresSnake } from '../src/db/nombres-snake';
@@ -41,4 +48,66 @@ export async function probar<T>(ds: DataSource, ctx: ContextoDb, fn: (m: EntityM
     if (qr.isTransactionActive) await qr.rollbackTransaction();
     await qr.release();
   }
+}
+
+// --- Base aislada y app HTTP, para pruebas que escriben ---
+
+/** Copia F1 en una base propia (plantilla `keyloop_plantilla`) para que las pruebas que escriben no se pisen. */
+export async function baseAislada(): Promise<{ urlApp: string; urlOwner: string; destruir: () => Promise<void> }> {
+  const admin = new Client({ connectionString: process.env.TEST_PG_ADMIN_URL_USADA });
+  await admin.connect();
+  const nombre = `keyloop_t_${randomBytes(5).toString('hex')}`;
+  // Postgres solo deja copiar una plantilla a la vez: se serializa con un candado.
+  await admin.query('SELECT pg_advisory_lock(424242)');
+  try {
+    await admin.query(`CREATE DATABASE ${nombre} TEMPLATE keyloop_plantilla OWNER keyloop_owner`);
+  } finally {
+    await admin.query('SELECT pg_advisory_unlock(424242)');
+  }
+  const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', `${rol}`).replace(/\/keyloop_test$/, `/${nombre}`);
+  return {
+    urlApp: url('keyloop_app:app'),
+    urlOwner: url('keyloop_owner:owner'),
+    destruir: async () => {
+      await admin.query(`DROP DATABASE IF EXISTS ${nombre} WITH (FORCE)`);
+      await admin.end();
+    },
+  };
+}
+
+export const ORIGEN = 'http://localhost:5173';
+export const PASSWORD = 'demo-f1-no-real';
+
+export async function appHttp(urlApp: string): Promise<INestApplication> {
+  Object.assign(process.env, { APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN });
+  const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const app = mod.createNestApplication({ logger: false });
+  configurarApp(app);
+  await app.init();
+  return app;
+}
+
+type Metodo = 'get' | 'post' | 'put' | 'patch' | 'delete';
+
+/** Cliente HTTP con la cookie de sesión y el Origin de la web. */
+export function cliente(app: INestApplication, cookie?: string, origen: string | null = ORIGEN) {
+  const base = (m: Metodo, url: string) => {
+    let r = request(app.getHttpServer())[m](url);
+    if (origen) r = r.set('Origin', origen);
+    if (cookie) r = r.set('Cookie', cookie);
+    return r;
+  };
+  return {
+    get: (u: string) => base('get', u),
+    post: (u: string, b?: object) => base('post', u).send(b),
+    put: (u: string, b?: object) => base('put', u).send(b),
+    patch: (u: string, b?: object) => base('patch', u).send(b),
+    delete: (u: string) => base('delete', u),
+  };
+}
+
+export async function entrar(app: INestApplication, usuario: string, contrasena = PASSWORD) {
+  const res = await cliente(app).post('/api/v1/sesion', { usuario, contrasena });
+  const setCookie = (res.headers['set-cookie'] as unknown as string[] | undefined)?.[0];
+  return { res, cookie: setCookie?.split(';')[0], setCookie, api: cliente(app, setCookie?.split(';')[0]) };
 }

@@ -4,6 +4,7 @@ import { crearDs } from './arnes';
 import { sembrarF1 } from './escenarios/f1';
 import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-restricciones';
 import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
+import { Acceso1795716600000 } from '../src/db/migraciones/1795716600000-acceso';
 import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
 
 const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8' }).trim();
@@ -41,6 +42,7 @@ export default async function globalSetup(): Promise<void> {
 
   const c = new Client({ connectionString: admin });
   await c.connect();
+  await c.query('DROP DATABASE IF EXISTS keyloop_plantilla');
   await c.query('DROP DATABASE IF EXISTS keyloop_test');
   await c.query('DROP ROLE IF EXISTS keyloop_app');
   await c.query('DROP ROLE IF EXISTS keyloop_owner');
@@ -49,13 +51,14 @@ export default async function globalSetup(): Promise<void> {
   await c.query('CREATE DATABASE keyloop_test OWNER keyloop_owner');
   await c.end();
 
+  process.env.TEST_PG_ADMIN_URL_USADA = admin;
   const base = new URL(admin);
   const url = (u: string, p: string) => `postgres://${u}:${p}@${base.host}/keyloop_test`;
   process.env.TEST_DB_OWNER_URL = url('keyloop_owner', 'owner');
   process.env.TEST_DB_APP_URL = url('keyloop_app', 'app');
 
   const owner = crearDs(process.env.TEST_DB_OWNER_URL, 2);
-  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000] });
+  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000] });
   await owner.initialize();
   await owner.runMigrations({ transaction: 'each' });
   await owner.destroy();
@@ -65,4 +68,10 @@ export default async function globalSetup(): Promise<void> {
   await app.initialize();
   process.env.TEST_F1_IDS = JSON.stringify(await sembrarF1(app));
   await app.destroy();
+
+  // Plantilla intacta de F1: cada prueba que escribe copia esta base (ver baseAislada en arnes.ts).
+  const c2 = new Client({ connectionString: admin });
+  await c2.connect();
+  await c2.query('CREATE DATABASE keyloop_plantilla TEMPLATE keyloop_test OWNER keyloop_owner');
+  await c2.end();
 }

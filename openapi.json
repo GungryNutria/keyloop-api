@@ -1,0 +1,911 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "SaludController_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Salud"
+        ]
+      }
+    },
+    "/api/v1/sesion": {
+      "post": {
+        "operationId": "AuthController_entrar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SesionVistaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      },
+      "get": {
+        "operationId": "AuthController_actual_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SesionVistaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      },
+      "delete": {
+        "operationId": "AuthController_salir_v1",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/sesion/privada": {
+      "put": {
+        "operationId": "AuthController_elegirPrivada_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ElegirPrivadaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SesionVistaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/bitacora": {
+      "get": {
+        "operationId": "BitacoraController_listar_v1",
+        "parameters": [
+          {
+            "name": "entidad",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entidadId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "desde",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasta",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaBitacoraDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Bitacora"
+        ]
+      }
+    },
+    "/api/v1/usuarios": {
+      "get": {
+        "operationId": "UsuariosController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UsuarioDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Usuarios"
+        ]
+      },
+      "post": {
+        "operationId": "UsuariosController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearUsuarioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Usuarios"
+        ]
+      }
+    },
+    "/api/v1/usuarios/{id}": {
+      "patch": {
+        "operationId": "UsuariosController_editar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarUsuarioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Usuarios"
+        ]
+      }
+    },
+    "/api/v1/plataforma/empresas": {
+      "get": {
+        "operationId": "PlataformaController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmpresaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Plataforma"
+        ]
+      },
+      "post": {
+        "operationId": "PlataformaController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearEmpresaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdCreadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Plataforma"
+        ]
+      }
+    },
+    "/api/v1/plataforma/empresas/{id}/privadas": {
+      "get": {
+        "operationId": "PlataformaController_listarPrivadas_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PrivadaEmpresaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Plataforma"
+        ]
+      },
+      "post": {
+        "operationId": "PlataformaController_crearPrivada_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearPrivadaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdCreadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Plataforma"
+        ]
+      }
+    },
+    "/api/v1/privadas": {
+      "get": {
+        "operationId": "PrivadasController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PrivadaSesionDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Privadas"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Keyloop API",
+    "description": "Contrato de /api/v1. Los errores son { codigo, mensaje, campos?, detalles? }.",
+    "version": "1",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "cookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-keyloop"
+      }
+    },
+    "schemas": {
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "usuario": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "contrasena": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "usuario",
+          "contrasena"
+        ]
+      },
+      "UsuarioSesionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "rol": {
+            "type": "string",
+            "enum": [
+              "cajero",
+              "supervisor",
+              "administrador",
+              "operador"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "rol"
+        ]
+      },
+      "EmpresaSesionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "PrivadaSesionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "PrivadaActivaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tieneLogo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tieneLogo"
+        ]
+      },
+      "SesionVistaDto": {
+        "type": "object",
+        "properties": {
+          "usuario": {
+            "$ref": "#/components/schemas/UsuarioSesionDto"
+          },
+          "empresa": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmpresaSesionDto"
+              }
+            ]
+          },
+          "privadas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivadaSesionDto"
+            }
+          },
+          "privadaActiva": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PrivadaActivaDto"
+              }
+            ]
+          },
+          "requiereElegirPrivada": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "usuario",
+          "empresa",
+          "privadas",
+          "privadaActiva",
+          "requiereElegirPrivada"
+        ]
+      },
+      "ElegirPrivadaDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "privadaId"
+        ]
+      },
+      "EntradaBitacoraDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "number"
+          },
+          "en": {
+            "type": "string"
+          },
+          "usuarioId": {
+            "type": "string"
+          },
+          "autorizoId": {
+            "type": "string",
+            "nullable": true
+          },
+          "privadaId": {
+            "type": "string",
+            "nullable": true
+          },
+          "entidad": {
+            "type": "string"
+          },
+          "entidadId": {
+            "type": "string"
+          },
+          "accion": {
+            "type": "string"
+          },
+          "antes": {
+            "type": "object"
+          },
+          "despues": {
+            "type": "object"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "en",
+          "usuarioId",
+          "autorizoId",
+          "privadaId",
+          "entidad",
+          "entidadId",
+          "accion",
+          "antes",
+          "despues",
+          "motivo"
+        ]
+      },
+      "PaginaBitacoraDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntradaBitacoraDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "pagina",
+          "tamano"
+        ]
+      },
+      "UsuarioDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "usuario": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "rol": {
+            "enum": [
+              "cajero",
+              "supervisor",
+              "administrador"
+            ],
+            "type": "string"
+          },
+          "activo": {
+            "type": "boolean"
+          },
+          "privadaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "usuario",
+          "nombre",
+          "rol",
+          "activo",
+          "privadaIds"
+        ]
+      },
+      "CrearUsuarioDto": {
+        "type": "object",
+        "properties": {
+          "usuario": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "rol": {
+            "type": "string",
+            "enum": [
+              "administrador",
+              "supervisor",
+              "cajero"
+            ]
+          },
+          "privadaIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "contrasena": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "usuario",
+          "nombre",
+          "rol",
+          "contrasena"
+        ]
+      },
+      "EditarUsuarioDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "rol": {
+            "type": "string",
+            "enum": [
+              "administrador",
+              "supervisor",
+              "cajero"
+            ]
+          },
+          "privadaIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "contrasena": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 200
+          },
+          "activo": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EmpresaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "estado"
+        ]
+      },
+      "PrimerAdminDto": {
+        "type": "object",
+        "properties": {
+          "usuario": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "contrasenaInicial": {
+            "type": "string",
+            "minLength": 10
+          }
+        },
+        "required": [
+          "usuario",
+          "nombre",
+          "contrasenaInicial"
+        ]
+      },
+      "CrearEmpresaDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "admin": {
+            "$ref": "#/components/schemas/PrimerAdminDto"
+          }
+        },
+        "required": [
+          "nombre",
+          "admin"
+        ]
+      },
+      "IdCreadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "PrivadaEmpresaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "organizacionCarga": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "estado",
+          "organizacionCarga"
+        ]
+      },
+      "CrearPrivadaDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "organizacionCarga": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "zonaHoraria": {
+            "type": "string"
+          },
+          "folioInicial": {
+            "type": "number",
+            "minimum": 1
+          },
+          "modalidadCobro": {
+            "type": "string"
+          },
+          "copiarConfiguracionDe": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "nombre",
+          "organizacionCarga",
+          "zonaHoraria",
+          "folioInicial",
+          "modalidadCobro"
+        ]
+      }
+    }
+  }
+}
