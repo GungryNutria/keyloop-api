@@ -50,6 +50,14 @@ describe('esquema: llaves compuestas, CHECKs y funciones', () => {
     await expect(enNorte(cambia(['transferencia'], 'transferencia'))).resolves.toBeDefined();
   });
 
+  it('REQ-96: el tope de vigencia escolar es de 12 meses por omisión y debe estar entre 1 y 24', async () => {
+    const tope = (n: number) => (m: EntityManager) => m.update(Privada, { id: norte }, { topeVigenciaEscolarMeses: n });
+    expect((await enNorte((m) => m.findOneByOrFail(Privada, { id: norte }))) as Privada).toMatchObject({ topeVigenciaEscolarMeses: 12 });
+    await expect(enNorte(tope(0))).rejects.toThrow(/privadas_tope_vigencia_ck/);
+    await expect(enNorte(tope(25))).rejects.toThrow(/privadas_tope_vigencia_ck/);
+    await expect(enNorte(tope(24))).resolves.toBeDefined();
+  });
+
   it('un residente necesita unidad y tenencia', async () => {
     await expect(
       enNorte((m) => m.insert(Titular, { empresaId: accesosDemo, privadaId: norte, tipo: 'residente', nombre: 'Sin unidad', busqueda: 'x' })),
@@ -93,13 +101,14 @@ describe('esquema: llaves compuestas, CHECKs y funciones', () => {
     const nueva = '00000000-0000-4000-8000-0000000000aa';
     const resultado = await probar(ds, op, async (m) => {
       await m.query("INSERT INTO privadas (id, empresa_id, nombre, organizacion_carga) VALUES ($1, $2, 'Demo Oriente', 'ORIENTE')", [nueva, accesosDemo]);
+      await m.query('UPDATE privadas SET tope_vigencia_escolar_meses = 6 WHERE id = $1', [sur]);
       await m.query('SELECT copiar_configuracion($1, $2)', [sur, nueva]);
-      const [p] = await m.query('SELECT metodos_pago_activos AS m, metodo_pago_omision AS o FROM privadas WHERE id = $1', [nueva]);
+      const [p] = await m.query('SELECT metodos_pago_activos AS m, metodo_pago_omision AS o, tope_vigencia_escolar_meses AS tope FROM privadas WHERE id = $1', [nueva]);
       const [{ t }] = await m.query('SELECT count(*)::int AS t FROM tarifas WHERE privada_id = $1', [nueva]);
       const [{ tit }] = await m.query('SELECT count(*)::int AS tit FROM titulares WHERE privada_id = $1', [nueva]);
       return { p, t, tit };
     });
-    expect(resultado).toEqual({ p: { m: ['efectivo', 'tarjeta', 'transferencia'], o: 'tarjeta' }, t: 1, tit: 0 });
+    expect(resultado).toEqual({ p: { m: ['efectivo', 'tarjeta', 'transferencia'], o: 'tarjeta', tope: 6 }, t: 1, tit: 0 });
     await expect(probar(ds, op, (m) => m.query('SELECT copiar_configuracion($1, $2)', [norte, poniente]))).rejects.toThrow(/misma empresa/);
     expect(otraEmpresaDemo).toBeDefined();
   });

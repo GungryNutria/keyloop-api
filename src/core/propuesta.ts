@@ -1,7 +1,7 @@
 import { estadoCobranza } from './estado-cobranza';
-import { diferenciaMeses, Fecha, Mes, normalizarMes, siguienteMes } from './meses';
-import { Ciclo, cicloPropuesto } from './precios';
-import type { TagCobro } from './ticket';
+import { diferenciaMeses, Fecha, Mes, normalizarMes, siguienteMes, sumarMeses } from './meses';
+import { Ciclo, cicloQueContiene, rangoVigenciaEscolar } from './precios';
+import { inicioAnualidad, mesesVencidos, TagCobro } from './ticket';
 import type { EstadoCobranza } from './tipos';
 
 export interface TagParaPropuesta extends TagCobro {
@@ -16,8 +16,10 @@ export interface ItemPropuesta {
   /** Mensual: primer mes propuesto y cuántos. */
   desde: Mes | null;
   meses: number;
-  /** Ciclo propuesto; null si no hay ciclo configurado (el cobro se rechaza con SIN_CICLO). */
-  ciclo: Ciclo | null;
+  /** Ciclo escolar: fin del ciclo configurado que contiene el inicio de la nueva vigencia; null si no hay (REQ-96). */
+  vigenteHastaSugerida: Fecha | null;
+  /** Ciclo escolar: rango permitido de "Vigente hasta". */
+  rango: { min: Fecha; max: Fecha } | null;
 }
 
 export interface ContextoPropuesta {
@@ -25,6 +27,8 @@ export interface ContextoPropuesta {
   mesesGracia: number;
   diasAviso: number;
   ciclos: readonly Ciclo[];
+  /** `privadas.tope_vigencia_escolar_meses` (12 por omisión). */
+  topeVigenciaEscolarMeses: number;
 }
 
 /**
@@ -52,11 +56,24 @@ export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPr
   return (deudores.length > 0 ? deudores : cobrables).map(({ t, estado }): ItemPropuesta => {
     const base = { tagId: t.tagId, numero: t.numero, estado };
     if (t.tipoTitular === 'escolar') {
-      return { ...base, esquema: 'ciclo', desde: null, meses: 0, ciclo: cicloPropuesto(ctx.ciclos, ctx.hoy, t.pagadoHasta) ?? null };
+      const { inicio, min, max } = rangoVigenciaEscolar(t.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses);
+      return { ...base, esquema: 'ciclo', desde: null, meses: 0, vigenteHastaSugerida: cicloQueContiene(ctx.ciclos, inicio)?.fin ?? null, rango: { min, max } };
     }
-    if (t.pagadoHasta === null) return { ...base, esquema: 'mensual', desde: mesHoy, meses: 1, ciclo: null };
+    if (t.pagadoHasta === null) return { ...base, esquema: 'mensual', desde: mesHoy, meses: 1, vigenteHastaSugerida: null, rango: null };
     const desde = siguienteMes(normalizarMes(t.pagadoHasta));
     const meses = Math.max(1, diferenciaMeses(desde, mesHoy) + 1);
-    return { ...base, esquema: 'mensual', desde, meses, ciclo: null };
+    return { ...base, esquema: 'mensual', desde, meses, vigenteHastaSugerida: null, rango: null };
   });
+}
+
+export interface PropuestaAnualidad {
+  /** Mensualidades vencidas que van antes de la anualidad (REQ-59); null si no hay. */
+  vencidas: { desde: Mes; meses: number } | null;
+  anual: { desde: Mes; hasta: Mes };
+}
+
+/** Lo que arma el ticket cuando el cajero elige anualidad para un residente (REQ-59, AC-119). */
+export function proponerAnualidad(tag: TagCobro, hoy: Fecha): PropuestaAnualidad {
+  const desde = inicioAnualidad(tag.pagadoHasta, hoy);
+  return { vencidas: mesesVencidos(tag.pagadoHasta, hoy), anual: { desde, hasta: sumarMeses(desde, 11) } };
 }

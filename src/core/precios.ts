@@ -1,5 +1,5 @@
 import type { Centavos } from './dinero';
-import { Fecha, Mes, normalizarMes } from './meses';
+import { Fecha, Mes, normalizarMes, sumarDias, sumarMesesFecha, ultimoDiaDelMes } from './meses';
 import type { Metodo, TipoTitular } from './tipos';
 
 export interface Tarifa {
@@ -53,13 +53,24 @@ export function mesesCobradosAnualidad(tarifa: Tarifa, metodo: Metodo, sinPromoc
   return pierde ? 12 : tarifa.anualidadMesesCobrados;
 }
 
-/**
- * Ciclo propuesto (REQ-96): el que está en curso o, si ya está pagado, el siguiente.
- * Si ninguno cubre la fecha ni viene después, devuelve undefined (el cobro se rechaza con SIN_CICLO).
- */
-export function cicloPropuesto(ciclos: readonly Ciclo[], hoy: Fecha, pagadoHasta: Mes | Fecha | null): Ciclo | undefined {
-  const pagado = pagadoHasta === null ? null : normalizarMes(pagadoHasta);
-  return [...ciclos]
-    .sort((a, b) => a.inicio.localeCompare(b.inicio))
-    .find((c) => c.fin >= hoy && (pagado === null || normalizarMes(c.fin) > pagado));
+/** Ciclo configurado que contiene la fecha (REQ-95: solo sirve para sugerir "Vigente hasta"). */
+export function cicloQueContiene(ciclos: readonly Ciclo[], fecha: Fecha): Ciclo | undefined {
+  return ciclos.find((c) => c.inicio <= fecha && fecha <= c.fin);
+}
+
+export interface RangoVigencia {
+  /** Inicio de la nueva vigencia: el día siguiente al pagado hasta, u hoy si no tiene pago o ya venció. */
+  inicio: Fecha;
+  /** Primer día permitido para "Vigente hasta": posterior a hoy y al fin del pagado hasta actual. */
+  min: Fecha;
+  /** Último día permitido: el inicio más N meses (REQ-96). */
+  max: Fecha;
+}
+
+/** Rango permitido de "Vigente hasta" de un TAG escolar (REQ-96). */
+export function rangoVigenciaEscolar(pagadoHasta: Mes | Fecha | null, hoy: Fecha, topeMeses: number): RangoVigencia {
+  const finPagado = pagadoHasta === null ? null : ultimoDiaDelMes(normalizarMes(pagadoHasta));
+  const inicio = finPagado !== null && finPagado >= hoy ? sumarDias(finPagado, 1) : hoy;
+  const base = finPagado !== null && finPagado > hoy ? finPagado : hoy;
+  return { inicio, min: sumarDias(base, 1), max: sumarMesesFecha(inicio, topeMeses) };
 }

@@ -18,6 +18,10 @@ export class Privada extends DeEmpresa {
   @Column('text')
   nombre!: string;
 
+  /** REQ-96: tope de "Vigente hasta" de un escolar, en meses desde el inicio de la nueva vigencia (1 a 24). */
+  @Column({ type: 'int', default: 12 })
+  topeVigenciaEscolarMeses!: number;
+
   /** REQ-124: métodos de pago activos (al menos uno) y el que viene preseleccionado. */
   @Column({ type: 'text', array: true, default: () => "'{efectivo,tarjeta}'" })
   metodosPagoActivos!: string[];

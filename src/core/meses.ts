@@ -6,6 +6,11 @@ export type Fecha = string;
 const RE_MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const RE_FECHA = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
+export function esFecha(x: string): boolean {
+  if (!RE_FECHA.test(x)) return false;
+  return ultimoDiaDelMes(x.slice(0, 7)) >= x;
+}
+
 export function esMes(x: string): boolean {
   return RE_MES.test(x);
 }
@@ -65,4 +70,16 @@ function aMs(f: Fecha): number {
 /** Días de `a` a `b` (positivo si b es posterior). */
 export function diasEntre(a: Fecha, b: Fecha): number {
   return Math.round((aMs(b) - aMs(a)) / 86_400_000);
+}
+
+/** Suma `n` días a una fecha. */
+export function sumarDias(f: Fecha, n: number): Fecha {
+  return new Date(aMs(f) + n * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Suma `n` meses a una fecha; si el día no existe en el mes de llegada, queda el último día de ese mes. */
+export function sumarMesesFecha(f: Fecha, n: number): Fecha {
+  const mes = sumarMeses(f.slice(0, 7), n);
+  const dia = Math.min(Number(f.slice(8)), Number(ultimoDiaDelMes(mes).slice(8)));
+  return `${mes}-${String(dia).padStart(2, '0')}`;
 }

@@ -123,6 +123,10 @@ export class TicketRenglon extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   cicloId!: string | null;
 
+  /** Fecha que eligió el cajero en un renglón de ciclo escolar (REQ-96). */
+  @Column({ type: 'date', nullable: true })
+  vigenteHasta!: string | null;
+
   @Column({ type: 'int', default: 1 })
   cantidad!: number;
 
