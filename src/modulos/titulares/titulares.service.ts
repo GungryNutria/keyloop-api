@@ -163,7 +163,7 @@ export class TitularesService {
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
     const id = randomUUID();
     await this.m.insert(Titular, {
-      ...base, id, tipo: d.tipo, nombre: d.nombre.trim(), busqueda: normalizarTexto(`${d.nombre} ${soloDigitos(d.celular ?? '')}`),
+      ...base, id, tipo: d.tipo, nombre: d.nombre.trim(), busqueda: normalizarTexto(`${d.nombre} ${d.razonSocial ?? ''} ${d.alumno ?? ''} ${soloDigitos(d.celular ?? '')}`),
       celular: soloDigitos(d.celular as string), correo: lleno(d.correo) ? d.correo : null, unidadId: unidad?.id ?? null,
       tenencia: d.tipo === 'residente' ? (d.tenencia as string) : null, razonSocial: d.razonSocial ?? null, conFactura: d.conFactura ?? false,
       escuela: d.escuela ?? null, puesto: d.puesto ?? null, alumno: d.alumno ?? null, nivel: d.nivel ?? null,
@@ -280,8 +280,8 @@ export class TitularesService {
     }
     if (d.celular !== undefined) cambios.celular = soloDigitos(d.celular);
     if (unidad) cambios.unidadId = unidad.id;
-    if (d.nombre !== undefined || d.celular !== undefined) {
-      cambios.busqueda = normalizarTexto(`${d.nombre ?? actual.nombre} ${cambios.celular ?? actual.celular ?? ''}`);
+    if (['nombre', 'celular', 'razonSocial', 'alumno'].some((k) => (d as Record<string, unknown>)[k] !== undefined)) {
+      cambios.busqueda = normalizarTexto(`${d.nombre ?? actual.nombre} ${d.razonSocial ?? actual.razonSocial ?? ''} ${d.alumno ?? actual.alumno ?? ''} ${cambios.celular ?? actual.celular ?? ''}`);
     }
     await this.m.update(Titular, { id }, cambios as object);
     // Los TAGs que tenían la unidad del titular siguen a su titular (REQ-112).

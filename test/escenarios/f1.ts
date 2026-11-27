@@ -112,7 +112,7 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
 
     const titular = (clave: string, nombre: string, tipo: string, extra: Partial<Titular> = {}) => {
       titulares[clave] = id();
-      return { id: titulares[clave], ...base, tipo, nombre, busqueda: normalizarTexto(nombre), ...extra } as Titular;
+      return { id: titulares[clave], ...base, tipo, nombre, busqueda: normalizarTexto(`${nombre} ${extra.razonSocial ?? ''} ${extra.alumno ?? ''} ${extra.celular ?? ''}`), ...extra } as Titular;
     };
     await m.insert(Titular, [
       titular('maria', 'María Ejemplo', 'residente', { unidadId: unidadA, tenencia: 'propietario', celular: '8710000001' }),

@@ -42,7 +42,7 @@ export class UnidadesService {
       edificio: edificio?.trim() || null,
       interior: interior.trim(),
       clave: claveUnidad(calle.claveCorta, edificioNorm, interiorNorm),
-      busqueda: normalizarTexto(`${calle.nombre} ${edificio ?? ''} ${interior}`),
+      busqueda: normalizarTexto(`${calle.nombre} ${edificioNorm} ${interiorNorm}`),
     };
   }
 

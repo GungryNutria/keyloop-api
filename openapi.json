@@ -1636,6 +1636,45 @@
           "Tickets"
         ]
       }
+    },
+    "/api/v1/busqueda": {
+      "get": {
+        "operationId": "BusquedaController_buscar_v1",
+        "parameters": [
+          {
+            "name": "q",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "name": "incluirBajas",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaBusquedaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Busqueda"
+        ]
+      }
     }
   },
   "info": {
@@ -4116,6 +4155,83 @@
           "observaciones",
           "anuladoEn",
           "anuladoMotivo"
+        ]
+      },
+      "ResultadoBusquedaDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "ticket",
+              "titular",
+              "tag",
+              "vehiculo",
+              "unidad",
+              "marbete"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "coincide": {
+            "type": "string"
+          },
+          "exacta": {
+            "type": "boolean"
+          },
+          "titularId": {
+            "type": "string",
+            "nullable": true
+          },
+          "titularNombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "tipoTitular": {
+            "type": "string",
+            "nullable": true
+          },
+          "domicilio": {
+            "type": "string",
+            "nullable": true
+          },
+          "numeroDeTags": {
+            "type": "number"
+          },
+          "tagsEnSuspender": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "id",
+          "titulo",
+          "coincide",
+          "exacta",
+          "titularId",
+          "titularNombre",
+          "tipoTitular",
+          "domicilio",
+          "numeroDeTags",
+          "tagsEnSuspender"
+        ]
+      },
+      "RespuestaBusquedaDto": {
+        "type": "object",
+        "properties": {
+          "resultados": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResultadoBusquedaDto"
+            }
+          }
+        },
+        "required": [
+          "resultados"
         ]
       }
     }
