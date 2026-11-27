@@ -1675,6 +1675,192 @@
           "Busqueda"
         ]
       }
+    },
+    "/api/v1/tickets/{id}/solicitar-anulacion": {
+      "post": {
+        "operationId": "AnulacionController_solicitar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarAnulacionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SolicitudCreadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Anulacion"
+        ]
+      }
+    },
+    "/api/v1/solicitudes": {
+      "get": {
+        "operationId": "SolicitudesController_listar_v1",
+        "parameters": [
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pendiente",
+                "aprobada",
+                "rechazada"
+              ]
+            }
+          },
+          {
+            "name": "mias",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaSolicitudesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Solicitudes"
+        ]
+      }
+    },
+    "/api/v1/solicitudes/{id}/aprobar": {
+      "post": {
+        "operationId": "SolicitudesController_aprobar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AprobarDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SolicitudDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Solicitudes"
+        ]
+      }
+    },
+    "/api/v1/solicitudes/{id}/rechazar": {
+      "post": {
+        "operationId": "SolicitudesController_rechazar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RechazarDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SolicitudDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Solicitudes"
+        ]
+      }
     }
   },
   "info": {
@@ -4233,6 +4419,187 @@
         "required": [
           "resultados"
         ]
+      },
+      "SolicitarAnulacionDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "RegresoDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "pagadoHasta"
+        ]
+      },
+      "SolicitudCreadaDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          },
+          "regresos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegresoDto"
+            }
+          }
+        },
+        "required": [
+          "solicitudId",
+          "regresos"
+        ]
+      },
+      "PersonaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "SolicitudDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tipo": {
+            "enum": [
+              "activacion_reposicion",
+              "anulacion",
+              "descuento_libre"
+            ],
+            "type": "string"
+          },
+          "estado": {
+            "enum": [
+              "pendiente",
+              "aprobada",
+              "rechazada"
+            ],
+            "type": "string"
+          },
+          "ticketId": {
+            "type": "string",
+            "nullable": true
+          },
+          "ticketFolio": {
+            "type": "number",
+            "nullable": true
+          },
+          "tagId": {
+            "type": "string",
+            "nullable": true
+          },
+          "tagNumero": {
+            "type": "string",
+            "nullable": true
+          },
+          "motivo": {
+            "type": "string"
+          },
+          "solicitadaPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "resueltaPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDto"
+              }
+            ]
+          },
+          "resueltaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "motivoRechazo": {
+            "type": "string",
+            "nullable": true
+          },
+          "creadaEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "estado",
+          "ticketId",
+          "ticketFolio",
+          "tagId",
+          "tagNumero",
+          "motivo",
+          "solicitadaPor",
+          "resueltaPor",
+          "resueltaEn",
+          "motivoRechazo",
+          "creadaEn"
+        ]
+      },
+      "ListaSolicitudesDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SolicitudDto"
+            }
+          },
+          "pendientes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "pendientes"
+        ]
+      },
+      "AprobarDto": {
+        "type": "object",
+        "properties": {
+          "credenciales": {
+            "type": "object"
+          }
+        }
+      },
+      "RechazarDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "credenciales": {
+            "type": "object"
+          }
+        }
       }
     }
   }

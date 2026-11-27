@@ -11,6 +11,8 @@ export interface EventoBitacora {
   despues?: unknown;
   motivo?: string | null;
   autorizoId?: string | null;
+  /** Quien hizo la acción; por omisión, el usuario de la sesión (en una autorización, quien la solicitó). */
+  usuarioId?: string;
   /** Por omisión, la empresa de la sesión (el operador la indica). */
   empresaId?: string;
   /** Nulo en eventos de empresa (usuarios, logo de empresa). */
@@ -27,7 +29,7 @@ export class BitacoraService {
     await this.contexto.manager().insert(Bitacora, {
       empresaId: e.empresaId ?? (sesion.empresaId as string),
       privadaId: e.privadaId ?? null,
-      usuarioId: sesion.usuarioId,
+      usuarioId: e.usuarioId ?? sesion.usuarioId,
       autorizoId: e.autorizoId ?? null,
       entidad: e.entidad,
       entidadId: e.entidadId,

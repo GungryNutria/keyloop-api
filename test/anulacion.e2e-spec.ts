@@ -1,0 +1,141 @@
+import { escenarioHttp } from './arnes';
+
+describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-72, REQ-86)', () => {
+  let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  const V = '/api/v1';
+  let llave = 0;
+  const tag = (n: string) => e.ids.tags[`norte:${n}`];
+  beforeAll(async () => {
+    e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja2.norte', 'caja.sur']);
+  });
+  afterAll(() => e.cerrar());
+
+  const cobrar = async (u: string, borrador: object, total: number) => {
+    const r = await e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `an-${++llave}`);
+    expect(r.status).toBe(201);
+    return r.body as { id: string; folio: number };
+  };
+  const maria = () => ({ titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }, { tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] });
+  const solicitar = (u: string, ticket: string, motivo?: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo });
+  const aprobar = (u: string, id: string) => e.api(u).post(`${V}/solicitudes/${id}/aprobar`, {});
+  const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
+
+  it('AC-16 y AC-71: caja.norte solicita con motivo; el ticket sigue vigente; super.norte autoriza y los TAGs regresan', async () => {
+    const t = await cobrar('caja.norte', maria(), 36000);
+    expect(t.folio).toBe(40249);
+    const sin = await solicitar('caja.norte', t.id);
+    expect([sin.status, sin.body.codigo]).toEqual([422, 'MOTIVO_REQUERIDO']);
+    expect((await solicitar('caja.norte', t.id, '   ')).body.codigo).toBe('MOTIVO_REQUERIDO');
+
+    const s = await solicitar('caja.norte', t.id, 'monto equivocado');
+    expect(s.status).toBe(201);
+    expect(s.body.regresos).toEqual([
+      { tagId: tag('10000001'), numero: '10000001', pagadoHasta: '2026-11' },
+      { tagId: tag('10000002'), numero: '10000002', pagadoHasta: '2026-09' },
+    ].sort((a, b) => a.numero.localeCompare(b.numero)).map((x) => expect.objectContaining(x)));
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body.estado).toBe('vigente'); // el ticket sigue como estaba
+    expect((await solicitar('caja.norte', t.id, 'otra vez')).body.codigo).toBe('SOLICITUD_PENDIENTE');
+
+    expect((await aprobar('caja.norte', s.body.solicitudId)).status).toBe(403); // no puede autorizar su propia solicitud
+    const ok = await aprobar('super.norte', s.body.solicitudId);
+    expect([ok.status, ok.body.estado, ok.body.resueltaPor.nombre]).toEqual([200, 'aprobada', 'super.norte']);
+
+    const anulado = (await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body;
+    expect([anulado.estado, anulado.anuladoMotivo]).toEqual(['anulado', 'monto equivocado']);
+    expect((await ficha(e.ids.titulares.maria)).tags.map((x: { pagadoHasta: string; estadoCobranza: string }) => [x.pagadoHasta, x.estadoCobranza])).toEqual([['2026-11', 'MOROSO'], ['2026-09', 'SUSPENDER']]);
+
+    const log = await e.api('super.norte').get(`${V}/bitacora?entidad=ticket&entidadId=${t.id}`);
+    expect(log.body.items[0]).toMatchObject({ accion: 'anular', usuarioId: e.ids.usuarios['caja.norte'], autorizoId: e.ids.usuarios['super.norte'], motivo: 'monto equivocado' });
+    const logTag = await e.api('super.norte').get(`${V}/bitacora?entidad=tag&entidadId=${tag('10000002')}`);
+    expect(logTag.body.items[0]).toMatchObject({ accion: 'regresar_pagado_hasta', antes: { pagadoHasta: '2026-12' }, despues: { pagadoHasta: '2026-09' } });
+
+    expect((await solicitar('caja.norte', t.id, 'x')).body.codigo).toBe('TICKET_NO_ANULABLE');
+    expect((await aprobar('super.norte', s.body.solicitudId)).body.codigo).toBe('SOLICITUD_RESUELTA');
+    // no existe forma de borrar ni de editar un ticket
+    expect((await e.api('admin.demo').delete(`${V}/tickets/${t.id}`)).status).toBe(404);
+    expect((await e.api('admin.demo').patch(`${V}/tickets/${t.id}`, { metodo: 'tarjeta' })).status).toBe(404);
+  });
+
+  it('AC-54: no se anula el primer ticket mientras el segundo (meses posteriores) siga vigente', async () => {
+    // 10000002 pagado hasta sep 2026: el primer ticket cubre oct a dic y el segundo, ene 2027
+    const uno = await cobrar('caja.norte', { titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] }, 27000);
+    const pendiente = await solicitar('caja.norte', uno.id, 'error de captura');
+    expect(pendiente.status).toBe(201);
+    const dos = await cobrar('caja.norte', { titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000002'), esquema: 'mensual', meses: 1 }] }, 9000);
+
+    const rechazada = await solicitar('caja.norte', uno.id, 'otro intento');
+    expect([rechazada.status, rechazada.body.codigo]).toEqual([409, 'SOLICITUD_PENDIENTE']);
+    const bloqueada = await aprobar('super.norte', pendiente.body.solicitudId);
+    expect([bloqueada.status, bloqueada.body.codigo, bloqueada.body.detalles.folioPosterior]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', dos.folio]);
+    expect((await e.api('caja.norte').get(`${V}/tickets/${uno.id}`)).body.estado).toBe('vigente');
+
+    // se anula el segundo primero y luego el primero
+    const s2 = await solicitar('caja.norte', dos.id, 'se anula primero');
+    expect((await aprobar('super.norte', s2.body.solicitudId)).status).toBe(200);
+    expect((await ficha(e.ids.titulares.maria)).tags.find((x: { numero: string }) => x.numero === '10000002').pagadoHasta).toBe('2026-12');
+    expect((await aprobar('super.norte', pendiente.body.solicitudId)).status).toBe(200);
+    expect((await ficha(e.ids.titulares.maria)).tags.find((x: { numero: string }) => x.numero === '10000002').pagadoHasta).toBe('2026-09');
+  });
+
+  it('REQ-72: pedir la anulación del primer ticket cuando ya existe el segundo se rechaza de inmediato', async () => {
+    const uno = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', meses: 1 }] }, 9000);
+    const dos = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', meses: 1 }] }, 9000);
+    const r = await solicitar('caja.norte', uno.id, 'x');
+    expect([r.status, r.body.codigo, r.body.detalles.folioPosterior]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', dos.folio]);
+  });
+
+  it('AC-72: lo cobrado por super.norte no lo autoriza él (aunque lo solicite caja.norte): solo admin.demo', async () => {
+    const t = await cobrar('super.norte', { titularId: e.ids.titulares.jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 1 }] }, 11500);
+    const pedida = await solicitar('caja.norte', t.id, 'el cliente se arrepintió'); // la solicita un cajero que no cobró
+    expect(pedida.status).toBe(201);
+    const mismo = await aprobar('super.norte', pedida.body.solicitudId);
+    expect([mismo.status, mismo.body.codigo]).toEqual([422, 'AUTORIZADOR_INVALIDO']);
+    const admin = await aprobar('admin.demo', pedida.body.solicitudId);
+    expect([admin.status, admin.body.estado]).toEqual([200, 'aprobada']);
+    expect((await solicitar('caja.norte', '00000000-0000-4000-8000-000000000001', 'x')).status).toBe(404);
+    expect((await solicitar('caja.sur', t.id, 'x')).status).toBe(404); // otra privada
+  });
+
+  it('el administrador también solicita (y un supervisor lo autoriza); el cajero no autoriza ni lo suyo', async () => {
+    const t = await cobrar('admin.demo', { titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }] }, 9000);
+    const s = await solicitar('admin.demo', t.id, 'prueba');
+    expect(s.status).toBe(201);
+    expect((await aprobar('admin.demo', s.body.solicitudId)).body.codigo).toBe('AUTORIZADOR_INVALIDO');
+    expect((await aprobar('caja2.norte', s.body.solicitudId)).status).toBe(403);
+    expect((await aprobar('super.norte', s.body.solicitudId)).status).toBe(200);
+  });
+
+  it('AC-106: rechazar sin motivo se rechaza; con motivo queda rechazada y caja.norte ve el motivo; el ticket sigue vigente', async () => {
+    const t = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, extras: { portaTag: 1 }, renglones: [] }, 3000);
+    const s = await solicitar('caja.norte', t.id, 'me equivoqué');
+    const sin = await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/rechazar`, {});
+    expect([sin.status, sin.body.codigo]).toEqual([422, 'MOTIVO_REQUERIDO']);
+    expect((await e.api('caja.norte').post(`${V}/solicitudes/${s.body.solicitudId}/rechazar`, { motivo: 'x' })).status).toBe(403);
+    const r = await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/rechazar`, { motivo: 'El monto está bien' });
+    expect([r.status, r.body.estado, r.body.motivoRechazo]).toEqual([200, 'rechazada', 'El monto está bien']);
+
+    const mias = await e.api('caja.norte').get(`${V}/solicitudes?estado=rechazada`);
+    expect(mias.body.items[0]).toMatchObject({ ticketId: t.id, motivoRechazo: 'El monto está bien', estado: 'rechazada' });
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body.estado).toBe('vigente');
+    expect((await solicitar('caja.norte', t.id, 'otra vez')).status).toBe(201); // después de un rechazo se puede volver a pedir
+  });
+
+  it('la bandeja: el cajero ve las suyas; supervisor y administrador, todas, con el contador de pendientes', async () => {
+    const propias = await e.api('caja.norte').get(`${V}/solicitudes`);
+    const todas = await e.api('super.norte').get(`${V}/solicitudes`);
+    expect(propias.body.items.every((x: { solicitadaPor: { nombre: string } }) => x.solicitadaPor.nombre === 'caja.norte')).toBe(true);
+    expect(todas.body.items.length).toBeGreaterThan(propias.body.items.length - 1);
+    const pendientes = todas.body.items.filter((x: { estado: string }) => x.estado === 'pendiente').length;
+    expect(todas.body.pendientes).toBe(pendientes);
+    expect((await e.api('super.norte').get(`${V}/solicitudes?estado=pendiente&mias=true`)).body.items).toEqual([]);
+    expect((await e.api('caja.sur').get(`${V}/solicitudes`)).body.items).toEqual([]); // otra privada
+    expect((await e.api('super.norte').get(`${V}/solicitudes?estado=otra`)).status).toBe(400);
+  });
+
+  it('la autorización con credenciales en el momento es de la fase E3: responde 422', async () => {
+    const t = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, extras: { portaTag: 1 }, renglones: [] }, 3000);
+    const s = await solicitar('caja.norte', t.id, 'prueba');
+    const r = await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, { credenciales: { usuario: 'x', contrasena: 'y' } });
+    expect([r.status, r.body.codigo]).toEqual([422, 'CREDENCIALES_NO_DISPONIBLES']);
+  });
+});
