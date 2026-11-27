@@ -218,3 +218,49 @@ describe('lista de correcciones para Aron', () => {
     expect(csv).not.toMatch(/Secreto|871000|12345/);
   });
 });
+
+describe('encabezados de mes sin año (como el Excel real)', () => {
+  const NOMBRES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  // 57 columnas, de MARZO 2022 a NOVIEMBRE 2026, repetidas sin año como en el Excel real.
+  const ENCABEZADOS = Array.from({ length: 57 }, (_, i) => NOMBRES[(2 + i) % 12]);
+  const COLUMNA_ENERO_2026 = 46;
+
+  async function libroSinAnio(encabezados: string[], pagos: Record<number, number>): Promise<Buffer> {
+    const libro = new ExcelJS.Workbook();
+    const ws = libro.addWorksheet('RESIDENTES');
+    ws.addRow(['TOTALES']);
+    ws.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', ...encabezados]);
+    const fila = ['Ana Ejemplo', '8710000001', 'Calle Uno', '50000401', ...encabezados.map(() => null)];
+    for (const [i, n] of Object.entries(pagos)) fila[4 + Number(i)] = n as never;
+    ws.addRow(fila);
+    return Buffer.from(await libro.xlsx.writeBuffer());
+  }
+
+  it('asigna el año por secuencia: un 12 en enero 2026 da pagado hasta diciembre 2026', async () => {
+    const { plantilla, reporte } = await convertir(await libroSinAnio(ENCABEZADOS, { [COLUMNA_ENERO_2026]: 12 }), { ultimoMes: '2026-11' });
+    expect(reporte.mesesDetectados.residentes).toEqual({ primero: '2022-03', ultimo: '2026-11', columnas: 57 });
+    expect(reporte.filasSinPagos).toBe(0);
+    const tag = (await leerArchivo(plantilla, 'p.xlsx')).find((f) => f.hoja === 'Tags');
+    expect(tag?.v.pagado_hasta).toBe('2026-12');
+  });
+
+  it('suma un año cuando el mes retrocede y acepta nombres con acentos, mayúsculas, SEPT y SETIEMBRE', async () => {
+    const encabezados = ['Noviembre', 'DICIEMBRE', 'Enero', 'febrero', 'MARZO', 'abril', 'MAYO', 'junio', 'julio', 'AGOSTO', 'SEPT', 'Octubre', 'noviembre'];
+    const { reporte } = await convertir(await libroSinAnio(encabezados, { 0: 1 }), { ultimoMes: '2026-11' });
+    expect(reporte.mesesDetectados.residentes).toEqual({ primero: '2025-11', ultimo: '2026-11', columnas: 13 });
+    const setiembre = await convertir(await libroSinAnio(['AGOSTO', 'SETIEMBRE'], {}), { ultimoMes: '2026-09' });
+    expect(setiembre.reporte.mesesDetectados.residentes).toMatchObject({ primero: '2026-08', ultimo: '2026-09' });
+  });
+
+  it('sin --ultimo-mes, o con columnas no consecutivas o mes final distinto, aborta con error claro', async () => {
+    await expect(convertir(await libroSinAnio(ENCABEZADOS, {}))).rejects.toThrow('--ultimo-mes');
+    await expect(convertir(await libroSinAnio(['MARZO', 'MAYO'], {}), { ultimoMes: '2026-05' })).rejects.toThrow('no son consecutivas');
+    await expect(convertir(await libroSinAnio(['MARZO', 'ABRIL'], {}), { ultimoMes: '2026-05' })).rejects.toThrow('no es el mes de --ultimo-mes');
+  });
+
+  it('los encabezados AAAA-MM siguen funcionando y se reportan', async () => {
+    const { reporte } = await convertir(readFileSync(FIXTURE), { cicloFin: '2027-07' });
+    expect(reporte.mesesDetectados.residentes.columnas).toBeGreaterThan(0);
+    expect(reporte.mesesDetectados.residentes.primero).toMatch(/^\d{4}-\d{2}$/);
+  });
+});

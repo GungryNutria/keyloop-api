@@ -4,7 +4,7 @@
  * Se corre FUERA de la app y fuera del repo, sobre la copia descifrada del Excel real (E-4): el archivo real y la
  * plantilla resultante no se versionan. En el repo solo se prueba con `test/fixtures/inovaccess-ficticio.xlsx`.
  *
- *   npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--lista-correcciones <archivo.csv>]
+ *   npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--ultimo-mes AAAA-MM] [--lista-correcciones <archivo.csv>]
  *
  * Reglas [E-inf; las valida Aron en la vista previa de la importación]:
  * - `RESIDENTES` y `proveedores`: pagado hasta = primer mes con pago + MESES − 1; sin pagos queda vacío (SIN PAGO).
@@ -18,6 +18,9 @@
  *   reconoce queda como SIN IDENTIFICAR (la columna `marca_modelo` es obligatoria) y se reporta como advertencia. [H: Edgardo]
  *   Placa = última palabra alfanumérica de 4 a 8 caracteres con dígito que no sea año ni modelo con número; sin placa, el vehículo
  *   se carga con placas "SIN PLACAS" (un solo vehículo así por titular, porque la importación identifica por titular y placas).
+ * - Encabezados de mes: AAAA-MM o el nombre del mes sin año (MARZO, ABRIL..., SEPT/SETIEMBRE; sin distinguir mayúsculas ni acentos). Sin año, el
+ *   año sale de la secuencia (suma uno cuando el mes retrocede) anclada con `--ultimo-mes AAAA-MM` (mes de la última columna, obligatorio en ese
+ *   caso). Las columnas deben ser consecutivas; si no, el script aborta. El reporte trae el rango detectado por hoja.
  * - `--lista-correcciones`: CSV (hoja, fila, motivo, tag) solo con lo que Aron debe corregir: TAG sin 8 dígitos o repetido, fila sin TAG y
  *   celular inválido. Sin nombres ni celulares.
  * - TODO: Verify: `RESIDENTES` no trae tenencia ni nivel escolar; se usa una columna TENENCIA / NIVEL si existe y, si no, `propietario`
@@ -25,7 +28,7 @@
  */
 import ExcelJS from 'exceljs';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { normalizarMes } from '../src/core/meses';
+import { normalizarMes, sumarMeses } from '../src/core/meses';
 import { claveAgrupacionTitular, estadoAdminDesdeEstatus, pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
 import { normalizarTexto } from '../src/core/unidad';
 import { HOJAS, PLANTILLA } from '../src/modulos/importacion/plantilla';
@@ -67,12 +70,23 @@ export interface Reporte {
   tagsRepetidos: number;
   telefonosInvalidos: number;
   filasConMesesAnterior: number;
+  /** Rango de meses detectado en los encabezados de cada hoja. */
+  mesesDetectados: { residentes: RangoMeses; proveedores: RangoMeses; escolares: RangoMeses };
   filasSinPagos: number;
   advertencias: Advertencia[];
   correcciones: Correccion[];
 }
 
+export interface RangoMeses {
+  /** Primer y último mes de las columnas de mes de la hoja (AAAA-MM), o null si no hay columnas de mes. */
+  primero: string | null;
+  ultimo: string | null;
+  columnas: number;
+}
+
 export interface Opciones {
+  /** Mes de la última columna de mes (AAAA-MM). Obligatorio si los encabezados de mes no traen año (MARZO, ABRIL...). */
+  ultimoMes?: string;
   /** Mes en que termina el ciclo escolar vigente (AAAA-MM). */
   cicloFin?: string;
 }
@@ -92,6 +106,10 @@ const texto = (v: Valor): string => {
 };
 const clave = (x: string): string => normalizarTexto(x).replace(/[^a-z0-9]+/g, ' ').trim();
 const MES = /^(\d{4})-(0[1-9]|1[0-2])(-\d{2})?$/;
+const NOMBRES_MES: Record<string, number> = {
+  enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8,
+  septiembre: 9, setiembre: 9, sept: 9, sep: 9, octubre: 10, noviembre: 11, diciembre: 12,
+};
 
 interface Hoja {
   filas: { numero: number; v: Record<string, Valor> }[];
@@ -100,7 +118,7 @@ interface Hoja {
 }
 
 /** Busca el renglón de encabezados (el que trae NOMBRE y TAG, aunque no sea el primero) y lee la hoja como tabla. */
-function leerHoja(ws: ExcelJS.Worksheet | undefined): Hoja {
+function leerHoja(ws: ExcelJS.Worksheet | undefined, ultimoMes?: string): Hoja {
   if (!ws) return { filas: [], meses: [] };
   let cabecera = 0;
   for (let n = 1; n <= Math.min(20, ws.rowCount) && !cabecera; n++) {
@@ -110,13 +128,32 @@ function leerHoja(ws: ExcelJS.Worksheet | undefined): Hoja {
   if (!cabecera) return { filas: [], meses: [] };
   const encabezados: string[] = [];
   const meses: string[] = [];
+  const conNombre: { col: number; num: number }[] = [];
   ws.getRow(cabecera).eachCell({ includeEmpty: false }, (celda, col) => {
     const t = texto(celda.value);
     if (MES.test(t)) {
       encabezados[col] = normalizarMes(t);
       meses.push(normalizarMes(t));
-    } else encabezados[col] = clave(t);
+    } else if (clave(t) in NOMBRES_MES) conNombre.push({ col, num: NOMBRES_MES[clave(t)] });
+    else encabezados[col] = clave(t);
   });
+  if (conNombre.length > 0) {
+    // Encabezados sin año (MARZO, ABRIL...): el año sale de la secuencia, anclada al último mes que indica el usuario.
+    if (!ultimoMes) throw new Error(`La hoja "${ws.name}" trae encabezados de mes sin año (${conNombre.length} columnas): indica el mes de la última columna con --ultimo-mes AAAA-MM.`);
+    for (let i = 1; i < conNombre.length; i++) {
+      if ((conNombre[i].num - conNombre[i - 1].num + 12) % 12 !== 1) {
+        throw new Error(`La hoja "${ws.name}": las columnas de mes no son consecutivas (en la columna ${conNombre[i].col} el mes ${conNombre[i].num} no sigue al ${conNombre[i - 1].num}).`);
+      }
+    }
+    if (normalizarMes(ultimoMes).slice(5) !== String(conNombre[conNombre.length - 1].num).padStart(2, '0')) {
+      throw new Error(`La hoja "${ws.name}": la última columna de mes no es el mes de --ultimo-mes ${ultimoMes}.`);
+    }
+    conNombre.forEach(({ col }, i) => {
+      const mes = sumarMeses(normalizarMes(ultimoMes), i - (conNombre.length - 1));
+      encabezados[col] = mes;
+      meses.push(mes);
+    });
+  }
   const filas: Hoja['filas'] = [];
   for (let n = cabecera + 1; n <= ws.rowCount; n++) {
     const v: Record<string, Valor> = {};
@@ -152,13 +189,14 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   const libro = new ExcelJS.Workbook();
   await libro.xlsx.load(entrada as unknown as ArrayBuffer);
   const hoja = (n: string) => libro.worksheets.find((w) => clave(w.name) === clave(n));
-  const residentes = leerHoja(hoja('RESIDENTES'));
-  const proveedores = leerHoja(hoja('proveedores'));
-  const escolares = leerHoja(hoja('ESCOLAR 2026'));
+  const residentes = leerHoja(hoja('RESIDENTES'), opciones.ultimoMes);
+  const proveedores = leerHoja(hoja('proveedores'), opciones.ultimoMes);
+  const escolares = leerHoja(hoja('ESCOLAR 2026'), opciones.ultimoMes);
+  const rango = (h: Hoja): RangoMeses => ({ primero: h.meses[0] ?? null, ultimo: h.meses[h.meses.length - 1] ?? null, columnas: h.meses.length });
 
   const reporte: Reporte = {
     filasLeidas: { residentes: residentes.filas.length, proveedores: proveedores.filas.length, escolares: escolares.filas.length },
-    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, filasSinPagos: 0, advertencias: [], correcciones: [],
+    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, mesesDetectados: { residentes: rango(residentes), proveedores: rango(proveedores), escolares: rango(escolares) }, filasSinPagos: 0, advertencias: [], correcciones: [],
   };
   const avisar = (h: string, fila: number, motivo: string) => reporte.advertencias.push({ hoja: h, fila, motivo });
   const corregir = (h: string, fila: number, motivo: string, tag = '') => {
@@ -314,11 +352,12 @@ export function csvCorrecciones(lista: Correccion[]): string {
 async function main(): Promise<void> {
   const [entrada, salida, ...resto] = process.argv.slice(2);
   if (!entrada || !salida) {
-    console.error('Uso: npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--lista-correcciones <archivo.csv>]');
+    console.error('Uso: npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--ultimo-mes AAAA-MM] [--lista-correcciones <archivo.csv>]');
     process.exit(1);
   }
   const i = resto.indexOf('--ciclo-fin');
-  const { plantilla, reporte } = await convertir(readFileSync(entrada), { cicloFin: i >= 0 ? resto[i + 1] : undefined });
+  const u = resto.indexOf('--ultimo-mes');
+  const { plantilla, reporte } = await convertir(readFileSync(entrada), { cicloFin: i >= 0 ? resto[i + 1] : undefined, ultimoMes: u >= 0 ? resto[u + 1] : undefined });
   writeFileSync(salida, plantilla);
   const j = resto.indexOf('--lista-correcciones');
   if (j >= 0 && resto[j + 1]) writeFileSync(resto[j + 1], csvCorrecciones(reporte.correcciones));
