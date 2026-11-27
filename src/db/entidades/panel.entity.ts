@@ -82,8 +82,9 @@ export class Bitacora {
   @PrimaryGeneratedColumn('increment')
   id!: number;
 
-  @Column('uuid')
-  empresaId!: string;
+  /** Nulo en eventos de la plataforma (p. ej. el alta del operador). */
+  @Column({ type: 'uuid', nullable: true })
+  empresaId!: string | null;
 
   /** Nulo en eventos de empresa (usuarios, logo de empresa). */
   @Column({ type: 'uuid', nullable: true })

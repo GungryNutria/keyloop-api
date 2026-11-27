@@ -56,7 +56,9 @@ export class TitularesService {
       if (alta || valor !== undefined) if (!lleno(valor as string)) mal(campo, mensaje);
     };
     obligatorio('nombre', d.nombre, 'El nombre es obligatorio.');
-    if (alta || d.celular !== undefined) if (!d.celular || soloDigitos(d.celular).length !== 10) mal('celular', 'El celular debe tener exactamente 10 dígitos.');
+    // El celular es obligatorio en residente, proveedor y escolar; en visita programada y personal especial es opcional, pero si viene lleva 10 dígitos.
+    const exigeCelular = ['residente', 'proveedor', 'escolar'].includes(tipo);
+    if (lleno(d.celular) ? soloDigitos(d.celular).length !== 10 : exigeCelular && (alta || d.celular !== undefined)) mal('celular', 'El celular debe tener exactamente 10 dígitos.');
     if (lleno(d.correo) && !CORREO.test(d.correo)) mal('correo', 'El correo no tiene un formato válido.');
     if (tipo === 'residente') {
       obligatorio('tenencia', d.tenencia, 'La tenencia es obligatoria.');
@@ -164,7 +166,7 @@ export class TitularesService {
     const id = randomUUID();
     await this.m.insert(Titular, {
       ...base, id, tipo: d.tipo, nombre: d.nombre.trim(), busqueda: normalizarTexto(`${d.nombre} ${d.razonSocial ?? ''} ${d.alumno ?? ''} ${soloDigitos(d.celular ?? '')}`),
-      celular: soloDigitos(d.celular as string), correo: lleno(d.correo) ? d.correo : null, unidadId: unidad?.id ?? null,
+      celular: lleno(d.celular) ? soloDigitos(d.celular) : null, correo: lleno(d.correo) ? d.correo : null, unidadId: unidad?.id ?? null,
       tenencia: d.tipo === 'residente' ? (d.tenencia as string) : null, razonSocial: d.razonSocial ?? null, conFactura: d.conFactura ?? false,
       escuela: d.escuela ?? null, puesto: d.puesto ?? null, alumno: d.alumno ?? null, nivel: d.nivel ?? null,
       dependenciaMotivo: d.dependenciaMotivo ?? null, comentarios: d.comentarios ?? null,
@@ -278,7 +280,7 @@ export class TitularesService {
     for (const k of ['nombre', 'correo', 'tenencia', 'razonSocial', 'conFactura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependenciaMotivo', 'comentarios'] as const) {
       if (d[k] !== undefined) (cambios as Record<string, unknown>)[k] = d[k];
     }
-    if (d.celular !== undefined) cambios.celular = soloDigitos(d.celular);
+    if (d.celular !== undefined) cambios.celular = lleno(d.celular) ? soloDigitos(d.celular) : null;
     if (unidad) cambios.unidadId = unidad.id;
     if (['nombre', 'celular', 'razonSocial', 'alumno'].some((k) => (d as Record<string, unknown>)[k] !== undefined)) {
       cambios.busqueda = normalizarTexto(`${d.nombre ?? actual.nombre} ${d.razonSocial ?? actual.razonSocial ?? ''} ${d.alumno ?? actual.alumno ?? ''} ${cambios.celular ?? actual.celular ?? ''}`);

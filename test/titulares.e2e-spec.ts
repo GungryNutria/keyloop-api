@@ -94,6 +94,23 @@ describe('titulares y vehículos (AC-20, AC-52, AC-53, AC-84, AC-90)', () => {
     expect((await e.api('caja.norte').post(`${V}/titulares/${e.ids.titulares.maria}/vehiculos`, { marcaModelo: 'x' })).body.campos[0].campo).toBe('vehiculo.0.placas');
   });
 
+  it('el celular es obligatorio en residente, proveedor y escolar; opcional en visita programada y personal especial, y si viene lleva 10 dígitos', async () => {
+    const api = e.api('super.norte');
+    const visita = await api.post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Sin Celular' });
+    expect([visita.status, visita.body.celular]).toEqual([201, null]);
+    const especial = await api.post(`${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Sin Celular', celular: '' });
+    expect([especial.status, especial.body.celular]).toEqual([201, null]);
+    const mal = await api.post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Mal', celular: '871 000' });
+    expect([mal.status, mal.body.campos[0].campo]).toEqual([400, 'celular']);
+    const proveedor = await api.post(`${V}/titulares`, { tipo: 'proveedor', nombre: 'P', razonSocial: 'P SA', vehiculos: [{ marcaModelo: 'a', placas: 'b' }] });
+    expect([proveedor.status, proveedor.body.campos[0].campo]).toEqual([400, 'celular']);
+    // edición: se puede dejar vacío en una visita, no en un proveedor
+    expect((await api.patch(`${V}/titulares/${visita.body.id}`, { celular: '8710000077' })).body.celular).toBe('8710000077');
+    expect((await api.patch(`${V}/titulares/${visita.body.id}`, { celular: '' })).body.celular).toBeNull();
+    expect((await api.patch(`${V}/titulares/${e.ids.titulares.jardines}`, { celular: '' })).status).toBe(400);
+    expect((await api.patch(`${V}/titulares/${visita.body.id}`, { celular: '12345' })).status).toBe(400);
+  });
+
   it('AC-53: dar de baja a José con motivo cancela su TAG, conserva el historial y exige el motivo', async () => {
     const id = e.ids.titulares.jose;
     expect((await e.api('caja.norte').post(`${V}/titulares/${id}/baja`, { motivo: 'x' })).status).toBe(403);

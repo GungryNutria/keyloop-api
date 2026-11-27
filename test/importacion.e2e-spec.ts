@@ -179,6 +179,20 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect(f.ultimosTickets).toEqual([]);
   });
 
+  it('el celular es obligatorio en residente, proveedor y escolar; opcional en visita y personal especial, y si viene lleva 10 dígitos', async () => {
+    const hoja: Fila[] = [
+      ['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia', 'razon_social', 'alumno', 'nivel'],
+      ['C-1', 'visita_programada', 'Visita Sin Celular', '', '', '', '', '', '', '', ''],
+      ['C-2', 'personal_especial', 'Especial Sin Celular', '', '', '', '', '', '', '', ''],
+      ['C-3', 'visita_programada', 'Visita Mal', '871', '', '', '', '', '', '', ''],
+      ['C-4', 'proveedor', 'Proveedor Sin Celular', '', '', '', '', '', 'PSC SA', '', ''],
+      ['C-5', 'escolar', 'Escolar Sin Celular', '', '', '', '', '', '', 'Alumno', 'primaria'],
+    ];
+    const r = await subir('celular.xlsx', await xlsx({ Titulares: hoja }));
+    expect(r.body.errores.map((x: { fila: number; columna: string }) => [x.fila, x.columna])).toEqual([[4, 'celular'], [5, 'celular'], [6, 'celular']]);
+    expect(r.body.conteos).toMatchObject({ nuevas: 2, conError: 3 });
+  });
+
   it('AC-24: si el guardado falla a la mitad, no queda nada (se crean 0)', async () => {
     const servicio = e.app.get(ImportacionService);
     const tags: Fila[] = [['numero', 'titular'], ...Array.from({ length: 2500 }, (_, i) => [String(40000000 + i), 'R-1'])];
@@ -201,8 +215,9 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     const r = await subir('plantilla-keyloop.xlsx', plantilla);
     expect(r.status).toBe(201);
     // "Sin Calle Demo" no tiene calle (y su TAG queda sin titular válido); el resto entra
-    expect(r.body.errores.map((x: { hoja: string; columna: string }) => `${x.hoja}.${x.columna}`).sort()).toEqual(['Tags.titular', 'Titulares.calle']);
-    expect(r.body.conteos.conError).toBe(2);
+    // y "Repetido Demo", cuyo teléfono no es válido (el celular es obligatorio en residentes)
+    expect(r.body.errores.map((x: { hoja: string; columna: string }) => `${x.hoja}.${x.columna}`).sort()).toEqual(['Tags.titular', 'Titulares.calle', 'Titulares.celular']);
+    expect(r.body.conteos.conError).toBe(3);
     expect(r.body.unidadesNuevas.sort()).toEqual(['DOS-12', 'DOS-13', 'DOS-14', 'DOS-30', 'DOS-31', 'UNO-LOCAL1']); // UNO-A-101 y UNO-B-204 ya existen en F1
     expect((await confirmar(r.body.id)).status).toBe(200);
     const maria = (await e.api('caja.norte').get(`${V}/busqueda?q=50000001`)).body.resultados[0];
