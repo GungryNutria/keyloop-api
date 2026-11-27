@@ -14,7 +14,7 @@ describe('migración campos-opcionales: up y down sobre F1 (T-50)', () => {
   const vehiculo = (placas: string | null, norm: string | null, marca: string | null) => (m: import('typeorm').EntityManager) =>
     m.query('INSERT INTO vehiculos (empresa_id, privada_id, titular_id, marca_modelo, placas, placas_norm) VALUES ($1, $2, $3, $4, $5, $6)', [accesosDemo, norte, ids.titulares.maria, marca, placas, norm]);
   const ctx = { empresaId: accesosDemo, privadas: [norte], rol: 'supervisor' } as const;
-  const escribir = (fn: (m: import('typeorm').EntityManager) => Promise<unknown>) => conContexto(app, ctx, fn);
+  const escribir = <T>(fn: (m: import('typeorm').EntityManager) => Promise<T>) => conContexto(app, ctx, fn);
   const migrar = async (sentido: 'up' | 'down') => {
     const qr = owner.createQueryRunner();
     await qr.connect();
