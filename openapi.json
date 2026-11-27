@@ -5139,16 +5139,47 @@
           },
           "conError": {
             "type": "number"
+          },
+          "conAdvertencia": {
+            "type": "number"
+          },
+          "conservados": {
+            "type": "number"
           }
         },
         "required": [
           "nuevas",
           "actualizadas",
           "sinCambios",
-          "conError"
+          "conError",
+          "conAdvertencia",
+          "conservados"
         ]
       },
       "ErrorFilaDto": {
+        "type": "object",
+        "properties": {
+          "hoja": {
+            "type": "string"
+          },
+          "fila": {
+            "type": "number"
+          },
+          "columna": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hoja",
+          "fila",
+          "columna",
+          "motivo"
+        ]
+      },
+      "AdvertenciaFilaDto": {
         "type": "object",
         "properties": {
           "hoja": {
@@ -5221,7 +5252,8 @@
             "enum": [
               "nueva",
               "actualizada",
-              "sinCambios"
+              "sinCambios",
+              "conservado"
             ]
           }
         },
@@ -5249,6 +5281,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ErrorFilaDto"
+            }
+          },
+          "advertencias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdvertenciaFilaDto"
             }
           },
           "unidadesNuevas": {
@@ -5307,6 +5345,7 @@
           "id",
           "conteos",
           "errores",
+          "advertencias",
           "unidadesNuevas",
           "noNormalizadas",
           "tags",

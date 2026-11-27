@@ -33,7 +33,7 @@ describe('importación de volumen (RNF-16)', () => {
     const previa = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, archivo, 'masivo.xlsx');
     expect(previa.status).toBe(201);
     expect(previa.body.errores).toEqual([]);
-    expect(previa.body.conteos).toEqual({ nuevas: 1 + 3500 + 3500 + 6500, actualizadas: 0, sinCambios: 0, conError: 0 });
+    expect(previa.body.conteos).toEqual({ nuevas: 1 + 3500 + 3500 + 6500, actualizadas: 0, sinCambios: 0, conError: 0, conAdvertencia: 0, conservados: 0 });
     const ok = await e.api('admin.demo').post(`${V}/importaciones/${previa.body.id}/confirmar`);
     const ms = Date.now() - t0;
     expect(ok.status).toBe(200);
@@ -41,7 +41,7 @@ describe('importación de volumen (RNF-16)', () => {
     console.log(`Importación de 6,500 TAGs y 3,500 titulares: ${(ms / 1000).toFixed(1)} s (vista previa y confirmación)`);
 
     const otra = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, archivo, 'masivo.xlsx');
-    expect(otra.body.conteos).toEqual({ nuevas: 0, actualizadas: 0, sinCambios: 1 + 3500 + 3500 + 6500, conError: 0 });
+    expect(otra.body.conteos).toEqual({ nuevas: 0, actualizadas: 0, sinCambios: 1 + 3500 + 3500 + 6500, conError: 0, conAdvertencia: 0, conservados: 0 });
     expect((await e.api('admin.demo').post(`${V}/importaciones/${otra.body.id}/confirmar`)).status).toBe(200);
 
     const r = await e.api('caja.norte').get(`${V}/busqueda?q=60006499`);

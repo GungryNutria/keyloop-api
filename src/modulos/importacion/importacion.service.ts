@@ -4,6 +4,7 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { normalizarCelular, normalizarCorreo } from '../../core/contacto';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
 import { estadoAdminDesdeEstatus } from '../../core/precalculo-inovaccess';
@@ -19,12 +20,12 @@ const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'person
 const NIVELES = ['kinder', 'primaria', 'secundaria'];
 const PUESTOS = ['padre de familia', 'docente'];
 const ESTATUS_CONOCIDOS = ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER', 'SACAR', 'CANCELAR'];
-const CORREO = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const placasNorm = (p: string): string => p.toLowerCase().replace(/[^a-z0-9]/g, '');
 const vacio = (x: string | null | undefined): string | null => (x === undefined || x === null || x.trim() === '' ? null : x.trim());
 const SI = new Set(['si', 'sí', 'true', '1', 'con factura', 'con']);
 
 type Accion = 'nueva' | 'actualizada' | 'sinCambios';
+type AccionTag = Accion | 'conservado';
 
 export interface ErrorFila {
   hoja: Hoja;
@@ -36,29 +37,54 @@ export interface ErrorFila {
 interface PlanCalle { nombre: string; nombreNorm: string; claveCorta: string; accion: Accion }
 interface PlanUnidad { clave: string; calleNorm: string; edificio: string | null; interior: string; busqueda: string }
 interface PlanTitular {
-  claveExterna: string; tipo: string; nombre: string; celular: string | null; correo: string | null; unidadClave: string | null; tenencia: string | null;
+  claveExterna: string;
+  /** Titular de Keyloop al que corresponde la fila (por clave o por ancla de TAG), o nulo si es nuevo (REQ-128). */
+  existenteId: string | null;
+  tipo: string; nombre: string; celular: string | null; correo: string | null; unidadClave: string | null; tenencia: string | null;
   razonSocial: string | null; conFactura: boolean; escuela: string | null; puesto: string | null; alumno: string | null; nivel: string | null;
-  dependenciaMotivo: string | null; comentarios: string | null; accion: Accion;
+  dependenciaMotivo: string | null; comentarios: string | null; busqueda: string; accion: Accion;
 }
-interface PlanVehiculo { titular: string; marcaModelo: string; placas: string; accion: Accion }
-interface PlanTag { numero: string; titular: string; placas: string | null; pagadoHasta: string | null; estatus: string | null; estadoAdmin: 'activo' | 'sacado' | 'cancelado'; accion: Accion }
+/** Lo del archivo; `existenteId` es el vehículo de Keyloop con el que se emparejó (se completa, no se duplica). */
+interface PlanVehiculo { titular: string; marcaModelo: string | null; placas: string | null; existenteId: string | null; accion: Accion }
+interface PlanTag {
+  numero: string; titular: string; placas: string | null; marcaModelo: string | null; pagadoHasta: string | null; estatus: string | null;
+  estadoAdmin: 'activo' | 'sacado' | 'cancelado'; accion: AccionTag;
+}
 export interface Plan { calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[] }
 
 export interface Conteos { nuevas: number; actualizadas: number; sinCambios: number; conError: number }
+export interface ConteosResumen extends Conteos {
+  /** Filas válidas con al menos una advertencia (REQ-127). */
+  conAdvertencia: number;
+  /** TAGs con cobros en Keyloop que no cambian su pagado hasta ni su estado (REQ-128); también cuentan en `sinCambios`. */
+  conservados: number;
+}
 export interface Resumen {
-  conteos: Conteos;
+  conteos: ConteosResumen;
   porHoja: Record<string, Conteos>;
   errores: ErrorFila[];
+  /** Datos mal escritos que se importan vacíos, o filas que se omiten, sin bloquear la importación (REQ-127). */
+  advertencias: ErrorFila[];
   unidadesNuevas: string[];
   noNormalizadas: { fila: number; direccion: string; motivo: string }[];
   /** Una fila por TAG con lo que tendrá (REQ-101, AC-55). */
-  tags: { numero: string; titular: string; pagadoHasta: string | null; estadoKeyloop: string; estatusExcel: string | null; diferencia: boolean; estadoAdmin: string; accion: Accion }[];
+  tags: { numero: string; titular: string; pagadoHasta: string | null; estadoKeyloop: string; estatusExcel: string | null; diferencia: boolean; estadoAdmin: string; accion: AccionTag }[];
   diferenciasEstatus: { porTag: number; totales: { excel: Record<string, number>; keyloop: Record<string, number> } };
   /** Titulares agrupados por clave, para que se revise (plan.md §Importación). */
   titularesNuevos: number;
 }
 
-/** Importación de calles, titulares, vehículos y TAGs desde la plantilla (REQ-39 a REQ-43, REQ-45, REQ-101). */
+interface VehiculoLista { marcaModelo: string | null; placas: string | null }
+
+/** El vehículo de una lista al que apunta un TAG: por placas, o por marca entre los que no tienen placas si hay uno solo. */
+function elegirVehiculo<T extends VehiculoLista>(lista: T[], placas: string | null, marca: string | null): T | undefined {
+  if (placas) return lista.find((v) => v.placas !== null && placasNorm(v.placas) === placasNorm(placas));
+  if (!marca) return undefined;
+  const candidatos = lista.filter((v) => v.placas === null && normalizarTexto(v.marcaModelo ?? '') === normalizarTexto(marca));
+  return candidatos.length === 1 ? candidatos[0] : undefined;
+}
+
+/** Importación de calles, titulares, vehículos y TAGs desde la plantilla (REQ-39 a REQ-43, REQ-45, REQ-101, REQ-127, REQ-128). */
 @Injectable()
 export class ImportacionService {
   /** Solo para pruebas: provoca una falla al guardar el lote indicado (1 = el primero). */
@@ -90,16 +116,16 @@ export class ImportacionService {
     return { id, ...resumen };
   }
 
-  async ver(id: string): Promise<{ id: string; estado: string; archivoNombre: string; creadaEn: string; confirmadaEn: string | null; conteos: Conteos } & Partial<Resumen>> {
+  async ver(id: string): Promise<{ id: string; estado: string; archivoNombre: string; creadaEn: string; confirmadaEn: string | null; conteos: ConteosResumen } & Partial<Resumen>> {
     const i = await this.m.findOneBy(Importacion, { id, privadaId: this.privadaId });
     if (!i) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     const resumen = (i.resultado as { resumen?: Resumen } | null)?.resumen;
-    return { id: i.id, estado: i.estado, archivoNombre: i.archivoNombre, creadaEn: i.creadoEn.toISOString(), confirmadaEn: i.confirmadaEn?.toISOString() ?? null, conteos: i.conteos as unknown as Conteos, ...resumen };
+    return { id: i.id, estado: i.estado, archivoNombre: i.archivoNombre, creadaEn: i.creadoEn.toISOString(), confirmadaEn: i.confirmadaEn?.toISOString() ?? null, conteos: i.conteos as unknown as ConteosResumen, ...resumen };
   }
 
-  async listar(): Promise<{ id: string; estado: string; archivoNombre: string; creadaEn: string; creadaPor: string; conteos: Conteos }[]> {
+  async listar(): Promise<{ id: string; estado: string; archivoNombre: string; creadaEn: string; creadaPor: string; conteos: ConteosResumen }[]> {
     const filas = await this.m.find(Importacion, { where: { privadaId: this.privadaId }, order: { creadoEn: 'DESC' }, select: { id: true, estado: true, archivoNombre: true, creadoEn: true, creadaPor: true, conteos: true } });
-    return filas.map((i) => ({ id: i.id, estado: i.estado, archivoNombre: i.archivoNombre, creadaEn: i.creadoEn.toISOString(), creadaPor: i.creadaPor, conteos: i.conteos as unknown as Conteos }));
+    return filas.map((i) => ({ id: i.id, estado: i.estado, archivoNombre: i.archivoNombre, creadaEn: i.creadoEn.toISOString(), creadaPor: i.creadaPor, conteos: i.conteos as unknown as ConteosResumen }));
   }
 
   // --- análisis (no escribe nada) ---
@@ -108,6 +134,7 @@ export class ImportacionService {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const errores: ErrorFila[] = [];
+    const advertencias: ErrorFila[] = [];
     const porHoja: Record<string, Conteos> = {};
     const contar = (hoja: Hoja, c: keyof Conteos) => {
       porHoja[hoja] ??= { nuevas: 0, actualizadas: 0, sinCambios: 0, conError: 0 };
@@ -117,21 +144,31 @@ export class ImportacionService {
       errores.push({ hoja: f.hoja, fila: f.fila, columna, motivo });
       return false;
     };
-    const cuenta = (f: FilaLeida, a: Accion) => contar(f.hoja, a === 'nueva' ? 'nuevas' : a === 'actualizada' ? 'actualizadas' : 'sinCambios');
+    const avisa = (f: FilaLeida, columna: string, motivo: string) => {
+      advertencias.push({ hoja: f.hoja, fila: f.fila, columna, motivo });
+    };
+    const cuenta = (f: FilaLeida, a: AccionTag) => contar(f.hoja, a === 'nueva' ? 'nuevas' : a === 'actualizada' ? 'actualizadas' : 'sinCambios');
 
-    const [calles, unidades, titulares, tags, vehiculos] = await Promise.all([
+    const [calles, unidades, titulares, tags, vehiculos, conCobros] = await Promise.all([
       this.m.find(Calle, { where: { privadaId: this.privadaId } }),
       this.m.find(Unidad, { where: { privadaId: this.privadaId } }),
       this.m.find(Titular, { where: { privadaId: this.privadaId } }),
       this.m.find(Tag, { where: { privadaId: this.privadaId } }),
-      this.m.find(Vehiculo, { where: { privadaId: this.privadaId } }),
+      this.m.find(Vehiculo, { where: { privadaId: this.privadaId }, order: { creadoEn: 'ASC', id: 'ASC' } }),
+      this.m.query(
+        `SELECT DISTINCT r.tag_id AS id FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id
+         WHERE t.privada_id = $1 AND t.estado = 'vigente' AND r.tag_id IS NOT NULL`,
+        [this.privadaId],
+      ) as Promise<{ id: string }[]>,
     ]);
     const callesDb = new Map(calles.map((c) => [c.nombreNorm, c]));
     const unidadesDb = new Map(unidades.map((u) => [u.clave, u]));
     const titularesDb = new Map(titulares.filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t]));
     const tagsDb = new Map(tags.map((t) => [t.numero, t]));
     const titularPorId = new Map(titulares.map((t) => [t.id, t]));
-    const vehiculosDb = new Map(vehiculos.map((v) => [`${v.titularId}|${v.placasNorm}`, v]));
+    const tagsConCobros = new Set(conCobros.map((x) => x.id));
+    const vehiculosDeTitular = new Map<string, Vehiculo[]>();
+    for (const v of vehiculos) vehiculosDeTitular.set(v.titularId, [...(vehiculosDeTitular.get(v.titularId) ?? []), v]);
     const por = (hoja: Hoja) => filas.filter((f) => f.hoja === hoja);
 
     const plan: Plan = { calles: [], unidades: [], titulares: [], vehiculos: [], tags: [] };
@@ -155,11 +192,18 @@ export class ImportacionService {
     }
     const claveDeCalle = (norm: string): string | undefined => callesArchivo.get(norm) ?? callesDb.get(norm)?.claveCorta;
 
-    // Titulares
+    // Titulares. La identidad (REQ-128): por clave y, si no existe, por el ancla de sus TAGs.
+    const numerosPorClave = new Map<string, string[]>();
+    for (const f of por('Tags')) {
+      const clave = vacio(f.v.titular);
+      const numero = vacio(f.v.numero);
+      if (clave && numero && tagsDb.has(numero)) numerosPorClave.set(clave, [...(numerosPorClave.get(clave) ?? []), numero]);
+    }
     const noNormalizadas: Resumen['noNormalizadas'] = [];
     const clavesVistas = new Set<string>();
+    const titularesUsados = new Set<string>();
     const unidadesNuevas = new Map<string, PlanUnidad>();
-    const titularesValidos = new Map<string, string>(); // claveExterna -> tipo
+    const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo y titular de Keyloop
     for (const f of por('Titulares')) {
       const v = f.v;
       const claveExterna = vacio(v.clave_externa) as string;
@@ -169,19 +213,21 @@ export class ImportacionService {
       clavesVistas.add(claveExterna);
       if (!TIPOS.includes(tipo)) falla(f, 'tipo', `El tipo debe ser ${TIPOS.join(', ')}.`);
       if (!vacio(v.nombre)) falla(f, 'nombre', 'El nombre es obligatorio.');
-      const celular = vacio(v.celular)?.replace(/\D/g, '') ?? null;
-      if (celular !== null ? celular.length !== 10 : ['residente', 'proveedor', 'escolar'].includes(tipo)) falla(f, 'celular', 'El celular debe tener 10 dígitos.');
-      if (vacio(v.correo) && !CORREO.test(v.correo)) falla(f, 'correo', 'El correo no tiene un formato válido.');
-      if (tipo === 'residente') {
-        const tenencia = normalizarTexto(v.tenencia);
-        if (!['propietario', 'inquilino'].includes(tenencia)) falla(f, 'tenencia', 'La tenencia es propietario o inquilino.');
+      // Opcionales: vacíos se importan vacíos; un celular o correo mal escritos entran vacíos con advertencia (REQ-127).
+      let celular: string | null = null;
+      if (vacio(v.celular)) {
+        celular = normalizarCelular(v.celular);
+        if (celular === null) avisa(f, 'celular', `El celular ${v.celular.trim()} no tiene 10 dígitos: se importa vacío.`);
       }
-      if (tipo === 'proveedor' && !vacio(v.razon_social)) falla(f, 'razon_social', 'La razón social es obligatoria.');
-      if (tipo === 'escolar') {
-        if (!vacio(v.alumno)) falla(f, 'alumno', 'El alumno es obligatorio.');
-        if (!NIVELES.includes(normalizarTexto(v.nivel))) falla(f, 'nivel', 'El nivel es kinder, primaria o secundaria.');
-        if (vacio(v.puesto) && !PUESTOS.includes(normalizarTexto(v.puesto))) falla(f, 'puesto', 'El puesto es padre de familia o docente.');
+      let correo: string | null = null;
+      if (vacio(v.correo)) {
+        correo = normalizarCorreo(v.correo);
+        if (correo === null) avisa(f, 'correo', `El correo ${v.correo.trim()} no tiene un formato válido: se importa vacío.`);
       }
+      const tenenciaTexto = normalizarTexto(v.tenencia);
+      if (tipo === 'residente' && tenenciaTexto !== '' && !['propietario', 'inquilino'].includes(tenenciaTexto)) falla(f, 'tenencia', 'La tenencia es propietario o inquilino.');
+      if (vacio(v.nivel) && !NIVELES.includes(normalizarTexto(v.nivel))) falla(f, 'nivel', 'El nivel es kinder, primaria o secundaria.');
+      if (vacio(v.puesto) && !PUESTOS.includes(normalizarTexto(v.puesto))) falla(f, 'puesto', 'El puesto es padre de familia o docente.');
       // Unidad: la dirección se normaliza y se relaciona con el catálogo de calles (REQ-111).
       let unidadClave: string | null = null;
       const direccion = [v.calle, v.edificio, v.interior].filter((x) => vacio(x)).join(' / ');
@@ -205,46 +251,91 @@ export class ImportacionService {
           }
         }
       }
+      // Identidad: clave, y si no existe en Keyloop, el titular dueño de sus TAGs.
+      let previo = titularesDb.get(claveExterna);
+      if (!previo && errores.length === antes) {
+        const duenos = new Set((numerosPorClave.get(claveExterna) ?? []).map((n) => (tagsDb.get(n) as Tag).titularId));
+        if (duenos.size > 1) falla(f, 'clave_externa', 'Sus TAGs están en varios titulares de Keyloop: revisa la agrupación.');
+        else if (duenos.size === 1) previo = titularPorId.get([...duenos][0]);
+      }
+      if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en Keyloop.`);
       if (errores.length > antes) { contar(f.hoja, 'conError'); continue; }
+      if (previo) titularesUsados.add(previo.id);
 
-      const fila: PlanTitular = {
-        claveExterna, tipo, nombre: v.nombre.trim(), celular, correo: vacio(v.correo), unidadClave, tenencia: tipo === 'residente' ? normalizarTexto(v.tenencia) : null,
-        razonSocial: vacio(v.razon_social), conFactura: SI.has(normalizarTexto(v.con_factura)), escuela: vacio(v.escuela), puesto: vacio(v.puesto) ? normalizarTexto(v.puesto) : null,
-        alumno: vacio(v.alumno), nivel: vacio(v.nivel) ? normalizarTexto(v.nivel) : null, dependenciaMotivo: vacio(v.dependencia_motivo), comentarios: vacio(v.comentarios), accion: 'nueva',
+      const unidadPrevia = previo?.unidadId ? unidades.find((u) => u.id === previo.unidadId)?.clave ?? null : null;
+      const archivo = {
+        celular, correo, unidadClave, tenencia: tipo === 'residente' ? vacio(tenenciaTexto) : null, razonSocial: vacio(v.razon_social), escuela: vacio(v.escuela),
+        puesto: vacio(v.puesto) ? normalizarTexto(v.puesto) : null, alumno: vacio(v.alumno), nivel: vacio(v.nivel) ? normalizarTexto(v.nivel) : null,
+        dependenciaMotivo: vacio(v.dependencia_motivo), comentarios: vacio(v.comentarios),
       };
-      const previo = titularesDb.get(claveExterna);
+      const conFacturaArchivo = vacio(v.con_factura) ? SI.has(normalizarTexto(v.con_factura)) : null;
+      // Sin borrar (REQ-128): cada columna toma el valor del archivo solo si viene lleno; si no, conserva el de Keyloop.
+      const final = {
+        celular: archivo.celular ?? previo?.celular ?? null, razonSocial: archivo.razonSocial ?? previo?.razonSocial ?? null, alumno: archivo.alumno ?? previo?.alumno ?? null,
+      };
+      const fila: PlanTitular = {
+        claveExterna, existenteId: previo?.id ?? null, tipo, nombre: v.nombre.trim(), ...archivo, conFactura: conFacturaArchivo ?? previo?.conFactura ?? false,
+        busqueda: normalizarTexto(`${v.nombre.trim()} ${final.razonSocial ?? ''} ${final.alumno ?? ''} ${final.celular ?? ''}`), accion: 'nueva',
+      };
       if (previo) {
-        const unidadPrevia = previo.unidadId ? unidades.find((u) => u.id === previo.unidadId)?.clave ?? null : null;
-        const igual = previo.nombre === fila.nombre && previo.celular === fila.celular && previo.correo === fila.correo && unidadPrevia === fila.unidadClave && previo.tenencia === fila.tenencia
-          && previo.razonSocial === fila.razonSocial && previo.conFactura === fila.conFactura && previo.escuela === fila.escuela && previo.puesto === fila.puesto && previo.alumno === fila.alumno
-          && previo.nivel === fila.nivel && previo.dependenciaMotivo === fila.dependenciaMotivo && previo.comentarios === fila.comentarios;
+        const igual = previo.claveExterna === claveExterna && previo.nombre === fila.nombre && previo.celular === final.celular && previo.correo === (archivo.correo ?? previo.correo)
+          && unidadPrevia === (fila.unidadClave ?? unidadPrevia) && previo.tenencia === (fila.tenencia ?? previo.tenencia) && previo.razonSocial === final.razonSocial
+          && previo.conFactura === fila.conFactura && previo.escuela === (fila.escuela ?? previo.escuela) && previo.puesto === (fila.puesto ?? previo.puesto) && previo.alumno === final.alumno
+          && previo.nivel === (fila.nivel ?? previo.nivel) && previo.dependenciaMotivo === (fila.dependenciaMotivo ?? previo.dependenciaMotivo) && previo.comentarios === (fila.comentarios ?? previo.comentarios);
         fila.accion = igual ? 'sinCambios' : 'actualizada';
       }
       cuenta(f, fila.accion);
-      titularesValidos.set(claveExterna, tipo);
+      titularesValidos.set(claveExterna, { tipo, existenteId: previo?.id ?? null });
       plan.titulares.push(fila);
     }
     plan.unidades = [...unidadesNuevas.values()];
     const existeTitular = (clave: string): boolean => titularesValidos.has(clave) || titularesDb.has(clave);
-    const tipoTitular = (clave: string): string => titularesValidos.get(clave) ?? titularesDb.get(clave)?.tipo ?? 'residente';
+    const tipoTitular = (clave: string): string => titularesValidos.get(clave)?.tipo ?? titularesDb.get(clave)?.tipo ?? 'residente';
+    /** El titular de Keyloop de una clave del archivo (nulo si es nuevo). */
+    const idDeClave = (clave: string): string | null => (titularesValidos.has(clave) ? titularesValidos.get(clave)?.existenteId ?? null : titularesDb.get(clave)?.id ?? null);
 
-    // Vehículos
+    // Vehículos: primero se validan, después se emparejan por titular (placas y, si no hay, titular, marca y orden; REQ-128).
     const vistos = new Set<string>();
+    const entradas = new Map<string, { f: FilaLeida; marca: string | null; placas: string | null }[]>();
     for (const f of por('Vehiculos')) {
       const titular = vacio(f.v.titular) as string;
       if (!existeTitular(titular)) { contar(f.hoja, 'conError'); falla(f, 'titular', 'El titular no está en el archivo ni en Keyloop.'); continue; }
       const marca = vacio(f.v.marca_modelo);
       const placas = vacio(f.v.placas);
-      if (!marca || !placas) { contar(f.hoja, 'conError'); falla(f, marca ? 'placas' : 'marca_modelo', 'La marca o modelo y las placas son obligatorias.'); continue; }
-      const k = `${titular}|${placasNorm(placas)}`;
-      if (vistos.has(k)) { contar(f.hoja, 'conError'); falla(f, 'placas', 'El vehículo está repetido en el archivo.'); continue; }
-      vistos.add(k);
-      const dbT = titularesDb.get(titular);
-      const previo = dbT ? vehiculosDb.get(`${dbT.id}|${placasNorm(placas)}`) : undefined;
-      const accion: Accion = !previo ? 'nueva' : previo.marcaModelo === marca ? 'sinCambios' : 'actualizada';
-      cuenta(f, accion);
-      plan.vehiculos.push({ titular, marcaModelo: marca, placas, accion });
+      if (!marca && !placas) { avisa(f, 'marca_modelo', 'El vehículo no trae marca ni placas: no se importa.'); continue; }
+      if (placas) {
+        const k = `${titular}|${placasNorm(placas)}`;
+        if (vistos.has(k)) { contar(f.hoja, 'conError'); falla(f, 'placas', 'El vehículo está repetido en el archivo.'); continue; }
+        vistos.add(k);
+      }
+      entradas.set(titular, [...(entradas.get(titular) ?? []), { f, marca, placas }]);
     }
+    const finales = new Map<string, (VehiculoLista & { id: string | null })[]>(); // los vehículos que tendrá cada titular del archivo
+    for (const [titular, lista] of entradas) {
+      const libres = [...(vehiculosDeTitular.get(idDeClave(titular) ?? '') ?? [])];
+      const pares = new Map<(typeof lista)[number], Vehiculo>();
+      const tomar = (e: (typeof lista)[number], v: Vehiculo) => { pares.set(e, v); libres.splice(libres.indexOf(v), 1); };
+      for (const e of lista.filter((x) => x.placas)) {
+        const v = libres.find((x) => x.placasNorm !== null && x.placasNorm === placasNorm(e.placas as string));
+        if (v) tomar(e, v);
+      }
+      for (const e of lista.filter((x) => !pares.has(x))) {
+        // Con placas solo completa un vehículo sin placas; sin placas se reconoce por su marca.
+        const v = libres.find((x) => normalizarTexto(x.marcaModelo ?? '') === normalizarTexto(e.marca ?? '') && (e.placas ? x.placas === null : true));
+        if (v) tomar(e, v);
+      }
+      const resultado: (VehiculoLista & { id: string | null })[] = [];
+      for (const e of lista) {
+        const v = pares.get(e);
+        const accion: Accion = !v ? 'nueva' : (e.marca ?? v.marcaModelo) === v.marcaModelo && (e.placas ?? v.placas) === v.placas ? 'sinCambios' : 'actualizada';
+        cuenta(e.f, accion);
+        plan.vehiculos.push({ titular, marcaModelo: e.marca, placas: e.placas, existenteId: v?.id ?? null, accion });
+        resultado.push({ id: v?.id ?? null, marcaModelo: e.marca ?? v?.marcaModelo ?? null, placas: e.placas ?? v?.placas ?? null });
+      }
+      finales.set(titular, [...resultado, ...libres.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas }))]);
+    }
+    const vehiculosFinales = (titular: string): (VehiculoLista & { id: string | null })[] =>
+      finales.get(titular) ?? (vehiculosDeTitular.get(idDeClave(titular) ?? '') ?? []).map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas }));
 
     // TAGs
     const numerosVistos = new Set<string>();
@@ -268,31 +359,48 @@ export class ImportacionService {
       const estatus = vacio(f.v.estatus)?.toUpperCase() ?? null;
       if (estatus && !ESTATUS_CONOCIDOS.includes(estatus)) falla(f, 'estatus', `El estatus debe ser ${ESTATUS_CONOCIDOS.join(', ')}.`);
       const previo = tagsDb.get(numero);
-      if (previo && existeTitular(titular) && titularesDb.get(titular)?.id !== previo.titularId && errores.length === antes) {
+      if (previo && existeTitular(titular) && idDeClave(titular) !== previo.titularId && errores.length === antes) {
         falla(f, 'numero', `El TAG ya pertenece a ${titularPorId.get(previo.titularId)?.nombre ?? 'otro titular'}.`);
       }
       const placas = vacio(f.v.placas);
-      if (placas && errores.length === antes && ![...plan.vehiculos].some((x) => x.titular === titular && placasNorm(x.placas) === placasNorm(placas)) && !(titularesDb.get(titular) && vehiculosDb.has(`${titularesDb.get(titular)?.id}|${placasNorm(placas)}`))) {
+      const marca = vacio(f.v.marca_modelo);
+      const vehiculosDelTitular = existeTitular(titular) ? vehiculosFinales(titular) : [];
+      if (placas && errores.length === antes && !elegirVehiculo(vehiculosDelTitular, placas, null)) {
         falla(f, 'placas', 'Las placas no corresponden a un vehículo del titular.');
       }
       if (errores.length > antes) { contar(f.hoja, 'conError'); continue; }
+      const vehiculoLiga = elegirVehiculo(vehiculosDelTitular, placas, marca) !== undefined;
+      if (!placas && marca && !vehiculoLiga) avisa(f, 'marca_modelo', `La marca ${marca} no identifica un solo vehículo sin placas del titular: el TAG se importa sin vehículo.`);
 
-      const estadoAdmin = estatus ? estadoAdminDesdeEstatus(estatus) : (previo?.estadoAdmin as 'activo' | 'sacado' | 'cancelado' | undefined) ?? 'activo';
-      const estadoKeyloop = estadoCobranza({ pagadoHasta, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
-      const clasifica = !previo ? 'nueva' : previo.pagadoHasta?.slice(0, 7) === pagadoHasta && previo.estadoAdmin === estadoAdmin && (previo.estatusExcel ?? null) === estatus ? 'sinCambios' : 'actualizada';
-      cuenta(f, clasifica);
-      plan.tags.push({ numero, titular, placas, pagadoHasta, estatus, estadoAdmin, accion: clasifica });
+      const estadoAdminArchivo = estatus ? estadoAdminDesdeEstatus(estatus) : (previo?.estadoAdmin as 'activo' | 'sacado' | 'cancelado' | undefined) ?? 'activo';
+      const previoPagado = previo?.pagadoHasta?.slice(0, 7) ?? null;
+      const cambiaCobro = previo !== undefined && (previoPagado !== pagadoHasta || previo.estadoAdmin !== estadoAdminArchivo);
+      let accion: AccionTag;
+      if (!previo) accion = 'nueva';
+      else if (cambiaCobro && tagsConCobros.has(previo.id)) accion = 'conservado'; // tiene cobros en Keyloop: manda Keyloop (P-OPC-7)
+      else accion = !cambiaCobro && (previo.estatusExcel ?? null) === estatus && !(previo.vehiculoId === null && vehiculoLiga) ? 'sinCambios' : 'actualizada';
+      const conservado = accion === 'conservado';
+      const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'sacado' | 'cancelado') : estadoAdminArchivo;
+      const pagadoFinal = conservado ? previoPagado : pagadoHasta;
+      cuenta(f, accion);
+      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, accion });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
+      const estadoKeyloop = estadoCobranza({ pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
       const comparable = estatus !== null && ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER'].includes(estatus);
       if (estatus) totalesExcel[estatus] = (totalesExcel[estatus] ?? 0) + 1;
       totalesKeyloop[estadoKeyloop] = (totalesKeyloop[estadoKeyloop] ?? 0) + 1;
-      resumenTags.push({ numero, titular, pagadoHasta, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && estatus !== estadoKeyloop, estadoAdmin, accion: clasifica });
+      resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && estatus !== estadoKeyloop, estadoAdmin, accion });
     }
 
-    const conteos: Conteos = { nuevas: 0, actualizadas: 0, sinCambios: 0, conError: 0 };
-    for (const c of Object.values(porHoja)) (Object.keys(conteos) as (keyof Conteos)[]).forEach((k) => (conteos[k] += c[k]));
+    const conteos: ConteosResumen = { nuevas: 0, actualizadas: 0, sinCambios: 0, conError: 0, conAdvertencia: 0, conservados: resumenTags.filter((t) => t.accion === 'conservado').length };
+    for (const c of Object.values(porHoja)) (['nuevas', 'actualizadas', 'sinCambios', 'conError'] as const).forEach((k) => (conteos[k] += c[k]));
+    // Las advertencias de una fila con error no cuentan: esa fila no se importa.
+    const llave = (x: ErrorFila) => `${x.hoja}|${x.fila}`;
+    const conError = new Set(errores.map(llave));
+    const advertenciasValidas = advertencias.filter((x) => !conError.has(llave(x)));
+    conteos.conAdvertencia = new Set(advertenciasValidas.map(llave)).size;
     const resumen: Resumen = {
-      conteos, porHoja, errores, unidadesNuevas: plan.unidades.map((u) => u.clave), noNormalizadas, tags: resumenTags,
+      conteos, porHoja, errores, advertencias: advertenciasValidas, unidadesNuevas: plan.unidades.map((u) => u.clave), noNormalizadas, tags: resumenTags,
       diferenciasEstatus: { porTag: resumenTags.filter((t) => t.diferencia).length, totales: { excel: totalesExcel, keyloop: totalesKeyloop } },
       titularesNuevos: plan.titulares.filter((t) => t.accion === 'nueva').length,
     };
@@ -301,7 +409,7 @@ export class ImportacionService {
 
   // --- confirmar: una sola transacción (la de la petición), por lotes ---
 
-  async confirmar(id: string): Promise<{ id: string; estado: string; conteos: Conteos }> {
+  async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen }> {
     const s = this.contexto.sesion();
     const imp = await this.m.createQueryBuilder(Importacion, 'i').setLock('pessimistic_write').where('i.id = :id AND i.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -317,6 +425,12 @@ export class ImportacionService {
     };
     const crear = <T extends object>(clase: new () => T, valores: object[], actualizar: string[], conflicto: string[]) =>
       this.m.createQueryBuilder().insert().into(clase).values(valores as never[]).orUpdate(actualizar, conflicto).execute();
+    /** INSERT ... ON CONFLICT con expresiones en el SET (COALESCE: un vacío del archivo no borra lo que ya hay). */
+    const upsert = async (tabla: string, columnas: string[], filas: unknown[][], conflicto: string, cambios: string[]) => {
+      const params: unknown[] = [];
+      const valores = filas.map((fila) => `(${fila.map((x) => { params.push(x); return `$${params.length}`; }).join(', ')})`).join(', ');
+      await this.m.query(`INSERT INTO ${tabla} (${columnas.join(', ')}) VALUES ${valores} ON CONFLICT (${conflicto}) DO UPDATE SET ${cambios.join(', ')}`, params);
+    };
 
     // 1. Calles
     await lotes(plan.calles.filter((c) => c.accion !== 'sinCambios'), (parte) =>
@@ -328,46 +442,58 @@ export class ImportacionService {
       this.m.createQueryBuilder().insert().into(Unidad).values(parte.map((u) => ({ ...base, calleId: idsCalle.get(u.calleNorm) as string, edificio: u.edificio, interior: u.interior, clave: u.clave, busqueda: u.busqueda, creadoPor: s.usuarioId }))).orIgnore().execute().then(() => undefined),
     );
     const idsUnidad = new Map((await this.m.find(Unidad, { where: { privadaId: this.privadaId } })).map((u) => [u.clave, u.id]));
-    // 3. Titulares
+    // 3. Titulares: un titular reconocido por el ancla de sus TAGs toma la clave del archivo y después se actualiza por esa clave.
+    for (const t of plan.titulares.filter((x) => x.existenteId)) {
+      await this.m.query('UPDATE titulares SET clave_externa = $1 WHERE id = $2 AND clave_externa IS DISTINCT FROM $1', [t.claveExterna, t.existenteId]);
+    }
     await lotes(plan.titulares.filter((t) => t.accion !== 'sinCambios'), (parte) =>
-      crear(
-        Titular,
-        parte.map((t) => ({
-          ...base, claveExterna: t.claveExterna, tipo: t.tipo, nombre: t.nombre, busqueda: normalizarTexto(`${t.nombre} ${t.razonSocial ?? ''} ${t.alumno ?? ''} ${t.celular ?? ''}`), celular: t.celular, correo: t.correo,
-          unidadId: t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
-          alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios, creadoPor: s.usuarioId,
-        })),
-        ['nombre', 'busqueda', 'celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'],
-        ['privada_id', 'clave_externa'],
-      ).then(() => undefined),
+      upsert(
+        'titulares',
+        ['empresa_id', 'privada_id', 'clave_externa', 'tipo', 'nombre', 'busqueda', 'celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios', 'creado_por'],
+        parte.map((t) => [
+          base.empresaId, base.privadaId, t.claveExterna, t.tipo, t.nombre, t.busqueda, t.celular, t.correo, t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null, t.tenencia, t.razonSocial, t.conFactura,
+          t.escuela, t.puesto, t.alumno, t.nivel, t.dependenciaMotivo, t.comentarios, s.usuarioId,
+        ]),
+        'privada_id, clave_externa',
+        [
+          'nombre = EXCLUDED.nombre', 'busqueda = EXCLUDED.busqueda', 'con_factura = EXCLUDED.con_factura', 'actualizado_en = now()', 'actualizado_por = EXCLUDED.creado_por',
+          ...['celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'].map((c) => `${c} = COALESCE(EXCLUDED.${c}, titulares.${c})`),
+        ],
+      ),
     );
     const idsTitular = new Map((await this.m.find(Titular, { where: { privadaId: this.privadaId } })).filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t.id]));
-    // 4. Vehículos (llave natural: titular y placas normalizadas)
-    const existentes = new Map((await this.m.find(Vehiculo, { where: { privadaId: this.privadaId, titularId: In([...idsTitular.values()]) } })).map((v) => [`${v.titularId}|${v.placasNorm}`, v]));
-    const nuevos = plan.vehiculos.filter((v) => !existentes.has(`${idsTitular.get(v.titular)}|${placasNorm(v.placas)}`));
+    // 4. Vehículos: los emparejados se completan (sin borrar), los demás son nuevos
+    const nuevos = plan.vehiculos.filter((v) => v.accion === 'nueva');
     await lotes(nuevos, (parte) =>
-      this.m.insert(Vehiculo, parte.map((v) => ({ ...base, titularId: idsTitular.get(v.titular) as string, marcaModelo: v.marcaModelo, placas: v.placas, placasNorm: placasNorm(v.placas), creadoPor: s.usuarioId }))).then(() => undefined),
+      this.m.insert(Vehiculo, parte.map((v) => ({ ...base, titularId: idsTitular.get(v.titular) as string, marcaModelo: v.marcaModelo, placas: v.placas, placasNorm: v.placas ? placasNorm(v.placas) : null, creadoPor: s.usuarioId }))).then(() => undefined),
     );
     for (const v of plan.vehiculos.filter((x) => x.accion === 'actualizada')) {
-      const previo = existentes.get(`${idsTitular.get(v.titular)}|${placasNorm(v.placas)}`);
-      if (previo) await this.m.update(Vehiculo, { id: previo.id }, { marcaModelo: v.marcaModelo, placas: v.placas, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+      await this.m.query(
+        `UPDATE vehiculos SET marca_modelo = COALESCE($1, marca_modelo), placas = COALESCE($2, placas), placas_norm = COALESCE($3, placas_norm), actualizado_en = now(), actualizado_por = $4 WHERE id = $5`,
+        [v.marcaModelo, v.placas, v.placas ? placasNorm(v.placas) : null, s.usuarioId, v.existenteId],
+      );
     }
-    const idsVehiculo = new Map((await this.m.find(Vehiculo, { where: { privadaId: this.privadaId, titularId: In([...idsTitular.values()]) } })).map((v) => [`${v.titularId}|${v.placasNorm}`, v.id]));
-    // 5. TAGs (llave natural: el número); un ESTATUS de SACAR o CANCELAR fija el estado administrativo
-    await lotes(plan.tags.filter((t) => t.accion !== 'sinCambios'), (parte) =>
-      crear(
-        Tag,
+    const vehiculosPorTitular = new Map<string, Vehiculo[]>();
+    for (const v of await this.m.find(Vehiculo, { where: { privadaId: this.privadaId, titularId: In([...idsTitular.values()]) } })) vehiculosPorTitular.set(v.titularId, [...(vehiculosPorTitular.get(v.titularId) ?? []), v]);
+    // 5. TAGs (llave natural: el número); un ESTATUS de SACAR o CANCELAR fija el estado administrativo.
+    // El vehículo solo se llena si estaba vacío; un TAG con cobros en Keyloop conserva su pagado hasta y su estado.
+    const vehiculoDe = (t: PlanTag, titularId: string): string | null =>
+      elegirVehiculo(vehiculosPorTitular.get(titularId) ?? [], t.placas, t.marcaModelo)?.id ?? null;
+    await lotes(plan.tags.filter((t) => t.accion === 'nueva' || t.accion === 'actualizada'), (parte) =>
+      upsert(
+        'tags',
+        ['empresa_id', 'privada_id', 'numero', 'titular_id', 'vehiculo_id', 'pagado_hasta', 'pagado_hasta_importado', 'estado_admin', 'estatus_excel', 'creado_por'],
         parte.map((t) => {
           const titularId = idsTitular.get(t.titular) as string;
-          return {
-            ...base, numero: t.numero, titularId, vehiculoId: t.placas ? idsVehiculo.get(`${titularId}|${placasNorm(t.placas)}`) ?? null : null,
-            pagadoHasta: t.pagadoHasta ? `${t.pagadoHasta}-01` : null, pagadoHastaImportado: t.pagadoHasta ? `${t.pagadoHasta}-01` : null, estadoAdmin: t.estadoAdmin, estatusExcel: t.estatus, creadoPor: s.usuarioId,
-          };
+          return [base.empresaId, base.privadaId, t.numero, titularId, vehiculoDe(t, titularId), t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.estadoAdmin, t.estatus, s.usuarioId];
         }),
-        ['pagado_hasta', 'pagado_hasta_importado', 'estado_admin', 'estatus_excel'],
-        ['privada_id', 'numero'],
-      ).then(() => undefined),
+        'privada_id, numero',
+        ['pagado_hasta = EXCLUDED.pagado_hasta', 'pagado_hasta_importado = EXCLUDED.pagado_hasta_importado', 'estado_admin = EXCLUDED.estado_admin', 'estatus_excel = EXCLUDED.estatus_excel', 'vehiculo_id = COALESCE(tags.vehiculo_id, EXCLUDED.vehiculo_id)'],
+      ),
     );
+    for (const t of plan.tags.filter((x) => x.accion === 'conservado')) {
+      await this.m.query('UPDATE tags SET estatus_excel = $1, vehiculo_id = COALESCE(vehiculo_id, $2) WHERE privada_id = $3 AND numero = $4', [t.estatus, vehiculoDe(t, idsTitular.get(t.titular) as string), this.privadaId, t.numero]);
+    }
 
     const conteos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
     await this.m.update(Importacion, { id }, { estado: 'confirmada', confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
