@@ -41,7 +41,10 @@ describe('migración campos-opcionales: up y down sobre F1 (T-50)', () => {
     await base.destruir();
   });
 
+  const rlsForzado = async () => (await owner.query("SELECT relname, relforcerowsecurity AS forzado FROM pg_class WHERE relname IN ('vehiculos', 'tags') ORDER BY relname")) as { relname: string; forzado: boolean }[];
+
   it('up: placas nulas, "identificable" y residente sin tenencia', async () => {
+    expect(await rlsForzado()).toEqual([{ relname: 'tags', forzado: true }, { relname: 'vehiculos', forzado: true }]);
     await expect(escribir(vehiculo(null, null, 'Auto Demo'))).resolves.toBeDefined();
     await expect(escribir(vehiculo('QWE-1', 'qwe1', null))).resolves.toBeDefined();
     await expect(escribir(vehiculo(null, null, null))).rejects.toThrow(/vehiculos_identificable_ck/);
@@ -52,6 +55,7 @@ describe('migración campos-opcionales: up y down sobre F1 (T-50)', () => {
   it('down: borra los vehículos sin placas, deja a sus TAGs sin vehículo y vuelve a exigir placas; up lo vuelve a abrir y limpia "SIN PLACAS"', async () => {
     await escribir((m) => m.query("UPDATE tags SET vehiculo_id = (SELECT id FROM vehiculos WHERE placas IS NULL LIMIT 1) WHERE numero = '10000002' AND privada_id = $1", [norte]));
     await migrar('down');
+    expect(await rlsForzado()).toEqual([{ relname: 'tags', forzado: true }, { relname: 'vehiculos', forzado: true }]);
     const [{ sin }] = await escribir((m) => m.query('SELECT count(*)::int AS sin FROM vehiculos WHERE placas IS NULL'));
     expect(sin).toBe(0);
     const [{ vehiculos }] = await escribir((m) => m.query("SELECT count(*)::int AS vehiculos FROM vehiculos WHERE placas = 'QWE-1'"));

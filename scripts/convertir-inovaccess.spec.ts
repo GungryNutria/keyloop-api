@@ -40,7 +40,7 @@ describe('convertir-inovaccess (solo contra el Excel ficticio)', () => {
     expect(Object.keys(tags)).toHaveLength(9);
 
     const titulares = Object.fromEntries(por('Titulares').map((f) => [f.v.clave_externa, f.v]));
-    expect(titulares[R_MARIA]).toMatchObject({ tipo: 'residente', nombre: 'María Ejemplo', celular: '8710000001', calle: 'Calle Uno', edificio: 'Torre B', interior: '0204', tenencia: 'propietario' });
+    expect(titulares[R_MARIA]).toMatchObject({ tipo: 'residente', nombre: 'María Ejemplo', celular: '8710000001', calle: 'Calle Uno', edificio: 'Torre B', interior: '0204', tenencia: '' });
     expect(titulares[P_JARDINES]).toMatchObject({ tipo: 'proveedor', razon_social: 'Jardines Demo SA de CV', con_factura: 'si' });
     expect(titulares[E_LUIS]).toMatchObject({ tipo: 'escolar', escuela: 'Escuela Demo', puesto: 'padre de familia', alumno: 'Alumno Ficticio', nivel: 'primaria' });
     expect(por('Vehiculos').map((f) => f.v.placas).sort()).toEqual(['ABC-123-A', 'MOT-123', 'PRV-001', 'XYZ-987-B', 'ZZZ-999-Z']);
@@ -262,16 +262,18 @@ describe('correo inválido y claves estables (campos opcionales, 2026-11-27)', (
     marcadores.forEach((m, i) => ws.addRow([`Marcador ${i}`, m, m, 'Calle Uno', `5000${String(i).padStart(4, '0')}`]));
     ws.addRow(['Sin Tag Marcador', '8710000020', '', 'Calle Uno', '0']);
     ws.addRow(['Sin Tag Guion', '8710000021', '', 'Calle Uno', ' - ']);
+    ws.addRow(['Sin Tag NA', '8710000022', '', 'Calle Uno', 'N/A']);
+    ws.addRow(['Sin Tag SN', '8710000023', '', 'Calle Uno', 's/n']);
     const malos = ['a@b,com', 'a@-demo.test', 'a@', 'a@demo.test/'];
     malos.forEach((c, i) => ws.addRow([`Correo Malo ${i}`, '8710000030', c, 'Calle Uno', `5001${String(i).padStart(4, '0')}`]));
     const { plantilla, reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
     expect(reporte.correosInvalidos).toBe(4);
-    expect(reporte.filasSinTag).toBe(2);
+    expect(reporte.filasSinTag).toBe(4);
     expect(reporte.tags).toBe(marcadores.length + malos.length);
     const motivos = reporte.correcciones.map((c) => c.motivo);
     expect(motivos.filter((m) => m.startsWith('Correo inválido'))).toHaveLength(4);
     expect(motivos.filter((m) => m.includes('no tiene 8 dígitos'))).toHaveLength(0);
-    expect(motivos.filter((m) => m.startsWith('La fila no tiene TAG'))).toHaveLength(2);
+    expect(motivos.filter((m) => m.startsWith('La fila no tiene TAG'))).toHaveLength(4);
     const filas = (await leerArchivo(plantilla, 'p.xlsx')).filter((f) => f.hoja === 'Titulares');
     expect(filas.slice(0, marcadores.length).every((f) => f.v.correo === '' && f.v.celular === '')).toBe(true);
     expect(filas.some((f) => f.v.nombre === 'Sin Tag Marcador')).toBe(true); // el titular se importa sin TAG

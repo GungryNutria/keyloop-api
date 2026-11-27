@@ -54,4 +54,48 @@ describe('completar un dato opcional vacío (AC-123, REQ-129)', () => {
     const logVeh = (await e.api('super.norte').get(`${V}/bitacora?entidad=vehiculo&entidadId=${vehiculo.id}`)).body.items;
     expect(logVeh.find((x: { accion: string }) => x.accion === 'completar')).toMatchObject({ usuarioId: e.ids.usuarios['caja.norte'], antes: { placas: null }, despues: { placas: 'QWE-123-A' } });
   });
+  it('dos peticiones a la vez sobre el mismo dato: una completa y la otra recibe 409; nada se pisa', async () => {
+    const caja = e.api('caja.norte');
+    const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
+    const t = (await caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Concurrente Uno', unidadId })).body;
+    const [a, b] = await Promise.all([
+      e.api('caja.norte').post(`${V}/titulares/${t.id}/completar`, { celular: '8710000071' }),
+      e.api('super.norte').post(`${V}/titulares/${t.id}/completar`, { celular: '8710000072' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const ganador = a.status === 200 ? '8710000071' : '8710000072';
+    expect((await caja.get(`${V}/titulares/${t.id}`)).body.celular).toBe(ganador);
+    const log = (await e.api('super.norte').get(`${V}/bitacora?entidad=titular&entidadId=${t.id}`)).body.items.filter((x: { accion: string }) => x.accion === 'completar');
+    expect(log).toHaveLength(1);
+    expect(log[0].antes).toEqual({ celular: null });
+    // la búsqueda ve el celular completado
+    expect((await caja.get(`${V}/busqueda?q=${ganador}`)).body.resultados.some((r: { titularId?: string; id: string }) => (r.titularId ?? r.id) === t.id)).toBe(true);
+  });
+
+  it('en un vehículo, completar la marca y las placas a la vez no se pisan: solo se escribe lo enviado', async () => {
+    const caja = e.api('caja.norte');
+    const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
+    const t = (await caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Concurrente Dos', unidadId, vehiculos: [{ marcaModelo: 'Auto Demo' }] })).body;
+    const v = t.vehiculos[0];
+    const [placas, marca, placasOtra] = await Promise.all([
+      e.api('caja.norte').post(`${V}/vehiculos/${v.id}/completar`, { placas: 'CON-111-A' }),
+      e.api('super.norte').post(`${V}/vehiculos/${v.id}/completar`, { marcaModelo: 'Otra Marca' }),
+      e.api('caja.norte').post(`${V}/vehiculos/${v.id}/completar`, { placas: 'CON-222-B' }),
+    ]);
+    expect(marca.status).toBe(409); // la marca ya estaba capturada
+    expect([placas.status, placasOtra.status].sort()).toEqual([200, 409]);
+    const final = (await caja.get(`${V}/titulares/${t.id}`)).body.vehiculos[0];
+    expect(final).toMatchObject({ marcaModelo: 'Auto Demo', placas: placas.status === 200 ? 'CON-111-A' : 'CON-222-B' });
+  });
+
+  it('un titular dado de baja no se completa: 409 TITULAR_EN_BAJA (también sus vehículos)', async () => {
+    const caja = e.api('caja.norte');
+    const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
+    const t = (await caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Baja Demo', unidadId, vehiculos: [{ marcaModelo: 'Auto Demo' }] })).body;
+    await e.api('super.norte').post(`${V}/titulares/${t.id}/baja`, { motivo: 'Se mudó' });
+    const r = await caja.post(`${V}/titulares/${t.id}/completar`, { celular: '8710000073' });
+    expect([r.status, r.body.codigo]).toEqual([409, 'TITULAR_EN_BAJA']);
+    const rv = await caja.post(`${V}/vehiculos/${t.vehiculos[0].id}/completar`, { placas: 'BAJ-111-A' });
+    expect([rv.status, rv.body.codigo]).toEqual([409, 'TITULAR_EN_BAJA']);
+  });
 });

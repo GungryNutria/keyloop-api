@@ -3253,6 +3253,7 @@
         },
         "required": [
           "calleId",
+          "edificio",
           "interior"
         ]
       },

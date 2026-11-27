@@ -319,9 +319,17 @@ export class TitularesService {
     return this.ficha(v.titularId);
   }
 
+  /** Completar datos de un titular dado de baja no tiene caso: 409 `TITULAR_EN_BAJA` (la baja se conserva como historial). */
+  private exigirActivo(t: Titular): void {
+    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden completar sus datos.');
+  }
+
   /** REQ-129: escribe solo los datos que hoy están vacíos, con la validación del alta; todo o nada. */
   async completar(id: string, d: CompletarTitularDto): Promise<TitularFichaDto> {
-    const actual = await this.titular(id);
+    // Se bloquea la fila: dos cajas que completan a la vez se serializan y la segunda ve el dato ya capturado (409).
+    const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (!actual) throw NO_ENCONTRADO();
+    this.exigirActivo(actual);
     const enviados = (Object.keys(COMPLETABLES) as (keyof CompletarTitularDto)[]).filter((k) => d[k] !== undefined);
     const campos: Campo[] = [];
     for (const k of enviados) {
@@ -344,15 +352,16 @@ export class TitularesService {
     await this.m.update(Titular, { id }, cambios as object);
     await this.bitacora.registrar({
       entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'completar',
-      antes: Object.fromEntries(enviados.map((k) => [k, null])), despues: Object.fromEntries(enviados.map((k) => [k, cambios[k]])),
+      antes: Object.fromEntries(enviados.map((k) => [k, actual[k]])), despues: Object.fromEntries(enviados.map((k) => [k, cambios[k]])),
     });
     return this.ficha(id);
   }
 
   /** REQ-129: completa la marca o las placas de un vehículo que las tiene vacías. */
   async completarVehiculo(id: string, d: CompletarVehiculoDto): Promise<TitularFichaDto> {
-    const v = await this.m.findOneBy(Vehiculo, { id, privadaId: this.privadaId });
+    const v = await this.m.createQueryBuilder(Vehiculo, 'v').setLock('pessimistic_write').where('v.id = :id AND v.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!v) throw NO_ENCONTRADO();
+    this.exigirActivo(await this.titular(v.titularId));
     const enviados = (['marcaModelo', 'placas'] as const).filter((k) => d[k] !== undefined);
     const campos: Campo[] = enviados.filter((k) => !lleno(d[k])).map((k) => ({ campo: k, codigo: 'invalido', mensaje: 'Escribe el dato que quieres completar.' }));
     if (enviados.length === 0) campos.push({ campo: 'cuerpo', codigo: 'invalido', mensaje: 'Manda al menos un dato para completar.' });
@@ -361,11 +370,15 @@ export class TitularesService {
     if (yaCapturados.length > 0) {
       throw new ErrorApi(409, 'DATO_YA_CAPTURADO', 'Ese dato ya está capturado: cambiarlo lo hace un supervisor.', { detalles: { campos: yaCapturados } });
     }
-    const nuevo = datosVehiculo({ marcaModelo: d.marcaModelo ?? v.marcaModelo, placas: d.placas ?? v.placas });
-    await this.m.update(Vehiculo, { id }, { ...nuevo, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    // Solo se escriben los campos enviados: lo que no se mandó no se reescribe.
+    const nuevo = datosVehiculo(d);
+    const cambios: Partial<Vehiculo> = { actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId };
+    if (enviados.includes('marcaModelo')) cambios.marcaModelo = nuevo.marcaModelo;
+    if (enviados.includes('placas')) Object.assign(cambios, { placas: nuevo.placas, placasNorm: nuevo.placasNorm });
+    await this.m.update(Vehiculo, { id }, cambios as object);
     await this.bitacora.registrar({
       entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'completar',
-      antes: Object.fromEntries(enviados.map((k) => [k, null])), despues: Object.fromEntries(enviados.map((k) => [k, nuevo[k]])),
+      antes: Object.fromEntries(enviados.map((k) => [k, v[k]])), despues: Object.fromEntries(enviados.map((k) => [k, nuevo[k]])),
     });
     return this.ficha(v.titularId);
   }

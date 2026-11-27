@@ -22,6 +22,8 @@ const PUESTOS = ['padre de familia', 'docente'];
 const ESTATUS_CONOCIDOS = ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER', 'SACAR', 'CANCELAR'];
 const placasNorm = (p: string): string => p.toLowerCase().replace(/[^a-z0-9]/g, '');
 const vacio = (x: string | null | undefined): string | null => (x === undefined || x === null || x.trim() === '' ? null : x.trim());
+/** El TAG que se actualiza tiene al menos un renglón en un ticket vigente (dentro del `ON CONFLICT` de `tags`). */
+const CON_COBROS = "EXISTS (SELECT 1 FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id WHERE r.tag_id = tags.id AND t.estado = 'vigente')";
 const SI = new Set(['si', 'sí', 'true', '1', 'con factura', 'con']);
 
 type Accion = 'nueva' | 'actualizada' | 'sinCambios';
@@ -464,8 +466,11 @@ export class ImportacionService {
     const idsTitular = new Map((await this.m.find(Titular, { where: { privadaId: this.privadaId } })).filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t.id]));
     // 4. Vehículos: los emparejados se completan (sin borrar), los demás son nuevos
     const nuevos = plan.vehiculos.filter((v) => v.accion === 'nueva');
+    // Orden explícito: cada vehículo nuevo lleva un `creado_en` creciente (en el orden del archivo), así el "orden dentro del titular" no depende del UUID.
+    const inicio = Date.now();
+    const ordenDe = new Map(nuevos.map((v, i) => [v, new Date(inicio + i)]));
     await lotes(nuevos, (parte) =>
-      this.m.insert(Vehiculo, parte.map((v) => ({ ...base, titularId: idsTitular.get(v.titular) as string, marcaModelo: v.marcaModelo, placas: v.placas, placasNorm: v.placas ? placasNorm(v.placas) : null, creadoPor: s.usuarioId }))).then(() => undefined),
+      this.m.insert(Vehiculo, parte.map((v) => ({ ...base, titularId: idsTitular.get(v.titular) as string, marcaModelo: v.marcaModelo, placas: v.placas, placasNorm: v.placas ? placasNorm(v.placas) : null, creadoPor: s.usuarioId, creadoEn: ordenDe.get(v) as Date }))).then(() => undefined),
     );
     for (const v of plan.vehiculos.filter((x) => x.accion === 'actualizada')) {
       await this.m.query(
@@ -488,7 +493,11 @@ export class ImportacionService {
           return [base.empresaId, base.privadaId, t.numero, titularId, vehiculoDe(t, titularId), t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.estadoAdmin, t.estatus, s.usuarioId];
         }),
         'privada_id, numero',
-        ['pagado_hasta = EXCLUDED.pagado_hasta', 'pagado_hasta_importado = EXCLUDED.pagado_hasta_importado', 'estado_admin = EXCLUDED.estado_admin', 'estatus_excel = EXCLUDED.estatus_excel', 'vehiculo_id = COALESCE(tags.vehiculo_id, EXCLUDED.vehiculo_id)'],
+        // Se vuelve a mirar al confirmar: si el TAG ya tiene un ticket vigente (aunque la vista previa fuera anterior al cobro), no cambia su pagado hasta ni su estado (P-OPC-7).
+        [
+          ...['pagado_hasta', 'pagado_hasta_importado', 'estado_admin'].map((c) => `${c} = CASE WHEN ${CON_COBROS} THEN tags.${c} ELSE EXCLUDED.${c} END`),
+          'estatus_excel = EXCLUDED.estatus_excel', 'vehiculo_id = COALESCE(tags.vehiculo_id, EXCLUDED.vehiculo_id)',
+        ],
       ),
     );
     for (const t of plan.tags.filter((x) => x.accion === 'conservado')) {

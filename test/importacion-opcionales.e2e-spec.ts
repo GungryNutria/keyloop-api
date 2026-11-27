@@ -156,4 +156,18 @@ describe('importación con opcionales y reimportación encima (AC-121, AC-122; R
     expect((await confirmar(otra.body.id)).status).toBe(200);
     expect((await ficha(a.id)).celular).toBe('8710000301');
   });
+  it('un cobro entre la vista previa y la confirmación: el TAG cobrado conserva su pagado hasta aunque la vista previa fuera anterior', async () => {
+    const tag = await porTag('70000005');
+    const titular = await ficha(tag.titularId);
+    const antes = titular.tags.find((t: { numero: string }) => t.numero === '70000005');
+    expect(antes.pagadoHasta).toBe('2026-12');
+    const viejo = { ...V2, Tags: V2.Tags.map((f) => (f[0] === '70000005' ? ['70000005', 'K-D', 'QWE-111-A', '', '2026-10', 'OK'] : f)) };
+    const previa = await subir(viejo, 'previo.xlsx');
+    expect(previa.body.tags.find((t: { numero: string }) => t.numero === '70000005')).toMatchObject({ accion: 'actualizada', pagadoHasta: '2026-10' }); // aún sin cobros
+    const cobro = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 9000, titularId: titular.id, renglones: [{ tagId: antes.id, esquema: 'mensual', meses: 1 }] }).set('Idempotency-Key', 'cobro-d');
+    expect([cobro.status, cobro.body.tags[0].pagadoHastaNuevo]).toEqual([201, '2027-01']);
+    expect((await confirmar(previa.body.id)).status).toBe(200);
+    const despues = (await ficha(titular.id)).tags.find((t: { numero: string }) => t.numero === '70000005');
+    expect(despues).toMatchObject({ pagadoHasta: '2027-01', estadoAdmin: 'activo' });
+  });
 });

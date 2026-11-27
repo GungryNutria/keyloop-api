@@ -28,8 +28,8 @@
  * - `--lista-correcciones`: CSV (hoja, fila, motivo, tag) solo con lo que Aron debe corregir: TAG sin 8 dígitos o repetido, fila sin TAG,
  *   celular inválido y correo inválido. Sin nombres, celulares ni correos.
  *   Las celdas de correo, celular y TAG con "0", "-", N/A, S/N, NO, NINGUNO, SIN CORREO, SIN TEL... cuentan como vacías, sin advertencia de inválido.
- * - TODO: Verify: `RESIDENTES` no trae tenencia ni nivel escolar; se usa una columna TENENCIA / NIVEL si existe y, si no, `propietario`
- *   y vacío (el nivel vacío hará que la importación marque el error de esa fila).
+ * - `RESIDENTES` no trae tenencia ni nivel escolar: se usa una columna TENENCIA / NIVEL si existe y, si no, quedan vacías (no se inventa
+ *   la tenencia; un dato opcional vacío no es error en la importación).
  */
 import ExcelJS from 'exceljs';
 import { createHash } from 'node:crypto';
@@ -260,6 +260,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     return clave;
   };
   const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
+    if (esMarcadorVacio(celdaTag)) celdaTag = ''; // "N/A" o "S/N" no se parten por la barra
     const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter((x) => x && !esMarcadorVacio(x));
     if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG: el titular se importa sin TAG.', tag: '' }); return; }
     const primer = interpretarVehiculos(vehiculo)[0];
@@ -318,7 +319,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     registrarCalle(calle);
     if (!calle) avisar('RESIDENTES', numero, 'La fila no tiene calle: la importación la marcará como error.');
     const titular = nuevoTitular('R', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
-      'residente', nombre, tel ?? '', correoDe('RESIDENTES', numero, primero(v, 'correo', 'email')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), primero(v, 'tenencia') || 'propietario', '', '', '', '', '', '', '', '',
+      'residente', nombre, tel ?? '', correoDe('RESIDENTES', numero, primero(v, 'correo', 'email')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), primero(v, 'tenencia'), '', '', '', '', '', '', '', '',
     ]);
     if (Number(texto(v['meses anterior']) || 0) > 0) reporte.filasConMesesAnterior++;
     const pagos = mesesDe(residentes, v);
