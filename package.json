@@ -20,7 +20,10 @@
     "db:migrar": "typeorm-ts-node-commonjs -d src/db/data-source-migraciones.ts migration:run",
     "sembrar:f1": "node --env-file-if-exists=.env -r ts-node/register/transpile-only scripts/sembrar-f1.ts",
     "test:cobertura": "jest --coverage",
-    "openapi:generar": "nest build && node dist/openapi.js"
+    "openapi:generar": "nest build && node dist/openapi.js",
+    "volumen:generar": "ts-node --transpile-only scripts/generar-volumen.ts",
+    "perf:medir": "ts-node --transpile-only perf/medir.ts",
+    "convertir:inovaccess": "ts-node --transpile-only scripts/convertir-inovaccess.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.12",
