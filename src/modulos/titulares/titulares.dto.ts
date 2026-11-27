@@ -36,18 +36,18 @@ export class CrearTitularDto {
 
 export class EditarTitularDto {
   @IsOptional() @IsString() @MaxLength(120) nombre?: string;
-  @IsOptional() @IsString() celular?: string;
-  @IsOptional() @IsString() correo?: string;
+  @IsOptional() @IsString() celular?: string | null;
+  @IsOptional() @IsString() correo?: string | null;
   @IsOptional() @IsUUID() unidadId?: string;
-  @IsOptional() @IsString() tenencia?: string;
-  @IsOptional() @IsString() @MaxLength(120) razonSocial?: string;
+  @IsOptional() @IsString() tenencia?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) razonSocial?: string | null;
   @IsOptional() @IsBoolean() conFactura?: boolean;
-  @IsOptional() @IsString() @MaxLength(120) escuela?: string;
-  @IsOptional() @IsString() puesto?: string;
-  @IsOptional() @IsString() @MaxLength(120) alumno?: string;
-  @IsOptional() @IsString() nivel?: string;
-  @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string;
-  @IsOptional() @IsString() @MaxLength(500) comentarios?: string;
+  @IsOptional() @IsString() @MaxLength(120) escuela?: string | null;
+  @IsOptional() @IsString() puesto?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) alumno?: string | null;
+  @IsOptional() @IsString() nivel?: string | null;
+  @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) comentarios?: string | null;
 }
 
 export class BajaDto {
@@ -60,8 +60,8 @@ export class CrearVehiculoDto {
 }
 
 export class EditarVehiculoDto {
-  @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
-  @IsOptional() @IsString() @MaxLength(20) placas?: string;
+  @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) placas?: string | null;
 }
 
 export class CrearTagDto {
@@ -83,7 +83,7 @@ export class VehiculoDeTagDto {
   id!: string;
   /** Marca o modelo, como se capturó. */
   descripcion!: string;
-  placas!: string;
+  placas!: string | null;
 }
 
 export class TagVistaDto {
@@ -102,7 +102,7 @@ export class TagVistaDto {
 export class VehiculoVistaDto {
   id!: string;
   marcaModelo!: string | null;
-  placas!: string;
+  placas!: string | null;
   marbete!: string | null;
 }
 

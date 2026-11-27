@@ -3201,7 +3201,8 @@
             "type": "string"
           },
           "placas": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -3481,7 +3482,8 @@
             "nullable": true
           },
           "placas": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "marbete": {
             "type": "string",
@@ -3681,20 +3683,24 @@
             "maxLength": 120
           },
           "celular": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "correo": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "unidadId": {
             "type": "string",
             "format": "uuid"
           },
           "tenencia": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "razonSocial": {
             "type": "string",
+            "nullable": true,
             "maxLength": 120
           },
           "conFactura": {
@@ -3702,24 +3708,30 @@
           },
           "escuela": {
             "type": "string",
+            "nullable": true,
             "maxLength": 120
           },
           "puesto": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "alumno": {
             "type": "string",
+            "nullable": true,
             "maxLength": 120
           },
           "nivel": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "dependenciaMotivo": {
             "type": "string",
+            "nullable": true,
             "maxLength": 200
           },
           "comentarios": {
             "type": "string",
+            "nullable": true,
             "maxLength": 500
           }
         }
@@ -3766,10 +3778,12 @@
         "properties": {
           "marcaModelo": {
             "type": "string",
+            "nullable": true,
             "maxLength": 80
           },
           "placas": {
             "type": "string",
+            "nullable": true,
             "maxLength": 20
           }
         }

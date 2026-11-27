@@ -4,6 +4,7 @@ import { In, IsNull } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { puede } from '../../core/matriz';
+import { normalizarCelular, normalizarCorreo } from '../../core/contacto';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -20,15 +21,20 @@ type Campo = { campo: string; codigo: string; mensaje: string };
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NUMERO_TAG = /^\d{8}$/;
-const CORREO = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const TENENCIAS = ['propietario', 'inquilino'];
 const NIVELES = ['kinder', 'primaria', 'secundaria'];
 const PUESTOS = ['padre de familia', 'docente'];
-const CON_VEHICULO: TipoTitularDto[] = ['residente', 'proveedor', 'escolar'];
 
-const soloDigitos = (x: string): string => x.replace(/\D/g, '');
 const placasNorm = (p: string): string => p.toLowerCase().replace(/[^a-z0-9]/g, '');
 const lleno = (x: string | undefined | null): x is string => typeof x === 'string' && x.trim() !== '';
+/** El texto recortado, o `null` si viene vacío (los opcionales vacíos se guardan `NULL`). */
+const textoONulo = (x: string | undefined | null): string | null => (lleno(x) ? x.trim() : null);
+/** Marca y placas de un vehículo tal como se guardan: lo vacío es `NULL` (REQ-52, P-OPC-5). */
+const datosVehiculo = (v: { marcaModelo?: string | null; placas?: string | null }) => ({
+  marcaModelo: textoONulo(v.marcaModelo),
+  placas: textoONulo(v.placas),
+  placasNorm: lleno(v.placas) ? placasNorm(v.placas) : null,
+});
 
 /** Titulares, vehículos y TAGs (REQ-26 a REQ-33, REQ-52 a REQ-55, REQ-109). El cobro y el alta cobrable son de T-8. */
 @Injectable()
@@ -49,36 +55,22 @@ export class TitularesService {
 
   // --- validación ---
 
-  private validar(d: CrearTitularDto | EditarTitularDto, tipo: TipoTitularDto, alta: boolean): Campo[] {
+  /** Solo el nombre es obligatorio (más la unidad del residente, que valida el alta); lo demás se valida si viene lleno (REQ-52). */
+  private validar(d: CrearTitularDto | EditarTitularDto, alta: boolean): Campo[] {
     const errores: Campo[] = [];
     const mal = (campo: string, mensaje: string) => errores.push({ campo, codigo: 'invalido', mensaje });
-    const obligatorio = (campo: string, valor: unknown, mensaje: string) => {
-      if (alta || valor !== undefined) if (!lleno(valor as string)) mal(campo, mensaje);
-    };
-    obligatorio('nombre', d.nombre, 'El nombre es obligatorio.');
-    // El celular es obligatorio en residente, proveedor y escolar; en visita programada y personal especial es opcional, pero si viene lleva 10 dígitos.
-    const exigeCelular = ['residente', 'proveedor', 'escolar'].includes(tipo);
-    if (lleno(d.celular) ? soloDigitos(d.celular).length !== 10 : exigeCelular && (alta || d.celular !== undefined)) mal('celular', 'El celular debe tener exactamente 10 dígitos.');
-    if (lleno(d.correo) && !CORREO.test(d.correo)) mal('correo', 'El correo no tiene un formato válido.');
-    if (tipo === 'residente') {
-      obligatorio('tenencia', d.tenencia, 'La tenencia es obligatoria.');
-      if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) mal('tenencia', 'La tenencia es propietario o inquilino.');
-    }
-    if (tipo === 'proveedor') obligatorio('razonSocial', d.razonSocial, 'La razón social es obligatoria.');
-    if (tipo === 'escolar') {
-      obligatorio('alumno', d.alumno, 'El alumno es obligatorio.');
-      obligatorio('nivel', d.nivel, 'El nivel es obligatorio.');
-      if (lleno(d.nivel) && !NIVELES.includes(d.nivel)) mal('nivel', 'El nivel es kinder, primaria o secundaria.');
-      if (lleno(d.puesto) && !PUESTOS.includes(d.puesto)) mal('puesto', 'El puesto es padre de familia o docente.');
-    }
+    if ((alta || d.nombre !== undefined) && !lleno(d.nombre)) mal('nombre', 'El nombre es obligatorio.');
+    if (lleno(d.celular) && normalizarCelular(d.celular) === null) mal('celular', 'El celular debe tener exactamente 10 dígitos.');
+    if (lleno(d.correo) && normalizarCorreo(d.correo) === null) mal('correo', 'El correo no tiene un formato válido.');
+    if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) mal('tenencia', 'La tenencia es propietario o inquilino.');
+    if (lleno(d.nivel) && !NIVELES.includes(d.nivel)) mal('nivel', 'El nivel es kinder, primaria o secundaria.');
+    if (lleno(d.puesto) && !PUESTOS.includes(d.puesto)) mal('puesto', 'El puesto es padre de familia o docente.');
     return errores;
   }
 
-  private validarVehiculos(vs: VehiculoNuevoDto[], prefijo = 'vehiculos'): Campo[] {
-    return vs.flatMap((v, i) => [
-      ...(lleno(v.marcaModelo) ? [] : [{ campo: `${prefijo}.${i}.marcaModelo`, codigo: 'invalido', mensaje: 'La marca o modelo es obligatoria.' }]),
-      ...(lleno(v.placas) ? [] : [{ campo: `${prefijo}.${i}.placas`, codigo: 'invalido', mensaje: 'Las placas son obligatorias.' }]),
-    ]);
+  /** Cada vehículo necesita marca o placas (P-OPC-5). */
+  private validarVehiculos(vs: { marcaModelo?: string | null; placas?: string | null }[], prefijo = 'vehiculos'): Campo[] {
+    return vs.flatMap((v, i) => (lleno(v.marcaModelo) || lleno(v.placas) ? [] : [{ campo: `${prefijo}.${i}`, codigo: 'invalido', mensaje: 'Escribe la marca o las placas, o quita el vehículo.' }]));
   }
 
   private validarTags(tags: TagNuevoDto[], vehiculos: number, prefijo = 'tags'): Campo[] {
@@ -152,9 +144,8 @@ export class TitularesService {
     const s = this.contexto.sesion();
     const vehiculos = d.vehiculos ?? [];
     const tags = d.tags ?? [];
-    const campos = [...this.validar(d, d.tipo, true), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
+    const campos = [...this.validar(d, true), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
     if (d.tipo === 'residente' && !d.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
-    if (CON_VEHICULO.includes(d.tipo) && vehiculos.length === 0) campos.push({ campo: 'vehiculos', codigo: 'invalido', mensaje: 'Agrega al menos un vehículo.' });
     this.lanzar(campos);
 
     const regla = await this.reglaAlta(d.tipo);
@@ -165,15 +156,15 @@ export class TitularesService {
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
     const id = randomUUID();
     await this.m.insert(Titular, {
-      ...base, id, tipo: d.tipo, nombre: d.nombre.trim(), busqueda: normalizarTexto(`${d.nombre} ${d.razonSocial ?? ''} ${d.alumno ?? ''} ${soloDigitos(d.celular ?? '')}`),
-      celular: lleno(d.celular) ? soloDigitos(d.celular) : null, correo: lleno(d.correo) ? d.correo : null, unidadId: unidad?.id ?? null,
-      tenencia: d.tipo === 'residente' ? (d.tenencia as string) : null, razonSocial: d.razonSocial ?? null, conFactura: d.conFactura ?? false,
-      escuela: d.escuela ?? null, puesto: d.puesto ?? null, alumno: d.alumno ?? null, nivel: d.nivel ?? null,
+      ...base, id, tipo: d.tipo, nombre: d.nombre.trim(), busqueda: normalizarTexto(`${d.nombre} ${d.razonSocial ?? ''} ${d.alumno ?? ''} ${normalizarCelular(d.celular) ?? ''}`),
+      celular: normalizarCelular(d.celular), correo: normalizarCorreo(d.correo), unidadId: unidad?.id ?? null,
+      tenencia: d.tipo === 'residente' ? textoONulo(d.tenencia) : null, razonSocial: textoONulo(d.razonSocial), conFactura: d.conFactura ?? false,
+      escuela: textoONulo(d.escuela), puesto: textoONulo(d.puesto), alumno: textoONulo(d.alumno), nivel: textoONulo(d.nivel),
       dependenciaMotivo: d.dependenciaMotivo ?? null, comentarios: d.comentarios ?? null,
     });
     const vehiculoIds = vehiculos.map(() => randomUUID());
     if (vehiculos.length > 0) {
-      await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, marcaModelo: (v.marcaModelo as string).trim(), placas: (v.placas as string).trim(), placasNorm: placasNorm(v.placas as string) })));
+      await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, ...datosVehiculo(v) })));
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { tipo: d.tipo, nombre: d.nombre.trim(), dependenciaMotivo: d.dependenciaMotivo ?? null } });
     const tagIds: string[] = [];
@@ -193,7 +184,7 @@ export class TitularesService {
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
     const vehiculoIds = vehiculos.map(() => randomUUID());
     if (vehiculos.length > 0) {
-      await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId, marcaModelo: (v.marcaModelo as string).trim(), placas: (v.placas as string).trim(), placasNorm: placasNorm(v.placas as string) })));
+      await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId, ...datosVehiculo(v) })));
     }
     const ids: string[] = [];
     for (const x of tags) ids.push(await this.insertarTag(titularId, titular.unidadId, x.numero, x.vehiculoIndice === undefined ? null : vehiculoIds[x.vehiculoIndice], regla.sinCobro));
@@ -202,9 +193,8 @@ export class TitularesService {
 
   /** Validaciones del alta sin escribir nada (vista previa del cobro). */
   async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<void> {
-    const campos = [...(titular ? this.validar(titular, titular.tipo, true) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
+    const campos = [...(titular ? this.validar(titular, true) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
     if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
-    if (titular && CON_VEHICULO.includes(titular.tipo) && vehiculos.length === 0) campos.push({ campo: 'vehiculos', codigo: 'invalido', mensaje: 'Agrega al menos un vehículo.' });
     this.lanzar(campos);
     await this.verificarNumeros(tags.map((x) => x.numero));
   }
@@ -233,8 +223,8 @@ export class TitularesService {
     this.lanzar(this.validarVehiculos([d], 'vehiculo'));
     const s = this.contexto.sesion();
     const id = randomUUID();
-    await this.m.insert(Vehiculo, { id, empresaId: s.empresaId as string, privadaId: this.privadaId, titularId, marcaModelo: (d.marcaModelo as string).trim(), placas: (d.placas as string).trim(), placasNorm: placasNorm(d.placas as string), creadoPor: s.usuarioId });
-    await this.bitacora.registrar({ entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { titularId, placas: d.placas } });
+    await this.m.insert(Vehiculo, { id, empresaId: s.empresaId as string, privadaId: this.privadaId, titularId, ...datosVehiculo(d), creadoPor: s.usuarioId });
+    await this.bitacora.registrar({ entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { titularId, ...datosVehiculo(d) } });
     return this.ficha(titularId);
   }
 
@@ -251,7 +241,7 @@ export class TitularesService {
     const ce = await contextoEstado(this.m, this.privadaId, this.config);
     const [unidad, vehiculos, tags, tickets, fiscales] = await Promise.all([
       t.unidadId ? this.m.findOneBy(Unidad, { id: t.unidadId }) : null,
-      this.m.find(Vehiculo, { where: { titularId: id }, order: { placas: 'ASC' } }),
+      this.m.find(Vehiculo, { where: { titularId: id }, order: { placas: 'ASC', creadoEn: 'ASC' } }),
       this.m.find(Tag, { where: { titularId: id }, order: { numero: 'ASC' } }),
       this.m.find(Ticket, { where: { titularId: id }, order: { creadoEn: 'DESC' }, take: 20 }),
       this.m.find(DatosFiscales, { where: { titularId: id, activo: true } }),
@@ -273,17 +263,21 @@ export class TitularesService {
 
   async editar(id: string, d: EditarTitularDto): Promise<TitularFichaDto> {
     const actual = await this.titular(id);
-    this.lanzar(this.validar(d, actual.tipo as TipoTitularDto, false));
+    this.lanzar(this.validar(d, false));
     const s = this.contexto.sesion();
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
-    for (const k of ['nombre', 'correo', 'tenencia', 'razonSocial', 'conFactura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependenciaMotivo', 'comentarios'] as const) {
-      if (d[k] !== undefined) (cambios as Record<string, unknown>)[k] = d[k];
+    if (d.nombre !== undefined) cambios.nombre = (d.nombre as string).trim();
+    if (d.conFactura !== undefined && d.conFactura !== null) cambios.conFactura = d.conFactura;
+    // Mandar "" o null en un opcional lo vacía (REQ-52).
+    for (const k of ['tenencia', 'razonSocial', 'escuela', 'puesto', 'alumno', 'nivel', 'dependenciaMotivo', 'comentarios'] as const) {
+      if (d[k] !== undefined) cambios[k] = textoONulo(d[k]);
     }
-    if (d.celular !== undefined) cambios.celular = lleno(d.celular) ? soloDigitos(d.celular) : null;
+    if (d.correo !== undefined) cambios.correo = normalizarCorreo(d.correo);
+    if (d.celular !== undefined) cambios.celular = normalizarCelular(d.celular);
     if (unidad) cambios.unidadId = unidad.id;
     if (['nombre', 'celular', 'razonSocial', 'alumno'].some((k) => (d as Record<string, unknown>)[k] !== undefined)) {
-      cambios.busqueda = normalizarTexto(`${d.nombre ?? actual.nombre} ${d.razonSocial ?? actual.razonSocial ?? ''} ${d.alumno ?? actual.alumno ?? ''} ${cambios.celular ?? actual.celular ?? ''}`);
+      cambios.busqueda = normalizarTexto(`${cambios.nombre ?? actual.nombre} ${(d.razonSocial !== undefined ? cambios.razonSocial : actual.razonSocial) ?? ''} ${(d.alumno !== undefined ? cambios.alumno : actual.alumno) ?? ''} ${(d.celular !== undefined ? cambios.celular : actual.celular) ?? ''}`);
     }
     await this.m.update(Titular, { id }, cambios as object);
     // Los TAGs que tenían la unidad del titular siguen a su titular (REQ-112).
@@ -312,10 +306,11 @@ export class TitularesService {
   async editarVehiculo(id: string, d: EditarVehiculoDto): Promise<TitularFichaDto> {
     const v = await this.m.findOneBy(Vehiculo, { id, privadaId: this.privadaId });
     if (!v) throw NO_ENCONTRADO();
-    const nuevo = { marcaModelo: d.marcaModelo ?? v.marcaModelo ?? '', placas: d.placas ?? v.placas };
+    // Sin el campo no cambia; con "" o null se vacía, mientras quede la marca o las placas.
+    const nuevo = datosVehiculo({ marcaModelo: d.marcaModelo !== undefined ? d.marcaModelo : v.marcaModelo, placas: d.placas !== undefined ? d.placas : v.placas });
     this.lanzar(this.validarVehiculos([nuevo], 'vehiculo'));
-    await this.m.update(Vehiculo, { id }, { marcaModelo: nuevo.marcaModelo.trim(), placas: nuevo.placas.trim(), placasNorm: placasNorm(nuevo.placas), actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
-    await this.bitacora.registrar({ entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes: { marcaModelo: v.marcaModelo, placas: v.placas }, despues: nuevo });
+    await this.m.update(Vehiculo, { id }, { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas, placasNorm: nuevo.placasNorm, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    await this.bitacora.registrar({ entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes: { marcaModelo: v.marcaModelo, placas: v.placas }, despues: { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas } });
     return this.ficha(v.titularId);
   }
 
