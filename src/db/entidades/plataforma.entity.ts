@@ -1,0 +1,157 @@
+import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
+import { Auditoria, DeEmpresa } from './base';
+
+@Entity('empresas')
+export class Empresa extends Auditoria {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column('text')
+  nombre!: string;
+
+  @Column({ type: 'text', default: 'activa' })
+  estado!: string;
+}
+
+@Entity('privadas')
+export class Privada extends DeEmpresa {
+  @Column('text')
+  nombre!: string;
+
+  /** REQ-96: tope de "Vigente hasta" de un escolar, en meses desde el inicio de la nueva vigencia (1 a 24). */
+  @Column({ type: 'int', default: 12 })
+  topeVigenciaEscolarMeses!: number;
+
+  /** REQ-124: métodos de pago activos (al menos uno) y el que viene preseleccionado. */
+  @Column({ type: 'text', array: true, default: () => "'{efectivo,tarjeta}'" })
+  metodosPagoActivos!: string[];
+
+  @Column({ type: 'text', default: 'efectivo' })
+  metodoPagoOmision!: string;
+
+  @Column('text')
+  organizacionCarga!: string;
+
+  @Column({ type: 'text', default: 'por_tag' })
+  modalidadCobro!: string;
+
+  @Column({ type: 'text', default: 'America/Monterrey' })
+  zonaHoraria!: string;
+
+  @Column({ type: 'int', default: 1 })
+  mesesGracia!: number;
+
+  @Column({ type: 'int', default: 7 })
+  diasAviso!: number;
+
+  @Column({ type: 'text', default: 'carta' })
+  formatoTicket!: string;
+
+  @Column({ type: 'text', nullable: true })
+  textoAgradecimiento!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  textoPublicitario!: string | null;
+
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  categoriasCarga!: Record<string, unknown>;
+
+  @Column({ type: 'text', default: 'activa' })
+  estado!: string;
+}
+
+/** `privada_id` nulo = logo de la empresa (REQ-118). */
+@Entity('logos')
+export class Logo extends DeEmpresa {
+  @Column({ type: 'uuid', nullable: true })
+  privadaId!: string | null;
+
+  @Column({ type: 'bytea' })
+  logoColor!: Buffer;
+
+  @Column({ type: 'bytea' })
+  logoMono!: Buffer;
+
+  @Column('text')
+  tipoOriginal!: string;
+}
+
+@Entity('usuarios')
+export class Usuario extends Auditoria {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  /** Nulo solo para el operador de la plataforma. */
+  @Column({ type: 'uuid', nullable: true })
+  empresaId!: string | null;
+
+  @Column({ type: 'text', unique: true })
+  usuario!: string;
+
+  @Column('text')
+  nombre!: string;
+
+  @Column('text')
+  rol!: string;
+
+  @Column('text')
+  hash!: string;
+
+  @Column({ type: 'boolean', default: true })
+  activo!: boolean;
+}
+
+@Entity('usuario_privadas')
+export class UsuarioPrivada {
+  @PrimaryColumn('uuid')
+  usuarioId!: string;
+
+  @PrimaryColumn('uuid')
+  privadaId!: string;
+
+  @Column('uuid')
+  empresaId!: string;
+}
+
+@Entity('sesiones')
+export class Sesion {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  /** Copia de la empresa del usuario (nula para el operador); permite aplicar RLS. */
+  @Column({ type: 'uuid', nullable: true })
+  empresaId!: string | null;
+
+  @Column('uuid')
+  usuarioId!: string;
+
+  @Column({ type: 'text', unique: true })
+  tokenSha256!: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  privadaActivaId!: string | null;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  creadaEn!: Date;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  ultimaActividad!: Date;
+
+  @Column({ type: 'timestamptz' })
+  expiraEn!: Date;
+}
+
+@Entity('intentos_acceso')
+export class IntentoAcceso {
+  @PrimaryGeneratedColumn('increment')
+  id!: number;
+
+  @Column('text')
+  usuario!: string;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  en!: Date;
+
+  @Column('boolean')
+  exito!: boolean;
+}

@@ -1,0 +1,289 @@
+import { HOY, TARIFA_NORTE, tag } from '../../test/f1-core';
+import { ErrorNegocio } from './errores';
+import { BorradorTicket, calcularTicket, ContextoCobro, inicioAnualidad, mesesVencidos } from './ticket';
+
+const ctx: ContextoCobro = {
+  tarifa: TARIFA_NORTE,
+  hoy: HOY,
+  mesesGracia: 1,
+  diasAviso: 7,
+  metodosActivos: ['efectivo', 'tarjeta'],
+  topeVigenciaEscolarMeses: 12,
+};
+const maria1 = tag('10000001', 'maria', 'residente', '2026-11');
+const maria2 = tag('10000002', 'maria', 'residente', '2026-09');
+const ana = tag('10000003', 'ana', 'residente', '2026-12');
+const jose = tag('10000004', 'jose', 'residente', '2026-07');
+const jardines = tag('10000010', 'jardines', 'proveedor', '2026-11');
+const luis = tag('10000020', 'luis', 'escolar', '2027-07');
+const escolarSinPago = tag('10000021', 'otro', 'escolar', null);
+const visita = tag('10000040', 'visita', 'visita_programada', null, { sinCobro: true });
+
+const falla = (f: () => unknown): ErrorNegocio => {
+  try {
+    f();
+  } catch (e) {
+    if (e instanceof ErrorNegocio) return e;
+    throw e;
+  }
+  throw new Error('no falló');
+};
+const codigo = (f: () => unknown): string => {
+  try {
+    f();
+  } catch (e) {
+    return e instanceof ErrorNegocio ? e.codigo : 'OTRO';
+  }
+  return 'NINGUNO';
+};
+const base = (b: Partial<BorradorTicket>): BorradorTicket => ({ renglones: [], metodo: 'efectivo', ...b });
+
+describe('ticket', () => {
+  it('AC-40: María paga dic para uno y oct a dic para el otro: 4 × $90 = $360.00', () => {
+    const t = calcularTicket(
+      base({
+        renglones: [
+          { esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 1 },
+          { esquema: 'mensual', tag: maria2, desde: '2026-10', meses: 3 },
+        ],
+      }),
+      ctx,
+    );
+    expect(t.totalCentavos).toBe(36000);
+    expect(t.ivaCentavos).toBe(0);
+    expect(t.tags.map((x) => [x.tagId, x.pagadoHastaNuevo, x.estadoNuevo])).toEqual([
+      ['10000001', '2026-12', 'AVISAR'],
+      ['10000002', '2026-12', 'AVISAR'],
+    ]);
+    expect(t.renglones[1]).toMatchObject({ desdeMes: '2026-10', hastaMes: '2026-12', mesesCubiertos: 3 });
+  });
+
+  it('AC-41: la anualidad cobra 12 meses ($1,080.00) con cualquier método y deja el pagado hasta en dic 2027', () => {
+    const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
+    const efectivo = calcularTicket(anual, ctx);
+    expect(efectivo.totalCentavos).toBe(108000);
+    expect(efectivo.tags[0].pagadoHastaNuevo).toBe('2027-12');
+    expect(calcularTicket({ ...anual, metodo: 'tarjeta' }, ctx).totalCentavos).toBe(108000);
+    expect(calcularTicket({ ...anual, metodo: 'transferencia' }, { ...ctx, metodosActivos: ['transferencia'] }).totalCentavos).toBe(108000);
+  });
+
+  it('REQ-59: los meses que se cobran en la anualidad son configurables', () => {
+    const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
+    const t = calcularTicket(anual, { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 10 } });
+    expect([t.totalCentavos, t.renglones[0].mesesCobrados, t.renglones[0].mesesCubiertos]).toEqual([90000, 10, 12]);
+  });
+
+  it('AC-42: Jardines paga 3 meses: $345.00 y queda en feb 2027; una tarifa nueva no toca el ticket emitido', () => {
+    const t = calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: jardines, desde: '2026-12', meses: 3 }] }), ctx);
+    expect(t.totalCentavos).toBe(34500);
+    expect(t.tags[0].pagadoHastaNuevo).toBe('2027-02');
+    expect(t.renglones[0].precioUnitarioCentavos).toBe(11500);
+    const nueva = calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: jardines, desde: '2026-12', meses: 3 }] }), {
+      ...ctx,
+      tarifa: { ...TARIFA_NORTE, mensualProveedor: 12000 },
+    });
+    expect(nueva.totalCentavos).toBe(36000);
+  });
+
+  it('AC-43: TAG nuevo + primer mes + nuevo TAG + porta tag + factura: $320.00 + $51.20 = $371.20', () => {
+    const nuevo = tag('10000005', 'maria', 'residente', null);
+    const t = calcularTicket(
+      base({
+        renglones: [{ esquema: 'mensual', tag: nuevo, desde: '2026-12', meses: 1 }],
+        extras: [
+          { tipo: 'nuevo_tag', cantidad: 1 },
+          { tipo: 'porta_tag', cantidad: 1 },
+        ],
+        requiereFactura: true,
+      }),
+      ctx,
+    );
+    expect([t.baseIvaCentavos, t.ivaCentavos, t.totalCentavos]).toEqual([32000, 5120, 37120]);
+    expect(t.tags[0]).toMatchObject({ pagadoHastaNuevo: '2026-12', estadoNuevo: 'AVISAR' });
+  });
+
+  it('AC-87: el porta tag de cortesía lo deja en $0.00: ($90 + $200) × 1.16 = $336.40', () => {
+    const t = calcularTicket(
+      base({
+        renglones: [{ esquema: 'mensual', tag: tag('10000005', 'maria', 'residente', null), desde: '2026-12', meses: 1 }],
+        extras: [
+          { tipo: 'nuevo_tag', cantidad: 1 },
+          { tipo: 'porta_tag', cantidad: 1 },
+        ],
+        requiereFactura: true,
+        descuento: { tipo: 'porcentaje', valor: 10000, aplicaA: 'porta_tag' },
+      }),
+      ctx,
+    );
+    expect(t.descuentoCentavos).toBe(3000);
+    expect(t.totalCentavos).toBe(33640);
+  });
+
+  it('descuento de catálogo sobre mensualidades (monto y porcentaje, sin pasar de la base)', () => {
+    const r = [{ esquema: 'mensual' as const, tag: maria2, desde: '2026-10', meses: 3 }];
+    expect(calcularTicket(base({ renglones: r, descuento: { tipo: 'porcentaje', valor: 1000, aplicaA: 'mensualidades' } }), ctx)).toMatchObject({
+      descuentoCentavos: 2700,
+      subtotalCentavos: 24300,
+    });
+    expect(calcularTicket(base({ renglones: r, descuento: { tipo: 'monto', valor: 5000, aplicaA: 'mensualidades' } }), ctx).totalCentavos).toBe(22000);
+    expect(calcularTicket(base({ renglones: r, extras: [{ tipo: 'porta_tag', cantidad: 1 }], descuento: { tipo: 'monto', valor: 99999, aplicaA: 'mensualidades' } }), ctx)).toMatchObject({
+      descuentoCentavos: 27000,
+      totalCentavos: 3000,
+    });
+  });
+
+  it('AC-14: un total de cero se rechaza', () => {
+    const r = [{ esquema: 'mensual' as const, tag: ana, desde: '2027-01', meses: 1 }];
+    expect(codigo(() => calcularTicket(base({ renglones: r, descuento: { tipo: 'porcentaje', valor: 10000, aplicaA: 'mensualidades' } }), ctx))).toBe('TOTAL_NO_POSITIVO');
+    expect(codigo(() => calcularTicket(base({}), ctx))).toBe('TOTAL_NO_POSITIVO');
+  });
+
+  it('AC-45: el mes ya pagado se rechaza y los meses deben ser consecutivos', () => {
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: ana, desde: '2026-12', meses: 1 }] }), ctx))).toBe('MES_YA_PAGADO');
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: ana, desde: '2027-02', meses: 1 }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+  });
+
+  it('AC-88: dos meses para 10000003 lo dejan en feb 2027; anualidad para 10000001, en nov 2027; ciclo para escolar sin pago, en jul 2027', () => {
+    expect(calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: ana, desde: '2027-01', meses: 2 }] }), ctx).tags[0].pagadoHastaNuevo).toBe('2027-02');
+    expect(calcularTicket(base({ renglones: [{ esquema: 'anual', tag: maria1 }] }), ctx).tags[0].pagadoHastaNuevo).toBe('2027-11');
+    const ciclo = calcularTicket(base({ renglones: [{ esquema: 'ciclo', tag: escolarSinPago, vigenteHasta: '2027-07-31', cicloId: 'c1' }] }), ctx);
+    expect(ciclo.tags[0]).toMatchObject({ pagadoHastaNuevo: '2027-07', pagadoHastaAnterior: null });
+    expect(ciclo.renglones[0]).toMatchObject({ desdeMes: '2026-12', hastaMes: '2027-07', mesesCubiertos: 8, importeCentavos: 20000, cicloId: 'c1', vigenteHasta: '2027-07-31' });
+  });
+
+  it('AC-85: Luis al 2027-06-10 cobra $200.00 hasta 2028-07-31 y queda pagado hasta jul 2028', () => {
+    const t = calcularTicket(base({ renglones: [{ esquema: 'ciclo', tag: luis, vigenteHasta: '2028-07-31' }] }), { ...ctx, hoy: '2027-06-10' });
+    expect(t.totalCentavos).toBe(20000);
+    expect(t.tags[0].pagadoHastaNuevo).toBe('2028-07');
+    expect(t.renglones[0]).toMatchObject({ desdeMes: '2027-08', vigenteHasta: '2028-07-31' });
+  });
+
+  it('AC-85: el cajero cambia la fecha a 2027-03-31 (precio $200.00, pagado hasta mar 2027) y las fechas inválidas se rechazan con el rango', () => {
+    const r = (vigenteHasta: string) => base({ renglones: [{ esquema: 'ciclo', tag: escolarSinPago, vigenteHasta }] });
+    const t = calcularTicket(r('2027-03-31'), ctx);
+    expect([t.totalCentavos, t.tags[0].pagadoHastaNuevo, t.tags[0].estadoNuevo]).toEqual([20000, '2027-03', 'OK']);
+    for (const mala of ['2026-12-01', '2026-12-05', '2028-01-31', '2027-12-06', '2027-02-30', '', 'mar 2027']) {
+      expect([mala, codigo(() => calcularTicket(r(mala), ctx))]).toEqual([mala, 'VIGENCIA_INVALIDA']);
+    }
+    expect(calcularTicket(r('2027-12-05'), ctx).tags[0].pagadoHastaNuevo).toBe('2027-12'); // justo el tope de 12 meses
+    expect(falla(() => calcularTicket(r('2028-01-31'), ctx)).detalles).toEqual({ tagId: '10000021', min: '2026-12-06', max: '2027-12-05' });
+  });
+
+  it('AC-85: no hace falta un ciclo configurado y manda el tope de la privada', () => {
+    const corto = { ...ctx, topeVigenciaEscolarMeses: 3 };
+    const r = (vigenteHasta: string) => base({ renglones: [{ esquema: 'ciclo', tag: escolarSinPago, vigenteHasta }] });
+    expect(calcularTicket(r('2027-03-05'), corto).totalCentavos).toBe(20000);
+    expect(codigo(() => calcularTicket(r('2027-03-06'), corto))).toBe('VIGENCIA_INVALIDA');
+  });
+
+  it('AC-85: la fecha debe pasar del fin del pagado hasta, y un escolar vencido arranca hoy', () => {
+    const r = (vigenteHasta: string, c = ctx) => calcularTicket(base({ renglones: [{ esquema: 'ciclo', tag: luis, vigenteHasta }] }), c);
+    expect(codigo(() => r('2027-07-31'))).toBe('VIGENCIA_INVALIDA'); // ya está pagado hasta jul 2027
+    expect(codigo(() => r('2028-08-02'))).toBe('VIGENCIA_INVALIDA'); // inicio 2027-08-01 + 12 meses = 2028-08-01
+    expect(r('2028-08-01').tags[0].pagadoHastaNuevo).toBe('2028-08');
+    const vencido = r('2028-01-31', { ...ctx, hoy: '2027-10-15' }); // venció en jul: arranca hoy
+    expect(vencido.renglones[0]).toMatchObject({ desdeMes: '2027-10', hastaMes: '2028-01', mesesCubiertos: 4 });
+  });
+
+  it('AC-81: visita programada, escolar por mes o anualidad, y ciclo para residente se rechazan', () => {
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: visita, desde: '2026-12', meses: 1 }] }), ctx))).toBe('TAG_SIN_COBRO');
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: luis, desde: '2027-08', meses: 1 }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'anual', tag: luis }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'ciclo', tag: ana, vigenteHasta: '2027-07-31' }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    // sí se le puede cobrar la reposición ($150.00)
+    expect(calcularTicket(base({ extras: [{ tipo: 'reposicion', cantidad: 1, tagId: '10000040' }] }), ctx).totalCentavos).toBe(15000);
+  });
+
+  it('AC-81: la anualidad es solo para residentes (proveedor, escolar y personal especial); sus mensualidades sí se cobran', () => {
+    for (const otro of [jardines, luis, tag('p', 'x', 'personal_especial', null)]) {
+      expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'anual', tag: otro }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    }
+    expect(calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: jardines, desde: '2026-12', meses: 3 }] }), ctx).totalCentavos).toBe(34500);
+    const conMensual = [{ esquema: 'anual' as const, tag: jardines }, { esquema: 'mensual' as const, tag: jardines, desde: '2026-12', meses: 1 }];
+    expect(codigo(() => calcularTicket(base({ renglones: conMensual }), ctx))).toBe('ESQUEMA_INVALIDO');
+  });
+
+  it('AC-109: SACADO no se cobra; cancelado o pendiente de activar tampoco', () => {
+    const r = (estadoAdmin: 'sacado' | 'cancelado' | 'pendiente_activar') =>
+      base({ renglones: [{ esquema: 'mensual', tag: { ...ana, estadoAdmin }, desde: '2027-01', meses: 1 }] });
+    expect(codigo(() => calcularTicket(r('sacado'), ctx))).toBe('TAG_SACADO');
+    expect(codigo(() => calcularTicket(r('cancelado'), ctx))).toBe('TAG_NO_COBRABLE');
+    expect(codigo(() => calcularTicket(r('pendiente_activar'), ctx))).toBe('TAG_NO_COBRABLE');
+  });
+
+  it('D-8: un ticket es de un solo titular y un TAG no se repite', () => {
+    const dos = [
+      { esquema: 'mensual' as const, tag: ana, desde: '2027-01', meses: 1 },
+      { esquema: 'mensual' as const, tag: jose, desde: '2026-08', meses: 1 },
+    ];
+    expect(codigo(() => calcularTicket(base({ renglones: dos }), ctx))).toBe('TITULARES_DISTINTOS');
+    expect(codigo(() => calcularTicket(base({ renglones: [dos[0], dos[0]] }), ctx))).toBe('ESQUEMA_INVALIDO');
+  });
+
+  it('REQ-62: ajuste positivo con motivo; sin motivo o negativo se rechaza', () => {
+    const r = [{ esquema: 'mensual' as const, tag: ana, desde: '2027-01', meses: 1 }];
+    const t = calcularTicket(base({ renglones: r, ajuste: { centavos: 1000, motivo: 'otros' } }), ctx);
+    expect([t.ajusteCentavos, t.subtotalCentavos, t.totalCentavos]).toEqual([1000, 10000, 10000]);
+    expect(codigo(() => calcularTicket(base({ renglones: r, ajuste: { centavos: 1000 } }), ctx))).toBe('MOTIVO_REQUERIDO');
+    expect(codigo(() => calcularTicket(base({ renglones: r, ajuste: { centavos: -1000, motivo: 'x' } }), ctx))).toBe('AJUSTE_NEGATIVO');
+  });
+
+  it('valida meses, cantidades y el método activo de la privada (AC-36)', () => {
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: ana, desde: '2027-01', meses: 0 }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    expect(codigo(() => calcularTicket(base({ extras: [{ tipo: 'porta_tag', cantidad: 0 }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    expect(codigo(() => calcularTicket(base({ metodo: 'transferencia', extras: [{ tipo: 'porta_tag', cantidad: 1 }] }), ctx))).toBe('METODO_INACTIVO');
+  });
+
+  it('cobra a un personal especial con precio mayor a cero, y un sin cobro se rechaza', () => {
+    const pedro = tag('10000050', 'pedro', 'personal_especial', null);
+    const ctxPe = { ...ctx, tarifa: { ...TARIFA_NORTE, mensualPersonalEspecial: 5000 } };
+    expect(calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: pedro, desde: '2026-12', meses: 2 }] }), ctxPe).totalCentavos).toBe(10000);
+    expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: { ...pedro, sinCobro: true }, desde: '2026-12', meses: 1 }] }), ctxPe))).toBe('TAG_SIN_COBRO');
+  });
+
+  it('AC-41: la anualidad de un TAG sin pago empieza en el mes en curso; la de uno pagado a futuro, al mes siguiente', () => {
+    const t = calcularTicket(base({ renglones: [{ esquema: 'anual', tag: tag('n', 'x', 'residente', null) }] }), ctx);
+    expect(t.tags[0]).toMatchObject({ pagadoHastaAnterior: null, pagadoHastaNuevo: '2027-11' });
+    expect(t.renglones[0]).toMatchObject({ desdeMes: '2026-12', hastaMes: '2027-11', mesesCubiertos: 12 });
+    expect(calcularTicket(base({ renglones: [{ esquema: 'anual', tag: ana }] }), ctx).renglones[0]).toMatchObject({ desdeMes: '2027-01', hastaMes: '2027-12' });
+  });
+
+  it('inicio de la anualidad y meses vencidos', () => {
+    expect(inicioAnualidad(null, HOY)).toBe('2026-12');
+    expect(inicioAnualidad('2026-08', HOY)).toBe('2026-12');
+    expect(inicioAnualidad('2026-12', HOY)).toBe('2027-01');
+    expect(mesesVencidos(null, HOY)).toBeNull();
+    expect(mesesVencidos('2026-11', HOY)).toBeNull();
+    expect(mesesVencidos('2026-08-01', HOY)).toEqual({ desde: '2026-09', meses: 3 });
+  });
+
+  describe('AC-119: la anualidad no perdona los meses vencidos', () => {
+    const t6 = tag('10000006', 'maria', 'residente', '2026-08');
+    const mens = { esquema: 'mensual' as const, tag: t6, desde: '2026-09', meses: 3 };
+    const anual = { esquema: 'anual' as const, tag: t6 };
+
+    it('trae primero 3 mensualidades y luego la anualidad: $1,350.00 con cualquier método', () => {
+      const t = calcularTicket(base({ renglones: [anual, mens] }), ctx);
+      expect(t.totalCentavos).toBe(135000);
+      expect(t.renglones.map((l) => [l.tipo, l.desdeMes, l.hastaMes, l.importeCentavos, l.pagadoHastaAnterior])).toEqual([
+        ['mensual', '2026-09', '2026-11', 27000, '2026-08'],
+        ['anual', '2026-12', '2027-11', 108000, '2026-11'],
+      ]);
+      expect(t.tags).toEqual([{ tagId: '10000006', pagadoHastaAnterior: '2026-08', pagadoHastaNuevo: '2027-11', estadoNuevo: 'OK' }]);
+      expect(calcularTicket(base({ renglones: [mens, anual], metodo: 'tarjeta' }), ctx).totalCentavos).toBe(135000); // ya no hay "sin promoción"
+    });
+
+    it('no se puede quitar una mensualidad vencida y conservar la anualidad', () => {
+      expect(codigo(() => calcularTicket(base({ renglones: [anual] }), ctx))).toBe('ADEUDO_PENDIENTE');
+      expect(codigo(() => calcularTicket(base({ renglones: [anual, { ...mens, meses: 2 }] }), ctx))).toBe('ADEUDO_PENDIENTE');
+      expect(falla(() => calcularTicket(base({ renglones: [anual] }), ctx)).detalles).toEqual({ tagId: '10000006', desde: '2026-09', meses: 3 });
+    });
+
+    it('las mensualidades que sobran o no empiezan donde deben, se rechazan', () => {
+      expect(codigo(() => calcularTicket(base({ renglones: [anual, { ...mens, meses: 4 }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+      expect(codigo(() => calcularTicket(base({ renglones: [anual, { ...mens, desde: '2026-10' }] }), ctx))).toBe('ESQUEMA_INVALIDO');
+      const alCorriente = { esquema: 'mensual' as const, tag: maria1, desde: '2026-12', meses: 1 };
+      expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'anual', tag: maria1 }, alCorriente] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    });
+  });
+});

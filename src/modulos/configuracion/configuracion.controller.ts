@@ -1,0 +1,72 @@
+import {
+  Body, Controller, Delete, Get, Headers, HttpCode, Module, Patch, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBody, ApiConsumes, ApiOkResponse } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { Permiso } from '../../comun/decoradores';
+import { ErrorApi } from '../../comun/error-api';
+import { AmbitoLogoDto, ConfiguracionDto, ConsultaLogoDto, EditarConfiguracionDto } from './configuracion.dto';
+import { ConfiguracionService } from './configuracion.service';
+import { LogoService } from './logo.service';
+
+@Controller('configuracion')
+export class ConfiguracionController {
+  constructor(
+    private readonly configuracion: ConfiguracionService,
+    private readonly logo: LogoService,
+  ) {}
+
+  @Get()
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: ConfiguracionDto })
+  leer(): Promise<ConfiguracionDto> {
+    return this.configuracion.leer();
+  }
+
+  @Patch()
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: ConfiguracionDto })
+  cambiar(@Body() dto: EditarConfiguracionDto): Promise<ConfiguracionDto> {
+    return this.configuracion.cambiar(dto);
+  }
+
+  /** Logo (PNG, JPEG o WebP, máximo 1 MB y 2000 × 2000 px) de la empresa o de la privada activa. */
+  @Put('logo')
+  @HttpCode(204)
+  @Permiso('config.administrar')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', required: ['archivo'], properties: { archivo: { type: 'string', format: 'binary' } } } })
+  @UseInterceptors(FileInterceptor('archivo', { limits: { fileSize: 5_242_880, files: 1 } }))
+  async subir(@Query() q: AmbitoLogoDto, @UploadedFile() archivo: { buffer: Buffer } | undefined): Promise<void> {
+    await this.logo.guardar(q.ambito, archivo?.buffer);
+  }
+
+  /** El logo ya resuelto de la privada activa (el suyo o el de la empresa); 404 si no hay ninguno. */
+  @Get('logo')
+  @Permiso('ticket.cobrar')
+  async ver(
+    @Query() q: ConsultaLogoDto,
+    @Headers('if-none-match') etagCliente: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile | void> {
+    const logo = await this.logo.resolver(q.variante);
+    if (!logo) throw new ErrorApi(404, 'NO_ENCONTRADO', 'La privada no tiene logo.');
+    res.set({ ETag: logo.etag, 'Cache-Control': 'private, no-cache', 'Content-Type': 'image/png' });
+    if (etagCliente === logo.etag) {
+      res.status(304);
+      return;
+    }
+    return new StreamableFile(logo.datos);
+  }
+
+  @Delete('logo')
+  @HttpCode(204)
+  @Permiso('config.administrar')
+  async quitar(@Query() q: AmbitoLogoDto): Promise<void> {
+    await this.logo.quitar(q.ambito);
+  }
+}
+
+@Module({ controllers: [ConfiguracionController], providers: [ConfiguracionService, LogoService], exports: [ConfiguracionService, LogoService] })
+export class ConfiguracionModule {}

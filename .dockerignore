@@ -1,0 +1,15 @@
+node_modules
+dist
+coverage
+test
+perf
+scripts
+.git
+.github
+.env*
+*.xlsx
+openapi.json
+*.md
+Dockerfile
+.dockerignore
+*.tsbuildinfo

@@ -1,0 +1,119 @@
+import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
+import { Operativa } from './base';
+
+@Entity('panel_personas')
+export class PanelPersona extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('int')
+  bloque!: number;
+
+  @Column('int')
+  personId!: number;
+
+  @Column('int')
+  numeroNombre!: number;
+}
+
+@Entity('cargas_panel')
+export class CargaPanel extends Operativa {
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  generadaEn!: Date;
+
+  @Column('uuid')
+  generadaPor!: string;
+
+  @Column('int')
+  filas!: number;
+
+  @Column('int')
+  tags!: number;
+
+  @Column({ type: 'bytea' })
+  archivo!: Buffer;
+}
+
+@Entity('carga_panel_tags')
+export class CargaPanelTag {
+  @PrimaryColumn('uuid')
+  cargaId!: string;
+
+  @PrimaryColumn('uuid')
+  tagId!: string;
+
+  @Column('uuid')
+  empresaId!: string;
+
+  @Column('uuid')
+  privadaId!: string;
+
+  @Column({ type: 'char', length: 8 })
+  numero!: string;
+}
+
+@Entity('importaciones')
+export class Importacion extends Operativa {
+  @Column('text')
+  archivoNombre!: string;
+
+  @Column('text')
+  archivoSha256!: string;
+
+  @Column({ type: 'text', default: 'vista_previa' })
+  estado!: string;
+
+  @Column({ type: 'jsonb', nullable: true })
+  conteos!: Record<string, unknown> | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  resultado!: Record<string, unknown> | null;
+
+  @Column('uuid')
+  creadaPor!: string;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  confirmadaEn!: Date | null;
+}
+
+/** Solo inserción: ver la migración de la bitácora (grants y trigger). */
+@Entity('bitacora')
+export class Bitacora {
+  @PrimaryGeneratedColumn('increment')
+  id!: number;
+
+  /** Nulo en eventos de la plataforma (p. ej. el alta del operador). */
+  @Column({ type: 'uuid', nullable: true })
+  empresaId!: string | null;
+
+  /** Nulo en eventos de empresa (usuarios, logo de empresa). */
+  @Column({ type: 'uuid', nullable: true })
+  privadaId!: string | null;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  en!: Date;
+
+  @Column('uuid')
+  usuarioId!: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  autorizoId!: string | null;
+
+  @Column('text')
+  entidad!: string;
+
+  @Column('text')
+  entidadId!: string;
+
+  @Column('text')
+  accion!: string;
+
+  @Column({ type: 'jsonb', nullable: true })
+  antes!: unknown;
+
+  @Column({ type: 'jsonb', nullable: true })
+  despues!: unknown;
+
+  @Column({ type: 'text', nullable: true })
+  motivo!: string | null;
+}

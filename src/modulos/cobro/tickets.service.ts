@@ -1,0 +1,155 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { In } from 'typeorm';
+import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
+import { hoyEnZona } from '../../comun/hoy';
+import { estadoCobranza } from '../../core/estado-cobranza';
+import { normalizarMes } from '../../core/meses';
+import { puede } from '../../core/matriz';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Usuario } from '../../db/entidades';
+import type { ConsultaTicketsDto, PaginaTicketsDto, RenglonVistaDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
+
+/** Lectura de tickets guardados: detalle, lista y el armado de la respuesta de `POST /tickets`. */
+@Injectable()
+export class TicketsService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  private get m() {
+    return this.contexto.manager();
+  }
+
+  async detalle(id: string): Promise<TicketDetalleDto> {
+    const t = await this.m.findOneBy(Ticket, { id, privadaId: this.contexto.sesion().privadaActivaId as string });
+    if (!t) throw NO_ENCONTRADO();
+    // Un cajero ve sus propios tickets (matriz: "Reportes: solo su turno"); S y A, los de la privada.
+    if (this.contexto.sesion().rol === 'cajero' && t.cajeroId !== this.contexto.sesion().usuarioId) throw NO_ENCONTRADO();
+    const [titular, cajero, renglones] = await Promise.all([
+      this.m.findOneByOrFail(Titular, { id: t.titularId }),
+      this.m.findOneByOrFail(Usuario, { id: t.cajeroId }),
+      this.m.find(TicketRenglon, { where: { ticketId: id } }),
+    ]);
+    const tagIds = [...new Set(renglones.map((r) => r.tagId).filter((x): x is string => !!x))];
+    const tags = tagIds.length ? await this.m.find(Tag, { where: { id: In(tagIds) } }) : [];
+    const numero = (tagId: string | null) => tags.find((x) => x.id === tagId)?.numero ?? null;
+
+    const lineas = [...renglones].sort((a, b) => {
+      const ea = ORDEN_EXTRA.indexOf(a.tipo);
+      const eb = ORDEN_EXTRA.indexOf(b.tipo);
+      if (ea >= 0 || eb >= 0) return ea - eb;
+      return (numero(a.tagId) ?? '').localeCompare(numero(b.tagId) ?? '') || (a.desdeMes ?? '').localeCompare(b.desdeMes ?? '');
+    });
+    const vista: RenglonVistaDto[] = lineas.map((r) => ({
+      tipo: r.tipo as RenglonVistaDto['tipo'],
+      tagId: r.tagId,
+      numero: numero(r.tagId),
+      desdeMes: r.desdeMes ? normalizarMes(r.desdeMes) : null,
+      hastaMes: r.hastaMes ? normalizarMes(r.hastaMes) : null,
+      mesesCubiertos: r.mesesCubiertos,
+      mesesCobrados: r.mesesCobrados,
+      vigenteHasta: r.vigenteHasta,
+      cantidad: r.cantidad,
+      precioUnitarioCentavos: r.precioUnitarioCentavos,
+      importeCentavos: r.importeCentavos,
+    }));
+
+    const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
+    const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    const estado = (pagadoHasta: string | null) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
+    const resultado: TagResultadoDto[] = tagIds.flatMap((tagId) => {
+      const propias = lineas.filter((r) => r.tagId === tagId && r.hastaMes);
+      if (propias.length === 0) return [];
+      const primera = propias[0];
+      const ultima = propias[propias.length - 1];
+      const anterior = primera.pagadoHastaAnterior ? normalizarMes(primera.pagadoHastaAnterior) : null;
+      return [{
+        tagId,
+        numero: numero(tagId) as string,
+        estadoActual: estado(anterior),
+        estadoNuevo: estado(ultima.hastaMes),
+        pagadoHastaAnterior: anterior,
+        pagadoHastaNuevo: normalizarMes(ultima.hastaMes as string),
+      }];
+    });
+
+    return {
+      id: t.id,
+      folio: t.folio,
+      estado: t.estado,
+      fecha: t.creadoEn.toISOString(),
+      titular: { id: titular.id, nombre: titular.nombre },
+      cajero: { id: cajero.id, nombre: cajero.nombre },
+      metodo: t.metodo,
+      referencia: t.referencia,
+      observaciones: t.observaciones,
+      anuladoEn: t.anuladoEn?.toISOString() ?? null,
+      anuladoMotivo: t.anuladoMotivo,
+      renglones: vista,
+      tags: resultado,
+      subtotalCentavos: t.subtotalCentavos,
+      ajusteCentavos: t.ajusteCentavos,
+      descuentoCentavos: t.descuentoCentavos,
+      extrasCentavos: t.extrasCentavos,
+      totalSinIvaCentavos: t.baseIvaCentavos,
+      ivaBp: t.ivaBp,
+      ivaCentavos: t.ivaCentavos,
+      totalCentavos: t.totalCentavos,
+    };
+  }
+
+  /** La respuesta de `POST /tickets`: el detalle más las reposiciones que esperan activación (D-1). */
+  async respuesta(id: string): Promise<TicketCreadoDto> {
+    const d = await this.detalle(id);
+    const solicitudes = await this.m.find(Solicitud, { where: { ticketId: id, tipo: 'activacion_reposicion' } });
+    const tags = solicitudes.length ? await this.m.find(Tag, { where: { id: In(solicitudes.map((s) => s.tagId as string)) } }) : [];
+    return {
+      ...d,
+      folio: d.folio as number,
+      reposicionPendiente: solicitudes.map((s) => ({ tagId: s.tagId as string, numero: tags.find((x) => x.id === s.tagId)?.numero as string, solicitudId: s.id })),
+    };
+  }
+
+  /** Lista paginada. El cajero ve los suyos; `privada=todas` es solo del administrador (REQ-121). */
+  async listar(q: ConsultaTicketsDto): Promise<PaginaTicketsDto> {
+    const s = this.contexto.sesion();
+    if (q.privada === 'todas' && !puede('reportes.ver', s.rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
+    if (q.privada === 'todas' && s.rol !== 'administrador') {
+      throw new ErrorApi(403, 'SIN_PERMISO', 'Solo el administrador ve todas las privadas.', { detalles: { rolRequerido: ['administrador'] } });
+    }
+    const pagina = q.pagina ?? 1;
+    const tamano = q.tamano ?? 50;
+    const todas = q.privada === 'todas';
+    const filtros = this.m.createQueryBuilder(Ticket, 't').where(todas ? 't.privadaId IN (:...privadas)' : 't.privadaId = :privada', todas ? { privadas: s.privadas } : { privada: s.privadaActivaId });
+    if (s.rol === 'cajero') filtros.andWhere('t.cajeroId = :yo', { yo: s.usuarioId });
+    else if (q.cajeroId) filtros.andWhere('t.cajeroId = :cajero', { cajero: q.cajeroId });
+    if (q.estado) filtros.andWhere('t.estado = :estado', { estado: q.estado });
+    if (q.desde) filtros.andWhere('t.creadoEn >= :desde', { desde: q.desde });
+    if (q.hasta) filtros.andWhere("t.creadoEn < (:hasta::date + interval '1 day')", { hasta: q.hasta });
+
+    const [filas, cantidad] = await filtros.clone().orderBy('t.creadoEn', 'DESC').addOrderBy('t.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getManyAndCount();
+    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().andWhere("t.estado = 'vigente'").select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect('coalesce(sum(t.totalCentavos), 0)', 'total').groupBy('t.privadaId').getRawMany();
+
+    const privadas = await this.m.find(Privada, { where: { id: In(todas ? s.privadas : [s.privadaActivaId as string]) } });
+    const titulares = filas.length ? await this.m.find(Titular, { where: { id: In(filas.map((f) => f.titularId)) } }) : [];
+    const cajeros = filas.length ? await this.m.find(Usuario, { where: { id: In([...new Set(filas.map((f) => f.cajeroId))]) }, select: { id: true, nombre: true } }) : [];
+    const nombrePrivada = (id: string) => privadas.find((p) => p.id === id)?.nombre ?? '';
+    return {
+      items: filas.map((t) => ({
+        id: t.id, folio: t.folio, estado: t.estado, fecha: t.creadoEn.toISOString(), titular: titulares.find((x) => x.id === t.titularId)?.nombre ?? '',
+        cajeroId: t.cajeroId, cajeroNombre: cajeros.find((c) => c.id === t.cajeroId)?.nombre ?? '', metodo: t.metodo, totalCentavos: t.totalCentavos, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
+      })),
+      cantidad,
+      pagina,
+      tamano,
+      totalCentavos: sumas.reduce((a, x) => a + Number(x.total), 0),
+      totalesPorPrivada: todas ? privadas.map((p) => ({ privadaId: p.id, nombre: p.nombre, tickets: Number(sumas.find((x) => x.privadaId === p.id)?.tickets ?? 0), totalCentavos: Number(sumas.find((x) => x.privadaId === p.id)?.total ?? 0) })) : null,
+    };
+  }
+}

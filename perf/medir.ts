@@ -1,0 +1,81 @@
+/**
+ * Medición de AC-31 y RNF-6 contra una API que ya corre (con el volumen de `scripts/generar-volumen.ts`):
+ * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero) y 3 cajeros cobrando a la vez.
+ *   BASE=http://localhost:3100 ORIGEN=http://localhost:5173 MUESTRA=perf/muestra.json npx ts-node --transpile-only perf/medir.ts
+ * Imprime una tabla con los percentiles; sale con código 1 si algún percentil 95 rebasa su meta.
+ */
+import { readFileSync } from 'node:fs';
+
+const BASE = process.env.BASE ?? 'http://localhost:3100';
+const ORIGEN = process.env.ORIGEN ?? 'http://localhost:5173';
+const MUESTRA = JSON.parse(readFileSync(process.env.MUESTRA ?? 'perf/muestra.json', 'utf8')) as { titulares: string[]; tags: { id: string; numero: string; titular_id: string }[] };
+const PASSWORD = 'demo-volumen-no-real';
+const V = '/api/v1';
+
+async function entrar(usuario: string): Promise<string> {
+  const r = await fetch(`${BASE}${V}/sesion`, { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGEN }, body: JSON.stringify({ usuario, contrasena: PASSWORD }) });
+  if (r.status !== 200) throw new Error(`No se pudo entrar como ${usuario}: ${r.status}`);
+  return (r.headers.get('set-cookie') as string).split(';')[0];
+}
+
+async function medir(n: number, f: (i: number) => Promise<Response>, esperado = 200): Promise<number[]> {
+  const ms: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const t0 = process.hrtime.bigint();
+    const r = await f(i);
+    await r.arrayBuffer();
+    ms.push(Number(process.hrtime.bigint() - t0) / 1e6);
+    if (r.status !== esperado && r.status !== 201) throw new Error(`Respuesta ${r.status} en la repetición ${i}`);
+  }
+  return ms;
+}
+
+const p = (ms: number[], q: number): number => [...ms].sort((a, b) => a - b)[Math.min(ms.length - 1, Math.ceil(ms.length * q) - 1)];
+const redondea = (x: number): string => x.toFixed(1);
+
+async function main(): Promise<void> {
+  const cookie = await entrar('caja.volumen');
+  const get = (u: string) => fetch(`${BASE}${V}${u}`, { headers: { cookie, origin: ORIGEN } });
+  const nombres = ['ana ejemplo', 'luis prueba norte', 'maria', 'ficticio', 'sofia demo', 'diego inventado', 'carla sur', 'marco aleatorio'];
+  const consultas = (i: number): string => {
+    const t = MUESTRA.tags[i % MUESTRA.tags.length];
+    return [t.numero, t.numero.slice(-4), nombres[i % nombres.length], `vol-${1 + (i % 5000)}`, `87${String(1 + (i % 6000)).padStart(8, '0')}`][i % 5];
+  };
+  const filas: { nombre: string; n: number; ms: number[]; meta: number }[] = [];
+
+  await medir(20, (i) => get(`/busqueda?q=${encodeURIComponent(consultas(i))}`)); // calentamiento
+  filas.push({ nombre: 'búsqueda (RNF-1)', n: 200, ms: await medir(200, (i) => get(`/busqueda?q=${encodeURIComponent(consultas(i + 7))}`)), meta: 500 });
+  filas.push({ nombre: 'ficha del titular (RNF-2)', n: 200, ms: await medir(200, (i) => get(`/titulares/${MUESTRA.titulares[(i * 7) % MUESTRA.titulares.length]}`)), meta: 1000 });
+
+  let llave = Date.now();
+  const cobrar = (c: string, tag: { id: string; titular_id: string }, k: string) =>
+    fetch(`${BASE}${V}/tickets`, {
+      method: 'POST',
+      headers: { cookie: c, origin: ORIGEN, 'content-type': 'application/json', 'idempotency-key': k },
+      body: JSON.stringify({ titularId: tag.titular_id, metodo: 'efectivo', totalEsperadoCentavos: 9000, renglones: [{ tagId: tag.id, esquema: 'mensual', meses: 1 }] }),
+    });
+  filas.push({ nombre: 'guardar ticket (RNF-3)', n: 200, ms: await medir(200, (i) => cobrar(cookie, MUESTRA.tags[i], `perf-${llave++}`)), meta: 1000 });
+
+  // RNF-6: 3 cajeros a la vez, 50 tickets cada uno, sobre TAGs distintos
+  const cajeros = await Promise.all(['caja.volumen', 'caja2.volumen', 'caja3.volumen'].map(entrar));
+  const t0 = process.hrtime.bigint();
+  const lotes = await Promise.all(cajeros.map((c, j) => medir(50, (i) => cobrar(c, MUESTRA.tags[200 + j * 50 + i], `perf-${llave++}`))));
+  const total = Number(process.hrtime.bigint() - t0) / 1e6;
+  filas.push({ nombre: 'ticket con 3 cajas a la vez (RNF-6)', n: 150, ms: lotes.flat(), meta: 1000 });
+
+  console.log('| Medición | Repeticiones | p50 ms | p95 ms | p99 ms | máx ms | Meta p95 | Cumple |');
+  console.log('|---|---|---|---|---|---|---|---|');
+  let falla = false;
+  for (const f of filas) {
+    const cumple = p(f.ms, 0.95) <= f.meta;
+    falla ||= !cumple;
+    console.log(`| ${f.nombre} | ${f.n} | ${redondea(p(f.ms, 0.5))} | ${redondea(p(f.ms, 0.95))} | ${redondea(p(f.ms, 0.99))} | ${redondea(Math.max(...f.ms))} | ${f.meta} | ${cumple ? 'sí' : 'NO'} |`);
+  }
+  console.log(`\n150 tickets de 3 cajeros en paralelo: ${redondea(total)} ms en total.`);
+  process.exit(falla ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

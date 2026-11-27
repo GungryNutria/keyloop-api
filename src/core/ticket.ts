@@ -1,0 +1,332 @@
+import { aplicarBp, Centavos, ivaCentavos } from './dinero';
+import { ErrorNegocio } from './errores';
+import { estadoCobranza } from './estado-cobranza';
+import {
+  compararMeses,
+  diferenciaMeses,
+  esFecha,
+  Fecha,
+  Mes,
+  normalizarMes,
+  siguienteMes,
+  sumarMeses,
+} from './meses';
+import { verificarMetodoActivo } from './metodos-pago';
+import { precioMensual, rangoVigenciaEscolar, Tarifa } from './precios';
+import type { EstadoAdmin, EstadoCobranza, Metodo, TipoTitular } from './tipos';
+
+export interface TagCobro {
+  tagId: string;
+  titularId: string;
+  tipoTitular: TipoTitular;
+  pagadoHasta: Mes | Fecha | null;
+  sinCobro: boolean;
+  estadoAdmin: EstadoAdmin;
+}
+
+/**
+ * Un renglón de cobro por TAG. `mensual`: `desde` es el primer mes que se paga. `anual`: el núcleo calcula su
+ * inicio (REQ-59). `ciclo`: el cajero elige `vigenteHasta` (REQ-96); `cicloId` es opcional.
+ */
+export type RenglonCobro =
+  | { esquema: 'mensual'; tag: TagCobro; desde: Mes; meses: number }
+  | { esquema: 'anual'; tag: TagCobro }
+  | { esquema: 'ciclo'; tag: TagCobro; vigenteHasta: Fecha; cicloId?: string };
+
+export type TipoExtra = 'nuevo_tag' | 'reposicion' | 'porta_tag';
+
+export interface Extra {
+  tipo: TipoExtra;
+  cantidad: number;
+  tagId?: string;
+}
+
+export interface DescuentoCatalogo {
+  tipo: 'monto' | 'porcentaje';
+  /** Centavos si es `monto`; puntos base si es `porcentaje`. */
+  valor: number;
+  aplicaA: 'mensualidades' | TipoExtra;
+}
+
+export interface BorradorTicket {
+  renglones: RenglonCobro[];
+  extras?: Extra[];
+  metodo: Metodo;
+  requiereFactura?: boolean;
+  /** Solo positivo (REQ-62); con motivo obligatorio. */
+  ajuste?: { centavos: Centavos; motivo?: string };
+  descuento?: DescuentoCatalogo;
+}
+
+export interface ContextoCobro {
+  tarifa: Tarifa;
+  hoy: Fecha;
+  mesesGracia: number;
+  diasAviso: number;
+  /** Métodos de pago activos de la privada (REQ-124). */
+  metodosActivos: readonly Metodo[];
+  /** Tope de "Vigente hasta" de un escolar, en meses (`privadas.tope_vigencia_escolar_meses`, 12 por omisión). */
+  topeVigenciaEscolarMeses: number;
+}
+
+export interface RenglonCalculado {
+  tipo: 'mensual' | 'anual' | 'ciclo' | TipoExtra;
+  tagId?: string;
+  desdeMes?: Mes;
+  hastaMes?: Mes;
+  mesesCubiertos?: number;
+  mesesCobrados?: number;
+  cicloId?: string;
+  /** Fecha elegida por el cajero en un renglón de ciclo (REQ-96). */
+  vigenteHasta?: Fecha;
+  cantidad: number;
+  precioUnitarioCentavos: Centavos;
+  importeCentavos: Centavos;
+  pagadoHastaAnterior: Mes | null;
+}
+
+export interface TagResultante {
+  tagId: string;
+  pagadoHastaAnterior: Mes | null;
+  pagadoHastaNuevo: Mes;
+  estadoNuevo: EstadoCobranza;
+}
+
+export interface TicketCalculado {
+  renglones: RenglonCalculado[];
+  subtotalCentavos: Centavos;
+  ajusteCentavos: Centavos;
+  descuentoCentavos: Centavos;
+  extrasCentavos: Centavos;
+  baseIvaCentavos: Centavos;
+  ivaBp: number;
+  ivaCentavos: Centavos;
+  totalCentavos: Centavos;
+  tags: TagResultante[];
+}
+
+/** Meses vencidos de un TAG: del mes siguiente al pagado hasta al mes anterior al en curso (REQ-59). */
+export function mesesVencidos(pagadoHasta: Mes | Fecha | null, hoy: Fecha): { desde: Mes; meses: number } | null {
+  if (pagadoHasta === null) return null;
+  const desde = siguienteMes(normalizarMes(pagadoHasta));
+  const meses = diferenciaMeses(desde, normalizarMes(hoy));
+  return meses > 0 ? { desde, meses } : null;
+}
+
+/** La anualidad arranca en el mes siguiente al pagado hasta, nunca antes del mes en curso (REQ-59). */
+export function inicioAnualidad(pagadoHasta: Mes | Fecha | null, hoy: Fecha): Mes {
+  const mesHoy = normalizarMes(hoy);
+  if (pagadoHasta === null) return mesHoy;
+  const siguiente = siguienteMes(normalizarMes(pagadoHasta));
+  return compararMeses(siguiente, mesHoy) > 0 ? siguiente : mesHoy;
+}
+
+const anterior = (tag: TagCobro): Mes | null => (tag.pagadoHasta === null ? null : normalizarMes(tag.pagadoHasta));
+
+function verificarCobrable(tag: TagCobro): void {
+  const id = { tagId: tag.tagId };
+  if (tag.estadoAdmin === 'sacado') {
+    throw new ErrorNegocio('TAG_SACADO', 'El TAG está sacado: un supervisor debe reintegrarlo antes de cobrarlo.', id);
+  }
+  if (tag.estadoAdmin !== 'activo') {
+    throw new ErrorNegocio('TAG_NO_COBRABLE', 'Un TAG cancelado o pendiente de activar no se cobra por mensualidad.', id);
+  }
+  if (tag.sinCobro || tag.tipoTitular === 'visita_programada') {
+    throw new ErrorNegocio('TAG_SIN_COBRO', 'Ese tipo de TAG no paga mensualidad ni ciclo.', id);
+  }
+}
+
+/** REQ-61 y REQ-60: los meses son consecutivos a partir del pagado hasta y nunca se repite uno pagado. */
+function verificarConsecutivo(tag: TagCobro, desde: Mes): void {
+  if (tag.pagadoHasta === null) return;
+  const cmp = compararMeses(desde, siguienteMes(normalizarMes(tag.pagadoHasta)));
+  if (cmp < 0) {
+    throw new ErrorNegocio('MES_YA_PAGADO', 'Ese mes ya está pagado.', { tagId: tag.tagId, mes: normalizarMes(desde) });
+  }
+  if (cmp > 0) {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Los meses pagados deben ser consecutivos al pagado hasta.', { tagId: tag.tagId });
+  }
+}
+
+function cobrarMensual(r: Extract<RenglonCobro, { esquema: 'mensual' }>, tarifa: Tarifa): RenglonCalculado {
+  const precio = precioMensual(tarifa, r.tag.tipoTitular);
+  if (r.tag.tipoTitular === 'escolar' || precio === null) {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Un escolar se cobra por ciclo escolar, no por mes.', { tagId: r.tag.tagId });
+  }
+  if (!Number.isInteger(r.meses) || r.meses < 1) {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Los meses a pagar deben ser un entero de 1 o más.', { tagId: r.tag.tagId });
+  }
+  verificarConsecutivo(r.tag, r.desde);
+  return {
+    tipo: 'mensual',
+    tagId: r.tag.tagId,
+    desdeMes: normalizarMes(r.desde),
+    hastaMes: sumarMeses(r.desde, r.meses - 1),
+    mesesCubiertos: r.meses,
+    mesesCobrados: r.meses,
+    cantidad: 1,
+    precioUnitarioCentavos: precio,
+    importeCentavos: precio * r.meses,
+    pagadoHastaAnterior: anterior(r.tag),
+  };
+}
+
+function cobrarAnual(
+  r: Extract<RenglonCobro, { esquema: 'anual' }>,
+  tarifa: Tarifa,
+  ctx: ContextoCobro,
+  borrador: BorradorTicket,
+  encadenada: Mes | null,
+): RenglonCalculado {
+  const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy);
+  const cobrados = tarifa.anualidadMesesCobrados;
+  return {
+    tipo: 'anual',
+    tagId: r.tag.tagId,
+    desdeMes: desde,
+    hastaMes: sumarMeses(desde, 11),
+    mesesCubiertos: 12,
+    mesesCobrados: cobrados,
+    cantidad: 1,
+    precioUnitarioCentavos: tarifa.mensualResidente,
+    importeCentavos: tarifa.mensualResidente * cobrados,
+    pagadoHastaAnterior: encadenada ?? anterior(r.tag),
+  };
+}
+
+/** REQ-96: precio fijo; el cajero elige "Vigente hasta" dentro del rango; el pagado hasta es el mes de esa fecha. */
+function cobrarCiclo(r: Extract<RenglonCobro, { esquema: 'ciclo' }>, tarifa: Tarifa, ctx: ContextoCobro): RenglonCalculado {
+  if (r.tag.tipoTitular !== 'escolar') {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'El ciclo escolar aplica solo a escolares.', { tagId: r.tag.tagId });
+  }
+  const { inicio, min, max } = rangoVigenciaEscolar(r.tag.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses);
+  if (!esFecha(r.vigenteHasta) || r.vigenteHasta < min || r.vigenteHasta > max) {
+    throw new ErrorNegocio('VIGENCIA_INVALIDA', `"Vigente hasta" debe estar entre ${min} y ${max}.`, { tagId: r.tag.tagId, min, max });
+  }
+  const desde = normalizarMes(inicio);
+  const hasta = normalizarMes(r.vigenteHasta);
+  return {
+    tipo: 'ciclo',
+    tagId: r.tag.tagId,
+    desdeMes: desde,
+    hastaMes: hasta,
+    mesesCubiertos: diferenciaMeses(desde, hasta) + 1,
+    mesesCobrados: 1,
+    cicloId: r.cicloId,
+    vigenteHasta: r.vigenteHasta,
+    cantidad: 1,
+    precioUnitarioCentavos: tarifa.cicloEscolar,
+    importeCentavos: tarifa.cicloEscolar,
+    pagadoHastaAnterior: anterior(r.tag),
+  };
+}
+
+/**
+ * Renglones de un TAG. Un TAG lleva un solo renglón, salvo la anualidad, que va precedida de las mensualidades
+ * vencidas (REQ-59): sin ellas, 422 ADEUDO_PENDIENTE.
+ */
+function cobrarTag(renglones: RenglonCobro[], ctx: ContextoCobro, borrador: BorradorTicket): RenglonCalculado[] {
+  const tag = renglones[0].tag;
+  verificarCobrable(tag);
+  const mensual = renglones.find((r) => r.esquema === 'mensual');
+  const anual = renglones.find((r) => r.esquema === 'anual');
+  const permitido = renglones.length === 1 || (renglones.length === 2 && mensual !== undefined && anual !== undefined);
+  if (!permitido) throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Un TAG aparece más de una vez en el ticket.', { tagId: tag.tagId });
+
+  if (!anual) return [renglones[0].esquema === 'ciclo' ? cobrarCiclo(renglones[0], ctx.tarifa, ctx) : cobrarMensual(renglones[0] as Extract<RenglonCobro, { esquema: 'mensual' }>, ctx.tarifa)];
+
+  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy);
+  const detalles = { tagId: tag.tagId, ...(vencidos ?? {}) };
+  if (tag.tipoTitular !== 'residente') {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La anualidad aplica solo a residentes.', { tagId: tag.tagId });
+  }
+  if (vencidos && (!mensual || mensual.meses < vencidos.meses)) {
+    throw new ErrorNegocio('ADEUDO_PENDIENTE', 'La anualidad lleva primero los meses vencidos.', detalles);
+  }
+  if (mensual && (!vencidos || mensual.desde !== vencidos.desde || mensual.meses !== vencidos.meses)) {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Con anualidad solo se cobran como mensualidades los meses vencidos.', detalles);
+  }
+  const previa = mensual ? cobrarMensual(mensual, ctx.tarifa) : null;
+  return [...(previa ? [previa] : []), cobrarAnual(anual as Extract<RenglonCobro, { esquema: 'anual' }>, ctx.tarifa, ctx, borrador, previa?.hastaMes ?? null)];
+}
+
+function precioExtra(tarifa: Tarifa, tipo: TipoExtra): Centavos {
+  return tipo === 'nuevo_tag' ? tarifa.nuevoTag : tipo === 'reposicion' ? tarifa.reposicion : tarifa.portaTag;
+}
+
+/**
+ * Cuenta de un ticket (REQ-58, REQ-59, REQ-96, REQ-98, D-8). La hace siempre el servidor con esta función.
+ * Lanza ErrorNegocio con los códigos de plan.md §Contratos.
+ */
+export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): TicketCalculado {
+  const { tarifa } = ctx;
+  const extras = borrador.extras ?? [];
+  verificarMetodoActivo(borrador.metodo, ctx.metodosActivos);
+
+  if (new Set(borrador.renglones.map((r) => r.tag.titularId)).size > 1) {
+    throw new ErrorNegocio('TITULARES_DISTINTOS', 'Un ticket es de un solo titular.');
+  }
+  const porTag = new Map<string, RenglonCobro[]>();
+  for (const r of borrador.renglones) porTag.set(r.tag.tagId, [...(porTag.get(r.tag.tagId) ?? []), r]);
+  const lineasPorTag = [...porTag.values()].map((rs) => cobrarTag(rs, ctx, borrador));
+  const lineasTag = lineasPorTag.flat();
+
+  const lineasExtra: RenglonCalculado[] = extras.map((e) => {
+    if (!Number.isInteger(e.cantidad) || e.cantidad < 1) {
+      throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La cantidad de un concepto debe ser un entero de 1 o más.');
+    }
+    const precio = precioExtra(tarifa, e.tipo);
+    return {
+      tipo: e.tipo,
+      tagId: e.tagId,
+      cantidad: e.cantidad,
+      precioUnitarioCentavos: precio,
+      importeCentavos: precio * e.cantidad,
+      pagadoHastaAnterior: null,
+    };
+  });
+
+  const ajuste = borrador.ajuste?.centavos ?? 0;
+  if (ajuste < 0) throw new ErrorNegocio('AJUSTE_NEGATIVO', 'Las rebajas se hacen con un descuento, no con un ajuste negativo.');
+  if (ajuste > 0 && !borrador.ajuste?.motivo?.trim()) {
+    throw new ErrorNegocio('MOTIVO_REQUERIDO', 'El ajuste necesita un motivo.');
+  }
+
+  const suma = (ls: RenglonCalculado[]): Centavos => ls.reduce((s, l) => s + l.importeCentavos, 0);
+  const mensualidades = suma(lineasTag);
+  const d = borrador.descuento;
+  const baseDescuento = d ? (d.aplicaA === 'mensualidades' ? mensualidades : suma(lineasExtra.filter((l) => l.tipo === d.aplicaA))) : 0;
+  const descuento = d ? Math.min(baseDescuento, d.tipo === 'monto' ? d.valor : aplicarBp(baseDescuento, d.valor)) : 0;
+
+  const descuentoEnMensualidades = d?.aplicaA === 'mensualidades' ? descuento : 0;
+  const subtotal = mensualidades + ajuste - descuentoEnMensualidades;
+  const extrasTotal = suma(lineasExtra) - (descuento - descuentoEnMensualidades);
+  const baseIva = subtotal + extrasTotal;
+  const iva = borrador.requiereFactura ? ivaCentavos(baseIva, tarifa.ivaBp) : 0;
+  const total = baseIva + iva;
+  if (total <= 0) throw new ErrorNegocio('TOTAL_NO_POSITIVO', 'El total del ticket debe ser mayor a cero.');
+
+  return {
+    renglones: [...lineasTag, ...lineasExtra],
+    subtotalCentavos: subtotal,
+    ajusteCentavos: ajuste,
+    descuentoCentavos: descuento,
+    extrasCentavos: extrasTotal,
+    baseIvaCentavos: baseIva,
+    ivaBp: tarifa.ivaBp,
+    ivaCentavos: iva,
+    totalCentavos: total,
+    tags: lineasPorTag.map((ls) => ({
+      tagId: ls[0].tagId as string,
+      pagadoHastaAnterior: ls[0].pagadoHastaAnterior,
+      pagadoHastaNuevo: ls[ls.length - 1].hastaMes as Mes,
+      estadoNuevo: estadoCobranza({
+        pagadoHasta: ls[ls.length - 1].hastaMes as Mes,
+        sinCobro: false,
+        hoy: ctx.hoy,
+        mesesGracia: ctx.mesesGracia,
+        diasAviso: ctx.diasAviso,
+      }),
+    })),
+  };
+}

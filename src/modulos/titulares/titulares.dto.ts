@@ -1,0 +1,159 @@
+import { Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
+
+export type TipoTitularDto = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
+export type AccionTag = 'sacar' | 'reintegrar' | 'cancelar';
+
+export class VehiculoNuevoDto {
+  @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
+  @IsOptional() @IsString() @MaxLength(20) placas?: string;
+}
+
+export class TagNuevoDto {
+  @IsString() numero!: string;
+  /** Posición del vehículo en `vehiculos` del mismo alta. */
+  @IsOptional() vehiculoIndice?: number;
+}
+
+export class CrearTitularDto {
+  @IsIn(['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial']) tipo!: TipoTitularDto;
+  @IsString() @MaxLength(120) nombre!: string;
+  @IsOptional() @IsString() celular?: string;
+  @IsOptional() @IsString() correo?: string;
+  @IsOptional() @IsUUID() unidadId?: string;
+  @IsOptional() @IsString() tenencia?: string;
+  @IsOptional() @IsString() @MaxLength(120) razonSocial?: string;
+  @IsOptional() @IsBoolean() conFactura?: boolean;
+  @IsOptional() @IsString() @MaxLength(120) escuela?: string;
+  @IsOptional() @IsString() puesto?: string;
+  @IsOptional() @IsString() @MaxLength(120) alumno?: string;
+  @IsOptional() @IsString() nivel?: string;
+  @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string;
+  @IsOptional() @IsString() @MaxLength(500) comentarios?: string;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => VehiculoNuevoDto) vehiculos?: VehiculoNuevoDto[];
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => TagNuevoDto) tags?: TagNuevoDto[];
+}
+
+export class EditarTitularDto {
+  @IsOptional() @IsString() @MaxLength(120) nombre?: string;
+  @IsOptional() @IsString() celular?: string;
+  @IsOptional() @IsString() correo?: string;
+  @IsOptional() @IsUUID() unidadId?: string;
+  @IsOptional() @IsString() tenencia?: string;
+  @IsOptional() @IsString() @MaxLength(120) razonSocial?: string;
+  @IsOptional() @IsBoolean() conFactura?: boolean;
+  @IsOptional() @IsString() @MaxLength(120) escuela?: string;
+  @IsOptional() @IsString() puesto?: string;
+  @IsOptional() @IsString() @MaxLength(120) alumno?: string;
+  @IsOptional() @IsString() nivel?: string;
+  @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string;
+  @IsOptional() @IsString() @MaxLength(500) comentarios?: string;
+}
+
+export class BajaDto {
+  @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+}
+
+export class CrearVehiculoDto {
+  @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
+  @IsOptional() @IsString() @MaxLength(20) placas?: string;
+}
+
+export class EditarVehiculoDto {
+  @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
+  @IsOptional() @IsString() @MaxLength(20) placas?: string;
+}
+
+export class CrearTagDto {
+  @IsString() numero!: string;
+  @IsOptional() @IsUUID() vehiculoId?: string;
+}
+
+export class EditarTagDto {
+  @IsOptional() @IsUUID() unidadId?: string;
+  @IsOptional() @IsUUID() vehiculoId?: string;
+}
+
+export class CambiarEstadoTagDto {
+  @IsIn(['sacar', 'reintegrar', 'cancelar']) accion!: AccionTag;
+  @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+}
+
+export class VehiculoDeTagDto {
+  id!: string;
+  /** Marca o modelo, como se capturó. */
+  descripcion!: string;
+  placas!: string;
+}
+
+export class TagVistaDto {
+  id!: string;
+  numero!: string;
+  /** Mes hasta el que está pagado (AAAA-MM), o nulo. */
+  pagadoHasta!: string | null;
+  estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  mesesAtraso!: number;
+  estadoAdmin!: 'activo' | 'sacado' | 'cancelado' | 'pendiente_activar';
+  sinCobro!: boolean;
+  /** El vehículo al que corresponde el TAG, si lo tiene. */
+  vehiculo!: VehiculoDeTagDto | null;
+}
+
+export class VehiculoVistaDto {
+  id!: string;
+  marcaModelo!: string | null;
+  placas!: string;
+  marbete!: string | null;
+}
+
+export class TicketResumenDto {
+  id!: string;
+  folio!: number | null;
+  estado!: string;
+  totalCentavos!: number;
+  creadoEn!: string;
+}
+
+export class DatosFiscalesVistaDto {
+  id!: string;
+  rfc!: string;
+  razonSocial!: string;
+}
+
+export class UnidadResumenDto {
+  id!: string;
+  clave!: string;
+}
+
+export class TitularFichaDto {
+  id!: string;
+  tipo!: TipoTitularDto;
+  nombre!: string;
+  celular!: string | null;
+  correo!: string | null;
+  estado!: 'activo' | 'baja';
+  motivoBaja!: string | null;
+  tenencia!: string | null;
+  razonSocial!: string | null;
+  conFactura!: boolean;
+  escuela!: string | null;
+  puesto!: string | null;
+  alumno!: string | null;
+  nivel!: string | null;
+  dependenciaMotivo!: string | null;
+  comentarios!: string | null;
+  unidad!: UnidadResumenDto | null;
+  vehiculos!: VehiculoVistaDto[];
+  tags!: TagVistaDto[];
+  ultimosTickets!: TicketResumenDto[];
+  datosFiscales!: DatosFiscalesVistaDto[];
+}
+
+export class HistorialTagDto {
+  en!: string;
+  usuarioId!: string;
+  accion!: string;
+  antes!: unknown;
+  despues!: unknown;
+  motivo!: string | null;
+}

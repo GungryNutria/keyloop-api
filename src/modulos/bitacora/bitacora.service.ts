@@ -1,0 +1,80 @@
+import { Injectable } from '@nestjs/common';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { Bitacora } from '../../db/entidades';
+import type { ConsultaBitacoraDto, PaginaBitacoraDto } from './bitacora.dto';
+
+export interface EventoBitacora {
+  entidad: string;
+  entidadId: string;
+  accion: string;
+  antes?: unknown;
+  despues?: unknown;
+  motivo?: string | null;
+  autorizoId?: string | null;
+  /** Quien hizo la acción; por omisión, el usuario de la sesión (en una autorización, quien la solicitó). */
+  usuarioId?: string;
+  /** Por omisión, la empresa de la sesión (el operador la indica). */
+  empresaId?: string;
+  /** Nulo en eventos de empresa (usuarios, logo de empresa). */
+  privadaId?: string | null;
+}
+
+/** REQ-46. Se escribe explícitamente, dentro de la misma transacción del cambio. */
+@Injectable()
+export class BitacoraService {
+  constructor(private readonly contexto: ContextoSolicitud) {}
+
+  async registrar(e: EventoBitacora): Promise<void> {
+    const sesion = this.contexto.sesion();
+    await this.contexto.manager().insert(Bitacora, {
+      empresaId: e.empresaId ?? (sesion.empresaId as string),
+      privadaId: e.privadaId ?? null,
+      usuarioId: e.usuarioId ?? sesion.usuarioId,
+      autorizoId: e.autorizoId ?? null,
+      entidad: e.entidad,
+      entidadId: e.entidadId,
+      accion: e.accion,
+      antes: e.antes as object | undefined,
+      despues: e.despues as object | undefined,
+      motivo: e.motivo ?? null,
+    });
+  }
+
+  /** Eventos de la privada activa y de la empresa; RLS limita además a la empresa y a las privadas permitidas. */
+  async listar(q: ConsultaBitacoraDto): Promise<PaginaBitacoraDto> {
+    const pagina = q.pagina ?? 1;
+    const tamano = q.tamano ?? 50;
+    const sesion = this.contexto.sesion();
+    const qb = this.contexto
+      .manager()
+      .createQueryBuilder(Bitacora, 'b')
+      .where('(b.privadaId = :privada OR b.privadaId IS NULL)', { privada: sesion.privadaActivaId });
+    if (q.entidad) qb.andWhere('b.entidad = :entidad', { entidad: q.entidad });
+    if (q.entidadId) qb.andWhere('b.entidadId = :entidadId', { entidadId: q.entidadId });
+    if (q.desde) qb.andWhere('b.en >= :desde', { desde: q.desde });
+    if (q.hasta) qb.andWhere('b.en <= :hasta', { hasta: q.hasta });
+    const [filas, total] = await qb
+      .orderBy('b.id', 'DESC')
+      .skip((pagina - 1) * tamano)
+      .take(tamano)
+      .getManyAndCount();
+    return {
+      items: filas.map((b) => ({
+        id: b.id,
+        en: b.en.toISOString(),
+        usuarioId: b.usuarioId,
+        autorizoId: b.autorizoId,
+        privadaId: b.privadaId,
+        entidad: b.entidad,
+        entidadId: b.entidadId,
+        accion: b.accion,
+        antes: b.antes,
+        despues: b.despues,
+        motivo: b.motivo,
+      })),
+      total,
+      pagina,
+      tamano,
+    };
+  }
+}

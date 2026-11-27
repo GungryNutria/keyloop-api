@@ -1,0 +1,138 @@
+import ExcelJS from 'exceljs';
+import { ErrorApi } from '../../comun/error-api';
+import { normalizarTexto } from '../../core/unidad';
+
+export type Hoja = 'Calles' | 'Titulares' | 'Vehiculos' | 'Tags';
+
+/** La plantilla de importación (REQ-42): una hoja por tipo de dato; `*` marca las columnas obligatorias. */
+export const PLANTILLA: Record<Hoja, { columnas: string[]; obligatorias: string[] }> = {
+  Calles: { columnas: ['nombre', 'clave_corta'], obligatorias: ['nombre', 'clave_corta'] },
+  Titulares: {
+    columnas: ['clave_externa', 'tipo', 'nombre', 'celular', 'correo', 'calle', 'edificio', 'interior', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'],
+    obligatorias: ['clave_externa', 'tipo', 'nombre'],
+  },
+  Vehiculos: { columnas: ['titular', 'marca_modelo', 'placas'], obligatorias: ['titular', 'marca_modelo', 'placas'] },
+  Tags: { columnas: ['numero', 'titular', 'placas', 'pagado_hasta', 'estatus'], obligatorias: ['numero', 'titular'] },
+};
+
+export const HOJAS = Object.keys(PLANTILLA) as Hoja[];
+
+export interface FilaLeida {
+  hoja: Hoja;
+  /** Número de fila del archivo (la 1 es el encabezado). */
+  fila: number;
+  v: Record<string, string>;
+}
+
+const encabezado = (x: string): string => normalizarTexto(x).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+
+function texto(valor: ExcelJS.CellValue): string {
+  if (valor === null || valor === undefined) return '';
+  if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+  if (typeof valor === 'object') {
+    if ('result' in valor) return texto(valor.result as ExcelJS.CellValue);
+    if ('richText' in valor) return valor.richText.map((r) => r.text).join('').trim();
+    if ('text' in valor) return String(valor.text).trim();
+    return '';
+  }
+  return String(valor).trim();
+}
+
+/** CSV con comillas dobles y comas o punto y coma. */
+function leerCsv(contenido: string): string[][] {
+  const lineas: string[][] = [];
+  let campo = '';
+  let fila: string[] = [];
+  let entre = false;
+  const sep = (contenido.split('\n')[0] ?? '').split(';').length > (contenido.split('\n')[0] ?? '').split(',').length ? ';' : ',';
+  for (let i = 0; i < contenido.length; i++) {
+    const c = contenido[i];
+    if (entre) {
+      if (c === '"' && contenido[i + 1] === '"') { campo += '"'; i++; }
+      else if (c === '"') entre = false;
+      else campo += c;
+    } else if (c === '"') entre = true;
+    else if (c === sep) { fila.push(campo.trim()); campo = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && contenido[i + 1] === '\n') i++;
+      fila.push(campo.trim());
+      if (fila.some((x) => x !== '')) lineas.push(fila);
+      fila = [];
+      campo = '';
+    } else campo += c;
+  }
+  fila.push(campo.trim());
+  if (fila.some((x) => x !== '')) lineas.push(fila);
+  return lineas;
+}
+
+function aFilas(hoja: Hoja, tabla: string[][]): FilaLeida[] {
+  const [cabecera, ...cuerpo] = tabla;
+  const columnas = cabecera.map(encabezado);
+  const faltan = PLANTILLA[hoja].obligatorias.filter((c) => !columnas.includes(c));
+  if (faltan.length > 0) {
+    throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `A la hoja ${hoja} le faltan columnas: ${faltan.join(', ')}.`, { campos: faltan.map((c) => ({ campo: `${hoja}.${c}`, codigo: 'falta', mensaje: 'Falta la columna.' })) });
+  }
+  return cuerpo.map((celdas, i) => ({ hoja, fila: i + 2, v: { ...Object.fromEntries(PLANTILLA[hoja].columnas.map((c) => [c, ''])), ...Object.fromEntries(columnas.map((c, j) => [c, celdas[j] ?? ''])) } })).filter((f) => Object.values(f.v).some((x) => x !== ''));
+}
+
+function hojaDeCsv(cabecera: string[], forzada?: string): Hoja {
+  if (forzada) {
+    const h = HOJAS.find((x) => encabezado(x) === encabezado(forzada));
+    if (h) return h;
+  }
+  const columnas = cabecera.map(encabezado);
+  const mejor = HOJAS.map((h) => ({ h, n: PLANTILLA[h].obligatorias.filter((c) => columnas.includes(c)).length / PLANTILLA[h].obligatorias.length })).sort((a, b) => b.n - a.n)[0];
+  if (mejor.n < 1) throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'No se reconoce el tipo de datos del CSV por sus encabezados.');
+  return mejor.h;
+}
+
+/** Lee un `.xlsx` (todas las hojas de la plantilla que traiga) o un `.csv` (una sola hoja, por sus encabezados o por `hoja`). */
+export async function leerArchivo(datos: Buffer, nombre: string, hojaCsv?: string): Promise<FilaLeida[]> {
+  if (/\.csv$/i.test(nombre)) {
+    const crudo = datos.toString('utf8');
+    const tabla = leerCsv(crudo.charCodeAt(0) === 0xfeff ? crudo.slice(1) : crudo);
+    if (tabla.length === 0) throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'El archivo está vacío.');
+    return aFilas(hojaDeCsv(tabla[0], hojaCsv), tabla);
+  }
+  if (!/\.xlsx$/i.test(nombre)) throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'El archivo debe ser .xlsx o .csv.');
+  const libro = new ExcelJS.Workbook();
+  try {
+    await libro.xlsx.load(datos as unknown as ArrayBuffer);
+  } catch {
+    throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'No se pudo leer el archivo de Excel.');
+  }
+  const filas: FilaLeida[] = [];
+  for (const hoja of HOJAS) {
+    const ws = libro.worksheets.find((w) => encabezado(w.name) === encabezado(hoja));
+    if (!ws) continue;
+    const tabla: string[][] = [];
+    ws.eachRow({ includeEmpty: false }, (r) => tabla.push((r.values as ExcelJS.CellValue[]).slice(1).map(texto)));
+    // eachRow salta huecos: se rellena a la longitud del encabezado
+    const ancho = tabla[0]?.length ?? 0;
+    if (ancho === 0) continue;
+    filas.push(...aFilas(hoja, tabla.map((f) => Array.from({ length: ancho }, (_, i) => f[i] ?? ''))));
+  }
+  if (filas.length === 0 && !libro.worksheets.some((w) => HOJAS.some((h) => encabezado(w.name) === encabezado(h)))) {
+    throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `El archivo no trae ninguna hoja de la plantilla (${HOJAS.join(', ')}).`);
+  }
+  return filas;
+}
+
+/** El archivo de la plantilla vacía, con una fila de ejemplo ficticia por hoja. */
+export async function construirPlantilla(): Promise<Buffer> {
+  const libro = new ExcelJS.Workbook();
+  const ejemplos: Record<Hoja, string[]> = {
+    Calles: ['Calle Uno', 'UNO'],
+    Titulares: ['R-0001', 'residente', 'María Ejemplo', '8710000001', '', 'Calle Uno', 'Torre B', '204', 'propietario', '', '', '', '', '', '', '', ''],
+    Vehiculos: ['R-0001', 'Auto Demo', 'ABC-123-A'],
+    Tags: ['10000001', 'R-0001', 'ABC-123-A', '2026-11', 'OK'],
+  };
+  for (const hoja of HOJAS) {
+    const ws = libro.addWorksheet(hoja);
+    ws.addRow(PLANTILLA[hoja].columnas);
+    ws.addRow(ejemplos[hoja]);
+    ws.getRow(1).font = { bold: true };
+  }
+  return Buffer.from(await libro.xlsx.writeBuffer());
+}
