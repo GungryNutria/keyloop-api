@@ -170,7 +170,7 @@ export class ImportacionService {
       if (!TIPOS.includes(tipo)) falla(f, 'tipo', `El tipo debe ser ${TIPOS.join(', ')}.`);
       if (!vacio(v.nombre)) falla(f, 'nombre', 'El nombre es obligatorio.');
       const celular = vacio(v.celular)?.replace(/\D/g, '') ?? null;
-      if (celular !== null && celular.length !== 10) falla(f, 'celular', 'El celular debe tener 10 dígitos.');
+      if (celular !== null ? celular.length !== 10 : ['residente', 'proveedor', 'escolar'].includes(tipo)) falla(f, 'celular', 'El celular debe tener 10 dígitos.');
       if (vacio(v.correo) && !CORREO.test(v.correo)) falla(f, 'correo', 'El correo no tiene un formato válido.');
       if (tipo === 'residente') {
         const tenencia = normalizarTexto(v.tenencia);
