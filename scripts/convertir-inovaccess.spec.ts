@@ -2,10 +2,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { leerArchivo } from '../src/modulos/importacion/plantilla';
 import ExcelJS from 'exceljs';
-import { convertir, csvCorrecciones } from './convertir-inovaccess';
+import { construirLibro } from '../test/fixtures/construir-inovaccess-ficticio';
+import { claveExterna, convertir, csvCorrecciones } from './convertir-inovaccess';
 import { interpretarVehiculo, interpretarVehiculos } from './vehiculos-mx';
 
 const FIXTURE = join(__dirname, '..', 'test', 'fixtures', 'inovaccess-ficticio.xlsx');
+// Claves estables de los titulares del fixture (nombre y teléfono, no el orden de las filas).
+const R_MARIA = claveExterna('R', 'María Ejemplo', '871 000 0001');
+const R_ANA = claveExterna('R', 'Ana Prueba', '871 000 0003');
+const P_JARDINES = claveExterna('P', 'Jardines Demo', '871 000 0010');
+const E_LUIS = claveExterna('E', 'Luis Ficticio', '871 000 0020');
 
 describe('convertir-inovaccess (solo contra el Excel ficticio)', () => {
   const entrada = readFileSync(FIXTURE);
@@ -22,21 +28,21 @@ describe('convertir-inovaccess (solo contra el Excel ficticio)', () => {
     expect(por('Calles').map((f) => [f.v.nombre, f.v.clave_corta])).toEqual([['Calle Dos', 'DOS'], ['Calle Uno', 'UNO']]);
 
     const tags = Object.fromEntries(por('Tags').map((f) => [f.v.numero, f.v]));
-    expect(tags['50000001']).toMatchObject({ titular: 'R-0001', pagado_hasta: '2026-08', estatus: 'SUSPENDER', placas: 'ABC-123-A' }); // 2026-01 + 8 meses - 1
-    expect(tags['50000002']).toMatchObject({ titular: 'R-0001', pagado_hasta: '2026-11', estatus: 'MOROSO' });
-    expect(tags['50000003']).toMatchObject({ titular: 'R-0002', pagado_hasta: '2026-12', estatus: 'AVISAR' });
+    expect(tags['50000001']).toMatchObject({ titular: R_MARIA, pagado_hasta: '2026-08', estatus: 'SUSPENDER', placas: 'ABC-123-A' }); // 2026-01 + 8 meses - 1
+    expect(tags['50000002']).toMatchObject({ titular: R_MARIA, pagado_hasta: '2026-11', estatus: 'MOROSO' });
+    expect(tags['50000003']).toMatchObject({ titular: R_ANA, pagado_hasta: '2026-12', estatus: 'AVISAR' });
     expect(tags['50000004']).toMatchObject({ pagado_hasta: '', estatus: 'SACAR' });
     expect(tags['50000006']).toMatchObject({ pagado_hasta: '2026-03' }); // no se suma MESES ANTERIOR
-    expect(tags['50000010']).toMatchObject({ titular: 'P-0001', pagado_hasta: '2026-11', estatus: 'OK' });
-    expect(tags['50000011']).toMatchObject({ titular: 'P-0001', pagado_hasta: '2026-11' });
-    expect(tags['50000020']).toMatchObject({ titular: 'E-0001', pagado_hasta: '2027-07', estatus: 'OK' });
+    expect(tags['50000010']).toMatchObject({ titular: P_JARDINES, pagado_hasta: '2026-11', estatus: 'OK' });
+    expect(tags['50000011']).toMatchObject({ titular: P_JARDINES, pagado_hasta: '2026-11' });
+    expect(tags['50000020']).toMatchObject({ titular: E_LUIS, pagado_hasta: '2027-07', estatus: 'OK' });
     expect(tags['50000021']).toMatchObject({ pagado_hasta: '', estatus: 'CANCELAR' });
     expect(Object.keys(tags)).toHaveLength(9);
 
     const titulares = Object.fromEntries(por('Titulares').map((f) => [f.v.clave_externa, f.v]));
-    expect(titulares['R-0001']).toMatchObject({ tipo: 'residente', nombre: 'María Ejemplo', celular: '8710000001', calle: 'Calle Uno', edificio: 'Torre B', interior: '0204', tenencia: 'propietario' });
-    expect(titulares['P-0001']).toMatchObject({ tipo: 'proveedor', razon_social: 'Jardines Demo SA de CV', con_factura: 'si' });
-    expect(titulares['E-0001']).toMatchObject({ tipo: 'escolar', escuela: 'Escuela Demo', puesto: 'padre de familia', alumno: 'Alumno Ficticio', nivel: 'primaria' });
+    expect(titulares[R_MARIA]).toMatchObject({ tipo: 'residente', nombre: 'María Ejemplo', celular: '8710000001', calle: 'Calle Uno', edificio: 'Torre B', interior: '0204', tenencia: 'propietario' });
+    expect(titulares[P_JARDINES]).toMatchObject({ tipo: 'proveedor', razon_social: 'Jardines Demo SA de CV', con_factura: 'si' });
+    expect(titulares[E_LUIS]).toMatchObject({ tipo: 'escolar', escuela: 'Escuela Demo', puesto: 'padre de familia', alumno: 'Alumno Ficticio', nivel: 'primaria' });
     expect(por('Vehiculos').map((f) => f.v.placas).sort()).toEqual(['ABC-123-A', 'MOT-123', 'PRV-001', 'XYZ-987-B', 'ZZZ-999-Z']);
   });
 
@@ -88,9 +94,11 @@ describe('vehículos: marca, modelo y placas (datos ficticios)', () => {
     expect(v('CX-5 ABC-123-A')).toMatchObject({ marca: 'Mazda', modelo: 'CX-5' });
   });
 
-  it('no inventa: lo que no se reconoce queda sin marca y como SIN IDENTIFICAR', () => {
-    expect(v('Auto Demo ABC-123-A')).toMatchObject({ marca: null, modelo: null, origen: 'sinIdentificar', marcaModelo: 'SIN IDENTIFICAR', placas: 'ABC-123-A' });
+  it('no inventa: lo que no se reconoce queda sin marca y conserva el texto original sin las placas (hasta 80 caracteres)', () => {
+    expect(v('Auto Demo ABC-123-A')).toMatchObject({ marca: null, modelo: null, origen: 'sinIdentificar', marcaModelo: 'Auto Demo', placas: 'ABC-123-A' });
     expect(v('carro rojo ABC-123-A').marca).toBeNull();
+    expect(v('ABC-123-A')).toMatchObject({ marcaModelo: '', placas: 'ABC-123-A' }); // solo placas: la marca va vacía
+    expect(v(`${'carro '.repeat(30)}ABC-123-A`).marcaModelo.length).toBeLessThanOrEqual(80);
   });
 
   it('detecta las placas por patrón, en mayúsculas, y vehículos separados por ; o /', () => {
@@ -113,11 +121,11 @@ describe('vehículos: marca, modelo y placas (datos ficticios)', () => {
     expect(reporte).toMatchObject({ vehiculos: 5, vehiculosConMarca: 3, vehiculosMarcaInferida: 1, vehiculosModeloIgualMarca: 1, vehiculosSinIdentificar: 1, vehiculosSinPlacas: 1 });
     expect(reporte.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining([
       expect.stringContaining('No se identificó la marca del vehículo "Vehiculo raro"'),
-      expect.stringContaining('se cargó con placas "SIN PLACAS"'),
+      expect.stringContaining('se cargó con las placas vacías'),
     ]));
     const filas = await leerArchivo(plantilla, 'p.xlsx');
     expect(filas.filter((f) => f.hoja === 'Vehiculos').map((f) => [f.v.marca_modelo, f.v.placas])).toEqual([
-      ['Nissan Versa', 'ABC-123-A'], ['Nissan Tsuru', 'DEF-456-B'], ['Toyota', 'GHI-789-C'], ['SIN IDENTIFICAR', 'JKL-012-D'], ['Honda Civic', 'SIN PLACAS'],
+      ['Nissan Versa', 'ABC-123-A'], ['Nissan Tsuru', 'DEF-456-B'], ['Toyota', 'GHI-789-C'], ['Vehiculo raro', 'JKL-012-D'], ['Honda Civic', ''],
     ]);
   });
 });
@@ -148,18 +156,30 @@ describe('placas: cualquier token alfanumérico de 4 a 8 con dígito', () => {
     expect(placas('Nissan sin placa')).toBe('');
   });
 
-  it('sin placas el vehículo sí se carga con "SIN PLACAS", cuenta y avisa', async () => {
+  it('sin placas el vehículo se carga con las placas vacías (dos del mismo titular se conservan), cuenta y avisa', async () => {
     const libro = new ExcelJS.Workbook();
     const ws = libro.addWorksheet('RESIDENTES');
     ws.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'Vehiculo(s)']);
     ws.addRow(['Eva Ejemplo', '8710000005', 'Calle Uno', '50000201', 'Nissan Tsuru']);
     ws.addRow(['Eva Ejemplo', '8710000005', 'Calle Uno', '50000202', 'Honda Civic']);
+    ws.addRow(['Eva Ejemplo', '8710000005', 'Calle Uno', '50000203', 'Honda Civic']); // la misma fila repite su vehículo: no se duplica
     const { plantilla, reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
-    expect(reporte).toMatchObject({ vehiculos: 1, vehiculosSinPlacas: 1 });
-    expect(reporte.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining([expect.stringContaining('ya tiene un vehículo sin placas')]));
+    expect(reporte).toMatchObject({ vehiculos: 2, vehiculosSinPlacas: 2 });
+    expect(reporte.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining([expect.stringContaining('se cargó con las placas vacías')]));
     const filas = await leerArchivo(plantilla, 'p.xlsx');
-    expect(filas.filter((f) => f.hoja === 'Vehiculos').map((f) => [f.v.marca_modelo, f.v.placas])).toEqual([['Nissan Tsuru', 'SIN PLACAS']]);
-    expect(filas.find((f) => f.hoja === 'Tags' && f.v.numero === '50000201')?.v.placas).toBe('SIN PLACAS');
+    expect(filas.filter((f) => f.hoja === 'Vehiculos').map((f) => [f.v.marca_modelo, f.v.placas])).toEqual([['Nissan Tsuru', ''], ['Honda Civic', '']]);
+    // Un TAG solo en su fila y sin placas se liga a su vehículo por la marca (hoja Tags, columna marca_modelo)
+    expect(filas.find((f) => f.hoja === 'Tags' && f.v.numero === '50000201')?.v).toMatchObject({ placas: '', marca_modelo: 'Nissan Tsuru' });
+    expect(filas.find((f) => f.hoja === 'Tags' && f.v.numero === '50000202')?.v).toMatchObject({ placas: '', marca_modelo: 'Honda Civic' });
+  });
+
+  it('dos vehículos sin placas de la misma marca en una celda se conservan', async () => {
+    const libro = new ExcelJS.Workbook();
+    const ws = libro.addWorksheet('RESIDENTES');
+    ws.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'Vehiculo(s)']);
+    ws.addRow(['Ivo Ejemplo', '8710000015', 'Calle Uno', '50000211', 'Nissan Tsuru; Nissan Tsuru']);
+    const { plantilla } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
+    expect((await leerArchivo(plantilla, 'p.xlsx')).filter((f) => f.hoja === 'Vehiculos')).toHaveLength(2);
   });
 });
 
@@ -183,8 +203,8 @@ describe('catálogo: faltantes reales y tolerancia', () => {
     expect(m('Fiat Pulse')).toMatchObject({ marca: 'Fiat', modelo: 'Pulse', origen: 'marca' });
   });
 
-  it('PICKUP sin marca queda sin identificar', () => {
-    expect(m('Pickup')).toMatchObject({ marca: null, marcaModelo: 'SIN IDENTIFICAR' });
+  it('PICKUP sin marca queda sin identificar y conserva su texto', () => {
+    expect(m('Pickup')).toMatchObject({ marca: null, marcaModelo: 'Pickup' });
   });
 
   it('tolera una letra de error solo en modelos de 6 o más letras', () => {
@@ -213,9 +233,52 @@ describe('lista de correcciones para Aron', () => {
       '"RESIDENTES",2,"Celular vacío o inválido (no tiene 10 dígitos).",""',
       '"RESIDENTES",2,"El TAG no tiene 8 dígitos y no se convirtió.","5000030"',
       '"RESIDENTES",4,"El TAG ya apareció en otra fila y se omitió.","50000301"',
-      '"RESIDENTES",5,"La fila no tiene TAG.",""',
+      '"RESIDENTES",5,"La fila no tiene TAG: el titular se importa sin TAG.",""',
     ]));
     expect(csv).not.toMatch(/Secreto|871000|12345/);
+  });
+});
+
+describe('correo inválido y claves estables (campos opcionales, 2026-11-27)', () => {
+  it('un correo mal escrito sale vacío y va a la lista de correcciones sin el correo; uno válido se normaliza', async () => {
+    const libro = new ExcelJS.Workbook();
+    const ws = libro.addWorksheet('RESIDENTES');
+    ws.addRow(['NOMBRE', 'TELEFONO', 'CORREO', 'CALLE', 'TAG']);
+    ws.addRow(['Ana Secreta', '8710000011', 'secreto@@demo', 'Calle Uno', '50000301']);
+    ws.addRow(['Beto Secreto', '8710000012', ' Beto@Demo.Test ', 'Calle Uno', '50000302']);
+    const { plantilla, reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
+    expect(reporte.correosInvalidos).toBe(1);
+    expect(reporte.correcciones).toEqual([{ hoja: 'RESIDENTES', fila: 2, motivo: 'Correo inválido: sale vacío.', tag: '' }]);
+    expect(csvCorrecciones(reporte.correcciones)).not.toMatch(/secreto|demo/i);
+    const filas = (await leerArchivo(plantilla, 'p.xlsx')).filter((f) => f.hoja === 'Titulares');
+    expect(filas.map((f) => f.v.correo)).toEqual(['', 'beto@demo.test']);
+  });
+
+  it('AC-122: dos versiones del Excel (filas reordenadas, un titular nuevo y otro que falta) dan la misma clave a cada titular', async () => {
+    const convertirVersion = async (version: 1 | 2) => {
+      const entrada = Buffer.from(await construirLibro(version).xlsx.writeBuffer());
+      const { plantilla } = await convertir(entrada, { cicloFin: '2027-07' });
+      const filas = await leerArchivo(plantilla, 'p.xlsx');
+      return {
+        titulares: new Map(filas.filter((f) => f.hoja === 'Titulares').map((f) => [f.v.nombre, f.v.clave_externa])),
+        tags: new Map(filas.filter((f) => f.hoja === 'Tags').map((f) => [f.v.numero, f.v.titular])),
+        todo: filas,
+      };
+    };
+    const [uno, dos] = [await convertirVersion(1), await convertirVersion(2)];
+    expect(dos.titulares.has('Nuevo Titular Demo')).toBe(true);
+    expect(uno.titulares.has('Nuevo Titular Demo')).toBe(false);
+    expect(dos.titulares.has('José Muestra')).toBe(false);
+    expect(uno.titulares.has('José Muestra')).toBe(true);
+    for (const [nombre, clave] of uno.titulares) if (dos.titulares.has(nombre)) expect([nombre, dos.titulares.get(nombre)]).toEqual([nombre, clave]);
+    // 50000003 viene repetido en el Excel (dos titulares): se queda con quien aparezca primero, así que depende del orden de las filas y no se compara.
+    for (const [numero, titular] of uno.tags) if (numero !== '50000003' && dos.tags.has(numero)) expect([numero, dos.tags.get(numero)]).toEqual([numero, titular]);
+    expect(uno.titulares.get('María Ejemplo')).toBe(R_MARIA);
+    // Las claves son distintas entre sí y con prefijo de su hoja
+    expect(new Set(uno.titulares.values()).size).toBe(uno.titulares.size);
+    expect([...uno.titulares.values()].every((c) => /^[RPE]-[0-9a-f]{12}$/.test(c))).toBe(true);
+    // Ningún texto de relleno en la salida
+    for (const version of [uno, dos]) expect(JSON.stringify(version.todo.map((f) => f.v))).not.toMatch(/SIN PLACAS|SIN IDENTIFICAR/);
   });
 });
 
