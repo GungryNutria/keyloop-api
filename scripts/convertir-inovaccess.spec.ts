@@ -254,6 +254,29 @@ describe('correo inválido y claves estables (campos opcionales, 2026-11-27)', (
     expect(filas.map((f) => f.v.correo)).toEqual(['', 'beto@demo.test']);
   });
 
+  it('los marcadores de "no hay dato" cuentan como vacío en correo, celular y TAG; un correo con @ mal escrito sigue siendo inválido', async () => {
+    const libro = new ExcelJS.Workbook();
+    const ws = libro.addWorksheet('RESIDENTES');
+    ws.addRow(['NOMBRE', 'TELEFONO', 'CORREO', 'CALLE', 'TAG']);
+    const marcadores = ['0', '-', '--', '.', 'N/A', 'na', 'S/N', 'sn', 'No', 'NINGUNO', 'Sin Correo', 'sin  tel', 'SIN TELÉFONO'];
+    marcadores.forEach((m, i) => ws.addRow([`Marcador ${i}`, m, m, 'Calle Uno', `5000${String(i).padStart(4, '0')}`]));
+    ws.addRow(['Sin Tag Marcador', '8710000020', '', 'Calle Uno', '0']);
+    ws.addRow(['Sin Tag Guion', '8710000021', '', 'Calle Uno', ' - ']);
+    const malos = ['a@b,com', 'a@-demo.test', 'a@', 'a@demo.test/'];
+    malos.forEach((c, i) => ws.addRow([`Correo Malo ${i}`, '8710000030', c, 'Calle Uno', `5001${String(i).padStart(4, '0')}`]));
+    const { plantilla, reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
+    expect(reporte.correosInvalidos).toBe(4);
+    expect(reporte.filasSinTag).toBe(2);
+    expect(reporte.tags).toBe(marcadores.length + malos.length);
+    const motivos = reporte.correcciones.map((c) => c.motivo);
+    expect(motivos.filter((m) => m.startsWith('Correo inválido'))).toHaveLength(4);
+    expect(motivos.filter((m) => m.includes('no tiene 8 dígitos'))).toHaveLength(0);
+    expect(motivos.filter((m) => m.startsWith('La fila no tiene TAG'))).toHaveLength(2);
+    const filas = (await leerArchivo(plantilla, 'p.xlsx')).filter((f) => f.hoja === 'Titulares');
+    expect(filas.slice(0, marcadores.length).every((f) => f.v.correo === '' && f.v.celular === '')).toBe(true);
+    expect(filas.some((f) => f.v.nombre === 'Sin Tag Marcador')).toBe(true); // el titular se importa sin TAG
+  });
+
   it('AC-122: dos versiones del Excel (filas reordenadas, un titular nuevo y otro que falta) dan la misma clave a cada titular', async () => {
     const convertirVersion = async (version: 1 | 2) => {
       const entrada = Buffer.from(await construirLibro(version).xlsx.writeBuffer());

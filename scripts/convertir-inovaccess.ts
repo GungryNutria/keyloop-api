@@ -27,6 +27,7 @@
  *   caso). Las columnas deben ser consecutivas; si no, el script aborta. El reporte trae el rango detectado por hoja.
  * - `--lista-correcciones`: CSV (hoja, fila, motivo, tag) solo con lo que Aron debe corregir: TAG sin 8 dígitos o repetido, fila sin TAG,
  *   celular inválido y correo inválido. Sin nombres, celulares ni correos.
+ *   Las celdas de correo, celular y TAG con "0", "-", N/A, S/N, NO, NINGUNO, SIN CORREO, SIN TEL... cuentan como vacías, sin advertencia de inválido.
  * - TODO: Verify: `RESIDENTES` no trae tenencia ni nivel escolar; se usa una columna TENENCIA / NIVEL si existe y, si no, `propietario`
  *   y vacío (el nivel vacío hará que la importación marque el error de esa fila).
  */
@@ -176,7 +177,12 @@ const primero = (v: Record<string, Valor>, ...nombres: string[]): string => {
   return '';
 };
 
+const MARCADORES_VACIO = new Set(['0', '-', '--', '.', 'n/a', 'na', 's/n', 'sn', 'no', 'ninguno', 'sincorreo', 'sintel', 'sintelefono']);
+/** Marcadores de "no hay dato" (0, -, N/A, SIN CORREO...), sin distinguir mayúsculas, acentos ni espacios: cuentan como celda vacía. */
+export const esMarcadorVacio = (x: string): boolean => MARCADORES_VACIO.has(normalizarTexto(x).replace(/\s+/g, ''));
+
 function telefono(x: string): string | null {
+  if (esMarcadorVacio(x)) return null;
   let d = x.replace(/\D/g, '');
   if (d.length === 12 && d.startsWith('52')) d = d.slice(2);
   return d.length === 10 ? d : null;
@@ -221,7 +227,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   };
   /** El correo válido (recortado y en minúsculas) o vacío; uno mal escrito va a la lista de correcciones, sin escribirlo. */
   const correoDe = (h: string, fila: number, crudo: string): string => {
-    if (crudo === '') return '';
+    if (crudo === '' || esMarcadorVacio(crudo)) return '';
     const valido = normalizarCorreo(crudo);
     if (valido) return valido;
     reporte.correosInvalidos++;
@@ -254,7 +260,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     return clave;
   };
   const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
-    const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter(Boolean);
+    const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter((x) => x && !esMarcadorVacio(x));
     if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG: el titular se importa sin TAG.', tag: '' }); return; }
     const primer = interpretarVehiculos(vehiculo)[0];
     const placas = primer?.placas ?? '';
