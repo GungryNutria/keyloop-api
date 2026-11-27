@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { leerArchivo } from '../src/modulos/importacion/plantilla';
 import ExcelJS from 'exceljs';
-import { convertir } from './convertir-inovaccess';
+import { convertir, csvCorrecciones } from './convertir-inovaccess';
 import { interpretarVehiculo, interpretarVehiculos } from './vehiculos-mx';
 
 const FIXTURE = join(__dirname, '..', 'test', 'fixtures', 'inovaccess-ficticio.xlsx');
@@ -107,17 +107,114 @@ describe('vehículos: marca, modelo y placas (datos ficticios)', () => {
     ws.addRow(['Ana Ejemplo', '8710000001', 'Calle Uno', '50000101', 'nisan Versa ABC-123-A', 'OK']);
     ws.addRow(['Beto Ejemplo', '8710000002', 'Calle Uno', '50000102', 'Tsuru DEF-456-B', 'OK']);
     ws.addRow(['Cata Ejemplo', '8710000003', 'Calle Uno', '50000103', 'Toyota GHI-789-C', 'OK']);
-    ws.addRow(['Dani Ejemplo', '8710000004', 'Calle Uno', '50000104', 'Vehiculo raro JKL-012-D; Sin placas Honda', 'OK']);
+    ws.addRow(['Dani Ejemplo', '8710000004', 'Calle Uno', '50000104', 'Vehiculo raro JKL-012-D; Honda Civic', 'OK']);
     const { plantilla, reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
 
-    expect(reporte).toMatchObject({ vehiculos: 4, vehiculosConMarca: 2, vehiculosMarcaInferida: 1, vehiculosModeloIgualMarca: 1, vehiculosSinIdentificar: 1 });
+    expect(reporte).toMatchObject({ vehiculos: 5, vehiculosConMarca: 3, vehiculosMarcaInferida: 1, vehiculosModeloIgualMarca: 1, vehiculosSinIdentificar: 1, vehiculosSinPlacas: 1 });
     expect(reporte.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining([
       expect.stringContaining('No se identificó la marca del vehículo "Vehiculo raro"'),
-      expect.stringContaining('no trae placas reconocibles'),
+      expect.stringContaining('se cargó con placas "SIN PLACAS"'),
     ]));
     const filas = await leerArchivo(plantilla, 'p.xlsx');
     expect(filas.filter((f) => f.hoja === 'Vehiculos').map((f) => [f.v.marca_modelo, f.v.placas])).toEqual([
-      ['Nissan Versa', 'ABC-123-A'], ['Nissan Tsuru', 'DEF-456-B'], ['Toyota', 'GHI-789-C'], ['SIN IDENTIFICAR', 'JKL-012-D'],
+      ['Nissan Versa', 'ABC-123-A'], ['Nissan Tsuru', 'DEF-456-B'], ['Toyota', 'GHI-789-C'], ['SIN IDENTIFICAR', 'JKL-012-D'], ['Honda Civic', 'SIN PLACAS'],
     ]);
+  });
+});
+
+describe('placas: cualquier token alfanumérico de 4 a 8 con dígito', () => {
+  const placas = (x: string) => interpretarVehiculo(x).placas;
+
+  it('acepta formas variadas y toma el último candidato', () => {
+    expect(placas('Nissan Versa 12AB34')).toBe('12AB34');
+    expect(placas('Nissan Versa 1234AB')).toBe('1234AB');
+    expect(placas('Nissan Versa AB1234C')).toBe('AB1234C');
+    expect(placas('Nissan Versa 123456')).toBe('123456');
+    expect(placas('Nissan Versa LLL12345')).toBe('LLL12345');
+    expect(placas('Nissan 12AB34 Versa XY9876')).toBe('XY9876');
+  });
+
+  it('no toma años, modelos con número ni un dígito suelto', () => {
+    expect(placas('Nissan Versa 2018')).toBe('');
+    expect(placas('Mazda3 2018')).toBe('');
+    expect(placas('Peugeot 3008')).toBe('');
+    expect(placas('Peugeot 2008 ABC-123')).toBe('ABC-123');
+    expect(placas('Volvo C40')).toBe('');
+    expect(placas('BMW X5')).toBe('');
+    expect(placas('Audi A4 ABC-123')).toBe('ABC-123');
+    expect(placas('RAM 1500')).toBe('');
+    expect(placas('Mazda CX5')).toBe('');
+    expect(placas('Nissan Versa 3')).toBe('');
+    expect(placas('Nissan sin placa')).toBe('');
+  });
+
+  it('sin placas el vehículo sí se carga con "SIN PLACAS", cuenta y avisa', async () => {
+    const libro = new ExcelJS.Workbook();
+    const ws = libro.addWorksheet('RESIDENTES');
+    ws.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'Vehiculo(s)']);
+    ws.addRow(['Eva Ejemplo', '8710000005', 'Calle Uno', '50000201', 'Nissan Tsuru']);
+    ws.addRow(['Eva Ejemplo', '8710000005', 'Calle Uno', '50000202', 'Honda Civic']);
+    const { plantilla, reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
+    expect(reporte).toMatchObject({ vehiculos: 1, vehiculosSinPlacas: 1 });
+    expect(reporte.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining([expect.stringContaining('ya tiene un vehículo sin placas')]));
+    const filas = await leerArchivo(plantilla, 'p.xlsx');
+    expect(filas.filter((f) => f.hoja === 'Vehiculos').map((f) => [f.v.marca_modelo, f.v.placas])).toEqual([['Nissan Tsuru', 'SIN PLACAS']]);
+    expect(filas.find((f) => f.hoja === 'Tags' && f.v.numero === '50000201')?.v.placas).toBe('SIN PLACAS');
+  });
+});
+
+describe('catálogo: faltantes reales y tolerancia', () => {
+  const m = (x: string) => interpretarVehiculo(`${x} ABC-123-A`);
+
+  it.each([
+    ['Minicooper', 'Mini'], ['Cooper', 'Mini'], ['Cupra', 'Cupra'], ['Formentor', 'Cupra'], ['Smart', 'Smart'], ['Geely', 'Geely'],
+    ['Tida', 'Nissan'], ['Astra', 'Chevrolet'], ['Opel Astra', 'Chevrolet'], ['Avenger', 'Dodge'], ['Attitud', 'Dodge'], ['Nitro', 'Dodge'], ['Caravan', 'Dodge'], ['Verna', 'Dodge'],
+    ['Transporter', 'Volkswagen'], ['Taigun', 'Volkswagen'], ['Bettle', 'Volkswagen'], ['T-Cross', 'Volkswagen'], ['Clasico', 'Volkswagen'],
+    ['Omoda', 'Omoda'], ['Tiggo', 'Chirey'], ['Terrain', 'GMC'], ['Acadia', 'GMC'], ['Fluence', 'Renault'], ['Kangoo', 'Renault'], ['Pulse', 'Renault'],
+    ['Groove', 'Chevrolet'], ['Monza', 'Chevrolet'], ['Meriva', 'Chevrolet'], ['Corvette', 'Chevrolet'], ['Windstar', 'Ford'], ['Aerostar', 'Ford'], ['Mondeo', 'Ford'], ['Ka', 'Ford'],
+    ['Ecoesport', 'Ford'], ['Scape', 'Ford'], ['Terrytory', 'Ford'], ['Tarraco', 'Seat'], ['Odisey', 'Honda'], ['Odysey', 'Honda'], ['Odyssey', 'Honda'],
+    ['Town and Country', 'Chrysler'], ['Hyunday', 'Hyundai'], ['Scala', 'Skoda'], ['Skoda', 'Skoda'], ['Robust', 'RAM'], ['Forester', 'Subaru'], ['Mercury', 'Mercury'],
+    ['Corola', 'Toyota'], ['Ducati', 'Ducati'], ['Mazda 3', 'Mazda'], ['Mazda3', 'Mazda'], ['CX-5', 'Mazda'], ['Volvo C40', 'Volvo'],
+  ])('%s -> %s', (texto, marca) => {
+    expect(m(texto).marca).toBe(marca);
+  });
+
+  it('una marca explícita gana sobre el modelo (Fiat Pulse sigue siendo Fiat)', () => {
+    expect(m('Fiat Pulse')).toMatchObject({ marca: 'Fiat', modelo: 'Pulse', origen: 'marca' });
+  });
+
+  it('PICKUP sin marca queda sin identificar', () => {
+    expect(m('Pickup')).toMatchObject({ marca: null, marcaModelo: 'SIN IDENTIFICAR' });
+  });
+
+  it('tolera una letra de error solo en modelos de 6 o más letras', () => {
+    expect(m('Sentrq')).toMatchObject({ marca: 'Nissan', origen: 'inferida' });
+    expect(m('Corrolla')).toMatchObject({ marca: 'Toyota' });
+    expect(m('Silverao')).toMatchObject({ marca: 'Chevrolet' });
+    expect(m('Aevo').marca).toBeNull(); // modelo de 4 letras: sin tolerancia
+    expect(m('Versq').marca).toBeNull();
+  });
+});
+
+describe('lista de correcciones para Aron', () => {
+  it('solo trae fila y motivo (más TAG si aplica), sin nombres ni celulares', async () => {
+    const libro = new ExcelJS.Workbook();
+    const ws = libro.addWorksheet('RESIDENTES');
+    ws.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'Vehiculo(s)']);
+    ws.addRow(['Fer Secreto', '12345', 'Calle Uno', '5000030', 'Kia ABC-123-A']); // celular y TAG inválidos
+    ws.addRow(['Gus Secreto', '8710000007', 'Calle Uno', '50000301', 'Kia DEF-456-B']);
+    ws.addRow(['Hugo Secreto', '8710000008', 'Calle Uno', '50000301', 'Kia GHI-789-C']); // TAG repetido
+    ws.addRow(['Iris Secreto', '8710000009', 'Calle Uno', '', 'Kia JKL-012-D']); // sin TAG
+    const { reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
+    const csv = csvCorrecciones(reporte.correcciones);
+    const filas = csv.trim().split('\r\n');
+    expect(filas[0]).toBe('hoja,fila,motivo,tag');
+    expect(filas).toEqual(expect.arrayContaining([
+      '"RESIDENTES",2,"Celular vacío o inválido (no tiene 10 dígitos).",""',
+      '"RESIDENTES",2,"El TAG no tiene 8 dígitos y no se convirtió.","5000030"',
+      '"RESIDENTES",4,"El TAG ya apareció en otra fila y se omitió.","50000301"',
+      '"RESIDENTES",5,"La fila no tiene TAG.",""',
+    ]));
+    expect(csv).not.toMatch(/Secreto|871000|12345/);
   });
 });

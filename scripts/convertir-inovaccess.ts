@@ -4,7 +4,7 @@
  * Se corre FUERA de la app y fuera del repo, sobre la copia descifrada del Excel real (E-4): el archivo real y la
  * plantilla resultante no se versionan. En el repo solo se prueba con `test/fixtures/inovaccess-ficticio.xlsx`.
  *
- *   npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM]
+ *   npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--lista-correcciones <archivo.csv>]
  *
  * Reglas [E-inf; las valida Aron en la vista previa de la importación]:
  * - `RESIDENTES` y `proveedores`: pagado hasta = primer mes con pago + MESES − 1; sin pagos queda vacío (SIN PAGO).
@@ -16,6 +16,10 @@
  *   La marca se identifica con un catálogo (alias y errores típicos, sin mayúsculas ni acentos; ver `vehiculos-mx.ts`); si no viene
  *   marca pero sí un modelo conocido, se infiere la marca; si no viene modelo, el modelo queda igual a la marca. Lo que no se
  *   reconoce queda como SIN IDENTIFICAR (la columna `marca_modelo` es obligatoria) y se reporta como advertencia. [H: Edgardo]
+ *   Placa = última palabra alfanumérica de 4 a 8 caracteres con dígito que no sea año ni modelo con número; sin placa, el vehículo
+ *   se carga con placas "SIN PLACAS" (un solo vehículo así por titular, porque la importación identifica por titular y placas).
+ * - `--lista-correcciones`: CSV (hoja, fila, motivo, tag) solo con lo que Aron debe corregir: TAG sin 8 dígitos o repetido, fila sin TAG y
+ *   celular inválido. Sin nombres ni celulares.
  * - TODO: Verify: `RESIDENTES` no trae tenencia ni nivel escolar; se usa una columna TENENCIA / NIVEL si existe y, si no, `propietario`
  *   y vacío (el nivel vacío hará que la importación marque el error de esa fila).
  */
@@ -27,10 +31,20 @@ import { normalizarTexto } from '../src/core/unidad';
 import { HOJAS, PLANTILLA } from '../src/modulos/importacion/plantilla';
 import { interpretarVehiculos } from './vehiculos-mx';
 
+export const SIN_PLACAS = 'SIN PLACAS';
+
 export interface Advertencia {
   hoja: string;
   fila: number;
   motivo: string;
+}
+
+/** Problema que Aron debe corregir en el Excel: solo ubicación y motivo, sin nombres ni celulares. */
+export interface Correccion {
+  hoja: string;
+  fila: number;
+  motivo: string;
+  tag: string;
 }
 
 export interface Reporte {
@@ -46,6 +60,8 @@ export interface Reporte {
   vehiculosModeloIgualMarca: number;
   /** De los vehículos: marca no reconocida (quedan como SIN IDENTIFICAR, con advertencia). */
   vehiculosSinIdentificar: number;
+  /** De los vehículos: sin placas reconocibles; se cargan con placas "SIN PLACAS". */
+  vehiculosSinPlacas: number;
   calles: number;
   filasSinTag: number;
   tagsRepetidos: number;
@@ -53,6 +69,7 @@ export interface Reporte {
   filasConMesesAnterior: number;
   filasSinPagos: number;
   advertencias: Advertencia[];
+  correcciones: Correccion[];
 }
 
 export interface Opciones {
@@ -141,9 +158,18 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
 
   const reporte: Reporte = {
     filasLeidas: { residentes: residentes.filas.length, proveedores: proveedores.filas.length, escolares: escolares.filas.length },
-    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, filasSinPagos: 0, advertencias: [],
+    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, filasSinPagos: 0, advertencias: [], correcciones: [],
   };
   const avisar = (h: string, fila: number, motivo: string) => reporte.advertencias.push({ hoja: h, fila, motivo });
+  const corregir = (h: string, fila: number, motivo: string, tag = '') => {
+    reporte.correcciones.push({ hoja: h, fila, motivo, tag });
+    avisar(h, fila, tag ? `${motivo} (TAG ${tag})` : motivo);
+  };
+  const celularInvalido = (h: string, fila: number, tel: string | null) => {
+    if (tel) return;
+    reporte.telefonosInvalidos++;
+    reporte.correcciones.push({ hoja: h, fila, motivo: 'Celular vacío o inválido (no tiene 10 dígitos).', tag: '' });
+  };
 
   const calles = new Map<string, string>(); // normalizada -> nombre original
   const titulares: string[][] = [];
@@ -167,11 +193,12 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   };
   const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
     const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter(Boolean);
-    if (lista.length === 0) { reporte.filasSinTag++; return; }
-    const placas = interpretarVehiculos(vehiculo)[0]?.placas ?? '';
+    if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG.', tag: '' }); return; }
+    const primeraPlaca = interpretarVehiculos(vehiculo)[0];
+    const placas = primeraPlaca ? primeraPlaca.placas || SIN_PLACAS : '';
     for (const n of lista) {
-      if (!/^\d{8}$/.test(n)) { avisar(nombreHoja, numeroFila, `El TAG "${n}" no tiene 8 dígitos y no se convirtió.`); continue; }
-      if (numerosVistos.has(n)) { reporte.tagsRepetidos++; avisar(nombreHoja, numeroFila, `El TAG ${n} ya apareció en otra fila y se omitió.`); continue; }
+      if (!/^\d{8}$/.test(n)) { corregir(nombreHoja, numeroFila, 'El TAG no tiene 8 dígitos y no se convirtió.', n); continue; }
+      if (numerosVistos.has(n)) { reporte.tagsRepetidos++; corregir(nombreHoja, numeroFila, 'El TAG ya apareció en otra fila y se omitió.', n); continue; }
       numerosVistos.add(n);
       tagsFilas.push([n, titular, lista.length === 1 ? placas : '', pagadoHasta ?? '', estatus]);
       reporte.tags++;
@@ -179,17 +206,25 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   };
   const agregarVehiculos = (nombreHoja: string, numeroFila: number, titular: string, celda: string) => {
     for (const v of interpretarVehiculos(celda)) {
-      if (!v.placas) { avisar(nombreHoja, numeroFila, `El vehículo "${v.texto}" no trae placas reconocibles y no se convirtió.`); continue; }
-      const k = `${titular}|${v.placas.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-      if (placasVistas.has(k)) continue;
+      const placas = v.placas || SIN_PLACAS;
+      const k = `${titular}|${placas.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+      if (placasVistas.has(k)) {
+        // La importación identifica el vehículo por titular y placas: un segundo vehículo sin placas del mismo titular se fusionaría con el primero.
+        if (!v.placas) avisar(nombreHoja, numeroFila, `El titular ya tiene un vehículo sin placas: "${v.texto}" no se convirtió.`);
+        continue;
+      }
       placasVistas.add(k);
-      vehiculosFilas.push([titular, v.marcaModelo, v.placas]);
+      vehiculosFilas.push([titular, v.marcaModelo, placas]);
+      if (!v.placas) {
+        reporte.vehiculosSinPlacas++;
+        avisar(nombreHoja, numeroFila, `El vehículo "${v.texto}" no trae placas reconocibles: se cargó con placas "${SIN_PLACAS}".`);
+      }
       reporte.vehiculos++;
       if (v.origen === 'marca') reporte.vehiculosConMarca++;
       else if (v.origen === 'inferida') reporte.vehiculosMarcaInferida++;
       else {
         reporte.vehiculosSinIdentificar++;
-        avisar(nombreHoja, numeroFila, `No se identificó la marca del vehículo "${v.texto}" (placas ${v.placas}): quedó como SIN IDENTIFICAR.`);
+        avisar(nombreHoja, numeroFila, `No se identificó la marca del vehículo "${v.texto}" (placas ${placas}): quedó como SIN IDENTIFICAR.`);
       }
       if (v.marca !== null && v.modelo === v.marca) reporte.vehiculosModeloIgualMarca++;
     }
@@ -202,7 +237,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const nombre = primero(v, 'nombre');
     if (!nombre) { avisar('RESIDENTES', numero, 'La fila no tiene nombre y se omitió.'); continue; }
     const tel = telefono(primero(v, 'telefono'));
-    if (!tel) reporte.telefonosInvalidos++;
+    celularInvalido('RESIDENTES', numero, tel);
     const calle = primero(v, 'calle');
     registrarCalle(calle);
     if (!calle) avisar('RESIDENTES', numero, 'La fila no tiene calle: la importación la marcará como error.');
@@ -222,7 +257,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const nombre = primero(v, 'nombre');
     if (!nombre) { avisar('proveedores', numero, 'La fila no tiene nombre y se omitió.'); continue; }
     const tel = telefono(primero(v, 'telefono'));
-    if (!tel) reporte.telefonosInvalidos++;
+    celularInvalido('proveedores', numero, tel);
     const calle = primero(v, 'calle fraccionamiento', 'calle');
     registrarCalle(calle);
     const factura = clave(primero(v, 'facturacion'));
@@ -240,7 +275,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const nombre = primero(v, 'nombre');
     if (!nombre) { avisar('ESCOLAR 2026', numero, 'La fila no tiene nombre y se omitió.'); continue; }
     const tel = telefono(primero(v, 'telefono'));
-    if (!tel) reporte.telefonosInvalidos++;
+    celularInvalido('ESCOLAR 2026', numero, tel);
     const calle = primero(v, 'calle');
     registrarCalle(calle);
     const titular = nuevoTitular('E', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
@@ -270,16 +305,25 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   return { plantilla: Buffer.from(await salida.xlsx.writeBuffer()), reporte };
 }
 
+/** CSV con hoja, fila, motivo y TAG de lo que Aron debe corregir (sin nombres ni celulares). */
+export function csvCorrecciones(lista: Correccion[]): string {
+  const celda = (x: string | number) => (typeof x === 'number' ? String(x) : `"${x.replace(/"/g, '""')}"`);
+  return ['hoja,fila,motivo,tag', ...lista.map((c) => [c.hoja, c.fila, c.motivo, c.tag].map(celda).join(','))].join('\r\n') + '\r\n';
+}
+
 async function main(): Promise<void> {
   const [entrada, salida, ...resto] = process.argv.slice(2);
   if (!entrada || !salida) {
-    console.error('Uso: npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM]');
+    console.error('Uso: npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--lista-correcciones <archivo.csv>]');
     process.exit(1);
   }
   const i = resto.indexOf('--ciclo-fin');
   const { plantilla, reporte } = await convertir(readFileSync(entrada), { cicloFin: i >= 0 ? resto[i + 1] : undefined });
   writeFileSync(salida, plantilla);
-  const { advertencias, ...cuentas } = reporte;
+  const j = resto.indexOf('--lista-correcciones');
+  if (j >= 0 && resto[j + 1]) writeFileSync(resto[j + 1], csvCorrecciones(reporte.correcciones));
+  const { advertencias, correcciones, ...cuentas } = reporte;
+  console.log(`${correcciones.length} correcciones para Aron${j >= 0 ? ` (en ${resto[j + 1]})` : ' (usa --lista-correcciones <archivo.csv> para guardarlas)'}.`);
   console.log(JSON.stringify(cuentas, null, 2));
   console.log(`${advertencias.length} advertencias (se muestran las primeras 20):`);
   for (const a of advertencias.slice(0, 20)) console.log(`  ${a.hoja} fila ${a.fila}: ${a.motivo}`);
