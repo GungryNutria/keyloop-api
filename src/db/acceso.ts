@@ -61,6 +61,18 @@ export class AccesoDb {
     return f.ok;
   }
 
+  /** Hash de quien tiene esa sesión (para comprobar su contraseña actual). */
+  async hashDeSesion(tokenSha256: string, inactividadHoras: number): Promise<string | null> {
+    const [f] = await this.ds.query('SELECT acceso_hash_sesion($1, make_interval(hours => $2)) AS hash', [tokenSha256, inactividadHoras]);
+    return f?.hash ?? null;
+  }
+
+  /** Cambia la contraseña de quien tiene la sesión, cierra sus demás sesiones y deja bitácora; devuelve cuántas cerró (nulo si la sesión no vale). */
+  async cambiarContrasena(tokenSha256: string, hash: string, inactividadHoras: number): Promise<number | null> {
+    const [f] = await this.ds.query('SELECT acceso_cambiar_contrasena($1, $2, make_interval(hours => $3)) AS cerradas', [tokenSha256, hash, inactividadHoras]);
+    return f?.cerradas ?? null;
+  }
+
   async cerrarSesion(tokenSha256: string): Promise<void> {
     await this.ds.query('SELECT acceso_cerrar_sesion($1)', [tokenSha256]);
   }

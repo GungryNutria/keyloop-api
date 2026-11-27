@@ -12,6 +12,24 @@ export class LoginDto {
   contrasena!: string;
 }
 
+export class CambiarContrasenaDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  actual!: string;
+
+  /** Mínimo 12 caracteres. */
+  @IsString()
+  @MinLength(12)
+  @MaxLength(200)
+  nueva!: string;
+}
+
+export class ContrasenaCambiadaDto {
+  /** Cuántas sesiones más del usuario se cerraron (la actual sigue abierta). */
+  sesionesCerradas!: number;
+}
+
 export class ElegirPrivadaDto {
   @IsUUID()
   privadaId!: string;
