@@ -168,6 +168,7 @@ export class TicketFilaDto {
   fecha!: string;
   titular!: string;
   cajeroId!: string;
+  cajeroNombre!: string;
   metodo!: string;
   totalCentavos!: number;
   privada!: { id: string; nombre: string };

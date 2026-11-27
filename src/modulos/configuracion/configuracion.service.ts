@@ -1,15 +1,20 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { IsNull } from 'typeorm';
+import type { Config } from '../../comun/config';
+import { hoyEnZona } from '../../comun/hoy';
+import { CONFIG } from '../../db/db.module';
 import { ErrorApi } from '../../comun/error-api';
 import { validarConfigMetodos } from '../../core/metodos-pago';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Privada } from '../../db/entidades';
+import { Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import type { ConfiguracionDto, EditarConfiguracionDto, MetodoPago } from './configuracion.dto';
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 
-const vista = (p: Privada): ConfiguracionDto => ({
+type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy'>;
+const vista = (p: Privada): Base => ({
   privadaId: p.id,
   nombre: p.nombre,
   mesesGracia: p.mesesGracia,
@@ -28,14 +33,24 @@ export class ConfiguracionService {
   constructor(
     private readonly contexto: ContextoSolicitud,
     private readonly bitacora: BitacoraService,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   private privada(): Promise<Privada> {
     return this.contexto.manager().findOneByOrFail(Privada, { id: this.contexto.sesion().privadaActivaId as string });
   }
 
+  /** La configuración más lo que la web necesita para pintarse: el origen del logo y el "hoy" de la privada. */
+  private async completa(p: Privada): Promise<ConfiguracionDto> {
+    const m = this.contexto.manager();
+    const s = this.contexto.sesion();
+    const propio = await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: p.id });
+    const empresa = !propio && (await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: IsNull() }));
+    return { ...vista(p), logo: { origen: propio ? 'privada' : empresa ? 'empresa' : null }, zonaHoraria: p.zonaHoraria, hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy) };
+  }
+
   async leer(): Promise<ConfiguracionDto> {
-    return vista(await this.privada());
+    return this.completa(await this.privada());
   }
 
   async cambiar(dto: EditarConfiguracionDto): Promise<ConfiguracionDto> {
@@ -56,9 +71,10 @@ export class ConfiguracionService {
     }
     const s = this.contexto.sesion();
     await this.contexto.manager().update(Privada, { id: actual.id }, { ...cambios, actualizadoEn: new Date(), actualizadoPor: s.usuarioId } as object);
-    const despues = vista(await this.privada());
+    const nueva = await this.privada();
+    const despues = vista(nueva);
     const antes = vista(actual);
-    const campos = (Object.keys(despues) as (keyof ConfiguracionDto)[]).filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(despues[k]));
+    const campos = (Object.keys(despues) as (keyof Base)[]).filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(despues[k]));
     if (campos.length > 0) {
       await this.bitacora.registrar({
         entidad: 'configuracion',
@@ -69,7 +85,7 @@ export class ConfiguracionService {
         despues: Object.fromEntries(campos.map((k) => [k, despues[k]])),
       });
     }
-    return despues;
+    return this.completa(nueva);
   }
 
   /** Mezcla las categorías nuevas con las que ya había; solo se aceptan los 5 tipos, con texto corto. */

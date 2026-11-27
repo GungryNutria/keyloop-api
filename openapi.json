@@ -2903,6 +2903,22 @@
           "porOmision"
         ]
       },
+      "LogoOrigenDto": {
+        "type": "object",
+        "properties": {
+          "origen": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "empresa",
+              "privada"
+            ]
+          }
+        },
+        "required": [
+          "origen"
+        ]
+      },
       "ConfiguracionDto": {
         "type": "object",
         "properties": {
@@ -2942,6 +2958,15 @@
           },
           "metodosPago": {
             "$ref": "#/components/schemas/MetodosPagoDto"
+          },
+          "logo": {
+            "$ref": "#/components/schemas/LogoOrigenDto"
+          },
+          "zonaHoraria": {
+            "type": "string"
+          },
+          "hoy": {
+            "type": "string"
           }
         },
         "required": [
@@ -2954,7 +2979,10 @@
           "textoPublicitario",
           "categoriasCarga",
           "topeVigenciaEscolarMeses",
-          "metodosPago"
+          "metodosPago",
+          "logo",
+          "zonaHoraria",
+          "hoy"
         ]
       },
       "CategoriasCargaDto": {
@@ -3102,6 +3130,25 @@
           "clave"
         ]
       },
+      "VehiculoDeTagDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "descripcion": {
+            "type": "string"
+          },
+          "placas": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "descripcion",
+          "placas"
+        ]
+      },
       "TagVistaDto": {
         "type": "object",
         "properties": {
@@ -3139,6 +3186,15 @@
           },
           "sinCobro": {
             "type": "boolean"
+          },
+          "vehiculo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehiculoDeTagDto"
+              }
+            ]
           }
         },
         "required": [
@@ -3148,7 +3204,8 @@
           "estadoCobranza",
           "mesesAtraso",
           "estadoAdmin",
-          "sinCobro"
+          "sinCobro",
+          "vehiculo"
         ]
       },
       "TitularEnUnidadDto": {
@@ -4360,6 +4417,9 @@
           "cajeroId": {
             "type": "string"
           },
+          "cajeroNombre": {
+            "type": "string"
+          },
           "metodo": {
             "type": "string"
           },
@@ -4389,6 +4449,7 @@
           "fecha",
           "titular",
           "cajeroId",
+          "cajeroNombre",
           "metodo",
           "totalCentavos",
           "privada"

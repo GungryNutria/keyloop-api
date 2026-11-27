@@ -3,7 +3,7 @@ import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes } from '../../core/meses';
-import { Privada, Tag } from '../../db/entidades';
+import { Privada, Tag, Vehiculo } from '../../db/entidades';
 import type { TagVistaDto } from './titulares.dto';
 
 export interface ContextoEstado {
@@ -19,7 +19,8 @@ export async function contextoEstado(m: EntityManager, privadaId: string, config
 }
 
 /** El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. */
-export function vistaTag(t: Tag, c: ContextoEstado): TagVistaDto {
+export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = []): TagVistaDto {
+  const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
   const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso });
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   return {
@@ -30,5 +31,6 @@ export function vistaTag(t: Tag, c: ContextoEstado): TagVistaDto {
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(t.pagadoHasta as string), normalizarMes(c.hoy)) : 0,
     estadoAdmin: t.estadoAdmin as TagVistaDto['estadoAdmin'],
     sinCobro: t.sinCobro,
+    vehiculo: v ? { id: v.id, descripcion: v.marcaModelo ?? '', placas: v.placas } : null,
   };
 }

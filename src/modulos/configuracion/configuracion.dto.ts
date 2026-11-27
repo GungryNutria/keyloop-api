@@ -31,6 +31,11 @@ export class EditarConfiguracionDto {
   @IsOptional() @ValidateNested() @Type(() => MetodosPagoDto) metodosPago?: MetodosPagoDto;
 }
 
+export class LogoOrigenDto {
+  /** De dónde sale el logo que se usa en esta privada: el suyo, el de la empresa o ninguno. */
+  origen!: 'privada' | 'empresa' | null;
+}
+
 export class ConfiguracionDto {
   privadaId!: string;
   nombre!: string;
@@ -42,6 +47,10 @@ export class ConfiguracionDto {
   categoriasCarga!: Record<string, unknown>;
   topeVigenciaEscolarMeses!: number;
   metodosPago!: MetodosPagoDto;
+  logo!: LogoOrigenDto;
+  zonaHoraria!: string;
+  /** "Hoy" en la zona de la privada (AAAA-MM-DD); en pruebas, `KEYLOOP_HOY`. La web no usa el reloj del navegador. */
+  hoy!: string;
 }
 
 export class ConsultaLogoDto {

@@ -138,11 +138,12 @@ export class TicketsService {
 
     const privadas = await this.m.find(Privada, { where: { id: In(todas ? s.privadas : [s.privadaActivaId as string]) } });
     const titulares = filas.length ? await this.m.find(Titular, { where: { id: In(filas.map((f) => f.titularId)) } }) : [];
+    const cajeros = filas.length ? await this.m.find(Usuario, { where: { id: In([...new Set(filas.map((f) => f.cajeroId))]) }, select: { id: true, nombre: true } }) : [];
     const nombrePrivada = (id: string) => privadas.find((p) => p.id === id)?.nombre ?? '';
     return {
       items: filas.map((t) => ({
         id: t.id, folio: t.folio, estado: t.estado, fecha: t.creadoEn.toISOString(), titular: titulares.find((x) => x.id === t.titularId)?.nombre ?? '',
-        cajeroId: t.cajeroId, metodo: t.metodo, totalCentavos: t.totalCentavos, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
+        cajeroId: t.cajeroId, cajeroNombre: cajeros.find((c) => c.id === t.cajeroId)?.nombre ?? '', metodo: t.metodo, totalCentavos: t.totalCentavos, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
       })),
       cantidad,
       pagina,

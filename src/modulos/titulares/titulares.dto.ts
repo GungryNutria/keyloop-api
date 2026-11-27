@@ -79,6 +79,13 @@ export class CambiarEstadoTagDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 
+export class VehiculoDeTagDto {
+  id!: string;
+  /** Marca o modelo, como se capturó. */
+  descripcion!: string;
+  placas!: string;
+}
+
 export class TagVistaDto {
   id!: string;
   numero!: string;
@@ -88,6 +95,8 @@ export class TagVistaDto {
   mesesAtraso!: number;
   estadoAdmin!: 'activo' | 'sacado' | 'cancelado' | 'pendiente_activar';
   sinCobro!: boolean;
+  /** El vehículo al que corresponde el TAG, si lo tiene. */
+  vehiculo!: VehiculoDeTagDto | null;
 }
 
 export class VehiculoVistaDto {

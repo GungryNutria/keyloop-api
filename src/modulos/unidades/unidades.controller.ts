@@ -1,12 +1,13 @@
 import { Body, Controller, Get, Inject, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
+import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
 import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Calle, Tag, Titular, Unidad } from '../../db/entidades';
+import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { contextoEstado, vistaTag } from '../titulares/estado-tags';
 import { CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
@@ -80,13 +81,15 @@ export class UnidadesService {
     const calle = await this.m.findOneByOrFail(Calle, { id: u.calleId });
     const titulares = await this.m.find(Titular, { where: { unidadId: id }, order: { nombre: 'ASC' } });
     const tags = await this.m.find(Tag, { where: { unidadId: id }, order: { numero: 'ASC' } });
+    const idsVehiculo = tags.map((x) => x.vehiculoId).filter((x): x is string => !!x);
+    const vehiculos = idsVehiculo.length ? await this.m.find(Vehiculo, { where: { id: In(idsVehiculo) } }) : [];
     return {
       id: u.id,
       clave: u.clave,
       calle: calle.nombre,
       edificio: u.edificio,
       interior: u.interior,
-      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce)) })),
+      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos)) })),
     };
   }
 }
