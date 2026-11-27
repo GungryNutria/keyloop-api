@@ -1157,6 +1157,46 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/completar": {
+      "post": {
+        "operationId": "TitularesController_completar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletarTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/baja": {
       "post": {
         "operationId": "TitularesController_baja_v1",
@@ -1296,6 +1336,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/EditarVehiculoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vehiculos"
+        ]
+      }
+    },
+    "/api/v1/vehiculos/{id}/completar": {
+      "post": {
+        "operationId": "VehiculosController_completar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletarVehiculoDto"
               }
             }
           }
@@ -3736,6 +3816,42 @@
           }
         }
       },
+      "CompletarTitularDto": {
+        "type": "object",
+        "properties": {
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "BajaDto": {
         "type": "object",
         "properties": {
@@ -3774,6 +3890,21 @@
         ]
       },
       "EditarVehiculoDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 20
+          }
+        }
+      },
+      "CompletarVehiculoDto": {
         "type": "object",
         "properties": {
           "marcaModelo": {

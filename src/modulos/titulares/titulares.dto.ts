@@ -50,6 +50,22 @@ export class EditarTitularDto {
   @IsOptional() @IsString() @MaxLength(500) comentarios?: string | null;
 }
 
+/** Solo los datos opcionales que marca REQ-126 más el correo; lo que ya tiene valor no se cambia por aquí (REQ-129). */
+export class CompletarTitularDto {
+  @IsOptional() @IsString() celular?: string | null;
+  @IsOptional() @IsString() correo?: string | null;
+  @IsOptional() @IsString() tenencia?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) razonSocial?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) escuela?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) alumno?: string | null;
+  @IsOptional() @IsString() nivel?: string | null;
+}
+
+export class CompletarVehiculoDto {
+  @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) placas?: string | null;
+}
+
 export class BajaDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }

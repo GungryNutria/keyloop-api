@@ -13,11 +13,16 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado, vistaTag } from './estado-tags';
 import type {
-  BajaDto, CambiarEstadoTagDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
 type Campo = { campo: string; codigo: string; mensaje: string };
+
+/** Datos que se pueden completar y a qué tipos de titular aplican (REQ-126; el correo, a todos). */
+const COMPLETABLES: Record<keyof CompletarTitularDto, TipoTitularDto[] | null> = {
+  celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
+};
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NUMERO_TAG = /^\d{8}$/;
@@ -311,6 +316,57 @@ export class TitularesService {
     this.lanzar(this.validarVehiculos([nuevo], 'vehiculo'));
     await this.m.update(Vehiculo, { id }, { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas, placasNorm: nuevo.placasNorm, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes: { marcaModelo: v.marcaModelo, placas: v.placas }, despues: { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas } });
+    return this.ficha(v.titularId);
+  }
+
+  /** REQ-129: escribe solo los datos que hoy están vacíos, con la validación del alta; todo o nada. */
+  async completar(id: string, d: CompletarTitularDto): Promise<TitularFichaDto> {
+    const actual = await this.titular(id);
+    const enviados = (Object.keys(COMPLETABLES) as (keyof CompletarTitularDto)[]).filter((k) => d[k] !== undefined);
+    const campos: Campo[] = [];
+    for (const k of enviados) {
+      if (!lleno(d[k])) campos.push({ campo: k, codigo: 'invalido', mensaje: 'Escribe el dato que quieres completar.' });
+      else if (COMPLETABLES[k] && !COMPLETABLES[k]?.includes(actual.tipo as TipoTitularDto)) campos.push({ campo: k, codigo: 'invalido', mensaje: 'Este dato no aplica a este tipo de titular.' });
+    }
+    if (enviados.length === 0) campos.push({ campo: 'cuerpo', codigo: 'invalido', mensaje: 'Manda al menos un dato para completar.' });
+    this.lanzar([...campos, ...this.validar(d, false)]);
+    const yaCapturados = enviados.filter((k) => lleno(actual[k]));
+    if (yaCapturados.length > 0) {
+      throw new ErrorApi(409, 'DATO_YA_CAPTURADO', 'Ese dato ya está capturado: cambiarlo lo hace un supervisor.', { detalles: { campos: yaCapturados } });
+    }
+    const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId };
+    for (const k of enviados) {
+      cambios[k] = k === 'celular' ? normalizarCelular(d[k]) : k === 'correo' ? normalizarCorreo(d[k]) : textoONulo(d[k]);
+    }
+    if (['celular', 'razonSocial', 'alumno'].some((k) => enviados.includes(k as keyof CompletarTitularDto))) {
+      cambios.busqueda = normalizarTexto(`${actual.nombre} ${cambios.razonSocial ?? actual.razonSocial ?? ''} ${cambios.alumno ?? actual.alumno ?? ''} ${cambios.celular ?? actual.celular ?? ''}`);
+    }
+    await this.m.update(Titular, { id }, cambios as object);
+    await this.bitacora.registrar({
+      entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'completar',
+      antes: Object.fromEntries(enviados.map((k) => [k, null])), despues: Object.fromEntries(enviados.map((k) => [k, cambios[k]])),
+    });
+    return this.ficha(id);
+  }
+
+  /** REQ-129: completa la marca o las placas de un vehículo que las tiene vacías. */
+  async completarVehiculo(id: string, d: CompletarVehiculoDto): Promise<TitularFichaDto> {
+    const v = await this.m.findOneBy(Vehiculo, { id, privadaId: this.privadaId });
+    if (!v) throw NO_ENCONTRADO();
+    const enviados = (['marcaModelo', 'placas'] as const).filter((k) => d[k] !== undefined);
+    const campos: Campo[] = enviados.filter((k) => !lleno(d[k])).map((k) => ({ campo: k, codigo: 'invalido', mensaje: 'Escribe el dato que quieres completar.' }));
+    if (enviados.length === 0) campos.push({ campo: 'cuerpo', codigo: 'invalido', mensaje: 'Manda al menos un dato para completar.' });
+    this.lanzar(campos);
+    const yaCapturados = enviados.filter((k) => lleno(v[k]));
+    if (yaCapturados.length > 0) {
+      throw new ErrorApi(409, 'DATO_YA_CAPTURADO', 'Ese dato ya está capturado: cambiarlo lo hace un supervisor.', { detalles: { campos: yaCapturados } });
+    }
+    const nuevo = datosVehiculo({ marcaModelo: d.marcaModelo ?? v.marcaModelo, placas: d.placas ?? v.placas });
+    await this.m.update(Vehiculo, { id }, { ...nuevo, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    await this.bitacora.registrar({
+      entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'completar',
+      antes: Object.fromEntries(enviados.map((k) => [k, null])), despues: Object.fromEntries(enviados.map((k) => [k, nuevo[k]])),
+    });
     return this.ficha(v.titularId);
   }
 

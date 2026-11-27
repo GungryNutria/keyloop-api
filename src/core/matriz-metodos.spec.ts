@@ -3,7 +3,7 @@ import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 4 columnas cada una', () => {
-    expect(ACCIONES).toHaveLength(33);
+    expect(ACCIONES).toHaveLength(34);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(4);
   });
 

@@ -40,6 +40,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.alta': ['post', `${V}/titulares/${ids.titulares.ana}/vehiculos`, { marcaModelo: 'Auto Demo', placas: 'ZZZ-000-Z' }],
     'titular.altaSinCobro': ['post', `${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Demo', celular: '8710000099' }],
     'titular.editar': ['patch', `${V}/titulares/${ids.titulares.ana}`, { comentarios: 'prueba' }],
+    'titular.completar': ['post', `${V}/titulares/${ids.titulares.ana}/completar`, { correo: 'ana@demo.test' }],
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
     'panel.exportar': ['get', `${V}/cargas`],
     'ticket.anular': ['post', `${V}/tickets/00000000-0000-4000-8000-000000000001/solicitar-anulacion`, { motivo: 'x' }],
