@@ -6,7 +6,7 @@ import { Permiso, Publico, Sesion, SinPrivada } from '../../comun/decoradores';
 import { leerCookie, NOMBRE_COOKIE, SesionActual } from '../../comun/sesion';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { ElegirPrivadaDto, LoginDto, SesionVistaDto } from './auth.dto';
+import { CambiarContrasenaDto, ContrasenaCambiadaDto, ElegirPrivadaDto, LoginDto, SesionVistaDto } from './auth.dto';
 import { AuthService } from './auth.service';
 
 @Controller('sesion')
@@ -46,6 +46,14 @@ export class AuthController {
   @ApiOkResponse({ type: SesionVistaDto })
   async elegirPrivada(@Sesion() sesion: SesionActual, @Body() dto: ElegirPrivadaDto): Promise<SesionVistaDto> {
     return this.auth.vista(this.contexto.manager(), await this.auth.elegirPrivada(sesion, dto.privadaId));
+  }
+
+  /** Cambia la contraseña de quien tiene la sesión (cualquier rol, incluido el operador); cierra sus demás sesiones. */
+  @Put('contrasena')
+  @SinPrivada()
+  @ApiOkResponse({ type: ContrasenaCambiadaDto })
+  cambiarContrasena(@Sesion() sesion: SesionActual, @Body() dto: CambiarContrasenaDto): Promise<ContrasenaCambiadaDto> {
+    return this.auth.cambiarContrasena(sesion, dto.actual, dto.nueva);
   }
 
   /** Salir nunca falla: cierra la sesión si existe y borra la cookie. */

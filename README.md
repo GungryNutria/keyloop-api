@@ -45,7 +45,8 @@ La configuración se valida al arrancar y falla con todos los problemas juntos. 
 | `npm run migracion:generar -- src/db/migraciones/<nombre>` | genera una migración TypeORM |
 | `npm run migracion:crear -- src/db/migraciones/<nombre>` | crea una migración vacía |
 | `npm run db:migrar` | aplica las migraciones con `DATABASE_URL_MIGRACIONES` |
-| `npm run sembrar:f1` | siembra el escenario ficticio F1 con `DATABASE_URL` (rol de la app); se niega con `APP_ENV=production` |
+| `npm run sembrar:f1` | siembra el escenario ficticio F1 con `DATABASE_URL` (rol de la app), con ts-node (desarrollo); se niega con `APP_ENV=production` |
+| `npm run sembrar:f1:dist` | lo mismo con el archivo compilado `dist/sembrar-f1.js`, sin ts-node (así corre dentro de la imagen) |
 
 `synchronize` es siempre `false`: el esquema solo cambia con migraciones.
 
@@ -90,6 +91,8 @@ Marcas: **[hecho T-14 (1)]** verificado en local con Docker; **[T-14 (2)]** crea
 
 El host de la base (`keyloop-db`) es el nombre del recurso en la red de Coolify; ajústalo al que muestre Coolify. Las claves las genera quien despliega y van solo en las variables de Coolify, nunca en el repo ni en el chat. Con `APP_ENV=production` la API no publica OpenAPI y `sembrar:f1` se niega a correr.
 
+**Datos de demostración (staging o desarrollo, nunca producción).** La imagen trae la siembra F1 compilada: dentro del contenedor, con `APP_ENV` distinto de `production` (p. ej. `staging`), `node dist/sembrar-f1.js` crea las empresas, privadas, usuarios y TAGs ficticios de F1 (contraseña `demo-f1-no-real`). Con `APP_ENV=production` termina con error y no escribe nada.
+
 ### Recursos de Coolify [T-14 (2)]
 
 | Recurso | Configuración |
@@ -104,6 +107,7 @@ DNS: `keyloop.mejsoftware.com` ya resuelve a `192.99.154.142` (registro comodín
 
 1. **Base (una sola vez) [T-14 (2)].** Con el superusuario de `keyloop-db`: `CREATE ROLE keyloop_owner LOGIN PASSWORD '...' CREATEROLE; CREATE ROLE keyloop_app LOGIN PASSWORD '...'; CREATE DATABASE keyloop OWNER keyloop_owner;` (es lo mismo que hace `test/global-setup.ts`). La migración `seguridad` usa el `keyloop_app` ya creado y le da sus permisos.
 2. Subir `keyloop-api` con sus variables. Al arrancar migra y levanta; el recurso queda sano cuando el healthcheck da 200.
+   - **Healthcheck sin curl.** La imagen (`node:24-alpine`) no trae `curl`; el `HEALTHCHECK` del `Dockerfile` usa `wget` de BusyBox: `wget -q -O /dev/null http://127.0.0.1:3000/api/health`. El healthcheck que se configure en Coolify (recurso `keyloop-api`) debe usar **el mismo comando** (o `node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`), nunca `curl`.
 3. Subir `keyloop-web` con `API_INTERNA`. Arranca aunque la API no exista (responde 502 en `/api/` hasta que aparezca).
 4. Primer usuario: el operador de la plataforma se crea una sola vez dentro del contenedor de la API (terminal de Coolify) con `OPERADOR_USUARIO=... OPERADOR_CONTRASENA=... node dist/crear-operador.js` (opcional `OPERADOR_NOMBRE`; contraseña de 12+ caracteres, idempotente; usa `DATABASE_URL_MIGRACIONES`). Las variables se escriben en esa terminal, nunca en el repo ni en el chat. La empresa INOVACCESS y su administrador los da de alta el operador desde la UI (AC-2).
 5. Verificar: `curl https://keyloop.mejsoftware.com/api/health` da 200; el puerto 3000 de la API no responde desde fuera; el certificado es válido [T-14 (3)].

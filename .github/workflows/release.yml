@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [develop, main]
   workflow_dispatch: # solo build, sin push a GHCR ni deploy (validación)
 
 permissions:
@@ -14,11 +14,15 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/gungrynutria/keyloop-api
+  # develop -> entorno development; main -> production
+  ES_MAIN: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Los secretos de deploy viven en el Environment de la rama (sin reglas de aprobación).
+    environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'development' }}
     permissions:
       contents: read
       packages: write
@@ -35,14 +39,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build (y push solo en main)
+      - name: Etiquetas de la imagen
+        id: tags
+        run: |
+          {
+            echo 'tags<<EOF'
+            if [ "$ES_MAIN" = "true" ]; then
+              echo "$IMAGE:$GITHUB_SHA"
+              echo "$IMAGE:latest"
+            else
+              echo "$IMAGE:develop"
+              echo "$IMAGE:develop-$GITHUB_SHA"
+            fi
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build (y push solo en push a develop o main)
         uses: docker/build-push-action@v6
         with:
           context: .
           push: ${{ github.event_name == 'push' }}
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
+          tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -53,18 +70,20 @@ jobs:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: |
           if [ -z "$COOLIFY_DEPLOY_URL" ] || [ -z "$COOLIFY_TOKEN" ]; then
-            echo "::warning::Faltan COOLIFY_DEPLOY_URL o COOLIFY_TOKEN; se omite el deploy (la imagen ya se publicó)."
+            echo "::warning::Faltan COOLIFY_DEPLOY_URL o COOLIFY_TOKEN en el Environment; se omite el deploy (la imagen ya se publicó)."
             exit 0
           fi
           curl --fail-with-body -sS -X POST \
             -H "Authorization: Bearer $COOLIFY_TOKEN" \
             "$COOLIFY_DEPLOY_URL"
 
-      - name: Limpiar imágenes viejas (conserva las 10 más recientes)
+      # Nunca borra las etiquetas móviles :develop y :latest (ignore-versions).
+      - name: Limpiar imágenes viejas (conserva las 20 más recientes)
         if: github.event_name == 'push'
         continue-on-error: true
         uses: actions/delete-package-versions@v5
         with:
           package-name: keyloop-api
           package-type: container
-          min-versions-to-keep: 10
+          min-versions-to-keep: 20
+          ignore-versions: '^(latest|develop)$'

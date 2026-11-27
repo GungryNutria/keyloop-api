@@ -108,6 +108,37 @@
         ]
       }
     },
+    "/api/v1/sesion/contrasena": {
+      "put": {
+        "operationId": "AuthController_cambiarContrasena_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarContrasenaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContrasenaCambiadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/v1/bitacora": {
       "get": {
         "operationId": "BitacoraController_listar_v1",
@@ -2263,6 +2294,36 @@
         },
         "required": [
           "privadaId"
+        ]
+      },
+      "CambiarContrasenaDto": {
+        "type": "object",
+        "properties": {
+          "actual": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "nueva": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "actual",
+          "nueva"
+        ]
+      },
+      "ContrasenaCambiadaDto": {
+        "type": "object",
+        "properties": {
+          "sesionesCerradas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "sesionesCerradas"
         ]
       },
       "EntradaBitacoraDto": {
