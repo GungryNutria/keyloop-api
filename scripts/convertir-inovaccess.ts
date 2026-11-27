@@ -12,7 +12,10 @@
  * - `ESCOLAR 2026`: pagado hasta = fin del ciclo (`--ciclo-fin`) si el STATUS no es SACAR ni CANCELAR. TODO: Verify con Aron.
  * - Las filas de `RESIDENTES` (una por TAG) se agrupan en un titular por nombre y teléfono normalizados.
  * - REVISIÓN y DIF MESES se ignoran. El ESTATUS pasa tal cual (SACAR y CANCELAR fijan el estado administrativo al importar).
- * - TODO: Verify: formato de `Vehiculo(s)`: se toma "marca modelo PLACAS" (la placa es la última palabra), varios separados por ; o /.
+ * - `Vehiculo(s)`: varios separados por ; o /. Las placas se detectan por el patrón de placa mexicana y van aparte, en mayúsculas.
+ *   La marca se identifica con un catálogo (alias y errores típicos, sin mayúsculas ni acentos; ver `vehiculos-mx.ts`); si no viene
+ *   marca pero sí un modelo conocido, se infiere la marca; si no viene modelo, el modelo queda igual a la marca. Lo que no se
+ *   reconoce queda como SIN IDENTIFICAR (la columna `marca_modelo` es obligatoria) y se reporta como advertencia. [H: Edgardo]
  * - TODO: Verify: `RESIDENTES` no trae tenencia ni nivel escolar; se usa una columna TENENCIA / NIVEL si existe y, si no, `propietario`
  *   y vacío (el nivel vacío hará que la importación marque el error de esa fila).
  */
@@ -22,6 +25,7 @@ import { normalizarMes } from '../src/core/meses';
 import { claveAgrupacionTitular, estadoAdminDesdeEstatus, pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
 import { normalizarTexto } from '../src/core/unidad';
 import { HOJAS, PLANTILLA } from '../src/modulos/importacion/plantilla';
+import { interpretarVehiculos } from './vehiculos-mx';
 
 export interface Advertencia {
   hoja: string;
@@ -34,6 +38,14 @@ export interface Reporte {
   titulares: number;
   tags: number;
   vehiculos: number;
+  /** De los vehículos: con marca reconocida en el texto. */
+  vehiculosConMarca: number;
+  /** De los vehículos: sin marca en el texto, pero la marca se infirió de un modelo conocido. */
+  vehiculosMarcaInferida: number;
+  /** De los vehículos: sin modelo, así que el modelo quedó igual a la marca (subconjunto de `vehiculosConMarca`). */
+  vehiculosModeloIgualMarca: number;
+  /** De los vehículos: marca no reconocida (quedan como SIN IDENTIFICAR, con advertencia). */
+  vehiculosSinIdentificar: number;
   calles: number;
   filasSinTag: number;
   tagsRepetidos: number;
@@ -110,19 +122,6 @@ function telefono(x: string): string | null {
   return d.length === 10 ? d : null;
 }
 
-/** `Auto Demo ABC-123-A; Moto Demo MOT-1` → [{ marcaModelo, placas }] */
-function vehiculos(x: string): { marcaModelo: string; placas: string }[] {
-  return x
-    .split(/[;/]/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .flatMap((p) => {
-      const partes = p.split(/\s+/);
-      const placas = partes[partes.length - 1];
-      return partes.length >= 2 && /\d/.test(placas) ? [{ marcaModelo: partes.slice(0, -1).join(' '), placas }] : [];
-    });
-}
-
 function claveCorta(nombre: string, usadas: Set<string>): string {
   const palabras = clave(nombre).split(' ').filter((p) => !['calle', 'avenida', 'av', 'privada', 'paseo', 'de', 'la', 'del'].includes(p));
   const base = (palabras[0] ?? 'CALLE').toUpperCase().slice(0, 8);
@@ -142,7 +141,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
 
   const reporte: Reporte = {
     filasLeidas: { residentes: residentes.filas.length, proveedores: proveedores.filas.length, escolares: escolares.filas.length },
-    titulares: 0, tags: 0, vehiculos: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, filasSinPagos: 0, advertencias: [],
+    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, filasSinPagos: 0, advertencias: [],
   };
   const avisar = (h: string, fila: number, motivo: string) => reporte.advertencias.push({ hoja: h, fila, motivo });
 
@@ -169,7 +168,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
     const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter(Boolean);
     if (lista.length === 0) { reporte.filasSinTag++; return; }
-    const placas = vehiculos(vehiculo)[0]?.placas ?? '';
+    const placas = interpretarVehiculos(vehiculo)[0]?.placas ?? '';
     for (const n of lista) {
       if (!/^\d{8}$/.test(n)) { avisar(nombreHoja, numeroFila, `El TAG "${n}" no tiene 8 dígitos y no se convirtió.`); continue; }
       if (numerosVistos.has(n)) { reporte.tagsRepetidos++; avisar(nombreHoja, numeroFila, `El TAG ${n} ya apareció en otra fila y se omitió.`); continue; }
@@ -178,13 +177,21 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
       reporte.tags++;
     }
   };
-  const agregarVehiculos = (titular: string, celda: string) => {
-    for (const v of vehiculos(celda)) {
+  const agregarVehiculos = (nombreHoja: string, numeroFila: number, titular: string, celda: string) => {
+    for (const v of interpretarVehiculos(celda)) {
+      if (!v.placas) { avisar(nombreHoja, numeroFila, `El vehículo "${v.texto}" no trae placas reconocibles y no se convirtió.`); continue; }
       const k = `${titular}|${v.placas.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
       if (placasVistas.has(k)) continue;
       placasVistas.add(k);
       vehiculosFilas.push([titular, v.marcaModelo, v.placas]);
       reporte.vehiculos++;
+      if (v.origen === 'marca') reporte.vehiculosConMarca++;
+      else if (v.origen === 'inferida') reporte.vehiculosMarcaInferida++;
+      else {
+        reporte.vehiculosSinIdentificar++;
+        avisar(nombreHoja, numeroFila, `No se identificó la marca del vehículo "${v.texto}" (placas ${v.placas}): quedó como SIN IDENTIFICAR.`);
+      }
+      if (v.marca !== null && v.modelo === v.marca) reporte.vehiculosModeloIgualMarca++;
     }
   };
   const mesesDe = (h: Hoja, v: Record<string, Valor>): Record<string, number> =>
@@ -206,7 +213,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const pagos = mesesDe(residentes, v);
     const pagadoHasta = pagadoHastaDesdeColumnas(pagos);
     if (pagadoHasta === null) reporte.filasSinPagos++;
-    agregarVehiculos(titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarVehiculos('RESIDENTES', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
     agregarTags('RESIDENTES', numero, titular, primero(v, 'tag'), pagadoHasta, primero(v, 'estatus').toUpperCase(), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
   }
 
@@ -224,7 +231,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     ]);
     const pagadoHasta = pagadoHastaDesdeColumnas(mesesDe(proveedores, v));
     if (pagadoHasta === null) reporte.filasSinPagos++;
-    agregarVehiculos(titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarVehiculos('proveedores', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
     agregarTags('proveedores', numero, titular, primero(v, 'tag'), pagadoHasta, primero(v, 'estatus').toUpperCase(), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
   }
 
@@ -244,7 +251,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const activo = estadoAdminDesdeEstatus(estatus) === 'activo';
     const pagadoHasta = activo && opciones.cicloFin ? normalizarMes(opciones.cicloFin) : null;
     if (activo && !opciones.cicloFin) avisar('ESCOLAR 2026', numero, 'No se indicó --ciclo-fin: el TAG queda sin pagado hasta.');
-    agregarVehiculos(titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarVehiculos('ESCOLAR 2026', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
     agregarTags('ESCOLAR 2026', numero, titular, primero(v, 'tag'), pagadoHasta, estatus, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
   }
 
