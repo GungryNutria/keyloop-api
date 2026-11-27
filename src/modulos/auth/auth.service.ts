@@ -57,6 +57,25 @@ export class AuthService {
     return { token, vista };
   }
 
+  /** Cambio de contraseña propio: pide la actual (con el mismo límite de intentos que entrar), cierra las demás sesiones y deja bitácora. */
+  async cambiarContrasena(sesion: SesionActual, actual: string, nueva: string): Promise<{ sesionesCerradas: number }> {
+    const llave = `contrasena:${sesion.usuarioId}`;
+    if ((await this.acceso.fallidosRecientes(llave)) >= MAX_FALLIDOS) {
+      throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos fallidos; espera 15 minutos.');
+    }
+    const guardado = await this.acceso.hashDeSesion(sesion.tokenSha256, this.config.sesionInactividadHoras);
+    if (!guardado) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
+    const ok = await verify(guardado, actual).catch(() => false);
+    await this.acceso.registrarIntento(llave, ok);
+    if (!ok) throw new ErrorApi(422, 'CONTRASENA_INCORRECTA', 'La contraseña actual no es correcta.');
+    if (actual === nueva) {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'nueva', codigo: 'igual', mensaje: 'La contraseña nueva debe ser distinta de la actual.' }] });
+    }
+    const cerradas = await this.acceso.cambiarContrasena(sesion.tokenSha256, await hash(nueva), this.config.sesionInactividadHoras);
+    if (cerradas === null) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
+    return { sesionesCerradas: cerradas };
+  }
+
   async cerrar(token: string | undefined): Promise<void> {
     if (token) await this.acceso.cerrarSesion(sha256(token));
   }
