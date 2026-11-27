@@ -57,13 +57,13 @@ describe('carga al panel', () => {
     const { filas } = armarCarga(tags('maria', 'residente', 2), 'DEMO', []);
     expect(filas).toEqual([
       {
-        'Person ID': '1000001',
-        Organization: 'DEMO/Residente',
-        'Person Name': 'Residente 00001',
+        '*Person ID': '1000001',
+        '*Organization': 'DEMO/Residente',
+        '*Person Name': 'Residente 00001',
         'Card No.': '10000001;10000002',
         Contact: '',
         Email: '',
-        Gender: 1,
+        '*Gender': 1,
         'Room No.': 1,
         'Effective Time': '',
         'Expiry Time': '',
@@ -75,8 +75,8 @@ describe('carga al panel', () => {
   it('bloques de 5: 7 TAGs son dos filas con distinto Person ID', () => {
     const { filas } = armarCarga(tags('maria', 'proveedor', 7), 'DEMO', []);
     expect(filas.map((f) => f['Card No.'].split(';').length)).toEqual([5, 2]);
-    expect(new Set(filas.map((f) => f['Person ID'])).size).toBe(2);
-    expect(filas[0].Organization).toBe('DEMO/Proveedor');
+    expect(new Set(filas.map((f) => f['*Person ID'])).size).toBe(2);
+    expect(filas[0]['*Organization']).toBe('DEMO/Proveedor');
   });
 
   it('AC-50: los Person ID y Person Name se conservan entre cargas', () => {
@@ -85,14 +85,14 @@ describe('carga al panel', () => {
     const segunda = armarCarga(lista, 'DEMO', primera.personasNuevas);
     expect(segunda.filas).toEqual(primera.filas);
     expect(segunda.personasNuevas).toEqual([]);
-    expect(primera.filas[1]['Person Name']).toBe('Escuelas 00002');
+    expect(primera.filas[1]['*Person Name']).toBe('Escuelas 00002');
   });
 
   it('una persona nueva toma el siguiente número', () => {
     const previas: PanelPersona[] = [{ titularId: 'a', bloque: 0, personId: 1000050, numeroNombre: 42 }];
     const { filas, personasNuevas } = armarCarga([...tags('a', 'residente', 1), ...tags('c', 'visita_programada', 1, 9)], 'DEMO', previas, CATEGORIAS_POR_OMISION);
     expect(personasNuevas).toEqual([{ titularId: 'c', bloque: 0, personId: 1000051, numeroNombre: 43 }]);
-    expect(filas[1]).toMatchObject({ Organization: 'DEMO/Visitas Programadas', 'Person Name': 'VPIA 00043' });
+    expect(filas[1]).toMatchObject({ '*Organization': 'DEMO/Visitas Programadas', '*Person Name': 'VPIA 00043' });
   });
 
   it('falla si se agota la numeración', () => {

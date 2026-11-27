@@ -1,29 +1,30 @@
 import type { TipoTitular } from './tipos';
 
+/** Columnas de `CARGA PANEL VIGENTE`, en el orden de REQ-68 (las obligatorias llevan asterisco). */
 export const ENCABEZADOS_CARGA = [
-  'Person ID',
-  'Organization',
-  'Person Name',
-  'Card No.',
+  '*Person ID',
+  '*Organization',
+  '*Person Name',
+  '*Gender',
   'Contact',
   'Email',
-  'Gender',
-  'Room No.',
   'Effective Time',
   'Expiry Time',
+  'Card No.',
+  'Room No.',
 ] as const;
 
 export interface FilaCarga {
-  'Person ID': string;
-  Organization: string;
-  'Person Name': string;
-  'Card No.': string;
+  '*Person ID': string;
+  '*Organization': string;
+  '*Person Name': string;
+  '*Gender': 1;
   Contact: '';
   Email: '';
-  Gender: 1;
-  'Room No.': 1;
   'Effective Time': '';
   'Expiry Time': '';
+  'Card No.': string;
+  'Room No.': 1;
 }
 
 /** Un TAG que entra en la carga, con su titular y tipo; la lista llega ordenada por tipo, titular y número. */
@@ -115,16 +116,16 @@ export function armarCarga(
       personasNuevas.push(persona);
     }
     return {
-      'Person ID': String(persona.personId).padStart(7, '0'),
-      Organization: `${organizacionCarga}/${categorias.organizacion[g.tipo]}`,
-      'Person Name': `${categorias.nombre[g.tipo]} ${String(persona.numeroNombre).padStart(5, '0')}`,
-      'Card No.': g.numeros.join(';'),
+      '*Person ID': String(persona.personId).padStart(7, '0'),
+      '*Organization': `${organizacionCarga}/${categorias.organizacion[g.tipo]}`,
+      '*Person Name': `${categorias.nombre[g.tipo]} ${String(persona.numeroNombre).padStart(5, '0')}`,
+      '*Gender': 1,
       Contact: '',
       Email: '',
-      Gender: 1,
-      'Room No.': 1,
       'Effective Time': '',
       'Expiry Time': '',
+      'Card No.': g.numeros.join(';'),
+      'Room No.': 1,
     };
   });
 

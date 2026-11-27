@@ -1861,6 +1861,93 @@
           "Solicitudes"
         ]
       }
+    },
+    "/api/v1/cargas/vista-previa": {
+      "post": {
+        "operationId": "CargaPanelController_vistaPrevia_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumenCargaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CargaPanel"
+        ]
+      }
+    },
+    "/api/v1/cargas": {
+      "post": {
+        "operationId": "CargaPanelController_generar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CargaGeneradaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CargaPanel"
+        ]
+      },
+      "get": {
+        "operationId": "CargaPanelController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CargaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CargaPanel"
+        ]
+      }
+    },
+    "/api/v1/cargas/{id}/archivo": {
+      "get": {
+        "operationId": "CargaPanelController_archivo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CargaPanel"
+        ]
+      }
     }
   },
   "info": {
@@ -4600,6 +4687,156 @@
             "type": "object"
           }
         }
+      },
+      "CambioCargaDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "titular": {
+            "type": "string",
+            "nullable": true
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "titular",
+          "motivo"
+        ]
+      },
+      "ResumenCargaDto": {
+        "type": "object",
+        "properties": {
+          "cargaAnteriorId": {
+            "type": "string",
+            "nullable": true
+          },
+          "filas": {
+            "type": "number"
+          },
+          "tags": {
+            "type": "number"
+          },
+          "entran": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CambioCargaDto"
+            }
+          },
+          "salen": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CambioCargaDto"
+            }
+          }
+        },
+        "required": [
+          "cargaAnteriorId",
+          "filas",
+          "tags",
+          "entran",
+          "salen"
+        ]
+      },
+      "CargaGeneradaDto": {
+        "type": "object",
+        "properties": {
+          "entran": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CambioCargaDto"
+            }
+          },
+          "salen": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CambioCargaDto"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "generadaEn": {
+            "type": "string"
+          },
+          "generadaPor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          },
+          "filas": {
+            "type": "number"
+          },
+          "tags": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "entran",
+          "salen",
+          "id",
+          "generadaEn",
+          "generadaPor",
+          "filas",
+          "tags"
+        ]
+      },
+      "CargaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "generadaEn": {
+            "type": "string"
+          },
+          "generadaPor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          },
+          "filas": {
+            "type": "number"
+          },
+          "tags": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "generadaEn",
+          "generadaPor",
+          "filas",
+          "tags"
+        ]
       }
     }
   }
