@@ -1,0 +1,286 @@
+/**
+ * Convierte el Excel de INOVACCESS (hojas RESIDENTES, proveedores y ESCOLAR 2026) a la plantilla de importación de Keyloop.
+ *
+ * Se corre FUERA de la app y fuera del repo, sobre la copia descifrada del Excel real (E-4): el archivo real y la
+ * plantilla resultante no se versionan. En el repo solo se prueba con `test/fixtures/inovaccess-ficticio.xlsx`.
+ *
+ *   npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM]
+ *
+ * Reglas [E-inf; las valida Aron en la vista previa de la importación]:
+ * - `RESIDENTES` y `proveedores`: pagado hasta = primer mes con pago + MESES − 1; sin pagos queda vacío (SIN PAGO).
+ * - `MESES ANTERIOR` no se suma; solo se cuenta en el reporte.
+ * - `ESCOLAR 2026`: pagado hasta = fin del ciclo (`--ciclo-fin`) si el STATUS no es SACAR ni CANCELAR. TODO: Verify con Aron.
+ * - Las filas de `RESIDENTES` (una por TAG) se agrupan en un titular por nombre y teléfono normalizados.
+ * - REVISIÓN y DIF MESES se ignoran. El ESTATUS pasa tal cual (SACAR y CANCELAR fijan el estado administrativo al importar).
+ * - TODO: Verify: formato de `Vehiculo(s)`: se toma "marca modelo PLACAS" (la placa es la última palabra), varios separados por ; o /.
+ * - TODO: Verify: `RESIDENTES` no trae tenencia ni nivel escolar; se usa una columna TENENCIA / NIVEL si existe y, si no, `propietario`
+ *   y vacío (el nivel vacío hará que la importación marque el error de esa fila).
+ */
+import ExcelJS from 'exceljs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { normalizarMes } from '../src/core/meses';
+import { claveAgrupacionTitular, estadoAdminDesdeEstatus, pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
+import { normalizarTexto } from '../src/core/unidad';
+import { HOJAS, PLANTILLA } from '../src/modulos/importacion/plantilla';
+
+export interface Advertencia {
+  hoja: string;
+  fila: number;
+  motivo: string;
+}
+
+export interface Reporte {
+  filasLeidas: { residentes: number; proveedores: number; escolares: number };
+  titulares: number;
+  tags: number;
+  vehiculos: number;
+  calles: number;
+  filasSinTag: number;
+  tagsRepetidos: number;
+  telefonosInvalidos: number;
+  filasConMesesAnterior: number;
+  filasSinPagos: number;
+  advertencias: Advertencia[];
+}
+
+export interface Opciones {
+  /** Mes en que termina el ciclo escolar vigente (AAAA-MM). */
+  cicloFin?: string;
+}
+
+type Valor = string | number | Date | null | undefined | ExcelJS.CellValue;
+
+const texto = (v: Valor): string => {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') {
+    if ('result' in v) return texto(v.result as Valor);
+    if ('richText' in v) return v.richText.map((r) => r.text).join('').trim();
+    if ('text' in v) return String(v.text).trim();
+    return '';
+  }
+  return String(v).trim();
+};
+const clave = (x: string): string => normalizarTexto(x).replace(/[^a-z0-9]+/g, ' ').trim();
+const MES = /^(\d{4})-(0[1-9]|1[0-2])(-\d{2})?$/;
+
+interface Hoja {
+  filas: { numero: number; v: Record<string, Valor> }[];
+  /** Encabezados de mes (AAAA-MM) en el orden del archivo. */
+  meses: string[];
+}
+
+/** Busca el renglón de encabezados (el que trae NOMBRE y TAG, aunque no sea el primero) y lee la hoja como tabla. */
+function leerHoja(ws: ExcelJS.Worksheet | undefined): Hoja {
+  if (!ws) return { filas: [], meses: [] };
+  let cabecera = 0;
+  for (let n = 1; n <= Math.min(20, ws.rowCount) && !cabecera; n++) {
+    const celdas = (ws.getRow(n).values as Valor[]).map((c) => clave(texto(c)));
+    if (celdas.includes('nombre') && celdas.includes('tag')) cabecera = n;
+  }
+  if (!cabecera) return { filas: [], meses: [] };
+  const encabezados: string[] = [];
+  const meses: string[] = [];
+  ws.getRow(cabecera).eachCell({ includeEmpty: false }, (celda, col) => {
+    const t = texto(celda.value);
+    if (MES.test(t)) {
+      encabezados[col] = normalizarMes(t);
+      meses.push(normalizarMes(t));
+    } else encabezados[col] = clave(t);
+  });
+  const filas: Hoja['filas'] = [];
+  for (let n = cabecera + 1; n <= ws.rowCount; n++) {
+    const v: Record<string, Valor> = {};
+    ws.getRow(n).eachCell({ includeEmpty: false }, (celda, col) => {
+      if (encabezados[col]) v[encabezados[col]] = celda.value;
+    });
+    if (Object.values(v).some((x) => texto(x) !== '')) filas.push({ numero: n, v });
+  }
+  return { filas, meses };
+}
+
+const primero = (v: Record<string, Valor>, ...nombres: string[]): string => {
+  for (const n of nombres) if (texto(v[n]) !== '') return texto(v[n]);
+  return '';
+};
+
+function telefono(x: string): string | null {
+  let d = x.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('52')) d = d.slice(2);
+  return d.length === 10 ? d : null;
+}
+
+/** `Auto Demo ABC-123-A; Moto Demo MOT-1` → [{ marcaModelo, placas }] */
+function vehiculos(x: string): { marcaModelo: string; placas: string }[] {
+  return x
+    .split(/[;/]/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .flatMap((p) => {
+      const partes = p.split(/\s+/);
+      const placas = partes[partes.length - 1];
+      return partes.length >= 2 && /\d/.test(placas) ? [{ marcaModelo: partes.slice(0, -1).join(' '), placas }] : [];
+    });
+}
+
+function claveCorta(nombre: string, usadas: Set<string>): string {
+  const palabras = clave(nombre).split(' ').filter((p) => !['calle', 'avenida', 'av', 'privada', 'paseo', 'de', 'la', 'del'].includes(p));
+  const base = (palabras[0] ?? 'CALLE').toUpperCase().slice(0, 8);
+  let c = base;
+  for (let i = 2; usadas.has(c); i++) c = `${base.slice(0, 7)}${i}`;
+  usadas.add(c);
+  return c;
+}
+
+export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promise<{ plantilla: Buffer; reporte: Reporte }> {
+  const libro = new ExcelJS.Workbook();
+  await libro.xlsx.load(entrada as unknown as ArrayBuffer);
+  const hoja = (n: string) => libro.worksheets.find((w) => clave(w.name) === clave(n));
+  const residentes = leerHoja(hoja('RESIDENTES'));
+  const proveedores = leerHoja(hoja('proveedores'));
+  const escolares = leerHoja(hoja('ESCOLAR 2026'));
+
+  const reporte: Reporte = {
+    filasLeidas: { residentes: residentes.filas.length, proveedores: proveedores.filas.length, escolares: escolares.filas.length },
+    titulares: 0, tags: 0, vehiculos: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, filasSinPagos: 0, advertencias: [],
+  };
+  const avisar = (h: string, fila: number, motivo: string) => reporte.advertencias.push({ hoja: h, fila, motivo });
+
+  const calles = new Map<string, string>(); // normalizada -> nombre original
+  const titulares: string[][] = [];
+  const vehiculosFilas: string[][] = [];
+  const tagsFilas: string[][] = [];
+  const titularDe = new Map<string, string>(); // clave de agrupación -> clave externa
+  const numerosVistos = new Set<string>();
+  const placasVistas = new Set<string>();
+  const contadores = { R: 0, P: 0, E: 0 };
+
+  const registrarCalle = (nombre: string) => {
+    if (nombre && !calles.has(clave(nombre))) calles.set(clave(nombre), nombre);
+  };
+  const nuevoTitular = (prefijo: 'R' | 'P' | 'E', agrupacion: string, fila: string[]): string => {
+    const existente = titularDe.get(`${prefijo}|${agrupacion}`);
+    if (existente) return existente;
+    const claveExterna = `${prefijo}-${String(++contadores[prefijo]).padStart(4, '0')}`;
+    titularDe.set(`${prefijo}|${agrupacion}`, claveExterna);
+    titulares.push([claveExterna, ...fila]);
+    return claveExterna;
+  };
+  const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
+    const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter(Boolean);
+    if (lista.length === 0) { reporte.filasSinTag++; return; }
+    const placas = vehiculos(vehiculo)[0]?.placas ?? '';
+    for (const n of lista) {
+      if (!/^\d{8}$/.test(n)) { avisar(nombreHoja, numeroFila, `El TAG "${n}" no tiene 8 dígitos y no se convirtió.`); continue; }
+      if (numerosVistos.has(n)) { reporte.tagsRepetidos++; avisar(nombreHoja, numeroFila, `El TAG ${n} ya apareció en otra fila y se omitió.`); continue; }
+      numerosVistos.add(n);
+      tagsFilas.push([n, titular, lista.length === 1 ? placas : '', pagadoHasta ?? '', estatus]);
+      reporte.tags++;
+    }
+  };
+  const agregarVehiculos = (titular: string, celda: string) => {
+    for (const v of vehiculos(celda)) {
+      const k = `${titular}|${v.placas.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+      if (placasVistas.has(k)) continue;
+      placasVistas.add(k);
+      vehiculosFilas.push([titular, v.marcaModelo, v.placas]);
+      reporte.vehiculos++;
+    }
+  };
+  const mesesDe = (h: Hoja, v: Record<string, Valor>): Record<string, number> =>
+    Object.fromEntries(h.meses.map((m) => [m, Number(texto(v[m]) || 0)]).filter(([, n]) => Number.isFinite(n) && (n as number) > 0));
+
+  // RESIDENTES: una fila por TAG; se agrupan por nombre y teléfono.
+  for (const { numero, v } of residentes.filas) {
+    const nombre = primero(v, 'nombre');
+    if (!nombre) { avisar('RESIDENTES', numero, 'La fila no tiene nombre y se omitió.'); continue; }
+    const tel = telefono(primero(v, 'telefono'));
+    if (!tel) reporte.telefonosInvalidos++;
+    const calle = primero(v, 'calle');
+    registrarCalle(calle);
+    if (!calle) avisar('RESIDENTES', numero, 'La fila no tiene calle: la importación la marcará como error.');
+    const titular = nuevoTitular('R', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
+      'residente', nombre, tel ?? '', primero(v, 'correo', 'email'), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), primero(v, 'tenencia') || 'propietario', '', '', '', '', '', '', '', '',
+    ]);
+    if (Number(texto(v['meses anterior']) || 0) > 0) reporte.filasConMesesAnterior++;
+    const pagos = mesesDe(residentes, v);
+    const pagadoHasta = pagadoHastaDesdeColumnas(pagos);
+    if (pagadoHasta === null) reporte.filasSinPagos++;
+    agregarVehiculos(titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarTags('RESIDENTES', numero, titular, primero(v, 'tag'), pagadoHasta, primero(v, 'estatus').toUpperCase(), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+  }
+
+  // proveedores: una fila por titular con todos sus TAGs.
+  for (const { numero, v } of proveedores.filas) {
+    const nombre = primero(v, 'nombre');
+    if (!nombre) { avisar('proveedores', numero, 'La fila no tiene nombre y se omitió.'); continue; }
+    const tel = telefono(primero(v, 'telefono'));
+    if (!tel) reporte.telefonosInvalidos++;
+    const calle = primero(v, 'calle fraccionamiento', 'calle');
+    registrarCalle(calle);
+    const factura = clave(primero(v, 'facturacion'));
+    const titular = nuevoTitular('P', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
+      'proveedor', nombre, tel ?? '', primero(v, 'email', 'correo'), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', primero(v, 'gap'), factura.startsWith('con') ? 'si' : 'no', '', '', '', '', '', '',
+    ]);
+    const pagadoHasta = pagadoHastaDesdeColumnas(mesesDe(proveedores, v));
+    if (pagadoHasta === null) reporte.filasSinPagos++;
+    agregarVehiculos(titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarTags('proveedores', numero, titular, primero(v, 'tag'), pagadoHasta, primero(v, 'estatus').toUpperCase(), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+  }
+
+  // ESCOLAR 2026: sin columnas de mes.
+  for (const { numero, v } of escolares.filas) {
+    const nombre = primero(v, 'nombre');
+    if (!nombre) { avisar('ESCOLAR 2026', numero, 'La fila no tiene nombre y se omitió.'); continue; }
+    const tel = telefono(primero(v, 'telefono'));
+    if (!tel) reporte.telefonosInvalidos++;
+    const calle = primero(v, 'calle');
+    registrarCalle(calle);
+    const titular = nuevoTitular('E', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
+      'escolar', nombre, tel ?? '', primero(v, 'email', 'correo'), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', '', '', primero(v, 'escuela'),
+      clave(primero(v, 'puesto')), primero(v, 'alumno'), clave(primero(v, 'nivel')), '', '',
+    ]);
+    const estatus = (primero(v, 'status', 'estatus') || '').toUpperCase();
+    const activo = estadoAdminDesdeEstatus(estatus) === 'activo';
+    const pagadoHasta = activo && opciones.cicloFin ? normalizarMes(opciones.cicloFin) : null;
+    if (activo && !opciones.cicloFin) avisar('ESCOLAR 2026', numero, 'No se indicó --ciclo-fin: el TAG queda sin pagado hasta.');
+    agregarVehiculos(titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarTags('ESCOLAR 2026', numero, titular, primero(v, 'tag'), pagadoHasta, estatus, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+  }
+
+  const usadas = new Set<string>();
+  const callesFilas = [...calles.values()].sort((a, b) => a.localeCompare(b)).map((n) => [n, claveCorta(n, usadas)]);
+  reporte.titulares = titulares.length;
+  reporte.calles = callesFilas.length;
+
+  const salida = new ExcelJS.Workbook();
+  const datos: Record<string, string[][]> = { Calles: callesFilas, Titulares: titulares, Vehiculos: vehiculosFilas, Tags: tagsFilas };
+  for (const h of HOJAS) {
+    const ws = salida.addWorksheet(h);
+    ws.addRow(PLANTILLA[h].columnas);
+    datos[h].forEach((f) => ws.addRow(f));
+  }
+  return { plantilla: Buffer.from(await salida.xlsx.writeBuffer()), reporte };
+}
+
+async function main(): Promise<void> {
+  const [entrada, salida, ...resto] = process.argv.slice(2);
+  if (!entrada || !salida) {
+    console.error('Uso: npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM]');
+    process.exit(1);
+  }
+  const i = resto.indexOf('--ciclo-fin');
+  const { plantilla, reporte } = await convertir(readFileSync(entrada), { cicloFin: i >= 0 ? resto[i + 1] : undefined });
+  writeFileSync(salida, plantilla);
+  const { advertencias, ...cuentas } = reporte;
+  console.log(JSON.stringify(cuentas, null, 2));
+  console.log(`${advertencias.length} advertencias (se muestran las primeras 20):`);
+  for (const a of advertencias.slice(0, 20)) console.log(`  ${a.hoja} fila ${a.fila}: ${a.motivo}`);
+}
+
+if (require.main === module) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

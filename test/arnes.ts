@@ -104,6 +104,7 @@ export function cliente(app: INestApplication, cookie?: string, origen: string |
     patch: (u: string, b?: object) => base('patch', u).send(b),
     delete: (u: string) => base('delete', u),
     subir: (u: string, archivo: Buffer, nombre = 'logo.png') => base('put', u).attach('archivo', archivo, nombre),
+    enviarArchivo: (u: string, archivo: Buffer, nombre: string) => base('post', u).attach('archivo', archivo, nombre),
   };
 }
 

@@ -1948,6 +1948,157 @@
           "CargaPanel"
         ]
       }
+    },
+    "/api/v1/importaciones/plantilla": {
+      "get": {
+        "operationId": "ImportacionController_plantilla_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Importacion"
+        ]
+      }
+    },
+    "/api/v1/importaciones": {
+      "post": {
+        "operationId": "ImportacionController_vistaPrevia_v1",
+        "parameters": [
+          {
+            "name": "hoja",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "Calles",
+                "Titulares",
+                "Vehiculos",
+                "Tags"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "archivo"
+                ],
+                "properties": {
+                  "archivo": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumenImportacionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Importacion"
+        ]
+      },
+      "get": {
+        "operationId": "ImportacionController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportacionFilaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Importacion"
+        ]
+      }
+    },
+    "/api/v1/importaciones/{id}": {
+      "get": {
+        "operationId": "ImportacionController_ver_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumenImportacionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Importacion"
+        ]
+      }
+    },
+    "/api/v1/importaciones/{id}/confirmar": {
+      "post": {
+        "operationId": "ImportacionController_confirmar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Importacion"
+        ]
+      }
     }
   },
   "info": {
@@ -4836,6 +4987,245 @@
           "generadaPor",
           "filas",
           "tags"
+        ]
+      },
+      "ConteosDto": {
+        "type": "object",
+        "properties": {
+          "nuevas": {
+            "type": "number"
+          },
+          "actualizadas": {
+            "type": "number"
+          },
+          "sinCambios": {
+            "type": "number"
+          },
+          "conError": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "nuevas",
+          "actualizadas",
+          "sinCambios",
+          "conError"
+        ]
+      },
+      "ErrorFilaDto": {
+        "type": "object",
+        "properties": {
+          "hoja": {
+            "type": "string"
+          },
+          "fila": {
+            "type": "number"
+          },
+          "columna": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hoja",
+          "fila",
+          "columna",
+          "motivo"
+        ]
+      },
+      "NoNormalizadaDto": {
+        "type": "object",
+        "properties": {
+          "fila": {
+            "type": "number"
+          },
+          "direccion": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fila",
+          "direccion",
+          "motivo"
+        ]
+      },
+      "TagImportadoDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "titular": {
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "estadoKeyloop": {
+            "type": "string"
+          },
+          "estatusExcel": {
+            "type": "string",
+            "nullable": true
+          },
+          "diferencia": {
+            "type": "boolean"
+          },
+          "estadoAdmin": {
+            "type": "string"
+          },
+          "accion": {
+            "type": "string",
+            "enum": [
+              "nueva",
+              "actualizada",
+              "sinCambios"
+            ]
+          }
+        },
+        "required": [
+          "numero",
+          "titular",
+          "pagadoHasta",
+          "estadoKeyloop",
+          "estatusExcel",
+          "diferencia",
+          "estadoAdmin",
+          "accion"
+        ]
+      },
+      "ResumenImportacionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "conteos": {
+            "$ref": "#/components/schemas/ConteosDto"
+          },
+          "errores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorFilaDto"
+            }
+          },
+          "unidadesNuevas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "noNormalizadas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoNormalizadaDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagImportadoDto"
+            }
+          },
+          "titularesNuevos": {
+            "type": "number"
+          },
+          "diferenciasEstatus": {
+            "type": "object",
+            "properties": {
+              "porTag": {
+                "type": "number"
+              },
+              "totales": {
+                "type": "object",
+                "properties": {
+                  "excel": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  },
+                  "keyloop": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "selfRequired": true
+              }
+            },
+            "required": [
+              "porTag",
+              "totales"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "conteos",
+          "errores",
+          "unidadesNuevas",
+          "noNormalizadas",
+          "tags",
+          "titularesNuevos",
+          "diferenciasEstatus"
+        ]
+      },
+      "ImportacionFilaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "archivoNombre": {
+            "type": "string"
+          },
+          "creadaEn": {
+            "type": "string"
+          },
+          "creadaPor": {
+            "type": "string"
+          },
+          "conteos": {
+            "$ref": "#/components/schemas/ConteosDto"
+          }
+        },
+        "required": [
+          "id",
+          "estado",
+          "archivoNombre",
+          "creadaEn",
+          "creadaPor",
+          "conteos"
+        ]
+      },
+      "ConfirmadaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "conteos": {
+            "$ref": "#/components/schemas/ConteosDto"
+          }
+        },
+        "required": [
+          "id",
+          "estado",
+          "conteos"
         ]
       }
     }
