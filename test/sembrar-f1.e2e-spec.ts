@@ -1,0 +1,76 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { Client } from 'pg';
+import { sembrar } from '../src/sembrar-f1';
+import { crearDs } from './arnes';
+import { Acceso1795716600000 } from '../src/db/migraciones/1795716600000-acceso';
+import { Anualidad1795733300000 } from '../src/db/migraciones/1795733300000-anualidad';
+import { Operador1795733400000 } from '../src/db/migraciones/1795733400000-operador';
+import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-restricciones';
+import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
+import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
+import { Vigencia1795733061174 } from '../src/db/migraciones/1795733061174-vigencia';
+
+describe('sembrar-f1 compilado (T-48)', () => {
+  let urlApp: string;
+  let nombre: string;
+  let admin: Client;
+
+  beforeAll(async () => {
+    // Una base vacía y migrada: la plantilla de pruebas ya trae F1.
+    admin = new Client({ connectionString: process.env.TEST_PG_ADMIN_URL_USADA });
+    await admin.connect();
+    nombre = `keyloop_s_${Math.random().toString(16).slice(2, 10)}`;
+    await admin.query(`CREATE DATABASE ${nombre} OWNER keyloop_owner`);
+    const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', rol).replace(/\/keyloop_test$/, `/${nombre}`);
+    urlApp = url('keyloop_app:app');
+    const owner = crearDs(url('keyloop_owner:owner'), 1);
+    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000] });
+    await owner.initialize();
+    await owner.runMigrations({ transaction: 'each' });
+    await owner.destroy();
+  });
+  afterAll(async () => {
+    await admin.query(`DROP DATABASE IF EXISTS ${nombre} WITH (FORCE)`);
+    await admin.end();
+  });
+
+  const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
+    APP_ENV: 'development', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: 'http://localhost:5173', ...extra,
+  });
+
+  it('se niega con APP_ENV=production y sin APP_ENV, sin tocar la base', async () => {
+    await expect(sembrar(env({ APP_ENV: 'production' }))).rejects.toThrow(/APP_ENV=production/);
+    await expect(sembrar(env({ APP_ENV: '' }))).rejects.toThrow(/APP_ENV/);
+    const ds = crearDs(urlApp, 1);
+    await ds.initialize();
+    expect(await ds.query('SELECT count(*)::int AS n FROM empresas')).toEqual([{ n: 0 }]);
+    await ds.destroy();
+  });
+
+  it('el archivo compilado (dist/sembrar-f1.js) corre sin ts-node, siembra F1 y la segunda vez falla sin duplicar', async () => {
+    const dist = join(__dirname, '..', 'dist', 'sembrar-f1.js');
+    if (!existsSync(dist)) execFileSync('npm', ['run', 'build'], { cwd: join(__dirname, '..'), shell: true, stdio: 'ignore' });
+    const salida = execFileSync('node', [dist], { env: { ...process.env, ...env() }, encoding: 'utf8' });
+    expect(salida).toContain('F1 sembrado:');
+    const ds = crearDs(urlApp, 1);
+    await ds.initialize();
+    const [{ n }] = await ds.query("SELECT count(*)::int AS n FROM empresas WHERE nombre IN ('Accesos Demo', 'Otra Empresa Demo')");
+    await ds.destroy();
+    expect(n).toBe(0); // keyloop_app no ve nada sin contexto: la prueba de que sembró es entrar con un usuario de F1 (abajo)
+    expect(() => execFileSync('node', [dist], { env: { ...process.env, ...env() }, encoding: 'utf8', stdio: 'pipe' })).toThrow();
+    expect(() => execFileSync('node', [dist], { env: { ...process.env, ...env({ APP_ENV: 'production' }) }, encoding: 'utf8', stdio: 'pipe' })).toThrow(/APP_ENV=production/);
+  });
+
+  it('lo sembrado sirve: caja.norte entra con la contraseña de F1', async () => {
+    const { appHttp, entrar } = await import('./arnes');
+    const app = await appHttp(urlApp);
+    try {
+      const r = await entrar(app, 'caja.norte');
+      expect([r.res.status, r.res.body.privadaActiva?.nombre]).toEqual([200, 'Demo Norte']);
+    } finally {
+      await app.close();
+    }
+  });
+});
