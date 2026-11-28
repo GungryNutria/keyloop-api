@@ -61,6 +61,23 @@ describe('activar una reposición (AC-19, AC-70, D-1, REQ-29)', () => {
     expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body.estado).toBe('vigente');
   });
 
+  it('reponer y cobrar un mes en el mismo ticket: al activar, el TAG nuevo queda con los meses cobrados (pagado hasta nov -> dic)', async () => {
+    const anterior = e.ids.tags['norte:10000001'];
+    const r = await e.api('caja.norte').post(`${V}/tickets`, {
+      titularId: e.ids.titulares.maria, renglones: [{ tagId: anterior, esquema: 'mensual', meses: 1 }],
+      extras: { reposicion: [{ tagAnteriorId: anterior, numeroNuevo: '10000781' }] }, metodo: 'efectivo', totalEsperadoCentavos: 24000,
+    }).set('Idempotency-Key', `rp-${++llave}`);
+    expect(r.status).toBe(201);
+    const pendiente = por(await ficha(e.ids.titulares.maria), '10000781');
+    expect(pendiente).toMatchObject({ estadoAdmin: 'pendiente_activar', pagadoHasta: '2026-11' }); // aún no se activa: los meses están en el TAG anterior
+    expect((await e.api('super.norte').post(`${V}/solicitudes/${r.body.reposicionPendiente[0].solicitudId}/aprobar`, {})).status).toBe(200);
+    const f = await ficha(e.ids.titulares.maria);
+    expect(por(f, '10000781')).toMatchObject({ estadoAdmin: 'activo', pagadoHasta: '2026-12' });
+    expect(por(f, '10000001')).toMatchObject({ estadoAdmin: 'cancelado' });
+    const h = await e.api('super.norte').get(`${V}/tags/${pendiente.id}/historial`);
+    expect(h.body[0]).toMatchObject({ accion: 'activar', antes: { pagadoHasta: '2026-11' }, despues: { estadoAdmin: 'activo', pagadoHasta: '2026-12' } });
+  });
+
   it('rechazar la activación deja el TAG pendiente, con el motivo visible para quien cobró', async () => {
     const t = await reponer(e.ids.tags['norte:10000010'], '10000780', e.ids.titulares.jardines);
     const r = await e.api('super.norte').post(`${V}/solicitudes/${t.reposicionPendiente[0].solicitudId}/rechazar`, { motivo: 'Falta el TAG viejo' });
