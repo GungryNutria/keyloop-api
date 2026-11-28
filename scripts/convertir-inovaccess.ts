@@ -31,6 +31,7 @@
  * - TAG repetido (decisión de Edgardo, 2026-11-28): dentro de la misma hoja gana la primera fila. Si está en RESIDENTES y en proveedores,
  *   gana proveedores: el de RESIDENTES se omite con la corrección "El TAG también está en proveedores; se queda con el proveedor". Los demás
  *   cruces (escolares contra otros) siguen con "gana el primero" en el orden RESIDENTES, proveedores, ESCOLAR 2026.
+ * - ESTATUS (2026-11-28): CORRECTO se toma como OK [P]; un texto que no es un estatus conocido (una nota) sale vacío y va a la lista de correcciones. PUESTO: "docente o personal escolar" es docente [P]; uno desconocido sale vacío.
  * - `RESIDENTES` no trae tenencia ni nivel escolar: se usa una columna TENENCIA / NIVEL si existe y, si no, quedan vacías (no se inventa
  *   la tenencia; un dato opcional vacío no es error en la importación).
  */
@@ -41,7 +42,8 @@ import { normalizarCorreo } from '../src/core/contacto';
 import { normalizarMes, sumarMeses } from '../src/core/meses';
 import { claveAgrupacionTitular, estadoAdminDesdeEstatus, pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
 import { normalizarTexto } from '../src/core/unidad';
-import { HOJAS, PLANTILLA } from '../src/modulos/importacion/plantilla';
+
+import { ESTATUS_CONOCIDOS, HOJAS, PLANTILLA } from '../src/modulos/importacion/plantilla';
 import { interpretarVehiculos } from './vehiculos-mx';
 
 export interface Advertencia {
@@ -262,6 +264,23 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     titulares.push([clave, ...fila]);
     return clave;
   };
+  /** Estatus del TAG para la plantilla: los valores que la importación conoce; CORRECTO es OK [P]; cualquier otro texto sale vacío y va a la lista de correcciones. */
+  const estatusDe = (h: string, fila: number, crudo: string): string => {
+    const e = crudo.trim().toUpperCase();
+    if (e === 'CORRECTO') return 'OK';
+    if (e === '' || ESTATUS_CONOCIDOS.includes(e)) return e;
+    corregir(h, fila, 'El estatus no es OK, AVISAR, MOROSO, SUSPENDER, SACAR ni CANCELAR: sale vacío (el texto es una nota).', '');
+    return '';
+  };
+  /** Puesto del escolar: "docente o personal escolar" es docente [P]; lo que no se reconoce sale vacío y va a la lista de correcciones. */
+  const puestoDe = (fila: number, crudo: string): string => {
+    const p = clave(crudo);
+    if (p === '') return '';
+    if (p.startsWith('docente')) return 'docente';
+    if (p === 'padre de familia') return p;
+    corregir('ESCOLAR 2026', fila, 'El puesto no es padre de familia ni docente: sale vacío.', '');
+    return '';
+  };
   const separarTags = (celdaTag: string): string[] => {
     if (esMarcadorVacio(celdaTag)) return []; // "N/A" o "S/N" no se parten por la barra
     return celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter((x) => x && !esMarcadorVacio(x));
@@ -335,7 +354,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const pagadoHasta = pagadoHastaDesdeColumnas(pagos);
     if (pagadoHasta === null) reporte.filasSinPagos++;
     agregarVehiculos('RESIDENTES', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
-    agregarTags('RESIDENTES', numero, titular, primero(v, 'tag'), pagadoHasta, primero(v, 'estatus').toUpperCase(), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarTags('RESIDENTES', numero, titular, primero(v, 'tag'), pagadoHasta, estatusDe('RESIDENTES', numero, primero(v, 'estatus')), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
   }
 
   // proveedores: una fila por titular con todos sus TAGs.
@@ -353,7 +372,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const pagadoHasta = pagadoHastaDesdeColumnas(mesesDe(proveedores, v));
     if (pagadoHasta === null) reporte.filasSinPagos++;
     agregarVehiculos('proveedores', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
-    agregarTags('proveedores', numero, titular, primero(v, 'tag'), pagadoHasta, primero(v, 'estatus').toUpperCase(), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    agregarTags('proveedores', numero, titular, primero(v, 'tag'), pagadoHasta, estatusDe('proveedores', numero, primero(v, 'estatus')), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
   }
 
   // ESCOLAR 2026: sin columnas de mes.
@@ -366,9 +385,9 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     registrarCalle(calle);
     const titular = nuevoTitular('E', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
       'escolar', nombre, tel ?? '', correoDe('ESCOLAR 2026', numero, primero(v, 'email', 'correo')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', '', '', primero(v, 'escuela'),
-      clave(primero(v, 'puesto')), primero(v, 'alumno'), clave(primero(v, 'nivel')), '', '',
+      puestoDe(numero, primero(v, 'puesto')), primero(v, 'alumno'), clave(primero(v, 'nivel')), '', '',
     ]);
-    const estatus = (primero(v, 'status', 'estatus') || '').toUpperCase();
+    const estatus = estatusDe('ESCOLAR 2026', numero, primero(v, 'status', 'estatus'));
     const activo = estadoAdminDesdeEstatus(estatus) === 'activo';
     const pagadoHasta = activo && opciones.cicloFin ? normalizarMes(opciones.cicloFin) : null;
     if (activo && !opciones.cicloFin) avisar('ESCOLAR 2026', numero, 'No se indicó --ciclo-fin: el TAG queda sin pagado hasta.');

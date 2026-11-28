@@ -18,6 +18,9 @@ export const PLANTILLA: Record<Hoja, { columnas: string[]; obligatorias: string[
 
 export const HOJAS = Object.keys(PLANTILLA) as Hoja[];
 
+/** Estatus que acepta la importación en la hoja Tags. */
+export const ESTATUS_CONOCIDOS = ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER', 'SACAR', 'CANCELAR'];
+
 export interface FilaLeida {
   hoja: Hoja;
   /** Número de fila del archivo (la 1 es el encabezado). */

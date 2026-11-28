@@ -13,13 +13,13 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { FilaLeida, Hoja, leerArchivo } from './plantilla';
+import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 const NIVELES = ['kinder', 'primaria', 'secundaria'];
 const PUESTOS = ['padre de familia', 'docente'];
-const ESTATUS_CONOCIDOS = ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER', 'SACAR', 'CANCELAR'];
+
 const placasNorm = (p: string): string => p.toLowerCase().replace(/[^a-z0-9]/g, '');
 const vacio = (x: string | null | undefined): string | null => (x === undefined || x === null || x.trim() === '' ? null : x.trim());
 /** El TAG que se actualiza tiene al menos un renglón en un ticket vigente (dentro del `ON CONFLICT` de `tags`). */
@@ -233,7 +233,12 @@ export class ImportacionService {
       // Unidad: la dirección se normaliza y se relaciona con el catálogo de calles (REQ-111).
       let unidadClave: string | null = null;
       const direccion = [v.calle, v.edificio, v.interior].filter((x) => vacio(x)).join(' / ');
-      if (vacio(v.calle) || vacio(v.interior) || tipo === 'residente') {
+      // Solo el residente exige su domicilio (REQ-52, REQ-112). En los demás tipos la unidad es opcional: sin calle e interior se importa sin domicilio.
+      const domicilioCompleto = vacio(v.calle) && normalizarInterior(v.interior ?? '') !== '';
+      if (tipo !== 'residente' && !domicilioCompleto && (vacio(v.calle) || vacio(v.interior))) {
+        avisa(f, vacio(v.calle) ? 'interior' : 'calle', "Sin calle y depto o casa completos: se importa sin domicilio.");
+      }
+      if (tipo === 'residente' || domicilioCompleto) {
         const claveCalle = vacio(v.calle) ? claveDeCalle(normalizarTexto(v.calle)) : undefined;
         if (!vacio(v.calle)) {
           noNormalizadas.push({ fila: f.fila, direccion, motivo: 'Falta la calle.' });
