@@ -28,6 +28,9 @@
  * - `--lista-correcciones`: CSV (hoja, fila, motivo, tag) solo con lo que Aron debe corregir: TAG sin 8 dígitos o repetido, fila sin TAG,
  *   celular inválido y correo inválido. Sin nombres, celulares ni correos.
  *   Las celdas de correo, celular y TAG con "0", "-", N/A, S/N, NO, NINGUNO, SIN CORREO, SIN TEL... cuentan como vacías, sin advertencia de inválido.
+ * - TAG repetido (decisión de Edgardo, 2026-11-28): dentro de la misma hoja gana la primera fila. Si está en RESIDENTES y en proveedores,
+ *   gana proveedores: el de RESIDENTES se omite con la corrección "El TAG también está en proveedores; se queda con el proveedor". Los demás
+ *   cruces (escolares contra otros) siguen con "gana el primero" en el orden RESIDENTES, proveedores, ESCOLAR 2026.
  * - `RESIDENTES` no trae tenencia ni nivel escolar: se usa una columna TENENCIA / NIVEL si existe y, si no, quedan vacías (no se inventa
  *   la tenencia; un dato opcional vacío no es error en la importación).
  */
@@ -259,9 +262,14 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     titulares.push([clave, ...fila]);
     return clave;
   };
+  const separarTags = (celdaTag: string): string[] => {
+    if (esMarcadorVacio(celdaTag)) return []; // "N/A" o "S/N" no se parten por la barra
+    return celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter((x) => x && !esMarcadorVacio(x));
+  };
+  // Los TAGs de proveedores ganan sobre los de RESIDENTES (2026-11-28): se conocen antes de leer RESIDENTES.
+  const tagsDeProveedores = new Set(proveedores.filas.filter(({ v }) => primero(v, 'nombre')).flatMap(({ v }) => separarTags(primero(v, 'tag'))).filter((n) => /^\d{8}$/.test(n)));
   const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
-    if (esMarcadorVacio(celdaTag)) celdaTag = ''; // "N/A" o "S/N" no se parten por la barra
-    const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter((x) => x && !esMarcadorVacio(x));
+    const lista = separarTags(celdaTag);
     if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG: el titular se importa sin TAG.', tag: '' }); return; }
     const primer = interpretarVehiculos(vehiculo)[0];
     const placas = primer?.placas ?? '';
@@ -269,6 +277,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const marcaDelTag = primer && !primer.placas ? primer.marcaModelo : '';
     for (const n of lista) {
       if (!/^\d{8}$/.test(n)) { corregir(nombreHoja, numeroFila, 'El TAG no tiene 8 dígitos y no se convirtió.', n); continue; }
+      if (nombreHoja === 'RESIDENTES' && tagsDeProveedores.has(n)) { reporte.tagsRepetidos++; corregir(nombreHoja, numeroFila, 'El TAG también está en proveedores; se queda con el proveedor.', n); continue; }
       if (numerosVistos.has(n)) { reporte.tagsRepetidos++; corregir(nombreHoja, numeroFila, 'El TAG ya apareció en otra fila y se omitió.', n); continue; }
       numerosVistos.add(n);
       tagsFilas.push([n, titular, lista.length === 1 ? placas : '', pagadoHasta ?? '', estatus, lista.length === 1 ? marcaDelTag : '']);

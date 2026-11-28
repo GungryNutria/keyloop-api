@@ -239,6 +239,36 @@ describe('lista de correcciones para Aron', () => {
   });
 });
 
+describe('TAG en residentes y en proveedores (decisión 2026-11-28)', () => {
+  it('gana proveedores; el de residentes se omite con su corrección, sin cambiar las claves de titulares; escolares sigue con "gana el primero"', async () => {
+    const libro = new ExcelJS.Workbook();
+    const res = libro.addWorksheet('RESIDENTES');
+    res.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG']);
+    res.addRow(['Rita Ficticia', '8710000041', 'Calle Uno', '60000001']); // también en proveedores
+    res.addRow(['Rita Ficticia', '8710000041', 'Calle Uno', '60000002']); // solo residente
+    res.addRow(['Rosa Ficticia', '8710000042', 'Calle Uno', '60000003']); // también en escolares: gana el residente
+    const prov = libro.addWorksheet('proveedores');
+    prov.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG']);
+    prov.addRow(['Pablo Ficticio', '8710000043', 'Calle Uno', '60000001; 60000004']);
+    prov.addRow(['Pablo Dos Ficticio', '8710000044', 'Calle Uno', '60000004']); // misma hoja: gana la primera fila
+    const esc = libro.addWorksheet('ESCOLAR 2026');
+    esc.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'STATUS']);
+    esc.addRow(['Elena Ficticia', '8710000045', 'Calle Uno', '60000003', 'OK']);
+    const { plantilla, reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
+    const filas = await leerArchivo(plantilla, 'plantilla.xlsx');
+    const tags = Object.fromEntries(filas.filter((f) => f.hoja === 'Tags').map((f) => [f.v.numero, f.v.titular]));
+    expect(tags).toEqual({
+      '60000001': claveExterna('P', 'Pablo Ficticio', '8710000043'),
+      '60000002': claveExterna('R', 'Rita Ficticia', '8710000041'),
+      '60000003': claveExterna('R', 'Rosa Ficticia', '8710000042'),
+      '60000004': claveExterna('P', 'Pablo Ficticio', '8710000043'),
+    });
+    expect(filas.filter((f) => f.hoja === 'Titulares').map((f) => f.v.clave_externa)).toContain(claveExterna('R', 'Rita Ficticia', '8710000041')); // el titular no cambia
+    expect(csvCorrecciones(reporte.correcciones)).toContain('"RESIDENTES",2,"El TAG también está en proveedores; se queda con el proveedor.","60000001"');
+    expect(reporte.tagsRepetidos).toBe(3); // residentes/proveedores, proveedores/proveedores y escolares/residentes
+  });
+});
+
 describe('correo inválido y claves estables (campos opcionales, 2026-11-27)', () => {
   it('un correo mal escrito sale vacío y va a la lista de correcciones sin el correo; uno válido se normaliza', async () => {
     const libro = new ExcelJS.Workbook();
