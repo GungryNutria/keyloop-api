@@ -167,7 +167,9 @@ export class TitularFichaDto {
 
 export class HistorialTagDto {
   en!: string;
-  usuarioId!: string;
+  /** Nulo cuando el autor es una cuenta de residente (app). */
+  usuarioId!: string | null;
+  autor!: 'usuario' | 'residente';
   accion!: string;
   antes!: unknown;
   despues!: unknown;

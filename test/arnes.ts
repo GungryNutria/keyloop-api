@@ -40,8 +40,8 @@ export async function probar<T>(ds: DataSource, ctx: ContextoDb, fn: (m: EntityM
   try {
     await qr.startTransaction();
     await qr.query(
-      "SELECT set_config('app.empresa_id', $1, true), set_config('app.privadas', $2, true), set_config('app.privada_id', $3, true), set_config('app.rol', $4, true)",
-      [ctx.empresaId ?? '', `{${ctx.privadas.join(',')}}`, ctx.privadaId ?? '', ctx.rol ?? ''],
+      "SELECT set_config('app.empresa_id', $1, true), set_config('app.privadas', $2, true), set_config('app.privada_id', $3, true), set_config('app.rol', $4, true), set_config('app.titular_id', $5, true), set_config('app.cuenta_id', $6, true)",
+      [ctx.empresaId ?? '', `{${ctx.privadas.join(',')}}`, ctx.privadaId ?? '', ctx.rol ?? '', ctx.titularId ?? '', ctx.cuentaId ?? ''],
     );
     return await fn(qr.manager);
   } finally {

@@ -8,7 +8,10 @@ export interface ContextoDb {
   privadas: readonly string[];
   /** Privada activa (la que filtran las consultas operativas). */
   privadaId?: string | null;
-  rol?: 'operador' | 'administrador' | 'supervisor' | 'cajero';
+  rol?: 'operador' | 'administrador' | 'supervisor' | 'cajero' | 'residente';
+  /** Solo rol `residente`: el titular que eligió (`app.titular_id`) y su cuenta (`app.cuenta_id`). */
+  titularId?: string | null;
+  cuentaId?: string | null;
 }
 
 /**
@@ -22,8 +25,8 @@ export async function conContexto<T>(ds: DataSource, ctx: ContextoDb, fn: (manag
   try {
     await qr.startTransaction();
     await qr.query(
-      "SELECT set_config('app.empresa_id', $1, true), set_config('app.privadas', $2, true), set_config('app.privada_id', $3, true), set_config('app.rol', $4, true)",
-      [ctx.empresaId ?? '', `{${ctx.privadas.join(',')}}`, ctx.privadaId ?? '', ctx.rol ?? ''],
+      "SELECT set_config('app.empresa_id', $1, true), set_config('app.privadas', $2, true), set_config('app.privada_id', $3, true), set_config('app.rol', $4, true), set_config('app.titular_id', $5, true), set_config('app.cuenta_id', $6, true)",
+      [ctx.empresaId ?? '', `{${ctx.privadas.join(',')}}`, ctx.privadaId ?? '', ctx.rol ?? '', ctx.titularId ?? '', ctx.cuentaId ?? ''],
     );
     const resultado = await fn(qr.manager);
     await qr.commitTransaction();

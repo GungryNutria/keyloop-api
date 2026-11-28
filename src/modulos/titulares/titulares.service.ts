@@ -414,6 +414,6 @@ export class TitularesService {
   async historial(id: string): Promise<HistorialTagDto[]> {
     if (!(await this.m.existsBy(Tag, { id, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
     const filas = await this.m.find(Bitacora, { where: { entidad: 'tag', entidadId: id }, order: { id: 'DESC' } });
-    return filas.map((b) => ({ en: b.en.toISOString(), usuarioId: b.usuarioId, accion: b.accion, antes: b.antes, despues: b.despues, motivo: b.motivo }));
+    return filas.map((b) => ({ en: b.en.toISOString(), usuarioId: b.usuarioId, autor: b.cuentaResidenteId ? 'residente' : 'usuario', accion: b.accion, antes: b.antes, despues: b.despues, motivo: b.motivo }));
   }
 }

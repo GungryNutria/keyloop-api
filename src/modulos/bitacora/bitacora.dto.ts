@@ -35,7 +35,9 @@ export class ConsultaBitacoraDto {
 export class EntradaBitacoraDto {
   id!: number;
   en!: string;
-  usuarioId!: string;
+  /** Nulo cuando el autor es una cuenta de residente (app). */
+  usuarioId!: string | null;
+  autor!: 'usuario' | 'residente';
   autorizoId!: string | null;
   privadaId!: string | null;
   entidad!: string;
