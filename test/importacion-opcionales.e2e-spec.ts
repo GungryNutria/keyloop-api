@@ -166,7 +166,12 @@ describe('importación con opcionales y reimportación encima (AC-121, AC-122; R
     expect(previa.body.tags.find((t: { numero: string }) => t.numero === '70000005')).toMatchObject({ accion: 'actualizada', pagadoHasta: '2026-10' }); // aún sin cobros
     const cobro = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 9000, titularId: titular.id, renglones: [{ tagId: antes.id, esquema: 'mensual', meses: 1 }] }).set('Idempotency-Key', 'cobro-d');
     expect([cobro.status, cobro.body.tags[0].pagadoHastaNuevo]).toEqual([201, '2027-01']);
-    expect((await confirmar(previa.body.id)).status).toBe(200);
+    const antesConservados = previa.body.conteos.conservados; // el 70000002 de la prueba anterior ya cuenta; el 70000005 aún no
+    const confirmada = await confirmar(previa.body.id);
+    expect(confirmada.status).toBe(200);
+    // El resumen de la confirmación cuenta el TAG cobrado como conservado, no como actualizado
+    expect(confirmada.body.conteos).toMatchObject({ conservados: antesConservados + 1, actualizadas: previa.body.conteos.actualizadas - 1, sinCambios: previa.body.conteos.sinCambios + 1 });
+    expect((await e.api('admin.demo').get(`${V}/importaciones`)).body.find((i: { id: string }) => i.id === previa.body.id).conteos).toEqual(confirmada.body.conteos); // el historial guarda lo real
     const despues = (await ficha(titular.id)).tags.find((t: { numero: string }) => t.numero === '70000005');
     expect(despues).toMatchObject({ pagadoHasta: '2027-01', estadoAdmin: 'activo' });
   });

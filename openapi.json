@@ -4823,6 +4823,36 @@
           "anuladoMotivo": {
             "type": "string",
             "nullable": true
+          },
+          "anuladoPor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          },
+          "anuladoAutorizoPor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
           }
         },
         "required": [
@@ -4846,7 +4876,9 @@
           "referencia",
           "observaciones",
           "anuladoEn",
-          "anuladoMotivo"
+          "anuladoMotivo",
+          "anuladoPor",
+          "anuladoAutorizoPor"
         ]
       },
       "ResultadoBusquedaDto": {
@@ -5051,6 +5083,9 @@
           },
           "creadaEn": {
             "type": "string"
+          },
+          "autorizable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5066,7 +5101,8 @@
           "resueltaPor",
           "resueltaEn",
           "motivoRechazo",
-          "creadaEn"
+          "creadaEn",
+          "autorizable"
         ]
       },
       "ListaSolicitudesDto": {
@@ -5107,6 +5143,36 @@
           }
         }
       },
+      "TotalOrganizacionDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "organizacion": {
+            "type": "string"
+          },
+          "filas": {
+            "type": "number"
+          },
+          "tags": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "organizacion",
+          "filas",
+          "tags"
+        ]
+      },
       "CambioCargaDto": {
         "type": "object",
         "properties": {
@@ -5144,6 +5210,12 @@
           "tags": {
             "type": "number"
           },
+          "porOrganizacion": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TotalOrganizacionDto"
+            }
+          },
           "entran": {
             "type": "array",
             "items": {
@@ -5161,6 +5233,7 @@
           "cargaAnteriorId",
           "filas",
           "tags",
+          "porOrganizacion",
           "entran",
           "salen"
         ]

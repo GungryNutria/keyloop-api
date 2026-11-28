@@ -484,6 +484,16 @@ export class ImportacionService {
     // El vehículo solo se llena si estaba vacío; un TAG con cobros en Keyloop conserva su pagado hasta y su estado.
     const vehiculoDe = (t: PlanTag, titularId: string): string | null =>
       elegirVehiculo(vehiculosPorTitular.get(titularId) ?? [], t.placas, t.marcaModelo)?.id ?? null;
+    // Un TAG que la vista previa daba por actualizado y se cobró desde entonces queda conservado: la confirmación lo cuenta como tal.
+    const aActualizar = plan.tags.filter((t) => t.accion === 'actualizada');
+    const cobrados: { numero: string; pagado_hasta: string | null; estado_admin: string }[] = aActualizar.length
+      ? await this.m.query(`SELECT numero, pagado_hasta::text AS pagado_hasta, estado_admin FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND ${CON_COBROS}`, [this.privadaId, aActualizar.map((t) => t.numero)])
+      : [];
+    const porNumero = new Map(aActualizar.map((t) => [t.numero, t]));
+    const nuevosConservados = cobrados.filter((c) => {
+      const t = porNumero.get(c.numero) as PlanTag;
+      return (c.pagado_hasta?.slice(0, 7) ?? null) !== t.pagadoHasta || c.estado_admin !== t.estadoAdmin;
+    }).length;
     await lotes(plan.tags.filter((t) => t.accion === 'nueva' || t.accion === 'actualizada'), (parte) =>
       upsert(
         'tags',
@@ -504,8 +514,9 @@ export class ImportacionService {
       await this.m.query('UPDATE tags SET estatus_excel = $1, vehiculo_id = COALESCE(vehiculo_id, $2) WHERE privada_id = $3 AND numero = $4', [t.estatus, vehiculoDe(t, idsTitular.get(t.titular) as string), this.privadaId, t.numero]);
     }
 
-    const conteos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
-    await this.m.update(Importacion, { id }, { estado: 'confirmada', confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    const previos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
+    const conteos: ConteosResumen = { ...previos, actualizadas: previos.actualizadas - nuevosConservados, sinCambios: previos.sinCambios + nuevosConservados, conservados: previos.conservados + nuevosConservados };
+    await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos } });
     return { id, estado: 'confirmada', conteos };
   }

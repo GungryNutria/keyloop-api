@@ -55,6 +55,10 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
   it('AC-50: una carga en un paso, con las 10 columnas en el orden de REQ-68 y solo los TAGs en OK, AVISAR o MOROSO', async () => {
     const previa = await e.api('super.norte').post(`${V}/cargas/vista-previa`);
     expect([previa.body.cargaAnteriorId, previa.body.tags, previa.body.filas]).toEqual([null, 6, 6]);
+    const org = previa.body.porOrganizacion as { tipo: string; organizacion: string; filas: number; tags: number }[];
+    expect(org.map((x) => x.tipo)).toEqual(['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial']); // siempre los cinco
+    expect([org.reduce((a, x) => a + x.filas, 0), org.reduce((a, x) => a + x.tags, 0)]).toEqual([6, 6]); // la suma cuadra con el total
+    expect(org.map((x) => [x.tipo, x.organizacion, x.filas, x.tags])).toEqual([['residente', 'Residente', 2, 2], ['proveedor', 'Proveedor', 1, 1], ['escolar', 'Escolar', 1, 1], ['visita_programada', 'Visitas Programadas', 1, 1], ['personal_especial', 'Personal Especial', 1, 1]]);
     expect(previa.body.entran.map((x: { numero: string; motivo: string }) => [x.numero, x.motivo]).sort()).toEqual([
       ['10000001', 'nuevo'], ['10000003', 'nuevo'], ['10000010', 'nuevo'], ['10000020', 'nuevo'], ['10000040', 'nuevo'], ['10000050', 'nuevo'],
     ]);

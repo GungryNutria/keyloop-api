@@ -203,4 +203,8 @@ export class TicketDetalleDto extends VistaPreviaDto {
   observaciones!: string | null;
   anuladoEn!: string | null;
   anuladoMotivo!: string | null;
+  /** Quién solicitó la anulación; nulo si el ticket no está anulado. */
+  anuladoPor!: { id: string; nombre: string } | null;
+  /** Quién la autorizó; nulo si el ticket no está anulado. */
+  anuladoAutorizoPor!: { id: string; nombre: string } | null;
 }
