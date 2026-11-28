@@ -37,11 +37,16 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     expect((await solicitar('caja.norte', t.id, 'otra vez')).body.codigo).toBe('SOLICITUD_PENDIENTE');
 
     expect((await aprobar('caja.norte', s.body.solicitudId)).status).toBe(403); // no puede autorizar su propia solicitud
+    const autorizable = async (u: string, id: string) => (await e.api(u).get(`${V}/solicitudes?estado=pendiente`)).body.items.find((x: { id: string }) => x.id === id)?.autorizable;
+    expect([await autorizable('caja.norte', s.body.solicitudId), await autorizable('super.norte', s.body.solicitudId), await autorizable('admin.demo', s.body.solicitudId)]).toEqual([false, true, true]);
     const ok = await aprobar('super.norte', s.body.solicitudId);
     expect([ok.status, ok.body.estado, ok.body.resueltaPor.nombre]).toEqual([200, 'aprobada', 'super.norte']);
 
     const anulado = (await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body;
     expect([anulado.estado, anulado.anuladoMotivo]).toEqual(['anulado', 'monto equivocado']);
+    expect([anulado.anuladoPor.nombre, anulado.anuladoAutorizoPor.nombre]).toEqual(['caja.norte', 'super.norte']);
+    expect((await e.api('super.norte').get(`${V}/solicitudes?estado=aprobada`)).body.items.find((x: { id: string }) => x.id === s.body.solicitudId).autorizable).toBe(false); // resuelta: ya no
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body.anuladoPor.id).toBe(e.ids.usuarios['caja.norte']);
     expect((await ficha(e.ids.titulares.maria)).tags.map((x: { pagadoHasta: string; estadoCobranza: string }) => [x.pagadoHasta, x.estadoCobranza])).toEqual([['2026-11', 'MOROSO'], ['2026-09', 'SUSPENDER']]);
 
     const log = await e.api('super.norte').get(`${V}/bitacora?entidad=ticket&entidadId=${t.id}`);
@@ -88,6 +93,8 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     const t = await cobrar('super.norte', { titularId: e.ids.titulares.jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 1 }] }, 11500);
     const pedida = await solicitar('caja.norte', t.id, 'el cliente se arrepintió'); // la solicita un cajero que no cobró
     expect(pedida.status).toBe(201);
+    const quien = async (u: string) => (await e.api(u).get(`${V}/solicitudes?estado=pendiente`)).body.items.find((x: { id: string }) => x.id === pedida.body.solicitudId).autorizable;
+    expect([await quien('super.norte'), await quien('admin.demo')]).toEqual([false, true]); // lo cobrado por un supervisor: solo el administrador
     const mismo = await aprobar('super.norte', pedida.body.solicitudId);
     expect([mismo.status, mismo.body.codigo]).toEqual([422, 'AUTORIZADOR_INVALIDO']);
     const admin = await aprobar('admin.demo', pedida.body.solicitudId);
@@ -100,6 +107,7 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     const t = await cobrar('admin.demo', { titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }] }, 9000);
     const s = await solicitar('admin.demo', t.id, 'prueba');
     expect(s.status).toBe(201);
+    expect((await e.api('admin.demo').get(`${V}/solicitudes?estado=pendiente`)).body.items.find((x: { id: string }) => x.id === s.body.solicitudId).autorizable).toBe(false); // la pidió él
     expect((await aprobar('admin.demo', s.body.solicitudId)).body.codigo).toBe('AUTORIZADOR_INVALIDO');
     expect((await aprobar('caja2.norte', s.body.solicitudId)).status).toBe(403);
     expect((await aprobar('super.norte', s.body.solicitudId)).status).toBe(200);
@@ -115,7 +123,8 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     expect([r.status, r.body.estado, r.body.motivoRechazo]).toEqual([200, 'rechazada', 'El monto está bien']);
 
     const mias = await e.api('caja.norte').get(`${V}/solicitudes?estado=rechazada`);
-    expect(mias.body.items[0]).toMatchObject({ ticketId: t.id, motivoRechazo: 'El monto está bien', estado: 'rechazada' });
+    expect(mias.body.items[0]).toMatchObject({ ticketId: t.id, motivoRechazo: 'El monto está bien', estado: 'rechazada', autorizable: false });
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body).toMatchObject({ anuladoPor: null, anuladoAutorizoPor: null }); // sin anular, sin nombres
     expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body.estado).toBe('vigente');
     expect((await solicitar('caja.norte', t.id, 'otra vez')).status).toBe(201); // después de un rechazo se puede volver a pedir
   });

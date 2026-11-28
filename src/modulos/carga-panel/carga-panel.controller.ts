@@ -6,13 +6,13 @@ import type { Config } from '../../comun/config';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
-import { armarCarga, CATEGORIAS_POR_OMISION, CategoriasCarga, TagDeCarga } from '../../core/carga-panel';
+import { armarCarga, CATEGORIAS_POR_OMISION, CategoriasCarga, TAGS_POR_FILA, TagDeCarga } from '../../core/carga-panel';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CargaPanel, CargaPanelTag, PanelPersona, Privada, Tag, Titular, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { CambioCargaDto, CargaDto, CargaGeneradaDto, ResumenCargaDto } from './carga-panel.dto';
+import { CambioCargaDto, CargaDto, CargaGeneradaDto, ResumenCargaDto, TotalOrganizacionDto } from './carga-panel.dto';
 import { escribirCarga, EXTENSION_CARGA, TIPO_ARCHIVO_CARGA } from './escritor-xlsx';
 
 const LOTE = 2000;
@@ -61,6 +61,14 @@ export class CargaPanelService {
     };
     const { filas, personasNuevas } = armarCarga(tags.map((x) => ({ titularId: x.titular_id, tipo: x.tipo, numero: x.numero })), p.organizacionCarga, personas, categorias);
 
+    const tipos = Object.keys(categorias.organizacion) as TagDeCarga['tipo'][];
+    const porOrganizacion: TotalOrganizacionDto[] = tipos.map((tipo) => {
+      const porTitular = new Map<string, number>();
+      for (const x of tags) if (x.tipo === tipo) porTitular.set(x.titular_id, (porTitular.get(x.titular_id) ?? 0) + 1);
+      const numeros = [...porTitular.values()];
+      return { tipo, organizacion: categorias.organizacion[tipo], filas: numeros.reduce((a, n) => a + Math.ceil(n / TAGS_POR_FILA), 0), tags: numeros.reduce((a, n) => a + n, 0) };
+    });
+
     const anterior = await this.m.findOne(CargaPanel, { where: { privadaId: this.privadaId }, order: { generadaEn: 'DESC', id: 'DESC' }, select: { id: true, generadaEn: true } });
     const previos = anterior ? await this.m.find(CargaPanelTag, { where: { cargaId: anterior.id } }) : [];
     const ahora = new Set(tags.map((x) => x.id));
@@ -80,13 +88,13 @@ export class CargaPanelService {
       return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo };
     });
     const porNumero = (a: CambioCargaDto, b: CambioCargaDto) => a.numero.localeCompare(b.numero);
-    return { filas, tags, personasNuevas, anteriorId: anterior?.id ?? null, entran: entran.sort(porNumero), salen: salen.sort(porNumero) };
+    return { filas, tags, porOrganizacion, personasNuevas, anteriorId: anterior?.id ?? null, entran: entran.sort(porNumero), salen: salen.sort(porNumero) };
   }
 
   /** El resumen de altas y bajas respecto a la carga anterior, antes de descargar (REQ-71). */
   async vistaPrevia(): Promise<ResumenCargaDto> {
     const c = await this.calcular();
-    return { cargaAnteriorId: c.anteriorId, filas: c.filas.length, tags: c.tags.length, entran: c.entran, salen: c.salen };
+    return { cargaAnteriorId: c.anteriorId, filas: c.filas.length, tags: c.tags.length, porOrganizacion: c.porOrganizacion, entran: c.entran, salen: c.salen };
   }
 
   async generar(): Promise<CargaGeneradaDto> {

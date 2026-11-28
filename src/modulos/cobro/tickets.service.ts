@@ -36,6 +36,9 @@ export class TicketsService {
       this.m.findOneByOrFail(Usuario, { id: t.cajeroId }),
       this.m.find(TicketRenglon, { where: { ticketId: id } }),
     ]);
+    const idsAnulacion = [t.anuladoPor, t.anuladoAutorizoPor].filter((x): x is string => !!x);
+    const anuladores = idsAnulacion.length ? await this.m.find(Usuario, { where: { id: In(idsAnulacion) } }) : [];
+    const persona = (uid: string | null) => (uid ? { id: uid, nombre: anuladores.find((u) => u.id === uid)?.nombre ?? '' } : null);
     const tagIds = [...new Set(renglones.map((r) => r.tagId).filter((x): x is string => !!x))];
     const tags = tagIds.length ? await this.m.find(Tag, { where: { id: In(tagIds) } }) : [];
     const numero = (tagId: string | null) => tags.find((x) => x.id === tagId)?.numero ?? null;
@@ -91,6 +94,8 @@ export class TicketsService {
       observaciones: t.observaciones,
       anuladoEn: t.anuladoEn?.toISOString() ?? null,
       anuladoMotivo: t.anuladoMotivo,
+      anuladoPor: persona(t.anuladoPor),
+      anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
       renglones: vista,
       tags: resultado,
       subtotalCentavos: t.subtotalCentavos,

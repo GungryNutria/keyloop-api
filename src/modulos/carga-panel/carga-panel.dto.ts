@@ -6,11 +6,21 @@ export class CambioCargaDto {
   motivo!: string;
 }
 
+export class TotalOrganizacionDto {
+  tipo!: 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
+  /** Categoría de `*Organization` de ese tipo (segunda parte, p. ej. `Residente`). */
+  organizacion!: string;
+  filas!: number;
+  tags!: number;
+}
+
 export class ResumenCargaDto {
   /** Carga contra la que se compara; nulo en la primera. */
   cargaAnteriorId!: string | null;
   filas!: number;
   tags!: number;
+  /** Filas y TAGs por tipo de titular, los cinco tipos siempre (en cero si no hay); su suma es `filas` y `tags`. */
+  porOrganizacion!: TotalOrganizacionDto[];
   entran!: CambioCargaDto[];
   salen!: CambioCargaDto[];
 }

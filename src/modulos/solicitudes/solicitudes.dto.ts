@@ -53,6 +53,8 @@ export class SolicitudDto {
   resueltaEn!: string | null;
   motivoRechazo!: string | null;
   creadaEn!: string;
+  /** `true` si la solicitud está pendiente y el usuario de la sesión puede aprobarla o rechazarla (rol y regla de dos personas). */
+  autorizable!: boolean;
 }
 
 export class ListaSolicitudesDto {
