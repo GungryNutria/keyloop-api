@@ -47,6 +47,7 @@ La configuración se valida al arrancar y falla con todos los problemas juntos. 
 | `npm run db:migrar` | aplica las migraciones con `DATABASE_URL_MIGRACIONES` |
 | `npm run sembrar:f1` | siembra el escenario ficticio F1 con `DATABASE_URL` (rol de la app), con ts-node (desarrollo); se niega con `APP_ENV=production` |
 | `npm run sembrar:f1:dist` | lo mismo con el archivo compilado `dist/sembrar-f1.js`, sin ts-node (así corre dentro de la imagen) |
+| `npm run sembrar:f1r` / `sembrar:f1r:dist` | agrega a una base que ya tiene F1 la extensión ficticia F1-R de la app de residentes (spec 002): correos de María (`maria.ejemplo@example.com`, cuenta con contraseña `demo-f1r-no-real`) y de Ana (`ana.prueba@example.com`, sin cuenta: se activa con código), los TAGs `10000005` y `10000006`, y el vehículo "Sedán Demo" sin placas. Se puede repetir sin duplicar; se niega con `APP_ENV=production` |
 
 `synchronize` es siempre `false`: el esquema solo cambia con migraciones.
 
