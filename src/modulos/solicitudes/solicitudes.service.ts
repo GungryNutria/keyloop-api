@@ -211,9 +211,15 @@ export class SolicitudesService {
     const s = this.contexto.sesion();
     const nuevo = await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id = :id', { id: sol.tagId }).getOneOrFail();
     if (nuevo.estadoAdmin !== 'pendiente_activar') throw new ErrorApi(409, 'TAG_NO_PENDIENTE', 'El TAG nuevo ya no está pendiente de activar.', { detalles: { estadoAdmin: nuevo.estadoAdmin } });
-    await this.m.update(Tag, { id: nuevo.id }, { estadoAdmin: 'activo', motivoEstado: 'Reposición', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    await this.bitacora.registrar({ entidad: 'tag', entidadId: nuevo.id, privadaId: this.privadaId, accion: 'activar', antes: { estadoAdmin: 'pendiente_activar' }, despues: { estadoAdmin: 'activo' }, motivo: 'reposición' });
+    // Los meses cobrados junto con la reposición se aplicaron al TAG anterior (el nuevo no es cobrable mientras está pendiente): al activar pasan al nuevo.
     const anterior = nuevo.reponeATagId ? await this.m.findOneBy(Tag, { id: nuevo.reponeATagId }) : null;
+    const pagadoHasta = anterior?.pagadoHasta ?? nuevo.pagadoHasta;
+    await this.m.update(Tag, { id: nuevo.id }, { estadoAdmin: 'activo', motivoEstado: 'Reposición', pagadoHasta, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    const mes = (x: string | null): string | null => (x ? normalizarMes(x) : null);
+    await this.bitacora.registrar({
+      entidad: 'tag', entidadId: nuevo.id, privadaId: this.privadaId, accion: 'activar',
+      antes: { estadoAdmin: 'pendiente_activar', pagadoHasta: mes(nuevo.pagadoHasta) }, despues: { estadoAdmin: 'activo', pagadoHasta: mes(pagadoHasta) }, motivo: 'reposición',
+    });
     if (anterior && anterior.estadoAdmin !== 'cancelado') {
       await this.m.update(Tag, { id: anterior.id }, { estadoAdmin: 'cancelado', motivoEstado: 'reposición', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
       await this.bitacora.registrar({ entidad: 'tag', entidadId: anterior.id, privadaId: this.privadaId, accion: 'cancelar', antes: { estadoAdmin: anterior.estadoAdmin }, despues: { estadoAdmin: 'cancelado' }, motivo: 'reposición' });
