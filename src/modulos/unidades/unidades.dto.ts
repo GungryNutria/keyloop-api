@@ -3,7 +3,8 @@ import { TagVistaDto } from '../titulares/titulares.dto';
 
 export class CrearUnidadDto {
   @IsUUID() calleId!: string;
-  @IsOptional() @IsString() @MaxLength(40) edificio?: string;
+  /** Obligatorio en el alta manual (Q-43); la importación lo sigue aceptando vacío. */
+  @IsString() @MaxLength(40) edificio!: string;
   @IsString() @MaxLength(40) interior!: string;
 }
 

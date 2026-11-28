@@ -57,6 +57,9 @@ export class UnidadesService {
   async crear(d: CrearUnidadDto): Promise<UnidadCreadaDto> {
     const s = this.contexto.sesion();
     const datos = await this.datos(d.calleId, d.edificio, d.interior);
+    if (normalizarEdificio(d.edificio) === '') {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'edificio', codigo: 'invalido', mensaje: 'El edificio es obligatorio.' }] });
+    }
     await this.sinDuplicado(datos.clave);
     const id = (await this.m.insert(Unidad, { ...datos, empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId })).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { clave: datos.clave } });
@@ -66,6 +69,10 @@ export class UnidadesService {
   async editar(id: string, d: EditarUnidadDto): Promise<UnidadCreadaDto> {
     const actual = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
     if (!actual) throw NO_ENCONTRADO();
+    // Como en el alta (Q-43): si se manda el edificio, no puede ir vacío. Las unidades importadas sin edificio siguen editables sin tocarlo.
+    if (d.edificio !== undefined && normalizarEdificio(d.edificio) === '') {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'edificio', codigo: 'invalido', mensaje: 'El edificio es obligatorio.' }] });
+    }
     const datos = await this.datos(d.calleId ?? actual.calleId, d.edificio ?? actual.edificio, d.interior ?? actual.interior);
     await this.sinDuplicado(datos.clave, id);
     await this.m.update(Unidad, { id }, { ...datos, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });

@@ -88,11 +88,11 @@ export class Vehiculo extends Operativa {
   @Column({ type: 'text', nullable: true })
   marcaModelo!: string | null;
 
-  @Column('text')
-  placas!: string;
+  @Column({ type: 'text', nullable: true })
+  placas!: string | null;
 
-  @Column('text')
-  placasNorm!: string;
+  @Column({ type: 'text', nullable: true })
+  placasNorm!: string | null;
 }
 
 @Entity('marbetes')

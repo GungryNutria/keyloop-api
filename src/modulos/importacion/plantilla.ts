@@ -11,8 +11,9 @@ export const PLANTILLA: Record<Hoja, { columnas: string[]; obligatorias: string[
     columnas: ['clave_externa', 'tipo', 'nombre', 'celular', 'correo', 'calle', 'edificio', 'interior', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'],
     obligatorias: ['clave_externa', 'tipo', 'nombre'],
   },
-  Vehiculos: { columnas: ['titular', 'marca_modelo', 'placas'], obligatorias: ['titular', 'marca_modelo', 'placas'] },
-  Tags: { columnas: ['numero', 'titular', 'placas', 'pagado_hasta', 'estatus'], obligatorias: ['numero', 'titular'] },
+  // Campos opcionales (2026-11-27): el vehículo solo exige su titular (marca y placas se advierten si faltan las dos); `marca_modelo` de Tags solo liga el TAG a un vehículo sin placas.
+  Vehiculos: { columnas: ['titular', 'marca_modelo', 'placas'], obligatorias: ['titular'] },
+  Tags: { columnas: ['numero', 'titular', 'placas', 'pagado_hasta', 'estatus', 'marca_modelo'], obligatorias: ['numero', 'titular'] },
 };
 
 export const HOJAS = Object.keys(PLANTILLA) as Hoja[];
@@ -82,7 +83,8 @@ function hojaDeCsv(cabecera: string[], forzada?: string): Hoja {
     if (h) return h;
   }
   const columnas = cabecera.map(encabezado);
-  const mejor = HOJAS.map((h) => ({ h, n: PLANTILLA[h].obligatorias.filter((c) => columnas.includes(c)).length / PLANTILLA[h].obligatorias.length })).sort((a, b) => b.n - a.n)[0];
+  // Gana la hoja con todas sus obligatorias y, en empate, la que reconoce más columnas (Vehiculos y Tags comparten `titular`).
+  const mejor = HOJAS.map((h) => ({ h, n: PLANTILLA[h].obligatorias.filter((c) => columnas.includes(c)).length / PLANTILLA[h].obligatorias.length, k: PLANTILLA[h].columnas.filter((c) => columnas.includes(c)).length })).sort((a, b) => b.n - a.n || b.k - a.k)[0];
   if (mejor.n < 1) throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'No se reconoce el tipo de datos del CSV por sus encabezados.');
   return mejor.h;
 }
@@ -126,7 +128,7 @@ export async function construirPlantilla(): Promise<Buffer> {
     Calles: ['Calle Uno', 'UNO'],
     Titulares: ['R-0001', 'residente', 'María Ejemplo', '8710000001', '', 'Calle Uno', 'Torre B', '204', 'propietario', '', '', '', '', '', '', '', ''],
     Vehiculos: ['R-0001', 'Auto Demo', 'ABC-123-A'],
-    Tags: ['10000001', 'R-0001', 'ABC-123-A', '2026-11', 'OK'],
+    Tags: ['10000001', 'R-0001', 'ABC-123-A', '2026-11', 'OK', ''],
   };
   for (const hoja of HOJAS) {
     const ws = libro.addWorksheet(hoja);

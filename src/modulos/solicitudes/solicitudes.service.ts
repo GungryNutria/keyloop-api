@@ -99,7 +99,7 @@ export class SolicitudesService {
     const filas = await lista.orderBy('x.creadoEn', 'DESC').addOrderBy('x.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getMany();
     const pendientes = await base().andWhere("x.estado = 'pendiente'").getCount();
 
-    const usuarios = await this.m.find(Usuario, { where: { id: In([...new Set(filas.flatMap((f) => [f.solicitadaPor, f.resueltaPor]).filter((x): x is string => !!x))]) } });
+    const usuarios = await this.m.find(Usuario, { where: { id: In([...new Set(filas.flatMap((f) => [f.solicitadaPor, f.resueltaPor, f.registroDineroPor]).filter((x): x is string => !!x))]) } });
     const tickets = await this.m.find(Ticket, { where: { id: In(filas.map((f) => f.ticketId).filter((x): x is string => !!x)) } });
     const tags = await this.m.find(Tag, { where: { id: In(filas.map((f) => f.tagId).filter((x): x is string => !!x)) } });
     const persona = (id: string | null) => (id ? { id, nombre: usuarios.find((u) => u.id === id)?.nombre ?? '' } : null);
@@ -110,6 +110,7 @@ export class SolicitudesService {
         ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null,
         motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
         resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
+        autorizable: f.estado === 'pendiente' && this.razonNoAutorizable(f, usuarios.find((u) => u.id === f.registroDineroPor)?.rol) === null,
       })),
     };
   }
@@ -124,12 +125,20 @@ export class SolicitudesService {
     const sol = await this.m.createQueryBuilder(Solicitud, 'x').setLock('pessimistic_write').where('x.id = :id AND x.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!sol) throw NO_ENCONTRADO();
     if (sol.estado !== 'pendiente') throw new ErrorApi(409, 'SOLICITUD_RESUELTA', 'La solicitud ya se resolvió.', { detalles: { estado: sol.estado } });
-    const invalido = (mensaje: string) => new ErrorApi(422, 'AUTORIZADOR_INVALIDO', mensaje);
-    if (s.usuarioId === sol.solicitadaPor) throw invalido('Nadie autoriza lo que solicitó.');
-    if (s.usuarioId === sol.registroDineroPor) throw invalido('Nadie autoriza lo que cobró.');
     const cobrador = sol.registroDineroPor ? await this.m.findOneBy(Usuario, { id: sol.registroDineroPor }) : null;
-    if (cobrador?.rol === 'supervisor' && s.rol !== 'administrador') throw invalido('Lo cobrado por un supervisor lo autoriza un administrador.');
+    const razon = this.razonNoAutorizable(sol, cobrador?.rol);
+    if (razon) throw new ErrorApi(422, 'AUTORIZADOR_INVALIDO', razon);
     return sol;
+  }
+
+  /** Por qué el usuario de la sesión no puede autorizar la solicitud (principio 2, AC-71, AC-72); nulo si puede. */
+  private razonNoAutorizable(sol: Solicitud, rolCobrador: string | undefined): string | null {
+    const s = this.contexto.sesion();
+    if (!puede('tag.activarReposicion', s.rol)) return 'No tienes permiso para autorizar.';
+    if (s.usuarioId === sol.solicitadaPor) return 'Nadie autoriza lo que solicitó.';
+    if (s.usuarioId === sol.registroDineroPor) return 'Nadie autoriza lo que cobró.';
+    if (rolCobrador === 'supervisor' && s.rol !== 'administrador') return 'Lo cobrado por un supervisor lo autoriza un administrador.';
+    return null;
   }
 
   async aprobar(id: string, dto: AprobarDto): Promise<SolicitudDto> {

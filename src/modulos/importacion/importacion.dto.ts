@@ -10,9 +10,21 @@ export class ConteosDto {
   actualizadas!: number;
   sinCambios!: number;
   conError!: number;
+  /** Filas válidas con al menos una advertencia (REQ-127). */
+  conAdvertencia!: number;
+  /** TAGs con cobros en Keyloop que conservan su pagado hasta y su estado (REQ-128); también cuentan en `sinCambios`. */
+  conservados!: number;
 }
 
 export class ErrorFilaDto {
+  hoja!: string;
+  fila!: number;
+  columna!: string;
+  motivo!: string;
+}
+
+/** Un dato mal escrito que se importa vacío, o una fila que se omite; no bloquea la importación (REQ-127). */
+export class AdvertenciaFilaDto {
   hoja!: string;
   fila!: number;
   columna!: string;
@@ -36,13 +48,15 @@ export class TagImportadoDto {
   estatusExcel!: string | null;
   diferencia!: boolean;
   estadoAdmin!: string;
-  accion!: 'nueva' | 'actualizada' | 'sinCambios';
+  /** `conservado`: el TAG tiene cobros en Keyloop y no cambia su pagado hasta ni su estado (REQ-128). */
+  accion!: 'nueva' | 'actualizada' | 'sinCambios' | 'conservado';
 }
 
 export class ResumenImportacionDto {
   id!: string;
   conteos!: ConteosDto;
   errores!: ErrorFilaDto[];
+  advertencias!: AdvertenciaFilaDto[];
   unidadesNuevas!: string[];
   noNormalizadas!: NoNormalizadaDto[];
   tags!: TagImportadoDto[];

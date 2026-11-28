@@ -1157,6 +1157,46 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/completar": {
+      "post": {
+        "operationId": "TitularesController_completar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletarTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/baja": {
       "post": {
         "operationId": "TitularesController_baja_v1",
@@ -1296,6 +1336,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/EditarVehiculoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vehiculos"
+        ]
+      }
+    },
+    "/api/v1/vehiculos/{id}/completar": {
+      "post": {
+        "operationId": "VehiculosController_completar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletarVehiculoDto"
               }
             }
           }
@@ -3173,6 +3253,7 @@
         },
         "required": [
           "calleId",
+          "edificio",
           "interior"
         ]
       },
@@ -3201,7 +3282,8 @@
             "type": "string"
           },
           "placas": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -3481,7 +3563,8 @@
             "nullable": true
           },
           "placas": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "marbete": {
             "type": "string",
@@ -3681,20 +3764,24 @@
             "maxLength": 120
           },
           "celular": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "correo": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "unidadId": {
             "type": "string",
             "format": "uuid"
           },
           "tenencia": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "razonSocial": {
             "type": "string",
+            "nullable": true,
             "maxLength": 120
           },
           "conFactura": {
@@ -3702,25 +3789,67 @@
           },
           "escuela": {
             "type": "string",
+            "nullable": true,
             "maxLength": 120
           },
           "puesto": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "alumno": {
             "type": "string",
+            "nullable": true,
             "maxLength": 120
           },
           "nivel": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "dependenciaMotivo": {
             "type": "string",
+            "nullable": true,
             "maxLength": 200
           },
           "comentarios": {
             "type": "string",
+            "nullable": true,
             "maxLength": 500
+          }
+        }
+      },
+      "CompletarTitularDto": {
+        "type": "object",
+        "properties": {
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -3766,10 +3895,27 @@
         "properties": {
           "marcaModelo": {
             "type": "string",
+            "nullable": true,
             "maxLength": 80
           },
           "placas": {
             "type": "string",
+            "nullable": true,
+            "maxLength": 20
+          }
+        }
+      },
+      "CompletarVehiculoDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "nullable": true,
             "maxLength": 20
           }
         }
@@ -4677,6 +4823,36 @@
           "anuladoMotivo": {
             "type": "string",
             "nullable": true
+          },
+          "anuladoPor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          },
+          "anuladoAutorizoPor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
           }
         },
         "required": [
@@ -4700,7 +4876,9 @@
           "referencia",
           "observaciones",
           "anuladoEn",
-          "anuladoMotivo"
+          "anuladoMotivo",
+          "anuladoPor",
+          "anuladoAutorizoPor"
         ]
       },
       "ResultadoBusquedaDto": {
@@ -4905,6 +5083,9 @@
           },
           "creadaEn": {
             "type": "string"
+          },
+          "autorizable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4920,7 +5101,8 @@
           "resueltaPor",
           "resueltaEn",
           "motivoRechazo",
-          "creadaEn"
+          "creadaEn",
+          "autorizable"
         ]
       },
       "ListaSolicitudesDto": {
@@ -4961,6 +5143,36 @@
           }
         }
       },
+      "TotalOrganizacionDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "organizacion": {
+            "type": "string"
+          },
+          "filas": {
+            "type": "number"
+          },
+          "tags": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "organizacion",
+          "filas",
+          "tags"
+        ]
+      },
       "CambioCargaDto": {
         "type": "object",
         "properties": {
@@ -4998,6 +5210,12 @@
           "tags": {
             "type": "number"
           },
+          "porOrganizacion": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TotalOrganizacionDto"
+            }
+          },
           "entran": {
             "type": "array",
             "items": {
@@ -5015,6 +5233,7 @@
           "cargaAnteriorId",
           "filas",
           "tags",
+          "porOrganizacion",
           "entran",
           "salen"
         ]
@@ -5125,16 +5344,47 @@
           },
           "conError": {
             "type": "number"
+          },
+          "conAdvertencia": {
+            "type": "number"
+          },
+          "conservados": {
+            "type": "number"
           }
         },
         "required": [
           "nuevas",
           "actualizadas",
           "sinCambios",
-          "conError"
+          "conError",
+          "conAdvertencia",
+          "conservados"
         ]
       },
       "ErrorFilaDto": {
+        "type": "object",
+        "properties": {
+          "hoja": {
+            "type": "string"
+          },
+          "fila": {
+            "type": "number"
+          },
+          "columna": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hoja",
+          "fila",
+          "columna",
+          "motivo"
+        ]
+      },
+      "AdvertenciaFilaDto": {
         "type": "object",
         "properties": {
           "hoja": {
@@ -5207,7 +5457,8 @@
             "enum": [
               "nueva",
               "actualizada",
-              "sinCambios"
+              "sinCambios",
+              "conservado"
             ]
           }
         },
@@ -5235,6 +5486,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ErrorFilaDto"
+            }
+          },
+          "advertencias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdvertenciaFilaDto"
             }
           },
           "unidadesNuevas": {
@@ -5293,6 +5550,7 @@
           "id",
           "conteos",
           "errores",
+          "advertencias",
           "unidadesNuevas",
           "noNormalizadas",
           "tags",
