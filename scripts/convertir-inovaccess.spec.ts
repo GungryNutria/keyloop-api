@@ -382,3 +382,36 @@ describe('encabezados de mes sin año (como el Excel real)', () => {
     expect(reporte.mesesDetectados.residentes.primero).toMatch(/^\d{4}-\d{2}$/);
   });
 });
+
+describe('estatus y puesto que la importación no conoce (vista previa de producción, 2026-11-28)', () => {
+  async function libro(): Promise<Buffer> {
+    const l = new ExcelJS.Workbook();
+    const r = l.addWorksheet('RESIDENTES');
+    r.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'ESTATUS', '2026-11']);
+    r.addRow(['Ana Demo', '8710000001', 'Calle Uno', '60000001', 'CORRECTO', 1]);
+    r.addRow(['Beto Demo', '8710000002', 'Calle Uno', '60000002', 'ok', 1]);
+    r.addRow(['Cata Demo', '8710000003', 'Calle Uno', '60000003', 'NO RECIBIR PAGO | nota demo', 1]);
+    r.addRow(['Dani Demo', '8710000004', 'Calle Uno', '60000004', 'sacar', 1]);
+    const e = l.addWorksheet('ESCOLAR 2026');
+    e.addRow(['NOMBRE', 'TELEFONO', 'TAG', 'STATUS', 'PUESTO']);
+    e.addRow(['Eli Demo', '8710000005', '60000005', 'CORRECTO', 'Docente o personal escolar']);
+    e.addRow(['Fer Demo', '8710000006', '60000006', 'OK', 'PADRE DE FAMILIA']);
+    e.addRow(['Gus Demo', '8710000007', '60000007', 'OK', 'conserje']);
+    return Buffer.from(await l.xlsx.writeBuffer());
+  }
+
+  it('CORRECTO sale OK, una nota sale vacía con su corrección, y el puesto "docente o personal escolar" sale docente', async () => {
+    const { plantilla, reporte } = await convertir(await libro(), { cicloFin: '2027-07' });
+    const tablas = await leerArchivo(plantilla, 'plantilla.xlsx');
+    const tags = Object.fromEntries(tablas.filter((f) => f.hoja === 'Tags').map((f) => [f.v.numero, f.v]));
+    expect(Object.fromEntries(Object.entries(tags).map(([n, v]) => [n, v.estatus]))).toEqual({
+      '60000001': 'OK', '60000002': 'OK', '60000003': '', '60000004': 'SACAR', '60000005': 'OK', '60000006': 'OK', '60000007': 'OK',
+    });
+
+    const puestos = tablas.filter((f) => f.hoja === 'Titulares' && f.v.tipo === 'escolar').map((f) => f.v.puesto);
+    expect(puestos).toEqual(['docente', 'padre de familia', '']);
+    const motivos = reporte.correcciones.map((c) => `${c.hoja}:${c.fila}:${c.motivo.slice(0, 20)}`);
+    expect(motivos).toEqual(expect.arrayContaining(['RESIDENTES:4:El estatus no es OK,', 'ESCOLAR 2026:4:El puesto no es padr']));
+    expect(JSON.stringify(reporte.correcciones)).not.toMatch(/nota demo/);
+  });
+});
