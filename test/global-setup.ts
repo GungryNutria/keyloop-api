@@ -8,6 +8,7 @@ import { Acceso1795716600000 } from '../src/db/migraciones/1795716600000-acceso'
 import { Vigencia1795733061174 } from '../src/db/migraciones/1795733061174-vigencia';
 import { Anualidad1795733300000 } from '../src/db/migraciones/1795733300000-anualidad';
 import { Contrasena1795733500000 } from '../src/db/migraciones/1795733500000-contrasena';
+import { CamposOpcionales1795733600000 } from '../src/db/migraciones/1795733600000-campos-opcionales';
 import { Operador1795733400000 } from '../src/db/migraciones/1795733400000-operador';
 import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
 
@@ -62,7 +63,7 @@ export default async function globalSetup(): Promise<void> {
   process.env.TEST_DB_APP_URL = url('keyloop_app', 'app');
 
   const owner = crearDs(process.env.TEST_DB_OWNER_URL, 2);
-  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000] });
+  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000] });
   await owner.initialize();
   await owner.runMigrations({ transaction: 'each' });
   await owner.destroy();

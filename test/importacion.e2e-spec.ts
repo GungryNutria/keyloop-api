@@ -68,7 +68,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     await confirmar((await subir('base.xlsx', await xlsx({ Titulares: TITULARES, Calles: [['nombre', 'clave_corta'], ['Calle Uno', 'UNO']] }))).body.id); // el titular R-1 existe
     const r = await subir('tags.xlsx', await xlsx({ Tags: TAGS_10 }));
     expect(r.status).toBe(201);
-    expect(r.body.conteos).toEqual({ nuevas: 8, actualizadas: 0, sinCambios: 0, conError: 2 });
+    expect(r.body.conteos).toEqual({ nuevas: 8, actualizadas: 0, sinCambios: 0, conError: 2, conAdvertencia: 0, conservados: 0 });
     expect(r.body.errores).toEqual([
       { hoja: 'Tags', fila: 9, columna: 'numero', motivo: 'El TAG está repetido en el archivo.' },
       { hoja: 'Tags', fila: 10, columna: 'numero', motivo: 'El TAG debe tener exactamente 8 dígitos.' },
@@ -84,7 +84,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
   it('AC-24: al confirmar se crean 8 TAGs y queda el registro con 8 nuevos y 2 con error', async () => {
     const r = await subir('tags.xlsx', await xlsx({ Tags: TAGS_10 }));
     const ok = await confirmar(r.body.id);
-    expect([ok.status, ok.body.estado, ok.body.conteos]).toEqual([200, 'confirmada', { nuevas: 8, actualizadas: 0, sinCambios: 0, conError: 2 }]);
+    expect([ok.status, ok.body.estado, ok.body.conteos]).toEqual([200, 'confirmada', { nuevas: 8, actualizadas: 0, sinCambios: 0, conError: 2, conAdvertencia: 0, conservados: 0 }]);
     expect((await buscarTag('20000001')).titularNombre).toBe('Residente Uno');
     expect((await buscarTag('20000004')).titulo).toBe('TAG 20000004');
     expect((await buscarTag('2000001'))).toBeUndefined();
@@ -98,11 +98,11 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
 
   it('AC-25: reimportar el mismo archivo no duplica (0 nuevos, 8 sin cambios); si cambia el pagado hasta de una fila, 1 actualizado', async () => {
     const igual = await subir('tags.xlsx', await xlsx({ Tags: TAGS_10 }));
-    expect(igual.body.conteos).toEqual({ nuevas: 0, actualizadas: 0, sinCambios: 8, conError: 2 });
+    expect(igual.body.conteos).toEqual({ nuevas: 0, actualizadas: 0, sinCambios: 8, conError: 2, conAdvertencia: 0, conservados: 0 });
     expect((await confirmar(igual.body.id)).status).toBe(200);
     const cambio = TAGS_10.map((f) => (f[0] === '20000002' ? ['20000002', 'R-1', '2027-03', 'OK'] : f));
     const otra = await subir('tags-2.xlsx', await xlsx({ Tags: cambio }));
-    expect(otra.body.conteos).toEqual({ nuevas: 0, actualizadas: 1, sinCambios: 7, conError: 2 });
+    expect(otra.body.conteos).toEqual({ nuevas: 0, actualizadas: 1, sinCambios: 7, conError: 2, conAdvertencia: 0, conservados: 0 });
     await confirmar(otra.body.id);
     const f = await ficha((await buscarTag('20000002')).titularId);
     expect(f.tags.find((t: { numero: string }) => t.numero === '20000002').pagadoHasta).toBe('2027-03');
@@ -111,9 +111,16 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
   });
 
   it('un TAG que ya es de otro titular se reporta como error y no se mueve', async () => {
+    // R-2 ya existe en Keyloop (por su clave): su fila de TAG ajeno es error
+    await confirmar((await subir('r2.xlsx', await xlsx({ Titulares: [TITULARES[0], ['R-2', 'visita_programada', 'Otro', '8710000102']] }))).body.id);
     const r = await subir('robo.xlsx', await xlsx({ Titulares: [TITULARES[0], ['R-2', 'visita_programada', 'Otro', '8710000102']], Tags: [['numero', 'titular'], ['20000001', 'R-2'], ['20000099', 'R-2']] }));
     expect(r.body.errores).toEqual([expect.objectContaining({ hoja: 'Tags', fila: 2, columna: 'numero', motivo: expect.stringContaining('Residente Uno') })]);
-    expect(r.body.conteos).toMatchObject({ nuevas: 2, conError: 1 });
+    expect(r.body.conteos).toMatchObject({ nuevas: 1, conError: 1 });
+  });
+
+  it('REQ-128: un titular nuevo cuyos TAGs son de un titular que ya tiene otra fila es error ("ya corresponde a")', async () => {
+    const r = await subir('ancla-doble.xlsx', await xlsx({ Titulares: [...TITULARES, ['R-9', 'visita_programada', 'Duplicado', '8710000109']], Tags: [['numero', 'titular'], ['20000001', 'R-9']] }));
+    expect(r.body.errores).toEqual(expect.arrayContaining([expect.objectContaining({ hoja: 'Titulares', fila: 3, columna: 'clave_externa', motivo: expect.stringContaining('Residente Uno') })]));
   });
 
   it('AC-104: direcciones normalizadas: 2 unidades nuevas, una calle fuera del catálogo es error y reimportar no duplica unidades', async () => {
@@ -137,7 +144,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect(ficha204.titulares.map((x: { nombre: string }) => x.nombre).sort()).toEqual(['Dirección Dos', 'Dirección Uno']);
     const otra = await subir('dir.xlsx', await xlsx({ Calles: calles, Titulares: tit }));
     expect(otra.body.unidadesNuevas).toEqual([]);
-    expect(otra.body.conteos).toEqual({ nuevas: 0, actualizadas: 0, sinCambios: 2 + 3, conError: 1 });
+    expect(otra.body.conteos).toEqual({ nuevas: 0, actualizadas: 0, sinCambios: 2 + 3, conError: 1, conAdvertencia: 0, conservados: 0 });
     await confirmar(otra.body.id);
     expect((await e.api('caja.norte').get(`${V}/busqueda?q=${encodeURIComponent('tres b 204')}`)).body.resultados.filter((x: { tipo: string }) => x.tipo === 'unidad')).toHaveLength(1);
   });
@@ -179,7 +186,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect(f.ultimosTickets).toEqual([]);
   });
 
-  it('el celular es obligatorio en residente, proveedor y escolar; opcional en visita y personal especial, y si viene lleva 10 dígitos', async () => {
+  it('el celular es opcional en todos los tipos: vacío entra vacío, y uno mal escrito entra vacío con advertencia', async () => {
     const hoja: Fila[] = [
       ['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia', 'razon_social', 'alumno', 'nivel'],
       ['C-1', 'visita_programada', 'Visita Sin Celular', '', '', '', '', '', '', '', ''],
@@ -189,8 +196,9 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
       ['C-5', 'escolar', 'Escolar Sin Celular', '', '', '', '', '', '', 'Alumno', 'primaria'],
     ];
     const r = await subir('celular.xlsx', await xlsx({ Titulares: hoja }));
-    expect(r.body.errores.map((x: { fila: number; columna: string }) => [x.fila, x.columna])).toEqual([[4, 'celular'], [5, 'celular'], [6, 'celular']]);
-    expect(r.body.conteos).toMatchObject({ nuevas: 2, conError: 3 });
+    expect(r.body.errores).toEqual([]);
+    expect(r.body.advertencias).toEqual([{ hoja: 'Titulares', fila: 4, columna: 'celular', motivo: expect.stringContaining('871') }]);
+    expect(r.body.conteos).toMatchObject({ nuevas: 5, conError: 0, conAdvertencia: 1 });
   });
 
   it('AC-24: si el guardado falla a la mitad, no queda nada (se crean 0)', async () => {
@@ -215,9 +223,8 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     const r = await subir('plantilla-keyloop.xlsx', plantilla);
     expect(r.status).toBe(201);
     // "Sin Calle Demo" no tiene calle (y su TAG queda sin titular válido); el resto entra
-    // y "Repetido Demo", cuyo teléfono no es válido (el celular es obligatorio en residentes)
-    expect(r.body.errores.map((x: { hoja: string; columna: string }) => `${x.hoja}.${x.columna}`).sort()).toEqual(['Tags.titular', 'Titulares.calle', 'Titulares.celular']);
-    expect(r.body.conteos.conError).toBe(3);
+    expect(r.body.errores.map((x: { hoja: string; columna: string }) => `${x.hoja}.${x.columna}`).sort()).toEqual(['Tags.titular', 'Titulares.calle']);
+    expect(r.body.conteos.conError).toBe(2);
     expect(r.body.unidadesNuevas.sort()).toEqual(['DOS-12', 'DOS-13', 'DOS-14', 'DOS-30', 'DOS-31', 'UNO-LOCAL1']); // UNO-A-101 y UNO-B-204 ya existen en F1
     expect((await confirmar(r.body.id)).status).toBe(200);
     const maria = (await e.api('caja.norte').get(`${V}/busqueda?q=50000001`)).body.resultados[0];

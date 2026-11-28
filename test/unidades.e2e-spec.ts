@@ -31,13 +31,17 @@ describe('calles y unidades (AC-102, AC-103, REQ-111 a REQ-113)', () => {
     const calleSur = (await e.api('admin.demo').post(`${V}/calles`, { nombre: 'Calle Uno', claveCorta: 'UNO' })).body.id;
     const sur = await e.api('caja.sur').post(`${V}/unidades`, { calleId: calleSur, edificio: 'Torre B', interior: '204' });
     expect([sur.status, sur.body.clave]).toEqual([201, 'UNO-B-204']);
-    expect((await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleSur, interior: '1' })).status).toBe(404); // calle de otra privada
+    expect((await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleSur, edificio: 'A', interior: '1' })).status).toBe(404); // calle de otra privada
   });
 
-  it('una unidad nueva: clave sin edificio, interior obligatorio', async () => {
-    const casa = await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleNorte, interior: 'Casa 12' });
-    expect([casa.status, casa.body.clave]).toEqual([201, 'UNO-12']);
-    const sin = await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleNorte, interior: ' ' });
+  it('AC-52 (Q-43): en el alta manual de una unidad el edificio y el interior son obligatorios', async () => {
+    const casa = await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleNorte, edificio: 'Torre Z', interior: 'Casa 12' });
+    expect([casa.status, casa.body.clave]).toEqual([201, 'UNO-Z-12']);
+    for (const edificio of [undefined, '', '  ']) {
+      const sinEdificio = await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleNorte, ...(edificio === undefined ? {} : { edificio }), interior: '5' });
+      expect([sinEdificio.status, [...new Set(sinEdificio.body.campos.map((c: { campo: string }) => c.campo))]]).toEqual([400, ['edificio']]);
+    }
+    const sin = await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleNorte, edificio: 'Torre Z', interior: ' ' });
     expect([sin.status, sin.body.campos[0].campo]).toEqual([400, 'interior']);
   });
 

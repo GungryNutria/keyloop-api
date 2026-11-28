@@ -3,7 +3,7 @@ import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
-  BajaDto, CambiarEstadoTagDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, TagVistaDto, TitularFichaDto,
 } from './titulares.dto';
 import { TitularesService } from './titulares.service';
@@ -32,6 +32,15 @@ export class TitularesController {
   @ApiOkResponse({ type: TitularFichaDto })
   editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarTitularDto): Promise<TitularFichaDto> {
     return this.titulares.editar(id, d);
+  }
+
+  /** Solo escribe datos que hoy están vacíos (REQ-129); si alguno ya tenía valor, 409 `DATO_YA_CAPTURADO` y no se escribe nada. */
+  @Post(':id/completar')
+  @HttpCode(200)
+  @Permiso('titular.completar')
+  @ApiOkResponse({ type: TitularFichaDto })
+  completar(@Param('id', ParseUUIDPipe) id: string, @Body() d: CompletarTitularDto): Promise<TitularFichaDto> {
+    return this.titulares.completar(id, d);
   }
 
   @Post(':id/baja')
@@ -66,6 +75,15 @@ export class VehiculosController {
   @ApiOkResponse({ type: TitularFichaDto })
   editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarVehiculoDto): Promise<TitularFichaDto> {
     return this.titulares.editarVehiculo(id, d);
+  }
+
+  /** Completa la marca o las placas vacías (REQ-129); lo que ya tiene valor da 409 `DATO_YA_CAPTURADO`. */
+  @Post(':id/completar')
+  @HttpCode(200)
+  @Permiso('titular.completar')
+  @ApiOkResponse({ type: TitularFichaDto })
+  completar(@Param('id', ParseUUIDPipe) id: string, @Body() d: CompletarVehiculoDto): Promise<TitularFichaDto> {
+    return this.titulares.completarVehiculo(id, d);
   }
 }
 

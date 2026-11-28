@@ -21,6 +21,8 @@ export const MATRIZ = {
   'fiscales.editar': ['no', 'si', 'si', 'no'],
   'ticket.marcarFactura': ['si', 'si', 'si', 'no'],
   'titular.editar': ['no', 'si', 'si', 'no'],
+  // Completar un dato opcional que está vacío no cambia nada ya registrado: también lo hace el cajero (REQ-129).
+  'titular.completar': ['si', 'si', 'si', 'no'],
   'tag.estadoAdmin': ['no', 'si', 'si', 'no'],
   'tag.reponer': ['pendiente', 'si', 'si', 'no'],
   'tag.activarReposicion': ['no', 'autoriza', 'si', 'no'],

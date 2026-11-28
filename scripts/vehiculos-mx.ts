@@ -6,11 +6,12 @@
  * - Si no viene marca pero sí un modelo conocido (Tsuru, Aveo, Jetta...), la marca se infiere del modelo.
  * - Si no viene el modelo, el modelo queda igual a la marca.
  * - Las placas se detectan por el patrón de placa mexicana, van aparte y en mayúsculas.
- * - Lo que no se reconoce no se inventa: la marca queda nula.
+ * - Lo que no se reconoce no se inventa: la marca queda nula y `marcaModelo` conserva el texto original sin las placas.
  */
 import { normalizarTexto } from '../src/core/unidad';
 
-export const SIN_IDENTIFICAR = 'SIN IDENTIFICAR';
+/** Largo máximo de `marca_modelo` cuando la marca no se reconoce y se conserva el texto original (P-OPC-2). */
+export const MAX_TEXTO_ORIGINAL = 80;
 
 /** Marca canónica -> alias y errores de dedo típicos (ya normalizados: minúsculas, sin acentos, sin signos). */
 const MARCAS: Record<string, string[]> = {
@@ -119,7 +120,7 @@ export interface VehiculoInterpretado {
   /** Modelo; igual a la marca cuando no viene modelo; `null` si no hay marca. */
   modelo: string | null;
   origen: Origen;
-  /** Valor para la columna `marca_modelo` de la plantilla (obligatoria): "Marca Modelo", "Marca" si modelo = marca o SIN IDENTIFICAR. */
+  /** Valor para la columna `marca_modelo` de la plantilla: "Marca Modelo", "Marca" si modelo = marca o, si no se reconoció, el texto original sin las placas (hasta 80 caracteres; vacío si no queda texto). */
   marcaModelo: string;
   /** Texto original sin las placas (para avisar de lo no identificado). */
   texto: string;
@@ -237,7 +238,7 @@ export function interpretarVehiculo(entrada: string): VehiculoInterpretado {
     }
   }
 
-  if (!marca) return { placas, marca: null, modelo: null, origen, marcaModelo: SIN_IDENTIFICAR, texto };
+  if (!marca) return { placas, marca: null, modelo: null, origen, marcaModelo: texto.slice(0, MAX_TEXTO_ORIGINAL).trim(), texto };
   const modelo = modeloTokens.map(bonito).filter(Boolean).join(' ') || marca;
   return { placas, marca, modelo, origen, marcaModelo: modelo === marca ? marca : `${marca} ${modelo}`, texto };
 }

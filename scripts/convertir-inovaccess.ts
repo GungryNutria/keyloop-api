@@ -14,27 +14,32 @@
  * - REVISIÓN y DIF MESES se ignoran. El ESTATUS pasa tal cual (SACAR y CANCELAR fijan el estado administrativo al importar).
  * - `Vehiculo(s)`: varios separados por ; o /. Las placas se detectan por el patrón de placa mexicana y van aparte, en mayúsculas.
  *   La marca se identifica con un catálogo (alias y errores típicos, sin mayúsculas ni acentos; ver `vehiculos-mx.ts`); si no viene
- *   marca pero sí un modelo conocido, se infiere la marca; si no viene modelo, el modelo queda igual a la marca. Lo que no se
- *   reconoce queda como SIN IDENTIFICAR (la columna `marca_modelo` es obligatoria) y se reporta como advertencia. [H: Edgardo]
- *   Placa = última palabra alfanumérica de 4 a 8 caracteres con dígito que no sea año ni modelo con número; sin placa, el vehículo
- *   se carga con placas "SIN PLACAS" (un solo vehículo así por titular, porque la importación identifica por titular y placas).
+ *   marca pero sí un modelo conocido, se infiere la marca; si no viene modelo, el modelo queda igual a la marca. Una marca que no
+ *   se reconoce se conserva con el texto original sin las placas (hasta 80 caracteres) y se reporta como advertencia [P-OPC-2].
+ *   Placa = última palabra alfanumérica de 4 a 8 caracteres con dígito que no sea año ni modelo con número; sin placa, las placas
+ *   van vacías (ya no "SIN PLACAS"): la importación reconoce ese vehículo por titular, marca y orden. Un vehículo sin texto ni placas no se escribe.
+ * - Campos opcionales (2026-11-27): la `clave_externa` es estable: R-, P- o E- más los 12 primeros caracteres hexadecimales del sha256
+ *   de nombre y teléfono normalizados, así que dos versiones del Excel dan la misma clave al mismo titular aunque cambie el orden de
+ *   las filas. Un TAG que es el único de su fila y va con un vehículo sin placas lleva su `marca_modelo` en la hoja `Tags` (la
+ *   importación lo liga a ese vehículo). Un correo inválido sale vacío y va a la lista de correcciones.
  * - Encabezados de mes: AAAA-MM o el nombre del mes sin año (MARZO, ABRIL..., SEPT/SETIEMBRE; sin distinguir mayúsculas ni acentos). Sin año, el
  *   año sale de la secuencia (suma uno cuando el mes retrocede) anclada con `--ultimo-mes AAAA-MM` (mes de la última columna, obligatorio en ese
  *   caso). Las columnas deben ser consecutivas; si no, el script aborta. El reporte trae el rango detectado por hoja.
- * - `--lista-correcciones`: CSV (hoja, fila, motivo, tag) solo con lo que Aron debe corregir: TAG sin 8 dígitos o repetido, fila sin TAG y
- *   celular inválido. Sin nombres ni celulares.
- * - TODO: Verify: `RESIDENTES` no trae tenencia ni nivel escolar; se usa una columna TENENCIA / NIVEL si existe y, si no, `propietario`
- *   y vacío (el nivel vacío hará que la importación marque el error de esa fila).
+ * - `--lista-correcciones`: CSV (hoja, fila, motivo, tag) solo con lo que Aron debe corregir: TAG sin 8 dígitos o repetido, fila sin TAG,
+ *   celular inválido y correo inválido. Sin nombres, celulares ni correos.
+ *   Las celdas de correo, celular y TAG con "0", "-", N/A, S/N, NO, NINGUNO, SIN CORREO, SIN TEL... cuentan como vacías, sin advertencia de inválido.
+ * - `RESIDENTES` no trae tenencia ni nivel escolar: se usa una columna TENENCIA / NIVEL si existe y, si no, quedan vacías (no se inventa
+ *   la tenencia; un dato opcional vacío no es error en la importación).
  */
 import ExcelJS from 'exceljs';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { normalizarCorreo } from '../src/core/contacto';
 import { normalizarMes, sumarMeses } from '../src/core/meses';
 import { claveAgrupacionTitular, estadoAdminDesdeEstatus, pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
 import { normalizarTexto } from '../src/core/unidad';
 import { HOJAS, PLANTILLA } from '../src/modulos/importacion/plantilla';
 import { interpretarVehiculos } from './vehiculos-mx';
-
-export const SIN_PLACAS = 'SIN PLACAS';
 
 export interface Advertencia {
   hoja: string;
@@ -61,14 +66,16 @@ export interface Reporte {
   vehiculosMarcaInferida: number;
   /** De los vehículos: sin modelo, así que el modelo quedó igual a la marca (subconjunto de `vehiculosConMarca`). */
   vehiculosModeloIgualMarca: number;
-  /** De los vehículos: marca no reconocida (quedan como SIN IDENTIFICAR, con advertencia). */
+  /** De los vehículos: marca no reconocida (se conserva el texto original sin las placas, con advertencia). */
   vehiculosSinIdentificar: number;
-  /** De los vehículos: sin placas reconocibles; se cargan con placas "SIN PLACAS". */
+  /** De los vehículos: sin placas reconocibles; se cargan con las placas vacías. */
   vehiculosSinPlacas: number;
   calles: number;
   filasSinTag: number;
   tagsRepetidos: number;
   telefonosInvalidos: number;
+  /** Correos que no tienen un formato válido: salen vacíos y van a la lista de correcciones. */
+  correosInvalidos: number;
   filasConMesesAnterior: number;
   /** Rango de meses detectado en los encabezados de cada hoja. */
   mesesDetectados: { residentes: RangoMeses; proveedores: RangoMeses; escolares: RangoMeses };
@@ -170,10 +177,20 @@ const primero = (v: Record<string, Valor>, ...nombres: string[]): string => {
   return '';
 };
 
+const MARCADORES_VACIO = new Set(['0', '-', '--', '.', 'n/a', 'na', 's/n', 'sn', 'no', 'ninguno', 'sincorreo', 'sintel', 'sintelefono']);
+/** Marcadores de "no hay dato" (0, -, N/A, SIN CORREO...), sin distinguir mayúsculas, acentos ni espacios: cuentan como celda vacía. */
+export const esMarcadorVacio = (x: string): boolean => MARCADORES_VACIO.has(normalizarTexto(x).replace(/\s+/g, ''));
+
 function telefono(x: string): string | null {
+  if (esMarcadorVacio(x)) return null;
   let d = x.replace(/\D/g, '');
   if (d.length === 12 && d.startsWith('52')) d = d.slice(2);
   return d.length === 10 ? d : null;
+}
+
+/** Clave externa estable de un titular: no depende del orden de las filas del Excel (REQ-128). */
+export function claveExterna(prefijo: 'R' | 'P' | 'E', nombre: string, telefono: string): string {
+  return `${prefijo}-${createHash('sha256').update(claveAgrupacionTitular(nombre, telefono)).digest('hex').slice(0, 12)}`;
 }
 
 function claveCorta(nombre: string, usadas: Set<string>): string {
@@ -196,7 +213,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
 
   const reporte: Reporte = {
     filasLeidas: { residentes: residentes.filas.length, proveedores: proveedores.filas.length, escolares: escolares.filas.length },
-    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, filasConMesesAnterior: 0, mesesDetectados: { residentes: rango(residentes), proveedores: rango(proveedores), escolares: rango(escolares) }, filasSinPagos: 0, advertencias: [], correcciones: [],
+    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, correosInvalidos: 0, filasConMesesAnterior: 0, mesesDetectados: { residentes: rango(residentes), proveedores: rango(proveedores), escolares: rango(escolares) }, filasSinPagos: 0, advertencias: [], correcciones: [],
   };
   const avisar = (h: string, fila: number, motivo: string) => reporte.advertencias.push({ hoja: h, fila, motivo });
   const corregir = (h: string, fila: number, motivo: string, tag = '') => {
@@ -208,6 +225,15 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     reporte.telefonosInvalidos++;
     reporte.correcciones.push({ hoja: h, fila, motivo: 'Celular vacío o inválido (no tiene 10 dígitos).', tag: '' });
   };
+  /** El correo válido (recortado y en minúsculas) o vacío; uno mal escrito va a la lista de correcciones, sin escribirlo. */
+  const correoDe = (h: string, fila: number, crudo: string): string => {
+    if (crudo === '' || esMarcadorVacio(crudo)) return '';
+    const valido = normalizarCorreo(crudo);
+    if (valido) return valido;
+    reporte.correosInvalidos++;
+    reporte.correcciones.push({ hoja: h, fila, motivo: 'Correo inválido: sale vacío.', tag: '' });
+    return '';
+  };
 
   const calles = new Map<string, string>(); // normalizada -> nombre original
   const titulares: string[][] = [];
@@ -216,7 +242,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   const titularDe = new Map<string, string>(); // clave de agrupación -> clave externa
   const numerosVistos = new Set<string>();
   const placasVistas = new Set<string>();
-  const contadores = { R: 0, P: 0, E: 0 };
+  const sinPlacasEscritos = new Map<string, number>(); // titular|marca -> vehículos sin placas ya escritos
 
   const registrarCalle = (nombre: string) => {
     if (nombre && !calles.has(clave(nombre))) calles.set(clave(nombre), nombre);
@@ -224,45 +250,58 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   const nuevoTitular = (prefijo: 'R' | 'P' | 'E', agrupacion: string, fila: string[]): string => {
     const existente = titularDe.get(`${prefijo}|${agrupacion}`);
     if (existente) return existente;
-    const claveExterna = `${prefijo}-${String(++contadores[prefijo]).padStart(4, '0')}`;
-    titularDe.set(`${prefijo}|${agrupacion}`, claveExterna);
-    titulares.push([claveExterna, ...fila]);
-    return claveExterna;
+    const [nombre, telefono] = agrupacion.split('|');
+    const clave = claveExterna(prefijo, nombre, telefono);
+    // Dos agrupaciones distintas con la misma clave romperían la importación: se aborta.
+    const otra = [...titularDe.entries()].find(([k, c]) => c === clave && k !== `${prefijo}|${agrupacion}`);
+    if (otra) throw new Error(`Dos titulares distintos darían la misma clave ${clave}: hay que alargar el hash de la clave externa.`);
+    titularDe.set(`${prefijo}|${agrupacion}`, clave);
+    titulares.push([clave, ...fila]);
+    return clave;
   };
   const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
-    const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter(Boolean);
-    if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG.', tag: '' }); return; }
-    const primeraPlaca = interpretarVehiculos(vehiculo)[0];
-    const placas = primeraPlaca ? primeraPlaca.placas || SIN_PLACAS : '';
+    if (esMarcadorVacio(celdaTag)) celdaTag = ''; // "N/A" o "S/N" no se parten por la barra
+    const lista = celdaTag.split(/[;,/\s]+/).map((x) => x.trim()).filter((x) => x && !esMarcadorVacio(x));
+    if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG: el titular se importa sin TAG.', tag: '' }); return; }
+    const primer = interpretarVehiculos(vehiculo)[0];
+    const placas = primer?.placas ?? '';
+    // Un TAG solo en su fila, con un vehículo sin placas, se liga a ese vehículo por su marca o modelo.
+    const marcaDelTag = primer && !primer.placas ? primer.marcaModelo : '';
     for (const n of lista) {
       if (!/^\d{8}$/.test(n)) { corregir(nombreHoja, numeroFila, 'El TAG no tiene 8 dígitos y no se convirtió.', n); continue; }
       if (numerosVistos.has(n)) { reporte.tagsRepetidos++; corregir(nombreHoja, numeroFila, 'El TAG ya apareció en otra fila y se omitió.', n); continue; }
       numerosVistos.add(n);
-      tagsFilas.push([n, titular, lista.length === 1 ? placas : '', pagadoHasta ?? '', estatus]);
+      tagsFilas.push([n, titular, lista.length === 1 ? placas : '', pagadoHasta ?? '', estatus, lista.length === 1 ? marcaDelTag : '']);
       reporte.tags++;
     }
   };
   const agregarVehiculos = (nombreHoja: string, numeroFila: number, titular: string, celda: string) => {
+    const sinPlacasEnFila = new Map<string, number>(); // marca -> vehículos sin placas de esta celda
     for (const v of interpretarVehiculos(celda)) {
-      const placas = v.placas || SIN_PLACAS;
-      const k = `${titular}|${placas.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-      if (placasVistas.has(k)) {
-        // La importación identifica el vehículo por titular y placas: un segundo vehículo sin placas del mismo titular se fusionaría con el primero.
-        if (!v.placas) avisar(nombreHoja, numeroFila, `El titular ya tiene un vehículo sin placas: "${v.texto}" no se convirtió.`);
-        continue;
+      if (!v.placas && v.marcaModelo === '') continue; // sin texto ni placas no hay vehículo
+      if (v.placas) {
+        const k = `${titular}|${v.placas.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+        if (placasVistas.has(k)) continue;
+        placasVistas.add(k);
+      } else {
+        // Las filas de un titular repiten su vehículo: uno sin placas se cuenta una vez, salvo que la misma celda traiga varios iguales.
+        const llave = `${titular}|${normalizarTexto(v.marcaModelo)}`;
+        const enFila = (sinPlacasEnFila.get(llave) ?? 0) + 1;
+        sinPlacasEnFila.set(llave, enFila);
+        if (enFila <= (sinPlacasEscritos.get(llave) ?? 0)) continue;
+        sinPlacasEscritos.set(llave, enFila);
       }
-      placasVistas.add(k);
-      vehiculosFilas.push([titular, v.marcaModelo, placas]);
+      vehiculosFilas.push([titular, v.marcaModelo, v.placas]);
       if (!v.placas) {
         reporte.vehiculosSinPlacas++;
-        avisar(nombreHoja, numeroFila, `El vehículo "${v.texto}" no trae placas reconocibles: se cargó con placas "${SIN_PLACAS}".`);
+        avisar(nombreHoja, numeroFila, `El vehículo "${v.texto}" no trae placas reconocibles: se cargó con las placas vacías.`);
       }
       reporte.vehiculos++;
       if (v.origen === 'marca') reporte.vehiculosConMarca++;
       else if (v.origen === 'inferida') reporte.vehiculosMarcaInferida++;
       else {
         reporte.vehiculosSinIdentificar++;
-        avisar(nombreHoja, numeroFila, `No se identificó la marca del vehículo "${v.texto}" (placas ${placas}): quedó como SIN IDENTIFICAR.`);
+        avisar(nombreHoja, numeroFila, `No se identificó la marca del vehículo "${v.texto}"${v.placas ? ` (placas ${v.placas})` : ''}: se cargó con el texto original.`);
       }
       if (v.marca !== null && v.modelo === v.marca) reporte.vehiculosModeloIgualMarca++;
     }
@@ -280,7 +319,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     registrarCalle(calle);
     if (!calle) avisar('RESIDENTES', numero, 'La fila no tiene calle: la importación la marcará como error.');
     const titular = nuevoTitular('R', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
-      'residente', nombre, tel ?? '', primero(v, 'correo', 'email'), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), primero(v, 'tenencia') || 'propietario', '', '', '', '', '', '', '', '',
+      'residente', nombre, tel ?? '', correoDe('RESIDENTES', numero, primero(v, 'correo', 'email')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), primero(v, 'tenencia'), '', '', '', '', '', '', '', '',
     ]);
     if (Number(texto(v['meses anterior']) || 0) > 0) reporte.filasConMesesAnterior++;
     const pagos = mesesDe(residentes, v);
@@ -300,7 +339,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     registrarCalle(calle);
     const factura = clave(primero(v, 'facturacion'));
     const titular = nuevoTitular('P', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
-      'proveedor', nombre, tel ?? '', primero(v, 'email', 'correo'), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', primero(v, 'gap'), factura.startsWith('con') ? 'si' : 'no', '', '', '', '', '', '',
+      'proveedor', nombre, tel ?? '', correoDe('proveedores', numero, primero(v, 'email', 'correo')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', primero(v, 'gap'), factura.startsWith('con') ? 'si' : 'no', '', '', '', '', '', '',
     ]);
     const pagadoHasta = pagadoHastaDesdeColumnas(mesesDe(proveedores, v));
     if (pagadoHasta === null) reporte.filasSinPagos++;
@@ -317,7 +356,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const calle = primero(v, 'calle');
     registrarCalle(calle);
     const titular = nuevoTitular('E', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
-      'escolar', nombre, tel ?? '', primero(v, 'email', 'correo'), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', '', '', primero(v, 'escuela'),
+      'escolar', nombre, tel ?? '', correoDe('ESCOLAR 2026', numero, primero(v, 'email', 'correo')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', '', '', primero(v, 'escuela'),
       clave(primero(v, 'puesto')), primero(v, 'alumno'), clave(primero(v, 'nivel')), '', '',
     ]);
     const estatus = (primero(v, 'status', 'estatus') || '').toUpperCase();
