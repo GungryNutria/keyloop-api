@@ -45,16 +45,16 @@ export class AccesoResidenteController {
   @Publico()
   @HttpCode(200)
   @ApiOkResponse({ type: SesionResidenteDto })
-  contrasena(@Body() d: CrearContrasenaDto): Promise<SesionResidenteDto> {
-    return this.acceso.crearContrasena(d);
+  contrasena(@Body() d: CrearContrasenaDto, @Ip() ip: string): Promise<SesionResidenteDto> {
+    return this.acceso.crearContrasena(d, ip);
   }
 
   @Post('sesion')
   @Publico()
   @HttpCode(200)
   @ApiOkResponse({ type: SesionResidenteDto })
-  entrar(@Body() d: EntrarResidenteDto): Promise<SesionResidenteDto> {
-    return this.acceso.entrar(d);
+  entrar(@Body() d: EntrarResidenteDto, @Ip() ip: string): Promise<SesionResidenteDto> {
+    return this.acceso.entrar(d, ip);
   }
 
   /** Salir nunca falla: sin token o con uno inválido también responde 204. */

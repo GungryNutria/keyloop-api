@@ -2,15 +2,29 @@ import { Module } from '@nestjs/common';
 import { TitularesModule } from '../titulares/titulares.controller';
 import { AccesoResidenteController } from './acceso-residente.controller';
 import { AccesoResidenteService } from './acceso-residente.service';
-import { ENVIADOR_CODIGO, enviadorRegistro } from './codigo';
+import type { Config } from '../../comun/config';
+import { CONFIG } from '../../db/db.module';
+import { ENVIADOR_CODIGO, EnviadorCodigo, enviadorRegistro } from './codigo';
 import { ResidenteController } from './residente.controller';
 import { ResidenteService } from './residente.service';
+
+/**
+ * El enviador sale de CODIGO_MODO. Hoy solo existe `registro`; sin modo y con las rutas encendidas la API no arranca
+ * en lugar de caer en `registro` (la config ya lo prohíbe en producción). Con las rutas apagadas nunca se llama.
+ */
+export function enviadorPara(c: Config): EnviadorCodigo {
+  if (c.codigoModo === 'registro') return enviadorRegistro;
+  if (c.residentesHabilitado) throw new Error('RESIDENTES_HABILITADO exige un CODIGO_MODO con proveedor real y no hay ninguno configurado.');
+  return async () => {
+    throw new Error('No hay proveedor de correo configurado (CODIGO_MODO).');
+  };
+}
 
 /** App de residentes (spec 002, ADR 0003): `/api/v1/residente/*`, apagado si RESIDENTES_HABILITADO es falso. */
 @Module({
   imports: [TitularesModule],
   controllers: [AccesoResidenteController, ResidenteController],
-  providers: [AccesoResidenteService, ResidenteService, { provide: ENVIADOR_CODIGO, useValue: enviadorRegistro }],
+  providers: [AccesoResidenteService, ResidenteService, { provide: ENVIADOR_CODIGO, inject: [CONFIG], useFactory: (c: Config): EnviadorCodigo => enviadorPara(c) }],
   exports: [AccesoResidenteService],
 })
 export class ResidenteModule {}
