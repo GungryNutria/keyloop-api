@@ -13,6 +13,9 @@ const REENVIO_SEGUNDOS = 60;
 const VENCE_SEGUNDOS = 600;
 const CONSULTAS = { ventana: 15 * 60, max: 30 }; // REQ-R20, por IP
 const ENTRADAS = { ventana: 15 * 60, max: 5 }; // REQ-R22, por correo
+/** Argon2 corre en rutas públicas: además del límite por correo, uno por IP antes de hashear. */
+const ENTRADAS_IP = { ventana: 15 * 60, max: 30 };
+const CONTRASENAS_IP = { ventana: 15 * 60, max: 20 };
 /** Hash de relleno: el tiempo de una contraseña incorrecta no delata si el correo tiene cuenta. */
 const HASH_RELLENO = hash('relleno-sin-uso');
 
@@ -105,10 +108,19 @@ export class AccesoResidenteService {
     }
   }
 
+  /** Registra un intento de esa IP (atómico) y, si ya rebasó el tope, responde 429 sin gastar CPU en argon2. */
+  private async limitarIp(llave: string, tope: { ventana: number; max: number }): Promise<void> {
+    const l = await this.db.limite(llave, tope.ventana, tope.max, true);
+    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
+  }
+
   /** Activar crea la cuenta; recuperar cambia la contraseña y cierra todas las sesiones anteriores. En los dos casos entra con sesión nueva (FX-R2, FX-R4). */
-  async crearContrasena(d: CrearContrasenaDto): Promise<SesionResidenteDto> {
+  async crearContrasena(d: CrearContrasenaDto, ip: string): Promise<SesionResidenteDto> {
     const correo = this.correoValido(d.correo);
     this.validarContrasena(d.contrasena);
+    await this.limitarIp(`contrasena:ip:${ip}`, CONTRASENAS_IP);
+    // Una verificación inventada o vencida se rechaza sin calcular argon2; `fijarContrasena` la vuelve a comprobar y la consume.
+    if (!(await this.db.verificacionVigente(correo, d.proposito, sha256(d.verificacion)))) throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
     const token = randomBytes(32).toString('base64url');
     const r = await this.db.fijarContrasena(correo, d.proposito, sha256(d.verificacion), await hash(d.contrasena), sha256(token));
     if (r.resultado === 'verificacion_invalida') throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
@@ -117,25 +129,27 @@ export class AccesoResidenteService {
   }
 
   /** REQ-R22: 5 contraseñas incorrectas por correo en 15 minutos bloquean ese correo. */
-  async entrar(d: EntrarResidenteDto): Promise<SesionResidenteDto> {
+  async entrar(d: EntrarResidenteDto, ip: string): Promise<SesionResidenteDto> {
     const correo = this.correoValido(d.correo);
+    await this.limitarIp(`entrar:ip:${ip}`, ENTRADAS_IP);
     const cuenta = await this.comprobarContrasena(correo, d.contrasena);
     const token = randomBytes(32).toString('base64url');
     await this.db.crearSesion(cuenta.id, sha256(token));
     return this.sesionNueva(token);
   }
 
-  /** La cuenta del correo si la contraseña es correcta; cada fallo cuenta para el bloqueo de REQ-R22. */
+  /**
+   * La cuenta del correo si la contraseña es correcta. El intento se registra ANTES de verificar (atómico con peticiones
+   * en paralelo: nunca pasan más de 5 por ventana) y se libera si la contraseña era correcta, así que solo los fallos cuentan (REQ-R22).
+   */
   private async comprobarContrasena(correo: string, contrasena: string): Promise<{ id: string; hash: string }> {
     const llave = `entrar:${correo}`;
-    const l = await this.db.limite(llave, ENTRADAS.ventana, ENTRADAS.max, false);
+    const l = await this.db.limite(llave, ENTRADAS.ventana, ENTRADAS.max, true);
     if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera 15 minutos o recupera tu contraseña.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
     const cuenta = await this.db.buscarCuenta(correo);
     const ok = await verify(cuenta?.hash ?? (await HASH_RELLENO), contrasena).catch(() => false);
-    if (!cuenta || !ok) {
-      await this.db.limite(llave, ENTRADAS.ventana, ENTRADAS.max, true);
-      throw CONTRASENA_INCORRECTA();
-    }
+    if (!cuenta || !ok) throw CONTRASENA_INCORRECTA();
+    await this.db.liberarLimite(llave);
     return cuenta;
   }
 

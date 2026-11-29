@@ -233,6 +233,40 @@ describe('residente: acceso (spec 002, T-3)', () => {
     expect([sinCuenta.status, sinCuenta.body.codigo]).toEqual([401, 'CONTRASENA_INCORRECTA']);
   });
 
+  it('hallazgo 1: el tope de 5 contraseñas malas es atómico aun con peticiones en paralelo, y los aciertos no cuentan', async () => {
+    const correo = 'paralelo@example.com';
+    await e.nuevoResidente(correo);
+    await e.activar(correo, 'clave-paralelo-1');
+    // Cuatro aciertos seguidos no gastan intentos
+    for (let i = 0; i < 4; i++) expect((await api(undefined, `198.51.101.${i}`).post(`${R}/sesion`, { correo, contrasena: 'clave-paralelo-1' })).status).toBe(200);
+    // 12 fallos a la vez desde IPs distintas: pasan exactamente 5 a verificarse (401) y 7 se bloquean (429)
+    const rafaga = await Promise.all(Array.from({ length: 12 }, (_, i) => api(undefined, `198.51.102.${i}`).post(`${R}/sesion`, { correo, contrasena: 'mala-clave-1' })));
+    const estados = rafaga.map((r) => r.status).sort();
+    expect([estados.filter((x) => x === 401).length, estados.filter((x) => x === 429).length]).toEqual([5, 7]);
+    expect((await e.admin.query('SELECT count(*)::int AS n FROM limites_residente WHERE llave = $1', [`entrar:${correo}`])).rows[0].n).toBe(5);
+    // Y una ráfaga con la contraseña correcta, ya bloqueado, tampoco pasa
+    expect((await api(undefined, '198.51.103.1').post(`${R}/sesion`, { correo, contrasena: 'clave-paralelo-1' })).status).toBe(429);
+  });
+
+  it('hallazgo 2: por IP se limitan /sesion (30) y /acceso/contrasena (20) antes de hashear, y una verificación inventada se rechaza sin argon2', async () => {
+    const ip = '198.51.104.1';
+    await e.admin.query("INSERT INTO limites_residente (llave, en) SELECT 'entrar:ip:' || $1, now() - interval '5 minutes' FROM generate_series(1, 30)", [ip]);
+    const bloqueada = await api(undefined, ip).post(`${R}/sesion`, { correo: MARIA, contrasena: CONTRASENA_F1R });
+    expect([bloqueada.status, bloqueada.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
+    expect((await api(undefined, '198.51.104.2').post(`${R}/sesion`, { correo: MARIA, contrasena: CONTRASENA_F1R })).status).toBe(200);
+
+    const ip2 = '198.51.104.3';
+    await e.admin.query("INSERT INTO limites_residente (llave, en) SELECT 'contrasena:ip:' || $1, now() - interval '5 minutes' FROM generate_series(1, 20)", [ip2]);
+    const cuerpo = { correo: ANA, proposito: 'activar', verificacion: 'inventada', contrasena: 'clave-nueva-123' };
+    const limitada = await api(undefined, ip2).post(`${R}/acceso/contrasena`, cuerpo);
+    expect([limitada.status, limitada.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
+    // Una verificación inventada se rechaza antes de calcular argon2
+    const invalida = await api(undefined, '198.51.104.4').post(`${R}/acceso/contrasena`, cuerpo);
+    expect([invalida.status, invalida.body.codigo]).toEqual([422, 'VERIFICACION_INVALIDA']);
+    // Contraseña que no cumple las reglas: se rechaza antes de tocar la base de límites
+    expect((await api(undefined, '198.51.104.5').post(`${R}/acceso/contrasena`, { ...cuerpo, contrasena: 'corta' })).status).toBe(400);
+  });
+
   it('Q-R13: la sesión nunca caduca por inactividad; salir la cierra y nunca falla', async () => {
     const token = (await api().post(`${R}/sesion`, { correo: MARIA, contrasena: CONTRASENA_F1R })).body.token as string;
     expect((await api(token).get(`${R}/yo`)).status).toBe(200);
@@ -345,6 +379,15 @@ describe('residente: interruptor RESIDENTES_HABILITADO (AC-R9)', () => {
         await http.delete(`${R}/sesion`),
         await http.get(`${R}/yo`),
         await http.put(`${R}/sesion/titular`, { titularId: randomUUID() }),
+        // Las 8 rutas de ResidenteController
+        await http.get(`${R}/inicio`),
+        await http.get(`${R}/tags/${randomUUID()}`),
+        await http.get(`${R}/vehiculos`),
+        await http.get(`${R}/perfil`),
+        await http.get(`${R}/logo`),
+        await http.post(`${R}/completar`, { celular: '8710000099' }),
+        await http.post(`${R}/vehiculos/${randomUUID()}/completar`, { placas: 'ABC-123' }),
+        await http.post(`${R}/cuenta/eliminar`, { contrasena: 'clave-123456' }),
       ];
       expect(respuestas.map((r) => [r.status, r.body.codigo])).toEqual(respuestas.map(() => [404, 'NO_ENCONTRADO']));
       // El panel no se ve afectado
