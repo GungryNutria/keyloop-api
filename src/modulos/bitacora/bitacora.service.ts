@@ -13,11 +13,15 @@ export interface EventoBitacora {
   autorizoId?: string | null;
   /** Quien hizo la acción; por omisión, el usuario de la sesión (en una autorización, quien la solicitó). */
   usuarioId?: string;
-  /** Por omisión, la empresa de la sesión (el operador la indica). */
+  /** Por omisión, la empresa de la sesión (el operador la indica; obligatoria con `cuentaResidenteId`). */
   empresaId?: string;
   /** Nulo en eventos de empresa (usuarios, logo de empresa). */
   privadaId?: string | null;
+  /** Autor "residente (app)": la cuenta que hizo la acción. Sin él, el autor es el usuario del panel y `usuario_id` va NULL en el otro caso. */
+  cuentaResidenteId?: string;
 }
+
+const json = (x: unknown): string | null => (x === undefined ? null : JSON.stringify(x));
 
 /** REQ-46. Se escribe explícitamente, dentro de la misma transacción del cambio. */
 @Injectable()
@@ -25,6 +29,14 @@ export class BitacoraService {
   constructor(private readonly contexto: ContextoSolicitud) {}
 
   async registrar(e: EventoBitacora): Promise<void> {
+    if (e.cuentaResidenteId) {
+      // INSERT sin RETURNING: el rol residente no puede leer la bitácora (ni siquiera lo que acaba de escribir).
+      await this.contexto.manager().query(
+        'INSERT INTO bitacora (empresa_id, privada_id, usuario_id, cuenta_residente_id, entidad, entidad_id, accion, antes, despues, motivo) VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9)',
+        [e.empresaId, e.privadaId ?? null, e.cuentaResidenteId, e.entidad, e.entidadId, e.accion, json(e.antes), json(e.despues), e.motivo ?? null],
+      );
+      return;
+    }
     const sesion = this.contexto.sesion();
     await this.contexto.manager().insert(Bitacora, {
       empresaId: e.empresaId ?? (sesion.empresaId as string),
@@ -63,6 +75,7 @@ export class BitacoraService {
         id: b.id,
         en: b.en.toISOString(),
         usuarioId: b.usuarioId,
+        autor: b.cuentaResidenteId ? 'residente' : 'usuario',
         autorizoId: b.autorizoId,
         privadaId: b.privadaId,
         entidad: b.entidad,

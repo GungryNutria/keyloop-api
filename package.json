@@ -25,7 +25,9 @@
     "perf:medir": "ts-node --transpile-only perf/medir.ts",
     "convertir:inovaccess": "ts-node --transpile-only scripts/convertir-inovaccess.ts",
     "crear-operador": "node --env-file-if-exists=.env dist/crear-operador.js",
-    "sembrar:f1:dist": "node --env-file-if-exists=.env dist/sembrar-f1.js"
+    "sembrar:f1:dist": "node --env-file-if-exists=.env dist/sembrar-f1.js",
+    "sembrar:f1r": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/sembrar-f1r.ts",
+    "sembrar:f1r:dist": "node --env-file-if-exists=.env dist/sembrar-f1r.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.12",

@@ -19,6 +19,14 @@ import type {
 
 type Campo = { campo: string; codigo: string; mensaje: string };
 
+/** Quien completa desde la app de residentes (spec 002): sin usuario del panel; la bitácora lleva la cuenta como autor. */
+export interface AutorResidente {
+  cuentaResidenteId: string;
+  empresaId: string;
+  privadaId: string;
+  titularId: string;
+}
+
 /** Datos que se pueden completar y a qué tipos de titular aplican (REQ-126; el correo, a todos). */
 const COMPLETABLES: Record<keyof CompletarTitularDto, TipoTitularDto[] | null> = {
   celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
@@ -235,8 +243,8 @@ export class TitularesService {
 
   // --- lecturas ---
 
-  private async titular(id: string): Promise<Titular> {
-    const t = await this.m.findOneBy(Titular, { id, privadaId: this.privadaId });
+  private async titular(id: string, privadaId = this.privadaId): Promise<Titular> {
+    const t = await this.m.findOneBy(Titular, { id, privadaId });
     if (!t) throw NO_ENCONTRADO();
     return t;
   }
@@ -324,10 +332,23 @@ export class TitularesService {
     if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden completar sus datos.');
   }
 
+  /** Quién escribe: el usuario del panel (`actualizado_por`) o la cuenta de residente (`actualizado_por` NULL y autor en la bitácora). */
+  private autoria(autor?: AutorResidente) {
+    return autor ? { privadaId: autor.privadaId, actualizadoPor: null, bitacora: { empresaId: autor.empresaId, cuentaResidenteId: autor.cuentaResidenteId } } : { privadaId: this.privadaId, actualizadoPor: this.contexto.sesion().usuarioId, bitacora: {} };
+  }
+
   /** REQ-129: escribe solo los datos que hoy están vacíos, con la validación del alta; todo o nada. */
   async completar(id: string, d: CompletarTitularDto): Promise<TitularFichaDto> {
+    await this.completarDatos(id, d);
+    return this.ficha(id);
+  }
+
+  /** `completar` sin la ficha de respuesta; con `autor` es la cuenta de residente (REQ-R26), que solo toca a su titular. */
+  async completarDatos(id: string, d: CompletarTitularDto, autor?: AutorResidente): Promise<void> {
+    const a = this.autoria(autor);
+    if (autor && id !== autor.titularId) throw NO_ENCONTRADO();
     // Se bloquea la fila: dos cajas que completan a la vez se serializan y la segunda ve el dato ya capturado (409).
-    const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: a.privadaId }).getOne();
     if (!actual) throw NO_ENCONTRADO();
     this.exigirActivo(actual);
     const enviados = (Object.keys(COMPLETABLES) as (keyof CompletarTitularDto)[]).filter((k) => d[k] !== undefined);
@@ -342,7 +363,7 @@ export class TitularesService {
     if (yaCapturados.length > 0) {
       throw new ErrorApi(409, 'DATO_YA_CAPTURADO', 'Ese dato ya está capturado: cambiarlo lo hace un supervisor.', { detalles: { campos: yaCapturados } });
     }
-    const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId };
+    const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: a.actualizadoPor };
     for (const k of enviados) {
       cambios[k] = k === 'celular' ? normalizarCelular(d[k]) : k === 'correo' ? normalizarCorreo(d[k]) : textoONulo(d[k]);
     }
@@ -351,17 +372,23 @@ export class TitularesService {
     }
     await this.m.update(Titular, { id }, cambios as object);
     await this.bitacora.registrar({
-      entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'completar',
-      antes: Object.fromEntries(enviados.map((k) => [k, actual[k]])), despues: Object.fromEntries(enviados.map((k) => [k, cambios[k]])),
+      entidad: 'titular', entidadId: id, privadaId: a.privadaId, accion: 'completar',
+      antes: Object.fromEntries(enviados.map((k) => [k, actual[k]])), despues: Object.fromEntries(enviados.map((k) => [k, cambios[k]])), ...a.bitacora,
     });
-    return this.ficha(id);
   }
 
   /** REQ-129: completa la marca o las placas de un vehículo que las tiene vacías. */
   async completarVehiculo(id: string, d: CompletarVehiculoDto): Promise<TitularFichaDto> {
-    const v = await this.m.createQueryBuilder(Vehiculo, 'v').setLock('pessimistic_write').where('v.id = :id AND v.privadaId = :p', { id, p: this.privadaId }).getOne();
-    if (!v) throw NO_ENCONTRADO();
-    this.exigirActivo(await this.titular(v.titularId));
+    const v = await this.completarVehiculoDatos(id, d);
+    return this.ficha(v.titularId);
+  }
+
+  /** `completarVehiculo` sin la ficha; con `autor` solo sirve para un vehículo de ese titular (si no, 404). */
+  async completarVehiculoDatos(id: string, d: CompletarVehiculoDto, autor?: AutorResidente): Promise<Vehiculo> {
+    const a = this.autoria(autor);
+    const v = await this.m.createQueryBuilder(Vehiculo, 'v').setLock('pessimistic_write').where('v.id = :id AND v.privadaId = :p', { id, p: a.privadaId }).getOne();
+    if (!v || (autor && v.titularId !== autor.titularId)) throw NO_ENCONTRADO();
+    this.exigirActivo(await this.titular(v.titularId, a.privadaId));
     const enviados = (['marcaModelo', 'placas'] as const).filter((k) => d[k] !== undefined);
     const campos: Campo[] = enviados.filter((k) => !lleno(d[k])).map((k) => ({ campo: k, codigo: 'invalido', mensaje: 'Escribe el dato que quieres completar.' }));
     if (enviados.length === 0) campos.push({ campo: 'cuerpo', codigo: 'invalido', mensaje: 'Manda al menos un dato para completar.' });
@@ -372,15 +399,15 @@ export class TitularesService {
     }
     // Solo se escriben los campos enviados: lo que no se mandó no se reescribe.
     const nuevo = datosVehiculo(d);
-    const cambios: Partial<Vehiculo> = { actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId };
+    const cambios: Partial<Vehiculo> = { actualizadoEn: new Date(), actualizadoPor: a.actualizadoPor };
     if (enviados.includes('marcaModelo')) cambios.marcaModelo = nuevo.marcaModelo;
     if (enviados.includes('placas')) Object.assign(cambios, { placas: nuevo.placas, placasNorm: nuevo.placasNorm });
     await this.m.update(Vehiculo, { id }, cambios as object);
     await this.bitacora.registrar({
-      entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'completar',
-      antes: Object.fromEntries(enviados.map((k) => [k, v[k]])), despues: Object.fromEntries(enviados.map((k) => [k, nuevo[k]])),
+      entidad: 'vehiculo', entidadId: id, privadaId: a.privadaId, accion: 'completar',
+      antes: Object.fromEntries(enviados.map((k) => [k, v[k]])), despues: Object.fromEntries(enviados.map((k) => [k, nuevo[k]])), ...a.bitacora,
     });
-    return this.ficha(v.titularId);
+    return v;
   }
 
   async editarTag(id: string, d: EditarTagDto): Promise<TitularFichaDto> {
@@ -414,6 +441,6 @@ export class TitularesService {
   async historial(id: string): Promise<HistorialTagDto[]> {
     if (!(await this.m.existsBy(Tag, { id, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
     const filas = await this.m.find(Bitacora, { where: { entidad: 'tag', entidadId: id }, order: { id: 'DESC' } });
-    return filas.map((b) => ({ en: b.en.toISOString(), usuarioId: b.usuarioId, accion: b.accion, antes: b.antes, despues: b.despues, motivo: b.motivo }));
+    return filas.map((b) => ({ en: b.en.toISOString(), usuarioId: b.usuarioId, autor: b.cuentaResidenteId ? 'residente' : 'usuario', accion: b.accion, antes: b.antes, despues: b.despues, motivo: b.motivo }));
   }
 }

@@ -1,0 +1,170 @@
+import { Inject, Injectable, StreamableFile } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { IsNull } from 'typeorm';
+import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
+import { hoyEnZona } from '../../comun/hoy';
+import { estadoCobranza } from '../../core/estado-cobranza';
+import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
+import { normalizarMes } from '../../core/meses';
+import type { EstadoCobranza } from '../../core/tipos';
+import type { TitularResidente } from '../../db/acceso-residente';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { Logo, Marbete, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
+import { AutorResidente, TitularesService } from '../titulares/titulares.service';
+import type {
+  CompletarResidenteDto, CompletarVehiculoResidenteDto, FaltanteDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, TagResidenteDto, VehiculoResidenteDto,
+} from './residente.dto';
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+/** Orden de las tarjetas (FX-R6): lo más urgente primero. */
+const URGENCIA: EstadoCobranza[] = ['SUSPENDER', 'MOROSO', 'SIN_PAGO', 'AVISAR', 'OK'];
+const lleno = (x: string | null | undefined): boolean => typeof x === 'string' && x.trim() !== '';
+
+/**
+ * Datos del residente (spec 002): corre dentro de la transacción con el rol de contexto `residente`, así que aunque
+ * una consulta olvide un filtro la base solo devuelve al titular elegido (ADR 0003). Un recurso ajeno responde 404.
+ */
+@Injectable()
+export class ResidenteService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    private readonly titulares: TitularesService,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  private get m() {
+    return this.contexto.manager();
+  }
+  private get sesion() {
+    return this.contexto.sesionResidente();
+  }
+  private get titularElegido() {
+    return this.sesion.titular as TitularResidente;
+  }
+  private get autor(): AutorResidente {
+    const t = this.titularElegido;
+    return { cuentaResidenteId: this.sesion.cuentaId, empresaId: t.empresaId, privadaId: t.privadaId, titularId: t.id };
+  }
+
+  private async privada(): Promise<Privada> {
+    return this.m.findOneByOrFail(Privada, { id: this.titularElegido.privadaId });
+  }
+
+  /** El estado de cobranza se calcula al leer, con la gracia y el aviso de la privada (REQ-R7, REQ-R25). */
+  private vistaTag(t: Tag, p: Privada, vehiculos: readonly Vehiculo[]): TagResidenteDto {
+    const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
+    const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
+    const conFecha = !t.sinCobro && t.pagadoHasta !== null;
+    return {
+      id: t.id,
+      numero: t.numero,
+      estadoCobranza: estado,
+      estadoAdmin: t.estadoAdmin as TagResidenteDto['estadoAdmin'],
+      pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
+      venceEl: conFecha && (estado === 'OK' || estado === 'AVISAR') ? venceEl(t.pagadoHasta as string) : null,
+      suspendeEl: conFecha && estado === 'MOROSO' ? suspendeEl(t.pagadoHasta as string, p.mesesGracia) : null,
+      sinCobro: t.sinCobro,
+      vehiculo: v ? { id: v.id, marcaModelo: v.marcaModelo, placas: v.placas } : null,
+    };
+  }
+
+  /** Los TAGs del titular sin los cancelados (REQ-R7), del más urgente al menos. */
+  private async tags(p: Privada, vehiculos: readonly Vehiculo[]): Promise<TagResidenteDto[]> {
+    const filas = await this.m.find(Tag, { where: { titularId: this.titularElegido.id }, order: { numero: 'ASC' } });
+    return filas
+      .filter((t) => t.estadoAdmin !== 'cancelado')
+      .map((t) => this.vistaTag(t, p, vehiculos))
+      .sort((a, b) => URGENCIA.indexOf(a.estadoCobranza) - URGENCIA.indexOf(b.estadoCobranza) || a.numero.localeCompare(b.numero));
+  }
+
+  private vehiculosDelTitular(): Promise<Vehiculo[]> {
+    return this.m.find(Vehiculo, { where: { titularId: this.titularElegido.id }, order: { creadoEn: 'ASC', id: 'ASC' } });
+  }
+
+  /** Los mismos datos que REQ-126 marca para un residente: celular y tenencia; por vehículo, placas y marca o modelo. */
+  private faltantes(t: Titular, vehiculos: readonly Vehiculo[]): FaltanteDto[] {
+    const f: FaltanteDto[] = [];
+    if (!lleno(t.celular)) f.push({ campo: 'celular' });
+    if (!lleno(t.tenencia)) f.push({ campo: 'tenencia' });
+    for (const v of vehiculos) {
+      const nombre = v.marcaModelo ?? v.placas ?? undefined;
+      if (!lleno(v.placas)) f.push({ campo: 'placas', vehiculoId: v.id, vehiculo: nombre });
+      if (!lleno(v.marcaModelo)) f.push({ campo: 'marcaModelo', vehiculoId: v.id, vehiculo: nombre });
+    }
+    return f;
+  }
+
+  private async titular(): Promise<Titular> {
+    const t = await this.m.findOneBy(Titular, { id: this.titularElegido.id });
+    if (!t) throw NO_ENCONTRADO();
+    return t;
+  }
+
+  async inicio(): Promise<InicioDto> {
+    const [t, p, vehiculos] = await Promise.all([this.titular(), this.privada(), this.vehiculosDelTitular()]);
+    const [{ existe }] = await this.m.query('SELECT EXISTS (SELECT 1 FROM logos WHERE privada_id = $1 OR (privada_id IS NULL AND empresa_id = $2)) AS existe', [p.id, p.empresaId]);
+    return { nombre: t.nombre, privada: { nombre: p.nombre, tieneLogo: existe }, faltantes: this.faltantes(t, vehiculos), tags: await this.tags(p, vehiculos) };
+  }
+
+  async tag(id: string): Promise<TagDetalleResidenteDto> {
+    const [t, p, vehiculos] = await Promise.all([this.m.findOneBy(Tag, { id, titularId: this.titularElegido.id }), this.privada(), this.vehiculosDelTitular()]);
+    // Un TAG ajeno, cancelado o inexistente responde igual (la base ya no deja ver los ajenos).
+    if (!t || t.estadoAdmin === 'cancelado') throw NO_ENCONTRADO();
+    const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
+    const pagos: { folio: string; hasta: string; fecha: string }[] = await this.m.query(
+      `SELECT k.folio, to_char(max(r.hasta_mes), 'YYYY-MM') AS hasta, to_char(k.creado_en AT TIME ZONE $2, 'YYYY-MM-DD') AS fecha
+       FROM ticket_renglones r JOIN tickets k ON k.id = r.ticket_id
+       WHERE r.tag_id = $1 AND k.estado = 'vigente' AND r.hasta_mes IS NOT NULL
+       GROUP BY k.id ORDER BY k.folio DESC LIMIT 3`,
+      [t.id, p.zonaHoraria],
+    );
+    return { ...this.vistaTag(t, p, vehiculos), unidad: unidad?.clave ?? null, ultimosPagos: pagos.map((x) => ({ mes: x.hasta, folio: Number(x.folio), fecha: x.fecha })) };
+  }
+
+  private async vistaVehiculos(): Promise<VehiculoResidenteDto[]> {
+    const vehiculos = await this.vehiculosDelTitular();
+    if (vehiculos.length === 0) return [];
+    const [tags, marbetes] = await Promise.all([this.m.find(Tag, { where: { titularId: this.titularElegido.id }, order: { numero: 'ASC' } }), this.m.find(Marbete)]);
+    return vehiculos.map((v) => ({
+      id: v.id,
+      marcaModelo: v.marcaModelo,
+      placas: v.placas,
+      marbete: marbetes.find((x) => x.vehiculoId === v.id) ? { folio: marbetes.find((x) => x.vehiculoId === v.id)?.folio as string } : null,
+      tags: tags.filter((t) => t.vehiculoId === v.id && t.estadoAdmin !== 'cancelado').map((t) => ({ id: t.id, numero: t.numero })),
+    }));
+  }
+
+  vehiculos(): Promise<VehiculoResidenteDto[]> {
+    return this.vistaVehiculos();
+  }
+
+  async perfil(): Promise<PerfilResidenteDto> {
+    const [t, p] = await Promise.all([this.titular(), this.privada()]);
+    const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
+    return { nombre: t.nombre, correo: this.sesion.correo, celular: t.celular, unidad: unidad?.clave ?? null, tenencia: t.tenencia as PerfilResidenteDto['tenencia'], privada: { nombre: p.nombre } };
+  }
+
+  /** El logo de la privada del titular o, si no tiene, el de la empresa (REQ-118). */
+  async logo(): Promise<{ archivo: StreamableFile; etag: string } | null> {
+    const p = await this.privada();
+    const logo = (await this.m.findOneBy(Logo, { empresaId: p.empresaId, privadaId: p.id })) ?? (await this.m.findOneBy(Logo, { empresaId: p.empresaId, privadaId: IsNull() }));
+    if (!logo) return null;
+    return { archivo: new StreamableFile(logo.logoColor), etag: `"${createHash('sha1').update(logo.logoColor).digest('hex')}"` };
+  }
+
+  /** REQ-R26: celular o tenencia vacíos, con la validación y el candado de la caja; deja la bitácora con autor "residente (app)". */
+  async completar(d: CompletarResidenteDto): Promise<PerfilResidenteDto> {
+    await this.titulares.completarDatos(this.titularElegido.id, d, this.autor);
+    return this.perfil();
+  }
+
+  async completarVehiculo(id: string, d: CompletarVehiculoResidenteDto): Promise<VehiculoResidenteDto> {
+    await this.titulares.completarVehiculoDatos(id, d, this.autor);
+    const v = (await this.vistaVehiculos()).find((x) => x.id === id);
+    if (!v) throw NO_ENCONTRADO();
+    return v;
+  }
+}

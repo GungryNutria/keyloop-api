@@ -93,8 +93,13 @@ export class Bitacora {
   @Column({ type: 'timestamptz', default: () => 'now()' })
   en!: Date;
 
-  @Column('uuid')
-  usuarioId!: string;
+  /** Exactamente uno de `usuarioId` y `cuentaResidenteId` (CHECK `bitacora_autor_ck`). */
+  @Column({ type: 'uuid', nullable: true })
+  usuarioId!: string | null;
+
+  /** Autor "residente (app)": la cuenta de residente que completó el dato (spec 002). Sin FK: la cuenta se puede borrar y la bitácora no. */
+  @Column({ type: 'uuid', nullable: true })
+  cuentaResidenteId!: string | null;
 
   @Column({ type: 'uuid', nullable: true })
   autorizoId!: string | null;

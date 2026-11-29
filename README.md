@@ -29,6 +29,9 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `APP_ORIGEN` | origen permitido de la web, sin ruta |
 | `PORT` | opcional, 3000 por omisión |
 | `KEYLOOP_HOY` | opcional, `AAAA-MM-DD` para pruebas; se ignora con `APP_ENV=production` |
+| `RESIDENTES_HABILITADO` | opcional, `true` enciende `/api/v1/residente/*` (app de residentes, spec 002); apagado por omisión, y con `APP_ENV=production` la API no arranca si es `true` (404 en producción) |
+| `CODIGO_MODO` | opcional, `registro` (único valor del PoC): el código de 6 dígitos va al log de la API con el correo enmascarado. Con `APP_ENV=production` la API no arranca si es `registro` |
+| `CONFIAR_PROXIES` | opcional, saltos de proxy de confianza para leer la IP real (límites de residente); 0 por omisión, 2 en dev detrás de Traefik y nginx |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 
@@ -47,6 +50,7 @@ La configuración se valida al arrancar y falla con todos los problemas juntos. 
 | `npm run db:migrar` | aplica las migraciones con `DATABASE_URL_MIGRACIONES` |
 | `npm run sembrar:f1` | siembra el escenario ficticio F1 con `DATABASE_URL` (rol de la app), con ts-node (desarrollo); se niega con `APP_ENV=production` |
 | `npm run sembrar:f1:dist` | lo mismo con el archivo compilado `dist/sembrar-f1.js`, sin ts-node (así corre dentro de la imagen) |
+| `npm run sembrar:f1r` / `sembrar:f1r:dist` | agrega a una base que ya tiene F1 la extensión ficticia F1-R de la app de residentes (spec 002): correos de María (`maria.ejemplo@example.com`, cuenta con contraseña `demo-f1r-no-real`) y de Ana (`ana.prueba@example.com`, sin cuenta: se activa con código), los TAGs `10000005` y `10000006`, y el vehículo "Sedán Demo" sin placas. Se puede repetir sin duplicar; se niega con `APP_ENV=production` |
 
 `synchronize` es siempre `false`: el esquema solo cambia con migraciones.
 
