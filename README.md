@@ -29,6 +29,9 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `APP_ORIGEN` | origen permitido de la web, sin ruta |
 | `PORT` | opcional, 3000 por omisión |
 | `KEYLOOP_HOY` | opcional, `AAAA-MM-DD` para pruebas; se ignora con `APP_ENV=production` |
+| `RESIDENTES_HABILITADO` | opcional, `true` enciende `/api/v1/residente/*` (app de residentes, spec 002); apagado por omisión, y con `APP_ENV=production` la API no arranca si es `true` (404 en producción) |
+| `CODIGO_MODO` | opcional, `registro` (único valor del PoC): el código de 6 dígitos va al log de la API con el correo enmascarado. Con `APP_ENV=production` la API no arranca si es `registro` |
+| `CONFIAR_PROXIES` | opcional, saltos de proxy de confianza para leer la IP real (límites de residente); 0 por omisión, 2 en dev detrás de Traefik y nginx |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 

@@ -8,6 +8,7 @@ export function crearDocumentoOpenApi(app: INestApplication): OpenAPIObject {
     .setDescription('Contrato de /api/v1. Los errores son { codigo, mensaje, campos?, detalles? }.')
     .setVersion('1')
     .addCookieAuth(NOMBRE_COOKIE)
+    .addBearerAuth()
     .build();
   return SwaggerModule.createDocument(app, config);
 }

@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
@@ -6,6 +7,8 @@ import request from 'supertest';
 import { DataSource, EntityManager } from 'typeorm';
 import { configurarApp } from '../src/app';
 import { AppModule } from '../src/app.module';
+import { sembrarF1R } from '../src/db/semillas-f1r';
+import { ENVIADOR_CODIGO } from '../src/modulos/residente/codigo';
 import { ContextoDb } from '../src/db/contexto';
 import { ENTIDADES } from '../src/db/entidades';
 import { NombresSnake } from '../src/db/nombres-snake';
@@ -53,7 +56,7 @@ export async function probar<T>(ds: DataSource, ctx: ContextoDb, fn: (m: EntityM
 // --- Base aislada y app HTTP, para pruebas que escriben ---
 
 /** Copia F1 en una base propia (plantilla `keyloop_plantilla`) para que las pruebas que escriben no se pisen. */
-export async function baseAislada(): Promise<{ urlApp: string; urlOwner: string; destruir: () => Promise<void> }> {
+export async function baseAislada(): Promise<{ urlApp: string; urlOwner: string; urlAdmin: string; destruir: () => Promise<void> }> {
   const admin = new Client({ connectionString: process.env.TEST_PG_ADMIN_URL_USADA });
   await admin.connect();
   const nombre = `keyloop_t_${randomBytes(5).toString('hex')}`;
@@ -65,9 +68,15 @@ export async function baseAislada(): Promise<{ urlApp: string; urlOwner: string;
     await admin.query('SELECT pg_advisory_unlock(424242)');
   }
   const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', `${rol}`).replace(/\/keyloop_test$/, `/${nombre}`);
+  const urlAdmin = (db: string) => {
+    const u = new URL(process.env.TEST_PG_ADMIN_URL_USADA as string);
+    u.pathname = `/${db}`;
+    return u.toString();
+  };
   return {
     urlApp: url('keyloop_app:app'),
     urlOwner: url('keyloop_owner:owner'),
+    urlAdmin: urlAdmin(nombre),
     destruir: async () => {
       await admin.query(`DROP DATABASE IF EXISTS ${nombre} WITH (FORCE)`);
       await admin.end();
@@ -80,6 +89,7 @@ export const PASSWORD = 'demo-f1-no-real';
 
 export async function appHttp(urlApp: string): Promise<INestApplication> {
   Object.assign(process.env, { APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05' });
+  delete process.env.RESIDENTES_HABILITADO;
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = mod.createNestApplication({ logger: process.env.TEST_LOG ? ['error'] : false });
   configurarApp(app);
@@ -140,4 +150,89 @@ export async function escenarioHttp(usuarios: string[]) {
 export function textoPdf(pdf: Buffer): string {
   const fuente = pdf.toString('latin1');
   return [...fuente.matchAll(/<([0-9a-f]{2,})>/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join('');
+}
+
+// --- App de residentes (spec 002) ---
+
+/** Con un enviador falso que guarda los códigos; `RESIDENTES_HABILITADO` y la IP detrás de un proxy como en dev. */
+export async function appResidente(urlApp: string, opciones: { habilitado?: boolean } = {}) {
+  Object.assign(process.env, {
+    APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05',
+    RESIDENTES_HABILITADO: opciones.habilitado === false ? 'false' : 'true', CONFIAR_PROXIES: '1',
+  });
+  const enviados: { correo: string; proposito: string; codigo: string }[] = [];
+  const mod = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(ENVIADOR_CODIGO)
+    .useValue(async (correo: string, proposito: string, codigo: string) => void enviados.push({ correo, proposito, codigo }))
+    .compile();
+  const app = mod.createNestApplication<NestExpressApplication>({ logger: process.env.TEST_LOG ? ['error'] : false });
+  app.set('trust proxy', 1);
+  configurarApp(app);
+  await app.init();
+  /** El último código mandado a ese correo para ese propósito. */
+  const ultimoCodigo = (correo: string, proposito = 'activar'): string => {
+    const e = [...enviados].reverse().find((x) => x.correo === correo && x.proposito === proposito);
+    if (!e) throw new Error(`No se mandó ningún código de ${proposito} a ${correo}`);
+    return e.codigo;
+  };
+  return { app, enviados, ultimoCodigo };
+}
+
+/** Cliente HTTP de la app de residentes: `Authorization: Bearer` y una IP de cliente (X-Forwarded-For) y nada de cookie ni Origin. */
+export function clienteResidente(app: INestApplication, token?: string, ip = '203.0.113.7') {
+  const base = (m: Metodo, url: string) => {
+    let r = request(app.getHttpServer())[m](url).set('X-Forwarded-For', ip);
+    if (token) r = r.set('Authorization', `Bearer ${token}`);
+    return r;
+  };
+  return {
+    get: (u: string) => base('get', u),
+    post: (u: string, b?: object) => base('post', u).send(b),
+    put: (u: string, b?: object) => base('put', u).send(b),
+    delete: (u: string) => base('delete', u),
+  };
+}
+
+export const CONTRASENA_F1R = 'demo-f1r-no-real';
+const R = '/api/v1/residente';
+
+/** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
+export async function escenarioResidente() {
+  const base = await baseAislada();
+  const ds = crearDs(base.urlApp, 2);
+  await ds.initialize();
+  await sembrarF1R(ds);
+  await ds.destroy();
+  const admin = new Client({ connectionString: base.urlAdmin });
+  await admin.connect();
+  const { app, enviados, ultimoCodigo } = await appResidente(base.urlApp);
+  const ids = idsF1();
+  /** Un residente más con ese correo (copia la unidad de Ana), para probar sin pisar a los demás. */
+  const nuevoResidente = async (correo: string, nombre = `Residente ${correo}`) => {
+    const r = await admin.query(
+      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, correo)
+       SELECT empresa_id, privada_id, 'residente', $2, lower($2), unidad_id, $1 FROM titulares WHERE id = $3 RETURNING id`,
+      [correo, nombre, ids.titulares.ana],
+    );
+    return r.rows[0].id as string;
+  };
+  /** Activa una cuenta nueva por el camino completo (correo, código, verificar, contraseña) y devuelve el token. */
+  const activar = async (correo: string, contrasena = 'clave-nueva-123', ip = '203.0.113.50') => {
+    const c = clienteResidente(app, undefined, ip);
+    await c.post(`${R}/acceso/correo`, { correo });
+    const { body: v } = await c.post(`${R}/acceso/verificar`, { correo, proposito: 'activar', codigo: ultimoCodigo(correo) });
+    const { body: s } = await c.post(`${R}/acceso/contrasena`, { correo, proposito: 'activar', verificacion: v.verificacion, contrasena });
+    return s as { token: string; titulares: { id: string }[]; titularActivoId: string | null };
+  };
+  return {
+    app, base, ids, enviados, ultimoCodigo, admin, nuevoResidente, activar,
+    api: (token?: string, ip?: string) => clienteResidente(app, token, ip),
+    /** Hace "viejas" las filas de códigos de un correo (para saltar la espera de 60 s sin esperar). */
+    envejecerCodigos: (correo: string, intervalo: string) => admin.query(`UPDATE codigos_residente SET creado_en = creado_en - $2::interval, expira_en = expira_en - $2::interval WHERE correo = $1`, [correo, intervalo]),
+    cerrar: async () => {
+      await app.close();
+      await admin.end();
+      await base.destruir();
+    },
+  };
 }
