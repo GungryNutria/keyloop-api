@@ -1,0 +1,218 @@
+import { randomUUID } from 'node:crypto';
+import { DataSource, EntityManager } from 'typeorm';
+import { dsApp, escenarioResidente, idsF1, probar } from './arnes';
+
+/**
+ * ADR 0003, AC-R1, AC-UX-R17 (parte SQL): con el rol de contexto `residente` la base solo deja ver al titular
+ * elegido, aunque la consulta no filtre. Todo corre como `keyloop_app` y dentro de una transacción que se revierte.
+ */
+describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
+  let ds: DataSource;
+  const ids = idsF1();
+  const { accesosDemo } = ids.empresas;
+  const { norte } = ids.privadas;
+  const cuenta = randomUUID();
+  const admin = { empresaId: accesosDemo, privadas: [norte], privadaId: norte, rol: 'administrador' } as const;
+
+  /** Pasa la transacción actual al rol residente de ese titular (como hace el interceptor). */
+  const comoResidente = (m: EntityManager, titularId: string) =>
+    m.query("SELECT set_config('app.rol', 'residente', true), set_config('app.titular_id', $1, true), set_config('app.cuenta_id', $2, true)", [titularId, cuenta]);
+  const probarResidente = <T>(titularId: string, fn: (m: EntityManager) => Promise<T>) =>
+    probar(ds, { empresaId: accesosDemo, privadas: [norte], privadaId: norte, rol: 'residente', titularId, cuentaId: cuenta }, fn);
+  const numeros = async (m: EntityManager) => (await m.query('SELECT numero FROM tags ORDER BY numero')).map((f: { numero: string }) => f.numero);
+  const cuantas = async (m: EntityManager, tabla: string) => (await m.query(`SELECT count(*)::int AS n FROM ${tabla}`))[0].n as number;
+
+  /** Un ticket con un renglón para cada titular (como admin; la transacción se revierte). */
+  const ticketDe = async (m: EntityManager, titularId: string, tagId: string, folio: number) => {
+    const [{ id }] = await m.query(
+      `INSERT INTO tickets (empresa_id, privada_id, folio, titular_id, cajero_id, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key)
+       SELECT $1, $2, $3, $4, $5, t.id, 'efectivo', 9000, 0, 9000, 0, 9000, gen_random_uuid()::text FROM tarifas t WHERE t.privada_id = $2 RETURNING id`,
+      [accesosDemo, norte, folio, titularId, ids.usuarios['caja.norte']],
+    );
+    await m.query(
+      `INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, cantidad, precio_unitario_centavos, importe_centavos) VALUES ($1, $2, $3, $4, 'mensual', 1, 9000, 9000)`,
+      [accesosDemo, norte, id, tagId],
+    );
+  };
+
+  beforeAll(async () => {
+    ds = dsApp();
+    await ds.initialize();
+  });
+  afterAll(() => ds.destroy());
+
+  it('AC-UX-R17 (SQL): SELECT sin WHERE en TAGs devuelve solo los del titular, aunque José comparta unidad con Ana', async () => {
+    expect(await probarResidente(ids.titulares.ana, numeros)).toEqual(['10000003']);
+    expect(await probarResidente(ids.titulares.jose, numeros)).toEqual(['10000004']);
+    expect(await probarResidente(ids.titulares.maria, numeros)).toEqual(['10000001', '10000002']);
+    // Sin titular elegido, nada
+    expect(await probarResidente('', numeros)).toEqual([]);
+    // El panel sigue viendo todo
+    expect((await probar(ds, admin, numeros)).length).toBe(8);
+  });
+
+  it('AC-R1: titulares, vehículos, tickets, renglones, unidades, calles y marbetes solo traen lo del titular', async () => {
+    await probar(ds, admin, async (m) => {
+      await ticketDe(m, ids.titulares.ana, ids.tags['norte:10000003'], 50001);
+      await ticketDe(m, ids.titulares.jose, ids.tags['norte:10000004'], 50002);
+      const [{ id: marbete }] = await m.query("SELECT id FROM marbetes WHERE folio = '018' AND privada_id = $1", [norte]);
+      expect(marbete).toBeDefined();
+
+      await comoResidente(m, ids.titulares.ana);
+      expect(await m.query('SELECT nombre FROM titulares')).toEqual([{ nombre: 'Ana Prueba' }]);
+      expect(await cuantas(m, 'tickets')).toBe(1);
+      expect(await m.query('SELECT t.numero FROM ticket_renglones r JOIN tags t ON t.id = r.tag_id')).toEqual([{ numero: '10000003' }]);
+      expect(await m.query('SELECT clave FROM unidades')).toEqual([{ clave: 'UNO-B-204' }]);
+      expect(await m.query('SELECT nombre FROM calles')).toEqual([{ nombre: 'Calle Uno' }]);
+      expect(await cuantas(m, 'vehiculos')).toBe(0);
+      expect(await cuantas(m, 'marbetes')).toBe(0);
+      expect(await m.query('SELECT nombre FROM privadas')).toEqual([{ nombre: 'Demo Norte' }]);
+
+      // María tiene un auto: lo ve, y no ve el de Luis (escolar con marbete 018)
+      await comoResidente(m, ids.titulares.maria);
+      expect(await m.query('SELECT placas FROM vehiculos')).toEqual([{ placas: 'ABC-123-A' }]);
+      expect(await cuantas(m, 'marbetes')).toBe(0);
+      expect(await m.query('SELECT clave FROM unidades')).toEqual([{ clave: 'UNO-A-101' }]);
+      expect(await cuantas(m, 'ticket_renglones')).toBe(0);
+    });
+    // Luis (escolar, aquí solo para comprobar la regla de marbetes: ve el suyo)
+    expect(await probarResidente(ids.titulares.luis, (m) => m.query('SELECT folio FROM marbetes'))).toEqual([{ folio: '018' }]);
+  });
+
+  it('AC-R1: tarifas, usuarios, bitácora, cargas, importaciones y demás tablas de caja dan cero filas', async () => {
+    const vacias = [
+      'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
+      'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
+      'bitacora',
+    ];
+    await probar(ds, admin, async (m) => {
+      await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [accesosDemo, norte, ids.usuarios['caja.norte']]);
+      // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      await comoResidente(m, ids.titulares.ana);
+      for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
+    });
+  });
+
+  it('AC-R1: el residente solo actualiza su titular y sus vehículos; no inserta ni borra nada más', async () => {
+    await probar(ds, admin, async (m) => {
+      await comoResidente(m, ids.titulares.ana);
+      const cambia = async (sql: string, args: unknown[] = []) => (await m.query(sql, args))[1] as number;
+      expect(await cambia('UPDATE titulares SET celular = $1 WHERE id = $2', ['8710000099', ids.titulares.ana])).toBe(1);
+      expect(await cambia('UPDATE titulares SET celular = $1 WHERE id = $2', ['8710000099', ids.titulares.jose])).toBe(0);
+      expect(await cambia("UPDATE titulares SET celular = '8710000099'")).toBe(1); // sin WHERE: solo el suyo
+      expect(await cambia("UPDATE tags SET estado_admin = 'cancelado'")).toBe(0);
+      expect(await cambia("UPDATE tarifas SET mensual_residente = 1")).toBe(0);
+      expect(await cambia("UPDATE privadas SET nombre = 'Hackeada'")).toBe(0);
+      expect(await cambia("UPDATE vehiculos SET marca_modelo = 'x'")).toBe(0); // Ana no tiene vehículos
+    });
+    const comoAna = (sql: string) => probarResidente(ids.titulares.ana, (m) => m.query(sql, [accesosDemo, norte]));
+    await expect(comoAna("INSERT INTO tarifas (empresa_id, privada_id, vigente_desde, mensual_residente, mensual_proveedor, mensual_personal_especial, ciclo_escolar, nuevo_tag, reposicion, porta_tag) VALUES ($1, $2, '2027-01-01', 1, 1, 1, 1, 1, 1, 1)")).rejects.toThrow(/row-level security/);
+    await expect(comoAna("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre) VALUES ($1, $2, 'proveedor', 'Intruso')")).rejects.toThrow(/row-level security/);
+    await probar(ds, admin, async (m) => {
+      await comoResidente(m, ids.titulares.maria);
+      expect((await m.query("UPDATE vehiculos SET marca_modelo = 'Auto Nuevo'"))[1]).toBe(1);
+    });
+  });
+
+  it('la bitácora solo acepta el autor "residente (app)" de su propia cuenta, y de nadie más', async () => {
+    const fila = (usuario: string | null, cuentaId: string | null) => (m: EntityManager) =>
+      m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, cuenta_residente_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, $4, 'titular', 'x', 'completar')", [accesosDemo, norte, usuario, cuentaId]);
+    await expect(probarResidente(ids.titulares.ana, fila(null, cuenta))).resolves.toBeDefined();
+    await expect(probarResidente(ids.titulares.ana, fila(null, randomUUID()))).rejects.toThrow(/row-level security/); // cuenta ajena
+    await expect(probarResidente(ids.titulares.ana, fila(ids.usuarios['caja.norte'], null))).rejects.toThrow(/row-level security/); // autor de caja
+    await expect(probar(ds, admin, fila(null, null))).rejects.toThrow(/bitacora_autor_ck/); // sin autor
+    await expect(probar(ds, admin, fila(ids.usuarios['caja.norte'], cuenta))).rejects.toThrow(/bitacora_autor_ck/); // dos autores
+    // Lo que escribió, ni ella lo lee
+    await probarResidente(ids.titulares.ana, async (m) => {
+      await fila(null, cuenta)(m);
+      expect(await cuantas(m, 'bitacora')).toBe(0);
+    });
+  });
+
+  it('RK-R2: toda tabla de public con RLS tiene sus 4 políticas restrictivas residente_*', async () => {
+    const tablas = (await ds.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND rowsecurity ORDER BY tablename")).map((f: { tablename: string }) => f.tablename);
+    expect(tablas.length).toBeGreaterThanOrEqual(33);
+    const politicas = await ds.query("SELECT tablename, policyname FROM pg_policies WHERE schemaname = 'public' AND permissive = 'RESTRICTIVE' AND policyname LIKE 'residente\\_%'");
+    const por = new Map<string, string[]>();
+    for (const p of politicas as { tablename: string; policyname: string }[]) por.set(p.tablename, [...(por.get(p.tablename) ?? []), p.policyname]);
+    const sin = tablas.filter((t: string) => (por.get(t) ?? []).sort().join() !== 'residente_delete,residente_insert,residente_select,residente_update');
+    expect(sin).toEqual([]);
+    // Y todas las tablas de public (menos las de TypeORM) tienen RLS forzado: ninguna escapa de la regla anterior
+    const sinRls = await ds.query("SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT (c.relrowsecurity AND c.relforcerowsecurity) AND c.relname NOT IN ('migrations', 'typeorm_metadata')");
+    expect(sinRls).toEqual([]);
+  });
+
+  it('las tablas de cuentas no tienen grants para la app: solo se tocan por funciones', async () => {
+    for (const t of ['cuentas_residente', 'sesiones_residente', 'codigos_residente', 'limites_residente']) {
+      await expect(probar(ds, admin, (m) => m.query(`SELECT * FROM ${t}`))).rejects.toThrow(/permission denied/);
+    }
+  });
+});
+
+describe('residente: aislamiento por la API (AC-UX-R17, AC-R1, AC-R5)', () => {
+  let e: Awaited<ReturnType<typeof escenarioResidente>>;
+  let ana: string;
+  const R = '/api/v1/residente';
+
+  beforeAll(async () => {
+    e = await escenarioResidente();
+    ana = (await e.activar('ana.prueba@example.com')).token;
+  });
+  afterAll(() => e.cerrar());
+
+  it('AC-UX-R17: Ana ve 10000003 y 10000005, nunca el 10000004 de José, aunque compartan unidad', async () => {
+    const { body } = await e.api(ana).get(`${R}/inicio`);
+    expect(body.tags.map((t: { numero: string }) => t.numero)).toEqual(['10000003', '10000005']);
+    expect(JSON.stringify(body)).not.toMatch(/10000004|José|Jose/);
+    // José comparte la unidad, pero ni sus datos ni los de María aparecen en ninguna ruta
+    for (const ruta of ['vehiculos', 'perfil']) {
+      const r = await e.api(ana).get(`${R}/${ruta}`);
+      expect(JSON.stringify(r.body)).not.toMatch(/10000004|José|María|ABC-123-A|10000001/);
+    }
+  });
+
+  it('AC-R1: el TAG de José, el de María y un uuid inventado dan exactamente la misma respuesta 404', async () => {
+    const pide = (id: string) => e.api(ana).get(`${R}/tags/${id}`);
+    const inventado = await pide(randomUUID());
+    expect(inventado.status).toBe(404);
+    for (const ajeno of [e.ids.tags['norte:10000004'], e.ids.tags['norte:10000001'], e.ids.tags['sur:10000001']]) {
+      const r = await pide(ajeno);
+      expect([r.status, r.body]).toEqual([404, inventado.body]);
+    }
+  });
+
+  it('AC-R1: completar el vehículo de María con la sesión de Ana da 404 y no escribe nada', async () => {
+    const [{ id }] = (await e.admin.query("SELECT id FROM vehiculos WHERE placas = 'ABC-123-A'")).rows;
+    const ajeno = await e.api(ana).post(`${R}/vehiculos/${id}/completar`, { marcaModelo: 'Hackeado' });
+    const inventado = await e.api(ana).post(`${R}/vehiculos/${randomUUID()}/completar`, { marcaModelo: 'Hackeado' });
+    expect([ajeno.status, ajeno.body]).toEqual([404, inventado.body]);
+    expect((await e.admin.query('SELECT marca_modelo FROM vehiculos WHERE id = $1', [id])).rows[0].marca_modelo).toBe('Auto Demo');
+    expect((await e.admin.query("SELECT count(*)::int AS n FROM bitacora WHERE cuenta_residente_id IS NOT NULL")).rows[0].n).toBe(0);
+  });
+
+  it('AC-R5: con dos titulares y ninguno elegido, las rutas de datos piden elegir (409) pero /yo y eliminar la cuenta funcionan', async () => {
+    const correo = 'selector@example.com';
+    const a = await e.nuevoResidente(correo, 'Selector Uno');
+    const b = await e.nuevoResidente(correo, 'Selector Dos');
+    await e.activar(correo, 'clave-selector-1').then(async () => {
+      // La sesión de la activación ya tenía 2 titulares: no hay activo
+      const login = (await e.api().post(`${R}/sesion`, { correo, contrasena: 'clave-selector-1' })).body;
+      expect(login.requiereElegirTitular).toBe(true);
+      const t = e.api(login.token);
+      for (const ruta of ['inicio', 'vehiculos', 'perfil', `tags/${randomUUID()}`]) {
+        const r = await t.get(`${R}/${ruta}`);
+        expect([ruta, r.status, r.body.codigo]).toEqual([ruta, 409, 'ELEGIR_TITULAR']);
+      }
+      expect((await t.get(`${R}/yo`)).status).toBe(200);
+      // Elige uno y ve solo ese
+      await t.put(`${R}/sesion/titular`, { titularId: b });
+      expect((await t.get(`${R}/inicio`)).body.nombre).toBe('Selector Dos');
+      await t.put(`${R}/sesion/titular`, { titularId: a });
+      expect((await t.get(`${R}/inicio`)).body.nombre).toBe('Selector Uno');
+      // Eliminar la cuenta no necesita titular
+      const sinElegir = (await e.api().post(`${R}/sesion`, { correo, contrasena: 'clave-selector-1' })).body.token;
+      expect((await e.api(sinElegir).post(`${R}/cuenta/eliminar`, { contrasena: 'clave-selector-1' })).status).toBe(204);
+    });
+  });
+});

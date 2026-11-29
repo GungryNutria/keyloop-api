@@ -39,4 +39,32 @@ describe('cargarConfig', () => {
   it('rechaza un KEYLOOP_HOY mal formado', () => {
     expect(() => cargarConfig({ ...base, KEYLOOP_HOY: '5/12/2026' })).toThrow(/KEYLOOP_HOY/);
   });
+
+  describe('app de residentes (spec 002, AC-R9)', () => {
+    const produccion = { ...base, APP_ENV: 'production' };
+
+    it('el interruptor está apagado por omisión, también en producción', () => {
+      expect(cargarConfig(base)).toMatchObject({ residentesHabilitado: false, codigoModo: 'registro', confiarProxies: 0 });
+      expect(cargarConfig(produccion)).toMatchObject({ residentesHabilitado: false, codigoModo: null });
+    });
+
+    it('producción con el modo "registro" (el código en el log) no arranca', () => {
+      expect(() => cargarConfig({ ...produccion, CODIGO_MODO: 'registro' })).toThrow(/Configuración inválida: CODIGO_MODO/);
+    });
+
+    it('producción con RESIDENTES_HABILITADO=true no arranca mientras no haya proveedor de correo real', () => {
+      expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true' })).toThrow(/RESIDENTES_HABILITADO/);
+      expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' })).toThrow(/CODIGO_MODO.*RESIDENTES_HABILITADO/);
+    });
+
+    it('en desarrollo se enciende con RESIDENTES_HABILITADO=true, CODIGO_MODO=registro y los saltos de proxy', () => {
+      expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro', CONFIAR_PROXIES: '2' })).toMatchObject({ residentesHabilitado: true, codigoModo: 'registro', confiarProxies: 2 });
+    });
+
+    it('rechaza valores que no son los del contrato', () => {
+      expect(() => cargarConfig({ ...base, RESIDENTES_HABILITADO: 'si' })).toThrow(/RESIDENTES_HABILITADO/);
+      expect(() => cargarConfig({ ...base, CODIGO_MODO: 'correo' })).toThrow(/CODIGO_MODO/);
+      expect(() => cargarConfig({ ...base, CONFIAR_PROXIES: 'dos' })).toThrow(/CONFIAR_PROXIES/);
+    });
+  });
 });

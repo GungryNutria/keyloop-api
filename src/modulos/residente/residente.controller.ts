@@ -1,0 +1,79 @@
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Res, StreamableFile } from '@nestjs/common';
+import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { Residente, SesionDeResidente, SinTitular } from '../../comun/decoradores';
+import { ErrorApi } from '../../comun/error-api';
+import type { SesionResidente } from '../../comun/sesion';
+import { AccesoResidenteService } from './acceso-residente.service';
+import { CompletarResidenteDto, CompletarVehiculoResidenteDto, EliminarCuentaDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, VehiculoResidenteDto } from './residente.dto';
+import { ResidenteService } from './residente.service';
+
+/** Datos del titular elegido (spec 002). Todo `Authorization: Bearer`; ver `AccesoResidenteController` para la entrada. */
+@Controller('residente')
+@Residente()
+@ApiBearerAuth()
+export class ResidenteController {
+  constructor(
+    private readonly residente: ResidenteService,
+    private readonly acceso: AccesoResidenteService,
+  ) {}
+
+  @Get('inicio')
+  @ApiOkResponse({ type: InicioDto })
+  inicio(): Promise<InicioDto> {
+    return this.residente.inicio();
+  }
+
+  @Get('tags/:id')
+  @ApiOkResponse({ type: TagDetalleResidenteDto })
+  tag(@Param('id', ParseUUIDPipe) id: string): Promise<TagDetalleResidenteDto> {
+    return this.residente.tag(id);
+  }
+
+  @Get('vehiculos')
+  @ApiOkResponse({ type: [VehiculoResidenteDto] })
+  vehiculos(): Promise<VehiculoResidenteDto[]> {
+    return this.residente.vehiculos();
+  }
+
+  @Get('perfil')
+  @ApiOkResponse({ type: PerfilResidenteDto })
+  perfil(): Promise<PerfilResidenteDto> {
+    return this.residente.perfil();
+  }
+
+  /** El logo de la privada (PNG); 404 si no hay. */
+  @Get('logo')
+  async logo(@Headers('if-none-match') etagCliente: string | undefined, @Res({ passthrough: true }) res: Response): Promise<StreamableFile | void> {
+    const logo = await this.residente.logo();
+    if (!logo) throw new ErrorApi(404, 'NO_ENCONTRADO', 'La privada no tiene logo.');
+    res.set({ ETag: logo.etag, 'Cache-Control': 'private, no-cache', 'Content-Type': 'image/png' });
+    if (etagCliente === logo.etag) {
+      res.status(304);
+      return;
+    }
+    return logo.archivo;
+  }
+
+  @Post('completar')
+  @HttpCode(200)
+  @ApiOkResponse({ type: PerfilResidenteDto })
+  completar(@Body() d: CompletarResidenteDto): Promise<PerfilResidenteDto> {
+    return this.residente.completar(d);
+  }
+
+  @Post('vehiculos/:id/completar')
+  @HttpCode(200)
+  @ApiOkResponse({ type: VehiculoResidenteDto })
+  completarVehiculo(@Param('id', ParseUUIDPipe) id: string, @Body() d: CompletarVehiculoResidenteDto): Promise<VehiculoResidenteDto> {
+    return this.residente.completarVehiculo(id, d);
+  }
+
+  /** Pide la contraseña y borra la cuenta de la app; el titular y sus datos siguen en la caja (REQ-R24). */
+  @Post('cuenta/eliminar')
+  @SinTitular()
+  @HttpCode(204)
+  async eliminar(@SesionDeResidente() s: SesionResidente, @Body() d: EliminarCuentaDto): Promise<void> {
+    await this.acceso.eliminarCuenta(s, d.contrasena);
+  }
+}
