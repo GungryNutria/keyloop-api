@@ -43,10 +43,21 @@ export class AccesoResidenteDb {
     return f.estado;
   }
 
-  /** Cuenta los intentos de la ventana y, si `registrar` y no se pasó, anota uno nuevo. */
+  /** Cuenta los intentos de la ventana y, si `registrar` y no se pasó, anota uno nuevo (atómico por llave). */
   async limite(llave: string, ventanaSegundos: number, max: number, registrar: boolean): Promise<Limite> {
     const [f] = await this.ds.query('SELECT * FROM residente_limite($1, make_interval(secs => $2), $3, $4)', [llave, ventanaSegundos, max, registrar]);
     return { permitido: f.permitido, reintentarEn: f.reintentar_en };
+  }
+
+  /** Quita el intento más reciente de la llave (el que la propia petición acaba de registrar). */
+  async liberarLimite(llave: string): Promise<void> {
+    await this.ds.query('SELECT residente_limite_liberar($1)', [llave]);
+  }
+
+  /** ¿Sirve esa verificación (vigente y sin usar)? No la consume. */
+  async verificacionVigente(correo: string, proposito: Proposito, verificacionSha: string): Promise<boolean> {
+    const [f] = await this.ds.query('SELECT residente_verificacion_vigente($1, $2, $3) AS ok', [correo, proposito, verificacionSha]);
+    return f.ok;
   }
 
   async emitirCodigo(id: string, correo: string, proposito: Proposito, codigoSha: string, ip: string | null): Promise<{ estado: 'emitido' | 'espera' | 'limite'; reintentarEn: number }> {
