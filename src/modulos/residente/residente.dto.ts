@@ -1,0 +1,89 @@
+import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+
+/** Solo celular y tenencia: el correo nunca lo cambia el residente (REQ-R26). El valor lo valida `TitularesService` como el alta. */
+export class CompletarResidenteDto {
+  @IsOptional() @IsString() @MaxLength(40) celular?: string;
+  @IsOptional() @IsString() @MaxLength(20) tenencia?: string;
+}
+
+export class CompletarVehiculoResidenteDto {
+  @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
+  @IsOptional() @IsString() @MaxLength(20) placas?: string;
+}
+
+export class EliminarCuentaDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1000)
+  contrasena!: string;
+}
+
+export class VehiculoDeTagResidenteDto {
+  id!: string;
+  marcaModelo!: string | null;
+  placas!: string | null;
+}
+
+export class TagResidenteDto {
+  id!: string;
+  numero!: string;
+  estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  /** `cancelado` no se devuelve. */
+  estadoAdmin!: 'activo' | 'sacado' | 'pendiente_activar';
+  /** AAAA-MM, o nulo si nunca pagó. */
+  pagadoHasta!: string | null;
+  /** AVISAR y OK: último día que abre sin problema (AAAA-MM-DD). */
+  venceEl!: string | null;
+  /** MOROSO: día 1 en que pasa a SUSPENDER (AAAA-MM-DD). */
+  suspendeEl!: string | null;
+  sinCobro!: boolean;
+  vehiculo!: VehiculoDeTagResidenteDto | null;
+}
+
+export class FaltanteDto {
+  campo!: 'celular' | 'tenencia' | 'placas' | 'marcaModelo';
+  /** Solo en `placas` y `marcaModelo`. */
+  vehiculoId?: string;
+  /** Cómo se llama el vehículo (marca o placas), si ya tiene alguno de los dos. */
+  vehiculo?: string;
+}
+
+export class InicioDto {
+  nombre!: string;
+  privada!: { nombre: string; tieneLogo: boolean };
+  faltantes!: FaltanteDto[];
+  /** Ordenados por urgencia: SUSPENDER, MOROSO, SIN_PAGO, AVISAR, OK; empate por número. */
+  tags!: TagResidenteDto[];
+}
+
+export class PagoResidenteDto {
+  /** Último mes que cubrió ese pago (AAAA-MM). */
+  mes!: string;
+  folio!: number;
+  /** AAAA-MM-DD. */
+  fecha!: string;
+}
+
+export class TagDetalleResidenteDto extends TagResidenteDto {
+  /** Clave de la unidad, p. ej. `UNO-B-204`. */
+  unidad!: string | null;
+  /** Los 3 más recientes de tickets vigentes, sin montos. */
+  ultimosPagos!: PagoResidenteDto[];
+}
+
+export class VehiculoResidenteDto {
+  id!: string;
+  marcaModelo!: string | null;
+  placas!: string | null;
+  marbete!: { folio: string } | null;
+  tags!: { id: string; numero: string }[];
+}
+
+export class PerfilResidenteDto {
+  nombre!: string;
+  correo!: string;
+  celular!: string | null;
+  unidad!: string | null;
+  tenencia!: 'propietario' | 'inquilino' | null;
+  privada!: { nombre: string };
+}

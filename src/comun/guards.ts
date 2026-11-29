@@ -1,16 +1,16 @@
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { createHash } from 'node:crypto';
 import { Accion, puede, ROLES } from '../core/matriz';
 import { AccesoDb } from '../db/acceso';
 import { AccesoResidenteDb } from '../db/acceso-residente';
 import { CONFIG } from '../db/db.module';
 import type { Config } from './config';
 import { ErrorApi } from './error-api';
+import { sha256 } from './sha256';
 import { leerBearer, leerCookie, NOMBRE_COOKIE, SesionActual, SesionResidente } from './sesion';
 
-export const sha256 = (x: string): string => createHash('sha256').update(x).digest('hex');
+export { sha256 };
 
 const ESCRITURA = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 

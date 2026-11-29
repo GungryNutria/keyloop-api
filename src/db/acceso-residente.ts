@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { sha256 } from '../comun/guards';
+import { sha256 } from '../comun/sha256';
 
 export type Proposito = 'activar' | 'recuperar';
 

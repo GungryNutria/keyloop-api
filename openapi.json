@@ -2444,6 +2444,258 @@
           "AccesoResidente"
         ]
       }
+    },
+    "/api/v1/residente/inicio": {
+      "get": {
+        "operationId": "ResidenteController_inicio_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InicioDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/tags/{id}": {
+      "get": {
+        "operationId": "ResidenteController_tag_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagDetalleResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/vehiculos": {
+      "get": {
+        "operationId": "ResidenteController_vehiculos_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VehiculoResidenteDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/perfil": {
+      "get": {
+        "operationId": "ResidenteController_perfil_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerfilResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/logo": {
+      "get": {
+        "operationId": "ResidenteController_logo_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/completar": {
+      "post": {
+        "operationId": "ResidenteController_completar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletarResidenteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerfilResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/vehiculos/{id}/completar": {
+      "post": {
+        "operationId": "ResidenteController_completarVehiculo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletarVehiculoResidenteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VehiculoResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/cuenta/eliminar": {
+      "post": {
+        "operationId": "ResidenteController_eliminar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EliminarCuentaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
     }
   },
   "info": {
@@ -6126,6 +6378,387 @@
         },
         "required": [
           "titularId"
+        ]
+      },
+      "FaltanteDto": {
+        "type": "object",
+        "properties": {
+          "campo": {
+            "type": "string",
+            "enum": [
+              "celular",
+              "tenencia",
+              "marcaModelo",
+              "placas"
+            ]
+          },
+          "vehiculoId": {
+            "type": "string"
+          },
+          "vehiculo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "campo"
+        ]
+      },
+      "VehiculoDeTagResidenteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "marcaModelo": {
+            "type": "string",
+            "nullable": true
+          },
+          "placas": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "marcaModelo",
+          "placas"
+        ]
+      },
+      "TagResidenteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "estadoCobranza": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "AVISAR",
+              "MOROSO",
+              "SUSPENDER",
+              "SIN_PAGO"
+            ]
+          },
+          "estadoAdmin": {
+            "type": "string",
+            "enum": [
+              "activo",
+              "sacado",
+              "pendiente_activar"
+            ]
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "venceEl": {
+            "type": "string",
+            "nullable": true
+          },
+          "suspendeEl": {
+            "type": "string",
+            "nullable": true
+          },
+          "sinCobro": {
+            "type": "boolean"
+          },
+          "vehiculo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehiculoDeTagResidenteDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "numero",
+          "estadoCobranza",
+          "estadoAdmin",
+          "pagadoHasta",
+          "venceEl",
+          "suspendeEl",
+          "sinCobro",
+          "vehiculo"
+        ]
+      },
+      "InicioDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "privada": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string"
+              },
+              "tieneLogo": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "nombre",
+              "tieneLogo"
+            ]
+          },
+          "faltantes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FaltanteDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagResidenteDto"
+            }
+          }
+        },
+        "required": [
+          "nombre",
+          "privada",
+          "faltantes",
+          "tags"
+        ]
+      },
+      "PagoResidenteDto": {
+        "type": "object",
+        "properties": {
+          "mes": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "fecha": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mes",
+          "folio",
+          "fecha"
+        ]
+      },
+      "TagDetalleResidenteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "estadoCobranza": {
+            "enum": [
+              "OK",
+              "AVISAR",
+              "MOROSO",
+              "SUSPENDER",
+              "SIN_PAGO"
+            ],
+            "type": "string"
+          },
+          "estadoAdmin": {
+            "enum": [
+              "activo",
+              "sacado",
+              "pendiente_activar"
+            ],
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "venceEl": {
+            "type": "string",
+            "nullable": true
+          },
+          "suspendeEl": {
+            "type": "string",
+            "nullable": true
+          },
+          "sinCobro": {
+            "type": "boolean"
+          },
+          "vehiculo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehiculoDeTagResidenteDto"
+              }
+            ]
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "ultimosPagos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PagoResidenteDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "numero",
+          "estadoCobranza",
+          "estadoAdmin",
+          "pagadoHasta",
+          "venceEl",
+          "suspendeEl",
+          "sinCobro",
+          "vehiculo",
+          "unidad",
+          "ultimosPagos"
+        ]
+      },
+      "VehiculoResidenteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "marcaModelo": {
+            "type": "string",
+            "nullable": true
+          },
+          "placas": {
+            "type": "string",
+            "nullable": true
+          },
+          "marbete": {
+            "type": "object",
+            "properties": {
+              "folio": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "folio"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "numero": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "numero"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "marcaModelo",
+          "placas",
+          "marbete",
+          "tags"
+        ]
+      },
+      "PerfilResidenteDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "correo": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "nullable": true,
+            "enum": [
+              "propietario",
+              "inquilino"
+            ],
+            "type": "string"
+          },
+          "privada": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nombre"
+            ]
+          }
+        },
+        "required": [
+          "nombre",
+          "correo",
+          "celular",
+          "unidad",
+          "tenencia",
+          "privada"
+        ]
+      },
+      "CompletarResidenteDto": {
+        "type": "object",
+        "properties": {
+          "celular": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "tenencia": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "CompletarVehiculoResidenteDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "EliminarCuentaDto": {
+        "type": "object",
+        "properties": {
+          "contrasena": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "contrasena"
         ]
       }
     }

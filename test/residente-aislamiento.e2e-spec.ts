@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
-import { dsApp, idsF1, probar } from './arnes';
+import { dsApp, escenarioResidente, idsF1, probar } from './arnes';
 
 /**
  * ADR 0003, AC-R1, AC-UX-R17 (parte SQL): con el rol de contexto `residente` la base solo deja ver al titular
@@ -147,5 +147,72 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     for (const t of ['cuentas_residente', 'sesiones_residente', 'codigos_residente', 'limites_residente']) {
       await expect(probar(ds, admin, (m) => m.query(`SELECT * FROM ${t}`))).rejects.toThrow(/permission denied/);
     }
+  });
+});
+
+describe('residente: aislamiento por la API (AC-UX-R17, AC-R1, AC-R5)', () => {
+  let e: Awaited<ReturnType<typeof escenarioResidente>>;
+  let ana: string;
+  const R = '/api/v1/residente';
+
+  beforeAll(async () => {
+    e = await escenarioResidente();
+    ana = (await e.activar('ana.prueba@example.com')).token;
+  });
+  afterAll(() => e.cerrar());
+
+  it('AC-UX-R17: Ana ve 10000003 y 10000005, nunca el 10000004 de José, aunque compartan unidad', async () => {
+    const { body } = await e.api(ana).get(`${R}/inicio`);
+    expect(body.tags.map((t: { numero: string }) => t.numero)).toEqual(['10000003', '10000005']);
+    expect(JSON.stringify(body)).not.toMatch(/10000004|José|Jose/);
+    // José comparte la unidad, pero ni sus datos ni los de María aparecen en ninguna ruta
+    for (const ruta of ['vehiculos', 'perfil']) {
+      const r = await e.api(ana).get(`${R}/${ruta}`);
+      expect(JSON.stringify(r.body)).not.toMatch(/10000004|José|María|ABC-123-A|10000001/);
+    }
+  });
+
+  it('AC-R1: el TAG de José, el de María y un uuid inventado dan exactamente la misma respuesta 404', async () => {
+    const pide = (id: string) => e.api(ana).get(`${R}/tags/${id}`);
+    const inventado = await pide(randomUUID());
+    expect(inventado.status).toBe(404);
+    for (const ajeno of [e.ids.tags['norte:10000004'], e.ids.tags['norte:10000001'], e.ids.tags['sur:10000001']]) {
+      const r = await pide(ajeno);
+      expect([r.status, r.body]).toEqual([404, inventado.body]);
+    }
+  });
+
+  it('AC-R1: completar el vehículo de María con la sesión de Ana da 404 y no escribe nada', async () => {
+    const [{ id }] = (await e.admin.query("SELECT id FROM vehiculos WHERE placas = 'ABC-123-A'")).rows;
+    const ajeno = await e.api(ana).post(`${R}/vehiculos/${id}/completar`, { marcaModelo: 'Hackeado' });
+    const inventado = await e.api(ana).post(`${R}/vehiculos/${randomUUID()}/completar`, { marcaModelo: 'Hackeado' });
+    expect([ajeno.status, ajeno.body]).toEqual([404, inventado.body]);
+    expect((await e.admin.query('SELECT marca_modelo FROM vehiculos WHERE id = $1', [id])).rows[0].marca_modelo).toBe('Auto Demo');
+    expect((await e.admin.query("SELECT count(*)::int AS n FROM bitacora WHERE cuenta_residente_id IS NOT NULL")).rows[0].n).toBe(0);
+  });
+
+  it('AC-R5: con dos titulares y ninguno elegido, las rutas de datos piden elegir (409) pero /yo y eliminar la cuenta funcionan', async () => {
+    const correo = 'selector@example.com';
+    const a = await e.nuevoResidente(correo, 'Selector Uno');
+    const b = await e.nuevoResidente(correo, 'Selector Dos');
+    await e.activar(correo, 'clave-selector-1').then(async () => {
+      // La sesión de la activación ya tenía 2 titulares: no hay activo
+      const login = (await e.api().post(`${R}/sesion`, { correo, contrasena: 'clave-selector-1' })).body;
+      expect(login.requiereElegirTitular).toBe(true);
+      const t = e.api(login.token);
+      for (const ruta of ['inicio', 'vehiculos', 'perfil', `tags/${randomUUID()}`]) {
+        const r = await t.get(`${R}/${ruta}`);
+        expect([ruta, r.status, r.body.codigo]).toEqual([ruta, 409, 'ELEGIR_TITULAR']);
+      }
+      expect((await t.get(`${R}/yo`)).status).toBe(200);
+      // Elige uno y ve solo ese
+      await t.put(`${R}/sesion/titular`, { titularId: b });
+      expect((await t.get(`${R}/inicio`)).body.nombre).toBe('Selector Dos');
+      await t.put(`${R}/sesion/titular`, { titularId: a });
+      expect((await t.get(`${R}/inicio`)).body.nombre).toBe('Selector Uno');
+      // Eliminar la cuenta no necesita titular
+      const sinElegir = (await e.api().post(`${R}/sesion`, { correo, contrasena: 'clave-selector-1' })).body.token;
+      expect((await e.api(sinElegir).post(`${R}/cuenta/eliminar`, { contrasena: 'clave-selector-1' })).status).toBe(204);
+    });
   });
 });

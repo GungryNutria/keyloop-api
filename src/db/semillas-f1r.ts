@@ -6,7 +6,7 @@
 import { hash } from '@node-rs/argon2';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
-import { sha256 } from '../comun/guards';
+import { sha256 } from '../comun/sha256';
 import { AccesoResidenteDb, huellaCodigo } from './acceso-residente';
 import { conContexto } from './contexto';
 import { Privada, Tag, Titular, Vehiculo } from './entidades';
