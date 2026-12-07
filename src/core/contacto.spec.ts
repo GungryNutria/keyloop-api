@@ -1,4 +1,4 @@
-import { normalizarCelular, normalizarCorreo } from './contacto';
+import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from './contacto';
 
 describe('normalizarCorreo (P-OPC-8)', () => {
   it('recorta, pasa a minúsculas y acepta correos bien formados', () => {
@@ -24,5 +24,25 @@ describe('normalizarCelular', () => {
     expect(normalizarCelular('87100x0010')).toBeNull();
     expect(normalizarCelular('')).toBeNull();
     expect(normalizarCelular(null)).toBeNull();
+  });
+});
+
+describe('teléfono provisional (003/REQ-10 a REQ-13)', () => {
+  it('es 0000000000 y solo ese valor cuenta como provisional', () => {
+    expect(TELEFONO_PROVISIONAL).toBe('0000000000');
+    expect(esTelefonoProvisional('0000000000')).toBe(true);
+    expect(esTelefonoProvisional('8710000001')).toBe(false);
+    expect(esTelefonoProvisional(null)).toBe(false);
+  });
+
+  it('residente, proveedor y escolar exigen teléfono; visita y personal especial, no', () => {
+    expect(['residente', 'proveedor', 'escolar'].map(exigeTelefono)).toEqual([true, true, true]);
+    expect(['visita_programada', 'personal_especial'].map(exigeTelefono)).toEqual([false, false]);
+  });
+
+  it('celularVisible oculta el provisional y deja pasar lo demás', () => {
+    expect(celularVisible('0000000000')).toBeNull();
+    expect(celularVisible(null)).toBeNull();
+    expect(celularVisible('8710000001')).toBe('8710000001');
   });
 });

@@ -327,11 +327,11 @@ describe('residente: acceso (spec 002, T-3)', () => {
 
     // La caja le borra el correo a uno: la siguiente petición ya no lo ve y el otro queda como activo
     const { api: caja } = await entrar(e.app, 'super.norte');
-    expect((await caja.patch(`/api/v1/titulares/${b}`, { correo: '' })).status).toBe(200);
+    expect((await caja.patch(`/api/v1/titulares/${b}`, { correo: '', celular: '8710000012' })).status).toBe(200); // un residente sin teléfono lo necesita para guardar (003/REQ-14)
     const uno = (await t.get(`${R}/yo`)).body;
     expect([uno.titulares.map((x: { id: string }) => x.id), uno.titularActivoId]).toEqual([[a], a]);
     // ... y de la baja de un titular pasa lo mismo que de quitarle el correo
-    expect((await caja.patch(`/api/v1/titulares/${a}`, { correo: null })).status).toBe(200);
+    expect((await caja.patch(`/api/v1/titulares/${a}`, { correo: null, celular: '8710000011' })).status).toBe(200);
     const sin = await t.get(`${R}/yo`);
     expect([sin.status, sin.body.codigo]).toEqual([401, 'SIN_TITULARES']);
     expect((await t.get(`${R}/yo`)).body.codigo).toBe('NO_AUTENTICADO'); // la sesión ya se cerró

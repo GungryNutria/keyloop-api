@@ -171,11 +171,22 @@ export class AltaTitularDto {
   importacion!: AltaImportacionDto | null;
 }
 
+/** Un titular con teléfono provisional (003/REQ-16). */
+export class TitularSinTelefonoDto {
+  id!: string;
+  nombre!: string;
+  tipo!: 'residente' | 'proveedor' | 'escolar';
+  unidad!: { id: string; clave: string } | null;
+}
+
 export class TitularFichaDto {
   id!: string;
   tipo!: TipoTitularDto;
   nombre!: string;
+  /** `null` si falta, también cuando en la base está el teléfono provisional (003/REQ-13). */
   celular!: string | null;
+  /** `true` si el titular tiene el teléfono provisional: la ficha lo marca "Falta dato" (003/REQ-13). */
+  telefonoProvisional!: boolean;
   correo!: string | null;
   estado!: 'activo' | 'baja';
   motivoBaja!: string | null;
