@@ -4375,7 +4375,8 @@
             "enum": [
               "sacar",
               "reintegrar",
-              "cancelar"
+              "cancelar",
+              "activar"
             ]
           },
           "motivo": {
@@ -5447,12 +5448,31 @@
           "pagadoHasta": {
             "type": "string",
             "nullable": true
+          },
+          "efecto": {
+            "type": "string",
+            "enum": [
+              "regresa_pagado",
+              "se_cancela",
+              "vuelve_a_estado"
+            ]
+          },
+          "estadoAdminNuevo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "activo",
+              "sacado",
+              "cancelado"
+            ]
           }
         },
         "required": [
           "tagId",
           "numero",
-          "pagadoHasta"
+          "pagadoHasta",
+          "efecto",
+          "estadoAdminNuevo"
         ]
       },
       "SolicitudCreadaDto": {
@@ -5496,17 +5516,17 @@
           },
           "tipo": {
             "enum": [
+              "activacion_reposicion",
               "anulacion",
-              "descuento_libre",
-              "activacion_reposicion"
+              "descuento_libre"
             ],
             "type": "string"
           },
           "estado": {
             "enum": [
               "pendiente",
-              "aprobada",
-              "rechazada"
+              "rechazada",
+              "aprobada"
             ],
             "type": "string"
           },
@@ -5656,13 +5676,29 @@
           },
           "motivo": {
             "type": "string"
+          },
+          "reemplazadoPor": {
+            "type": "object",
+            "properties": {
+              "tagId": {
+                "type": "string"
+              },
+              "numero": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tagId",
+              "numero"
+            ]
           }
         },
         "required": [
           "tagId",
           "numero",
           "titular",
-          "motivo"
+          "motivo",
+          "reemplazadoPor"
         ]
       },
       "ResumenCargaDto": {
