@@ -149,17 +149,17 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
     const ds = crearDs(e.base.urlApp, 2);
     await ds.initialize();
     const { norte } = e.ids.privadas;
-    await conContexto(ds, { empresaId: e.ids.empresas.accesosDemo, privadas: [norte], rol: 'supervisor' }, async (m) => {
+    await conContexto(ds, { empresaId: e.ids.empresas.innovaccess, privadas: [norte], rol: 'supervisor' }, async (m) => {
       await m.query(
         `INSERT INTO titulares (id, empresa_id, privada_id, tipo, nombre, busqueda, celular)
          SELECT gen_random_uuid(), $1, $2, 'proveedor', 'Sintetico ' || lpad(i::text, 5, '0'), 'sintetico', '87100' || lpad(i::text, 5, '0') FROM generate_series(1, 5000) i`,
-        [e.ids.empresas.accesosDemo, norte],
+        [e.ids.empresas.innovaccess, norte],
       );
       await m.query(
         `INSERT INTO tags (id, empresa_id, privada_id, numero, titular_id, pagado_hasta)
          SELECT gen_random_uuid(), $1, $2, lpad((30000000 + s.n * 3 + k)::text, 8, '0'), s.id, date '2026-12-01'
          FROM (SELECT id, row_number() OVER (ORDER BY nombre) AS n FROM titulares WHERE privada_id = $2 AND nombre LIKE 'Sintetico %') s, generate_series(0, 2) k`,
-        [e.ids.empresas.accesosDemo, norte],
+        [e.ids.empresas.innovaccess, norte],
       );
     });
     await ds.destroy();

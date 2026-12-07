@@ -73,7 +73,7 @@ describe('ticket en PDF (REQ-47, REQ-118, RNF-4, RNF-17, AC-113)', () => {
   it('un ticket anulado dice ANULADO', async () => {
     const ds = crearDs(e.base.urlApp, 2);
     await ds.initialize();
-    await conContexto(ds, { empresaId: e.ids.empresas.accesosDemo, privadas: [e.ids.privadas.norte], rol: 'supervisor' }, (m) =>
+    await conContexto(ds, { empresaId: e.ids.empresas.innovaccess, privadas: [e.ids.privadas.norte], rol: 'supervisor' }, (m) =>
       m.update(Ticket, { id: ticketId }, { estado: 'anulado', anuladoEn: new Date(), anuladoMotivo: 'prueba' }),
     );
     await ds.destroy();
