@@ -222,10 +222,13 @@ export class ImportacionService {
       let malCelular: string | null = null;
       if (vacio(v.celular)) {
         celular = normalizarCelular(v.celular);
-        if (celular !== null && esTelefonoProvisional(celular)) celular = null;
-        if (celular === null) malCelular = `${v.celular.trim()} ${normalizarCelular(v.celular) === null ? 'no tiene 10 dígitos' : 'no es un teléfono real'}`;
+        // El provisional no se repite en la advertencia: la respuesta nunca debe llevar 0000000000 (003/REQ-13).
+        if (celular !== null && esTelefonoProvisional(celular)) {
+          celular = null;
+          malCelular = 'el provisional no se captura';
+        } else if (celular === null) malCelular = `${v.celular.trim()} no tiene 10 dígitos`;
       }
-      if (malCelular !== null && !exige) avisa(f, 'celular', `El celular ${malCelular}: se importa vacío.`);
+      if (malCelular !== null && !exige) avisa(f, 'celular', `El celular: ${malCelular}; se importa vacío.`);
       let correo: string | null = null;
       if (vacio(v.correo)) {
         correo = normalizarCorreo(v.correo);

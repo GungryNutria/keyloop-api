@@ -96,4 +96,19 @@ describe('migración telefono-provisional sobre F1-I (AC-11)', () => {
     expect(Object.values(c).filter((x) => x === '0000000000')).toHaveLength(0);
     expect(c[ids.titulares.maria]).toBe('8710000001');
   });
+
+  it('se detiene sin cambiar nada si una empresa con titulares sin teléfono no tiene administrador', async () => {
+    const qr = owner.createQueryRunner();
+    await qr.connect();
+    try {
+      await qr.startTransaction();
+      await qr.query('ALTER TABLE usuarios NO FORCE ROW LEVEL SECURITY');
+      await qr.query("UPDATE usuarios SET rol = 'supervisor' WHERE rol = 'administrador'");
+      await expect(new TelefonoProvisional1795734200000().up(qr)).rejects.toThrow(/ningún administrador.*No se cambió nada/);
+    } finally {
+      await qr.rollbackTransaction();
+      await qr.release();
+    }
+    expect(Object.values(await celulares()).filter((x) => x === '0000000000')).toHaveLength(0);
+  });
 });
