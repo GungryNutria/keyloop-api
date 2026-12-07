@@ -55,7 +55,7 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
   await conContexto(ds, { empresaId: e.innovaccess, privadas: [p.norte, p.sur], rol: 'administrador' }, async (m) => {
     await m.insert(Empresa, { id: e.innovaccess, nombre: 'InnovAccess' });
     await m.insert(Privada, [
-      { id: p.norte, empresaId: e.innovaccess, nombre: 'Demo Norte', organizacionCarga: 'DEMO', metodosPagoActivos: ['efectivo', 'tarjeta'], metodoPagoOmision: 'efectivo' },
+      { id: p.norte, empresaId: e.innovaccess, nombre: 'Demo Norte', organizacionCarga: 'DEMO', textoPublicitario: 'Anúnciate aquí (demo)', telefonoEmergencia: '8710000099', metodosPagoActivos: ['efectivo', 'tarjeta'], metodoPagoOmision: 'efectivo' },
       { id: p.sur, empresaId: e.innovaccess, nombre: 'Demo Sur', organizacionCarga: 'DEMO SUR', metodosPagoActivos: ['efectivo', 'tarjeta', 'transferencia'], metodoPagoOmision: 'tarjeta' },
     ]);
     await m.insert(SerieFolio, [

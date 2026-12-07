@@ -74,7 +74,7 @@ describe('configuración por privada (AC-118, REQ-96, REQ-100)', () => {
 
   it('REQ-34, AC-32: el teléfono de emergencia (10 dígitos) lo cambia solo el administrador y vacío lo borra', async () => {
     const api = e.api('admin.demo');
-    expect((await api.get('/api/v1/configuracion')).body.telefonoEmergencia).toBeNull();
+    expect((await api.get('/api/v1/configuracion')).body.telefonoEmergencia).toBe('8710000099');
     const r = await api.patch('/api/v1/configuracion', { telefonoEmergencia: '8710000099' });
     expect([r.status, r.body.telefonoEmergencia]).toEqual([200, '8710000099']);
     expect((await e.api('caja.norte').get('/api/v1/configuracion')).body.telefonoEmergencia).toBe('8710000099');

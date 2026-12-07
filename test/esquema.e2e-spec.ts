@@ -120,7 +120,7 @@ describe('esquema: llaves compuestas, CHECKs y funciones', () => {
   });
 
   it('003: telefono_emergencia solo admite 10 dígitos o nulo', async () => {
-    const op = { empresaId: null, privadas: [], rol: 'operador' } as const;
+    const op = admin;
     const poner = (tel: string | null) => probar(ds, op, (m) => m.query('UPDATE privadas SET telefono_emergencia = $2 WHERE id = $1', [sur, tel]));
     await expect(poner('8710000099')).resolves.toBeDefined();
     await expect(poner(null)).resolves.toBeDefined();
