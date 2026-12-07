@@ -8,7 +8,7 @@ import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Bitacora, DatosFiscales, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Vehiculo } from '../../db/entidades';
+import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado, vistaTag } from './estado-tags';
@@ -292,6 +292,10 @@ export class TitularesService {
       this.m.find(DatosFiscales, { where: { titularId: id, activo: true } }),
     ]);
     const marbetes = vehiculos.length ? await this.m.find(Marbete, { where: { vehiculoId: In(vehiculos.map((v) => v.id)) } }) : [];
+    const [autor, importacion] = await Promise.all([
+      t.creadoPor ? this.m.findOne(Usuario, { where: { id: t.creadoPor }, select: { id: true, nombre: true } }) : null,
+      t.importacionId ? this.m.findOne(Importacion, { where: { id: t.importacionId }, select: { id: true, confirmadaEn: true, creadoEn: true } }) : null,
+    ]);
     return {
       id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
@@ -301,6 +305,11 @@ export class TitularesService {
       tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags)),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
       datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
+      alta: {
+        en: t.creadoEn.toISOString(),
+        por: autor ? { id: autor.id, nombre: autor.nombre } : null,
+        importacion: importacion ? { id: importacion.id, en: (importacion.confirmadaEn ?? importacion.creadoEn).toISOString() } : null,
+      },
     };
   }
 

@@ -24,6 +24,7 @@
     "volumen:generar": "ts-node --transpile-only scripts/generar-volumen.ts",
     "perf:medir": "ts-node --transpile-only perf/medir.ts",
     "convertir:inovaccess": "ts-node --transpile-only scripts/convertir-inovaccess.ts",
+    "arranque": "node --env-file-if-exists=.env dist/arranque.js",
     "sembrar:f1:dist": "node --env-file-if-exists=.env dist/sembrar-f1.js",
     "sembrar:f1r": "node --env-file-if-exists=.env -r ts-node/register/transpile-only src/sembrar-f1r.ts",
     "sembrar:f1r:dist": "node --env-file-if-exists=.env dist/sembrar-f1r.js"
