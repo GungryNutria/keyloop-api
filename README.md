@@ -114,17 +114,31 @@ DNS: `keyloop.mejsoftware.com` ya resuelve a `192.99.154.142` (registro comodín
 2. Subir `keyloop-api` con sus variables. Al arrancar migra y levanta; el recurso queda sano cuando el healthcheck da 200.
    - **Healthcheck sin curl.** La imagen (`node:24-alpine`) no trae `curl`; el `HEALTHCHECK` del `Dockerfile` usa `wget` de BusyBox: `wget -q -O /dev/null http://127.0.0.1:3000/api/health`. El healthcheck que se configure en Coolify (recurso `keyloop-api`) debe usar **el mismo comando** (o `node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`), nunca `curl`.
 3. Subir `keyloop-web` con `API_INTERNA`. Arranca aunque la API no exista (responde 502 en `/api/` hasta que aparezca).
-4. Primer usuario: **ya no hay operador** (spec 003, ADR 0004). La empresa InnovAccess y sus administradores salen de la migración `1795734000000-empresa-unica` (en producción convierte la cuenta `operador` en administrador; ver "Empresa única" abajo). En una base nueva y vacía, la migración solo cambia el esquema y nadie puede crear la primera empresa ni el primer administrador: TODO: Verify con Edgardo si se necesita un alta inicial para bases nuevas (hoy solo existen producción, dev con F1-I y las de prueba).
+4. Primer usuario: **ya no hay operador** (spec 003, ADR 0004). En una base nueva y vacía ya migrada, el arranque crea la empresa InnovAccess, su primera privada (con su serie de folios) y su primer administrador (ver "Arranque de una instalación nueva" abajo). En producción, la migración `1795734000000-empresa-unica` convierte la cuenta `operador` en administrador (ver "Empresa única").
 5. Verificar: `curl https://keyloop.mejsoftware.com/api/health` da 200; el puerto 3000 de la API no responde desde fuera; el certificado es válido [T-14 (3)].
 6. **Red interna [T-14 (3)].** TODO: Verify en Coolify 4.7.6 que la web llega a `http://keyloop-api:3000`. Si no, plan B: `api.keyloop.mejsoftware.com` con CORS cerrado al origen web y cookie con `Domain=keyloop.mejsoftware.com` (cambia la cookie `__Host-`; requiere cambio de código).
 
 Cada despliegue con migración: respaldo manual de `keyloop-db` antes (paso del runbook de respaldos, T-16).
 
+### Arranque de una instalación nueva (spec 003, T-40)
+
+Solo para una base **vacía y ya migrada** (0 empresas). Dentro del contenedor de la API (terminal de Coolify), con `DATABASE_URL_MIGRACIONES` ya puesta (es el rol que migra):
+
+```
+read -rs ARRANQUE_CONTRASENA && export ARRANQUE_CONTRASENA   # escribe la contraseña sin eco: no queda en el historial
+node dist/arranque.js --privada "Nombre de la privada" --zona America/Monterrey --folio 1 --usuario admin
+```
+
+- Datos: `--privada`, `--zona` (IANA), `--folio` (inicial de la serie de tickets) y `--usuario`, o sus variables `ARRANQUE_PRIVADA`, `ARRANQUE_ZONA`, `ARRANQUE_FOLIO` y `ARRANQUE_USUARIO`.
+- La contraseña (12 caracteres o más) nunca va en argumentos: `ARRANQUE_CONTRASENA` o la primera línea de stdin. **Modo interactivo:** si no pones `ARRANQUE_CONTRASENA` y la terminal es interactiva, el script la pide sin eco (no la escribas inline en el comando: quedaría en el historial). Se escribe en esa terminal, nunca en el repo ni en el chat.
+- Si ya existe una empresa, se niega y no cambia nada; no imprime la contraseña. Tras correrlo, el administrador entra con su usuario y puede dar de alta usuarios y más privadas desde la app.
+- En desarrollo también sirve `npm run arranque -- ...` (usa el compilado de `dist/`).
+
 ### Empresa única (spec 003, fase D; ADR 0004)
 
 La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una sola empresa. Pasos, en una transacción:
 
-1. Si hay **más de una empresa**, se detiene con `Hay N empresas; la 003 solo admite una (InnovAccess). No se cambió nada.` y no cambia nada (AC-5). Con 0 empresas (base nueva) solo cambia el esquema.
+1. Si hay **más de una empresa**, se detiene con `Hay N empresas; la 003 solo admite una (InnovAccess). No se cambió nada.` y no cambia nada (AC-5). Con 0 empresas (base nueva) solo cambia el esquema. Si hay usuarios `operador` y 0 empresas, se detiene con `Hay operadores sin empresa; no se cambió nada.`
 2. La empresa se llama `InnovAccess`.
 3. Los usuarios `operador` pasan a `administrador` de esa empresa; se borran las sesiones sin empresa (la del operador: tiene que volver a entrar).
 4. `usuarios.rol` sin `operador` (se quita `usuarios_rol_empresa_ck`) y `usuarios.empresa_id` y `sesiones.empresa_id` pasan a `NOT NULL`.
@@ -135,7 +149,7 @@ La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una 
 **Reinicio de dev (E-6; lo autoriza Edgardo antes del merge a `develop`).** Los datos de dev son todos ficticios (F1), así que se rehacen con F1-I en lugar de migrarlos:
 
 1. Avisar y confirmar que nadie usa dev. No tocar producción.
-2. En Coolify, el Postgres **de dev** (TODO: Verify el nombre del recurso; no es el de producción): dejar la base vacía (`DROP DATABASE keyloop; CREATE DATABASE keyloop OWNER keyloop_owner;`) y conservar los roles `keyloop_owner` y `keyloop_app` con sus contraseñas.
+2. En Coolify, el Postgres **de dev** (TODO: Verify el nombre del recurso; no es el de producción): detener antes la API de dev (si no, mantiene conexiones abiertas y el `DROP` falla) y dejar la base vacía (`DROP DATABASE keyloop WITH (FORCE); CREATE DATABASE keyloop OWNER keyloop_owner;`) y conservar los roles `keyloop_owner` y `keyloop_app` con sus contraseñas.
 3. Desplegar la API de dev con la imagen nueva: al arrancar corre las migraciones sobre la base vacía (0 empresas: solo esquema).
 4. Terminal del contenedor de la API de dev, con `APP_ENV` distinto de `production`: `node dist/sembrar-f1.js` (F1-I) y después `node dist/sembrar-f1r.js` (F1-R). Se niegan con `APP_ENV=production`.
 5. Verificar: entrar con `admin.demo` / `demo-f1-no-real` (ve Demo Norte y Demo Sur), `caja.sur` solo ve Demo Sur, y `GET /api/v1/plataforma/empresas` responde 404, igual que cualquier ruta inexistente.

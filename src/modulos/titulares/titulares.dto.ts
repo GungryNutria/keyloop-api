@@ -102,6 +102,11 @@ export class VehiculoDeTagDto {
   placas!: string | null;
 }
 
+export class TagRelacionadoDto {
+  id!: string;
+  numero!: string;
+}
+
 export class TagVistaDto {
   id!: string;
   numero!: string;
@@ -113,6 +118,14 @@ export class TagVistaDto {
   sinCobro!: boolean;
   /** El vehículo al que corresponde el TAG, si lo tiene. */
   vehiculo!: VehiculoDeTagDto | null;
+  /** Motivo del último cambio de estado administrativo ('reposición', 'anulación' o el capturado). */
+  motivoEstado!: string | null;
+  /** Cuándo se dio de baja (ISO); solo si `estadoAdmin` es `cancelado`. */
+  bajaEn!: string | null;
+  /** TAG al que repuso este. */
+  reemplazaA!: TagRelacionadoDto | null;
+  /** TAG que repuso a este. */
+  reemplazadoPor!: TagRelacionadoDto | null;
 }
 
 export class VehiculoVistaDto {

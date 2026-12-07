@@ -174,6 +174,10 @@ export class Tag extends Operativa {
   @Column({ name: 'repone_a_tag_id', type: 'uuid', nullable: true })
   reponeATagId!: string | null;
 
+  /** Cuándo pasó a `cancelado` (lo llena un disparador de la base); nulo si no está cancelado. */
+  @Column({ name: 'baja_en', type: 'timestamptz', nullable: true })
+  bajaEn!: Date | null;
+
   @Column({ type: 'uuid', nullable: true })
   avisadoPor!: string | null;
 

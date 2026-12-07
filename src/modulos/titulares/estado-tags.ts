@@ -18,10 +18,11 @@ export async function contextoEstado(m: EntityManager, privadaId: string, config
   return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso };
 }
 
-/** El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. */
-export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = []): TagVistaDto {
+/** El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. `relacionados`: los TAGs entre los que se busca la reposición. */
+export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = []): TagVistaDto {
   const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
   const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso });
+  const rel = (x: Tag | undefined) => (x ? { id: x.id, numero: x.numero } : null);
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   return {
     id: t.id,
@@ -32,5 +33,9 @@ export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo
     estadoAdmin: t.estadoAdmin as TagVistaDto['estadoAdmin'],
     sinCobro: t.sinCobro,
     vehiculo: v ? { id: v.id, descripcion: v.marcaModelo ?? '', placas: v.placas } : null,
+    motivoEstado: t.motivoEstado,
+    bajaEn: t.estadoAdmin === 'cancelado' && t.bajaEn ? t.bajaEn.toISOString() : null,
+    reemplazaA: rel(t.reponeATagId ? relacionados.find((x) => x.id === t.reponeATagId) : undefined),
+    reemplazadoPor: rel(relacionados.find((x) => x.reponeATagId === t.id)),
   };
 }
