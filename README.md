@@ -69,6 +69,7 @@ Toda respuesta de error es `{ codigo, mensaje, campos?, detalles? }`, con `mensa
 - **Aislamiento (ADR 0002).** Toda tabla tiene `ENABLE` y `FORCE ROW LEVEL SECURITY` con políticas `TO keyloop_app` sobre `app.empresa_id`, `app.privadas` y `app.rol`. Sin contexto, todo `SELECT` devuelve 0 filas. `src/db/contexto.ts` (`conContexto`) pone el contexto con `set_config(..., true)` dentro de una transacción.
 - **Migraciones** (`src/db/migraciones/`): `tablas` (generada por TypeORM desde las entidades), `restricciones` (llaves compuestas, CHECKs e índices, escrita a mano) y `seguridad` (RLS, bitácora, funciones SQL, escrita a mano).
 - **Ojo con `migracion:generar`.** TypeORM no conoce las llaves compuestas, los CHECKs ni los índices especiales de las migraciones manuales, así que cualquier migración generada traerá `DROP CONSTRAINT` y `DROP INDEX` de ellos: bórralos del archivo generado y conserva solo lo que corresponda a tus entidades nuevas. Una tabla nueva también necesita su `GRANT`, su política de RLS y sus llaves en una migración manual.
+- **Alta de privadas (spec 003, REQ-3).** `POST /api/v1/privadas` (solo administrador; `CrearPrivadaDto`, responde `201 { id }`) crea la privada de la empresa de la sesión, su serie de folios y, si se pide, copia la configuración de otra privada con `copiar_configuracion`. No hay operador ni alta de empresas: `/plataforma/*` ya no existe (404).
 - **Funciones SQL.** `estado_cobranza(...)` equivale a `src/core/estado-cobranza.ts` (la prueba `estado-cobranza.e2e-spec.ts` compara más de 20,000 combinaciones). `copiar_configuracion(origen, destino)` copia la configuración dentro de una empresa.
 - **Pendiente para T-5.** `usuarios`, `sesiones` e `intentos_acceso` se consultan antes de tener contexto (entrar): con RLS forzado necesitan funciones `SECURITY DEFINER` o equivalentes. `intentos_acceso` no tiene política: la app no ve nada hasta entonces.
 
@@ -137,7 +138,7 @@ La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una 
 2. En Coolify, el Postgres **de dev** (TODO: Verify el nombre del recurso; no es el de producción): detener antes la API de dev (si no, mantiene conexiones abiertas y el `DROP` falla) y dejar la base vacía (`DROP DATABASE keyloop WITH (FORCE); CREATE DATABASE keyloop OWNER keyloop_owner;`) y conservar los roles `keyloop_owner` y `keyloop_app` con sus contraseñas.
 3. Desplegar la API de dev con la imagen nueva: al arrancar corre las migraciones sobre la base vacía (0 empresas: solo esquema).
 4. Terminal del contenedor de la API de dev, con `APP_ENV` distinto de `production`: `node dist/sembrar-f1.js` (F1-I) y después `node dist/sembrar-f1r.js` (F1-R). Se niegan con `APP_ENV=production`.
-5. Verificar: entrar con `admin.demo` / `demo-f1-no-real` (ve Demo Norte y Demo Sur), `caja.sur` solo ve Demo Sur, y `GET /api/v1/plataforma/empresas` responde 404 (cuando esté T-12).
+5. Verificar: entrar con `admin.demo` / `demo-f1-no-real` (ve Demo Norte y Demo Sur), `caja.sur` solo ve Demo Sur, y `GET /api/v1/plataforma/empresas` responde 404, igual que cualquier ruta inexistente.
 
 **Migración en producción (RNF-5; fuera del horario de caja, Edgardo la autoriza).**
 

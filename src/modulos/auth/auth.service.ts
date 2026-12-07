@@ -89,11 +89,11 @@ export class AuthService {
   }
 
   async vista(m: EntityManager, s: SesionActual): Promise<SesionVistaDto> {
-    const empresa = s.empresaId ? await m.findOneBy(Empresa, { id: s.empresaId }) : null;
+    const empresa = await m.findOneByOrFail(Empresa, { id: s.empresaId });
     const privadas = s.privadas.length ? await m.find(Privada, { where: { id: In(s.privadas) }, select: { id: true, nombre: true }, order: { nombre: 'ASC' } }) : [];
     const activa = privadas.find((p) => p.id === s.privadaActivaId);
     let tieneLogo = false;
-    if (activa && s.empresaId) {
+    if (activa) {
       const [{ existe }] = await m.query(
         'SELECT EXISTS (SELECT 1 FROM logos WHERE privada_id = $1 OR (privada_id IS NULL AND empresa_id = $2)) AS existe',
         [activa.id, s.empresaId],
@@ -102,10 +102,10 @@ export class AuthService {
     }
     return {
       usuario: { id: s.usuarioId, nombre: s.nombre, rol: s.rol },
-      empresa: empresa ? { id: empresa.id, nombre: empresa.nombre } : null,
+      empresa: { id: empresa.id, nombre: empresa.nombre },
       privadas: privadas.map((p) => ({ id: p.id, nombre: p.nombre })),
       privadaActiva: activa ? { id: activa.id, nombre: activa.nombre, tieneLogo } : null,
-      requiereElegirPrivada: s.rol !== 'operador' && !activa && privadas.length > 1,
+      requiereElegirPrivada: !activa && privadas.length > 1,
     };
   }
 }
