@@ -9,16 +9,16 @@ import { dsApp, escenarioResidente, idsF1, probar } from './arnes';
 describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
   let ds: DataSource;
   const ids = idsF1();
-  const { accesosDemo } = ids.empresas;
+  const { innovaccess } = ids.empresas;
   const { norte } = ids.privadas;
   const cuenta = randomUUID();
-  const admin = { empresaId: accesosDemo, privadas: [norte], privadaId: norte, rol: 'administrador' } as const;
+  const admin = { empresaId: innovaccess, privadas: [norte], privadaId: norte, rol: 'administrador' } as const;
 
   /** Pasa la transacción actual al rol residente de ese titular (como hace el interceptor). */
   const comoResidente = (m: EntityManager, titularId: string) =>
     m.query("SELECT set_config('app.rol', 'residente', true), set_config('app.titular_id', $1, true), set_config('app.cuenta_id', $2, true)", [titularId, cuenta]);
   const probarResidente = <T>(titularId: string, fn: (m: EntityManager) => Promise<T>) =>
-    probar(ds, { empresaId: accesosDemo, privadas: [norte], privadaId: norte, rol: 'residente', titularId, cuentaId: cuenta }, fn);
+    probar(ds, { empresaId: innovaccess, privadas: [norte], privadaId: norte, rol: 'residente', titularId, cuentaId: cuenta }, fn);
   const numeros = async (m: EntityManager) => (await m.query('SELECT numero FROM tags ORDER BY numero')).map((f: { numero: string }) => f.numero);
   const cuantas = async (m: EntityManager, tabla: string) => (await m.query(`SELECT count(*)::int AS n FROM ${tabla}`))[0].n as number;
 
@@ -27,11 +27,11 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     const [{ id }] = await m.query(
       `INSERT INTO tickets (empresa_id, privada_id, folio, titular_id, cajero_id, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key)
        SELECT $1, $2, $3, $4, $5, t.id, 'efectivo', 9000, 0, 9000, 0, 9000, gen_random_uuid()::text FROM tarifas t WHERE t.privada_id = $2 RETURNING id`,
-      [accesosDemo, norte, folio, titularId, ids.usuarios['caja.norte']],
+      [innovaccess, norte, folio, titularId, ids.usuarios['caja.norte']],
     );
     await m.query(
       `INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, cantidad, precio_unitario_centavos, importe_centavos) VALUES ($1, $2, $3, $4, 'mensual', 1, 9000, 9000)`,
-      [accesosDemo, norte, id, tagId],
+      [innovaccess, norte, id, tagId],
     );
   };
 
@@ -86,7 +86,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'bitacora',
     ];
     await probar(ds, admin, async (m) => {
-      await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [accesosDemo, norte, ids.usuarios['caja.norte']]);
+      await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
       for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
@@ -106,7 +106,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       expect(await cambia("UPDATE privadas SET nombre = 'Hackeada'")).toBe(0);
       expect(await cambia("UPDATE vehiculos SET marca_modelo = 'x'")).toBe(0); // Ana no tiene vehículos
     });
-    const comoAna = (sql: string) => probarResidente(ids.titulares.ana, (m) => m.query(sql, [accesosDemo, norte]));
+    const comoAna = (sql: string) => probarResidente(ids.titulares.ana, (m) => m.query(sql, [innovaccess, norte]));
     await expect(comoAna("INSERT INTO tarifas (empresa_id, privada_id, vigente_desde, mensual_residente, mensual_proveedor, mensual_personal_especial, ciclo_escolar, nuevo_tag, reposicion, porta_tag) VALUES ($1, $2, '2027-01-01', 1, 1, 1, 1, 1, 1, 1)")).rejects.toThrow(/row-level security/);
     await expect(comoAna("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre) VALUES ($1, $2, 'proveedor', 'Intruso')")).rejects.toThrow(/row-level security/);
     await probar(ds, admin, async (m) => {
@@ -117,7 +117,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
 
   it('la bitácora solo acepta el autor "residente (app)" de su propia cuenta, y de nadie más', async () => {
     const fila = (usuario: string | null, cuentaId: string | null) => (m: EntityManager) =>
-      m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, cuenta_residente_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, $4, 'titular', 'x', 'completar')", [accesosDemo, norte, usuario, cuentaId]);
+      m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, cuenta_residente_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, $4, 'titular', 'x', 'completar')", [innovaccess, norte, usuario, cuentaId]);
     await expect(probarResidente(ids.titulares.ana, fila(null, cuenta))).resolves.toBeDefined();
     await expect(probarResidente(ids.titulares.ana, fila(null, randomUUID()))).rejects.toThrow(/row-level security/); // cuenta ajena
     await expect(probarResidente(ids.titulares.ana, fila(ids.usuarios['caja.norte'], null))).rejects.toThrow(/row-level security/); // autor de caja

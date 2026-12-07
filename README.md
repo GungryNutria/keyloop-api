@@ -48,9 +48,9 @@ La configuración se valida al arrancar y falla con todos los problemas juntos. 
 | `npm run migracion:generar -- src/db/migraciones/<nombre>` | genera una migración TypeORM |
 | `npm run migracion:crear -- src/db/migraciones/<nombre>` | crea una migración vacía |
 | `npm run db:migrar` | aplica las migraciones con `DATABASE_URL_MIGRACIONES` |
-| `npm run sembrar:f1` | siembra el escenario ficticio F1 con `DATABASE_URL` (rol de la app), con ts-node (desarrollo); se niega con `APP_ENV=production` |
+| `npm run sembrar:f1` | siembra el escenario ficticio F1-I (spec 003: una empresa "InnovAccess" con Demo Norte y Demo Sur, sin operador) con `DATABASE_URL` (rol de la app), con ts-node (desarrollo); se niega con `APP_ENV=production` |
 | `npm run sembrar:f1:dist` | lo mismo con el archivo compilado `dist/sembrar-f1.js`, sin ts-node (así corre dentro de la imagen) |
-| `npm run sembrar:f1r` / `sembrar:f1r:dist` | agrega a una base que ya tiene F1 la extensión ficticia F1-R de la app de residentes (spec 002): correos de María (`maria.ejemplo@example.com`, cuenta con contraseña `demo-f1r-no-real`) y de Ana (`ana.prueba@example.com`, sin cuenta: se activa con código), los TAGs `10000005` y `10000006`, y el vehículo "Sedán Demo" sin placas. Se puede repetir sin duplicar; se niega con `APP_ENV=production` |
+| `npm run sembrar:f1r` / `sembrar:f1r:dist` | agrega a una base que ya tiene F1-I la extensión ficticia F1-R de la app de residentes (spec 002): correos de María (`maria.ejemplo@example.com`, cuenta con contraseña `demo-f1r-no-real`) y de Ana (`ana.prueba@example.com`, sin cuenta: se activa con código), los TAGs `10000005` y `10000006`, y el vehículo "Sedán Demo" sin placas. Se puede repetir sin duplicar; se niega con `APP_ENV=production` |
 
 `synchronize` es siempre `false`: el esquema solo cambia con migraciones.
 
@@ -95,7 +95,7 @@ Marcas: **[hecho T-14 (1)]** verificado en local con Docker; **[T-14 (2)]** crea
 
 El host de la base (`keyloop-db`) es el nombre del recurso en la red de Coolify; ajústalo al que muestre Coolify. Las claves las genera quien despliega y van solo en las variables de Coolify, nunca en el repo ni en el chat. Con `APP_ENV=production` la API no publica OpenAPI y `sembrar:f1` se niega a correr.
 
-**Datos de demostración (staging o desarrollo, nunca producción).** La imagen trae la siembra F1 compilada: dentro del contenedor, con `APP_ENV` distinto de `production` (p. ej. `staging`), `node dist/sembrar-f1.js` crea las empresas, privadas, usuarios y TAGs ficticios de F1 (contraseña `demo-f1-no-real`). Con `APP_ENV=production` termina con error y no escribe nada.
+**Datos de demostración (staging o desarrollo, nunca producción).** La imagen trae la siembra F1 compilada: dentro del contenedor, con `APP_ENV` distinto de `production` (p. ej. `staging`), `node dist/sembrar-f1.js` crea la empresa InnovAccess, sus dos privadas, usuarios y TAGs ficticios de F1-I (contraseña `demo-f1-no-real`). Con `APP_ENV=production` termina con error y no escribe nada.
 
 ### Recursos de Coolify [T-14 (2)]
 
@@ -113,11 +113,39 @@ DNS: `keyloop.mejsoftware.com` ya resuelve a `192.99.154.142` (registro comodín
 2. Subir `keyloop-api` con sus variables. Al arrancar migra y levanta; el recurso queda sano cuando el healthcheck da 200.
    - **Healthcheck sin curl.** La imagen (`node:24-alpine`) no trae `curl`; el `HEALTHCHECK` del `Dockerfile` usa `wget` de BusyBox: `wget -q -O /dev/null http://127.0.0.1:3000/api/health`. El healthcheck que se configure en Coolify (recurso `keyloop-api`) debe usar **el mismo comando** (o `node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`), nunca `curl`.
 3. Subir `keyloop-web` con `API_INTERNA`. Arranca aunque la API no exista (responde 502 en `/api/` hasta que aparezca).
-4. Primer usuario: el operador de la plataforma se crea una sola vez dentro del contenedor de la API (terminal de Coolify) con `OPERADOR_USUARIO=... OPERADOR_CONTRASENA=... node dist/crear-operador.js` (opcional `OPERADOR_NOMBRE`; contraseña de 12+ caracteres, idempotente; usa `DATABASE_URL_MIGRACIONES`). Las variables se escriben en esa terminal, nunca en el repo ni en el chat. La empresa INOVACCESS y su administrador los da de alta el operador desde la UI (AC-2).
+4. Primer usuario: **ya no hay operador** (spec 003, ADR 0004). La empresa InnovAccess y sus administradores salen de la migración `1795734000000-empresa-unica` (en producción convierte la cuenta `operador` en administrador; ver "Empresa única" abajo). En una base nueva y vacía, la migración solo cambia el esquema y nadie puede crear la primera empresa ni el primer administrador: TODO: Verify con Edgardo si se necesita un alta inicial para bases nuevas (hoy solo existen producción, dev con F1-I y las de prueba).
 5. Verificar: `curl https://keyloop.mejsoftware.com/api/health` da 200; el puerto 3000 de la API no responde desde fuera; el certificado es válido [T-14 (3)].
 6. **Red interna [T-14 (3)].** TODO: Verify en Coolify 4.7.6 que la web llega a `http://keyloop-api:3000`. Si no, plan B: `api.keyloop.mejsoftware.com` con CORS cerrado al origen web y cookie con `Domain=keyloop.mejsoftware.com` (cambia la cookie `__Host-`; requiere cambio de código).
 
 Cada despliegue con migración: respaldo manual de `keyloop-db` antes (paso del runbook de respaldos, T-16).
+
+### Empresa única (spec 003, fase D; ADR 0004)
+
+La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una sola empresa. Pasos, en una transacción:
+
+1. Si hay **más de una empresa**, se detiene con `Hay N empresas; la 003 solo admite una (InnovAccess). No se cambió nada.` y no cambia nada (AC-5). Con 0 empresas (base nueva) solo cambia el esquema. Si hay usuarios `operador` y 0 empresas, se detiene con `Hay operadores sin empresa; no se cambió nada.`
+2. La empresa se llama `InnovAccess`.
+3. Los usuarios `operador` pasan a `administrador` de esa empresa; se borran las sesiones sin empresa (la del operador: tiene que volver a entrar).
+4. `usuarios.rol` sin `operador` (se quita `usuarios_rol_empresa_ck`) y `usuarios.empresa_id` y `sesiones.empresa_id` pasan a `NOT NULL`.
+5. Se borran las políticas `operador_*` y `operador_lee_plataforma`, las funciones `app_es_operador()` y `acceso_crear_operador(...)` y el `INSERT` de `keyloop_acceso` sobre `usuarios`. **Se conservan** el `INSERT` de `keyloop_acceso` sobre `bitacora`, `USAGE` en `bitacora_id_seq` y la política `acceso_operador` (a pesar del nombre): `acceso_cambiar_contrasena` (`1795733500000`) deja bitácora con ese rol; sin ellos, cambiar la contraseña falla con 500 (lo detectó `test/contrasena.e2e-spec.ts`). Ninguna otra función `acceso_*` ni `residente_*` inserta en `usuarios`.
+6. Una fila de bitácora `entidad 'empresa'`, `accion 'migracion_empresa_unica'` con `{ administradoresConvertidos, sesionesCerradas }`. La bitácora es de solo inserción: las filas viejas no se tocan. La fila `crear_operador` (sin empresa) deja de verse por la API; sigue en la tabla y en los respaldos.
+7. `down`: recrea lo borrado para poder regresar en dev (no devuelve el rol de la cuenta convertida ni el nombre anterior de la empresa).
+
+**Reinicio de dev (E-6; lo autoriza Edgardo antes del merge a `develop`).** Los datos de dev son todos ficticios (F1), así que se rehacen con F1-I en lugar de migrarlos:
+
+1. Avisar y confirmar que nadie usa dev. No tocar producción.
+2. En Coolify, el Postgres **de dev** (TODO: Verify el nombre del recurso; no es el de producción): detener antes la API de dev (si no, mantiene conexiones abiertas y el `DROP` falla) y dejar la base vacía (`DROP DATABASE keyloop WITH (FORCE); CREATE DATABASE keyloop OWNER keyloop_owner;`) y conservar los roles `keyloop_owner` y `keyloop_app` con sus contraseñas.
+3. Desplegar la API de dev con la imagen nueva: al arrancar corre las migraciones sobre la base vacía (0 empresas: solo esquema).
+4. Terminal del contenedor de la API de dev, con `APP_ENV` distinto de `production`: `node dist/sembrar-f1.js` (F1-I) y después `node dist/sembrar-f1r.js` (F1-R). Se niegan con `APP_ENV=production`.
+5. Verificar: entrar con `admin.demo` / `demo-f1-no-real` (ve Demo Norte y Demo Sur), `caja.sur` solo ve Demo Sur, y `GET /api/v1/plataforma/empresas` responde 404 (cuando esté T-12).
+
+**Migración en producción (RNF-5; fuera del horario de caja, Edgardo la autoriza).**
+
+1. Respaldo de `keyloop-db` de producción y comprobar que se puede restaurar (runbook de respaldos).
+2. Conteos **antes** (con el rol dueño, que ve todo con RLS sin FORCE o con un superusuario): `SELECT count(*) FROM empresas, privadas, usuarios, titulares, unidades, vehiculos, tags, tickets` por separado, `SELECT siguiente FROM series_folio`, `SELECT rol, count(*) FROM usuarios GROUP BY 1`. Esperado hoy: 1 empresa, 1 privada, 2 usuarios (1 administrador y 1 operador) [H, conteo del 2026-12-06].
+3. Desplegar: la API migra al arrancar. Si hay más de una empresa, la migración se detiene y el contenedor no arranca (revisar logs; no cambió nada).
+4. Conteos **después**: iguales, salvo `sesiones` (sin la del operador) y `bitacora` (+1 fila). `operador` es ahora `administrador` y la empresa se llama `InnovAccess`. El operador vuelve a entrar con su contraseña de siempre.
+5. Si algo sale mal: restaurar el respaldo y desplegar la imagen anterior (ver Rollback); no correr `down` a mano sobre datos reales.
 
 ### Rollback
 

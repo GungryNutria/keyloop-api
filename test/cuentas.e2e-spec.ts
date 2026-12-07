@@ -40,7 +40,7 @@ describe('cuadre de cuentas (AC-33, RNF-7)', () => {
 
     const ds = crearDs(e.base.urlApp, 2);
     await ds.initialize();
-    const ctx = { empresaId: e.ids.empresas.accesosDemo, privadas: [e.ids.privadas.norte], rol: 'administrador' } as const;
+    const ctx = { empresaId: e.ids.empresas.innovaccess, privadas: [e.ids.privadas.norte], rol: 'administrador' } as const;
     const { tickets, tags } = await conContexto(ds, ctx, async (m) => ({
       tickets: await m.query(
         `SELECT t.folio::int AS folio, t.estado, t.total_centavos::int AS total, t.base_iva_centavos::int AS base, t.iva_centavos::int AS iva, t.iva_bp, t.ajuste_centavos::int AS ajuste,

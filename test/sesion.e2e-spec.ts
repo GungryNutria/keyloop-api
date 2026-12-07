@@ -6,7 +6,7 @@ describe('sesión, privada activa y usuarios (AC-58, AC-114)', () => {
   let base: Awaited<ReturnType<typeof baseAislada>>;
   let app: INestApplication;
   const ids = idsF1();
-  const { norte, sur, poniente } = ids.privadas;
+  const { norte, sur } = ids.privadas;
 
   beforeAll(async () => {
     base = await baseAislada();
@@ -22,7 +22,7 @@ describe('sesión, privada activa y usuarios (AC-58, AC-114)', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       usuario: { id: ids.usuarios['caja.norte'], nombre: 'caja.norte', rol: 'cajero' },
-      empresa: { id: ids.empresas.accesosDemo, nombre: 'Accesos Demo' },
+      empresa: { id: ids.empresas.innovaccess, nombre: 'InnovAccess' },
       privadas: [{ id: norte, nombre: 'Demo Norte' }],
       privadaActiva: { id: norte, nombre: 'Demo Norte', tieneLogo: false },
       requiereElegirPrivada: false,
@@ -56,10 +56,10 @@ describe('sesión, privada activa y usuarios (AC-58, AC-114)', () => {
     expect((await api.get('/api/v1/sesion')).body.privadaActiva.id).toBe(norte);
   });
 
-  it('AC-114: caja.norte no puede cambiar a Demo Sur ni a otra empresa: misma respuesta que una privada inexistente', async () => {
+  it('AC-114: caja.norte no puede cambiar a Demo Sur ni a una privada que no existe: misma respuesta que una privada inexistente', async () => {
     const { api } = await entrar(app, 'caja.norte');
     const inexistente = await api.put('/api/v1/sesion/privada', { privadaId: '00000000-0000-4000-8000-000000000001' });
-    for (const privadaId of [sur, poniente]) {
+    for (const privadaId of [sur, '00000000-0000-4000-8000-0000000000f2']) {
       const r = await api.put('/api/v1/sesion/privada', { privadaId });
       expect([r.status, r.body]).toEqual([404, inexistente.body]);
     }
@@ -77,10 +77,10 @@ describe('sesión, privada activa y usuarios (AC-58, AC-114)', () => {
 
   it('contraseña incorrecta: 401; a la quinta falla, 429 aunque la contraseña sea la buena; otro usuario no se afecta', async () => {
     for (let i = 0; i < 5; i++) {
-      const r = await cliente(app).post('/api/v1/sesion', { usuario: 'caja.poniente', contrasena: 'incorrecta-123' });
+      const r = await cliente(app).post('/api/v1/sesion', { usuario: 'super.norte', contrasena: 'incorrecta-123' });
       expect([r.status, r.body.codigo]).toEqual([401, 'NO_AUTENTICADO']);
     }
-    const bloqueado = await cliente(app).post('/api/v1/sesion', { usuario: 'caja.poniente', contrasena: 'demo-f1-no-real' });
+    const bloqueado = await cliente(app).post('/api/v1/sesion', { usuario: 'super.norte', contrasena: 'demo-f1-no-real' });
     expect([bloqueado.status, bloqueado.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
     expect((await entrar(app, 'caja.sur')).res.status).toBe(200);
     // el usuario inexistente responde igual que una contraseña mala

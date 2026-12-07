@@ -4,11 +4,11 @@ import { baseAislada, crearDs, idsF1 } from './arnes';
 
 const sha = (x: string) => createHash('sha256').update(x).digest('hex');
 
-describe('funciones SECURITY DEFINER de acceso: no exponen datos de otra empresa', () => {
+describe('funciones SECURITY DEFINER de acceso: no exponen datos de otra privada ni de otra empresa', () => {
   let base: Awaited<ReturnType<typeof baseAislada>>;
   let ds: DataSource;
   const ids = idsF1();
-  const { norte, sur, poniente } = ids.privadas;
+  const { norte, sur } = ids.privadas;
 
   const q = <T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> => ds.query(sql, params);
 
@@ -31,12 +31,10 @@ describe('funciones SECURITY DEFINER de acceso: no exponen datos de otra empresa
 
   it('buscar_usuario devuelve solo la fila del nombre exacto', async () => {
     const [caja] = await q<{ empresa_id: string; rol: string; privadas: string[] }>("SELECT * FROM acceso_buscar_usuario('CAJA.norte')");
-    expect(caja).toMatchObject({ empresa_id: ids.empresas.accesosDemo, rol: 'cajero', privadas: [norte] });
+    expect(caja).toMatchObject({ empresa_id: ids.empresas.innovaccess, rol: 'cajero', privadas: [norte] });
     expect(await q("SELECT * FROM acceso_buscar_usuario('no.existe')")).toEqual([]);
     expect(await q("SELECT * FROM acceso_buscar_usuario('%')")).toEqual([]);
     expect(await q("SELECT * FROM acceso_buscar_usuario($1)", ["x' OR '1'='1"])).toEqual([]);
-    const [ponCaja] = await q<{ privadas: string[] }>("SELECT * FROM acceso_buscar_usuario('caja.poniente')");
-    expect(ponCaja.privadas).toEqual([poniente]);
   });
 
   it('las privadas permitidas salen de la empresa y de las asignaciones', async () => {
@@ -44,28 +42,25 @@ describe('funciones SECURITY DEFINER de acceso: no exponen datos de otra empresa
     expect(await privadas('admin.demo')).toEqual([norte, sur].sort());
     expect(await privadas('caja.ambas')).toEqual([norte, sur].sort());
     expect(await privadas('caja.sur')).toEqual([sur]);
-    expect(await privadas('admin.poniente')).toEqual([poniente]);
-    expect(await privadas('operador')).toEqual([]);
   });
 
-  it('una sesión de otra empresa no resuelve ni cambia a privadas ajenas', async () => {
-    await q("SELECT acceso_crear_sesion($1, $2, $3, interval '1 hour')", [ids.usuarios['caja.poniente'], sha('t-poniente'), poniente]);
+  it('una sesión no resuelve ni cambia a privadas no asignadas', async () => {
+    await q("SELECT acceso_crear_sesion($1, $2, $3, interval '1 hour')", [ids.usuarios['caja.sur'], sha('t-caja-sur'), sur]);
     await q("SELECT acceso_crear_sesion($1, $2, $3, interval '1 hour')", [ids.usuarios['caja.norte'], sha('t-norte'), norte]);
 
-    const [s] = await q<{ empresa_id: string; privadas: string[]; privada_activa_id: string }>('SELECT * FROM acceso_resolver_sesion($1, interval \'4 hours\')', [sha('t-poniente')]);
-    expect(s).toMatchObject({ empresa_id: ids.empresas.otraEmpresaDemo, privadas: [poniente], privada_activa_id: poniente });
+    const [s] = await q<{ empresa_id: string; privadas: string[]; privada_activa_id: string }>('SELECT * FROM acceso_resolver_sesion($1, interval \'4 hours\')', [sha('t-caja-sur')]);
+    expect(s).toMatchObject({ empresa_id: ids.empresas.innovaccess, privadas: [sur], privada_activa_id: sur });
     expect(await q("SELECT * FROM acceso_resolver_sesion('token-inventado', interval '4 hours')")).toEqual([]);
 
     const fijar = async (t: string, p: string) => (await q<{ ok: boolean }>('SELECT acceso_fijar_privada($1, $2) AS ok', [sha(t), p]))[0].ok;
-    expect(await fijar('t-poniente', norte)).toBe(false); // otra empresa
-    expect(await fijar('t-norte', poniente)).toBe(false);
-    expect(await fijar('t-norte', sur)).toBe(false); // de su empresa, pero no asignada
+    expect(await fijar('t-caja-sur', norte)).toBe(false); // de su empresa, pero no asignada
+    expect(await fijar('t-norte', sur)).toBe(false);
     expect(await fijar('t-norte', norte)).toBe(true);
     expect(await fijar('t-inventado', norte)).toBe(false);
   });
 
-  it('no se crea una sesión con una privada de otra empresa', async () => {
-    await expect(q("SELECT acceso_crear_sesion($1, $2, $3, interval '1 hour')", [ids.usuarios['caja.poniente'], sha('x'), norte])).rejects.toThrow(/no permitida/);
+  it('no se crea una sesión con una privada no asignada', async () => {
+    await expect(q("SELECT acceso_crear_sesion($1, $2, $3, interval '1 hour')", [ids.usuarios['caja.sur'], sha('x'), norte])).rejects.toThrow(/no permitida/);
   });
 
   it('inactividad y vida máxima: una sesión pasada no resuelve', async () => {
@@ -78,7 +73,7 @@ describe('funciones SECURITY DEFINER de acceso: no exponen datos de otra empresa
   it('cerrar una sesión solo borra la del token dado', async () => {
     await q('SELECT acceso_cerrar_sesion($1)', [sha('t-norte')]);
     expect(await q("SELECT * FROM acceso_resolver_sesion($1, interval '4 hours')", [sha('t-norte')])).toEqual([]);
-    expect(await q("SELECT * FROM acceso_resolver_sesion($1, interval '4 hours')", [sha('t-poniente')])).toHaveLength(1);
+    expect(await q("SELECT * FROM acceso_resolver_sesion($1, interval '4 hours')", [sha('t-caja-sur')])).toHaveLength(1);
   });
 
   it('los intentos fallidos se cuentan por usuario y un acceso exitoso los reinicia', async () => {
