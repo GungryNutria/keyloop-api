@@ -266,7 +266,7 @@ export class TitularesService {
       alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios,
       unidad: unidad ? { id: unidad.id, clave: unidad.clave } : null,
       vehiculos: vehiculos.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas, marbete: marbetes.find((x) => x.vehiculoId === v.id)?.folio ?? null })),
-      tags: tags.map((x) => vistaTag(x, ce, vehiculos)),
+      tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags)),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
       datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
     };
@@ -435,7 +435,8 @@ export class TitularesService {
     await this.bitacora.registrar({ entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: d.accion, antes: { estadoAdmin: tag.estadoAdmin }, despues: { estadoAdmin: hacia }, motivo: d.motivo });
     const actualizado = await this.m.findOneByOrFail(Tag, { id });
     const vehiculo = actualizado.vehiculoId ? await this.m.find(Vehiculo, { where: { id: actualizado.vehiculoId } }) : [];
-    return vistaTag(actualizado, await contextoEstado(this.m, this.privadaId, this.config), vehiculo);
+    const delTitular = await this.m.find(Tag, { where: { titularId: actualizado.titularId } });
+    return vistaTag(actualizado, await contextoEstado(this.m, this.privadaId, this.config), vehiculo, delTitular);
   }
 
   async historial(id: string): Promise<HistorialTagDto[]> {
