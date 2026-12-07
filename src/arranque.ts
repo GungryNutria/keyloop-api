@@ -2,7 +2,8 @@
  * Arranque de una instalación nueva (spec 003, T-40): en una base vacía y ya migrada crea la empresa InnovAccess, su primera
  * privada (con su serie de folios) y su primer administrador. Reemplaza al antiguo `crear-operador`.
  *
- *   ARRANQUE_CONTRASENA=... node dist/arranque.js --privada "Mi Privada" --zona America/Monterrey --folio 1 --usuario admin
+ *   read -rs ARRANQUE_CONTRASENA && export ARRANQUE_CONTRASENA   # sin eco: no queda en el historial
+ *   node dist/arranque.js --privada "Mi Privada" --zona America/Monterrey --folio 1 --usuario admin
  *
  * - Cada dato viene como argumento (`--privada`, `--zona`, `--folio`, `--usuario`) o, si falta, de su variable de entorno
  *   (`ARRANQUE_PRIVADA`, `ARRANQUE_ZONA`, `ARRANQUE_FOLIO`, `ARRANQUE_USUARIO`).
