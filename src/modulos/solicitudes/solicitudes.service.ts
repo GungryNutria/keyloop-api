@@ -145,6 +145,17 @@ export class SolicitudesService {
     const tickets = await this.m.find(Ticket, { where: { id: In(filas.map((f) => f.ticketId).filter((x): x is string => !!x)) } });
     const tags = await this.m.find(Tag, { where: { id: In(filas.map((f) => f.tagId).filter((x): x is string => !!x)) } });
     const persona = (id: string | null) => (id ? { id, nombre: usuarios.find((u) => u.id === id)?.nombre ?? '' } : null);
+    // El efecto por TAG de las anulaciones pendientes, calculado igual que al solicitarlas; si otro ticket posterior la bloquea, queda vacío.
+    const regresos = new Map<string, RegresoDto[]>();
+    for (const f of filas.filter((x) => x.tipo === 'anulacion' && x.estado === 'pendiente')) {
+      const ticket = tickets.find((t) => t.id === f.ticketId);
+      if (!ticket) continue;
+      try {
+        regresos.set(f.id, await this.calcularRegresos(ticket));
+      } catch (e) {
+        if (!(e instanceof ErrorApi) || e.getStatus() !== 409) throw e;
+      }
+    }
     return {
       pendientes,
       items: filas.map((f): SolicitudDto => ({
@@ -152,6 +163,7 @@ export class SolicitudesService {
         ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null,
         motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
         resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
+        regresos: regresos.get(f.id) ?? [],
         autorizable: f.estado === 'pendiente' && this.razonNoAutorizable(f, usuarios.find((u) => u.id === f.registroDineroPor)?.rol) === null,
       })),
     };

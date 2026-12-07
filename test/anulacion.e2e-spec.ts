@@ -255,4 +255,14 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
     const otra = await solicitar(a.id);
     expect([otra.status, otra.body.codigo, otra.body.detalles.folioPosterior]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', b.folio]);
   });
+
+  it('la bandeja del autorizador trae el efecto por TAG de la anulación pendiente, igual que al solicitarla; resuelta o de otro tipo, vacío', async () => {
+    const t = await reponer(e.ids.titulares.ana, tag('10000003'), '10000795');
+    const s = await solicitar(t.id);
+    const item = async (estado: string) => (await e.api('super.norte').get(`${V}/solicitudes?estado=${estado}`)).body.items.find((x: { id: string }) => x.id === s.body.solicitudId);
+    expect((await item('pendiente')).regresos).toEqual(s.body.regresos);
+    expect((await item('pendiente')).regresos.map((r: { numero: string }) => r.numero)).toEqual(['10000003', '10000795']);
+    expect((await aprobar(s.body.solicitudId)).status).toBe(200);
+    expect((await item('aprobada')).regresos).toEqual([]);
+  });
 });
