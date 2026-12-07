@@ -8,7 +8,7 @@ import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Bitacora, DatosFiscales, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Vehiculo } from '../../db/entidades';
+import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado, vistaTag } from './estado-tags';
@@ -102,12 +102,13 @@ export class TitularesService {
   }
 
   /** `conTitular`: los TAGs se agregan a un titular que ya existe, así que puede indicarse uno de sus vehículos por `vehiculoId`. */
-  private validarTags(tags: TagNuevoDto[], vehiculos: number, prefijo = 'tags', conTitular = false): Campo[] {
+  private validarTags(tags: TagNuevoDto[], vehiculos: number, prefijo = 'tags', conTitular = false, exigirNumero = true): Campo[] {
     const vistos = new Set<string>();
     return tags.flatMap((t, i) => {
       const errores: Campo[] = [];
-      if (!NUMERO_TAG.test(t.numero ?? '')) errores.push({ campo: `${prefijo}.${i}.numero`, codigo: 'invalido', mensaje: 'El TAG debe tener exactamente 8 dígitos.' });
-      else if (vistos.has(t.numero)) errores.push({ campo: `${prefijo}.${i}.numero`, codigo: 'duplicado', mensaje: 'El número está repetido en la solicitud.' });
+      if (!NUMERO_TAG.test(t.numero ?? '')) {
+        if (exigirNumero) errores.push({ campo: `${prefijo}.${i}.numero`, codigo: 'invalido', mensaje: 'El TAG debe tener exactamente 8 dígitos.' });
+      } else if (vistos.has(t.numero)) errores.push({ campo: `${prefijo}.${i}.numero`, codigo: 'duplicado', mensaje: 'El número está repetido en la solicitud.' });
       vistos.add(t.numero);
       if (t.vehiculoIndice !== undefined && !(Number.isInteger(t.vehiculoIndice) && t.vehiculoIndice >= 0 && t.vehiculoIndice < vehiculos)) {
         errores.push({ campo: `${prefijo}.${i}.vehiculoIndice`, codigo: 'invalido', mensaje: 'El vehículo no existe en la solicitud.' });
@@ -232,14 +233,15 @@ export class TitularesService {
   }
 
   /** Validaciones del alta sin escribir nada (vista previa del cobro). */
-  async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[], titularId?: string): Promise<void> {
+  /** `exigirNumeros=false` (vista previa): un número vacío o mal formado no es error; los bien formados se validan igual. */
+  async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[], titularId?: string, exigirNumeros = true): Promise<void> {
     const campos = [
-      ...(titular ? this.validar(titular, true, titular.tipo) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', !titular),
+      ...(titular ? this.validar(titular, true, titular.tipo) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', !titular, exigirNumeros),
       ...(titularId ? await this.validarVehiculoIds(titularId, tags) : []),
     ];
     if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
-    await this.verificarNumeros(tags.map((x) => x.numero));
+    await this.verificarNumeros(tags.map((x) => x.numero).filter((n) => exigirNumeros || NUMERO_TAG.test(n ?? '')));
   }
 
   private async insertarTag(titularId: string, unidadId: string | null, numero: string, vehiculoId: string | null, sinCobro: boolean): Promise<string> {
@@ -290,6 +292,10 @@ export class TitularesService {
       this.m.find(DatosFiscales, { where: { titularId: id, activo: true } }),
     ]);
     const marbetes = vehiculos.length ? await this.m.find(Marbete, { where: { vehiculoId: In(vehiculos.map((v) => v.id)) } }) : [];
+    const [autor, importacion] = await Promise.all([
+      t.creadoPor ? this.m.findOne(Usuario, { where: { id: t.creadoPor }, select: { id: true, nombre: true } }) : null,
+      t.importacionId ? this.m.findOne(Importacion, { where: { id: t.importacionId }, select: { id: true, confirmadaEn: true, creadoEn: true } }) : null,
+    ]);
     return {
       id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
@@ -299,6 +305,11 @@ export class TitularesService {
       tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags)),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
       datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
+      alta: {
+        en: t.creadoEn.toISOString(),
+        por: autor ? { id: autor.id, nombre: autor.nombre } : null,
+        importacion: importacion ? { id: importacion.id, en: (importacion.confirmadaEn ?? importacion.creadoEn).toISOString() } : null,
+      },
     };
   }
 

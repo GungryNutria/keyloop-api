@@ -75,6 +75,8 @@ export class RenglonVistaDto {
   tipo!: 'mensual' | 'anual' | 'ciclo' | 'nuevo_tag' | 'reposicion' | 'porta_tag';
   tagId!: string | null;
   numero!: string | null;
+  /** Vista previa: el TAG nuevo o la reposición todavía no tiene número válido (`numero` va null). En `nuevo_tag`: algún TAG nuevo del ticket sin número. Siempre false en un ticket real. */
+  sinNumero!: boolean;
   desdeMes!: string | null;
   hastaMes!: string | null;
   mesesCubiertos!: number | null;
@@ -87,7 +89,9 @@ export class RenglonVistaDto {
 
 export class TagResultadoDto {
   tagId!: string | null;
-  numero!: string;
+  /** null mientras el TAG nuevo no tiene número válido (solo vista previa). */
+  numero!: string | null;
+  sinNumero!: boolean;
   estadoActual!: string;
   estadoNuevo!: string;
   pagadoHastaAnterior!: string | null;

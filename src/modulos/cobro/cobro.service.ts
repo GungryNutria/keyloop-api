@@ -26,6 +26,7 @@ const invalido = (campo: string, mensaje: string) =>
   new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo, codigo: 'invalido', mensaje }] });
 const primerDia = (m: Mes): string => `${m}-01`;
 const NUMERO_TAG = /^\d{8}$/;
+const conNumero = (n: string | undefined): boolean => NUMERO_TAG.test(n ?? '');
 
 interface Reposicion {
   anterior: Tag;
@@ -37,11 +38,13 @@ interface Resuelto {
   borrador: BorradorTicket;
   ctx: ContextoCobro;
   tarifaId: string;
-  tags: Map<string, { numero: string; tag: TagCobro }>;
+  tags: Map<string, { numero: string | null; tag: TagCobro }>;
   reposiciones: Reposicion[];
   descuentoId: string | null;
   /** Solo en el modo real: ids de los TAGs creados en el alta, en orden. */
   altaIds: string[];
+  /** Solo en la vista previa: algún TAG nuevo o reposición todavía no tiene número válido. */
+  sinNumero: boolean;
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -141,13 +144,14 @@ export class CobroService {
       throw new ErrorApi(400, 'TAG_NUEVO_SIN_NUMERO', 'Cada TAG nuevo necesita su número.', { campos: [{ campo: 'extras.nuevoTag', codigo: 'requerido', mensaje: 'Cada TAG nuevo necesita su número.' }] });
     }
     // Un número no se repite entre los TAGs nuevos y las reposiciones del mismo ticket, ni un TAG se repone dos veces.
-    const numerosDelTicket = new Set(alta.tags.map((x) => x.numero));
+    // En la vista previa, un número vacío o inválido es "todavía sin número": no se compara.
+    const numerosDelTicket = new Set(alta.tags.map((x) => x.numero).filter((n) => real || conNumero(n)));
     const repuestos = new Set<string>();
     reposDto.forEach((r, i) => {
-      if (numerosDelTicket.has(r.numeroNuevo)) {
+      if ((real || conNumero(r.numeroNuevo)) && numerosDelTicket.has(r.numeroNuevo)) {
         throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: `extras.reposicion.${i}.numeroNuevo`, codigo: 'duplicado', mensaje: 'Este número ya está en este ticket' }] });
       }
-      numerosDelTicket.add(r.numeroNuevo);
+      if (real || conNumero(r.numeroNuevo)) numerosDelTicket.add(r.numeroNuevo);
       if (repuestos.has(r.tagAnteriorId)) {
         throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: `extras.reposicion.${i}.tagAnteriorId`, codigo: 'duplicado', mensaje: 'Este TAG ya se repone en este ticket' }] });
       }
@@ -169,7 +173,7 @@ export class CobroService {
         titularId = creado.id;
         altaIds = creado.tagIds;
       } else {
-        await this.titulares.validarAltaSinEscribir(nuevo, alta.vehiculos ?? [], alta.tags);
+        await this.titulares.validarAltaSinEscribir(nuevo, alta.vehiculos ?? [], alta.tags, undefined, false);
       }
     } else {
       const t = await this.m.findOneBy(Titular, { id: titularId as string, privadaId: this.privadaId });
@@ -178,12 +182,12 @@ export class CobroService {
       tipoTitular = t.tipo as TipoTitular;
       if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {
         if (real) altaIds = await this.titulares.agregarTagsInterno(titularId as string, alta.vehiculos ?? [], alta.tags);
-        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string);
+        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string, false);
       }
     }
 
     // 3. TAGs que intervienen: los existentes (de cualquier titular, para que D-8 los rechace) y los del alta.
-    const tags = new Map<string, { numero: string; tag: TagCobro }>();
+    const tags = new Map<string, { numero: string | null; tag: TagCobro }>();
     const idsExistentes = [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))];
     const existentes = idsExistentes.length ? await this.m.find(Tag, { where: { id: In(idsExistentes), privadaId: this.privadaId } }) : [];
     if (existentes.length !== idsExistentes.length) throw NO_ENCONTRADO();
@@ -200,7 +204,7 @@ export class CobroService {
         tags.set(t.id, { numero: t.numero, tag: this.cobro(t, tipoTitular) });
       } else {
         const sinCobro = tipoTitular === 'visita_programada' || (tipoTitular === 'personal_especial' && tarifa.mensualPersonalEspecial === 0);
-        tags.set(refAlta(i), { numero: x.numero, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo' } });
+        tags.set(refAlta(i), { numero: conNumero(x.numero) ? x.numero : null, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo' } });
       }
     });
 
@@ -224,7 +228,7 @@ export class CobroService {
     const reposiciones: Reposicion[] = [];
     for (const [i, r] of reposDto.entries()) {
       const anterior = existentes.find((t) => t.id === r.tagAnteriorId) as Tag;
-      if (!NUMERO_TAG.test(r.numeroNuevo)) throw invalido(`extras.reposicion.${i}.numeroNuevo`, 'El TAG debe tener exactamente 8 dígitos.');
+      if (real && !conNumero(r.numeroNuevo)) throw invalido(`extras.reposicion.${i}.numeroNuevo`, 'El TAG debe tener exactamente 8 dígitos.');
       if (anterior.estadoAdmin === 'cancelado' || anterior.estadoAdmin === 'pendiente_activar') {
         throw new ErrorApi(422, 'TAG_NO_COBRABLE', 'Un TAG cancelado o pendiente de activar no se repone.', { detalles: { tagId: anterior.id } });
       }
@@ -232,7 +236,7 @@ export class CobroService {
       reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
       extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
     }
-    if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo));
+    if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)));
     if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });
 
     let descuento: DescuentoCatalogo | undefined;
@@ -251,16 +255,22 @@ export class CobroService {
       descuento,
       ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
     };
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, descuentoId, altaIds };
+    const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, descuentoId, altaIds, sinNumero };
   }
 
   private vista(calc: TicketCalculado, r: Resuelto): VistaPreviaDto {
     const numero = (tagId: string | undefined) => (tagId ? r.tags.get(tagId)?.numero ?? null : null);
+    const repoNumero = (i: number): string | null => {
+      const n = r.reposiciones[calc.renglones.slice(0, i).filter((x) => x.tipo === 'reposicion').length]?.numeroNuevo;
+      return n && conNumero(n) ? n : null;
+    };
     return {
       renglones: calc.renglones.map((l, i) => ({
         tipo: l.tipo,
         tagId: l.tipo === 'reposicion' ? null : (l.tagId?.startsWith('alta:') ? null : l.tagId ?? null),
-        numero: l.tipo === 'reposicion' ? r.reposiciones[calc.renglones.slice(0, i).filter((x) => x.tipo === 'reposicion').length]?.numeroNuevo ?? null : numero(l.tagId),
+        numero: l.tipo === 'reposicion' ? repoNumero(i) : numero(l.tagId),
+        sinNumero: l.tipo === 'reposicion' ? repoNumero(i) === null : l.tipo === 'nuevo_tag' ? r.sinNumero : l.tagId?.startsWith('alta:') === true && numero(l.tagId) === null,
         desdeMes: l.desdeMes ?? null,
         hastaMes: l.hastaMes ?? null,
         mesesCubiertos: l.mesesCubiertos ?? null,
@@ -272,7 +282,8 @@ export class CobroService {
       })),
       tags: calc.tags.map((t): TagResultadoDto => ({
         tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
-        numero: r.tags.get(t.tagId)?.numero as string,
+        numero: numero(t.tagId),
+        sinNumero: numero(t.tagId) === null,
         estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso }),
         estadoNuevo: t.estadoNuevo,
         pagadoHastaAnterior: t.pagadoHastaAnterior,

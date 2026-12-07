@@ -57,6 +57,17 @@ describe('alta de privadas por el administrador (AC-2, REQ-3)', () => {
     await e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: e.ids.privadas.norte });
   });
 
+  it('copiar de una privada con otra zona horaria conserva la zona que capturó el usuario', async () => {
+    const [{ zona_horaria: zonaSur }] = await sql<{ zona_horaria: string }>('SELECT zona_horaria FROM privadas WHERE id = $1', [e.ids.privadas.sur]);
+    await sql('UPDATE privadas SET zona_horaria = $2 WHERE id = $1', [e.ids.privadas.sur, 'America/Tijuana']);
+    const r = await e.api('admin.demo').post(`${V}/privadas`, nueva({ nombre: 'Demo Poniente', copiarConfiguracionDe: e.ids.privadas.sur }));
+    expect(r.status).toBe(201);
+    nuevas.push(r.body.id);
+    const [o] = await sql<Record<string, unknown>>('SELECT zona_horaria, modalidad_cobro FROM privadas WHERE id = $1', [r.body.id]);
+    expect(o).toEqual({ zona_horaria: ZONA, modalidad_cobro: 'por_tag' });
+    await sql('UPDATE privadas SET zona_horaria = $2 WHERE id = $1', [e.ids.privadas.sur, zonaSur]);
+  });
+
   it('AC-2: super.norte y caja.norte reciben 403 y no se crea nada', async () => {
     for (const u of ['super.norte', 'caja.norte']) {
       const r = await e.api(u).post(`${V}/privadas`, nueva({ nombre: `Intento ${u}` }));

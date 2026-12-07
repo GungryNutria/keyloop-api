@@ -1086,6 +1086,70 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/historial": {
+      "get": {
+        "operationId": "TitularesController_historialDe_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tipo",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "todos",
+                "titular",
+                "tags",
+                "tickets",
+                "documentos"
+              ]
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistorialTitularDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/completar": {
       "post": {
         "operationId": "TitularesController_completar_v1",
@@ -4061,6 +4125,67 @@
           "razonSocial"
         ]
       },
+      "PersonaRefDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "AltaImportacionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "en"
+        ]
+      },
+      "AltaTitularDto": {
+        "type": "object",
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "por": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaRefDto"
+              }
+            ]
+          },
+          "importacion": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AltaImportacionDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "en",
+          "por",
+          "importacion"
+        ]
+      },
       "TitularFichaDto": {
         "type": "object",
         "properties": {
@@ -4169,6 +4294,9 @@
             "items": {
               "$ref": "#/components/schemas/DatosFiscalesVistaDto"
             }
+          },
+          "alta": {
+            "$ref": "#/components/schemas/AltaTitularDto"
           }
         },
         "required": [
@@ -4193,7 +4321,105 @@
           "vehiculos",
           "tags",
           "ultimosTickets",
-          "datosFiscales"
+          "datosFiscales",
+          "alta"
+        ]
+      },
+      "MovimientoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "number"
+          },
+          "en": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "titular",
+              "tags",
+              "tickets",
+              "documentos"
+            ]
+          },
+          "accion": {
+            "type": "string"
+          },
+          "frase": {
+            "type": "string"
+          },
+          "autor": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "usuario"
+            ]
+          },
+          "usuario": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaRefDto"
+              }
+            ]
+          },
+          "autorizo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaRefDto"
+              }
+            ]
+          },
+          "antes": {
+            "type": "object"
+          },
+          "despues": {
+            "type": "object"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "en",
+          "tipo",
+          "accion",
+          "frase",
+          "autor",
+          "usuario",
+          "autorizo",
+          "antes",
+          "despues",
+          "motivo"
+        ]
+      },
+      "HistorialTitularDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovimientoDto"
+            }
+          },
+          "cantidad": {
+            "type": "number"
+          },
+          "primerRegistro": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "items",
+          "cantidad",
+          "primerRegistro"
         ]
       },
       "TitularSinTelefonoDto": {
@@ -4816,6 +5042,9 @@
             "type": "string",
             "nullable": true
           },
+          "sinNumero": {
+            "type": "boolean"
+          },
           "desdeMes": {
             "type": "string",
             "nullable": true
@@ -4850,6 +5079,7 @@
           "tipo",
           "tagId",
           "numero",
+          "sinNumero",
           "desdeMes",
           "hastaMes",
           "mesesCubiertos",
@@ -4868,7 +5098,11 @@
             "nullable": true
           },
           "numero": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
+          },
+          "sinNumero": {
+            "type": "boolean"
           },
           "estadoActual": {
             "type": "string"
@@ -4887,6 +5121,7 @@
         "required": [
           "tagId",
           "numero",
+          "sinNumero",
           "estadoActual",
           "estadoNuevo",
           "pagadoHastaAnterior",
@@ -5419,9 +5654,9 @@
             "enum": [
               "titular",
               "ticket",
-              "tag",
-              "vehiculo",
               "unidad",
+              "vehiculo",
+              "tag",
               "marbete"
             ]
           },

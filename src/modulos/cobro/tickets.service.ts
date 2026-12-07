@@ -53,6 +53,7 @@ export class TicketsService {
       tipo: r.tipo as RenglonVistaDto['tipo'],
       tagId: r.tagId,
       numero: numero(r.tagId),
+      sinNumero: false,
       desdeMes: r.desdeMes ? normalizarMes(r.desdeMes) : null,
       hastaMes: r.hastaMes ? normalizarMes(r.hastaMes) : null,
       mesesCubiertos: r.mesesCubiertos,
@@ -75,6 +76,7 @@ export class TicketsService {
       return [{
         tagId,
         numero: numero(tagId) as string,
+        sinNumero: false,
         estadoActual: estado(anterior),
         estadoNuevo: estado(ultima.hastaMes),
         pagadoHastaAnterior: anterior,

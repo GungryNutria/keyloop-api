@@ -8,6 +8,7 @@ import { Acceso1795716600000 } from '../src/db/migraciones/1795716600000-acceso'
 import { BajaTag1795734100000 } from '../src/db/migraciones/1795734100000-baja-tag';
 import { Anualidad1795733300000 } from '../src/db/migraciones/1795733300000-anualidad';
 import { EmpresaUnica1795734000000 } from '../src/db/migraciones/1795734000000-empresa-unica';
+import { TitularOrigen1795734500000 } from '../src/db/migraciones/1795734500000-titular-origen';
 import { Operador1795733400000 } from '../src/db/migraciones/1795733400000-operador';
 import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-restricciones';
 import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
@@ -31,7 +32,7 @@ describe('sembrar-f1 compilado (T-48)', () => {
     const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', rol).replace(/\/keyloop_test$/, `/${nombre}`);
     urlApp = url('keyloop_app:app');
     const owner = crearDs(url('keyloop_owner:owner'), 1);
-    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000] });
+    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000] });
     await owner.initialize();
     await owner.runMigrations({ transaction: 'each' });
     await owner.destroy();

@@ -209,6 +209,18 @@ describe('migración empresa-unica (T-11, AC-4 y AC-5)', () => {
     expect((await sql.query("SELECT 1 FROM migrations WHERE name = 'EmpresaUnica1795734000000'")).rows).toEqual([]);
   });
 
+  it('con operadores y ninguna empresa se detiene sin cambiar nada y explica por qué', async () => {
+    const { nombre, sql } = await baseAntes();
+    await sql.query("INSERT INTO usuarios (id, empresa_id, usuario, nombre, rol, hash) VALUES ($1, NULL, 'operador', 'Operador MEJ', 'operador', 'x')", [T.operador]);
+    const antes = await conteos(sql);
+
+    await expect(migrarTodo(nombre)).rejects.toThrow('Hay operadores sin empresa; no se cambió nada.');
+
+    expect(await conteos(sql)).toEqual(antes);
+    expect((await sql.query('SELECT usuario, rol FROM usuarios')).rows).toEqual([{ usuario: 'operador', rol: 'operador' }]);
+    expect((await sql.query("SELECT 1 FROM migrations WHERE name = 'EmpresaUnica1795734000000'")).rows).toEqual([]);
+  });
+
   it('base nueva sin empresas: solo cambia el esquema', async () => {
     const { nombre, sql } = await baseAntes();
     await migrarTodo(nombre);
