@@ -2,8 +2,10 @@ export class CambioCargaDto {
   tagId!: string;
   numero!: string;
   titular!: string | null;
-  /** Entran: `nuevo` (el TAG es posterior a la carga anterior) o `pagó` (volvió a entrar). Salen: `SUSPENDER`, `SACADO`, `CANCELADO` o `otro`. */
+  /** Entran: `nuevo` (el TAG es posterior a la carga anterior) o `pagó` (volvió a entrar). Salen: `SUSPENDER`, `SACADO`, `CANCELADO`, `REPOSICION`, `PENDIENTE_ACTIVAR` u `otro`. */
   motivo!: string;
+  /** Solo en las salidas con motivo `REPOSICION`: el TAG que lo reemplazó, que entra en esta misma carga; si no, `null`. */
+  reemplazadoPor!: { tagId: string; numero: string } | null;
 }
 
 export class TotalOrganizacionDto {

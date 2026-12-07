@@ -136,6 +136,26 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
     expect((await leer(await descargar('super.norte', nueva.id))).filas.some((f) => f.card.includes('10000002'))).toBe(true);
   });
 
+  it('AC-25 (003/REQ-27): tras una reposición, el TAG nuevo entra y el anterior sale con motivo REPOSICION y "reemplazado por"; la carga descargada lo refleja', async () => {
+    const anterior = await generar(); // 10000002 ya pagado (AC-51)
+    const r = await e.api('caja.norte').post(`${V}/tickets`, {
+      titularId: e.ids.titulares.maria, metodo: 'efectivo', totalEsperadoCentavos: 15000, renglones: [], extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000002'], numeroNuevo: '10000777' }] },
+    }).set('Idempotency-Key', 'cp-repo');
+    expect(r.status).toBe(201);
+
+    const previa = (await e.api('super.norte').post(`${V}/cargas/vista-previa`)).body;
+    expect(previa.cargaAnteriorId).toBe(anterior.id);
+    expect(previa.entran.map((x: { numero: string; motivo: string; reemplazadoPor: unknown }) => [x.numero, x.motivo, x.reemplazadoPor])).toEqual([['10000777', 'nuevo', null]]);
+    expect(previa.salen).toEqual([{ tagId: e.ids.tags['norte:10000002'], numero: '10000002', titular: 'María Ejemplo', motivo: 'REPOSICION', reemplazadoPor: { tagId: r.body.tagsCreados[0].tagId, numero: '10000777' } }]);
+    expect(previa.tags).toBe(anterior.tags); // entra uno y sale uno
+
+    const nueva = await generar();
+    expect(nueva.salen.map((x: { numero: string; motivo: string }) => [x.numero, x.motivo])).toEqual([['10000002', 'REPOSICION']]);
+    const { filas } = await leer(await descargar('super.norte', nueva.id));
+    expect(filas.some((f) => f.card.includes('10000777'))).toBe(true);
+    expect(filas.some((f) => f.card.includes('10000002'))).toBe(false);
+  });
+
   it('una carga de otra privada no se descarga y la bitácora guarda quién la generó', async () => {
     const [una] = (await e.api('super.norte').get(`${V}/cargas`)).body;
     await e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: e.ids.privadas.sur });

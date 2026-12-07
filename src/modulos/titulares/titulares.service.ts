@@ -8,7 +8,7 @@ import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Bitacora, DatosFiscales, Importacion, Marbete, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
+import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado, vistaTag } from './estado-tags';
@@ -481,13 +481,21 @@ export class TitularesService {
     const tag = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
     if (!tag) throw NO_ENCONTRADO();
     if (!lleno(d.motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de estado necesita un motivo.');
-    const hacia = { sacar: 'sacado', reintegrar: 'activo', cancelar: 'cancelado' }[d.accion];
-    const validas: Record<string, string[]> = { sacar: ['activo'], reintegrar: ['sacado'], cancelar: ['activo', 'sacado', 'pendiente_activar'] };
+    const hacia = { sacar: 'sacado', reintegrar: 'activo', cancelar: 'cancelado', activar: 'activo' }[d.accion];
+    const validas: Record<string, string[]> = { sacar: ['activo'], reintegrar: ['sacado'], cancelar: ['activo', 'sacado', 'pendiente_activar'], activar: ['pendiente_activar'] };
     if (!validas[d.accion].includes(tag.estadoAdmin)) {
       throw new ErrorApi(422, 'TRANSICION_INVALIDA', `No se puede ${d.accion} un TAG que está ${tag.estadoAdmin}.`, { detalles: { estadoAdmin: tag.estadoAdmin, accion: d.accion } });
     }
-    await this.m.update(Tag, { id }, { estadoAdmin: hacia, motivoEstado: d.motivo, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    const s = this.contexto.sesion();
+    await this.m.update(Tag, { id }, { estadoAdmin: hacia, motivoEstado: d.motivo, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({ entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: d.accion, antes: { estadoAdmin: tag.estadoAdmin }, despues: { estadoAdmin: hacia }, motivo: d.motivo });
+    // REQ-30: un TAG que quedó pendiente de antes se resuelve a mano; la solicitud de activación que tuviera se cierra.
+    if (tag.estadoAdmin === 'pendiente_activar') {
+      await this.m.update(
+        Solicitud, { tagId: id, tipo: 'activacion_reposicion', estado: 'pendiente' },
+        { estado: 'rechazada', resueltaPor: s.usuarioId, resueltaEn: new Date(), motivoRechazo: 'Resuelta a mano (003/REQ-30)', actualizadoEn: new Date(), actualizadoPor: s.usuarioId },
+      );
+    }
     const actualizado = await this.m.findOneByOrFail(Tag, { id });
     const vehiculo = actualizado.vehiculoId ? await this.m.find(Vehiculo, { where: { id: actualizado.vehiculoId } }) : [];
     const delTitular = await this.m.find(Tag, { where: { titularId: actualizado.titularId } });

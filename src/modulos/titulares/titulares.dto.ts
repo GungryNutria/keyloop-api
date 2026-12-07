@@ -2,7 +2,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export type TipoTitularDto = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
-export type AccionTag = 'sacar' | 'reintegrar' | 'cancelar';
+export type AccionTag = 'sacar' | 'reintegrar' | 'cancelar' | 'activar';
 
 export class VehiculoNuevoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
@@ -93,7 +93,8 @@ export class EditarTagDto {
 }
 
 export class CambiarEstadoTagDto {
-  @IsIn(['sacar', 'reintegrar', 'cancelar']) accion!: AccionTag;
+  /** `activar` solo sirve para un TAG que quedó PENDIENTE DE ACTIVAR de antes de la 003 (REQ-30). */
+  @IsIn(['sacar', 'reintegrar', 'cancelar', 'activar']) accion!: AccionTag;
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 

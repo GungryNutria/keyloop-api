@@ -8,8 +8,16 @@ export class SolicitarAnulacionDto {
 export class RegresoDto {
   tagId!: string;
   numero!: string;
-  /** Pagado hasta (AAAA-MM) al que vuelve el TAG si se anula; nulo = sin pago. */
+  /** Pagado hasta (AAAA-MM) al que vuelve el TAG si se anula; nulo = sin pago (y, en `se_cancela`, no aplica). */
   pagadoHasta!: string | null;
+  /**
+   * Qué le pasa al TAG al anular el ticket (003/REQ-29): `regresa_pagado` solo regresa el pagado hasta; `se_cancela`, un TAG que
+   * este ticket dio de alta (nuevo o de reposición), pasa a CANCELADO; `vuelve_a_estado`, el TAG que se repuso, vuelve al estado
+   * administrativo que tenía antes de la reposición (y a su pagado hasta).
+   */
+  efecto!: 'regresa_pagado' | 'se_cancela' | 'vuelve_a_estado';
+  /** El estado administrativo en que queda el TAG (`cancelado` en `se_cancela`; `activo` o `sacado` en `vuelve_a_estado`); nulo en `regresa_pagado`. */
+  estadoAdminNuevo!: 'activo' | 'sacado' | 'cancelado' | null;
 }
 
 export class SolicitudCreadaDto {
@@ -53,6 +61,8 @@ export class SolicitudDto {
   resueltaEn!: string | null;
   motivoRechazo!: string | null;
   creadaEn!: string;
+  /** Solo en anulaciones pendientes: qué le pasa a cada TAG si se aprueba, igual que en `solicitar-anulacion` y por número de TAG; si no, `[]` (también si otro ticket posterior la bloquea). */
+  regresos!: RegresoDto[];
   /** `true` si la solicitud está pendiente y el usuario de la sesión puede aprobarla o rechazarla (rol y regla de dos personas). */
   autorizable!: boolean;
 }
