@@ -1,0 +1,1 @@
+Muestras del ticket de la spec 003, T-27 (PR de feat/003-t27-ticket), para la prueba fisica en la POS-80C (E-5). Rama solo de archivos de prueba: no se mezcla con develop.
