@@ -37,7 +37,7 @@ describe('TAG nuevo con número en el cobro (003, AC-21, AC-22, AC-23)', () => {
     expect((await previa({ ...nuevoTag(['10000888']), extras: { nuevoTag: 2 } })).body.codigo).toBe('TAG_NUEVO_SIN_NUMERO');
     expect((await previa({ ...nuevoTag(['10000888']), extras: { nuevoTag: 0 } })).body.codigo).toBe('TAG_NUEVO_SIN_NUMERO');
 
-    const corto = await previa(nuevoTag(['1234567']));
+    const corto = await cobrar(nuevoTag(['1234567']), 29000, 'tn-1b');
     expect([corto.status, campo(corto)]).toEqual([400, ['tags.0.numero:invalido']]);
     const existente = await cobrar(nuevoTag(['10000001']), 29000, 'tn-2');
     expect([existente.status, existente.body.codigo, existente.body.mensaje]).toEqual([409, 'TAG_DUPLICADO', expect.stringContaining('María Ejemplo')]);
@@ -49,6 +49,30 @@ describe('TAG nuevo con número en el cobro (003, AC-21, AC-22, AC-23)', () => {
     expect([malTotal.status, malTotal.body.codigo]).toEqual([409, 'TOTAL_CAMBIO']);
     expect((await db.query("SELECT 1 FROM tags WHERE numero = '10000888'")).rows).toEqual([]);
     expect((await ficha()).tags).toHaveLength(2);
+  });
+
+  it('vista previa con el número a medio escribir: 200 con total y sinNumero; el mismo cuerpo en POST /tickets sigue siendo 400', async () => {
+    for (const numero of ['', '1234567']) {
+      const p = await previa(nuevoTag([numero]));
+      expect([p.status, p.body.totalCentavos, p.body.extrasCentavos]).toEqual([200, 29000, 20000]);
+      expect(p.body.tags).toEqual([expect.objectContaining({ tagId: null, numero: null, sinNumero: true })]);
+      expect(p.body.renglones.map((x: { tipo: string; numero: string | null; sinNumero: boolean }) => [x.tipo, x.numero, x.sinNumero]))
+        .toEqual([['mensual', null, true], ['nuevo_tag', null, true]]);
+      const real = await cobrar(nuevoTag([numero]), 29000, `tn-sn-${numero.length}`);
+      expect([real.status, campo(real)]).toEqual([400, ['tags.0.numero:invalido']]);
+    }
+    // Reposición sin número o con número corto
+    for (const numeroNuevo of ['', '100']) {
+      const rep = { titularId: maria(), renglones: [], extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000001'], numeroNuevo }] } };
+      const p = await previa(rep);
+      expect([p.status, p.body.totalCentavos]).toEqual([200, 15000]);
+      expect(p.body.renglones).toEqual([expect.objectContaining({ tipo: 'reposicion', numero: null, sinNumero: true })]);
+      const real = await cobrar(rep, 15000, `rp-sn-${numeroNuevo.length}`);
+      expect([real.status, campo(real)]).toEqual([400, ['extras.reposicion.0.numeroNuevo:invalido']]);
+    }
+    // Con número completo, sinNumero es false
+    const ok = await previa(nuevoTag(['10000888']));
+    expect(ok.body.tags[0]).toEqual(expect.objectContaining({ numero: '10000888', sinNumero: false }));
   });
 
   it('AC-21 y AC-22: con 10000888 el ticket cobra $200.00 de TAG nuevo + $90.00 de dic 2026, y el TAG queda activo, ligado al ticket y en la siguiente carga', async () => {

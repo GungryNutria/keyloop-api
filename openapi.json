@@ -4769,6 +4769,9 @@
             "type": "string",
             "nullable": true
           },
+          "sinNumero": {
+            "type": "boolean"
+          },
           "desdeMes": {
             "type": "string",
             "nullable": true
@@ -4803,6 +4806,7 @@
           "tipo",
           "tagId",
           "numero",
+          "sinNumero",
           "desdeMes",
           "hastaMes",
           "mesesCubiertos",
@@ -4821,7 +4825,11 @@
             "nullable": true
           },
           "numero": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
+          },
+          "sinNumero": {
+            "type": "boolean"
           },
           "estadoActual": {
             "type": "string"
@@ -4840,6 +4848,7 @@
         "required": [
           "tagId",
           "numero",
+          "sinNumero",
           "estadoActual",
           "estadoNuevo",
           "pagadoHastaAnterior",
