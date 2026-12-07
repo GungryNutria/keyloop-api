@@ -4325,6 +4325,46 @@
           "alta"
         ]
       },
+      "TitularSinTelefonoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "unidad": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "clave": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "clave"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tipo",
+          "unidad"
+        ]
+      },
       "MovimientoDto": {
         "type": "object",
         "properties": {
@@ -4420,46 +4460,6 @@
           "items",
           "cantidad",
           "primerRegistro"
-        ]
-      },
-      "TitularSinTelefonoDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          },
-          "tipo": {
-            "type": "string",
-            "enum": [
-              "residente",
-              "proveedor",
-              "escolar"
-            ]
-          },
-          "unidad": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "clave": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "clave"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "nombre",
-          "tipo",
-          "unidad"
         ]
       },
       "EditarTitularDto": {
