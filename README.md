@@ -137,7 +137,7 @@ ARRANQUE_CONTRASENA='...' node dist/arranque.js --privada "Nombre de la privada"
 
 La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una sola empresa. Pasos, en una transacción:
 
-1. Si hay **más de una empresa**, se detiene con `Hay N empresas; la 003 solo admite una (InnovAccess). No se cambió nada.` y no cambia nada (AC-5). Con 0 empresas (base nueva) solo cambia el esquema.
+1. Si hay **más de una empresa**, se detiene con `Hay N empresas; la 003 solo admite una (InnovAccess). No se cambió nada.` y no cambia nada (AC-5). Con 0 empresas (base nueva) solo cambia el esquema. Si hay usuarios `operador` y 0 empresas, se detiene con `Hay operadores sin empresa; no se cambió nada.`
 2. La empresa se llama `InnovAccess`.
 3. Los usuarios `operador` pasan a `administrador` de esa empresa; se borran las sesiones sin empresa (la del operador: tiene que volver a entrar).
 4. `usuarios.rol` sin `operador` (se quita `usuarios_rol_empresa_ck`) y `usuarios.empresa_id` y `sesiones.empresa_id` pasan a `NOT NULL`.
@@ -148,7 +148,7 @@ La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una 
 **Reinicio de dev (E-6; lo autoriza Edgardo antes del merge a `develop`).** Los datos de dev son todos ficticios (F1), así que se rehacen con F1-I en lugar de migrarlos:
 
 1. Avisar y confirmar que nadie usa dev. No tocar producción.
-2. En Coolify, el Postgres **de dev** (TODO: Verify el nombre del recurso; no es el de producción): dejar la base vacía (`DROP DATABASE keyloop; CREATE DATABASE keyloop OWNER keyloop_owner;`) y conservar los roles `keyloop_owner` y `keyloop_app` con sus contraseñas.
+2. En Coolify, el Postgres **de dev** (TODO: Verify el nombre del recurso; no es el de producción): detener antes la API de dev (si no, mantiene conexiones abiertas y el `DROP` falla) y dejar la base vacía (`DROP DATABASE keyloop WITH (FORCE); CREATE DATABASE keyloop OWNER keyloop_owner;`) y conservar los roles `keyloop_owner` y `keyloop_app` con sus contraseñas.
 3. Desplegar la API de dev con la imagen nueva: al arrancar corre las migraciones sobre la base vacía (0 empresas: solo esquema).
 4. Terminal del contenedor de la API de dev, con `APP_ENV` distinto de `production`: `node dist/sembrar-f1.js` (F1-I) y después `node dist/sembrar-f1r.js` (F1-R). Se niegan con `APP_ENV=production`.
 5. Verificar: entrar con `admin.demo` / `demo-f1-no-real` (ve Demo Norte y Demo Sur), `caja.sur` solo ve Demo Sur, y `GET /api/v1/plataforma/empresas` responde 404, igual que cualquier ruta inexistente.
