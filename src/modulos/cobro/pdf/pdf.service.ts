@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ContextoSolicitud } from '../../../db/contexto-solicitud';
+import { celularVisible } from '../../../core/contacto';
 import { Calle, Privada, Ticket, Titular, Unidad } from '../../../db/entidades';
 import { LogoService } from '../../configuracion/logo.service';
 import { TicketsService } from '../tickets.service';
@@ -36,7 +37,7 @@ export class PdfService {
       folio: t.folio,
       fecha,
       creadoEn: ticket.creadoEn,
-      titular: { nombre: titular.nombre, domicilio: unidad && calle ? [calle.nombre, unidad.edificio, unidad.interior].filter(Boolean).join(', ') : null, telefono: titular.celular },
+      titular: { nombre: titular.nombre, domicilio: unidad && calle ? [calle.nombre, unidad.edificio, unidad.interior].filter(Boolean).join(', ') : null, telefono: celularVisible(titular.celular) },
       metodo: nombreMetodo(t.metodo),
       referencia: t.referencia,
       numeroDeTags: numeros.size,

@@ -1,17 +1,31 @@
+import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
 
 describe('completar un dato opcional vacío (AC-123, REQ-129)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  let db: Client;
   const V = '/api/v1';
   beforeAll(async () => {
     e = await escenarioHttp(['super.norte', 'caja.norte', 'caja.sur']);
+    db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
   });
-  afterAll(() => e.cerrar());
+  afterAll(async () => {
+    await db.end();
+    await e.cerrar();
+  });
+
+  /** Un residente "migrado": el alta ya exige teléfono (003/REQ-10), así que se da de alta con uno y se deja con el provisional. */
+  const sinTelefono = async (cuerpo: object) => {
+    const t = (await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'residente', celular: '8710000098', ...cuerpo })).body;
+    await db.query("UPDATE titulares SET celular = '0000000000', busqueda = lower(nombre) WHERE id = $1", [t.id]);
+    return (await e.api('caja.norte').get(`${V}/titulares/${t.id}`)).body;
+  };
 
   it('AC-123: el cajero completa lo vacío con la validación del alta, no cambia lo capturado y la bitácora registra cada dato', async () => {
     const caja = e.api('caja.norte');
     const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
-    const rosa = (await caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Rosa Pendiente', unidadId })).body;
+    const rosa = await sinTelefono({ nombre: 'Rosa Pendiente', unidadId });
     const completar = (usuario: string, cuerpo: object, id = rosa.id) => e.api(usuario).post(`${V}/titulares/${id}/completar`, cuerpo);
 
     // La validación del alta: un celular de 9 dígitos se rechaza junto al campo, y no se escribe nada
@@ -57,7 +71,7 @@ describe('completar un dato opcional vacío (AC-123, REQ-129)', () => {
   it('dos peticiones a la vez sobre el mismo dato: una completa y la otra recibe 409; nada se pisa', async () => {
     const caja = e.api('caja.norte');
     const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
-    const t = (await caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Concurrente Uno', unidadId })).body;
+    const t = await sinTelefono({ nombre: 'Concurrente Uno', unidadId });
     const [a, b] = await Promise.all([
       e.api('caja.norte').post(`${V}/titulares/${t.id}/completar`, { celular: '8710000071' }),
       e.api('super.norte').post(`${V}/titulares/${t.id}/completar`, { celular: '8710000072' }),
@@ -75,7 +89,7 @@ describe('completar un dato opcional vacío (AC-123, REQ-129)', () => {
   it('en un vehículo, completar la marca y las placas a la vez no se pisan: solo se escribe lo enviado', async () => {
     const caja = e.api('caja.norte');
     const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
-    const t = (await caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Concurrente Dos', unidadId, vehiculos: [{ marcaModelo: 'Auto Demo' }] })).body;
+    const t = await sinTelefono({ nombre: 'Concurrente Dos', unidadId, vehiculos: [{ marcaModelo: 'Auto Demo' }] });
     const v = t.vehiculos[0];
     const [placas, marca, placasOtra] = await Promise.all([
       e.api('caja.norte').post(`${V}/vehiculos/${v.id}/completar`, { placas: 'CON-111-A' }),
@@ -91,7 +105,7 @@ describe('completar un dato opcional vacío (AC-123, REQ-129)', () => {
   it('un titular dado de baja no se completa: 409 TITULAR_EN_BAJA (también sus vehículos)', async () => {
     const caja = e.api('caja.norte');
     const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
-    const t = (await caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Baja Demo', unidadId, vehiculos: [{ marcaModelo: 'Auto Demo' }] })).body;
+    const t = await sinTelefono({ nombre: 'Baja Demo', unidadId, vehiculos: [{ marcaModelo: 'Auto Demo' }] });
     await e.api('super.norte').post(`${V}/titulares/${t.id}/baja`, { motivo: 'Se mudó' });
     const r = await caja.post(`${V}/titulares/${t.id}/completar`, { celular: '8710000073' });
     expect([r.status, r.body.codigo]).toEqual([409, 'TITULAR_EN_BAJA']);

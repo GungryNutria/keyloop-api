@@ -994,6 +994,30 @@
         ]
       }
     },
+    "/api/v1/titulares/sin-telefono": {
+      "get": {
+        "operationId": "TitularesController_sinTelefono_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TitularSinTelefonoDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}": {
       "get": {
         "operationId": "TitularesController_ficha_v1",
@@ -3965,6 +3989,9 @@
             "type": "string",
             "nullable": true
           },
+          "telefonoProvisional": {
+            "type": "boolean"
+          },
           "correo": {
             "type": "string",
             "nullable": true
@@ -4054,6 +4081,7 @@
           "tipo",
           "nombre",
           "celular",
+          "telefonoProvisional",
           "correo",
           "estado",
           "motivoBaja",
@@ -4071,6 +4099,46 @@
           "tags",
           "ultimosTickets",
           "datosFiscales"
+        ]
+      },
+      "TitularSinTelefonoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "unidad": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "clave": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "clave"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tipo",
+          "unidad"
         ]
       },
       "EditarTitularDto": {

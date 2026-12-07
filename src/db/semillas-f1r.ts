@@ -7,6 +7,7 @@ import { hash } from '@node-rs/argon2';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { sha256 } from '../comun/sha256';
+import { TELEFONO_PROVISIONAL } from '../core/contacto';
 import { AccesoResidenteDb, huellaCodigo } from './acceso-residente';
 import { conContexto } from './contexto';
 import { Privada, Tag, Titular, Vehiculo } from './entidades';
@@ -31,8 +32,8 @@ export async function sembrarF1R(ds: DataSource): Promise<void> {
     };
     const [maria, ana] = [await titular('María Ejemplo'), await titular('Ana Prueba')];
     await m.update(Titular, { id: maria.id }, { correo: CORREOS_F1R.maria });
-    // Ana: con correo, sin celular ni tenencia (2 de sus 3 datos faltantes).
-    await m.update(Titular, { id: ana.id }, { correo: CORREOS_F1R.ana, celular: null, tenencia: null });
+    // Ana: con correo, con el teléfono provisional (cuenta como faltante) y sin tenencia (2 de sus 3 datos faltantes).
+    await m.update(Titular, { id: ana.id }, { correo: CORREOS_F1R.ana, celular: TELEFONO_PROVISIONAL, tenencia: null });
 
     let sedan = await m.findOneBy(Vehiculo, { titularId: ana.id, marcaModelo: 'Sedán Demo' });
     if (!sedan) sedan = await m.save(Vehiculo, { ...base, titularId: ana.id, marcaModelo: 'Sedán Demo', placas: null, placasNorm: null });

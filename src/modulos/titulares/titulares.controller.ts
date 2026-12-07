@@ -4,7 +4,7 @@ import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  HistorialTagDto, TagVistaDto, TitularFichaDto,
+  HistorialTagDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { TitularesService } from './titulares.service';
 
@@ -18,6 +18,14 @@ export class TitularesController {
   @ApiOkResponse({ type: TitularFichaDto })
   crear(@Body() d: CrearTitularDto): Promise<TitularFichaDto> {
     return this.titulares.crear(d);
+  }
+
+  /** Los titulares activos de la privada con el teléfono provisional, por tipo, unidad y nombre (REQ-16). Va antes de `:id`. */
+  @Get('sin-telefono')
+  @Permiso('reporte.sinTelefono')
+  @ApiOkResponse({ type: TitularSinTelefonoDto, isArray: true })
+  sinTelefono(): Promise<TitularSinTelefonoDto[]> {
+    return this.titulares.sinTelefono();
   }
 
   @Get(':id')

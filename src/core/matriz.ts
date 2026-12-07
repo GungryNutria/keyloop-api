@@ -17,6 +17,7 @@ export const MATRIZ = {
   'titular.alta': ['si', 'si', 'si'],
   'titular.altaSinCobro': ['no', 'si', 'si'],
   'reporte.sinCobro': ['no', 'si', 'si'],
+  'reporte.sinTelefono': ['no', 'si', 'si'],
   'fiscales.capturar': ['si', 'si', 'si'],
   'fiscales.editar': ['no', 'si', 'si'],
   'ticket.marcarFactura': ['si', 'si', 'si'],

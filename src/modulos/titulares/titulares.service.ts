@@ -4,7 +4,7 @@ import { In, IsNull } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { puede } from '../../core/matriz';
-import { normalizarCelular, normalizarCorreo } from '../../core/contacto';
+import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -14,7 +14,7 @@ import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado, vistaTag } from './estado-tags';
 import type {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  HistorialTagDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TipoTitularDto, VehiculoNuevoDto,
+  HistorialTagDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
 type Campo = { campo: string; codigo: string; mensaje: string };
@@ -32,6 +32,8 @@ const COMPLETABLES: Record<keyof CompletarTitularDto, TipoTitularDto[] | null> =
   celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
 };
 
+const TELEFONO_DE_10 = 'Escriba un teléfono de 10 dígitos';
+const TELEFONO_REAL = 'Escriba el teléfono real del titular';
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NUMERO_TAG = /^\d{8}$/;
 const TENENCIAS = ['propietario', 'inquilino'];
@@ -69,16 +71,29 @@ export class TitularesService {
   // --- validación ---
 
   /** Solo el nombre es obligatorio (más la unidad del residente, que valida el alta); lo demás se valida si viene lleno (REQ-52). */
-  private validar(d: CrearTitularDto | EditarTitularDto, alta: boolean): Campo[] {
+  private validar(d: CrearTitularDto | EditarTitularDto, alta: boolean, tipo: string, exigirPresencia = true): Campo[] {
     const errores: Campo[] = [];
     const mal = (campo: string, mensaje: string) => errores.push({ campo, codigo: 'invalido', mensaje });
     if ((alta || d.nombre !== undefined) && !lleno(d.nombre)) mal('nombre', 'El nombre es obligatorio.');
-    if (lleno(d.celular) && normalizarCelular(d.celular) === null) mal('celular', 'El celular debe tener exactamente 10 dígitos.');
+    if (alta || d.celular !== undefined) errores.push(...this.validarCelular(d.celular, tipo, exigirPresencia));
     if (lleno(d.correo) && normalizarCorreo(d.correo) === null) mal('correo', 'El correo no tiene un formato válido.');
     if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) mal('tenencia', 'La tenencia es propietario o inquilino.');
     if (lleno(d.nivel) && !NIVELES.includes(d.nivel)) mal('nivel', 'El nivel es kinder, primaria o secundaria.');
     if (lleno(d.puesto) && !PUESTOS.includes(d.puesto)) mal('puesto', 'El puesto es padre de familia o docente.');
     return errores;
+  }
+
+  /**
+   * Teléfono (003/REQ-10, REQ-11): residente, proveedor y escolar lo exigen de 10 dígitos; en los demás tipos es opcional.
+   * `0000000000` solo lo pone el sistema: nadie lo captura, en ningún tipo.
+   */
+  private validarCelular(celular: string | null | undefined, tipo: string, exigirPresencia: boolean): Campo[] {
+    const exige = exigeTelefono(tipo);
+    if (!lleno(celular)) return exige && exigirPresencia ? [{ campo: 'celular', codigo: 'requerido', mensaje: TELEFONO_DE_10 }] : [];
+    const n = normalizarCelular(celular);
+    if (n === null) return [{ campo: 'celular', codigo: 'invalido', mensaje: exige ? TELEFONO_DE_10 : 'El celular debe tener exactamente 10 dígitos.' }];
+    if (esTelefonoProvisional(n)) return [{ campo: 'celular', codigo: 'provisional', mensaje: TELEFONO_REAL }];
+    return [];
   }
 
   /** Cada vehículo necesita marca o placas (P-OPC-5). */
@@ -157,7 +172,7 @@ export class TitularesService {
     const s = this.contexto.sesion();
     const vehiculos = d.vehiculos ?? [];
     const tags = d.tags ?? [];
-    const campos = [...this.validar(d, true), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
+    const campos = [...this.validar(d, true, d.tipo), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
     if (d.tipo === 'residente' && !d.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
 
@@ -206,7 +221,7 @@ export class TitularesService {
 
   /** Validaciones del alta sin escribir nada (vista previa del cobro). */
   async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<void> {
-    const campos = [...(titular ? this.validar(titular, true) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
+    const campos = [...(titular ? this.validar(titular, true, titular.tipo) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
     if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
     await this.verificarNumeros(tags.map((x) => x.numero));
@@ -261,7 +276,7 @@ export class TitularesService {
     ]);
     const marbetes = vehiculos.length ? await this.m.find(Marbete, { where: { vehiculoId: In(vehiculos.map((v) => v.id)) } }) : [];
     return {
-      id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: t.celular, correo: t.correo, estado: t.estado as 'activo' | 'baja',
+      id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
       alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios,
       unidad: unidad ? { id: unidad.id, clave: unidad.clave } : null,
@@ -272,11 +287,24 @@ export class TitularesService {
     };
   }
 
+  /** REQ-16: sin paginación (son unas decenas). Un titular dado de baja no aparece: no se puede completar (409 `TITULAR_EN_BAJA`). */
+  async sinTelefono(): Promise<TitularSinTelefonoDto[]> {
+    const filas: { id: string; nombre: string; tipo: TitularSinTelefonoDto['tipo']; unidad_id: string | null; unidad_clave: string | null }[] = await this.m.query(
+      `SELECT t.id, t.nombre, t.tipo, u.id AS unidad_id, u.clave AS unidad_clave FROM titulares t LEFT JOIN unidades u ON u.id = t.unidad_id
+       WHERE t.privada_id = $1 AND t.celular = $2 AND t.estado = 'activo' ORDER BY t.tipo, u.clave NULLS LAST, t.nombre, t.id`,
+      [this.privadaId, TELEFONO_PROVISIONAL],
+    );
+    return filas.map((f) => ({ id: f.id, nombre: f.nombre, tipo: f.tipo, unidad: f.unidad_id ? { id: f.unidad_id, clave: f.unidad_clave as string } : null }));
+  }
+
   // --- ediciones (supervisor y administrador) ---
 
   async editar(id: string, d: EditarTitularDto): Promise<TitularFichaDto> {
     const actual = await this.titular(id);
-    this.lanzar(this.validar(d, false));
+    const campos = this.validar(d, false, actual.tipo);
+    // REQ-14: sin teléfono real no se guarda ninguna edición, aunque se edite otro campo.
+    if (d.celular === undefined && exigeTelefono(actual.tipo) && celularVisible(actual.celular) === null) campos.push({ campo: 'celular', codigo: 'requerido', mensaje: TELEFONO_DE_10 });
+    this.lanzar(campos);
     const s = this.contexto.sesion();
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
@@ -290,12 +318,12 @@ export class TitularesService {
     if (d.celular !== undefined) cambios.celular = normalizarCelular(d.celular);
     if (unidad) cambios.unidadId = unidad.id;
     if (['nombre', 'celular', 'razonSocial', 'alumno'].some((k) => (d as Record<string, unknown>)[k] !== undefined)) {
-      cambios.busqueda = normalizarTexto(`${cambios.nombre ?? actual.nombre} ${(d.razonSocial !== undefined ? cambios.razonSocial : actual.razonSocial) ?? ''} ${(d.alumno !== undefined ? cambios.alumno : actual.alumno) ?? ''} ${(d.celular !== undefined ? cambios.celular : actual.celular) ?? ''}`);
+      cambios.busqueda = normalizarTexto(`${cambios.nombre ?? actual.nombre} ${(d.razonSocial !== undefined ? cambios.razonSocial : actual.razonSocial) ?? ''} ${(d.alumno !== undefined ? cambios.alumno : actual.alumno) ?? ''} ${(d.celular !== undefined ? cambios.celular : celularVisible(actual.celular)) ?? ''}`);
     }
     await this.m.update(Titular, { id }, cambios as object);
     // Los TAGs que tenían la unidad del titular siguen a su titular (REQ-112).
     if (unidad && unidad.id !== actual.unidadId) await this.m.update(Tag, { titularId: id, unidadId: actual.unidadId ?? IsNull() }, { unidadId: unidad.id });
-    const antes = Object.fromEntries(Object.keys(cambios).filter((k) => !['actualizadoEn', 'actualizadoPor', 'busqueda'].includes(k)).map((k) => [k, (actual as unknown as Record<string, unknown>)[k]]));
+    const antes = Object.fromEntries(Object.keys(cambios).filter((k) => !['actualizadoEn', 'actualizadoPor', 'busqueda'].includes(k)).map((k) => [k, k === 'celular' ? celularVisible(actual.celular) : (actual as unknown as Record<string, unknown>)[k]]));
     const despues = Object.fromEntries(Object.keys(antes).map((k) => [k, (cambios as Record<string, unknown>)[k]]));
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes, despues });
     return this.ficha(id);
@@ -358,8 +386,9 @@ export class TitularesService {
       else if (COMPLETABLES[k] && !COMPLETABLES[k]?.includes(actual.tipo as TipoTitularDto)) campos.push({ campo: k, codigo: 'invalido', mensaje: 'Este dato no aplica a este tipo de titular.' });
     }
     if (enviados.length === 0) campos.push({ campo: 'cuerpo', codigo: 'invalido', mensaje: 'Manda al menos un dato para completar.' });
-    this.lanzar([...campos, ...this.validar(d, false)]);
-    const yaCapturados = enviados.filter((k) => lleno(actual[k]));
+    this.lanzar([...campos, ...this.validar(d, false, actual.tipo, false)]);
+    // El teléfono provisional cuenta como vacío (REQ-13): se puede completar.
+    const yaCapturados = enviados.filter((k) => lleno(k === 'celular' ? celularVisible(actual.celular) : actual[k]));
     if (yaCapturados.length > 0) {
       throw new ErrorApi(409, 'DATO_YA_CAPTURADO', 'Ese dato ya está capturado: cambiarlo lo hace un supervisor.', { detalles: { campos: yaCapturados } });
     }
@@ -368,12 +397,12 @@ export class TitularesService {
       cambios[k] = k === 'celular' ? normalizarCelular(d[k]) : k === 'correo' ? normalizarCorreo(d[k]) : textoONulo(d[k]);
     }
     if (['celular', 'razonSocial', 'alumno'].some((k) => enviados.includes(k as keyof CompletarTitularDto))) {
-      cambios.busqueda = normalizarTexto(`${actual.nombre} ${cambios.razonSocial ?? actual.razonSocial ?? ''} ${cambios.alumno ?? actual.alumno ?? ''} ${cambios.celular ?? actual.celular ?? ''}`);
+      cambios.busqueda = normalizarTexto(`${actual.nombre} ${cambios.razonSocial ?? actual.razonSocial ?? ''} ${cambios.alumno ?? actual.alumno ?? ''} ${cambios.celular ?? celularVisible(actual.celular) ?? ''}`);
     }
     await this.m.update(Titular, { id }, cambios as object);
     await this.bitacora.registrar({
       entidad: 'titular', entidadId: id, privadaId: a.privadaId, accion: 'completar',
-      antes: Object.fromEntries(enviados.map((k) => [k, actual[k]])), despues: Object.fromEntries(enviados.map((k) => [k, cambios[k]])), ...a.bitacora,
+      antes: Object.fromEntries(enviados.map((k) => [k, k === 'celular' ? celularVisible(actual.celular) : actual[k]])), despues: Object.fromEntries(enviados.map((k) => [k, cambios[k]])), ...a.bitacora,
     });
   }
 

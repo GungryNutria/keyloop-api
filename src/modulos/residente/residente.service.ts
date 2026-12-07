@@ -4,6 +4,7 @@ import { IsNull } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { celularVisible } from '../../core/contacto';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
 import { normalizarMes } from '../../core/meses';
@@ -87,7 +88,7 @@ export class ResidenteService {
   /** Los mismos datos que REQ-126 marca para un residente: celular y tenencia; por vehículo, placas y marca o modelo. */
   private faltantes(t: Titular, vehiculos: readonly Vehiculo[]): FaltanteDto[] {
     const f: FaltanteDto[] = [];
-    if (!lleno(t.celular)) f.push({ campo: 'celular' });
+    if (!lleno(celularVisible(t.celular))) f.push({ campo: 'celular' });
     if (!lleno(t.tenencia)) f.push({ campo: 'tenencia' });
     for (const v of vehiculos) {
       const nombre = v.marcaModelo ?? v.placas ?? undefined;
@@ -144,7 +145,7 @@ export class ResidenteService {
   async perfil(): Promise<PerfilResidenteDto> {
     const [t, p] = await Promise.all([this.titular(), this.privada()]);
     const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
-    return { nombre: t.nombre, correo: this.sesion.correo, celular: t.celular, unidad: unidad?.clave ?? null, tenencia: t.tenencia as PerfilResidenteDto['tenencia'], privada: { nombre: p.nombre } };
+    return { nombre: t.nombre, correo: this.sesion.correo, celular: celularVisible(t.celular), unidad: unidad?.clave ?? null, tenencia: t.tenencia as PerfilResidenteDto['tenencia'], privada: { nombre: p.nombre } };
   }
 
   /** El logo de la privada del titular o, si no tiene, el de la empresa (REQ-118). */

@@ -7,6 +7,7 @@
 import { hash } from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
+import { celularVisible, TELEFONO_PROVISIONAL } from '../core/contacto';
 import { normalizarTexto } from '../core/unidad';
 import { conContexto } from './contexto';
 import {
@@ -97,14 +98,15 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
 
     const titular = (clave: string, nombre: string, tipo: string, extra: Partial<Titular> = {}) => {
       titulares[clave] = id();
-      return { id: titulares[clave], ...base, tipo, nombre, busqueda: normalizarTexto(`${nombre} ${extra.razonSocial ?? ''} ${extra.alumno ?? ''} ${extra.celular ?? ''}`), ...extra } as Titular;
+      return { id: titulares[clave], ...base, tipo, nombre, busqueda: normalizarTexto(`${nombre} ${extra.razonSocial ?? ''} ${extra.alumno ?? ''} ${celularVisible(extra.celular) ?? ''}`), ...extra } as Titular;
     };
     await m.insert(Titular, [
       titular('maria', 'María Ejemplo', 'residente', { unidadId: unidadA, tenencia: 'propietario', celular: '8710000001' }),
-      titular('ana', 'Ana Prueba', 'residente', { unidadId: unidadB, tenencia: 'propietario' }),
-      titular('jose', 'José Muestra', 'residente', { unidadId: unidadB, tenencia: 'propietario' }),
-      titular('jardines', 'Jardines Demo', 'proveedor', { razonSocial: 'Jardines Demo SA de CV', conFactura: true }),
-      titular('luis', 'Luis Ficticio', 'escolar', { escuela: 'Escuela Demo', puesto: 'padre de familia', alumno: 'Alumno Ficticio', nivel: 'primaria' }),
+      // Ana y José están ya migrados (003/REQ-12): tienen el teléfono provisional, que no entra en el texto de búsqueda.
+      titular('ana', 'Ana Prueba', 'residente', { unidadId: unidadB, tenencia: 'propietario', celular: TELEFONO_PROVISIONAL }),
+      titular('jose', 'José Muestra', 'residente', { unidadId: unidadB, tenencia: 'propietario', celular: TELEFONO_PROVISIONAL }),
+      titular('jardines', 'Jardines Demo', 'proveedor', { razonSocial: 'Jardines Demo SA de CV', conFactura: true, celular: '8710000005' }),
+      titular('luis', 'Luis Ficticio', 'escolar', { escuela: 'Escuela Demo', puesto: 'padre de familia', alumno: 'Alumno Ficticio', nivel: 'primaria', celular: '8710000006' }),
       titular('visita', 'Visita Demo', 'visita_programada'),
       titular('pedro', 'Pedro Especial', 'personal_especial', { dependenciaMotivo: 'Policía municipal' }),
     ]);
@@ -144,7 +146,7 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
     // Demo Sur: un titular con el mismo número de TAG que en Demo Norte.
     const sur = { empresaId: e.innovaccess, privadaId: p.sur };
     titulares.sur = id();
-    await m.insert(Titular, { id: titulares.sur, ...sur, tipo: 'proveedor', nombre: 'Titular Sur Demo', busqueda: 'titular sur demo' });
+    await m.insert(Titular, { id: titulares.sur, ...sur, tipo: 'proveedor', nombre: 'Titular Sur Demo', busqueda: 'titular sur demo', celular: '8710000007' });
     tags['sur:10000001'] = id();
     await m.insert(Tag, { id: tags['sur:10000001'], ...sur, numero: '10000001', titularId: titulares.sur, pagadoHasta: '2026-11-01' });
   });
