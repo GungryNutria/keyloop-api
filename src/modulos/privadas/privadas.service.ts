@@ -41,7 +41,11 @@ export class PrivadasService {
     await m.query("SELECT set_config('app.privadas', (COALESCE(NULLIF(current_setting('app.privadas', true), '')::uuid[], '{}') || $1::uuid)::text, true)", [id]);
     await m.insert(Privada, { id, empresaId, nombre: dto.nombre, organizacionCarga: dto.organizacionCarga, zonaHoraria: dto.zonaHoraria, modalidadCobro: dto.modalidadCobro });
     await m.insert(SerieFolio, { privadaId: id, empresaId, serie: 'ticket', siguiente: dto.folioInicial });
-    if (dto.copiarConfiguracionDe) await m.query('SELECT copiar_configuracion($1, $2)', [dto.copiarConfiguracionDe, id]);
+    if (dto.copiarConfiguracionDe) {
+      await m.query('SELECT copiar_configuracion($1, $2)', [dto.copiarConfiguracionDe, id]);
+      // La función también copia zona horaria y modalidad del origen: lo que capturó el usuario en el alta manda.
+      await m.update(Privada, { id }, { zonaHoraria: dto.zonaHoraria, modalidadCobro: dto.modalidadCobro });
+    }
     await this.bitacora.registrar({
       entidad: 'privada',
       entidadId: id,
