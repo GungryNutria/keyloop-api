@@ -60,7 +60,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     const numero = texto(despues.numero) || (c.tags.get(f.entidadId) ?? '');
     switch (f.accion) {
       case 'crear': return despues.reponeA ? `Reposición: ${texto(despues.reponeA)} por ${numero}` : `Alta del TAG ${numero}`;
-      case 'activar': return `TAG ${numero}: activado (reposición)`;
+      case 'activar': return `TAG ${numero}: activado`;
+      case 'revertir_reposicion': return `TAG ${numero}: vuelve a ${texto(despues.estadoAdmin)} (se anuló la reposición)`; // T-21: la anulación deshace la reposición
       case 'sacar': return `TAG ${numero}: SACADO`;
       case 'reintegrar': return `TAG ${numero}: reintegrado`;
       case 'cancelar': return f.motivo === 'reposición' ? `TAG ${numero}: cancelado por reposición` : `TAG ${numero}: cancelado`;
