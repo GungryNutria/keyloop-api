@@ -21,8 +21,8 @@ interface Perfil {
 }
 
 // 80 mm: 72 mm útiles (204.09 pt) en un papel de 80 mm (226.77 pt). Texto de 9 pt o más (AC-UX-18).
-const MM80: Perfil = { ancho: 226.77, alto: null, margen: 11.34, texto: 9, titulo: 11.5, grande: 20, pad: 3.5, hueco: 3.5, etiquetas: 0.4, logoAncho: 136, casilla: 9.5, grosor: 1, grosorFuerte: 2.5 };
-const CARTA: Perfil = { ancho: 612, alto: 792, margen: 40, texto: 10.5, titulo: 13.5, grande: 23, pad: 3.5, hueco: 3.5, etiquetas: 0.3, logoAncho: 180, casilla: 11, grosor: 1, grosorFuerte: 2.5 };
+const MM80: Perfil = { ancho: 226.77, alto: null, margen: 11.34, texto: 9, titulo: 11.5, grande: 20, pad: 4, hueco: 3.5, etiquetas: 0.4, logoAncho: 136, casilla: 9.5, grosor: 1, grosorFuerte: 2.5 };
+const CARTA: Perfil = { ancho: 612, alto: 792, margen: 40, texto: 10.5, titulo: 13.5, grande: 23, pad: 4, hueco: 3.5, etiquetas: 0.3, logoAncho: 180, casilla: 11, grosor: 1, grosorFuerte: 2.5 };
 
 const MESES_COMPLETOS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const NEGRO = '#000000';
@@ -58,30 +58,34 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   };
 
   /** Recuadro con borde sólido; devuelve su alto. `relleno` lo pinta de negro (texto blanco). */
-  const caja = (cx: number, cw: number, txt: string, o: { tam?: number; negrita?: boolean; align?: 'left' | 'center' | 'right'; grosor?: number; relleno?: boolean; pad?: number } = {}) => {
+  // PDFKit deja bajo la última línea un espacio (lineGap) de ~0.24 del tamaño: se descuenta para que el valor quede centrado.
+  const HOLGURA = 0.24;
+  /** Aire a los lados: el borde grueso se dibuja hacia adentro y la cifra del total deja 6 pt entre ella y el borde interior. */
+  const padX = (o: { pad?: number; grosor?: number }) => (o.pad ?? p.pad) + (o.grosor && o.grosor > p.grosor ? o.grosor - p.grosor + 3.5 : 0);
+  const medir = (txt: string, o: { tam?: number; negrita?: boolean; pad?: number; grosor?: number }, cw: number) => {
     const tam = o.tam ?? p.texto;
-    // El borde grueso se dibuja hacia adentro: el relleno lo compensa para que el texto no lo toque.
-    const pad = (o.pad ?? p.pad) + (o.grosor && o.grosor > p.grosor ? o.grosor - p.grosor : 0);
-    const th = alto(txt, tam, !!o.negrita, cw - 2 * pad);
-    const h = th + 2 * pad;
+    const px = padX(o);
+    const py = o.pad ?? p.pad;
+    return { tam, px, py, h: alto(txt, tam, !!o.negrita, cw - 2 * px) - HOLGURA * tam + 2 * py };
+  };
+  const caja = (cx: number, cw: number, txt: string, o: { tam?: number; negrita?: boolean; align?: 'left' | 'center' | 'right'; grosor?: number; relleno?: boolean; pad?: number } = {}) => {
+    const { tam, px, py, h } = medir(txt, o, cw);
     if (o.relleno) {
       doc.rect(cx, y, cw, h).fill(NEGRO);
     } else {
       const g = o.grosor ?? p.grosor;
       doc.lineWidth(g).strokeColor(NEGRO).rect(cx + g / 2, y + g / 2, cw - g, h - g).stroke();
     }
-    // Las cifras grandes llevan algo más de aire arriba que abajo: la altura de línea incluye el descendente.
-    fuente(!!o.negrita, tam).fillColor(o.relleno ? BLANCO : NEGRO).text(txt, cx + pad, y + pad + (tam > p.texto + 4 ? tam * 0.11 : 0), { width: cw - 2 * pad, align: o.align ?? 'left' });
+    fuente(!!o.negrita, tam).fillColor(o.relleno ? BLANCO : NEGRO).text(txt, cx + px, y + py, { width: cw - 2 * px, align: o.align ?? 'left' });
     doc.fillColor(NEGRO);
     return h;
   };
 
   /** Etiqueta a la izquierda y valor en una caja con borde a la derecha. */
   const campo = (etiqueta: string, valor: string, o: { tam?: number; negrita?: boolean; align?: 'left' | 'center' | 'right'; grosor?: number; relleno?: boolean; etiquetaNegrita?: boolean; etiquetaTam?: number } = {}) => {
-    const padCaja = p.pad + (o.grosor && o.grosor > p.grosor ? o.grosor - p.grosor : 0);
-    const hCaja = alto(valor, o.tam ?? p.texto, !!o.negrita, wCaja - 2 * padCaja) + 2 * padCaja;
+    const hCaja = medir(valor, o, wCaja).h;
     const tamEtiqueta = o.etiquetaTam ?? p.texto;
-    const hEtiqueta = alto(etiqueta, tamEtiqueta, !!o.etiquetaNegrita, wEtiqueta - 4);
+    const hEtiqueta = alto(etiqueta, tamEtiqueta, !!o.etiquetaNegrita, wEtiqueta - 4) - HOLGURA * tamEtiqueta;
     const h = Math.max(hCaja, hEtiqueta);
     fuente(!!o.etiquetaNegrita, tamEtiqueta).fillColor(NEGRO).text(etiqueta, x, y + (h - hEtiqueta) / 2, { width: wEtiqueta - 4 });
     const yCaja = y + (h - hCaja) / 2;
@@ -169,7 +173,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
 
   // 6. Importes y total
   for (const i of t.importes) campo(i.etiqueta, i.valor, { align: 'right' });
-  const tamTotal = ajustar(t.total, p.grande, wCaja - 2 * (p.pad + p.grosorFuerte - p.grosor) - 2 * p.pad - 6);
+  const tamTotal = ajustar(t.total, p.grande, wCaja - 2 * padX({ grosor: p.grosorFuerte }) - 2);
   campo('Total', t.total, { align: 'right', negrita: true, tam: tamTotal, grosor: p.grosorFuerte, etiquetaNegrita: true, etiquetaTam: p.texto + 3 });
 
   // 7. Tarjetas que paga

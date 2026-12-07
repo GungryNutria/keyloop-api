@@ -136,7 +136,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   };
   const razon = t.razonSocial ?? e.fiscal?.razonSocial ?? null;
   if (esProveedor) {
-    dato('Razón social', razon ?? t.nombre);
+    dato(razon ? 'Razón social' : 'Nombre', razon ?? t.nombre);
     dato('RFC', e.fiscal?.rfc);
   } else {
     dato('Nombre', t.nombre);
