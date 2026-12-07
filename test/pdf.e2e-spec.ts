@@ -172,9 +172,10 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     expect(faltan(despues, ['Nuevo aviso', 'Dos'])).toEqual([]);
     expect(digitos(despues)).toContain('8715550000');
     expect(despues).not.toContain('Anúnciate aquí (demo)');
-    for (const mala of [{ textoPublicitario: '1\n2\n3\n4\n5\n6\n7' }, { textoPublicitario: 'x'.repeat(41) }, { telefonoEmergencia: '871555' }]) {
+    for (const mala of [{ textoPublicitario: '1\n2\n3\n4\n5\n6\n7' }, { textoPublicitario: 'x'.repeat(41) }, { textoPublicitario: 'Oferta 🎉' }, { textoPublicitario: 'Solo 100€' }, { telefonoEmergencia: '871555' }]) {
       expect([mala, (await e.api('admin.demo').patch(`${V}/configuracion`, mala)).status]).toEqual([mala, 400]);
     }
+    expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: 'Año nuevo: ¡Oferta ñandú!' })).status).toBe(200); // Latin-1
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: ['1', '2', '3', '4', '5', '6'].map(() => 'x'.repeat(40)).join('\n') })).status).toBe(200);
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: '', telefonoEmergencia: null })).status).toBe(200);
     const vacio = await texto('caja.norte', t.id);
@@ -229,5 +230,21 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     expect((await vp('caja.norte', {})).status).toBe(403);
     expect((await vp('admin.demo', { telefonoEmergencia: '12' })).status).toBe(400);
     expect((await vp('admin.demo', { textoPublicitario: 'x'.repeat(41) })).status).toBe(400);
+  });
+
+  it('REQ-35: un ticket de reposición con un mes, ya anulado, se reimprime con los mismos TAGs que el original', async () => {
+    const t = await cobrar({
+      titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }], extras: { reposicion: [{ tagAnteriorId: tag('10000004'), numeroNuevo: '10000779' }] },
+    });
+    const original = await texto('caja.norte', t.id);
+    const s = await e.api('caja.norte').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'cobro por error' });
+    expect(s.status).toBe(201);
+    expect((await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {})).status).toBe(200);
+    const anulado = await texto('caja.norte', t.id);
+    // Los TAGs que paga y las tarjetas: desde "TAGs que paga" hasta el total (sin el sello ni las observaciones de la anulación).
+    const tags = (x: string) => x.slice(x.indexOf('TAGs que paga'), x.indexOf('Total'));
+    const tarjetas = (x: string) => x.slice(x.indexOf('Tarjetas que paga'), x.search(/Observaciones|¡Muchas/));
+    expect(tags(anulado)).toBe(tags(original));
+    expect(tarjetas(anulado)).toBe(tarjetas(original));
   });
 });

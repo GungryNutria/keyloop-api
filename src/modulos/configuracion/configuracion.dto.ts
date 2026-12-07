@@ -23,10 +23,12 @@ export class CategoriasCargaDto {
 export const RENGLONES_PUBLICIDAD = 6;
 export const CARACTERES_PUBLICIDAD = 40;
 const SALTO = /\r?\n/;
+/** La fuente del ticket es Latin-1: acentos y ñ sí; emojis, € y otros alfabetos saldrían rotos en el PDF. */
+const LATIN1 = /^[\x20-\x7E\xA0-\xFF\r\n]*$/;
 const publicidadValida = (v: unknown): boolean =>
-  v === null || v === undefined || (typeof v === 'string' && v.trim().split(SALTO).length <= RENGLONES_PUBLICIDAD && v.split(SALTO).every((l) => l.trim().length <= CARACTERES_PUBLICIDAD));
+  v === null || v === undefined || (typeof v === 'string' && LATIN1.test(v) && v.trim().split(SALTO).length <= RENGLONES_PUBLICIDAD && v.split(SALTO).every((l) => l.trim().length <= CARACTERES_PUBLICIDAD));
 export const TextoPublicitario = () =>
-  ValidateBy({ name: 'textoPublicitario', validator: { validate: publicidadValida, defaultMessage: () => `textoPublicitario admite hasta ${RENGLONES_PUBLICIDAD} renglones de ${CARACTERES_PUBLICIDAD} caracteres` } });
+  ValidateBy({ name: 'textoPublicitario', validator: { validate: publicidadValida, defaultMessage: () => `textoPublicitario admite hasta ${RENGLONES_PUBLICIDAD} renglones de ${CARACTERES_PUBLICIDAD} caracteres, solo letras, números y signos del alfabeto latino (sin emojis ni símbolos como €)` } });
 
 export class EditarConfiguracionDto {
   @IsOptional() @IsInt() @Min(0) @Max(12) mesesGracia?: number;
