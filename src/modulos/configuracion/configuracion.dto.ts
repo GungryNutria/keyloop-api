@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 export type MetodoPago = 'efectivo' | 'tarjeta' | 'transferencia';
 
@@ -25,6 +25,10 @@ export class EditarConfiguracionDto {
   @IsOptional() @IsIn(['carta', '80mm']) formatoTicket?: 'carta' | '80mm';
   @IsOptional() @IsString() @MaxLength(300) textoAgradecimiento?: string;
   @IsOptional() @IsString() @MaxLength(300) textoPublicitario?: string;
+  /** REQ-34: 10 dígitos; `null` o `''` lo vacía (no se imprime). */
+  @ValidateIf((o: EditarConfiguracionDto) => o.telefonoEmergencia !== undefined && o.telefonoEmergencia !== null && o.telefonoEmergencia !== '')
+  @Matches(/^\d{10}$/, { message: 'telefonoEmergencia debe tener 10 dígitos' })
+  telefonoEmergencia?: string | null;
   @IsOptional() @ValidateNested() @Type(() => CategoriasCargaDto) categoriasCarga?: CategoriasCargaDto;
   /** REQ-96: tope de "Vigente hasta" de un escolar, en meses (1 a 24). */
   @IsOptional() @IsInt() @Min(1) @Max(24) topeVigenciaEscolarMeses?: number;
@@ -44,6 +48,7 @@ export class ConfiguracionDto {
   formatoTicket!: 'carta' | '80mm';
   textoAgradecimiento!: string | null;
   textoPublicitario!: string | null;
+  telefonoEmergencia!: string | null;
   categoriasCarga!: Record<string, unknown>;
   topeVigenciaEscolarMeses!: number;
   metodosPago!: MetodosPagoDto;

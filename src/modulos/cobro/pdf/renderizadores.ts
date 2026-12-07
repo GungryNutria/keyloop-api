@@ -21,7 +21,7 @@ export function renderizar(t: TicketImprimible): Promise<Buffer> {
   const p = t.formato === 'carta' ? CARTA : MM80;
   // En 80 mm el alto sale del contenido: una estimación generosa (el rollo se corta al terminar).
   const alto = p.alto ?? 330 + t.lineas.length * 26 + (t.logo ? p.logoAlto + 10 : 0) + ((t.observaciones?.length ?? 0) + (t.agradecimiento?.length ?? 0) + (t.publicidad?.length ?? 0)) / 2;
-  const doc = new PDFDocument({ size: [p.ancho, alto], margin: p.margen, compress: false, info: { Title: `Ticket ${t.folio ?? ''}`, Author: t.privada, CreationDate: t.creadoEn, ModDate: t.creadoEn } });
+  const doc = new PDFDocument({ size: [p.ancho, alto], margin: p.margen, compress: false, info: { Title: `Ticket ${t.folio ?? ''} · InnovAccess`, Author: t.privada, CreationDate: t.creadoEn, ModDate: t.creadoEn } });
   const trozos: Buffer[] = [];
   doc.on('data', (c: Buffer) => trozos.push(c));
   const listo = new Promise<Buffer>((ok) => doc.on('end', () => ok(Buffer.concat(trozos))));
