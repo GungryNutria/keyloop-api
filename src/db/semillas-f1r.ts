@@ -15,8 +15,12 @@ export const PASSWORD_F1R = 'demo-f1r-no-real';
 export const CORREOS_F1R = { maria: 'maria.ejemplo@example.com', ana: 'ana.prueba@example.com' } as const;
 
 export async function sembrarF1R(ds: DataSource): Promise<void> {
-  const norte = await conContexto(ds, { empresaId: null, privadas: [], rol: 'operador' }, (m) => m.findOneBy(Privada, { nombre: 'Demo Norte' }));
-  if (!norte) throw new Error('Falta el escenario F1 (Demo Norte): corre sembrar:f1 antes.');
+  // La empresa y las privadas de `admin.demo` salen de la función de acceso (la misma del inicio de sesión): sin operador, nadie ve "todas las empresas".
+  const [admin] = (await ds.query("SELECT empresa_id, privadas FROM acceso_buscar_usuario('admin.demo')")) as { empresa_id: string; privadas: string[] }[];
+  const norte = admin
+    ? await conContexto(ds, { empresaId: admin.empresa_id, privadas: admin.privadas, rol: 'administrador' }, (m) => m.findOneBy(Privada, { nombre: 'Demo Norte' }))
+    : null;
+  if (!norte) throw new Error('Falta el escenario F1-I (Demo Norte): corre sembrar:f1 antes.');
 
   await conContexto(ds, { empresaId: norte.empresaId, privadas: [norte.id], privadaId: norte.id, rol: 'administrador' }, async (m) => {
     const base = { empresaId: norte.empresaId, privadaId: norte.id };

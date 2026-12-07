@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { appHttp, baseAislada, cliente, entrar, PASSWORD } from './arnes';
-import { crearOperador } from '../src/crear-operador';
 
 describe('cambio de contraseña propio (DT-2)', () => {
   let base: Awaited<ReturnType<typeof baseAislada>>;
@@ -72,23 +71,6 @@ describe('cambio de contraseña propio (DT-2)', () => {
     expect((await cambiar(api, PASSWORD, NUEVA)).status).toBe(200);
     expect((await cambiar(api, NUEVA, 'otra-contrasena-segura-2')).status).toBe(200);
     expect((await entrar(app, 'admin.demo', 'otra-contrasena-segura-2')).res.status).toBe(200);
-  });
-
-  it('funciona para el operador, que no tiene política de actualización sobre usuarios', async () => {
-    const { api } = await entrar(app, 'operador');
-    const r = await cambiar(api, PASSWORD, NUEVA);
-    expect([r.status, r.body.sesionesCerradas]).toEqual([200, 0]);
-    expect((await entrar(app, 'operador')).res.status).toBe(401);
-    const de_nuevo = await entrar(app, 'operador', NUEVA);
-    expect(de_nuevo.res.status).toBe(200);
-    expect((await de_nuevo.api.get(`${V}/plataforma/empresas`)).status).toBe(200);
-  });
-
-  it('el operador creado por crear-operador también la cambia', async () => {
-    await crearOperador({ DATABASE_URL_MIGRACIONES: base.urlOwner, OPERADOR_USUARIO: 'operador.prod', OPERADOR_CONTRASENA: 'contrasena-larga-1' });
-    const { api } = await entrar(app, 'operador.prod', 'contrasena-larga-1');
-    expect((await cambiar(api, 'contrasena-larga-1', NUEVA)).status).toBe(200);
-    expect((await entrar(app, 'operador.prod', NUEVA)).res.status).toBe(200);
   });
 
   it('keyloop_app no puede cambiar una contraseña sin una sesión válida', async () => {
