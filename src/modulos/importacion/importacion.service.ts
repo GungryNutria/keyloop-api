@@ -267,10 +267,10 @@ export class ImportacionService {
       let previo = titularesDb.get(claveExterna);
       if (!previo && errores.length === antes) {
         const duenos = new Set((numerosPorClave.get(claveExterna) ?? []).map((n) => (tagsDb.get(n) as Tag).titularId));
-        if (duenos.size > 1) falla(f, 'clave_externa', 'Sus TAGs están en varios titulares de Keyloop: revisa la agrupación.');
+        if (duenos.size > 1) falla(f, 'clave_externa', 'Sus TAGs están en varios titulares del sistema: revisa la agrupación.');
         else if (duenos.size === 1) previo = titularPorId.get([...duenos][0]);
       }
-      if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en Keyloop.`);
+      if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en el sistema.`);
       if (errores.length > antes) { contar(f.hoja, 'conError'); continue; }
       if (previo) titularesUsados.add(previo.id);
       if (exige && celular === null) {
@@ -316,7 +316,7 @@ export class ImportacionService {
     const entradas = new Map<string, { f: FilaLeida; marca: string | null; placas: string | null }[]>();
     for (const f of por('Vehiculos')) {
       const titular = vacio(f.v.titular) as string;
-      if (!existeTitular(titular)) { contar(f.hoja, 'conError'); falla(f, 'titular', 'El titular no está en el archivo ni en Keyloop.'); continue; }
+      if (!existeTitular(titular)) { contar(f.hoja, 'conError'); falla(f, 'titular', 'El titular no está en el archivo ni en el sistema.'); continue; }
       const marca = vacio(f.v.marca_modelo);
       const placas = vacio(f.v.placas);
       if (!marca && !placas) { avisa(f, 'marca_modelo', 'El vehículo no trae marca ni placas: no se importa.'); continue; }
@@ -366,7 +366,7 @@ export class ImportacionService {
       if (!/^\d{8}$/.test(numero)) falla(f, 'numero', 'El TAG debe tener exactamente 8 dígitos.');
       else if (numerosVistos.has(numero)) falla(f, 'numero', 'El TAG está repetido en el archivo.');
       numerosVistos.add(numero);
-      if (!existeTitular(titular)) falla(f, 'titular', 'El titular no está en el archivo ni en Keyloop.');
+      if (!existeTitular(titular)) falla(f, 'titular', 'El titular no está en el archivo ni en el sistema.');
       let pagadoHasta: string | null = null;
       if (vacio(f.v.pagado_hasta)) {
         const crudo = f.v.pagado_hasta.trim();

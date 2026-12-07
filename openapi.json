@@ -2692,7 +2692,7 @@
     }
   },
   "info": {
-    "title": "Keyloop API",
+    "title": "InnovAccess API",
     "description": "Contrato de /api/v1. Los errores son { codigo, mensaje, campos?, detalles? }.",
     "version": "1",
     "contact": {}
@@ -3495,6 +3495,10 @@
             "type": "string",
             "nullable": true
           },
+          "telefonoEmergencia": {
+            "type": "string",
+            "nullable": true
+          },
           "categoriasCarga": {
             "type": "object",
             "additionalProperties": true
@@ -3523,6 +3527,7 @@
           "formatoTicket",
           "textoAgradecimiento",
           "textoPublicitario",
+          "telefonoEmergencia",
           "categoriasCarga",
           "topeVigenciaEscolarMeses",
           "metodosPago",
@@ -3575,6 +3580,11 @@
           "textoPublicitario": {
             "type": "string",
             "maxLength": 300
+          },
+          "telefonoEmergencia": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^\\d{10}$"
           },
           "categoriasCarga": {
             "$ref": "#/components/schemas/CategoriasCargaDto"

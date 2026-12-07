@@ -224,7 +224,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
 
   it('el Excel convertido de INOVACCESS (ficticio) se previsualiza y se importa; las filas malas salen como error', async () => {
     const { plantilla } = await convertir(readFileSync(join(__dirname, 'fixtures', 'inovaccess-ficticio.xlsx')), { cicloFin: '2027-07' });
-    const r = await subir('plantilla-keyloop.xlsx', plantilla);
+    const r = await subir('plantilla-innovaccess.xlsx', plantilla);
     expect(r.status).toBe(201);
     // "Sin Calle Demo" no tiene calle (y su TAG queda sin titular válido); el resto entra
     expect(r.body.errores.map((x: { hoja: string; columna: string }) => `${x.hoja}.${x.columna}`).sort()).toEqual(['Tags.titular', 'Titulares.calle']);

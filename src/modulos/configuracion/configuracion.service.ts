@@ -22,6 +22,7 @@ const vista = (p: Privada): Base => ({
   formatoTicket: p.formatoTicket as 'carta' | '80mm',
   textoAgradecimiento: p.textoAgradecimiento,
   textoPublicitario: p.textoPublicitario,
+  telefonoEmergencia: p.telefonoEmergencia,
   categoriasCarga: p.categoriasCarga,
   topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
   metodosPago: { activos: p.metodosPagoActivos as MetodoPago[], porOmision: p.metodoPagoOmision as MetodoPago },
@@ -61,6 +62,7 @@ export class ConfiguracionService {
     if (dto.formatoTicket !== undefined) cambios.formatoTicket = dto.formatoTicket;
     if (dto.textoAgradecimiento !== undefined) cambios.textoAgradecimiento = dto.textoAgradecimiento;
     if (dto.textoPublicitario !== undefined) cambios.textoPublicitario = dto.textoPublicitario;
+    if (dto.telefonoEmergencia !== undefined) cambios.telefonoEmergencia = dto.telefonoEmergencia || null;
     if (dto.topeVigenciaEscolarMeses !== undefined) cambios.topeVigenciaEscolarMeses = dto.topeVigenciaEscolarMeses;
     if (dto.categoriasCarga) cambios.categoriasCarga = this.categorias(actual.categoriasCarga, dto.categoriasCarga);
     if (dto.metodosPago) {

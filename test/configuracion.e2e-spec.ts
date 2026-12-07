@@ -72,6 +72,26 @@ describe('configuración por privada (AC-118, REQ-96, REQ-100)', () => {
     expect((await e.api('caja.norte').patch('/api/v1/configuracion', { diasAviso: 3 })).status).toBe(403);
   });
 
+  it('REQ-34, AC-32: el teléfono de emergencia (10 dígitos) lo cambia solo el administrador y vacío lo borra', async () => {
+    const api = e.api('admin.demo');
+    expect((await api.get('/api/v1/configuracion')).body.telefonoEmergencia).toBeNull();
+    const r = await api.patch('/api/v1/configuracion', { telefonoEmergencia: '8710000099' });
+    expect([r.status, r.body.telefonoEmergencia]).toEqual([200, '8710000099']);
+    expect((await e.api('caja.norte').get('/api/v1/configuracion')).body.telefonoEmergencia).toBe('8710000099');
+    expect((await e.api('super.norte').patch('/api/v1/configuracion', { telefonoEmergencia: '8711111111' })).status).toBe(403);
+    expect((await e.api('caja.norte').patch('/api/v1/configuracion', { telefonoEmergencia: '8711111111' })).status).toBe(403);
+    for (const mal of ['871000009', '87100000999', '871-000-0099', 'abcdefghij', 8710000099]) {
+      expect([JSON.stringify(mal), (await api.patch('/api/v1/configuracion', { telefonoEmergencia: mal })).status]).toEqual([JSON.stringify(mal), 400]);
+    }
+    expect((await api.get('/api/v1/configuracion')).body.telefonoEmergencia).toBe('8710000099');
+    expect((await api.patch('/api/v1/configuracion', { diasAviso: 5 })).body.telefonoEmergencia).toBe('8710000099');
+    expect((await api.patch('/api/v1/configuracion', { telefonoEmergencia: '' })).body.telefonoEmergencia).toBeNull();
+    await api.patch('/api/v1/configuracion', { telefonoEmergencia: '8710000099' });
+    expect((await api.patch('/api/v1/configuracion', { telefonoEmergencia: null })).body.telefonoEmergencia).toBeNull();
+    const log = await e.api('super.norte').get('/api/v1/bitacora?entidad=configuracion');
+    expect(log.body.items.some((i: { despues: Record<string, unknown> }) => i.despues.telefonoEmergencia === '8710000099')).toBe(true);
+  });
+
   it('la configuración de otra privada no se toca', async () => {
     await e.api('admin.demo').put('/api/v1/sesion/privada', { privadaId: e.ids.privadas.sur });
     expect((await e.api('admin.demo').get('/api/v1/configuracion')).body).toMatchObject({ nombre: 'Demo Sur', mesesGracia: 1, formatoTicket: 'carta', topeVigenciaEscolarMeses: 12 });
