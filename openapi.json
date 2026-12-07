@@ -5633,6 +5633,12 @@
           "creadaEn": {
             "type": "string"
           },
+          "regresos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegresoDto"
+            }
+          },
           "autorizable": {
             "type": "boolean"
           }
@@ -5651,6 +5657,7 @@
           "resueltaEn",
           "motivoRechazo",
           "creadaEn",
+          "regresos",
           "autorizable"
         ]
       },

@@ -61,6 +61,8 @@ export class SolicitudDto {
   resueltaEn!: string | null;
   motivoRechazo!: string | null;
   creadaEn!: string;
+  /** Solo en anulaciones pendientes: qué le pasa a cada TAG si se aprueba, igual que en `solicitar-anulacion` y por número de TAG; si no, `[]` (también si otro ticket posterior la bloquea). */
+  regresos!: RegresoDto[];
   /** `true` si la solicitud está pendiente y el usuario de la sesión puede aprobarla o rechazarla (rol y regla de dos personas). */
   autorizable!: boolean;
 }
