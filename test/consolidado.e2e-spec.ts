@@ -5,12 +5,15 @@ describe('lista de tickets y consolidado de la empresa (REQ-121, AC-116)', () =>
   const V = '/api/v1';
   beforeAll(async () => {
     e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja2.norte', 'caja.sur']);
-    const cobrar = (u: string, titular: string, llave: string, extras: object, total: number) =>
-      e.api(u).post(`${V}/tickets`, { titularId: titular, renglones: [], extras, metodo: 'efectivo', totalEsperadoCentavos: total }).set('Idempotency-Key', llave);
+    const cobrar = (u: string, titular: string, llave: string, extras: object, total: number, tags: string[] = []) =>
+      e.api(u).post(`${V}/tickets`, {
+        titularId: titular, alta: { tags: tags.map((numero) => ({ numero })) }, renglones: tags.map((_, i) => ({ tagIndiceAlta: i, esquema: 'mensual', meses: 1 })), extras, metodo: 'efectivo', totalEsperadoCentavos: total,
+      }).set('Idempotency-Key', llave);
+    // Un TAG nuevo siempre lleva su número (003/REQ-24) y su primer mes: $200.00 + $90.00 en Norte y $200.00 + $115.00 en Sur.
     await cobrar('caja.norte', e.ids.titulares.ana, 'a', { portaTag: 1 }, 3000);
-    await cobrar('caja.norte', e.ids.titulares.ana, 'b', { nuevoTag: 1 }, 20000);
+    await cobrar('caja.norte', e.ids.titulares.ana, 'b', { nuevoTag: 1 }, 29000, ['10000071']);
     await cobrar('caja2.norte', e.ids.titulares.jose, 'c', { portaTag: 2 }, 6000);
-    await cobrar('caja.sur', e.ids.titulares.sur, 'd', { nuevoTag: 1 }, 20000);
+    await cobrar('caja.sur', e.ids.titulares.sur, 'd', { nuevoTag: 1 }, 31500, ['10000072']);
   });
   afterAll(() => e.cerrar());
 
@@ -22,7 +25,7 @@ describe('lista de tickets y consolidado de la empresa (REQ-121, AC-116)', () =>
     expect(mio.body.items.every((t: { cajeroId: string }) => t.cajeroId === e.ids.usuarios['caja.norte'])).toBe(true);
     expect(mio.body.totalesPorPrivada).toBeNull();
     const todos = await lista('super.norte');
-    expect([todos.body.cantidad, todos.body.totalCentavos]).toEqual([3, 29000]);
+    expect([todos.body.cantidad, todos.body.totalCentavos]).toEqual([3, 38000]);
     const filtrado = await lista('super.norte', `?cajeroId=${e.ids.usuarios['caja2.norte']}`);
     expect(filtrado.body.items.map((t: { folio: number }) => t.folio)).toEqual([40251]);
   });
@@ -31,10 +34,10 @@ describe('lista de tickets y consolidado de la empresa (REQ-121, AC-116)', () =>
     expect((await lista('super.norte', '?privada=todas')).status).toBe(403);
     expect((await lista('caja.norte', '?privada=todas')).status).toBe(403);
     const r = await lista('admin.demo', '?privada=todas');
-    expect([r.status, r.body.cantidad, r.body.totalCentavos]).toEqual([200, 4, 49000]);
+    expect([r.status, r.body.cantidad, r.body.totalCentavos]).toEqual([200, 4, 69500]);
     expect([...r.body.totalesPorPrivada].sort((x: { nombre: string }, y: { nombre: string }) => x.nombre.localeCompare(y.nombre))).toEqual([
-      { privadaId: e.ids.privadas.norte, nombre: 'Demo Norte', tickets: 3, totalCentavos: 29000 },
-      { privadaId: e.ids.privadas.sur, nombre: 'Demo Sur', tickets: 1, totalCentavos: 20000 },
+      { privadaId: e.ids.privadas.norte, nombre: 'Demo Norte', tickets: 3, totalCentavos: 38000 },
+      { privadaId: e.ids.privadas.sur, nombre: 'Demo Sur', tickets: 1, totalCentavos: 31500 },
     ]);
     expect(r.body.items.map((t: { privada: { nombre: string }; folio: number }) => [t.privada.nombre, t.folio]).sort()).toEqual([['Demo Norte', 40249], ['Demo Norte', 40250], ['Demo Norte', 40251], ['Demo Sur', 1000]]);
   });

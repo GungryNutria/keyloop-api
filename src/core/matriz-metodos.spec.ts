@@ -34,12 +34,13 @@ describe('matriz de permisos', () => {
     expect(puedeAutorizar('ticket.anular', 'administrador')).toBe(true);
   });
 
-  it('personal especial sin cobro: no para el cajero; reposición del cajero queda pendiente (D-1)', () => {
+  it('personal especial sin cobro: no para el cajero; la reposición la cobran los tres roles (003/REQ-26)', () => {
     expect(puede('titular.altaSinCobro', 'cajero')).toBe(false);
     expect(puede('titular.altaSinCobro', 'supervisor')).toBe(true);
-    expect(nivel('tag.reponer', 'cajero')).toBe('pendiente');
-    expect(nivel('tag.activarReposicion', 'supervisor')).toBe('autoriza');
-    expect(puede('tag.activarReposicion', 'cajero')).toBe(false);
+    expect(ROLES.filter((r) => puede('tag.reponer', r))).toEqual(['cajero', 'supervisor', 'administrador']); // 003/REQ-26: la reposición ya no queda pendiente
+    expect(nivel('tag.reponer', 'cajero')).toBe('si');
+    expect(nivel('solicitud.autorizar', 'supervisor')).toBe('autoriza');
+    expect(puede('solicitud.autorizar', 'cajero')).toBe(false);
   });
 
   it('cambio de modelo: privada activa y reportes por alcance', () => {
