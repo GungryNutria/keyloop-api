@@ -5,15 +5,15 @@ import { baseAislada, crearDs, idsF1 } from './arnes';
 
 describe('migración campos-opcionales: up y down sobre F1 (T-50)', () => {
   const ids = idsF1();
-  const { accesosDemo } = ids.empresas;
+  const { innovaccess } = ids.empresas;
   const { norte } = ids.privadas;
   let base: Awaited<ReturnType<typeof baseAislada>>;
   let app: DataSource;
   let owner: DataSource;
 
   const vehiculo = (placas: string | null, norm: string | null, marca: string | null) => (m: import('typeorm').EntityManager) =>
-    m.query('INSERT INTO vehiculos (empresa_id, privada_id, titular_id, marca_modelo, placas, placas_norm) VALUES ($1, $2, $3, $4, $5, $6)', [accesosDemo, norte, ids.titulares.maria, marca, placas, norm]);
-  const ctx = { empresaId: accesosDemo, privadas: [norte], rol: 'supervisor' } as const;
+    m.query('INSERT INTO vehiculos (empresa_id, privada_id, titular_id, marca_modelo, placas, placas_norm) VALUES ($1, $2, $3, $4, $5, $6)', [innovaccess, norte, ids.titulares.maria, marca, placas, norm]);
+  const ctx = { empresaId: innovaccess, privadas: [norte], rol: 'supervisor' } as const;
   const escribir = <T>(fn: (m: import('typeorm').EntityManager) => Promise<T>) => conContexto(app, ctx, fn);
   const migrar = async (sentido: 'up' | 'down') => {
     const qr = owner.createQueryRunner();
@@ -49,7 +49,7 @@ describe('migración campos-opcionales: up y down sobre F1 (T-50)', () => {
     await expect(escribir(vehiculo('QWE-1', 'qwe1', null))).resolves.toBeDefined();
     await expect(escribir(vehiculo(null, null, null))).rejects.toThrow(/vehiculos_identificable_ck/);
     await expect(escribir(vehiculo('QWE-2', null, 'x'))).rejects.toThrow(/vehiculos_placas_norm_ck/);
-    await expect(escribir((m) => m.query("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, unidad_id) SELECT $1, $2, 'residente', 'Sin tenencia', unidad_id FROM titulares WHERE id = $3", [accesosDemo, norte, ids.titulares.maria]))).resolves.toBeDefined();
+    await expect(escribir((m) => m.query("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, unidad_id) SELECT $1, $2, 'residente', 'Sin tenencia', unidad_id FROM titulares WHERE id = $3", [innovaccess, norte, ids.titulares.maria]))).resolves.toBeDefined();
   });
 
   it('down: borra los vehículos sin placas, deja a sus TAGs sin vehículo y vuelve a exigir placas; up lo vuelve a abrir y limpia "SIN PLACAS"', async () => {
@@ -63,7 +63,7 @@ describe('migración campos-opcionales: up y down sobre F1 (T-50)', () => {
     const [tag] = await escribir((m) => m.query("SELECT vehiculo_id FROM tags WHERE numero = '10000002' AND privada_id = $1", [norte]));
     expect(tag.vehiculo_id).toBeNull();
     await expect(escribir(vehiculo(null, null, 'Auto Demo'))).rejects.toThrow(/null value in column "placas"/);
-    await expect(escribir((m) => m.query("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, unidad_id) SELECT $1, $2, 'residente', 'Otro sin tenencia', unidad_id FROM titulares WHERE id = $3", [accesosDemo, norte, ids.titulares.maria]))).rejects.toThrow(/titulares_residente_ck/);
+    await expect(escribir((m) => m.query("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, unidad_id) SELECT $1, $2, 'residente', 'Otro sin tenencia', unidad_id FROM titulares WHERE id = $3", [innovaccess, norte, ids.titulares.maria]))).rejects.toThrow(/titulares_residente_ck/);
 
     await escribir(vehiculo('SIN PLACAS', 'sinplacas', 'SIN IDENTIFICAR'));
     await migrar('up');

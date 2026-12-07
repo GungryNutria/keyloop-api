@@ -51,7 +51,7 @@ async function main(): Promise<void> {
   const t0 = Date.now();
   const lap = (x: string) => console.log(`${x}: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
-  await conContexto(app, { empresaId: null, privadas: [], rol: 'operador' }, async (m) => {
+  await conContexto(app, { empresaId, privadas: [privadaId], rol: 'administrador' }, async (m) => {
     await m.insert(Empresa, { id: empresaId, nombre: 'Volumen Demo' });
     await m.insert(Privada, { id: privadaId, empresaId, nombre: 'Demo Volumen', organizacionCarga: 'VOL' });
     await m.insert(SerieFolio, { privadaId, empresaId, serie: 'ticket', siguiente: TICKETS + 1 });

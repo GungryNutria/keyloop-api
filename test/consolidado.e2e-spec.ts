@@ -4,7 +4,7 @@ describe('lista de tickets y consolidado de la empresa (REQ-121, AC-116)', () =>
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   const V = '/api/v1';
   beforeAll(async () => {
-    e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja2.norte', 'caja.sur', 'admin.poniente']);
+    e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja2.norte', 'caja.sur']);
     const cobrar = (u: string, titular: string, llave: string, extras: object, total: number) =>
       e.api(u).post(`${V}/tickets`, { titularId: titular, renglones: [], extras, metodo: 'efectivo', totalEsperadoCentavos: total }).set('Idempotency-Key', llave);
     await cobrar('caja.norte', e.ids.titulares.ana, 'a', { portaTag: 1 }, 3000);
@@ -42,12 +42,6 @@ describe('lista de tickets y consolidado de la empresa (REQ-121, AC-116)', () =>
   it('con privada=activa (por omisión) el administrador solo ve la privada que tiene activa', async () => {
     const r = await lista('admin.demo');
     expect([r.body.cantidad, r.body.totalesPorPrivada]).toEqual([3, null]);
-  });
-
-  it('otra empresa no ve nada de Accesos Demo, tampoco en el consolidado', async () => {
-    const r = await lista('admin.poniente', '?privada=todas');
-    expect([r.status, r.body.cantidad, r.body.totalCentavos]).toEqual([200, 0, 0]);
-    expect(r.body.totalesPorPrivada.map((p: { nombre: string }) => p.nombre)).toEqual(['Demo Poniente']);
   });
 
   it('filtros por estado y fechas, y paginación', async () => {

@@ -25,12 +25,12 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
        SELECT $1, $2, $3, $6::text, $4, $5, t.id, 'efectivo', 9000, 0, 9000, 0, 9000, gen_random_uuid()::text,
               CASE WHEN $6::text = 'anulado' THEN now() END, CASE WHEN $6::text = 'anulado' THEN $5::uuid END, CASE WHEN $6::text = 'anulado' THEN 'prueba' END, CASE WHEN $6::text = 'anulado' THEN $7::uuid END
        FROM tarifas t WHERE t.privada_id = $2 RETURNING id`,
-      [e.ids.empresas.accesosDemo, e.ids.privadas.norte, folio, titularId, e.ids.usuarios['caja.norte'], estado, e.ids.usuarios['super.norte']],
+      [e.ids.empresas.innovaccess, e.ids.privadas.norte, folio, titularId, e.ids.usuarios['caja.norte'], estado, e.ids.usuarios['super.norte']],
     );
     await e.admin.query(
       `INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, desde_mes, hasta_mes, meses_cubiertos, meses_cobrados, cantidad, precio_unitario_centavos, importe_centavos)
        VALUES ($1, $2, $3, $4, 'mensual', $5, $5, 1, 1, 1, 9000, 9000)`,
-      [e.ids.empresas.accesosDemo, e.ids.privadas.norte, t.rows[0].id, tagId, `${mes}-01`],
+      [e.ids.empresas.innovaccess, e.ids.privadas.norte, t.rows[0].id, tagId, `${mes}-01`],
     );
   };
 
@@ -102,7 +102,7 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     expect((await api(ana).get(`${R}/perfil`)).body).toEqual({ nombre: 'Ana Prueba', correo: ANA, celular: null, unidad: 'UNO-B-204', tenencia: null, privada: { nombre: 'Demo Norte' } });
     expect((await api(maria).get(`${R}/perfil`)).body).toMatchObject({ celular: '8710000001', tenencia: 'propietario', unidad: 'UNO-A-101' });
     expect((await api(maria).get(`${R}/logo`)).status).toBe(404);
-    await e.admin.query("INSERT INTO logos (empresa_id, privada_id, logo_color, logo_mono, tipo_original) VALUES ($1, NULL, 'color'::bytea, 'mono'::bytea, 'png')", [e.ids.empresas.accesosDemo]);
+    await e.admin.query("INSERT INTO logos (empresa_id, privada_id, logo_color, logo_mono, tipo_original) VALUES ($1, NULL, 'color'::bytea, 'mono'::bytea, 'png')", [e.ids.empresas.innovaccess]);
     const logo = await api(maria).get(`${R}/logo`);
     expect([logo.status, logo.headers['content-type']]).toEqual([200, 'image/png']);
     expect((await api(maria).get(`${R}/inicio`)).body.privada.tieneLogo).toBe(true);

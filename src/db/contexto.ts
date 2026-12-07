@@ -2,13 +2,13 @@ import { DataSource, EntityManager } from 'typeorm';
 
 /** Contexto de aislamiento de una transacción (ADR 0002). */
 export interface ContextoDb {
-  /** Nulo para el operador de la plataforma. */
+  /** La empresa de la sesión; nulo = sin contexto de empresa (la RLS no deja ver nada). */
   empresaId: string | null;
   /** Privadas permitidas: todas las de la empresa para el administrador, las asignadas para los demás. */
   privadas: readonly string[];
   /** Privada activa (la que filtran las consultas operativas). */
   privadaId?: string | null;
-  rol?: 'operador' | 'administrador' | 'supervisor' | 'cajero' | 'residente';
+  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente';
   /** Solo rol `residente`: el titular que eligió (`app.titular_id`) y su cuenta (`app.cuenta_id`). */
   titularId?: string | null;
   cuentaId?: string | null;
