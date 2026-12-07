@@ -6,7 +6,7 @@ import { Operador1795733400000 } from './1795733400000-operador';
  * conserva `empresa_id` y su RLS como capa técnica con una sola fila en `empresas` ("InnovAccess").
  *
  * - Más de una empresa: se detiene sin cambiar nada (corre en la transacción de migraciones).
- * - 0 empresas (base nueva): solo cambia el esquema.
+ * - 0 empresas (base nueva): solo cambia el esquema; si hay operadores y ninguna empresa, se detiene sin cambiar nada.
  * - Los UPDATE/DELETE de datos se hacen con RLS sin FORCE, porque el dueño no tiene política y con FORCE no vería filas.
  */
 const TABLAS_RLS = ['empresas', 'usuarios', 'sesiones', 'bitacora'];
@@ -21,6 +21,10 @@ export class EmpresaUnica1795734000000 implements MigrationInterface {
     const [{ n }] = (await q.query('SELECT count(*)::int AS n FROM empresas')) as { n: number }[];
     if (n > 1) {
       throw new Error(`Hay ${n} empresas; la 003 solo admite una (InnovAccess). No se cambió nada.`);
+    }
+    if (n === 0) {
+      const [{ operadores }] = (await q.query("SELECT count(*)::int AS operadores FROM usuarios WHERE rol = 'operador'")) as { operadores: number }[];
+      if (operadores > 0) throw new Error('Hay operadores sin empresa; no se cambió nada.');
     }
 
     let convertidos = 0;
