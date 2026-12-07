@@ -67,6 +67,25 @@ describe('ticket', () => {
     expect(calcularTicket({ ...anual, metodo: 'transferencia' }, { ...ctx, metodosActivos: ['transferencia'] }).totalCentavos).toBe(108000);
   });
 
+  it('AC-49: con la tarifa en 11 meses, la anualidad cubre 12 y cobra $990.00 en efectivo o transferencia y $1,080.00 con tarjeta', () => {
+    const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
+    const c11 = { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 11 }, metodosActivos: ['efectivo', 'tarjeta', 'transferencia'] as const };
+    const r = (metodo: 'efectivo' | 'tarjeta' | 'transferencia') => {
+      const t = calcularTicket({ ...anual, metodo }, { ...c11, metodosActivos: [...c11.metodosActivos] });
+      return [t.totalCentavos, t.renglones[0].mesesCobrados, t.renglones[0].mesesCubiertos];
+    };
+    expect(r('efectivo')).toEqual([99000, 11, 12]);
+    expect(r('transferencia')).toEqual([99000, 11, 12]);
+    expect(r('tarjeta')).toEqual([108000, 12, 12]);
+  });
+
+  it('AC-49: las mensualidades no cambian con el método aunque la tarifa tenga 11 meses de anualidad', () => {
+    const c11 = { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 11 } };
+    const mens = base({ renglones: [{ esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 2 }] });
+    expect(calcularTicket(mens, c11).totalCentavos).toBe(18000);
+    expect(calcularTicket({ ...mens, metodo: 'tarjeta' }, c11).totalCentavos).toBe(18000);
+  });
+
   it('REQ-59: los meses que se cobran en la anualidad son configurables', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
     const t = calcularTicket(anual, { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 10 } });
