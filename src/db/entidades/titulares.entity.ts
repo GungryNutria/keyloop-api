@@ -78,6 +78,10 @@ export class Titular extends Operativa {
   /** Llave natural de la importación (REQ-43). */
   @Column({ type: 'text', nullable: true })
   claveExterna!: string | null;
+
+  /** Importación con la que se creó (REQ-46); nulo en los titulares dados de alta en Keyloop. */
+  @Column({ type: 'uuid', nullable: true })
+  importacionId!: string | null;
 }
 
 @Entity('vehiculos')
