@@ -24,7 +24,9 @@ export class TelefonoProvisional1795734200000 implements MigrationInterface {
     for (const [privada, { empresa, cantidad }] of porPrivada) {
       // La bitácora pide un usuario: el primer administrador de la empresa.
       const [quien] = (await q.query("SELECT id FROM usuarios WHERE empresa_id = $1 AND rol = 'administrador' ORDER BY creado_en LIMIT 1", [empresa])) as { id: string }[];
-      if (!quien) continue;
+      if (!quien) {
+        throw new Error(`La empresa ${empresa} tiene ${cantidad} titulares sin teléfono pero ningún administrador para firmar la bitácora. No se cambió nada.`);
+      }
       await q.query(
         "INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion, despues) VALUES ($1, $2, $3, 'privada', $4, 'telefono_provisional', $5::jsonb)",
         [empresa, privada, quien.id, privada, JSON.stringify({ cantidad })],

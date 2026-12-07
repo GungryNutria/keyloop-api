@@ -207,9 +207,10 @@ describe('importación y teléfono provisional (003/REQ-15, AC-14)', () => {
     const r = await subir(archivo({ 'T-1': '', 'T-2': '0000000000', 'T-3': '8710000401', 'T-4': '', 'T-5': 'abc' }));
     expect(r.status).toBe(201);
     expect(r.body.errores).toEqual([]);
+    expect(JSON.stringify(r.body)).not.toContain('0000000000');
     expect(r.body.advertencias).toEqual([
       { hoja: 'Titulares', fila: 2, columna: 'celular', motivo: 'Teléfono: vacío. Se importa con teléfono provisional.' },
-      { hoja: 'Titulares', fila: 3, columna: 'celular', motivo: 'Teléfono: 0000000000 no es un teléfono real. Se importa con teléfono provisional.' },
+      { hoja: 'Titulares', fila: 3, columna: 'celular', motivo: 'Teléfono: el provisional no se captura. Se importa con teléfono provisional.' },
       { hoja: 'Titulares', fila: 6, columna: 'celular', motivo: 'Teléfono: abc no tiene 10 dígitos. Se importa con teléfono provisional.' },
     ]);
     expect((await confirmar(r.body.id)).status).toBe(200);
