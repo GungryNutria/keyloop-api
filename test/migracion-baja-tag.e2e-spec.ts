@@ -8,7 +8,7 @@ describe('migración baja-tag: up y down sobre F1 (003, T-15)', () => {
   let owner: DataSource;
   let app: DataSource;
   const ids = idsF1();
-  const ctx = { empresaId: ids.empresas.accesosDemo, privadas: [ids.privadas.norte], rol: 'supervisor' } as const;
+  const ctx = { empresaId: ids.empresas.innovaccess, privadas: [ids.privadas.norte], rol: 'supervisor' } as const;
   // Los datos de F1 se ven y se escriben con el rol de la app (RLS); el dueño solo migra.
   const sql = <T = Record<string, unknown>[]>(texto: string) => conContexto(app, ctx, (m) => m.query(texto) as Promise<T>);
 

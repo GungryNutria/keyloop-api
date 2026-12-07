@@ -11,7 +11,7 @@ import { BorradorTicket, calcularTicket, ContextoCobro, DescuentoCatalogo, Extra
 import type { Metodo, TipoTitular } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CicloEscolar, Descuento, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular } from '../../db/entidades';
+import { CicloEscolar, Descuento, Privada, Tag, Ticket, TicketRenglon, Titular } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { TitularesService } from '../titulares/titulares.service';
@@ -134,6 +134,26 @@ export class CobroService {
     const alta = d.alta ?? { tags: [], vehiculos: [] };
     const reposDto = d.extras?.reposicion ?? [];
 
+    // REQ-24: cada TAG nuevo que se cobra lleva su número. A un titular existente se le cobran tantos como TAGs agregue;
+    // en un alta de titular nuevo, a lo más los que trae el alta.
+    const cobradosNuevos = d.extras?.nuevoTag ?? 0;
+    if (d.titularId ? cobradosNuevos !== alta.tags.length : cobradosNuevos > alta.tags.length) {
+      throw new ErrorApi(400, 'TAG_NUEVO_SIN_NUMERO', 'Cada TAG nuevo necesita su número.', { campos: [{ campo: 'extras.nuevoTag', codigo: 'requerido', mensaje: 'Cada TAG nuevo necesita su número.' }] });
+    }
+    // Un número no se repite entre los TAGs nuevos y las reposiciones del mismo ticket, ni un TAG se repone dos veces.
+    const numerosDelTicket = new Set(alta.tags.map((x) => x.numero));
+    const repuestos = new Set<string>();
+    reposDto.forEach((r, i) => {
+      if (numerosDelTicket.has(r.numeroNuevo)) {
+        throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: `extras.reposicion.${i}.numeroNuevo`, codigo: 'duplicado', mensaje: 'Este número ya está en este ticket' }] });
+      }
+      numerosDelTicket.add(r.numeroNuevo);
+      if (repuestos.has(r.tagAnteriorId)) {
+        throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: `extras.reposicion.${i}.tagAnteriorId`, codigo: 'duplicado', mensaje: 'Este TAG ya se repone en este ticket' }] });
+      }
+      repuestos.add(r.tagAnteriorId);
+    });
+
     // 1. Filas que se bloquean: las del borrador antes de leerlas.
     await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
 
@@ -158,7 +178,7 @@ export class CobroService {
       tipoTitular = t.tipo as TipoTitular;
       if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {
         if (real) altaIds = await this.titulares.agregarTagsInterno(titularId as string, alta.vehiculos ?? [], alta.tags);
-        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags);
+        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string);
       }
     }
 
@@ -212,11 +232,7 @@ export class CobroService {
       reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
       extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
     }
-    if (reposiciones.length > 0) {
-      const numeros = reposiciones.map((x) => x.numeroNuevo);
-      if (new Set(numeros).size !== numeros.length) throw invalido('extras.reposicion', 'Hay números de TAG repetidos.');
-      await this.titulares.verificarNumeros(numeros);
-    }
+    if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo));
     if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });
 
     let descuento: DescuentoCatalogo | undefined;
@@ -302,14 +318,7 @@ export class CobroService {
     const id = randomUUID();
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
 
-    // Reposición (D-1): el TAG nuevo queda pendiente de activar, con su solicitud.
-    const nuevos = r.reposiciones.map((x) => ({ ...x, nuevoId: randomUUID(), solicitudId: randomUUID() }));
-    for (const n of nuevos) {
-      await this.m.insert(Tag, {
-        ...base, id: n.nuevoId, numero: n.numeroNuevo, titularId: n.anterior.titularId, unidadId: n.anterior.unidadId, vehiculoId: n.anterior.vehiculoId,
-        pagadoHasta: n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, estadoAdmin: 'pendiente_activar', reponeATagId: n.anterior.id,
-      });
-    }
+    const nuevos = r.reposiciones.map((x) => ({ ...x, nuevoId: randomUUID() }));
 
     try {
       await this.m.insert(Ticket, {
@@ -326,28 +335,46 @@ export class CobroService {
       throw e;
     }
 
+    // 003/REQ-24 y REQ-26: los TAGs que dio de alta el ticket (TAG nuevo y reposición) quedan ligados a él.
+    if (r.altaIds.length > 0) await this.m.update(Tag, { id: In(r.altaIds) }, { creadoPorTicketId: id });
+    // Reposición (REQ-26): el TAG nuevo queda ACTIVO, con el pagado hasta que tendrá el anterior después de este ticket (sus meses
+    // se cobran sobre el anterior), y sin solicitud. El anterior se cancela más abajo.
+    for (const n of nuevos) {
+      const final = calc.tags.find((t) => t.tagId === n.anterior.id)?.pagadoHastaNuevo;
+      await this.m.insert(Tag, {
+        ...base, id: n.nuevoId, numero: n.numeroNuevo, titularId: n.anterior.titularId, unidadId: n.anterior.unidadId, vehiculoId: n.anterior.vehiculoId,
+        pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
+      });
+    }
+
     let rep = 0;
     await this.m.insert(
       TicketRenglon,
-      calc.renglones.map((l) => ({
-        ...base, ticketId: id,
-        tagId: l.tipo === 'reposicion' ? nuevos[rep++].nuevoId : l.tagId ?? null,
-        tipo: l.tipo, desdeMes: l.desdeMes ? primerDia(l.desdeMes) : null, hastaMes: l.hastaMes ? primerDia(l.hastaMes) : null,
-        mesesCubiertos: l.mesesCubiertos ?? null, mesesCobrados: l.mesesCobrados ?? null, cicloId: l.cicloId ?? null, vigenteHasta: l.vigenteHasta ?? null,
-        cantidad: l.cantidad, precioUnitarioCentavos: l.precioUnitarioCentavos, importeCentavos: l.importeCentavos,
-        pagadoHastaAnterior: l.pagadoHastaAnterior ? primerDia(l.pagadoHastaAnterior) : null,
-      })),
+      calc.renglones.map((l) => {
+        const n = l.tipo === 'reposicion' ? nuevos[rep++] : null;
+        return {
+          ...base, ticketId: id,
+          tagId: n ? n.nuevoId : l.tagId ?? null,
+          estadoAdminAnterior: n ? (n.anterior.estadoAdmin as 'activo' | 'sacado') : null,
+          tipo: l.tipo, desdeMes: l.desdeMes ? primerDia(l.desdeMes) : null, hastaMes: l.hastaMes ? primerDia(l.hastaMes) : null,
+          mesesCubiertos: l.mesesCubiertos ?? null, mesesCobrados: l.mesesCobrados ?? null, cicloId: l.cicloId ?? null, vigenteHasta: l.vigenteHasta ?? null,
+          cantidad: l.cantidad, precioUnitarioCentavos: l.precioUnitarioCentavos, importeCentavos: l.importeCentavos,
+          pagadoHastaAnterior: l.pagadoHastaAnterior ? primerDia(l.pagadoHastaAnterior) : null,
+        };
+      }),
     );
     // REQ-63 y REQ-98: el pagado hasta (y con él el estado) cambia en el mismo momento.
     for (const t of calc.tags) {
       await this.m.update(Tag, { id: t.tagId }, { pagadoHasta: primerDia(t.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     }
+    // El anterior queda CANCELADO por reposición (la fecha de baja la pone la base).
     for (const n of nuevos) {
-      await this.m.insert(Solicitud, {
-        ...base, id: n.solicitudId, tipo: 'activacion_reposicion', estado: 'pendiente', ticketId: id, tagId: n.nuevoId,
-        motivo: `Reposición del TAG ${n.anterior.numero}`, solicitadaPor: s.usuarioId, registroDineroPor: s.usuarioId,
+      await this.m.update(Tag, { id: n.anterior.id }, { estadoAdmin: 'cancelado', motivoEstado: 'reposición', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+      await this.bitacora.registrar({ entidad: 'tag', entidadId: n.nuevoId, privadaId: this.privadaId, accion: 'crear', despues: { numero: n.numeroNuevo, estadoAdmin: 'activo', reponeA: n.anterior.numero } });
+      await this.bitacora.registrar({
+        entidad: 'tag', entidadId: n.anterior.id, privadaId: this.privadaId, accion: 'reponer',
+        antes: { estadoAdmin: n.anterior.estadoAdmin }, despues: { estadoAdmin: 'cancelado', reemplazadoPor: n.numeroNuevo }, motivo: 'reposición',
       });
-      await this.bitacora.registrar({ entidad: 'tag', entidadId: n.nuevoId, privadaId: this.privadaId, accion: 'crear', despues: { numero: n.numeroNuevo, estadoAdmin: 'pendiente_activar', reponeA: n.anterior.numero } });
     }
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: id, privadaId: this.privadaId, accion: 'crear',

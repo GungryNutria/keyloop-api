@@ -75,11 +75,14 @@ export class SolicitudesService {
       if (!previo || (l.desdeMes as string) < (previo.desdeMes as string)) porTag.set(l.tagId as string, l);
     }
     const tags = await this.m.find(Tag, { where: { id: In([...porTag.keys()]) } });
-    return [...porTag.entries()].map(([tagId, l]) => ({
-      tagId,
-      numero: tags.find((t) => t.id === tagId)?.numero as string,
-      pagadoHasta: l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null,
-    }));
+    // Por número de TAG: el orden de los renglones en la base no está garantizado.
+    return [...porTag.entries()]
+      .map(([tagId, l]) => ({
+        tagId,
+        numero: tags.find((t) => t.id === tagId)?.numero as string,
+        pagadoHasta: l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null,
+      }))
+      .sort((x, y) => x.numero.localeCompare(y.numero));
   }
 
   // --- bandeja ---
@@ -120,7 +123,7 @@ export class SolicitudesService {
   /** La solicitud, bloqueada, y la comprobación del principio 2 y del rol del autorizador (AC-71, AC-72). */
   private async paraResolver(id: string, credenciales: object | undefined): Promise<Solicitud> {
     const s = this.contexto.sesion();
-    if (!puede('tag.activarReposicion', s.rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { rolRequerido: ['supervisor', 'administrador'] } });
+    if (!puede('solicitud.autorizar', s.rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { rolRequerido: ['supervisor', 'administrador'] } });
     if (credenciales) throw new ErrorApi(422, 'CREDENCIALES_NO_DISPONIBLES', 'La autorización con credenciales en el momento llega en una fase posterior.');
     const sol = await this.m.createQueryBuilder(Solicitud, 'x').setLock('pessimistic_write').where('x.id = :id AND x.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!sol) throw NO_ENCONTRADO();
@@ -134,7 +137,7 @@ export class SolicitudesService {
   /** Por qué el usuario de la sesión no puede autorizar la solicitud (principio 2, AC-71, AC-72); nulo si puede. */
   private razonNoAutorizable(sol: Solicitud, rolCobrador: string | undefined): string | null {
     const s = this.contexto.sesion();
-    if (!puede('tag.activarReposicion', s.rol)) return 'No tienes permiso para autorizar.';
+    if (!puede('solicitud.autorizar', s.rol)) return 'No tienes permiso para autorizar.';
     if (s.usuarioId === sol.solicitadaPor) return 'Nadie autoriza lo que solicitó.';
     if (s.usuarioId === sol.registroDineroPor) return 'Nadie autoriza lo que cobró.';
     if (rolCobrador === 'supervisor' && s.rol !== 'administrador') return 'Lo cobrado por un supervisor lo autoriza un administrador.';

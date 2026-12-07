@@ -13,6 +13,8 @@ export class TagNuevoDto {
   @IsString() numero!: string;
   /** Posición del vehículo en `vehiculos` del mismo alta. */
   @IsOptional() vehiculoIndice?: number;
+  /** Un vehículo que el titular ya tiene (solo al agregar TAGs a un titular existente); excluyente con `vehiculoIndice`. */
+  @IsOptional() @IsUUID() vehiculoId?: string;
 }
 
 export class CrearTitularDto {

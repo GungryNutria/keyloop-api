@@ -3,10 +3,9 @@ export type Rol = 'cajero' | 'supervisor' | 'administrador';
 /**
  * Qué puede hacer cada rol en una acción:
  * `no` no participa; `si` la hace; `captura`, `solicita` y `autoriza` son los pasos de la regla de dos personas;
- * `pendiente` la hace pero el resultado queda pendiente de activar (D-1);
  * `asignadas`, `empresa`, `turno`, `dia-mes` y `todo` son alcances.
  */
-export type Nivel = 'no' | 'si' | 'captura' | 'solicita' | 'autoriza' | 'pendiente' | 'asignadas' | 'empresa' | 'turno' | 'dia-mes' | 'todo';
+export type Nivel = 'no' | 'si' | 'captura' | 'solicita' | 'autoriza' | 'asignadas' | 'empresa' | 'turno' | 'dia-mes' | 'todo';
 
 type Fila = readonly [cajero: Nivel, supervisor: Nivel, administrador: Nivel];
 
@@ -25,8 +24,9 @@ export const MATRIZ = {
   // Completar un dato opcional que está vacío no cambia nada ya registrado: también lo hace el cajero (REQ-129).
   'titular.completar': ['si', 'si', 'si'],
   'tag.estadoAdmin': ['no', 'si', 'si'],
-  'tag.reponer': ['pendiente', 'si', 'si'],
-  'tag.activarReposicion': ['no', 'autoriza', 'si'],
+  'tag.reponer': ['si', 'si', 'si'],
+  // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.
+  'solicitud.autorizar': ['no', 'autoriza', 'si'],
   'cobranza.ver': ['si', 'si', 'si'],
   'ticket.anular': ['solicita', 'autoriza', 'si'],
   'descuento.catalogo': ['si', 'si', 'si'],

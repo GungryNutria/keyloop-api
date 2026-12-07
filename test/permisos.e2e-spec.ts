@@ -44,7 +44,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
     'panel.exportar': ['get', `${V}/cargas`],
     'ticket.anular': ['post', `${V}/tickets/00000000-0000-4000-8000-000000000001/solicitar-anulacion`, { motivo: 'x' }],
-    'tag.activarReposicion': ['post', `${V}/solicitudes/00000000-0000-4000-8000-000000000001/aprobar`, {}],
+    'reporte.sinTelefono': ['get', `${V}/titulares/sin-telefono`],
+    'solicitud.autorizar': ['post', `${V}/solicitudes/00000000-0000-4000-8000-000000000001/aprobar`, {}],
     'tag.estadoAdmin': ['get', `${V}/tags/${ids.tags['norte:10000003']}/historial`],
   };
 

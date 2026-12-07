@@ -101,7 +101,8 @@ export class TitularesService {
     return vs.flatMap((v, i) => (lleno(v.marcaModelo) || lleno(v.placas) ? [] : [{ campo: `${prefijo}.${i}`, codigo: 'invalido', mensaje: 'Escribe la marca o las placas, o quita el vehículo.' }]));
   }
 
-  private validarTags(tags: TagNuevoDto[], vehiculos: number, prefijo = 'tags'): Campo[] {
+  /** `conTitular`: los TAGs se agregan a un titular que ya existe, así que puede indicarse uno de sus vehículos por `vehiculoId`. */
+  private validarTags(tags: TagNuevoDto[], vehiculos: number, prefijo = 'tags', conTitular = false): Campo[] {
     const vistos = new Set<string>();
     return tags.flatMap((t, i) => {
       const errores: Campo[] = [];
@@ -111,8 +112,19 @@ export class TitularesService {
       if (t.vehiculoIndice !== undefined && !(Number.isInteger(t.vehiculoIndice) && t.vehiculoIndice >= 0 && t.vehiculoIndice < vehiculos)) {
         errores.push({ campo: `${prefijo}.${i}.vehiculoIndice`, codigo: 'invalido', mensaje: 'El vehículo no existe en la solicitud.' });
       }
+      if (t.vehiculoId !== undefined && (!conTitular || t.vehiculoIndice !== undefined)) {
+        errores.push({ campo: `${prefijo}.${i}.vehiculoId`, codigo: 'invalido', mensaje: conTitular ? 'Indica el vehículo por su posición o por su id, no los dos.' : 'Un titular nuevo aún no tiene vehículos registrados.' });
+      }
       return errores;
     });
+  }
+
+  /** Cada `vehiculoId` de los TAGs debe ser un vehículo del titular (REQ-25: el vehículo es opcional). */
+  private async validarVehiculoIds(titularId: string, tags: TagNuevoDto[], prefijo = 'tags'): Promise<Campo[]> {
+    const ids = [...new Set(tags.flatMap((t) => (t.vehiculoId ? [t.vehiculoId] : [])))];
+    if (ids.length === 0) return [];
+    const propios = new Set((await this.m.find(Vehiculo, { where: { id: In(ids), titularId, privadaId: this.privadaId } })).map((v) => v.id));
+    return tags.flatMap((t, i) => (t.vehiculoId && !propios.has(t.vehiculoId) ? [{ campo: `${prefijo}.${i}.vehiculoId`, codigo: 'invalido', mensaje: 'El vehículo no es de este titular.' }] : []));
   }
 
   private lanzar(campos: Campo[]): void {
@@ -205,7 +217,7 @@ export class TitularesService {
   /** TAGs (y vehículos) nuevos de un titular que ya existe, dentro del ticket (REQ-54). Devuelve los ids de los TAGs en orden. */
   async agregarTagsInterno(titularId: string, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<string[]> {
     const titular = await this.titular(titularId);
-    this.lanzar([...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)]);
+    this.lanzar([...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', true), ...(await this.validarVehiculoIds(titularId, tags))]);
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
     await this.verificarNumeros(tags.map((x) => x.numero));
     const s = this.contexto.sesion();
@@ -215,13 +227,16 @@ export class TitularesService {
       await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId, ...datosVehiculo(v) })));
     }
     const ids: string[] = [];
-    for (const x of tags) ids.push(await this.insertarTag(titularId, titular.unidadId, x.numero, x.vehiculoIndice === undefined ? null : vehiculoIds[x.vehiculoIndice], regla.sinCobro));
+    for (const x of tags) ids.push(await this.insertarTag(titularId, titular.unidadId, x.numero, x.vehiculoIndice === undefined ? x.vehiculoId ?? null : vehiculoIds[x.vehiculoIndice], regla.sinCobro));
     return ids;
   }
 
   /** Validaciones del alta sin escribir nada (vista previa del cobro). */
-  async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<void> {
-    const campos = [...(titular ? this.validar(titular, true, titular.tipo) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
+  async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[], titularId?: string): Promise<void> {
+    const campos = [
+      ...(titular ? this.validar(titular, true, titular.tipo) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', !titular),
+      ...(titularId ? await this.validarVehiculoIds(titularId, tags) : []),
+    ];
     if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
     await this.verificarNumeros(tags.map((x) => x.numero));
