@@ -10,6 +10,7 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'sacar'), 'TAG 10000001: SACADO'],
     [fila('tag', 'reintegrar'), 'TAG 10000001: reintegrado'],
     [fila('tag', 'cancelar', { motivo: 'reposición' }), 'TAG 10000001: cancelado por reposición'],
+    [fila('tag', 'reponer', { despues: { estadoAdmin: 'cancelado', reemplazadoPor: '10000777' } }), 'TAG 10000001: cancelado por reposición'],
     [fila('tag', 'cancelar', { motivo: 'Baja del titular: x' }), 'TAG 10000001: cancelado'],
     [fila('tag', 'regresar_pagado_hasta', { despues: { pagadoHasta: '2026-08' } }), 'TAG 10000001: pagado hasta regresado a 2026-08'],
     [fila('ticket', 'crear', { entidadId: 'k1' }), 'Ticket 40249 emitido'],
