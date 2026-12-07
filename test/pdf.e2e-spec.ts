@@ -172,9 +172,10 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     expect(faltan(despues, ['Nuevo aviso', 'Dos'])).toEqual([]);
     expect(digitos(despues)).toContain('8715550000');
     expect(despues).not.toContain('Anúnciate aquí (demo)');
-    for (const mala of [{ textoPublicitario: '1\n2\n3\n4\n5\n6\n7' }, { textoPublicitario: 'x'.repeat(41) }, { telefonoEmergencia: '871555' }]) {
+    for (const mala of [{ textoPublicitario: '1\n2\n3\n4\n5\n6\n7' }, { textoPublicitario: 'x'.repeat(41) }, { textoPublicitario: 'Oferta 🎉' }, { textoPublicitario: 'Solo 100€' }, { telefonoEmergencia: '871555' }]) {
       expect([mala, (await e.api('admin.demo').patch(`${V}/configuracion`, mala)).status]).toEqual([mala, 400]);
     }
+    expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: 'Año nuevo: ¡Oferta ñandú!' })).status).toBe(200); // Latin-1
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: ['1', '2', '3', '4', '5', '6'].map(() => 'x'.repeat(40)).join('\n') })).status).toBe(200);
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: '', telefonoEmergencia: null })).status).toBe(200);
     const vacio = await texto('caja.norte', t.id);
