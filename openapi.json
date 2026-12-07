@@ -3792,6 +3792,21 @@
           "placas"
         ]
       },
+      "TagRelacionadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "numero"
+        ]
+      },
       "TagVistaDto": {
         "type": "object",
         "properties": {
@@ -3838,6 +3853,32 @@
                 "$ref": "#/components/schemas/VehiculoDeTagDto"
               }
             ]
+          },
+          "motivoEstado": {
+            "type": "string",
+            "nullable": true
+          },
+          "bajaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "reemplazaA": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TagRelacionadoDto"
+              }
+            ]
+          },
+          "reemplazadoPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TagRelacionadoDto"
+              }
+            ]
           }
         },
         "required": [
@@ -3848,7 +3889,11 @@
           "mesesAtraso",
           "estadoAdmin",
           "sinCobro",
-          "vehiculo"
+          "vehiculo",
+          "motivoEstado",
+          "bajaEn",
+          "reemplazaA",
+          "reemplazadoPor"
         ]
       },
       "TitularEnUnidadDto": {
