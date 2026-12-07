@@ -33,7 +33,7 @@ describe('importación de lo que genera el convertidor (REQ-52, REQ-112, REQ-127
     // El único error es el residente sin depto y, en cascada, su TAG; el resto de las filas pasa.
     expect(r.body.errores).toEqual([
       { hoja: 'Titulares', fila: 3, columna: 'interior', motivo: 'El depto o casa es obligatorio.' },
-      { hoja: 'Tags', fila: 3, columna: 'titular', motivo: 'El titular no está en el archivo ni en Keyloop.' },
+      { hoja: 'Tags', fila: 3, columna: 'titular', motivo: 'El titular no está en el archivo ni en el sistema.' },
     ]);
     expect(r.body.titularesNuevos).toBe(4);
     expect(r.body.advertencias.filter((a: { columna: string }) => a.columna === 'calle' || a.columna === 'interior')).toHaveLength(2);

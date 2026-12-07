@@ -1,0 +1,136 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { Client } from 'pg';
+import { arrancar } from '../src/arranque';
+import { conContexto } from '../src/db/contexto';
+import { appHttp, crearDs, entrar } from './arnes';
+import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
+import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-restricciones';
+import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
+import { Acceso1795716600000 } from '../src/db/migraciones/1795716600000-acceso';
+import { Vigencia1795733061174 } from '../src/db/migraciones/1795733061174-vigencia';
+import { Anualidad1795733300000 } from '../src/db/migraciones/1795733300000-anualidad';
+import { Operador1795733400000 } from '../src/db/migraciones/1795733400000-operador';
+import { Contrasena1795733500000 } from '../src/db/migraciones/1795733500000-contrasena';
+import { CamposOpcionales1795733600000 } from '../src/db/migraciones/1795733600000-campos-opcionales';
+import { Residentes1795733700000 } from '../src/db/migraciones/1795733700000-residentes';
+import { ResidentesEndurecer1795733800000 } from '../src/db/migraciones/1795733800000-residentes-endurecer';
+import { EmpresaUnica1795734000000 } from '../src/db/migraciones/1795734000000-empresa-unica';
+import { BajaTag1795734100000 } from '../src/db/migraciones/1795734100000-baja-tag';
+import { TelefonoProvisional1795734200000 } from '../src/db/migraciones/1795734200000-telefono-provisional';
+import { ReposicionActiva1795734300000 } from '../src/db/migraciones/1795734300000-reposicion-activa';
+import { TicketInnovaccess1795734400000 } from '../src/db/migraciones/1795734400000-ticket-innovaccess';
+import { TitularOrigen1795734500000 } from '../src/db/migraciones/1795734500000-titular-origen';
+
+const SECRETA = 'contrasena-de-arranque-1';
+
+describe('arranque de una instalación nueva (T-40)', () => {
+  let urlApp: string;
+  let urlOwner: string;
+  let nombre: string;
+  let admin: Client;
+
+  beforeAll(async () => {
+    admin = new Client({ connectionString: process.env.TEST_PG_ADMIN_URL_USADA });
+    await admin.connect();
+    nombre = `keyloop_a_${Math.random().toString(16).slice(2, 10)}`;
+    await admin.query(`CREATE DATABASE ${nombre} OWNER keyloop_owner`);
+    const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', rol).replace(/\/keyloop_test$/, `/${nombre}`);
+    urlApp = url('keyloop_app:app');
+    urlOwner = url('keyloop_owner:owner');
+    const owner = crearDs(urlOwner, 1);
+    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000] });
+    await owner.initialize();
+    await owner.runMigrations({ transaction: 'each' });
+    await owner.destroy();
+  });
+  afterAll(async () => {
+    await admin.query(`DROP DATABASE IF EXISTS ${nombre} WITH (FORCE)`);
+    await admin.end();
+  });
+
+  const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ APP_ENV: 'production', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlOwner, ...extra });
+  const ARGS = ['--privada', 'Privada Uno', '--zona', 'America/Monterrey', '--folio', '250', '--usuario', 'Admin.Inicial'];
+  const empresas = async (): Promise<number> => {
+    // Superusuario: el dueño, con RLS forzado, no ve ninguna fila.
+    const u = new URL(process.env.TEST_PG_ADMIN_URL_USADA as string);
+    u.pathname = `/${nombre}`;
+    const c = new Client({ connectionString: u.toString() });
+    await c.connect();
+    try {
+      return (await c.query('SELECT count(*)::int AS n FROM empresas')).rows[0].n;
+    } finally {
+      await c.end();
+    }
+  };
+
+  it('datos inválidos o faltantes: falla con todos los problemas y no crea nada', async () => {
+    await expect(arrancar(env(), [], 'corta')).rejects.toThrow(/privada[\s\S]*zona[\s\S]*folio[\s\S]*usuario[\s\S]*contraseña/);
+    await expect(arrancar(env(), ['--privada', 'P', '--zona', 'Marte/Olimpo', '--folio', '1', '--usuario', 'admin'], SECRETA)).rejects.toThrow(/zona horaria/);
+    await expect(arrancar(env(), ['--privada', 'P', '--zona', 'America/Monterrey', '--folio', '0', '--usuario', 'admin'], SECRETA)).rejects.toThrow(/folio/);
+    await expect(arrancar(env(), ['--clave', 'x'], SECRETA)).rejects.toThrow(/Argumento desconocido/);
+    expect(await empresas()).toBe(0);
+  });
+
+  it('base vacía: crea InnovAccess, la privada con su folio y el administrador, que puede iniciar sesión', async () => {
+    const r = await arrancar(env(), ARGS, SECRETA);
+    expect(await empresas()).toBe(1);
+    // El aislamiento queda forzado como estaba.
+    const forzadas = await admin.query("SELECT count(*)::int AS n FROM pg_class WHERE relname IN ('empresas','privadas','series_folio','usuarios','bitacora') AND NOT relforcerowsecurity");
+    expect(forzadas.rows[0].n).toBe(0);
+
+    const ds = crearDs(urlApp, 1);
+    await ds.initialize();
+    const datos = await conContexto(ds, { empresaId: r.empresaId, privadas: [r.privadaId], rol: 'administrador' }, async (m) => ({
+      empresa: await m.query('SELECT nombre FROM empresas'),
+      privada: await m.query('SELECT nombre, zona_horaria, modalidad_cobro FROM privadas'),
+      folio: await m.query('SELECT serie, siguiente::int AS siguiente FROM series_folio'),
+      usuarios: await m.query('SELECT usuario, rol, hash FROM usuarios'),
+      bitacora: await m.query('SELECT accion, entidad FROM bitacora'),
+    }));
+    await ds.destroy();
+    expect(datos.empresa).toEqual([{ nombre: 'InnovAccess' }]);
+    expect(datos.privada).toEqual([{ nombre: 'Privada Uno', zona_horaria: 'America/Monterrey', modalidad_cobro: 'por_tag' }]);
+    expect(datos.folio).toEqual([{ serie: 'ticket', siguiente: 250 }]);
+    expect(datos.usuarios).toHaveLength(1);
+    expect(datos.usuarios[0]).toMatchObject({ usuario: 'admin.inicial', rol: 'administrador' });
+    expect(datos.usuarios[0].hash).toMatch(/^\$argon2id\$/);
+    expect(datos.bitacora).toEqual([{ accion: 'arranque', entidad: 'empresa' }]);
+
+    const app = await appHttp(urlApp);
+    try {
+      const s = await entrar(app, 'admin.inicial', SECRETA);
+      expect([s.res.status, s.res.body.privadaActiva?.nombre]).toEqual([200, 'Privada Uno']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('con una empresa existente se niega y no cambia nada', async () => {
+    await expect(arrancar(env(), ARGS.map((x) => (x === 'Privada Uno' ? 'Otra Privada' : x === 'Admin.Inicial' ? 'otro.admin' : x)), SECRETA)).rejects.toThrow(/Ya existe una empresa/);
+    expect(await empresas()).toBe(1);
+    const ds = crearDs(urlApp, 1);
+    await ds.initialize();
+    const app = await appHttp(urlApp);
+    try {
+      expect((await entrar(app, 'otro.admin', SECRETA)).res.status).toBe(401);
+    } finally {
+      await app.close();
+      await ds.destroy();
+    }
+  });
+
+  it('el archivo compilado corre con contraseña por stdin, se niega la segunda vez y no imprime secretos', () => {
+    const dist = join(__dirname, '..', 'dist', 'arranque.js');
+    if (!existsSync(dist)) execFileSync('npm', ['run', 'build'], { cwd: join(__dirname, '..'), shell: true, stdio: 'ignore' });
+    let error = '';
+    try {
+      execFileSync('node', [dist, ...ARGS], { env: { ...process.env, ...env() }, input: `${SECRETA}\n`, encoding: 'utf8', stdio: 'pipe' });
+    } catch (e) {
+      error = String((e as { stderr?: string }).stderr);
+    }
+    expect(error).toMatch(/Ya existe una empresa/);
+    expect(error).not.toContain(SECRETA);
+  });
+});

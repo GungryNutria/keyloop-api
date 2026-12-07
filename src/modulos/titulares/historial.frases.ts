@@ -1,0 +1,75 @@
+/** Frases del historial del titular (REQ-47): se arman en el servidor para que la web y el API digan lo mismo. */
+
+export type TipoMovimiento = 'titular' | 'tags' | 'tickets' | 'documentos';
+
+export interface FilaBitacora {
+  entidad: string;
+  entidadId: string;
+  accion: string;
+  antes: unknown;
+  despues: unknown;
+  motivo: string | null;
+}
+
+/** Lo que la bitácora no guarda en cada fila: el número del TAG, el folio del ticket y el vehículo, por id. */
+export interface ContextoFrase {
+  tags: Map<string, string>;
+  tickets: Map<string, number | null>;
+  vehiculos: Map<string, string>;
+}
+
+const CAMPOS: Record<string, string> = {
+  nombre: 'nombre', celular: 'celular', correo: 'correo', tenencia: 'tenencia', razonSocial: 'razón social', conFactura: 'factura', escuela: 'escuela',
+  puesto: 'puesto', alumno: 'alumno', nivel: 'nivel', dependenciaMotivo: 'dependencia', comentarios: 'comentarios', unidadId: 'unidad',
+  marcaModelo: 'marca o modelo', placas: 'placas', vehiculoId: 'vehículo',
+};
+
+const objeto = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' ? (x as Record<string, unknown>) : {});
+const campos = (x: unknown): string => Object.keys(objeto(x)).map((k) => CAMPOS[k] ?? k).join(', ');
+const texto = (x: unknown): string => (typeof x === 'string' || typeof x === 'number' ? String(x) : '');
+
+export function tipoDeEntidad(entidad: string): TipoMovimiento | null {
+  switch (entidad) {
+    case 'titular': case 'vehiculo': return 'titular';
+    case 'tag': return 'tags';
+    case 'ticket': return 'tickets';
+    case 'documento': return 'documentos';
+    default: return null;
+  }
+}
+
+export function frase(f: FilaBitacora, c: ContextoFrase): string {
+  const antes = objeto(f.antes);
+  const despues = objeto(f.despues);
+  switch (`${f.entidad}/${f.accion}`) {
+    case 'titular/crear': return 'Alta del titular';
+    case 'titular/editar': return `Cambio de datos: ${campos(f.despues)}`;
+    case 'titular/completar': return `Dato completado: ${campos(f.despues)}`;
+    case 'titular/baja': return 'Baja del titular';
+    case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
+    case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();
+    case 'vehiculo/completar': return `Dato del vehículo completado: ${campos(f.despues)}`;
+    case 'ticket/crear': return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido`;
+    case 'ticket/anular': return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado`;
+    case 'documento/adjuntar': return 'Documento adjuntado';
+    case 'documento/reemplazar': return 'Documento reemplazado';
+    case 'documento/abrir': return 'Documento abierto';
+    case 'documento/descargar': return 'Documento descargado';
+  }
+  if (f.entidad === 'tag') {
+    const numero = texto(despues.numero) || (c.tags.get(f.entidadId) ?? '');
+    switch (f.accion) {
+      case 'crear': return despues.reponeA ? `Reposición: ${texto(despues.reponeA)} por ${numero}` : `Alta del TAG ${numero}`;
+      case 'activar': return `TAG ${numero}: activado`;
+      case 'revertir_reposicion': return `TAG ${numero}: vuelve a ${texto(despues.estadoAdmin)} (se anuló la reposición)`; // T-21: la anulación deshace la reposición
+      case 'sacar': return `TAG ${numero}: SACADO`;
+      case 'reintegrar': return `TAG ${numero}: reintegrado`;
+      case 'cancelar': return f.motivo === 'reposición' ? `TAG ${numero}: cancelado por reposición` : `TAG ${numero}: cancelado`;
+      case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
+      case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
+      case 'regresar_pagado_hasta': return `TAG ${numero}: pagado hasta regresado a ${texto(despues.pagadoHasta) || texto(antes.pagadoHasta)}`;
+    }
+    return `TAG ${numero}: ${f.accion}`;
+  }
+  return `${f.entidad}: ${f.accion}`;
+}

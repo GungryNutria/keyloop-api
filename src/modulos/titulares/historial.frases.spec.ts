@@ -1,0 +1,31 @@
+import { ContextoFrase, frase, tipoDeEntidad } from './historial.frases';
+
+const ctx: ContextoFrase = { tags: new Map([['t1', '10000001']]), tickets: new Map([['k1', 40249]]), vehiculos: new Map([['v1', 'Auto ABC']]) };
+const fila = (entidad: string, accion: string, extra: object = {}) => ({ entidad, entidadId: 't1', accion, antes: null, despues: null, motivo: null, ...extra });
+
+describe('frases del historial (REQ-47)', () => {
+  it.each([
+    [fila('tag', 'crear', { despues: { numero: '10000777', reponeA: '10000002' } }), 'Reposición: 10000002 por 10000777'],
+    [fila('tag', 'crear', { despues: { numero: '10000050' } }), 'Alta del TAG 10000050'],
+    [fila('tag', 'sacar'), 'TAG 10000001: SACADO'],
+    [fila('tag', 'reintegrar'), 'TAG 10000001: reintegrado'],
+    [fila('tag', 'cancelar', { motivo: 'reposición' }), 'TAG 10000001: cancelado por reposición'],
+    [fila('tag', 'reponer', { despues: { estadoAdmin: 'cancelado', reemplazadoPor: '10000777' } }), 'TAG 10000001: cancelado por reposición'],
+    [fila('tag', 'activar'), 'TAG 10000001: activado'],
+    [fila('tag', 'revertir_reposicion', { despues: { estadoAdmin: 'activo', pagadoHasta: '2026-09' } }), 'TAG 10000001: vuelve a activo (se anuló la reposición)'],
+    [fila('tag', 'cancelar', { motivo: 'Baja del titular: x' }), 'TAG 10000001: cancelado'],
+    [fila('tag', 'regresar_pagado_hasta', { despues: { pagadoHasta: '2026-08' } }), 'TAG 10000001: pagado hasta regresado a 2026-08'],
+    [fila('ticket', 'crear', { entidadId: 'k1' }), 'Ticket 40249 emitido'],
+    [fila('ticket', 'anular', { entidadId: 'otro', despues: { folio: 7 } }), 'Ticket 7 anulado'],
+    [fila('titular', 'editar', { despues: { nombre: 'x', razonSocial: 'y' } }), 'Cambio de datos: nombre, razón social'],
+    [fila('titular', 'completar', { despues: { celular: '8710000001' } }), 'Dato completado: celular'],
+    [fila('vehiculo', 'crear', { despues: { marcaModelo: 'Auto', placas: null } }), 'Vehículo agregado: Auto'],
+    [fila('vehiculo', 'editar', { entidadId: 'v1' }), 'Cambio de vehículo Auto ABC'],
+    [fila('documento', 'abrir'), 'Documento abierto'],
+    [fila('tag', 'cosa_nueva'), 'TAG 10000001: cosa_nueva'],
+  ])('%j', (f, esperado) => expect(frase(f, ctx)).toBe(esperado));
+
+  it('clasifica las entidades por tipo de movimiento', () => {
+    expect(['titular', 'vehiculo', 'tag', 'ticket', 'documento', 'solicitud'].map(tipoDeEntidad)).toEqual(['titular', 'titular', 'tags', 'tickets', 'documentos', null]);
+  });
+});

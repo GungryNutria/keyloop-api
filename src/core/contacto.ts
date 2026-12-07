@@ -6,6 +6,26 @@ export function normalizarCelular(x: string | null | undefined): string | null {
   return /^\d{10}$/.test(t) ? t : null;
 }
 
+/**
+ * Teléfono provisional (003/REQ-12): lo pone el sistema a quien no tiene teléfono y nadie lo puede capturar (REQ-11).
+ * Se guarda así en la base, pero la API nunca lo devuelve: lo trata como dato faltante (REQ-13).
+ */
+export const TELEFONO_PROVISIONAL = '0000000000';
+
+export function esTelefonoProvisional(x: string | null | undefined): boolean {
+  return x === TELEFONO_PROVISIONAL;
+}
+
+/** Residente, proveedor y escolar exigen teléfono; en visita programada y personal especial es opcional (REQ-10). */
+export function exigeTelefono(tipo: string): boolean {
+  return tipo === 'residente' || tipo === 'proveedor' || tipo === 'escolar';
+}
+
+/** Lo que la API muestra del celular guardado: el provisional se oculta como `null`. */
+export function celularVisible(x: string | null | undefined): string | null {
+  return x == null || esTelefonoProvisional(x) ? null : x;
+}
+
 const USUARIO = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
 const ETIQUETA = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 

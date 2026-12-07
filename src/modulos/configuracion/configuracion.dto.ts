@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
 
 export type MetodoPago = 'efectivo' | 'tarjeta' | 'transferencia';
 
@@ -19,12 +19,27 @@ export class CategoriasCargaDto {
   @IsOptional() @IsObject() nombre?: Record<string, string>;
 }
 
+/** UX-T4: el espacio publicitario cabe en el rollo como máximo en 6 renglones de 40 caracteres. */
+export const RENGLONES_PUBLICIDAD = 6;
+export const CARACTERES_PUBLICIDAD = 40;
+const SALTO = /\r?\n/;
+/** La fuente del ticket es Latin-1: acentos y ñ sí; emojis, € y otros alfabetos saldrían rotos en el PDF. */
+const LATIN1 = /^[\x20-\x7E\xA0-\xFF\r\n]*$/;
+const publicidadValida = (v: unknown): boolean =>
+  v === null || v === undefined || (typeof v === 'string' && LATIN1.test(v) && v.trim().split(SALTO).length <= RENGLONES_PUBLICIDAD && v.split(SALTO).every((l) => l.trim().length <= CARACTERES_PUBLICIDAD));
+export const TextoPublicitario = () =>
+  ValidateBy({ name: 'textoPublicitario', validator: { validate: publicidadValida, defaultMessage: () => `textoPublicitario admite hasta ${RENGLONES_PUBLICIDAD} renglones de ${CARACTERES_PUBLICIDAD} caracteres, solo letras, números y signos del alfabeto latino (sin emojis ni símbolos como €)` } });
+
 export class EditarConfiguracionDto {
   @IsOptional() @IsInt() @Min(0) @Max(12) mesesGracia?: number;
   @IsOptional() @IsInt() @Min(0) @Max(60) diasAviso?: number;
   @IsOptional() @IsIn(['carta', '80mm']) formatoTicket?: 'carta' | '80mm';
   @IsOptional() @IsString() @MaxLength(300) textoAgradecimiento?: string;
-  @IsOptional() @IsString() @MaxLength(300) textoPublicitario?: string;
+  @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string;
+  /** REQ-34: 10 dígitos; `null` o `''` lo vacía (no se imprime). */
+  @ValidateIf((o: EditarConfiguracionDto) => o.telefonoEmergencia !== undefined && o.telefonoEmergencia !== null && o.telefonoEmergencia !== '')
+  @Matches(/^\d{10}$/, { message: 'telefonoEmergencia debe tener 10 dígitos' })
+  telefonoEmergencia?: string | null;
   @IsOptional() @ValidateNested() @Type(() => CategoriasCargaDto) categoriasCarga?: CategoriasCargaDto;
   /** REQ-96: tope de "Vigente hasta" de un escolar, en meses (1 a 24). */
   @IsOptional() @IsInt() @Min(1) @Max(24) topeVigenciaEscolarMeses?: number;
@@ -44,6 +59,7 @@ export class ConfiguracionDto {
   formatoTicket!: 'carta' | '80mm';
   textoAgradecimiento!: string | null;
   textoPublicitario!: string | null;
+  telefonoEmergencia!: string | null;
   categoriasCarga!: Record<string, unknown>;
   topeVigenciaEscolarMeses!: number;
   metodosPago!: MetodosPagoDto;
@@ -59,4 +75,12 @@ export class ConsultaLogoDto {
 
 export class AmbitoLogoDto {
   @IsIn(['empresa', 'privada']) ambito!: 'empresa' | 'privada';
+}
+
+/** Cuerpo de `POST /configuracion/ticket/vista-previa`: lo que no viene sale como está guardado; `null` o `''` lo quita. */
+export class VistaPreviaTicketDto {
+  @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string | null;
+  @ValidateIf((o: VistaPreviaTicketDto) => o.telefonoEmergencia !== undefined && o.telefonoEmergencia !== null && o.telefonoEmergencia !== '')
+  @Matches(/^\d{10}$/, { message: 'telefonoEmergencia debe tener 10 dígitos' })
+  telefonoEmergencia?: string | null;
 }

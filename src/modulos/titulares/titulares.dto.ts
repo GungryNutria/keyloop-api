@@ -1,8 +1,8 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export type TipoTitularDto = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
-export type AccionTag = 'sacar' | 'reintegrar' | 'cancelar';
+export type AccionTag = 'sacar' | 'reintegrar' | 'cancelar' | 'activar';
 
 export class VehiculoNuevoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
@@ -13,6 +13,8 @@ export class TagNuevoDto {
   @IsString() numero!: string;
   /** Posición del vehículo en `vehiculos` del mismo alta. */
   @IsOptional() vehiculoIndice?: number;
+  /** Un vehículo que el titular ya tiene (solo al agregar TAGs a un titular existente); excluyente con `vehiculoIndice`. */
+  @IsOptional() @IsUUID() vehiculoId?: string;
 }
 
 export class CrearTitularDto {
@@ -91,7 +93,8 @@ export class EditarTagDto {
 }
 
 export class CambiarEstadoTagDto {
-  @IsIn(['sacar', 'reintegrar', 'cancelar']) accion!: AccionTag;
+  /** `activar` solo sirve para un TAG que quedó PENDIENTE DE ACTIVAR de antes de la 003 (REQ-30). */
+  @IsIn(['sacar', 'reintegrar', 'cancelar', 'activar']) accion!: AccionTag;
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 
@@ -100,6 +103,11 @@ export class VehiculoDeTagDto {
   /** Marca o modelo, como se capturó. */
   descripcion!: string;
   placas!: string | null;
+}
+
+export class TagRelacionadoDto {
+  id!: string;
+  numero!: string;
 }
 
 export class TagVistaDto {
@@ -113,6 +121,14 @@ export class TagVistaDto {
   sinCobro!: boolean;
   /** El vehículo al que corresponde el TAG, si lo tiene. */
   vehiculo!: VehiculoDeTagDto | null;
+  /** Motivo del último cambio de estado administrativo ('reposición', 'anulación' o el capturado). */
+  motivoEstado!: string | null;
+  /** Cuándo se dio de baja (ISO); solo si `estadoAdmin` es `cancelado`. */
+  bajaEn!: string | null;
+  /** TAG al que repuso este. */
+  reemplazaA!: TagRelacionadoDto | null;
+  /** TAG que repuso a este. */
+  reemplazadoPor!: TagRelacionadoDto | null;
 }
 
 export class VehiculoVistaDto {
@@ -141,11 +157,39 @@ export class UnidadResumenDto {
   clave!: string;
 }
 
+/** Un titular con teléfono provisional (003/REQ-16). */
+export class TitularSinTelefonoDto {
+  id!: string;
+  nombre!: string;
+  tipo!: 'residente' | 'proveedor' | 'escolar';
+  unidad!: { id: string; clave: string } | null;
+}
+
+export class PersonaRefDto {
+  id!: string;
+  nombre!: string;
+}
+
+export class AltaImportacionDto {
+  id!: string;
+  en!: string;
+}
+
+/** REQ-46: cuándo y quién dio de alta al titular; en los importados, `por` es quien confirmó la importación. */
+export class AltaTitularDto {
+  en!: string;
+  por!: PersonaRefDto | null;
+  importacion!: AltaImportacionDto | null;
+}
+
 export class TitularFichaDto {
   id!: string;
   tipo!: TipoTitularDto;
   nombre!: string;
+  /** `null` si falta, también cuando en la base está el teléfono provisional (003/REQ-13). */
   celular!: string | null;
+  /** `true` si el titular tiene el teléfono provisional: la ficha lo marca "Falta dato" (003/REQ-13). */
+  telefonoProvisional!: boolean;
   correo!: string | null;
   estado!: 'activo' | 'baja';
   motivoBaja!: string | null;
@@ -163,6 +207,7 @@ export class TitularFichaDto {
   tags!: TagVistaDto[];
   ultimosTickets!: TicketResumenDto[];
   datosFiscales!: DatosFiscalesVistaDto[];
+  alta!: AltaTitularDto;
 }
 
 export class HistorialTagDto {
@@ -174,4 +219,36 @@ export class HistorialTagDto {
   antes!: unknown;
   despues!: unknown;
   motivo!: string | null;
+}
+
+export type TipoHistorial = 'todos' | 'titular' | 'tags' | 'tickets' | 'documentos';
+
+export class ConsultaHistorialDto {
+  @IsOptional() @IsIn(['todos', 'titular', 'tags', 'tickets', 'documentos']) tipo?: TipoHistorial;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) pagina?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) tamano?: number;
+}
+
+/** REQ-47: un movimiento de la bitácora que toca al titular, con su frase ya armada. */
+export class MovimientoDto {
+  id!: number;
+  en!: string;
+  tipo!: 'titular' | 'tags' | 'tickets' | 'documentos';
+  accion!: string;
+  frase!: string;
+  /** `residente` cuando lo hizo una cuenta de la app: entonces `usuario` es nulo. */
+  autor!: 'usuario' | 'residente';
+  usuario!: PersonaRefDto | null;
+  autorizo!: PersonaRefDto | null;
+  antes!: unknown;
+  despues!: unknown;
+  motivo!: string | null;
+}
+
+export class HistorialTitularDto {
+  items!: MovimientoDto[];
+  /** Movimientos que cumplen el filtro (para paginar). */
+  cantidad!: number;
+  /** El primer movimiento que la bitácora tiene del titular, sin filtro; nulo si no tiene ninguno (REQ-48). */
+  primerRegistro!: string | null;
 }

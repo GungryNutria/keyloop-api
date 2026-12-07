@@ -21,7 +21,7 @@ export class ImportacionController {
   /** La plantilla con las hojas Calles, Titulares, Vehiculos y Tags. */
   @Get('plantilla')
   async plantilla(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
-    res.set({ 'Content-Type': XLSX, 'Content-Disposition': 'attachment; filename="plantilla-keyloop.xlsx"' });
+    res.set({ 'Content-Type': XLSX, 'Content-Disposition': 'attachment; filename="plantilla-innovaccess.xlsx"' });
     return new StreamableFile(await construirPlantilla());
   }
 

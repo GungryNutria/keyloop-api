@@ -3,7 +3,7 @@ import { ACCIONES, Accion, puede, Rol, ROLES } from '../src/core/matriz';
 import { appHttp, baseAislada, cliente, entrar, idsF1 } from './arnes';
 
 /** Usuario de F1 que representa a cada rol. */
-const USUARIO_DE: Record<Rol, string> = { cajero: 'caja.norte', supervisor: 'super.norte', administrador: 'admin.demo', operador: 'operador' };
+const USUARIO_DE: Record<Rol, string> = { cajero: 'caja.norte', supervisor: 'super.norte', administrador: 'admin.demo' };
 
 describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, AC-78, AC-79, AC-80)', () => {
   let base: Awaited<ReturnType<typeof baseAislada>>;
@@ -15,7 +15,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   beforeAll(async () => {
     base = await baseAislada();
     app = await appHttp(base.urlApp);
-    for (const u of [...Object.values(USUARIO_DE), 'admin.poniente', 'caja.poniente', 'caja.sur']) sesiones[u] = await entrar(app, u);
+    for (const u of [...Object.values(USUARIO_DE), 'caja.sur']) sesiones[u] = await entrar(app, u);
     await como('admin.demo').put('/api/v1/sesion/privada', { privadaId: ids.privadas.norte });
   });
   afterAll(async () => {
@@ -28,8 +28,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   const V = '/api/v1';
   const RUTAS: Partial<Record<Accion, Ruta>> = {
     'usuarios.administrar': ['get', `${V}/usuarios`],
-    'plataforma.altaEmpresa': ['get', `${V}/plataforma/empresas`],
-    'plataforma.altaPrivada': ['get', `${V}/plataforma/empresas/${ids.empresas.accesosDemo}/privadas`],
+    // Cuerpo vacío: quien puede llega a la validación (400) sin crear nada; quien no puede recibe 403.
+    'privada.alta': ['post', `${V}/privadas`, {}],
     'bitacora.ver': ['get', `${V}/bitacora`],
     'privada.elegir': ['get', `${V}/privadas`],
     // T-6: las tarifas vigentes, los ciclos y la configuración los lee quien cobra; el historial de tarifas, el administrador
@@ -44,13 +44,14 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
     'panel.exportar': ['get', `${V}/cargas`],
     'ticket.anular': ['post', `${V}/tickets/00000000-0000-4000-8000-000000000001/solicitar-anulacion`, { motivo: 'x' }],
-    'tag.activarReposicion': ['post', `${V}/solicitudes/00000000-0000-4000-8000-000000000001/aprobar`, {}],
+    'reporte.sinTelefono': ['get', `${V}/titulares/sin-telefono`],
+    'solicitud.autorizar': ['post', `${V}/solicitudes/00000000-0000-4000-8000-000000000001/aprobar`, {}],
     'tag.estadoAdmin': ['get', `${V}/tags/${ids.tags['norte:10000003']}/historial`],
   };
 
-  it('AC-56: cada ruta existente se permite o se rechaza exactamente como dice la matriz, para los 4 roles', async () => {
+  it('AC-56: cada ruta existente se permite o se rechaza exactamente como dice la matriz, para los 3 roles', async () => {
     const casos = Object.entries(RUTAS).flatMap(([accion, ruta]) => ROLES.map((rol) => ({ accion: accion as Accion, ruta: ruta as Ruta, rol })));
-    expect(casos.length).toBe(Object.keys(RUTAS).length * 4);
+    expect(casos.length).toBe(Object.keys(RUTAS).length * 3);
     for (const { accion, ruta, rol } of casos) {
       const [metodo, url, cuerpo] = ruta;
       const api = como(USUARIO_DE[rol]);
@@ -83,15 +84,6 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     expect((await como('super.norte').get('/api/v1/bitacora')).status).toBe(200);
   });
 
-  it('AC-80: admin.demo no da de alta empresas ni privadas; el operador no ve usuarios de empresa', async () => {
-    const empresa = { nombre: 'X', admin: { usuario: 'x.admin', nombre: 'X', contrasenaInicial: 'demo-f1-no-real' } };
-    expect((await como('admin.demo').post('/api/v1/plataforma/empresas', empresa)).status).toBe(403);
-    const privada = { nombre: 'Y', organizacionCarga: 'Y', zonaHoraria: 'America/Monterrey', folioInicial: 1, modalidadCobro: 'por_tag' };
-    expect((await como('admin.demo').post(`/api/v1/plataforma/empresas/${ids.empresas.accesosDemo}/privadas`, privada)).status).toBe(403);
-    expect((await como('operador').get('/api/v1/usuarios')).status).toBe(403);
-    expect((await como('operador').get('/api/v1/bitacora')).status).toBe(403);
-  });
-
   it('usuarios: validación, duplicados y privadas ajenas', async () => {
     const api = como('admin.demo');
     const base_ = { nombre: 'Prueba', rol: 'cajero', privadaIds: [ids.privadas.norte], contrasena: 'demo-f1-no-real' };
@@ -102,23 +94,12 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.c', rol: 'operador' })).status).toBe(400);
     expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'Mayusculas' })).status).toBe(400);
     expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'caja.sur' })).body.codigo).toBe('USUARIO_DUPLICADO');
-    expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'caja.poniente' })).body.codigo).toBe('USUARIO_DUPLICADO');
-    expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.d', privadaIds: [ids.privadas.poniente] })).status).toBe(404);
+    expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.d', privadaIds: ['00000000-0000-4000-8000-0000000000f1'] })).status).toBe(404);
     expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.e', rol: 'administrador', privadaIds: undefined })).status).toBe(201);
   });
 
-  it('AC-1: lo de otra empresa responde igual que lo inexistente y no aparece en ninguna lista', async () => {
-    const poniente = como('admin.poniente');
-    const inexistente = await poniente.patch('/api/v1/usuarios/00000000-0000-4000-8000-000000000001', { nombre: 'x' });
-    const ajeno = await poniente.patch(`/api/v1/usuarios/${ids.usuarios['caja.norte']}`, { nombre: 'x' });
-    expect([ajeno.status, ajeno.body]).toEqual([404, inexistente.body]);
-
-    expect((await poniente.get('/api/v1/usuarios')).body.map((u: { usuario: string }) => u.usuario).sort()).toEqual(['admin.poniente', 'caja.poniente']);
-    expect((await poniente.get('/api/v1/privadas')).body).toEqual([{ id: ids.privadas.poniente, nombre: 'Demo Poniente' }]);
+  it('AC-3: caja.sur solo ve Demo Sur en su lista de privadas', async () => {
     expect((await como('caja.sur').get('/api/v1/privadas')).body).toEqual([{ id: ids.privadas.sur, nombre: 'Demo Sur' }]);
-    await poniente.put('/api/v1/sesion/privada', { privadaId: ids.privadas.poniente });
-    const bitacora = await poniente.get('/api/v1/bitacora');
-    expect([bitacora.status, bitacora.body.total]).toEqual([200, 0]); // los eventos de Accesos Demo no se ven
   });
 
   it('AC-27: la bitácora registra quién, qué, antes y después, y no se puede editar ni borrar', async () => {

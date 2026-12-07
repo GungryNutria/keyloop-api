@@ -96,7 +96,7 @@ export class UnidadesService {
       calle: calle.nombre,
       edificio: u.edificio,
       interior: u.interior,
-      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos)) })),
+      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos, tags)) })),
     };
   }
 }

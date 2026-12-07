@@ -1,16 +1,17 @@
-import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  HistorialTagDto, TagVistaDto, TitularFichaDto,
+  ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
+import { HistorialService } from './historial.service';
 import { TitularesService } from './titulares.service';
 
 @Controller('titulares')
 export class TitularesController {
-  constructor(private readonly titulares: TitularesService) {}
+  constructor(private readonly titulares: TitularesService, private readonly historial: HistorialService) {}
 
   /** Sin TAGs o con TAGs sin cobro; los TAGs que se cobran se dan de alta en `POST /tickets` (REQ-54). */
   @Post()
@@ -20,11 +21,27 @@ export class TitularesController {
     return this.titulares.crear(d);
   }
 
+  /** Los titulares activos de la privada con el teléfono provisional, por tipo, unidad y nombre (REQ-16). Va antes de `:id`. */
+  @Get('sin-telefono')
+  @Permiso('reporte.sinTelefono')
+  @ApiOkResponse({ type: TitularSinTelefonoDto, isArray: true })
+  sinTelefono(): Promise<TitularSinTelefonoDto[]> {
+    return this.titulares.sinTelefono();
+  }
+
   @Get(':id')
   @Permiso('ticket.cobrar')
   @ApiOkResponse({ type: TitularFichaDto })
   ficha(@Param('id', ParseUUIDPipe) id: string): Promise<TitularFichaDto> {
     return this.titulares.ficha(id);
+  }
+
+  /** REQ-47: supervisor y administrador. Del más reciente al más antiguo; `tipo` filtra. */
+  @Get(':id/historial')
+  @Permiso('bitacora.ver')
+  @ApiOkResponse({ type: HistorialTitularDto })
+  historialDe(@Param('id', ParseUUIDPipe) id: string, @Query() q: ConsultaHistorialDto): Promise<HistorialTitularDto> {
+    return this.historial.listar(id, q);
   }
 
   @Patch(':id')
@@ -115,5 +132,5 @@ export class TagsController {
   }
 }
 
-@Module({ imports: [CatalogosModule], controllers: [TitularesController, VehiculosController, TagsController], providers: [TitularesService], exports: [TitularesService] })
+@Module({ imports: [CatalogosModule], controllers: [TitularesController, VehiculosController, TagsController], providers: [TitularesService, HistorialService], exports: [TitularesService] })
 export class TitularesModule {}

@@ -6,7 +6,7 @@ const png = (ancho = 300, alto = 100, color = '#336699') => sharp({ create: { wi
 describe('logo de la empresa y de la privada (AC-113, REQ-118)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   beforeAll(async () => {
-    e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja.sur', 'admin.poniente']);
+    e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja.sur']);
   });
   afterAll(() => e.cerrar());
 
@@ -32,10 +32,6 @@ describe('logo de la empresa y de la privada (AC-113, REQ-118)', () => {
       expect([...new Set(data)].every((v) => v === 0 || v === 255)).toBe(true);
     }
     expect((await e.api('caja.norte').get('/api/v1/sesion')).body.privadaActiva.tieneLogo).toBe(true);
-  });
-
-  it('Demo Poniente, sin logos, no ve los de Accesos Demo', async () => {
-    expect((await logo('admin.poniente')).status).toBe(404);
   });
 
   it('un logo propio de Demo Sur sobrescribe el de la empresa solo allí; al quitarlo, vuelve el de la empresa', async () => {

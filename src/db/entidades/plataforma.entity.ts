@@ -53,6 +53,10 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'text', nullable: true })
   textoPublicitario!: string | null;
 
+  /** 10 dígitos o nulo (nulo = no se imprime en el ticket, REQ-34). */
+  @Column({ type: 'text', nullable: true })
+  telefonoEmergencia!: string | null;
+
   @Column({ type: 'jsonb', default: () => "'{}'" })
   categoriasCarga!: Record<string, unknown>;
 
@@ -81,9 +85,8 @@ export class Usuario extends Auditoria {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  /** Nulo solo para el operador de la plataforma. */
-  @Column({ type: 'uuid', nullable: true })
-  empresaId!: string | null;
+  @Column('uuid')
+  empresaId!: string;
 
   @Column({ type: 'text', unique: true })
   usuario!: string;
@@ -118,9 +121,9 @@ export class Sesion {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  /** Copia de la empresa del usuario (nula para el operador); permite aplicar RLS. */
-  @Column({ type: 'uuid', nullable: true })
-  empresaId!: string | null;
+  /** Copia de la empresa del usuario; permite aplicar RLS. */
+  @Column('uuid')
+  empresaId!: string;
 
   @Column('uuid')
   usuarioId!: string;

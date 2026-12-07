@@ -186,7 +186,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect(f.ultimosTickets).toEqual([]);
   });
 
-  it('el celular es opcional en todos los tipos: vacío entra vacío, y uno mal escrito entra vacío con advertencia', async () => {
+  it('el celular es opcional en visita y personal especial (vacío entra vacío; mal escrito, vacío con advertencia) y en proveedor y escolar entra el provisional con advertencia (003/REQ-15)', async () => {
     const hoja: Fila[] = [
       ['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia', 'razon_social', 'alumno', 'nivel'],
       ['C-1', 'visita_programada', 'Visita Sin Celular', '', '', '', '', '', '', '', ''],
@@ -197,8 +197,12 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     ];
     const r = await subir('celular.xlsx', await xlsx({ Titulares: hoja }));
     expect(r.body.errores).toEqual([]);
-    expect(r.body.advertencias).toEqual([{ hoja: 'Titulares', fila: 4, columna: 'celular', motivo: expect.stringContaining('871') }]);
-    expect(r.body.conteos).toMatchObject({ nuevas: 5, conError: 0, conAdvertencia: 1 });
+    expect(r.body.advertencias).toEqual([
+      { hoja: 'Titulares', fila: 4, columna: 'celular', motivo: expect.stringContaining('871') },
+      { hoja: 'Titulares', fila: 5, columna: 'celular', motivo: 'Teléfono: vacío. Se importa con teléfono provisional.' },
+      { hoja: 'Titulares', fila: 6, columna: 'celular', motivo: 'Teléfono: vacío. Se importa con teléfono provisional.' },
+    ]);
+    expect(r.body.conteos).toMatchObject({ nuevas: 5, conError: 0, conAdvertencia: 3 });
   });
 
   it('AC-24: si el guardado falla a la mitad, no queda nada (se crean 0)', async () => {
@@ -220,7 +224,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
 
   it('el Excel convertido de INOVACCESS (ficticio) se previsualiza y se importa; las filas malas salen como error', async () => {
     const { plantilla } = await convertir(readFileSync(join(__dirname, 'fixtures', 'inovaccess-ficticio.xlsx')), { cicloFin: '2027-07' });
-    const r = await subir('plantilla-keyloop.xlsx', plantilla);
+    const r = await subir('plantilla-innovaccess.xlsx', plantilla);
     expect(r.status).toBe(201);
     // "Sin Calle Demo" no tiene calle (y su TAG queda sin titular válido); el resto entra
     expect(r.body.errores.map((x: { hoja: string; columna: string }) => `${x.hoja}.${x.columna}`).sort()).toEqual(['Tags.titular', 'Titulares.calle']);

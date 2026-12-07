@@ -32,7 +32,7 @@ export class SolicitudesController {
   /** Autoriza un supervisor o administrador que no sea quien solicitó ni quien cobró (principio 2). */
   @Post(':id/aprobar')
   @HttpCode(200)
-  @Permiso('tag.activarReposicion')
+  @Permiso('solicitud.autorizar')
   @ApiOkResponse({ type: SolicitudDto })
   aprobar(@Param('id', ParseUUIDPipe) id: string, @Body() d: AprobarDto): Promise<SolicitudDto> {
     return this.solicitudes.aprobar(id, d);
@@ -40,7 +40,7 @@ export class SolicitudesController {
 
   @Post(':id/rechazar')
   @HttpCode(200)
-  @Permiso('tag.activarReposicion')
+  @Permiso('solicitud.autorizar')
   @ApiOkResponse({ type: SolicitudDto })
   rechazar(@Param('id', ParseUUIDPipe) id: string, @Body() d: RechazarDto): Promise<SolicitudDto> {
     return this.solicitudes.rechazar(id, d);

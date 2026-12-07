@@ -38,7 +38,7 @@ export class ElegirPrivadaDto {
 export class UsuarioSesionDto {
   id!: string;
   nombre!: string;
-  rol!: 'administrador' | 'supervisor' | 'cajero' | 'operador';
+  rol!: 'administrador' | 'supervisor' | 'cajero';
 }
 
 export class EmpresaSesionDto {
@@ -59,8 +59,7 @@ export class PrivadaActivaDto {
 
 export class SesionVistaDto {
   usuario!: UsuarioSesionDto;
-  /** Nulo para el operador de la plataforma. */
-  empresa!: EmpresaSesionDto | null;
+  empresa!: EmpresaSesionDto;
   privadas!: PrivadaSesionDto[];
   privadaActiva!: PrivadaActivaDto | null;
   requiereElegirPrivada!: boolean;
