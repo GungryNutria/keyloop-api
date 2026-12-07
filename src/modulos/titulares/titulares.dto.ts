@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export type TipoTitularDto = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
 export type AccionTag = 'sacar' | 'reintegrar' | 'cancelar';
@@ -102,6 +102,11 @@ export class VehiculoDeTagDto {
   placas!: string | null;
 }
 
+export class TagRelacionadoDto {
+  id!: string;
+  numero!: string;
+}
+
 export class TagVistaDto {
   id!: string;
   numero!: string;
@@ -113,6 +118,14 @@ export class TagVistaDto {
   sinCobro!: boolean;
   /** El vehículo al que corresponde el TAG, si lo tiene. */
   vehiculo!: VehiculoDeTagDto | null;
+  /** Motivo del último cambio de estado administrativo ('reposición', 'anulación' o el capturado). */
+  motivoEstado!: string | null;
+  /** Cuándo se dio de baja (ISO); solo si `estadoAdmin` es `cancelado`. */
+  bajaEn!: string | null;
+  /** TAG al que repuso este. */
+  reemplazaA!: TagRelacionadoDto | null;
+  /** TAG que repuso a este. */
+  reemplazadoPor!: TagRelacionadoDto | null;
 }
 
 export class VehiculoVistaDto {
@@ -149,6 +162,23 @@ export class TitularSinTelefonoDto {
   unidad!: { id: string; clave: string } | null;
 }
 
+export class PersonaRefDto {
+  id!: string;
+  nombre!: string;
+}
+
+export class AltaImportacionDto {
+  id!: string;
+  en!: string;
+}
+
+/** REQ-46: cuándo y quién dio de alta al titular; en los importados, `por` es quien confirmó la importación. */
+export class AltaTitularDto {
+  en!: string;
+  por!: PersonaRefDto | null;
+  importacion!: AltaImportacionDto | null;
+}
+
 export class TitularFichaDto {
   id!: string;
   tipo!: TipoTitularDto;
@@ -174,6 +204,7 @@ export class TitularFichaDto {
   tags!: TagVistaDto[];
   ultimosTickets!: TicketResumenDto[];
   datosFiscales!: DatosFiscalesVistaDto[];
+  alta!: AltaTitularDto;
 }
 
 export class HistorialTagDto {
@@ -185,4 +216,36 @@ export class HistorialTagDto {
   antes!: unknown;
   despues!: unknown;
   motivo!: string | null;
+}
+
+export type TipoHistorial = 'todos' | 'titular' | 'tags' | 'tickets' | 'documentos';
+
+export class ConsultaHistorialDto {
+  @IsOptional() @IsIn(['todos', 'titular', 'tags', 'tickets', 'documentos']) tipo?: TipoHistorial;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) pagina?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) tamano?: number;
+}
+
+/** REQ-47: un movimiento de la bitácora que toca al titular, con su frase ya armada. */
+export class MovimientoDto {
+  id!: number;
+  en!: string;
+  tipo!: 'titular' | 'tags' | 'tickets' | 'documentos';
+  accion!: string;
+  frase!: string;
+  /** `residente` cuando lo hizo una cuenta de la app: entonces `usuario` es nulo. */
+  autor!: 'usuario' | 'residente';
+  usuario!: PersonaRefDto | null;
+  autorizo!: PersonaRefDto | null;
+  antes!: unknown;
+  despues!: unknown;
+  motivo!: string | null;
+}
+
+export class HistorialTitularDto {
+  items!: MovimientoDto[];
+  /** Movimientos que cumplen el filtro (para paginar). */
+  cantidad!: number;
+  /** El primer movimiento que la bitácora tiene del titular, sin filtro; nulo si no tiene ninguno (REQ-48). */
+  primerRegistro!: string | null;
 }
