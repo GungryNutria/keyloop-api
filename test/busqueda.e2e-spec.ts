@@ -92,12 +92,15 @@ describe('búsqueda (AC-21, AC-103, REQ-35 a REQ-38, REQ-92, REQ-113, RNF-1)', (
     expect((await buscar('caja.norte', 'masivo')).length).toBe(10);
   });
 
-  it('solo de la privada activa: caja.sur ve su propio 10000001 y nada de Demo Norte', async () => {
+  it('AC-3: solo de la privada activa: caja.sur ve su propio 10000001 y nada de Demo Norte; la ficha de María responde igual que una inexistente', async () => {
     const r = await buscar('caja.sur', '10000001');
     expect(r.map((x) => [x.tipo, x.titularNombre])).toEqual([['tag', 'Titular Sur Demo']]);
     expect(await buscar('caja.sur', 'maria')).toEqual([]);
     expect(await buscar('caja.sur', 'abc123a')).toEqual([]);
     expect(await buscar('caja.sur', '40249')).toEqual([]);
+    const ficha = await e.api('caja.sur').get(`${V}/titulares/${e.ids.titulares.maria}`);
+    const inexistente = await e.api('caja.sur').get(`${V}/titulares/00000000-0000-4000-8000-000000000001`);
+    expect([ficha.status, ficha.body]).toEqual([404, inexistente.body]);
   });
 
   it('REQ-9: las bajas no salen por omisión y sí con incluirBajas', async () => {

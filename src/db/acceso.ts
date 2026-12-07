@@ -4,7 +4,7 @@ import type { Rol } from '../core/matriz';
 
 export interface UsuarioLogin {
   id: string;
-  empresaId: string | null;
+  empresaId: string;
   rol: Rol;
   nombre: string;
   hash: string;
@@ -15,7 +15,7 @@ export interface UsuarioLogin {
 export interface SesionResuelta {
   sesionId: string;
   usuarioId: string;
-  empresaId: string | null;
+  empresaId: string;
   rol: Rol;
   nombre: string;
   privadas: string[];

@@ -48,7 +48,7 @@ export class AuthController {
     return this.auth.vista(this.contexto.manager(), await this.auth.elegirPrivada(sesion, dto.privadaId));
   }
 
-  /** Cambia la contraseña de quien tiene la sesión (cualquier rol, incluido el operador); cierra sus demás sesiones. */
+  /** Cambia la contraseña de quien tiene la sesión (cualquier rol); cierra sus demás sesiones. */
   @Put('contrasena')
   @SinPrivada()
   @ApiOkResponse({ type: ContrasenaCambiadaDto })
