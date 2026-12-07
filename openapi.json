@@ -1729,6 +1729,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "formato",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "80mm",
+                "carta"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1738,6 +1750,30 @@
         },
         "tags": [
           "Tickets"
+        ]
+      }
+    },
+    "/api/v1/configuracion/ticket/vista-previa": {
+      "post": {
+        "operationId": "ConfiguracionTicketController_vistaPrevia_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VistaPreviaTicketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ConfiguracionTicket"
         ]
       }
     },
@@ -5594,6 +5630,21 @@
           "anuladoPor",
           "anuladoAutorizoPor"
         ]
+      },
+      "VistaPreviaTicketDto": {
+        "type": "object",
+        "properties": {
+          "textoPublicitario": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 300
+          },
+          "telefonoEmergencia": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^\\d{10}$"
+          }
+        }
       },
       "ResultadoBusquedaDto": {
         "type": "object",
