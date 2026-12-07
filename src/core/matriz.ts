@@ -1,57 +1,58 @@
-export type Rol = 'cajero' | 'supervisor' | 'administrador' | 'operador';
+export type Rol = 'cajero' | 'supervisor' | 'administrador';
 
 /**
  * Qué puede hacer cada rol en una acción:
  * `no` no participa; `si` la hace; `captura`, `solicita` y `autoriza` son los pasos de la regla de dos personas;
- * `pendiente` la hace pero el resultado queda pendiente de activar (D-1);
  * `asignadas`, `empresa`, `turno`, `dia-mes` y `todo` son alcances.
  */
-export type Nivel = 'no' | 'si' | 'captura' | 'solicita' | 'autoriza' | 'pendiente' | 'asignadas' | 'empresa' | 'turno' | 'dia-mes' | 'todo';
+export type Nivel = 'no' | 'si' | 'captura' | 'solicita' | 'autoriza' | 'asignadas' | 'empresa' | 'turno' | 'dia-mes' | 'todo';
 
-type Fila = readonly [cajero: Nivel, supervisor: Nivel, administrador: Nivel, operador: Nivel];
+type Fila = readonly [cajero: Nivel, supervisor: Nivel, administrador: Nivel];
 
 /** Única fuente de la matriz de permisos (spec 001, §Matriz). Cada endpoint declara el id de su acción. */
 export const MATRIZ = {
-  'ticket.cobrar': ['si', 'si', 'si', 'no'],
-  'ticket.reimprimir': ['si', 'si', 'si', 'no'],
-  'titular.alta': ['si', 'si', 'si', 'no'],
-  'titular.altaSinCobro': ['no', 'si', 'si', 'no'],
-  'reporte.sinCobro': ['no', 'si', 'si', 'no'],
-  'fiscales.capturar': ['si', 'si', 'si', 'no'],
-  'fiscales.editar': ['no', 'si', 'si', 'no'],
-  'ticket.marcarFactura': ['si', 'si', 'si', 'no'],
-  'titular.editar': ['no', 'si', 'si', 'no'],
+  'ticket.cobrar': ['si', 'si', 'si'],
+  'ticket.reimprimir': ['si', 'si', 'si'],
+  'titular.alta': ['si', 'si', 'si'],
+  'titular.altaSinCobro': ['no', 'si', 'si'],
+  'reporte.sinCobro': ['no', 'si', 'si'],
+  'reporte.sinTelefono': ['no', 'si', 'si'],
+  'fiscales.capturar': ['si', 'si', 'si'],
+  'fiscales.editar': ['no', 'si', 'si'],
+  'ticket.marcarFactura': ['si', 'si', 'si'],
+  'titular.editar': ['no', 'si', 'si'],
   // Completar un dato opcional que está vacío no cambia nada ya registrado: también lo hace el cajero (REQ-129).
-  'titular.completar': ['si', 'si', 'si', 'no'],
-  'tag.estadoAdmin': ['no', 'si', 'si', 'no'],
-  'tag.reponer': ['pendiente', 'si', 'si', 'no'],
-  'tag.activarReposicion': ['no', 'autoriza', 'si', 'no'],
-  'cobranza.ver': ['si', 'si', 'si', 'no'],
-  'ticket.anular': ['solicita', 'autoriza', 'si', 'no'],
-  'descuento.catalogo': ['si', 'si', 'si', 'no'],
-  'descuento.libre': ['solicita', 'autoriza', 'si', 'no'],
-  'marbete.asignar': ['si', 'si', 'si', 'no'],
-  'marbete.reasignarBaja': ['no', 'si', 'si', 'no'],
-  'gasto.registrar': ['captura', 'autoriza', 'si', 'no'],
-  'gasto.cancelar': ['solicita', 'autoriza', 'si', 'no'],
-  'turno.corte': ['si', 'si', 'si', 'no'],
-  'cierre.dia': ['no', 'si', 'si', 'no'],
-  'cierre.modificar': ['no', 'solicita', 'autoriza', 'no'],
-  'panel.exportar': ['no', 'si', 'si', 'no'],
-  'privada.elegir': ['asignadas', 'asignadas', 'empresa', 'no'],
-  'reportes.ver': ['turno', 'dia-mes', 'todo', 'no'],
-  'factura.gestionar': ['si', 'si', 'si', 'no'],
-  'inventario.gestionar': ['no', 'si', 'si', 'no'],
-  'config.administrar': ['no', 'no', 'si', 'no'],
-  'usuarios.administrar': ['no', 'no', 'si', 'no'],
-  'bitacora.ver': ['no', 'si', 'si', 'no'],
-  'plataforma.altaEmpresa': ['no', 'no', 'no', 'si'],
-  'plataforma.altaPrivada': ['no', 'no', 'no', 'si'],
+  'titular.completar': ['si', 'si', 'si'],
+  'tag.estadoAdmin': ['no', 'si', 'si'],
+  'tag.reponer': ['si', 'si', 'si'],
+  // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.
+  'solicitud.autorizar': ['no', 'autoriza', 'si'],
+  'cobranza.ver': ['si', 'si', 'si'],
+  'ticket.anular': ['solicita', 'autoriza', 'si'],
+  'descuento.catalogo': ['si', 'si', 'si'],
+  'descuento.libre': ['solicita', 'autoriza', 'si'],
+  'marbete.asignar': ['si', 'si', 'si'],
+  'marbete.reasignarBaja': ['no', 'si', 'si'],
+  'gasto.registrar': ['captura', 'autoriza', 'si'],
+  'gasto.cancelar': ['solicita', 'autoriza', 'si'],
+  'turno.corte': ['si', 'si', 'si'],
+  'cierre.dia': ['no', 'si', 'si'],
+  'cierre.modificar': ['no', 'solicita', 'autoriza'],
+  'panel.exportar': ['no', 'si', 'si'],
+  'privada.elegir': ['asignadas', 'asignadas', 'empresa'],
+  'reportes.ver': ['turno', 'dia-mes', 'todo'],
+  'factura.gestionar': ['si', 'si', 'si'],
+  'inventario.gestionar': ['no', 'si', 'si'],
+  'config.administrar': ['no', 'no', 'si'],
+  'usuarios.administrar': ['no', 'no', 'si'],
+  'bitacora.ver': ['no', 'si', 'si'],
+  // Alta de privadas (spec 003, REQ-3): solo el administrador; no hay rol por encima.
+  'privada.alta': ['no', 'no', 'si'],
 } as const satisfies Record<string, Fila>;
 
 export type Accion = keyof typeof MATRIZ;
 
-const COLUMNA: Record<Rol, 0 | 1 | 2 | 3> = { cajero: 0, supervisor: 1, administrador: 2, operador: 3 };
+const COLUMNA: Record<Rol, 0 | 1 | 2> = { cajero: 0, supervisor: 1, administrador: 2 };
 
 export function nivel(accion: Accion, rol: Rol): Nivel {
   return MATRIZ[accion][COLUMNA[rol]];
@@ -75,4 +76,4 @@ export function puedeAutorizar(accion: Accion, rol: Rol): boolean {
 }
 
 export const ACCIONES = Object.keys(MATRIZ) as Accion[];
-export const ROLES: readonly Rol[] = ['cajero', 'supervisor', 'administrador', 'operador'];
+export const ROLES: readonly Rol[] = ['cajero', 'supervisor', 'administrador'];

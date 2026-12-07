@@ -8,8 +8,8 @@ import { normalizarMes } from '../../core/meses';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Usuario } from '../../db/entidades';
-import type { ConsultaTicketsDto, PaginaTicketsDto, RenglonVistaDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
+import { Privada, Tag, Ticket, TicketRenglon, Titular, Usuario } from '../../db/entidades';
+import type { ConsultaTicketsDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
@@ -53,6 +53,7 @@ export class TicketsService {
       tipo: r.tipo as RenglonVistaDto['tipo'],
       tagId: r.tagId,
       numero: numero(r.tagId),
+      sinNumero: false,
       desdeMes: r.desdeMes ? normalizarMes(r.desdeMes) : null,
       hastaMes: r.hastaMes ? normalizarMes(r.hastaMes) : null,
       mesesCubiertos: r.mesesCubiertos,
@@ -75,6 +76,7 @@ export class TicketsService {
       return [{
         tagId,
         numero: numero(tagId) as string,
+        sinNumero: false,
         estadoActual: estado(anterior),
         estadoNuevo: estado(ultima.hastaMes),
         pagadoHastaAnterior: anterior,
@@ -109,15 +111,22 @@ export class TicketsService {
     };
   }
 
-  /** La respuesta de `POST /tickets`: el detalle más las reposiciones que esperan activación (D-1). */
+  /** La respuesta de `POST /tickets`: el detalle más los TAGs que el ticket dio de alta, ya activos (003/REQ-24, REQ-26). */
   async respuesta(id: string): Promise<TicketCreadoDto> {
     const d = await this.detalle(id);
-    const solicitudes = await this.m.find(Solicitud, { where: { ticketId: id, tipo: 'activacion_reposicion' } });
-    const tags = solicitudes.length ? await this.m.find(Tag, { where: { id: In(solicitudes.map((s) => s.tagId as string)) } }) : [];
+    const creados = await this.m.find(Tag, { where: { creadoPorTicketId: id }, order: { creadoEn: 'ASC', numero: 'ASC' } });
+    const anteriores = creados.some((t) => t.reponeATagId) ? await this.m.find(Tag, { where: { id: In(creados.flatMap((t) => (t.reponeATagId ? [t.reponeATagId] : []))) } }) : [];
     return {
       ...d,
       folio: d.folio as number,
-      reposicionPendiente: solicitudes.map((s) => ({ tagId: s.tagId as string, numero: tags.find((x) => x.id === s.tagId)?.numero as string, solicitudId: s.id })),
+      tagsCreados: creados.map((t): TagCreadoDto => {
+        const anterior = anteriores.find((x) => x.id === t.reponeATagId);
+        return {
+          tagId: t.id, numero: t.numero, origen: anterior ? 'reposicion' : 'nuevo',
+          reemplazaA: anterior ? { tagId: anterior.id, numero: anterior.numero } : null,
+          pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
+        };
+      }),
     };
   }
 

@@ -53,7 +53,7 @@ export class SesionGuard implements CanActivate {
     if (!s || !tokenSha256) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
     req.sesion = { ...s, tokenSha256 };
 
-    if (s.rol !== 'operador' && !s.privadaActivaId && !this.reflector.getAllAndOverride<boolean>('sinPrivada', destinos)) {
+    if (!s.privadaActivaId && !this.reflector.getAllAndOverride<boolean>('sinPrivada', destinos)) {
       throw new ErrorApi(409, 'ELEGIR_PRIVADA', 'Elige la privada con la que vas a trabajar.');
     }
     return true;

@@ -82,7 +82,7 @@ export class Bitacora {
   @PrimaryGeneratedColumn('increment')
   id!: number;
 
-  /** Nulo en eventos de la plataforma (p. ej. el alta del operador). */
+  /** Nulo solo en filas viejas (el `crear_operador` de producción, ADR 0004): la API no las ve. */
   @Column({ type: 'uuid', nullable: true })
   empresaId!: string | null;
 

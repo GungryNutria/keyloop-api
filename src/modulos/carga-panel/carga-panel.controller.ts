@@ -81,11 +81,14 @@ export class CargaPanelService {
     const titulares = await this.m.find(Titular, { where: { id: In([...new Set([...datosNuevos, ...datosSalen].map((x) => x.titularId))]) }, select: { id: true, nombre: true } });
     const nombre = (id: string) => titulares.find((x) => x.id === id)?.nombre ?? null;
 
-    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: anterior && t.creadoEn <= anterior.generadaEn ? 'pagó' : 'nuevo' }));
+    // Un TAG cancelado por reposición sale con el número del que lo reemplazó (003/REQ-27).
+    const reemplazos = salenIds.length ? await this.m.find(Tag, { where: { reponeATagId: In(salenIds) }, select: { id: true, numero: true, reponeATagId: true } }) : [];
+    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: anterior && t.creadoEn <= anterior.generadaEn ? 'pagó' : 'nuevo', reemplazadoPor: null }));
     const salen: CambioCargaDto[] = datosSalen.map((t) => {
       const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
-      const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';
-      return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo };
+      const reemplazo = t.estadoAdmin === 'cancelado' && t.motivoEstado === 'reposición' ? reemplazos.find((x) => x.reponeATagId === t.id) : undefined;
+      const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';
+      return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo, reemplazadoPor: reemplazo ? { tagId: reemplazo.id, numero: reemplazo.numero } : null };
     });
     const porNumero = (a: CambioCargaDto, b: CambioCargaDto) => a.numero.localeCompare(b.numero);
     return { filas, tags, porOrganizacion, personasNuevas, anteriorId: anterior?.id ?? null, entran: entran.sort(porNumero), salen: salen.sort(porNumero) };

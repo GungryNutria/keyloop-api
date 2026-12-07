@@ -1,11 +1,13 @@
 /**
- * Escenario ficticio F1 (spec 001, §Criterios de aceptación). Todo es inventado: nada de datos reales.
+ * Escenario ficticio F1-I (spec 001 §Criterios de aceptación, con los cambios de la spec 003): una sola empresa,
+ * "InnovAccess", con Demo Norte y Demo Sur; sin operador ni otras empresas. Todo es inventado: nada de datos reales.
  * Lo siembra `dist/sembrar-f1.js` (`npm run sembrar:f1:dist`; se niega con APP_ENV=production) y lo usan las pruebas de integración.
- * Corre con el rol de la app (`keyloop_app`) y pone el contexto de cada empresa, como la API.
+ * Corre con el rol de la app (`keyloop_app`) y pone el contexto de la empresa y sus dos privadas, como la API para un administrador.
  */
 import { hash } from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
+import { celularVisible, TELEFONO_PROVISIONAL } from '../core/contacto';
 import { normalizarTexto } from '../core/unidad';
 import { conContexto } from './contexto';
 import {
@@ -16,8 +18,8 @@ import {
 export const PASSWORD_F1 = 'demo-f1-no-real';
 
 export interface IdsF1 {
-  empresas: { accesosDemo: string; otraEmpresaDemo: string };
-  privadas: { norte: string; sur: string; poniente: string };
+  empresas: { innovaccess: string };
+  privadas: { norte: string; sur: string };
   usuarios: Record<string, string>;
   titulares: Record<string, string>;
   tags: Record<string, string>;
@@ -38,63 +40,47 @@ const PRECIOS_NORTE = {
 export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
   const id = () => randomUUID();
   const hashF1 = await hash(PASSWORD_F1);
-  const e = { accesosDemo: id(), otraEmpresaDemo: id() };
-  const p = { norte: id(), sur: id(), poniente: id() };
+  const e = { innovaccess: id() };
+  const p = { norte: id(), sur: id() };
   const usuarios: Record<string, string> = {};
   const titulares: Record<string, string> = {};
   const tags: Record<string, string> = {};
 
-  // 1. Plataforma, como operador: empresas, privadas y la configuración inicial de cada una.
-  await conContexto(ds, { empresaId: null, privadas: [], rol: 'operador' }, async (m) => {
-    await m.insert(Empresa, [
-      { id: e.accesosDemo, nombre: 'Accesos Demo' },
-      { id: e.otraEmpresaDemo, nombre: 'Otra Empresa Demo' },
-    ]);
-    await m.insert(Privada, [
-      { id: p.norte, empresaId: e.accesosDemo, nombre: 'Demo Norte', organizacionCarga: 'DEMO', metodosPagoActivos: ['efectivo', 'tarjeta'], metodoPagoOmision: 'efectivo' },
-      { id: p.sur, empresaId: e.accesosDemo, nombre: 'Demo Sur', organizacionCarga: 'DEMO SUR', metodosPagoActivos: ['efectivo', 'tarjeta', 'transferencia'], metodoPagoOmision: 'tarjeta' },
-      { id: p.poniente, empresaId: e.otraEmpresaDemo, nombre: 'Demo Poniente', organizacionCarga: 'DEMO PONIENTE', metodosPagoActivos: ['efectivo', 'tarjeta'], metodoPagoOmision: 'efectivo' },
-    ]);
-    await m.insert(SerieFolio, [
-      { privadaId: p.norte, empresaId: e.accesosDemo, serie: 'ticket', siguiente: 40249 },
-      { privadaId: p.sur, empresaId: e.accesosDemo, serie: 'ticket', siguiente: 1000 },
-      { privadaId: p.poniente, empresaId: e.otraEmpresaDemo, serie: 'ticket', siguiente: 1 },
-    ]);
-    const tarifa = (privadaId: string, empresaId: string) => ({ privadaId, empresaId, vigenteDesde: '2026-01-01', ...PRECIOS_NORTE });
-    await m.insert(Tarifa, [tarifa(p.norte, e.accesosDemo), tarifa(p.sur, e.accesosDemo), tarifa(p.poniente, e.otraEmpresaDemo)]);
-    await m.insert(CicloEscolar, [
-      { privadaId: p.norte, empresaId: e.accesosDemo, nombre: '2026-2027', inicio: '2026-08-01', fin: '2027-07-31' },
-      { privadaId: p.norte, empresaId: e.accesosDemo, nombre: '2027-2028', inicio: '2027-08-01', fin: '2028-07-31' },
-    ]);
-    await m.insert(Descuento, [
-      { privadaId: p.norte, empresaId: e.accesosDemo, nombre: 'Demo 10 %', tipo: 'porcentaje', valor: 1000, aplicaA: 'mensualidades' },
-      { privadaId: p.norte, empresaId: e.accesosDemo, nombre: 'Porta tag de cortesía', tipo: 'porcentaje', valor: 10000, aplicaA: 'porta_tag' },
-    ]);
-    usuarios.operador = id();
-    usuarios['admin.demo'] = id();
-    usuarios['admin.poniente'] = id();
-    await m.insert(Usuario, [
-      { id: usuarios.operador, empresaId: null, usuario: 'operador', nombre: 'Operador MEJ', rol: 'operador', hash: hashF1 },
-      { id: usuarios['admin.demo'], empresaId: e.accesosDemo, usuario: 'admin.demo', nombre: 'Admin Demo', rol: 'administrador', hash: hashF1 },
-      { id: usuarios['admin.poniente'], empresaId: e.otraEmpresaDemo, usuario: 'admin.poniente', nombre: 'Admin Poniente', rol: 'administrador', hash: hashF1 },
-    ]);
-  });
-
-  // 2. Cada empresa: sus usuarios y sus datos operativos.
-  const nuevoUsuario = (empresaId: string, usuario: string, rol: string): Partial<Usuario> => {
+  const nuevoUsuario = (usuario: string, rol: string): Partial<Usuario> => {
     usuarios[usuario] = id();
-    return { id: usuarios[usuario], empresaId, usuario, nombre: usuario, rol, hash: hashF1 };
+    return { id: usuarios[usuario], empresaId: e.innovaccess, usuario, nombre: usuario, rol, hash: hashF1 };
   };
 
-  await conContexto(ds, { empresaId: e.accesosDemo, privadas: [p.norte, p.sur], rol: 'administrador' }, async (m) => {
+  // Una sola transacción como administrador de InnovAccess: la empresa, sus privadas, su configuración, sus usuarios y los datos operativos.
+  await conContexto(ds, { empresaId: e.innovaccess, privadas: [p.norte, p.sur], rol: 'administrador' }, async (m) => {
+    await m.insert(Empresa, { id: e.innovaccess, nombre: 'InnovAccess' });
+    await m.insert(Privada, [
+      { id: p.norte, empresaId: e.innovaccess, nombre: 'Demo Norte', organizacionCarga: 'DEMO', metodosPagoActivos: ['efectivo', 'tarjeta'], metodoPagoOmision: 'efectivo' },
+      { id: p.sur, empresaId: e.innovaccess, nombre: 'Demo Sur', organizacionCarga: 'DEMO SUR', metodosPagoActivos: ['efectivo', 'tarjeta', 'transferencia'], metodoPagoOmision: 'tarjeta' },
+    ]);
+    await m.insert(SerieFolio, [
+      { privadaId: p.norte, empresaId: e.innovaccess, serie: 'ticket', siguiente: 40249 },
+      { privadaId: p.sur, empresaId: e.innovaccess, serie: 'ticket', siguiente: 1000 },
+    ]);
+    const tarifa = (privadaId: string) => ({ privadaId, empresaId: e.innovaccess, vigenteDesde: '2026-01-01', ...PRECIOS_NORTE });
+    await m.insert(Tarifa, [tarifa(p.norte), tarifa(p.sur)]);
+    await m.insert(CicloEscolar, [
+      { privadaId: p.norte, empresaId: e.innovaccess, nombre: '2026-2027', inicio: '2026-08-01', fin: '2027-07-31' },
+      { privadaId: p.norte, empresaId: e.innovaccess, nombre: '2027-2028', inicio: '2027-08-01', fin: '2028-07-31' },
+    ]);
+    await m.insert(Descuento, [
+      { privadaId: p.norte, empresaId: e.innovaccess, nombre: 'Demo 10 %', tipo: 'porcentaje', valor: 1000, aplicaA: 'mensualidades' },
+      { privadaId: p.norte, empresaId: e.innovaccess, nombre: 'Porta tag de cortesía', tipo: 'porcentaje', valor: 10000, aplicaA: 'porta_tag' },
+    ]);
     await m.insert(Usuario, [
-      nuevoUsuario(e.accesosDemo, 'super.norte', 'supervisor'),
-      nuevoUsuario(e.accesosDemo, 'caja.norte', 'cajero'),
-      nuevoUsuario(e.accesosDemo, 'caja2.norte', 'cajero'),
-      nuevoUsuario(e.accesosDemo, 'caja.sur', 'cajero'),
-      nuevoUsuario(e.accesosDemo, 'caja.ambas', 'cajero'),
+      nuevoUsuario('admin.demo', 'administrador'),
+      nuevoUsuario('super.norte', 'supervisor'),
+      nuevoUsuario('caja.norte', 'cajero'),
+      nuevoUsuario('caja2.norte', 'cajero'),
+      nuevoUsuario('caja.sur', 'cajero'),
+      nuevoUsuario('caja.ambas', 'cajero'),
     ] as Usuario[]);
-    const asigna = (u: string, privadaId: string) => ({ usuarioId: usuarios[u], privadaId, empresaId: e.accesosDemo });
+    const asigna = (u: string, privadaId: string) => ({ usuarioId: usuarios[u], privadaId, empresaId: e.innovaccess });
     await m.insert(UsuarioPrivada, [
       asigna('super.norte', p.norte), asigna('caja.norte', p.norte), asigna('caja2.norte', p.norte),
       asigna('caja.sur', p.sur), asigna('caja.ambas', p.norte), asigna('caja.ambas', p.sur),
@@ -103,7 +89,7 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
     const calleId = id();
     const unidadA = id();
     const unidadB = id();
-    const base = { empresaId: e.accesosDemo, privadaId: p.norte };
+    const base = { empresaId: e.innovaccess, privadaId: p.norte };
     await m.insert(Calle, { id: calleId, ...base, nombre: 'Calle Uno', nombreNorm: 'calle uno', claveCorta: 'UNO' });
     await m.insert(Unidad, [
       { id: unidadA, ...base, calleId, edificio: 'A', interior: '101', clave: 'UNO-A-101', busqueda: 'calle uno a 101' },
@@ -112,14 +98,15 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
 
     const titular = (clave: string, nombre: string, tipo: string, extra: Partial<Titular> = {}) => {
       titulares[clave] = id();
-      return { id: titulares[clave], ...base, tipo, nombre, busqueda: normalizarTexto(`${nombre} ${extra.razonSocial ?? ''} ${extra.alumno ?? ''} ${extra.celular ?? ''}`), ...extra } as Titular;
+      return { id: titulares[clave], ...base, tipo, nombre, busqueda: normalizarTexto(`${nombre} ${extra.razonSocial ?? ''} ${extra.alumno ?? ''} ${celularVisible(extra.celular) ?? ''}`), ...extra } as Titular;
     };
     await m.insert(Titular, [
       titular('maria', 'María Ejemplo', 'residente', { unidadId: unidadA, tenencia: 'propietario', celular: '8710000001' }),
-      titular('ana', 'Ana Prueba', 'residente', { unidadId: unidadB, tenencia: 'propietario' }),
-      titular('jose', 'José Muestra', 'residente', { unidadId: unidadB, tenencia: 'propietario' }),
-      titular('jardines', 'Jardines Demo', 'proveedor', { razonSocial: 'Jardines Demo SA de CV', conFactura: true }),
-      titular('luis', 'Luis Ficticio', 'escolar', { escuela: 'Escuela Demo', puesto: 'padre de familia', alumno: 'Alumno Ficticio', nivel: 'primaria' }),
+      // Ana y José están ya migrados (003/REQ-12): tienen el teléfono provisional, que no entra en el texto de búsqueda.
+      titular('ana', 'Ana Prueba', 'residente', { unidadId: unidadB, tenencia: 'propietario', celular: TELEFONO_PROVISIONAL }),
+      titular('jose', 'José Muestra', 'residente', { unidadId: unidadB, tenencia: 'propietario', celular: TELEFONO_PROVISIONAL }),
+      titular('jardines', 'Jardines Demo', 'proveedor', { razonSocial: 'Jardines Demo SA de CV', conFactura: true, celular: '8710000005' }),
+      titular('luis', 'Luis Ficticio', 'escolar', { escuela: 'Escuela Demo', puesto: 'padre de familia', alumno: 'Alumno Ficticio', nivel: 'primaria', celular: '8710000006' }),
       titular('visita', 'Visita Demo', 'visita_programada'),
       titular('pedro', 'Pedro Especial', 'personal_especial', { dependenciaMotivo: 'Policía municipal' }),
     ]);
@@ -157,21 +144,11 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
     await m.insert(MarbeteAsignacion, { ...base, marbeteId: marbete018, vehiculoId: autoLuis });
 
     // Demo Sur: un titular con el mismo número de TAG que en Demo Norte.
-    const sur = { empresaId: e.accesosDemo, privadaId: p.sur };
+    const sur = { empresaId: e.innovaccess, privadaId: p.sur };
     titulares.sur = id();
-    await m.insert(Titular, { id: titulares.sur, ...sur, tipo: 'proveedor', nombre: 'Titular Sur Demo', busqueda: 'titular sur demo' });
+    await m.insert(Titular, { id: titulares.sur, ...sur, tipo: 'proveedor', nombre: 'Titular Sur Demo', busqueda: 'titular sur demo', celular: '8710000007' });
     tags['sur:10000001'] = id();
     await m.insert(Tag, { id: tags['sur:10000001'], ...sur, numero: '10000001', titularId: titulares.sur, pagadoHasta: '2026-11-01' });
-  });
-
-  await conContexto(ds, { empresaId: e.otraEmpresaDemo, privadas: [p.poniente], rol: 'administrador' }, async (m) => {
-    await m.insert(Usuario, [nuevoUsuario(e.otraEmpresaDemo, 'caja.poniente', 'cajero')] as Usuario[]);
-    await m.insert(UsuarioPrivada, { usuarioId: usuarios['caja.poniente'], privadaId: p.poniente, empresaId: e.otraEmpresaDemo });
-    const pon = { empresaId: e.otraEmpresaDemo, privadaId: p.poniente };
-    titulares.poniente = id();
-    await m.insert(Titular, { id: titulares.poniente, ...pon, tipo: 'proveedor', nombre: 'Titular Poniente Demo', busqueda: 'titular poniente demo' });
-    tags['poniente:10000001'] = id();
-    await m.insert(Tag, { id: tags['poniente:10000001'], ...pon, numero: '10000001', titularId: titulares.poniente, pagadoHasta: '2026-11-01' });
   });
 
   return { empresas: e, privadas: p, usuarios, titulares, tags };
