@@ -230,4 +230,20 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     expect((await vp('admin.demo', { telefonoEmergencia: '12' })).status).toBe(400);
     expect((await vp('admin.demo', { textoPublicitario: 'x'.repeat(41) })).status).toBe(400);
   });
+
+  it('REQ-35: un ticket de reposición con un mes, ya anulado, se reimprime con los mismos TAGs que el original', async () => {
+    const t = await cobrar({
+      titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }], extras: { reposicion: [{ tagAnteriorId: tag('10000004'), numeroNuevo: '10000779' }] },
+    });
+    const original = await texto('caja.norte', t.id);
+    const s = await e.api('caja.norte').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'cobro por error' });
+    expect(s.status).toBe(201);
+    expect((await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {})).status).toBe(200);
+    const anulado = await texto('caja.norte', t.id);
+    // Los TAGs que paga y las tarjetas: desde "TAGs que paga" hasta el total (sin el sello ni las observaciones de la anulación).
+    const tags = (x: string) => x.slice(x.indexOf('TAGs que paga'), x.indexOf('Total'));
+    const tarjetas = (x: string) => x.slice(x.indexOf('Tarjetas que paga'), x.search(/Observaciones|¡Muchas/));
+    expect(tags(anulado)).toBe(tags(original));
+    expect(tarjetas(anulado)).toBe(tarjetas(original));
+  });
 });

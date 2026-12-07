@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
 import { ContextoSolicitud } from '../../../db/contexto-solicitud';
 import { celularVisible } from '../../../core/contacto';
-import { Calle, CicloEscolar, DatosFiscales, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario, Vehiculo } from '../../../db/entidades';
+import { Bitacora, Calle, CicloEscolar, DatosFiscales, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario, Vehiculo } from '../../../db/entidades';
 import { LogoService } from '../../configuracion/logo.service';
 import { TicketsService } from '../tickets.service';
 import { renderizar } from './renderizadores';
@@ -56,7 +56,10 @@ export class PdfService {
     const ciclo = ciclos.find((c) => c.id === renglonCiclo?.cicloId) ?? ciclos.find((c) => !!renglonCiclo?.vigenteHasta && c.inicio <= renglonCiclo.vigenteHasta && renglonCiclo.vigenteHasta <= c.fin) ?? null;
 
     // Reposición: los meses van sobre el TAG anterior, pero el ticket imprime el número nuevo (plan.md §Fase C).
-    const reemplazos = new Map(creados.filter((c) => c.reponeATagId).map((c) => [c.reponeATagId as string, c.numero]));
+    // Se arma con la bitácora `tag/crear` (que guarda `reponeA`) y no con `reponeATagId`: la anulación lo borra y la reimpresión debe ser idéntica (REQ-35).
+    const altas = creados.length > 0 ? await m.find(Bitacora, { where: { entidad: 'tag', accion: 'crear', entidadId: In(creados.map((c) => c.id)) } }) : [];
+    const nuevoDe = new Map(altas.flatMap((b) => ((b.despues as { reponeA?: string } | null)?.reponeA ? [[(b.despues as { reponeA: string }).reponeA, creados.find((c) => c.id === b.entidadId)?.numero as string] as const] : [])));
+    const reemplazos = new Map(t.renglones.flatMap((r) => (r.tagId && r.numero && nuevoDe.has(r.numero) ? [[r.tagId, nuevoDe.get(r.numero) as string] as [string, string]] : [])));
     const tagIds = [...new Set(t.renglones.map((r) => r.tagId).filter((x): x is string => !!x))];
     const vehiculoIds = tagIds.length > 0 ? (await m.find(Tag, { where: { id: In(tagIds) } })).filter((x) => x.vehiculoId) : [];
     const vehiculos = new Map<string, string>();
