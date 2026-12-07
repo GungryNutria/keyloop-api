@@ -456,10 +456,10 @@ export class ImportacionService {
     await lotes(plan.titulares.filter((t) => t.accion !== 'sinCambios'), (parte) =>
       upsert(
         'titulares',
-        ['empresa_id', 'privada_id', 'clave_externa', 'tipo', 'nombre', 'busqueda', 'celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios', 'creado_por'],
+        ['empresa_id', 'privada_id', 'clave_externa', 'tipo', 'nombre', 'busqueda', 'celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios', 'creado_por', 'importacion_id'],
         parte.map((t) => [
           base.empresaId, base.privadaId, t.claveExterna, t.tipo, t.nombre, t.busqueda, t.celular, t.correo, t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null, t.tenencia, t.razonSocial, t.conFactura,
-          t.escuela, t.puesto, t.alumno, t.nivel, t.dependenciaMotivo, t.comentarios, s.usuarioId,
+          t.escuela, t.puesto, t.alumno, t.nivel, t.dependenciaMotivo, t.comentarios, s.usuarioId, id,
         ]),
         'privada_id, clave_externa',
         [
