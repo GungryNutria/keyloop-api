@@ -4,7 +4,7 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
-import { normalizarCelular, normalizarCorreo } from '../../core/contacto';
+import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
 import { estadoAdminDesdeEstatus } from '../../core/precalculo-inovaccess';
@@ -216,11 +216,19 @@ export class ImportacionService {
       if (!TIPOS.includes(tipo)) falla(f, 'tipo', `El tipo debe ser ${TIPOS.join(', ')}.`);
       if (!vacio(v.nombre)) falla(f, 'nombre', 'El nombre es obligatorio.');
       // Opcionales: vacíos se importan vacíos; un celular o correo mal escritos entran vacíos con advertencia (REQ-127).
+      // Residente, proveedor y escolar exigen teléfono (003/REQ-15): sin uno real entran con el provisional y una advertencia.
+      const exige = exigeTelefono(tipo);
       let celular: string | null = null;
+      let malCelular: string | null = null;
       if (vacio(v.celular)) {
         celular = normalizarCelular(v.celular);
-        if (celular === null) avisa(f, 'celular', `El celular ${v.celular.trim()} no tiene 10 dígitos: se importa vacío.`);
+        // El provisional no se repite en la advertencia: la respuesta nunca debe llevar 0000000000 (003/REQ-13).
+        if (celular !== null && esTelefonoProvisional(celular)) {
+          celular = null;
+          malCelular = 'el provisional no se captura';
+        } else if (celular === null) malCelular = `${v.celular.trim()} no tiene 10 dígitos`;
       }
+      if (malCelular !== null && !exige) avisa(f, 'celular', `El celular: ${malCelular}; se importa vacío.`);
       let correo: string | null = null;
       if (vacio(v.correo)) {
         correo = normalizarCorreo(v.correo);
@@ -268,6 +276,11 @@ export class ImportacionService {
       if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en Keyloop.`);
       if (errores.length > antes) { contar(f.hoja, 'conError'); continue; }
       if (previo) titularesUsados.add(previo.id);
+      if (exige && celular === null) {
+        const yaTiene = celularVisible(previo?.celular) !== null;
+        if (!yaTiene) avisa(f, 'celular', `Teléfono: ${malCelular ?? 'vacío'}. Se importa con teléfono provisional.`);
+        else if (malCelular !== null) avisa(f, 'celular', `Teléfono: ${malCelular}. Se conserva el que ya tiene.`);
+      }
 
       const unidadPrevia = previo?.unidadId ? unidades.find((u) => u.id === previo.unidadId)?.clave ?? null : null;
       const archivo = {
@@ -278,14 +291,14 @@ export class ImportacionService {
       const conFacturaArchivo = vacio(v.con_factura) ? SI.has(normalizarTexto(v.con_factura)) : null;
       // Sin borrar (REQ-128): cada columna toma el valor del archivo solo si viene lleno; si no, conserva el de Keyloop.
       const final = {
-        celular: archivo.celular ?? previo?.celular ?? null, razonSocial: archivo.razonSocial ?? previo?.razonSocial ?? null, alumno: archivo.alumno ?? previo?.alumno ?? null,
+        celular: archivo.celular ?? celularVisible(previo?.celular), razonSocial: archivo.razonSocial ?? previo?.razonSocial ?? null, alumno: archivo.alumno ?? previo?.alumno ?? null,
       };
       const fila: PlanTitular = {
         claveExterna, existenteId: previo?.id ?? null, tipo, nombre: v.nombre.trim(), ...archivo, conFactura: conFacturaArchivo ?? previo?.conFactura ?? false,
         busqueda: normalizarTexto(`${v.nombre.trim()} ${final.razonSocial ?? ''} ${final.alumno ?? ''} ${final.celular ?? ''}`), accion: 'nueva',
       };
       if (previo) {
-        const igual = previo.claveExterna === claveExterna && previo.nombre === fila.nombre && previo.celular === final.celular && previo.correo === (archivo.correo ?? previo.correo)
+        const igual = previo.claveExterna === claveExterna && previo.nombre === fila.nombre && celularVisible(previo.celular) === final.celular && previo.correo === (archivo.correo ?? previo.correo)
           && unidadPrevia === (fila.unidadClave ?? unidadPrevia) && previo.tenencia === (fila.tenencia ?? previo.tenencia) && previo.razonSocial === final.razonSocial
           && previo.conFactura === fila.conFactura && previo.escuela === (fila.escuela ?? previo.escuela) && previo.puesto === (fila.puesto ?? previo.puesto) && previo.alumno === final.alumno
           && previo.nivel === (fila.nivel ?? previo.nivel) && previo.dependenciaMotivo === (fila.dependenciaMotivo ?? previo.dependenciaMotivo) && previo.comentarios === (fila.comentarios ?? previo.comentarios);
@@ -458,13 +471,14 @@ export class ImportacionService {
         'titulares',
         ['empresa_id', 'privada_id', 'clave_externa', 'tipo', 'nombre', 'busqueda', 'celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios', 'creado_por', 'importacion_id'],
         parte.map((t) => [
-          base.empresaId, base.privadaId, t.claveExterna, t.tipo, t.nombre, t.busqueda, t.celular, t.correo, t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null, t.tenencia, t.razonSocial, t.conFactura,
+          base.empresaId, base.privadaId, t.claveExterna, t.tipo, t.nombre, t.busqueda, t.celular ?? (exigeTelefono(t.tipo) ? TELEFONO_PROVISIONAL : null), t.correo, t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null, t.tenencia, t.razonSocial, t.conFactura,
           t.escuela, t.puesto, t.alumno, t.nivel, t.dependenciaMotivo, t.comentarios, s.usuarioId, id,
         ]),
         'privada_id, clave_externa',
         [
           'nombre = EXCLUDED.nombre', 'busqueda = EXCLUDED.busqueda', 'con_factura = EXCLUDED.con_factura', 'actualizado_en = now()', 'actualizado_por = EXCLUDED.creado_por',
-          ...['celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'].map((c) => `${c} = COALESCE(EXCLUDED.${c}, titulares.${c})`),
+          `celular = COALESCE(NULLIF(EXCLUDED.celular, '${TELEFONO_PROVISIONAL}'), titulares.celular, CASE WHEN titulares.tipo IN ('residente', 'proveedor', 'escolar') THEN '${TELEFONO_PROVISIONAL}' END)`,
+          ...['correo', 'unidad_id', 'tenencia', 'razon_social', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'].map((c) => `${c} = COALESCE(EXCLUDED.${c}, titulares.${c})`),
         ],
       ),
     );

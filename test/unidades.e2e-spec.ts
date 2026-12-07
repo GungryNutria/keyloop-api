@@ -70,7 +70,7 @@ describe('calles y unidades (AC-102, AC-103, REQ-111 a REQ-113)', () => {
     const nueva = (await e.api('caja.norte').post(`${V}/unidades`, { calleId: calleNorte, edificio: 'Torre C', interior: '301' })).body;
     const ana = e.ids.titulares.ana;
     expect((await e.api('caja.norte').patch(`${V}/titulares/${ana}`, { unidadId: nueva.id })).status).toBe(403);
-    const r = await e.api('super.norte').patch(`${V}/titulares/${ana}`, { unidadId: nueva.id });
+    const r = await e.api('super.norte').patch(`${V}/titulares/${ana}`, { unidadId: nueva.id, celular: '8710000002' }); // Ana tiene el teléfono provisional (REQ-14)
     expect(r.body.unidad).toEqual({ id: nueva.id, clave: 'UNO-C-301' });
     const unidad = await e.api('caja.norte').get(`${V}/unidades/${nueva.id}`);
     expect(unidad.body.titulares.map((t: { nombre: string; tags: { numero: string }[] }) => [t.nombre, t.tags.map((x) => x.numero)])).toEqual([['Ana Prueba', ['10000003']]]);

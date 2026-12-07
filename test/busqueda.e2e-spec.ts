@@ -122,6 +122,11 @@ describe('búsqueda (AC-21, AC-103, REQ-35 a REQ-38, REQ-92, REQ-113, RNF-1)', (
     expect(await buscar('caja.norte', 'ferretera')).toEqual([]); // la razón social anterior ya no se encuentra
   });
 
+  it('003/REQ-13: el teléfono provisional no se encuentra: 0000000000 y sus trozos no dan a Ana ni a José', async () => {
+    for (const q of ['0000000000', '0000', '000000']) expect([q, (await buscar('caja.norte', q)).filter((x) => x.titularNombre === 'Ana Prueba' || x.titularNombre === 'José Muestra')]).toEqual([q, []]);
+    expect((await buscar('caja.norte', 'ana'))[0]).toMatchObject({ titularNombre: 'Ana Prueba' });
+  });
+
   it('RNF-1: percentil 95 menor a 50 ms con F1', async () => {
     const consultas = ['maria', '10000003', '0003', 'abc123a', '8710000001', 'torre b 204', 'jardines', 'alumno', '40249', '018'];
     for (const q of consultas) await buscar('caja.norte', q); // calentamiento
