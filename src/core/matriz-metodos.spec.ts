@@ -2,14 +2,19 @@ import { ACCIONES, MATRIZ, nivel, puede, puedeAutorizar, puedeSolicitar, ROLES }
 import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './metodos-pago';
 
 describe('matriz de permisos', () => {
-  it('tiene todas las filas de la spec y 4 columnas cada una', () => {
+  it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
     expect(ACCIONES).toHaveLength(34);
-    for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(4);
+    for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
+    expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
+    expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
   });
 
-  it('el operador solo da de alta empresas y privadas', () => {
-    const delOperador = ACCIONES.filter((a) => puede(a, 'operador'));
-    expect(delOperador).toEqual(['plataforma.altaEmpresa', 'plataforma.altaPrivada']);
+  it('REQ-3: solo el administrador da de alta privadas', () => {
+    expect(ROLES.filter((r) => puede('privada.alta', r))).toEqual(['administrador']);
+  });
+
+  it('003/REQ-16: la lista de titulares sin teléfono es del supervisor y el administrador', () => {
+    expect(ROLES.filter((r) => puede('reporte.sinTelefono', r))).toEqual(['supervisor', 'administrador']);
   });
 
   it('solo el administrador configura; el supervisor no', () => {
@@ -27,21 +32,20 @@ describe('matriz de permisos', () => {
     expect(puedeAutorizar('ticket.anular', 'cajero')).toBe(false);
     expect(puedeAutorizar('ticket.anular', 'supervisor')).toBe(true);
     expect(puedeAutorizar('ticket.anular', 'administrador')).toBe(true);
-    expect(puedeAutorizar('ticket.anular', 'operador')).toBe(false);
   });
 
-  it('personal especial sin cobro: no para el cajero; reposición del cajero queda pendiente (D-1)', () => {
+  it('personal especial sin cobro: no para el cajero; la reposición la cobran los tres roles (003/REQ-26)', () => {
     expect(puede('titular.altaSinCobro', 'cajero')).toBe(false);
     expect(puede('titular.altaSinCobro', 'supervisor')).toBe(true);
-    expect(nivel('tag.reponer', 'cajero')).toBe('pendiente');
-    expect(nivel('tag.activarReposicion', 'supervisor')).toBe('autoriza');
-    expect(puede('tag.activarReposicion', 'cajero')).toBe(false);
+    expect(ROLES.filter((r) => puede('tag.reponer', r))).toEqual(['cajero', 'supervisor', 'administrador']); // 003/REQ-26: la reposición ya no queda pendiente
+    expect(nivel('tag.reponer', 'cajero')).toBe('si');
+    expect(nivel('solicitud.autorizar', 'supervisor')).toBe('autoriza');
+    expect(puede('solicitud.autorizar', 'cajero')).toBe(false);
   });
 
   it('cambio de modelo: privada activa y reportes por alcance', () => {
     expect(nivel('privada.elegir', 'cajero')).toBe('asignadas');
     expect(nivel('privada.elegir', 'administrador')).toBe('empresa');
-    expect(puede('privada.elegir', 'operador')).toBe(false);
     expect([nivel('reportes.ver', 'cajero'), nivel('reportes.ver', 'supervisor'), nivel('reportes.ver', 'administrador')]).toEqual(['turno', 'dia-mes', 'todo']);
   });
 

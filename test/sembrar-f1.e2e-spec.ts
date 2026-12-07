@@ -5,10 +5,14 @@ import { Client } from 'pg';
 import { sembrar } from '../src/sembrar-f1';
 import { crearDs } from './arnes';
 import { Acceso1795716600000 } from '../src/db/migraciones/1795716600000-acceso';
+import { BajaTag1795734100000 } from '../src/db/migraciones/1795734100000-baja-tag';
 import { Anualidad1795733300000 } from '../src/db/migraciones/1795733300000-anualidad';
+import { EmpresaUnica1795734000000 } from '../src/db/migraciones/1795734000000-empresa-unica';
 import { Operador1795733400000 } from '../src/db/migraciones/1795733400000-operador';
 import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-restricciones';
 import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
+import { TelefonoProvisional1795734200000 } from '../src/db/migraciones/1795734200000-telefono-provisional';
+import { ReposicionActiva1795734300000 } from '../src/db/migraciones/1795734300000-reposicion-activa';
 import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
 import { Vigencia1795733061174 } from '../src/db/migraciones/1795733061174-vigencia';
 import { TicketInnovaccess1795734400000 } from '../src/db/migraciones/1795734400000-ticket-innovaccess';
@@ -27,7 +31,7 @@ describe('sembrar-f1 compilado (T-48)', () => {
     const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', rol).replace(/\/keyloop_test$/, `/${nombre}`);
     urlApp = url('keyloop_app:app');
     const owner = crearDs(url('keyloop_owner:owner'), 1);
-    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, TicketInnovaccess1795734400000] });
+    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000] });
     await owner.initialize();
     await owner.runMigrations({ transaction: 'each' });
     await owner.destroy();
@@ -50,14 +54,14 @@ describe('sembrar-f1 compilado (T-48)', () => {
     await ds.destroy();
   });
 
-  it('el archivo compilado (dist/sembrar-f1.js) corre sin ts-node, siembra F1 y la segunda vez falla sin duplicar', async () => {
+  it('el archivo compilado (dist/sembrar-f1.js) corre sin ts-node, siembra F1-I y la segunda vez falla sin duplicar', async () => {
     const dist = join(__dirname, '..', 'dist', 'sembrar-f1.js');
     if (!existsSync(dist)) execFileSync('npm', ['run', 'build'], { cwd: join(__dirname, '..'), shell: true, stdio: 'ignore' });
     const salida = execFileSync('node', [dist], { env: { ...process.env, ...env() }, encoding: 'utf8' });
     expect(salida).toContain('F1 sembrado:');
     const ds = crearDs(urlApp, 1);
     await ds.initialize();
-    const [{ n }] = await ds.query("SELECT count(*)::int AS n FROM empresas WHERE nombre IN ('Accesos Demo', 'Otra Empresa Demo')");
+    const [{ n }] = await ds.query("SELECT count(*)::int AS n FROM empresas WHERE nombre = 'InnovAccess'");
     await ds.destroy();
     expect(n).toBe(0); // keyloop_app no ve nada sin contexto: la prueba de que sembró es entrar con un usuario de F1 (abajo)
     expect(() => execFileSync('node', [dist], { env: { ...process.env, ...env() }, encoding: 'utf8', stdio: 'pipe' })).toThrow();

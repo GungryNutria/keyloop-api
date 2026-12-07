@@ -88,7 +88,7 @@ export class BusquedaService {
     // Celular.
     if (digitos.length >= 4 && digitos.length === compacto.length) {
       const filas: { id: string; nombre: string; celular: string }[] = await m.query(
-        `SELECT t.id, t.nombre, t.celular FROM titulares t WHERE t.privada_id = $1 AND t.celular LIKE $2 AND ($3::boolean OR t.estado = 'activo') ORDER BY t.nombre LIMIT ${MAXIMO}`,
+        `SELECT t.id, t.nombre, t.celular FROM titulares t WHERE t.privada_id = $1 AND t.celular <> '0000000000' AND t.celular LIKE $2 AND ($3::boolean OR t.estado = 'activo') ORDER BY t.nombre LIMIT ${MAXIMO}`,
         [p, `%${digitos}%`, incluirBajas],
       );
       for (const f of filas) agregar({ tipo: 'titular', id: f.id, titulo: f.nombre, coincide: 'celular', exacta: false, score: f.celular === digitos ? 80 : 30, titularId: f.id });

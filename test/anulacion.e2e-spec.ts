@@ -148,3 +148,111 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     expect([r.status, r.body.codigo]).toEqual([422, 'CREDENCIALES_NO_DISPONIBLES']);
   });
 });
+
+describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-29)', () => {
+  let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  const V = '/api/v1';
+  let llave = 0;
+  const tag = (n: string) => e.ids.tags[`norte:${n}`];
+  beforeAll(async () => {
+    e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte']);
+  });
+  afterAll(() => e.cerrar());
+
+  const cobrar = async (u: string, borrador: object, total: number) => {
+    const r = await e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `ar-${++llave}`);
+    expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+    return r.body as { id: string; folio: number; tagsCreados: { tagId: string; numero: string }[] };
+  };
+  const reponer = (titularId: string, anterior: string, nuevo: string, extra: object = {}, total = 15000) =>
+    cobrar('caja.norte', { titularId, renglones: [], extras: { reposicion: [{ tagAnteriorId: anterior, numeroNuevo: nuevo }] }, ...extra }, total);
+  const solicitar = (ticket: string) => e.api('caja.norte').post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error' });
+  const aprobar = (id: string) => e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
+  const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
+  const por = (f: { tags: { numero: string }[] }, numero: string) => f.tags.find((t) => t.numero === numero) as Record<string, unknown>;
+  const bitacora = async (tagId: string) => (await e.api('super.norte').get(`${V}/bitacora?entidad=tag&entidadId=${tagId}`)).body.items as { accion: string; usuarioId: string; autorizoId: string | null; antes: unknown; despues: unknown; motivo: string | null }[];
+
+  it('AC-27: anulado el ticket de la reposición de 10000002, 10000777 queda CANCELADO por "anulación" y 10000002 vuelve a activo con su pagado hasta; la bitácora registra la reversión', async () => {
+    const t = await reponer(e.ids.titulares.maria, tag('10000002'), '10000777');
+    const s = await solicitar(t.id);
+    expect(s.status).toBe(201);
+    expect(s.body.regresos).toEqual([
+      { tagId: tag('10000002'), numero: '10000002', pagadoHasta: '2026-09', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'activo' },
+      { tagId: t.tagsCreados[0].tagId, numero: '10000777', pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado' },
+    ]);
+    // Pedirla no cambia nada
+    expect(por(await ficha(e.ids.titulares.maria), '10000777')).toMatchObject({ estadoAdmin: 'activo' });
+
+    expect((await aprobar(s.body.solicitudId)).status).toBe(200);
+    const f = await ficha(e.ids.titulares.maria);
+    expect(por(f, '10000777')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'anulación', bajaEn: expect.any(String), reemplazaA: null });
+    expect(por(f, '10000002')).toMatchObject({ estadoAdmin: 'activo', pagadoHasta: '2026-09', motivoEstado: null, bajaEn: null, reemplazadoPor: null });
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body.estado).toBe('anulado');
+
+    const reversion = (await bitacora(tag('10000002'))).find((x) => x.accion === 'revertir_reposicion');
+    expect(reversion).toMatchObject({
+      usuarioId: e.ids.usuarios['caja.norte'], autorizoId: e.ids.usuarios['super.norte'], motivo: `Se anuló el ticket ${t.folio}`,
+      antes: { estadoAdmin: 'cancelado' }, despues: { estadoAdmin: 'activo', pagadoHasta: '2026-09' },
+    });
+    expect((await bitacora(t.tagsCreados[0].tagId)).find((x) => x.accion === 'cancelar')).toMatchObject({ despues: { estadoAdmin: 'cancelado' }, motivo: `Se anuló el ticket ${t.folio}` });
+    // El anterior vuelve a poder cobrarse y reponerse
+    const otra = await reponer(e.ids.titulares.maria, tag('10000002'), '10000778');
+    expect(otra.tagsCreados[0].numero).toBe('10000778');
+  });
+
+  it('AC-27: anulado el ticket de un TAG nuevo, ese TAG queda CANCELADO; los meses que cobraba no regresan a ningún lado', async () => {
+    const t = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, alta: { tags: [{ numero: '10000888' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } }, 29000);
+    const s = await solicitar(t.id);
+    expect(s.body.regresos).toEqual([{ tagId: t.tagsCreados[0].tagId, numero: '10000888', pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado' }]);
+    expect((await aprobar(s.body.solicitudId)).status).toBe(200);
+    const f = await ficha(e.ids.titulares.ana);
+    expect(por(f, '10000888')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'anulación', bajaEn: expect.any(String) });
+    expect(por(f, '10000003')).toMatchObject({ estadoAdmin: 'activo', pagadoHasta: '2026-12' }); // el otro TAG de Ana no se toca
+  });
+
+  it('reposición y un mes cobrado en el mismo ticket: al anular, el anterior vuelve a su pagado hasta (dic -> nov) y el nuevo se cancela', async () => {
+    const t = await cobrar('caja.norte', {
+      titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }], extras: { reposicion: [{ tagAnteriorId: tag('10000001'), numeroNuevo: '10000781' }] },
+    }, 24000);
+    expect(t.tagsCreados[0]).toMatchObject({ numero: '10000781', pagadoHasta: '2026-12' });
+    const s = await solicitar(t.id);
+    expect(s.body.regresos).toEqual([
+      { tagId: tag('10000001'), numero: '10000001', pagadoHasta: '2026-11', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'activo' },
+      expect.objectContaining({ numero: '10000781', efecto: 'se_cancela' }),
+    ]);
+    expect((await aprobar(s.body.solicitudId)).status).toBe(200);
+    const f = await ficha(e.ids.titulares.maria);
+    expect(por(f, '10000001')).toMatchObject({ estadoAdmin: 'activo', pagadoHasta: '2026-11', motivoEstado: null });
+    expect(por(f, '10000781')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'anulación' });
+  });
+
+  it('un TAG sacado que se repuso vuelve a SACADO al anular', async () => {
+    expect((await e.api('super.norte').post(`${V}/tags/${tag('10000010')}/estado`, { accion: 'sacar', motivo: 'Lo sacaron' })).status).toBe(200);
+    const t = await reponer(e.ids.titulares.jardines, tag('10000010'), '10000021');
+    const s = await solicitar(t.id);
+    expect(s.body.regresos[0]).toMatchObject({ numero: '10000010', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'sacado' });
+    expect((await aprobar(s.body.solicitudId)).status).toBe(200);
+    expect(por(await ficha(e.ids.titulares.jardines), '10000010')).toMatchObject({ estadoAdmin: 'sacado', bajaEn: null });
+  });
+
+  it('REQ-72: no se anula un ticket cuyo TAG creado ya se cobró o se repuso en otro ticket vigente: 409 ANULAR_POSTERIOR_PRIMERO', async () => {
+    // Un mes cobrado después sobre el TAG nuevo de la reposición (el ticket de la reposición cobró sus meses sobre el anterior)
+    const r1 = await reponer(e.ids.titulares.ana, tag('10000003'), '10000779');
+    const cobro = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, renglones: [{ tagId: r1.tagsCreados[0].tagId, esquema: 'mensual', meses: 1 }] }, 9000);
+    const bloqueada = await solicitar(r1.id);
+    expect([bloqueada.status, bloqueada.body.codigo, bloqueada.body.detalles.folioPosterior]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', cobro.folio]);
+    // Se anula primero el cobro posterior y entonces sí se puede anular la reposición
+    const sc = await solicitar(cobro.id);
+    expect((await aprobar(sc.body.solicitudId)).status).toBe(200);
+    const s1 = await solicitar(r1.id);
+    expect(s1.status).toBe(201);
+    expect((await aprobar(s1.body.solicitudId)).status).toBe(200);
+    expect(por(await ficha(e.ids.titulares.ana), '10000003')).toMatchObject({ estadoAdmin: 'activo' });
+
+    // Un TAG que se repuso otra vez en un ticket posterior tampoco deja anular el primero
+    const a = await reponer(e.ids.titulares.jose, tag('10000004'), '10000791');
+    const b = await reponer(e.ids.titulares.jose, a.tagsCreados[0].tagId, '10000792');
+    const otra = await solicitar(a.id);
+    expect([otra.status, otra.body.codigo, otra.body.detalles.folioPosterior]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', b.folio]);
+  });
+});

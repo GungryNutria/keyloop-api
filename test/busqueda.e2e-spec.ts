@@ -92,12 +92,15 @@ describe('búsqueda (AC-21, AC-103, REQ-35 a REQ-38, REQ-92, REQ-113, RNF-1)', (
     expect((await buscar('caja.norte', 'masivo')).length).toBe(10);
   });
 
-  it('solo de la privada activa: caja.sur ve su propio 10000001 y nada de Demo Norte', async () => {
+  it('AC-3: solo de la privada activa: caja.sur ve su propio 10000001 y nada de Demo Norte; la ficha de María responde igual que una inexistente', async () => {
     const r = await buscar('caja.sur', '10000001');
     expect(r.map((x) => [x.tipo, x.titularNombre])).toEqual([['tag', 'Titular Sur Demo']]);
     expect(await buscar('caja.sur', 'maria')).toEqual([]);
     expect(await buscar('caja.sur', 'abc123a')).toEqual([]);
     expect(await buscar('caja.sur', '40249')).toEqual([]);
+    const ficha = await e.api('caja.sur').get(`${V}/titulares/${e.ids.titulares.maria}`);
+    const inexistente = await e.api('caja.sur').get(`${V}/titulares/00000000-0000-4000-8000-000000000001`);
+    expect([ficha.status, ficha.body]).toEqual([404, inexistente.body]);
   });
 
   it('REQ-9: las bajas no salen por omisión y sí con incluirBajas', async () => {
@@ -117,6 +120,11 @@ describe('búsqueda (AC-21, AC-103, REQ-35 a REQ-38, REQ-92, REQ-113, RNF-1)', (
     await e.api('super.norte').patch(`${V}/titulares/${alta.body.id}`, { razonSocial: 'Tornillos Demo SA' });
     expect((await buscar('caja.norte', 'tornillos'))[0].titularNombre).toBe('Ferretería Ñandú');
     expect(await buscar('caja.norte', 'ferretera')).toEqual([]); // la razón social anterior ya no se encuentra
+  });
+
+  it('003/REQ-13: el teléfono provisional no se encuentra: 0000000000 y sus trozos no dan a Ana ni a José', async () => {
+    for (const q of ['0000000000', '0000', '000000']) expect([q, (await buscar('caja.norte', q)).filter((x) => x.titularNombre === 'Ana Prueba' || x.titularNombre === 'José Muestra')]).toEqual([q, []]);
+    expect((await buscar('caja.norte', 'ana'))[0]).toMatchObject({ titularNombre: 'Ana Prueba' });
   });
 
   it('RNF-1: percentil 95 menor a 50 ms con F1', async () => {

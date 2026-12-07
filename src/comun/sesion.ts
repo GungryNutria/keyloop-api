@@ -8,8 +8,7 @@ export interface SesionActual {
   usuarioId: string;
   nombre: string;
   rol: Rol;
-  /** Nulo para el operador. */
-  empresaId: string | null;
+  empresaId: string;
   /** Privadas permitidas: todas las de la empresa para el administrador, las asignadas para los demás. */
   privadas: string[];
   privadaActivaId: string | null;

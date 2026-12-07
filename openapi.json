@@ -305,130 +305,6 @@
         ]
       }
     },
-    "/api/v1/plataforma/empresas": {
-      "get": {
-        "operationId": "PlataformaController_listar_v1",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/EmpresaDto"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      },
-      "post": {
-        "operationId": "PlataformaController_crear_v1",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CrearEmpresaDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdCreadoDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      }
-    },
-    "/api/v1/plataforma/empresas/{id}/privadas": {
-      "get": {
-        "operationId": "PlataformaController_listarPrivadas_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PrivadaEmpresaDto"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      },
-      "post": {
-        "operationId": "PlataformaController_crearPrivada_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CrearPrivadaDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdCreadoDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      }
-    },
     "/api/v1/privadas": {
       "get": {
         "operationId": "PrivadasController_listar_v1",
@@ -443,6 +319,35 @@
                   "items": {
                     "$ref": "#/components/schemas/PrivadaSesionDto"
                   }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Privadas"
+        ]
+      },
+      "post": {
+        "operationId": "PrivadasController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearPrivadaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdCreadoDto"
                 }
               }
             }
@@ -1079,6 +984,30 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/sin-telefono": {
+      "get": {
+        "operationId": "TitularesController_sinTelefono_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TitularSinTelefonoDto"
+                  }
                 }
               }
             }
@@ -2753,8 +2682,7 @@
             "enum": [
               "cajero",
               "supervisor",
-              "administrador",
-              "operador"
+              "administrador"
             ]
           }
         },
@@ -2820,13 +2748,7 @@
             "$ref": "#/components/schemas/UsuarioSesionDto"
           },
           "empresa": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/EmpresaSesionDto"
-              }
-            ]
+            "$ref": "#/components/schemas/EmpresaSesionDto"
           },
           "privadas": {
             "type": "array",
@@ -3097,98 +3019,6 @@
           }
         }
       },
-      "EmpresaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          },
-          "estado": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre",
-          "estado"
-        ]
-      },
-      "PrimerAdminDto": {
-        "type": "object",
-        "properties": {
-          "usuario": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "contrasenaInicial": {
-            "type": "string",
-            "minLength": 10
-          }
-        },
-        "required": [
-          "usuario",
-          "nombre",
-          "contrasenaInicial"
-        ]
-      },
-      "CrearEmpresaDto": {
-        "type": "object",
-        "properties": {
-          "nombre": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "admin": {
-            "$ref": "#/components/schemas/PrimerAdminDto"
-          }
-        },
-        "required": [
-          "nombre",
-          "admin"
-        ]
-      },
-      "IdCreadoDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "PrivadaEmpresaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          },
-          "estado": {
-            "type": "string"
-          },
-          "organizacionCarga": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre",
-          "estado",
-          "organizacionCarga"
-        ]
-      },
       "CrearPrivadaDto": {
         "type": "object",
         "properties": {
@@ -3223,6 +3053,17 @@
           "zonaHoraria",
           "folioInicial",
           "modalidadCobro"
+        ]
+      },
+      "IdCreadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ]
       },
       "TarifaDto": {
@@ -3802,6 +3643,21 @@
           "placas"
         ]
       },
+      "TagRelacionadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "numero"
+        ]
+      },
       "TagVistaDto": {
         "type": "object",
         "properties": {
@@ -3848,6 +3704,32 @@
                 "$ref": "#/components/schemas/VehiculoDeTagDto"
               }
             ]
+          },
+          "motivoEstado": {
+            "type": "string",
+            "nullable": true
+          },
+          "bajaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "reemplazaA": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TagRelacionadoDto"
+              }
+            ]
+          },
+          "reemplazadoPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TagRelacionadoDto"
+              }
+            ]
           }
         },
         "required": [
@@ -3858,7 +3740,11 @@
           "mesesAtraso",
           "estadoAdmin",
           "sinCobro",
-          "vehiculo"
+          "vehiculo",
+          "motivoEstado",
+          "bajaEn",
+          "reemplazaA",
+          "reemplazadoPor"
         ]
       },
       "TitularEnUnidadDto": {
@@ -3964,6 +3850,10 @@
           },
           "vehiculoIndice": {
             "type": "number"
+          },
+          "vehiculoId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -4158,6 +4048,9 @@
             "type": "string",
             "nullable": true
           },
+          "telefonoProvisional": {
+            "type": "boolean"
+          },
           "correo": {
             "type": "string",
             "nullable": true
@@ -4247,6 +4140,7 @@
           "tipo",
           "nombre",
           "celular",
+          "telefonoProvisional",
           "correo",
           "estado",
           "motivoBaja",
@@ -4264,6 +4158,46 @@
           "tags",
           "ultimosTickets",
           "datosFiscales"
+        ]
+      },
+      "TitularSinTelefonoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "unidad": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "clave": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "clave"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tipo",
+          "unidad"
         ]
       },
       "EditarTitularDto": {
@@ -4451,7 +4385,8 @@
             "enum": [
               "sacar",
               "reintegrar",
-              "cancelar"
+              "cancelar",
+              "activar"
             ]
           },
           "motivo": {
@@ -5030,7 +4965,7 @@
           "totalEsperadoCentavos"
         ]
       },
-      "ReposicionPendienteDto": {
+      "TagCreadoDto": {
         "type": "object",
         "properties": {
           "tagId": {
@@ -5039,14 +4974,39 @@
           "numero": {
             "type": "string"
           },
-          "solicitudId": {
-            "type": "string"
+          "origen": {
+            "type": "string",
+            "enum": [
+              "reposicion",
+              "nuevo"
+            ]
+          },
+          "reemplazaA": {
+            "type": "object",
+            "properties": {
+              "tagId": {
+                "type": "string"
+              },
+              "numero": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tagId",
+              "numero"
+            ]
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "tagId",
           "numero",
-          "solicitudId"
+          "origen",
+          "reemplazaA",
+          "pagadoHasta"
         ]
       },
       "TicketCreadoDto": {
@@ -5097,10 +5057,10 @@
           "estado": {
             "type": "string"
           },
-          "reposicionPendiente": {
+          "tagsCreados": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ReposicionPendienteDto"
+              "$ref": "#/components/schemas/TagCreadoDto"
             }
           }
         },
@@ -5118,7 +5078,7 @@
           "id",
           "folio",
           "estado",
-          "reposicionPendiente"
+          "tagsCreados"
         ]
       },
       "TicketFilaDto": {
@@ -5498,12 +5458,31 @@
           "pagadoHasta": {
             "type": "string",
             "nullable": true
+          },
+          "efecto": {
+            "type": "string",
+            "enum": [
+              "regresa_pagado",
+              "se_cancela",
+              "vuelve_a_estado"
+            ]
+          },
+          "estadoAdminNuevo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "activo",
+              "sacado",
+              "cancelado"
+            ]
           }
         },
         "required": [
           "tagId",
           "numero",
-          "pagadoHasta"
+          "pagadoHasta",
+          "efecto",
+          "estadoAdminNuevo"
         ]
       },
       "SolicitudCreadaDto": {
@@ -5556,8 +5535,8 @@
           "estado": {
             "enum": [
               "pendiente",
-              "aprobada",
-              "rechazada"
+              "rechazada",
+              "aprobada"
             ],
             "type": "string"
           },
@@ -5707,13 +5686,29 @@
           },
           "motivo": {
             "type": "string"
+          },
+          "reemplazadoPor": {
+            "type": "object",
+            "properties": {
+              "tagId": {
+                "type": "string"
+              },
+              "numero": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tagId",
+              "numero"
+            ]
           }
         },
         "required": [
           "tagId",
           "numero",
           "titular",
-          "motivo"
+          "motivo",
+          "reemplazadoPor"
         ]
       },
       "ResumenCargaDto": {

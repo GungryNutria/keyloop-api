@@ -170,6 +170,14 @@ export class Tag extends Operativa {
   @Column({ name: 'repone_a_tag_id', type: 'uuid', nullable: true })
   reponeATagId!: string | null;
 
+  /** Cuándo pasó a `cancelado` (lo llena un disparador de la base); nulo si no está cancelado. */
+  @Column({ name: 'baja_en', type: 'timestamptz', nullable: true })
+  bajaEn!: Date | null;
+
+  /** El ticket que dio de alta este TAG (TAG nuevo o reposición); nulo si vino de la importación o del alta sin cobro. */
+  @Column({ name: 'creado_por_ticket_id', type: 'uuid', nullable: true })
+  creadoPorTicketId!: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   avisadoPor!: string | null;
 

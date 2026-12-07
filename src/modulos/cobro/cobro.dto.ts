@@ -107,17 +107,22 @@ export class VistaPreviaDto {
   totalCentavos!: number;
 }
 
-export class ReposicionPendienteDto {
+/** Un TAG que este ticket dio de alta (003/REQ-24, REQ-26): ya queda activo. */
+export class TagCreadoDto {
   tagId!: string;
   numero!: string;
-  solicitudId!: string;
+  origen!: 'nuevo' | 'reposicion';
+  /** El TAG que repuso (solo en `reposicion`); queda CANCELADO. */
+  reemplazaA!: { tagId: string; numero: string } | null;
+  /** Mes hasta el que queda pagado, `AAAA-MM`. */
+  pagadoHasta!: string | null;
 }
 
 export class TicketCreadoDto extends VistaPreviaDto {
   id!: string;
   folio!: number;
   estado!: string;
-  reposicionPendiente!: ReposicionPendienteDto[];
+  tagsCreados!: TagCreadoDto[];
 }
 
 export class PropuestaRenglonDto {
