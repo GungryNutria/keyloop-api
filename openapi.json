@@ -305,130 +305,6 @@
         ]
       }
     },
-    "/api/v1/plataforma/empresas": {
-      "get": {
-        "operationId": "PlataformaController_listar_v1",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/EmpresaDto"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      },
-      "post": {
-        "operationId": "PlataformaController_crear_v1",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CrearEmpresaDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdCreadoDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      }
-    },
-    "/api/v1/plataforma/empresas/{id}/privadas": {
-      "get": {
-        "operationId": "PlataformaController_listarPrivadas_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PrivadaEmpresaDto"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      },
-      "post": {
-        "operationId": "PlataformaController_crearPrivada_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CrearPrivadaDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdCreadoDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Plataforma"
-        ]
-      }
-    },
     "/api/v1/privadas": {
       "get": {
         "operationId": "PrivadasController_listar_v1",
@@ -443,6 +319,35 @@
                   "items": {
                     "$ref": "#/components/schemas/PrivadaSesionDto"
                   }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Privadas"
+        ]
+      },
+      "post": {
+        "operationId": "PrivadasController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearPrivadaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdCreadoDto"
                 }
               }
             }
@@ -2753,8 +2658,7 @@
             "enum": [
               "cajero",
               "supervisor",
-              "administrador",
-              "operador"
+              "administrador"
             ]
           }
         },
@@ -2820,13 +2724,7 @@
             "$ref": "#/components/schemas/UsuarioSesionDto"
           },
           "empresa": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/EmpresaSesionDto"
-              }
-            ]
+            "$ref": "#/components/schemas/EmpresaSesionDto"
           },
           "privadas": {
             "type": "array",
@@ -3097,98 +2995,6 @@
           }
         }
       },
-      "EmpresaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          },
-          "estado": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre",
-          "estado"
-        ]
-      },
-      "PrimerAdminDto": {
-        "type": "object",
-        "properties": {
-          "usuario": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "contrasenaInicial": {
-            "type": "string",
-            "minLength": 10
-          }
-        },
-        "required": [
-          "usuario",
-          "nombre",
-          "contrasenaInicial"
-        ]
-      },
-      "CrearEmpresaDto": {
-        "type": "object",
-        "properties": {
-          "nombre": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "admin": {
-            "$ref": "#/components/schemas/PrimerAdminDto"
-          }
-        },
-        "required": [
-          "nombre",
-          "admin"
-        ]
-      },
-      "IdCreadoDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "PrivadaEmpresaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          },
-          "estado": {
-            "type": "string"
-          },
-          "organizacionCarga": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre",
-          "estado",
-          "organizacionCarga"
-        ]
-      },
       "CrearPrivadaDto": {
         "type": "object",
         "properties": {
@@ -3223,6 +3029,17 @@
           "zonaHoraria",
           "folioInicial",
           "modalidadCobro"
+        ]
+      },
+      "IdCreadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ]
       },
       "TarifaDto": {

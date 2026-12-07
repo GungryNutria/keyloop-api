@@ -13,7 +13,7 @@ export interface EventoBitacora {
   autorizoId?: string | null;
   /** Quien hizo la acción; por omisión, el usuario de la sesión (en una autorización, quien la solicitó). */
   usuarioId?: string;
-  /** Por omisión, la empresa de la sesión (el operador la indica; obligatoria con `cuentaResidenteId`). */
+  /** Por omisión, la empresa de la sesión (obligatoria con `cuentaResidenteId`). */
   empresaId?: string;
   /** Nulo en eventos de empresa (usuarios, logo de empresa). */
   privadaId?: string | null;

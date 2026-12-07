@@ -15,14 +15,13 @@ import { ImportacionModule } from './modulos/importacion/importacion.controller'
 import { CatalogosModule } from './modulos/catalogos/catalogos.controller';
 import { ConfiguracionModule } from './modulos/configuracion/configuracion.controller';
 import { BitacoraModule } from './modulos/bitacora/bitacora.module';
-import { PlataformaModule } from './modulos/plataforma/plataforma.controller';
 import { ResidenteModule } from './modulos/residente/residente.module';
 import { PrivadasModule } from './modulos/privadas/privadas.controller';
 import { SaludModule } from './modulos/salud/salud.module';
 import { UsuariosModule } from './modulos/usuarios/usuarios.controller';
 
 @Module({
-  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PlataformaModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule],
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule],
   providers: [
     // El orden importa: origen (CSRF), sesión y permiso del panel (las rutas @Residente() se los saltan), guard de residente; después la transacción con el contexto de RLS.
     { provide: APP_GUARD, useClass: OrigenGuard },

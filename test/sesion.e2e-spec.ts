@@ -105,7 +105,7 @@ describe('sesión, privada activa y usuarios (AC-58, AC-114)', () => {
 
   it('AC-3: sin sesión ninguna ruta de datos responde 401; health es público', async () => {
     const api = cliente(app);
-    for (const ruta of ['/api/v1/sesion', '/api/v1/usuarios', '/api/v1/privadas', '/api/v1/bitacora', '/api/v1/plataforma/empresas']) {
+    for (const ruta of ['/api/v1/sesion', '/api/v1/usuarios', '/api/v1/privadas', '/api/v1/bitacora']) {
       const r = await api.get(ruta);
       expect([ruta, r.status, r.body.codigo]).toEqual([ruta, 401, 'NO_AUTENTICADO']);
     }
