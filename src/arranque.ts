@@ -96,9 +96,41 @@ export async function arrancar(env: NodeJS.ProcessEnv, args: string[], contrasen
   return ids;
 }
 
+/** Con terminal: pide el texto sin eco (modo raw); Enter termina y Ctrl+C cancela. */
+function leerSinEco(pregunta: string): Promise<string> {
+  const entrada = process.stdin;
+  return new Promise((resolve, reject) => {
+    let texto = '';
+    const fin = (): void => {
+      entrada.off('data', alDato);
+      entrada.setRawMode(false);
+      entrada.pause();
+      process.stderr.write('\n');
+    };
+    const alDato = (trozo: Buffer): void => {
+      for (const c of trozo.toString('utf8')) {
+        if (c === '\r' || c === '\n') {
+          fin();
+          return resolve(texto);
+        }
+        if (c === '\u0003') {
+          fin();
+          return reject(new Error('cancelado'));
+        }
+        if (c === '\u007f' || c === '\b') texto = texto.slice(0, -1);
+        else texto += c;
+      }
+    };
+    process.stderr.write(pregunta);
+    entrada.setRawMode(true);
+    entrada.resume();
+    entrada.on('data', alDato);
+  });
+}
+
 async function leerContrasena(env: NodeJS.ProcessEnv): Promise<string> {
   if (env.ARRANQUE_CONTRASENA) return env.ARRANQUE_CONTRASENA;
-  if (process.stdin.isTTY) return '';
+  if (process.stdin.isTTY) return leerSinEco('Contraseña del administrador: ');
   let texto = '';
   for await (const trozo of process.stdin) texto += trozo;
   return texto.split(/\r?\n/)[0];

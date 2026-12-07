@@ -125,11 +125,12 @@ Cada despliegue con migración: respaldo manual de `keyloop-db` antes (paso del 
 Solo para una base **vacía y ya migrada** (0 empresas). Dentro del contenedor de la API (terminal de Coolify), con `DATABASE_URL_MIGRACIONES` ya puesta (es el rol que migra):
 
 ```
-ARRANQUE_CONTRASENA='...' node dist/arranque.js --privada "Nombre de la privada" --zona America/Monterrey --folio 1 --usuario admin
+read -rs ARRANQUE_CONTRASENA && export ARRANQUE_CONTRASENA   # escribe la contraseña sin eco: no queda en el historial
+node dist/arranque.js --privada "Nombre de la privada" --zona America/Monterrey --folio 1 --usuario admin
 ```
 
 - Datos: `--privada`, `--zona` (IANA), `--folio` (inicial de la serie de tickets) y `--usuario`, o sus variables `ARRANQUE_PRIVADA`, `ARRANQUE_ZONA`, `ARRANQUE_FOLIO` y `ARRANQUE_USUARIO`.
-- La contraseña (12 caracteres o más) nunca va en argumentos: `ARRANQUE_CONTRASENA` o la primera línea de stdin. Se escribe en esa terminal, nunca en el repo ni en el chat.
+- La contraseña (12 caracteres o más) nunca va en argumentos: `ARRANQUE_CONTRASENA` o la primera línea de stdin. **Modo interactivo:** si no pones `ARRANQUE_CONTRASENA` y la terminal es interactiva, el script la pide sin eco (no la escribas inline en el comando: quedaría en el historial). Se escribe en esa terminal, nunca en el repo ni en el chat.
 - Si ya existe una empresa, se niega y no cambia nada; no imprime la contraseña. Tras correrlo, el administrador entra con su usuario y puede dar de alta usuarios y más privadas desde la app.
 - En desarrollo también sirve `npm run arranque -- ...` (usa el compilado de `dist/`).
 
