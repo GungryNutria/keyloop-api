@@ -28,10 +28,10 @@ async function logoTransparente(archivo: string): Promise<Buffer> {
 }
 
 const mes = (tagId: string, numero: string, desde: string, hasta: string, meses: number, precio = 9000): RenglonVistaDto => ({
-  tipo: 'mensual', tagId, numero, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: precio, importeCentavos: precio * meses,
+  tipo: 'mensual', tagId, numero, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: precio, importeCentavos: precio * meses,
 });
 const anual = (tagId: string, numero: string): RenglonVistaDto => ({
-  tipo: 'anual', tagId, numero, desdeMes: '2027-01', hastaMes: '2027-12', mesesCubiertos: 12, mesesCobrados: 11, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 99000, importeCentavos: 99000,
+  tipo: 'anual', tagId, numero, sinNumero: false, desdeMes: '2027-01', hastaMes: '2027-12', mesesCubiertos: 12, mesesCobrados: 11, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 99000, importeCentavos: 99000,
 });
 
 async function main(): Promise<void> {
@@ -68,7 +68,7 @@ async function main(): Promise<void> {
   });
   await guardar('04-escolar', {
     ...base, titular: { tipo: 'escolar', nombre: 'Familia Demo', razonSocial: null, escuela: 'Colegio Demo', alumno: 'Luis Demo', celular: '5555500103' }, domicilio: null,
-    renglones: [{ tipo: 'ciclo', tagId: 'a', numero: '10000060', desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, vigenteHasta: '2027-07-31', cantidad: 1, precioUnitarioCentavos: 360000, importeCentavos: 360000 }],
+    renglones: [{ tipo: 'ciclo', tagId: 'a', numero: '10000060', sinNumero: false, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, vigenteHasta: '2027-07-31', cantidad: 1, precioUnitarioCentavos: 360000, importeCentavos: 360000 }],
     ciclo: '2026-2027', baseIvaCentavos: 360000, totalCentavos: 360000,
   });
   await guardar('05-periodos-distintos', {
