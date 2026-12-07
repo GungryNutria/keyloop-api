@@ -15,7 +15,7 @@ describe('cuadre de cuentas (AC-33, RNF-7)', () => {
   const cobrar = async (borrador: object, total: number) => {
     const r = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `cu-${++llave}`);
     expect(r.status).toBe(201);
-    return r.body as { id: string; folio: number; reposicionPendiente: { solicitudId: string }[] };
+    return r.body as { id: string; folio: number };
   };
   const anular = async (id: string) => {
     const s = await e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'cuadre' });
@@ -24,9 +24,8 @@ describe('cuadre de cuentas (AC-33, RNF-7)', () => {
 
   it('después de AC-40 a AC-45, AC-16 y AC-19, los totales y los pagados hasta cuadran', async () => {
     const { maria, ana, jardines, luis } = e.ids.titulares;
-    // AC-19: reposición de 10000002 y su activación
-    const repo = await cobrar({ titularId: maria, renglones: [], extras: { reposicion: [{ tagAnteriorId: tag('10000002'), numeroNuevo: '10000777' }] } }, 15000);
-    expect((await e.api('super.norte').post(`${V}/solicitudes/${repo.reposicionPendiente[0].solicitudId}/aprobar`, {})).status).toBe(200);
+    // AC-19: reposición de 10000002 (003/REQ-26: el TAG nuevo queda activo al confirmar, sin activación)
+    await cobrar({ titularId: maria, renglones: [], extras: { reposicion: [{ tagAnteriorId: tag('10000002'), numeroNuevo: '10000777' }] } }, 15000);
     // AC-40, AC-41, AC-42, AC-43
     const t40 = await cobrar({ titularId: maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }] }, 9000);
     await cobrar({ titularId: ana, metodo: 'tarjeta', renglones: [{ tagId: tag('10000003'), esquema: 'anual' }] }, 108000);

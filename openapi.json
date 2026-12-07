@@ -3904,6 +3904,10 @@
           },
           "vehiculoIndice": {
             "type": "number"
+          },
+          "vehiculoId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -4991,6 +4995,9 @@
             "type": "string",
             "nullable": true
           },
+          "sinNumero": {
+            "type": "boolean"
+          },
           "desdeMes": {
             "type": "string",
             "nullable": true
@@ -5025,6 +5032,7 @@
           "tipo",
           "tagId",
           "numero",
+          "sinNumero",
           "desdeMes",
           "hastaMes",
           "mesesCubiertos",
@@ -5043,7 +5051,11 @@
             "nullable": true
           },
           "numero": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
+          },
+          "sinNumero": {
+            "type": "boolean"
           },
           "estadoActual": {
             "type": "string"
@@ -5062,6 +5074,7 @@
         "required": [
           "tagId",
           "numero",
+          "sinNumero",
           "estadoActual",
           "estadoNuevo",
           "pagadoHastaAnterior",
@@ -5176,7 +5189,7 @@
           "totalEsperadoCentavos"
         ]
       },
-      "ReposicionPendienteDto": {
+      "TagCreadoDto": {
         "type": "object",
         "properties": {
           "tagId": {
@@ -5185,14 +5198,39 @@
           "numero": {
             "type": "string"
           },
-          "solicitudId": {
-            "type": "string"
+          "origen": {
+            "type": "string",
+            "enum": [
+              "reposicion",
+              "nuevo"
+            ]
+          },
+          "reemplazaA": {
+            "type": "object",
+            "properties": {
+              "tagId": {
+                "type": "string"
+              },
+              "numero": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tagId",
+              "numero"
+            ]
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "tagId",
           "numero",
-          "solicitudId"
+          "origen",
+          "reemplazaA",
+          "pagadoHasta"
         ]
       },
       "TicketCreadoDto": {
@@ -5243,10 +5281,10 @@
           "estado": {
             "type": "string"
           },
-          "reposicionPendiente": {
+          "tagsCreados": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ReposicionPendienteDto"
+              "$ref": "#/components/schemas/TagCreadoDto"
             }
           }
         },
@@ -5264,7 +5302,7 @@
           "id",
           "folio",
           "estado",
-          "reposicionPendiente"
+          "tagsCreados"
         ]
       },
       "TicketFilaDto": {
@@ -5693,9 +5731,9 @@
           },
           "tipo": {
             "enum": [
-              "activacion_reposicion",
               "anulacion",
-              "descuento_libre"
+              "descuento_libre",
+              "activacion_reposicion"
             ],
             "type": "string"
           },

@@ -75,6 +75,8 @@ export class RenglonVistaDto {
   tipo!: 'mensual' | 'anual' | 'ciclo' | 'nuevo_tag' | 'reposicion' | 'porta_tag';
   tagId!: string | null;
   numero!: string | null;
+  /** Vista previa: el TAG nuevo o la reposición todavía no tiene número válido (`numero` va null). En `nuevo_tag`: algún TAG nuevo del ticket sin número. Siempre false en un ticket real. */
+  sinNumero!: boolean;
   desdeMes!: string | null;
   hastaMes!: string | null;
   mesesCubiertos!: number | null;
@@ -87,7 +89,9 @@ export class RenglonVistaDto {
 
 export class TagResultadoDto {
   tagId!: string | null;
-  numero!: string;
+  /** null mientras el TAG nuevo no tiene número válido (solo vista previa). */
+  numero!: string | null;
+  sinNumero!: boolean;
   estadoActual!: string;
   estadoNuevo!: string;
   pagadoHastaAnterior!: string | null;
@@ -107,17 +111,22 @@ export class VistaPreviaDto {
   totalCentavos!: number;
 }
 
-export class ReposicionPendienteDto {
+/** Un TAG que este ticket dio de alta (003/REQ-24, REQ-26): ya queda activo. */
+export class TagCreadoDto {
   tagId!: string;
   numero!: string;
-  solicitudId!: string;
+  origen!: 'nuevo' | 'reposicion';
+  /** El TAG que repuso (solo en `reposicion`); queda CANCELADO. */
+  reemplazaA!: { tagId: string; numero: string } | null;
+  /** Mes hasta el que queda pagado, `AAAA-MM`. */
+  pagadoHasta!: string | null;
 }
 
 export class TicketCreadoDto extends VistaPreviaDto {
   id!: string;
   folio!: number;
   estado!: string;
-  reposicionPendiente!: ReposicionPendienteDto[];
+  tagsCreados!: TagCreadoDto[];
 }
 
 export class PropuestaRenglonDto {
