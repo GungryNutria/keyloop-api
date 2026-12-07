@@ -59,11 +59,10 @@ describe('historial y fecha de alta del titular (T-29: REQ-46, REQ-47, REQ-48, A
     let folio: number;
 
     beforeAll(async () => {
-      // AC-24: reposición de 10000002 por 10000777, que super.norte activa; luego sacar y reintegrar 10000001 con motivo.
+      // AC-24: reposición de 10000002 por 10000777 (activa en el cobro, sin solicitud desde T-20); luego sacar y reintegrar 10000001 con motivo.
       const t = await e.api('caja.norte').post(`${V}/tickets`, { titularId: maria(), renglones: [], extras: { reposicion: [{ tagAnteriorId: tag2(), numeroNuevo: '10000777' }] }, metodo: 'efectivo', totalEsperadoCentavos: 15000 }).set('Idempotency-Key', `hist-${++llave}`);
       expect(t.status).toBe(201);
       folio = t.body.folio;
-      expect((await e.api('super.norte').post(`${V}/solicitudes/${t.body.reposicionPendiente[0].solicitudId}/aprobar`, {})).status).toBe(200);
       expect((await e.api('super.norte').post(`${V}/tags/${tag1()}/estado`, { accion: 'sacar', motivo: 'Deja de pagar' })).status).toBe(200);
       expect((await e.api('super.norte').post(`${V}/tags/${tag1()}/estado`, { accion: 'reintegrar', motivo: 'Se puso al corriente' })).status).toBe(200);
     });
@@ -80,14 +79,14 @@ describe('historial y fecha de alta del titular (T-29: REQ-46, REQ-47, REQ-48, A
       ]);
       const frases = items.map((x) => x.frase);
       expect(frases).toEqual(expect.arrayContaining([
-        'Reposición: 10000002 por 10000777', 'TAG 10000777: activado (reposición)', 'TAG 10000002: cancelado por reposición', `Ticket ${folio} emitido`,
+        'Reposición: 10000002 por 10000777', 'TAG 10000002: cancelado por reposición', `Ticket ${folio} emitido`,
       ]));
       // Orden relativo: reintegro y SACADO después de la activación y del ticket, que son más antiguos.
       expect(frases.indexOf('TAG 10000001: SACADO')).toBeLessThan(frases.indexOf(`Ticket ${folio} emitido`));
       const ticket = items.find((x) => x.tipo === 'tickets') as Mov;
       expect(ticket).toMatchObject({ accion: 'crear', usuario: { nombre: 'caja.norte' }, despues: expect.objectContaining({ folio, totalCentavos: 15000 }) });
-      const activar = items.find((x) => x.accion === 'activar') as Mov;
-      expect(activar).toMatchObject({ motivo: 'reposición', antes: expect.objectContaining({ estadoAdmin: 'pendiente_activar' }), despues: expect.objectContaining({ estadoAdmin: 'activo' }) });
+      const repuesto = items.find((x) => x.accion === 'reponer') as Mov; // T-20: la reposición activa no pasa por pendiente_activar
+      expect(repuesto).toMatchObject({ motivo: 'reposición', antes: expect.objectContaining({ estadoAdmin: 'activo' }), despues: expect.objectContaining({ estadoAdmin: 'cancelado' }) });
       expect(Number.isNaN(Date.parse(r.body.primerRegistro))).toBe(false);
       expect(Date.parse(r.body.primerRegistro)).toBeLessThanOrEqual(Date.parse(items[items.length - 1].en));
     });
@@ -95,7 +94,7 @@ describe('historial y fecha de alta del titular (T-29: REQ-46, REQ-47, REQ-48, A
     it('filtrar por "TAGs" deja solo los movimientos de TAGs; "tickets" solo el ticket; "documentos" ninguno todavía', async () => {
       const todos = (await historial('super.norte', maria())).body;
       const tags = (await historial('super.norte', maria(), '?tipo=tags')).body;
-      expect(tags.items.length).toBeGreaterThanOrEqual(5);
+      expect(tags.items.length).toBeGreaterThanOrEqual(4);
       expect(new Set(tags.items.map((x: Mov) => x.tipo))).toEqual(new Set(['tags']));
       expect(tags.cantidad).toBe(tags.items.length);
       expect(tags.primerRegistro).toBe(todos.primerRegistro); // el filtro no cambia desde cuándo hay registro
@@ -126,7 +125,7 @@ describe('historial y fecha de alta del titular (T-29: REQ-46, REQ-47, REQ-48, A
       expect((await e.api('super.norte').patch(`${V}/titulares/${maria()}`, { correo: 'maria@ejemplo.test' })).status).toBe(200);
       const titular = (await historial('super.norte', maria(), '?tipo=titular')).body.items as Mov[];
       expect(titular.slice(0, 2).map((x) => x.frase)).toEqual(['Cambio de datos: correo', 'Vehículo agregado: Auto Historial HIS-001-A']);
-      const cancelado = (await historial('super.norte', maria(), '?tipo=tags')).body.items.find((x: Mov) => x.accion === 'cancelar') as Mov;
+      const cancelado = (await historial('super.norte', maria(), '?tipo=tags')).body.items.find((x: Mov) => x.accion === 'reponer') as Mov;
       expect(cancelado.frase).toBe('TAG 10000002: cancelado por reposición');
     });
 

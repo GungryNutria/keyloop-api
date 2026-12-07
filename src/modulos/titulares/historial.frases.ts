@@ -64,6 +64,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'sacar': return `TAG ${numero}: SACADO`;
       case 'reintegrar': return `TAG ${numero}: reintegrado`;
       case 'cancelar': return f.motivo === 'reposición' ? `TAG ${numero}: cancelado por reposición` : `TAG ${numero}: cancelado`;
+      case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
       case 'regresar_pagado_hasta': return `TAG ${numero}: pagado hasta regresado a ${texto(despues.pagadoHasta) || texto(antes.pagadoHasta)}`;
     }
