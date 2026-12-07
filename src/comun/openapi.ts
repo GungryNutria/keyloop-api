@@ -4,7 +4,7 @@ import { NOMBRE_COOKIE } from './sesion';
 
 export function crearDocumentoOpenApi(app: INestApplication): OpenAPIObject {
   const config = new DocumentBuilder()
-    .setTitle('Keyloop API')
+    .setTitle('InnovAccess API')
     .setDescription('Contrato de /api/v1. Los errores son { codigo, mensaje, campos?, detalles? }.')
     .setVersion('1')
     .addCookieAuth(NOMBRE_COOKIE)

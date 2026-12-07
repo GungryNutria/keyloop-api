@@ -53,6 +53,10 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'text', nullable: true })
   textoPublicitario!: string | null;
 
+  /** 10 dígitos o nulo (nulo = no se imprime en el ticket, REQ-34). */
+  @Column({ type: 'text', nullable: true })
+  telefonoEmergencia!: string | null;
+
   @Column({ type: 'jsonb', default: () => "'{}'" })
   categoriasCarga!: Record<string, unknown>;
 

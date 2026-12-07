@@ -12,7 +12,7 @@ export const EXTENSION_CARGA = 'xlsx';
  */
 export async function escribirCarga(filas: readonly FilaCarga[]): Promise<Buffer> {
   const libro = new ExcelJS.Workbook();
-  libro.creator = 'Keyloop';
+  libro.creator = 'InnovAccess';
   libro.created = new Date(0);
   libro.modified = new Date(0);
   const hoja = libro.addWorksheet(HOJA_CARGA);

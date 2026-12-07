@@ -11,6 +11,7 @@ import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-
 import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
 import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
 import { Vigencia1795733061174 } from '../src/db/migraciones/1795733061174-vigencia';
+import { TicketInnovaccess1795734400000 } from '../src/db/migraciones/1795734400000-ticket-innovaccess';
 
 describe('sembrar-f1 compilado (T-48)', () => {
   let urlApp: string;
@@ -26,7 +27,7 @@ describe('sembrar-f1 compilado (T-48)', () => {
     const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', rol).replace(/\/keyloop_test$/, `/${nombre}`);
     urlApp = url('keyloop_app:app');
     const owner = crearDs(url('keyloop_owner:owner'), 1);
-    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000] });
+    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, TicketInnovaccess1795734400000] });
     await owner.initialize();
     await owner.runMigrations({ transaction: 'each' });
     await owner.destroy();

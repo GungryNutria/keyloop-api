@@ -101,15 +101,23 @@ describe('esquema: llaves compuestas, CHECKs y funciones', () => {
     const nueva = '00000000-0000-4000-8000-0000000000aa';
     const resultado = await probar(ds, op, async (m) => {
       await m.query("INSERT INTO privadas (id, empresa_id, nombre, organizacion_carga) VALUES ($1, $2, 'Demo Oriente', 'ORIENTE')", [nueva, accesosDemo]);
-      await m.query('UPDATE privadas SET tope_vigencia_escolar_meses = 6 WHERE id = $1', [sur]);
+      await m.query("UPDATE privadas SET tope_vigencia_escolar_meses = 6, telefono_emergencia = '8710000099' WHERE id = $1", [sur]);
       await m.query('SELECT copiar_configuracion($1, $2)', [sur, nueva]);
-      const [p] = await m.query('SELECT metodos_pago_activos AS m, metodo_pago_omision AS o, tope_vigencia_escolar_meses AS tope FROM privadas WHERE id = $1', [nueva]);
+      const [p] = await m.query('SELECT metodos_pago_activos AS m, metodo_pago_omision AS o, tope_vigencia_escolar_meses AS tope, telefono_emergencia AS tel FROM privadas WHERE id = $1', [nueva]);
       const [{ t }] = await m.query('SELECT count(*)::int AS t FROM tarifas WHERE privada_id = $1', [nueva]);
       const [{ tit }] = await m.query('SELECT count(*)::int AS tit FROM titulares WHERE privada_id = $1', [nueva]);
       return { p, t, tit };
     });
-    expect(resultado).toEqual({ p: { m: ['efectivo', 'tarjeta', 'transferencia'], o: 'tarjeta', tope: 6 }, t: 1, tit: 0 });
+    expect(resultado).toEqual({ p: { m: ['efectivo', 'tarjeta', 'transferencia'], o: 'tarjeta', tope: 6, tel: '8710000099' }, t: 1, tit: 0 });
     await expect(probar(ds, op, (m) => m.query('SELECT copiar_configuracion($1, $2)', [norte, poniente]))).rejects.toThrow(/misma empresa/);
     expect(otraEmpresaDemo).toBeDefined();
+  });
+
+  it('003: telefono_emergencia solo admite 10 dígitos o nulo', async () => {
+    const op = { empresaId: null, privadas: [], rol: 'operador' } as const;
+    const poner = (tel: string | null) => probar(ds, op, (m) => m.query('UPDATE privadas SET telefono_emergencia = $2 WHERE id = $1', [sur, tel]));
+    await expect(poner('8710000099')).resolves.toBeDefined();
+    await expect(poner(null)).resolves.toBeDefined();
+    for (const mal of ['', '871000009', '87100000999', '871000009a']) await expect(poner(mal)).rejects.toThrow(/privadas_telefono_emergencia_ck/);
   });
 });
