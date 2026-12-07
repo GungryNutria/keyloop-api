@@ -1,36 +1,51 @@
-import type { TicketDetalleDto } from '../cobro.dto';
+import type { RenglonVistaDto } from '../cobro.dto';
 
 export type FormatoTicket = 'carta' | '80mm';
 
-/** La única fuente de datos de los renderizadores del PDF (plan.md §Ticket en PDF). */
+export interface CampoTicket {
+  etiqueta: string;
+  valor: string;
+}
+
+/** La cuadrícula de 12 meses (enero a diciembre) y el renglón "Periodo" que la desambigua con años (FX-9.3). */
+export interface PeriodoTicket {
+  texto: string;
+  marcados: boolean[];
+}
+
+/**
+ * La única fuente de datos de los renderizadores del PDF (plan.md §Ticket). Los bloques que van vacíos (`null`, `[]`) no se
+ * dibujan y no dejan hueco (REQ-34).
+ */
 export interface TicketImprimible {
   formato: FormatoTicket;
   privada: string;
-  /** PNG: en color para `carta`, monocromo para `80mm`; nulo si no hay logo. */
+  /** PNG: en color para `carta`, monocromo para `80mm`; nulo si no hay logo (entonces va "InnovAccess" en texto). */
   logo: Buffer | null;
   folio: number | null;
   fecha: string;
   /** Momento del cobro: fija las fechas del PDF para que reimprimir dé exactamente el mismo archivo. */
   creadoEn: Date;
-  titular: { nombre: string; domicilio: string | null; telefono: string | null };
-  metodo: string;
-  referencia: string | null;
-  numeroDeTags: number;
-  /** Una línea por renglón de cobro y por concepto. */
-  lineas: { concepto: string; detalle: string; importe: string }[];
-  subtotal: string;
-  ajuste: string | null;
-  descuento: string | null;
-  extras: string | null;
-  subtotalSinIva: string;
-  iva: string | null;
-  ivaTasa: string;
-  total: string;
-  observaciones: string | null;
-  cajero: string;
-  agradecimiento: string | null;
-  publicidad: string | null;
   anulado: boolean;
+  /** Bloque 3: según la variante del titular; sin datos vacíos ni teléfono provisional. */
+  datos: CampoTicket[];
+  metodo: string;
+  numeroDeTags: number;
+  /** `null` = no lleva la casilla (solo el residente la tiene); `true` = marcada. */
+  anualidad: boolean | null;
+  /** `null` = sin cuadrícula (escolar, TAGs con periodos distintos, más de 12 meses o sin meses). */
+  periodo: PeriodoTicket | null;
+  /** Escolar: ciclo y "Vigente hasta" en lugar de la cuadrícula. */
+  ciclo: CampoTicket[];
+  importes: CampoTicket[];
+  total: string;
+  /** Un renglón por TAG; con periodos distintos, cada uno con su periodo y año. */
+  tarjetas: string[];
+  observaciones: string[];
+  agradecimiento: string;
+  emergencia: string | null;
+  publicidad: string[];
+  cajero: string;
 }
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -47,26 +62,196 @@ export const mesLargo = (mes: string): string => `${MESES[Number(mes.slice(5, 7)
 /** `5 dic 2026` */
 export const fechaCorta = (f: string): string => `${Number(f.slice(8, 10))} ${MESES[Number(f.slice(5, 7)) - 1]} ${f.slice(0, 4)}`;
 
-const NOMBRE_METODO: Record<string, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
-
-export function lineasDeTicket(t: TicketDetalleDto): TicketImprimible['lineas'] {
-  return t.renglones.map((r) => {
-    const rango = r.desdeMes && r.hastaMes ? (r.desdeMes === r.hastaMes ? mesLargo(r.hastaMes) : `${mesLargo(r.desdeMes)} a ${mesLargo(r.hastaMes)}`) : '';
-    switch (r.tipo) {
-      case 'mensual':
-        return { concepto: `TAG ${r.numero}`, detalle: rango, importe: pesos(r.importeCentavos) };
-      case 'anual':
-        return { concepto: `TAG ${r.numero}`, detalle: `Anualidad ${rango}`, importe: pesos(r.importeCentavos) };
-      case 'ciclo':
-        return { concepto: `TAG ${r.numero}`, detalle: `Ciclo escolar hasta ${fechaCorta(r.vigenteHasta as string)}`, importe: pesos(r.importeCentavos) };
-      case 'nuevo_tag':
-        return { concepto: 'TAG nuevo', detalle: `${r.cantidad} × ${pesos(r.precioUnitarioCentavos)}`, importe: pesos(r.importeCentavos) };
-      case 'reposicion':
-        return { concepto: `Reposición${r.numero ? ` (TAG ${r.numero})` : ''}`, detalle: `${r.cantidad} × ${pesos(r.precioUnitarioCentavos)}`, importe: pesos(r.importeCentavos) };
-      default:
-        return { concepto: 'Porta tag', detalle: `${r.cantidad} × ${pesos(r.precioUnitarioCentavos)}`, importe: pesos(r.importeCentavos) };
-    }
-  });
+/** `dic 2026` o `oct a dic 2026` (con año en ambos extremos si cruza de año, como en `dic 2026 a feb 2027`). */
+export function rangoMeses(desde: string, hasta: string): string {
+  if (desde.slice(0, 7) === hasta.slice(0, 7)) return mesLargo(hasta);
+  return `${mesLargo(desde)} a ${mesLargo(hasta)}`.replace(/^(\S+) (\d{4}) a (\S+) \2$/, '$1 a $3 $2');
 }
 
+/** `871 000 0099`; los 10 dígitos con lada de 2 cifras (55, 33, 81) van en 2-4-4. */
+export function telefonoLegible(t: string): string {
+  const d = t.replace(/\D/g, '');
+  if (d.length !== 10) return t;
+  return ['55', '33', '81'].includes(d.slice(0, 2)) ? `${d.slice(0, 2)} ${d.slice(2, 6)} ${d.slice(6)}` : `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+}
+
+const NOMBRE_METODO: Record<string, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 export const nombreMetodo = (m: string): string => NOMBRE_METODO[m] ?? m;
+
+const indice = (mes: string): number => Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 1;
+
+/** Entrada de `armarTicket`: lo que el servicio leyó de la base, sin formato. */
+export interface EntradaTicket {
+  formato: FormatoTicket;
+  privada: string;
+  logo: Buffer | null;
+  folio: number | null;
+  fecha: string;
+  creadoEn: Date;
+  anulado: { fecha: string; motivo: string | null } | null;
+  titular: { tipo: string; nombre: string; razonSocial: string | null; escuela: string | null; alumno: string | null; celular: string | null };
+  domicilio: { calle: string; edificio: string | null; interior: string | null } | null;
+  fiscal: { rfc: string; razonSocial: string } | null;
+  metodo: string;
+  referencia: string | null;
+  renglones: RenglonVistaDto[];
+  /** Reposición: el TAG anterior (que lleva los meses) → el número nuevo con que se imprime. */
+  reemplazos: Map<string, string>;
+  /** TAGs que dio de alta este ticket (nuevo o reposición), por número. */
+  creados: string[];
+  /** Descripción corta del TAG ("Versa gris") por tagId. */
+  vehiculos: Map<string, string>;
+  /** Nombre del ciclo de los renglones `ciclo`. */
+  ciclo: string | null;
+  ajusteCentavos: number;
+  descuentoCentavos: number;
+  baseIvaCentavos: number;
+  ivaBp: number;
+  ivaCentavos: number;
+  totalCentavos: number;
+  observaciones: string | null;
+  cajero: string;
+  agradecimiento: string | null;
+  emergencia: string | null;
+  publicidad: string | null;
+}
+
+/** Los renglones del texto publicitario, tal como los escribió el administrador. */
+export const renglonesPublicidad = (texto: string | null): string[] =>
+  (texto ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+/** Arma el ticket de FX-9: variantes por tipo, regla de la cuadrícula y bloques vacíos fuera. */
+export function armarTicket(e: EntradaTicket): TicketImprimible {
+  const { titular: t } = e;
+  const esResidente = t.tipo === 'residente';
+  const esProveedor = t.tipo === 'proveedor';
+  const anuales = e.renglones.filter((r) => r.tipo === 'anual');
+  const mensuales = e.renglones.filter((r) => r.tipo === 'mensual');
+  const ciclos = e.renglones.filter((r) => r.tipo === 'ciclo');
+
+  // --- Bloque 3: datos del titular, según la variante ---
+  const datos: CampoTicket[] = [];
+  const dato = (etiqueta: string, valor: string | null | undefined) => {
+    if (valor && valor.trim()) datos.push({ etiqueta, valor: valor.trim() });
+  };
+  const razon = t.razonSocial ?? e.fiscal?.razonSocial ?? null;
+  if (esProveedor) {
+    dato('Razón social', razon ?? t.nombre);
+    dato('RFC', e.fiscal?.rfc);
+  } else {
+    dato('Nombre', t.nombre);
+    if (esResidente) {
+      dato('Calle', e.domicilio?.calle);
+      dato('Edificio', e.domicilio?.edificio);
+      dato('Int.', e.domicilio?.interior);
+      dato('Teléfono', t.celular ? telefonoLegible(t.celular) : null);
+    }
+    if (t.tipo === 'escolar') {
+      dato('Escuela', t.escuela);
+      dato('Alumno', t.alumno);
+    }
+    if (e.ivaCentavos > 0) {
+      dato('Razón social', razon);
+      dato('RFC', e.fiscal?.rfc);
+    }
+  }
+
+  // --- TAGs del ticket y su periodo (la reposición imprime el número nuevo) ---
+  interface TagImpreso { numero: string; desde: string | null; hasta: string | null; descripcion: string | null }
+  const porClave = new Map<string, TagImpreso>();
+  for (const r of e.renglones) {
+    if (!r.tagId || !r.numero) continue;
+    const numero = e.reemplazos.get(r.tagId) ?? r.numero;
+    const tag = porClave.get(numero) ?? { numero, desde: null, hasta: null, descripcion: e.vehiculos.get(r.tagId) ?? null };
+    if (['mensual', 'anual'].includes(r.tipo) && r.desdeMes && r.hastaMes) {
+      if (!tag.desde || indice(r.desdeMes) < indice(tag.desde)) tag.desde = r.desdeMes;
+      if (!tag.hasta || indice(r.hastaMes) > indice(tag.hasta)) tag.hasta = r.hastaMes;
+    }
+    porClave.set(numero, tag);
+  }
+  for (const numero of e.creados) if (!porClave.has(numero)) porClave.set(numero, { numero, desde: null, hasta: null, descripcion: null });
+  const tags = [...porClave.values()].sort((a, b) => a.numero.localeCompare(b.numero));
+  const conPeriodo = tags.filter((x) => x.desde && x.hasta);
+
+  // --- Regla de la cuadrícula (FX-9.3, REQ-32, AC-UX-19) ---
+  let periodo: PeriodoTicket | null = null;
+  const iguales = conPeriodo.length > 0 && conPeriodo.every((x) => x.desde === conPeriodo[0].desde && x.hasta === conPeriodo[0].hasta);
+  if (ciclos.length === 0 && iguales) {
+    const { desde, hasta } = conPeriodo[0] as { desde: string; hasta: string };
+    const n = indice(hasta) - indice(desde) + 1;
+    if (n >= 1 && n <= 12) {
+      const marcados = Array<boolean>(12).fill(false);
+      for (let i = 0; i < n; i++) marcados[(Number(desde.slice(5, 7)) - 1 + i) % 12] = true;
+      periodo = { texto: rangoMeses(desde, hasta), marcados };
+    }
+  }
+
+  const tarjetas = tags.map((x) => {
+    const adicional = t.tipo === 'escolar' && t.alumno ? `Hijo: ${t.alumno}` : x.descripcion;
+    const texto = [x.numero, adicional].filter(Boolean).join(' · ');
+    return !periodo && x.desde && x.hasta ? `${texto} · ${rangoMeses(x.desde, x.hasta)}` : texto;
+  });
+
+  // --- Escolar: ciclo y "Vigente hasta" en lugar de la cuadrícula ---
+  const ciclo: CampoTicket[] = [];
+  if (ciclos.length > 0) {
+    if (e.ciclo) ciclo.push({ etiqueta: 'Ciclo escolar', valor: e.ciclo });
+    const hasta = ciclos.map((r) => r.vigenteHasta).filter((x): x is string => !!x).sort().pop();
+    if (hasta) ciclo.push({ etiqueta: 'Vigente hasta', valor: fechaCorta(hasta) });
+  }
+
+  // --- Bloque 6: importes, de modo que su suma es el total ---
+  const suma = (rs: RenglonVistaDto[]) => rs.reduce((s, r) => s + r.importeCentavos, 0);
+  const importes: CampoTicket[] = [];
+  const importe = (etiqueta: string, centavos: number, signo = '') => importes.push({ etiqueta, valor: `${signo}${pesos(centavos)}` });
+  if (anuales.length > 0) importe(`Anualidad x${anuales.length}`, suma(anuales));
+  if (mensuales.length > 0) {
+    const n = mensuales.reduce((s, r) => s + (r.mesesCubiertos ?? r.mesesCobrados ?? 0), 0);
+    importe(periodo && n > 0 ? `${n} ${n === 1 ? 'mensualidad' : 'mensualidades'}` : 'Mensualidades', suma(mensuales));
+  }
+  if (ciclos.length > 0) importe('Ciclo escolar', suma(ciclos));
+  if (e.ajusteCentavos > 0) importe('Otros o anterior', e.ajusteCentavos);
+  const extra = (tipo: string, etiqueta: string) => {
+    const rs = e.renglones.filter((r) => r.tipo === tipo);
+    if (rs.length === 0) return;
+    const cantidad = rs.reduce((s, r) => s + r.cantidad, 0);
+    importe(cantidad > 1 ? `${etiqueta} x${cantidad}` : etiqueta, suma(rs));
+  };
+  extra('nuevo_tag', 'TAG nuevo');
+  extra('porta_tag', 'Porta tag');
+  extra('reposicion', 'Reposición');
+  if (e.descuentoCentavos > 0) importe('Descuento', e.descuentoCentavos, '-');
+  if (e.ivaCentavos > 0) {
+    importe('Subtotal', e.baseIvaCentavos);
+    importe(`IVA ${e.ivaBp / 100}%`, e.ivaCentavos);
+  }
+
+  const observaciones = [
+    ...(e.observaciones ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean),
+    ...(e.anulado ? [`Anulado ${e.anulado.fecha}`, ...(e.anulado.motivo ? [`Motivo: ${e.anulado.motivo}`] : [])] : []),
+  ];
+
+  return {
+    formato: e.formato,
+    privada: e.privada,
+    logo: e.logo,
+    folio: e.folio,
+    fecha: e.fecha,
+    creadoEn: e.creadoEn,
+    anulado: !!e.anulado,
+    datos,
+    metodo: `${nombreMetodo(e.metodo)}${e.referencia ? ` · ref. ${e.referencia}` : ''}`,
+    numeroDeTags: tags.length,
+    anualidad: esResidente ? anuales.length > 0 : null,
+    periodo,
+    ciclo,
+    importes,
+    total: pesos(e.totalCentavos),
+    tarjetas,
+    observaciones,
+    agradecimiento: e.agradecimiento?.trim() || '¡Muchas gracias por tu pago!',
+    emergencia: e.emergencia ? telefonoLegible(e.emergencia) : null,
+    publicidad: renglonesPublicidad(e.publicidad),
+    cajero: e.cajero,
+  };
+}

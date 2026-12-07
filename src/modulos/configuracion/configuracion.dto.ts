@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
 
 export type MetodoPago = 'efectivo' | 'tarjeta' | 'transferencia';
 
@@ -19,12 +19,21 @@ export class CategoriasCargaDto {
   @IsOptional() @IsObject() nombre?: Record<string, string>;
 }
 
+/** UX-T4: el espacio publicitario cabe en el rollo como máximo en 6 renglones de 40 caracteres. */
+export const RENGLONES_PUBLICIDAD = 6;
+export const CARACTERES_PUBLICIDAD = 40;
+const SALTO = /\r?\n/;
+const publicidadValida = (v: unknown): boolean =>
+  v === null || v === undefined || (typeof v === 'string' && v.trim().split(SALTO).length <= RENGLONES_PUBLICIDAD && v.split(SALTO).every((l) => l.trim().length <= CARACTERES_PUBLICIDAD));
+export const TextoPublicitario = () =>
+  ValidateBy({ name: 'textoPublicitario', validator: { validate: publicidadValida, defaultMessage: () => `textoPublicitario admite hasta ${RENGLONES_PUBLICIDAD} renglones de ${CARACTERES_PUBLICIDAD} caracteres` } });
+
 export class EditarConfiguracionDto {
   @IsOptional() @IsInt() @Min(0) @Max(12) mesesGracia?: number;
   @IsOptional() @IsInt() @Min(0) @Max(60) diasAviso?: number;
   @IsOptional() @IsIn(['carta', '80mm']) formatoTicket?: 'carta' | '80mm';
   @IsOptional() @IsString() @MaxLength(300) textoAgradecimiento?: string;
-  @IsOptional() @IsString() @MaxLength(300) textoPublicitario?: string;
+  @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string;
   /** REQ-34: 10 dígitos; `null` o `''` lo vacía (no se imprime). */
   @ValidateIf((o: EditarConfiguracionDto) => o.telefonoEmergencia !== undefined && o.telefonoEmergencia !== null && o.telefonoEmergencia !== '')
   @Matches(/^\d{10}$/, { message: 'telefonoEmergencia debe tener 10 dígitos' })
@@ -64,4 +73,12 @@ export class ConsultaLogoDto {
 
 export class AmbitoLogoDto {
   @IsIn(['empresa', 'privada']) ambito!: 'empresa' | 'privada';
+}
+
+/** Cuerpo de `POST /configuracion/ticket/vista-previa`: lo que no viene sale como está guardado; `null` o `''` lo quita. */
+export class VistaPreviaTicketDto {
+  @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string | null;
+  @ValidateIf((o: VistaPreviaTicketDto) => o.telefonoEmergencia !== undefined && o.telefonoEmergencia !== null && o.telefonoEmergencia !== '')
+  @Matches(/^\d{10}$/, { message: 'telefonoEmergencia debe tener 10 dígitos' })
+  telefonoEmergencia?: string | null;
 }

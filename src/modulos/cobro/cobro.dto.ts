@@ -166,6 +166,10 @@ export class ConsultaTicketsDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) tamano?: number;
 }
 
+export class ConsultaPdfDto {
+  @IsOptional() @IsIn(['80mm', 'carta']) formato?: '80mm' | 'carta';
+}
+
 export class TicketFilaDto {
   id!: string;
   folio!: number | null;
