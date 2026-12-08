@@ -12,9 +12,8 @@ export interface Tarifa {
   nuevoTag: Centavos;
   reposicion: Centavos;
   portaTag: Centavos;
-  /** Meses que se cobran en la anualidad (12 por omisión; el administrador puede bajarlos). */
+  /** Meses que se cobran en la anualidad con efectivo o transferencia (el administrador puede bajarlos; con tarjeta siempre se cobran 12, REQ-50). */
   anualidadMesesCobrados: number;
-  /** Si la anualidad pagada con tarjeta pierde la promoción. */
   ivaBp: number;
 }
 
