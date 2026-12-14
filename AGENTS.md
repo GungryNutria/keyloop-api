@@ -44,6 +44,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - Un único parcial (p. ej. `calles_nombre_uq ... WHERE estado = 'activa'`) hace fallar `ON CONFLICT (cols)` sin su predicado ("no unique or exclusion constraint matching") → Do instead: pasa `orUpdate(cols, conflicto, { indexPredicate: "estado = 'activa'" })` o `ON CONFLICT (...) WHERE <predicado>`.
 - Migración nueva ⇒ regístrala en las listas explícitas de `test/global-setup.ts`, `test/arranque.e2e-spec.ts` y `test/sembrar-f1.e2e-spec.ts` (si falta, toda la integración cae: las entidades mapean columnas inexistentes) → Do instead: agrega la clase (import + lista, en orden) a las tres en el mismo cambio.
 - `test:integracion` usa `dist/` y `nest build` borra `dist/` (`deleteOutDir`); compilar en paralelo rompe pruebas a la mitad → Do instead: `npm run build` antes de `npm run test:integracion`.
+- Los ids `alta:<i>` de la vista previa nunca salen en respuestas ni en `detalles` de error → Do instead: tradúcelos a `tagIndiceAlta` (como `vista()` y `calcular()` en `cobro.service.ts`).
 - El contenedor corre las migraciones al arrancar (`node dist/migrar.js && node dist/main.js`); si una falla, la API no arranca → Do instead: prueba toda migración con `test:integracion` antes de mergear.
 
 ## Review

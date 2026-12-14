@@ -140,7 +140,11 @@ export class SolicitudesService {
     const tamano = q.tamano ?? 50;
     const filas = await lista.orderBy('x.creadoEn', 'DESC').addOrderBy('x.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getMany();
     const pendientes = await base().andWhere("x.estado = 'pendiente'").getCount();
+    return { pendientes, items: await this.armar(filas) };
+  }
 
+  /** Las filas como `SolicitudDto`, con sus personas, ticket, TAG, efecto de la anulación y detalle del descuento. */
+  private async armar(filas: Solicitud[]): Promise<SolicitudDto[]> {
     const usuarios = await this.m.find(Usuario, { where: { id: In([...new Set(filas.flatMap((f) => [f.solicitadaPor, f.resueltaPor, f.registroDineroPor]).filter((x): x is string => !!x))]) } });
     const tickets = await this.m.find(Ticket, { where: { id: In(filas.map((f) => f.ticketId).filter((x): x is string => !!x)) } });
     const tags = await this.m.find(Tag, { where: { id: In(filas.map((f) => f.tagId).filter((x): x is string => !!x)) } });
@@ -156,17 +160,28 @@ export class SolicitudesService {
         if (!(e instanceof ErrorApi) || e.getStatus() !== 409) throw e;
       }
     }
-    return {
-      pendientes,
-      items: filas.map((f): SolicitudDto => ({
-        id: f.id, tipo: f.tipo as SolicitudDto['tipo'], estado: f.estado as SolicitudDto['estado'], ticketId: f.ticketId,
-        ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null,
-        motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
-        resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
-        regresos: regresos.get(f.id) ?? [],
-        autorizable: f.estado === 'pendiente' && this.razonNoAutorizable(f, usuarios.find((u) => u.id === f.registroDineroPor)?.rol) === null,
-      })),
+    // Spec 006 (R-6): alcance y TAGs del descuento libre, con su número.
+    const descuentoDe = (f: Solicitud) => (f.tipo === 'descuento_libre' ? tickets.find((t) => t.id === f.ticketId)?.descuentoDetalle ?? null : null);
+    const idsDescuento = filas.flatMap((f) => {
+      const d = descuentoDe(f);
+      return d?.alcance === 'tags' ? d.tags.map((x) => x.tagId) : [];
+    });
+    const tagsDescuento = idsDescuento.length ? await this.m.find(Tag, { where: { id: In([...new Set(idsDescuento)]) } }) : [];
+    const descuento = (f: Solicitud): SolicitudDto['descuento'] => {
+      const d = descuentoDe(f);
+      if (!d) return null;
+      const porTag = d.alcance === 'tags' ? d.tags : [];
+      return { alcance: d.alcance, tags: porTag.map((x) => ({ tagId: x.tagId, numero: tagsDescuento.find((t) => t.id === x.tagId)?.numero ?? '', montoCentavos: x.centavos })) };
     };
+    return filas.map((f): SolicitudDto => ({
+      id: f.id, tipo: f.tipo as SolicitudDto['tipo'], estado: f.estado as SolicitudDto['estado'], ticketId: f.ticketId,
+      ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, ticketEstado: tickets.find((t) => t.id === f.ticketId)?.estado ?? null,
+      tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null, montoCentavos: f.montoCentavos, descuento: descuento(f),
+      motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
+      resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
+      regresos: regresos.get(f.id) ?? [],
+      autorizable: f.estado === 'pendiente' && this.razonNoAutorizable(f, usuarios.find((u) => u.id === f.registroDineroPor)?.rol) === null,
+    }));
   }
 
   // --- resolver ---
@@ -197,10 +212,16 @@ export class SolicitudesService {
 
   async aprobar(id: string, dto: AprobarDto): Promise<SolicitudDto> {
     const sol = await this.paraResolver(id, dto.credenciales);
+    if (sol.tipo === 'activacion_reposicion') throw ACTIVACION_RETIRADA();
     if (sol.tipo === 'anulacion') await this.anular(sol);
-    else if (sol.tipo === 'activacion_reposicion') throw ACTIVACION_RETIRADA();
-    else throw new ErrorApi(422, 'FUNCION_NO_DISPONIBLE', 'El descuento libre llega en una fase posterior.');
     await this.cerrar(sol, 'aprobada', null);
+    if (sol.tipo === 'descuento_libre') {
+      // Spec 006 (R-5): el cobro ya se hizo con el descuento; aprobar solo cierra la solicitud y lo deja en la bitácora.
+      await this.bitacora.registrar({
+        entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'aprobar', antes: { estado: 'pendiente' },
+        despues: { estado: 'aprobada', ticketId: sol.ticketId, montoCentavos: sol.montoCentavos }, motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId,
+      });
+    }
     return this.una(id);
   }
 
@@ -217,9 +238,10 @@ export class SolicitudesService {
     await this.m.update(Solicitud, { id: sol.id }, { estado, resueltaPor: s.usuarioId, resueltaEn: new Date(), motivoRechazo, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
   }
 
+  /** La solicitud por su id (no entre las más recientes de la bandeja: R-7). */
   private async una(id: string): Promise<SolicitudDto> {
-    const r = await this.listar({ pagina: 1, tamano: 200 });
-    return r.items.find((x) => x.id === id) as SolicitudDto;
+    const f = await this.m.findOneByOrFail(Solicitud, { id, privadaId: this.privadaId });
+    return (await this.armar([f]))[0];
   }
 
   // --- anulación aprobada ---

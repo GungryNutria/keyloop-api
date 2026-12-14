@@ -31,8 +31,8 @@ describe('cuadre de cuentas (AC-33, RNF-7)', () => {
     await cobrar({ titularId: ana, metodo: 'tarjeta', renglones: [{ tagId: tag('10000003'), esquema: 'anual' }] }, 108000);
     await cobrar({ titularId: jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 3 }] }, 34500);
     await cobrar({ titularId: maria, alta: { tags: [{ numero: '10000005' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1, portaTag: 1 } }, 32000);
-    const desc = (await e.api('caja.norte').get(`${V}/descuentos`)).body.find((d: { nombre: string }) => d.nombre === 'Demo 10 %').id;
-    await cobrar({ titularId: jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 2 }], descuento: { descuentoId: desc }, ajuste: { montoCentavos: 500, motivo: 'prueba' } }, 23000 - 2300 + 500);
+    // spec 006: el descuento es libre (en pesos, con justificación); el cuadre B-2 se conserva
+    await cobrar({ titularId: jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 2 }], descuento: { alcance: 'total', montoCentavos: 2300, motivo: 'prueba' }, ajuste: { montoCentavos: 500, motivo: 'prueba' } }, 23000 - 2300 + 500);
     await cobrar({ titularId: luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-07-31' }] }, 20000);
     // AC-16: se anula el ticket de AC-40
     await anular(t40.id);

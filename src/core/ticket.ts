@@ -1,4 +1,4 @@
-import { aplicarBp, Centavos, ivaCentavos } from './dinero';
+import { Centavos, ivaCentavos } from './dinero';
 import { ErrorNegocio } from './errores';
 import { estadoCobranza } from './estado-cobranza';
 import {
@@ -41,12 +41,13 @@ export interface Extra {
   tagId?: string;
 }
 
-export interface DescuentoCatalogo {
-  tipo: 'monto' | 'porcentaje';
-  /** Centavos si es `monto`; puntos base si es `porcentaje`. */
-  valor: number;
-  aplicaA: 'mensualidades' | TipoExtra;
-}
+/**
+ * Descuento libre en pesos (spec 006, R-2): del total o por TAG, siempre con justificación. El cobro con descuento genera
+ * una solicitud `descuento_libre` que se aprueba después; el núcleo solo hace la cuenta y aplica los topes (R-3).
+ */
+export type DescuentoLibre =
+  | { alcance: 'total'; centavos: Centavos; motivo?: string }
+  | { alcance: 'tags'; porTag: { tagId: string; centavos: Centavos }[]; motivo?: string };
 
 export interface BorradorTicket {
   renglones: RenglonCobro[];
@@ -55,7 +56,7 @@ export interface BorradorTicket {
   requiereFactura?: boolean;
   /** Solo positivo (REQ-62); con motivo obligatorio. */
   ajuste?: { centavos: Centavos; motivo?: string };
-  descuento?: DescuentoCatalogo;
+  descuento?: DescuentoLibre;
 }
 
 export interface ContextoCobro {
@@ -255,6 +256,38 @@ function precioExtra(tarifa: Tarifa, tipo: TipoExtra): Centavos {
   return tipo === 'nuevo_tag' ? tarifa.nuevoTag : tipo === 'reposicion' ? tarifa.reposicion : tarifa.portaTag;
 }
 
+const suma = (ls: RenglonCalculado[]): Centavos => ls.reduce((s, l) => s + l.importeCentavos, 0);
+
+/**
+ * Monto del descuento libre (spec 006, R-3). Nunca topa en silencio: si se pasa, 422 DESCUENTO_EXCEDE con el máximo.
+ * `lineasTag` son solo renglones mensual, anual o ciclo (la reposición no cuenta en "por TAG"); `topeTotal` es
+ * mensualidades + ajuste + extras antes de IVA. El total final debe quedar > 0 (D-1), así que la base conserva al menos 1 centavo.
+ */
+function montoDescuento(d: DescuentoLibre | undefined, lineasTag: RenglonCalculado[], topeTotal: Centavos): Centavos {
+  if (!d) return 0;
+  if (!d.motivo?.trim()) throw new ErrorNegocio('MOTIVO_REQUERIDO', 'El descuento necesita una justificación.');
+  const montos = d.alcance === 'total' ? [d.centavos] : d.porTag.map((x) => x.centavos);
+  if (montos.length === 0 || montos.some((c) => !Number.isInteger(c) || c < 1)) {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Cada monto de descuento debe ser un entero de 1 centavo o más.');
+  }
+  if (d.alcance === 'tags') {
+    const vistos = new Set<string>();
+    for (const x of d.porTag) {
+      const propias = lineasTag.filter((l) => l.tagId === x.tagId);
+      if (propias.length === 0 || vistos.has(x.tagId)) {
+        throw new ErrorNegocio('DESCUENTO_TAG_INVALIDO', 'Cada TAG con descuento debe pagar mensualidad, anualidad o ciclo en este ticket, y una sola vez.', { tagId: x.tagId });
+      }
+      vistos.add(x.tagId);
+      const tope = suma(propias);
+      if (x.centavos > tope) throw new ErrorNegocio('DESCUENTO_EXCEDE', 'El descuento del TAG pasa de lo que paga ese TAG.', { tagId: x.tagId, maximoCentavos: tope });
+    }
+  }
+  const total = montos.reduce((s, c) => s + c, 0);
+  const maximo = Math.max(0, topeTotal - 1);
+  if (total > maximo) throw new ErrorNegocio('DESCUENTO_EXCEDE', 'El descuento no puede dejar el total del ticket en cero.', { maximoCentavos: maximo });
+  return total;
+}
+
 /**
  * Cuenta de un ticket (REQ-58, REQ-59, REQ-96, REQ-98, D-8). La hace siempre el servidor con esta función.
  * Lanza ErrorNegocio con los códigos de plan.md §Contratos.
@@ -293,15 +326,14 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
     throw new ErrorNegocio('MOTIVO_REQUERIDO', 'El ajuste necesita un motivo.');
   }
 
-  const suma = (ls: RenglonCalculado[]): Centavos => ls.reduce((s, l) => s + l.importeCentavos, 0);
   const mensualidades = suma(lineasTag);
-  const d = borrador.descuento;
-  const baseDescuento = d ? (d.aplicaA === 'mensualidades' ? mensualidades : suma(lineasExtra.filter((l) => l.tipo === d.aplicaA))) : 0;
-  const descuento = d ? Math.min(baseDescuento, d.tipo === 'monto' ? d.valor : aplicarBp(baseDescuento, d.valor)) : 0;
+  const extrasBruto = suma(lineasExtra);
+  const descuento = montoDescuento(borrador.descuento, lineasTag, mensualidades + ajuste + extrasBruto);
 
-  const descuentoEnMensualidades = d?.aplicaA === 'mensualidades' ? descuento : 0;
-  const subtotal = mensualidades + ajuste - descuentoEnMensualidades;
-  const extrasTotal = suma(lineasExtra) - (descuento - descuentoEnMensualidades);
+  // El descuento resta primero del subtotal (mensualidades + ajuste) y lo que sobre, de los extras; nada queda negativo.
+  const descuentoEnSubtotal = Math.min(descuento, mensualidades + ajuste);
+  const subtotal = mensualidades + ajuste - descuentoEnSubtotal;
+  const extrasTotal = extrasBruto - (descuento - descuentoEnSubtotal);
   const baseIva = subtotal + extrasTotal;
   const iva = borrador.requiereFactura ? ivaCentavos(baseIva, tarifa.ivaBp) : 0;
   const total = baseIva + iva;
