@@ -87,4 +87,73 @@ describe('calles y unidades (AC-102, AC-103, REQ-111 a REQ-113)', () => {
     expect([choca.status, choca.body.codigo]).toEqual([409, 'UNIDAD_DUPLICADA']);
   });
 
+  describe('spec 004: baja y edición de calles', () => {
+    const admin = () => e.api('admin.demo');
+    const nombres = async () => (await e.api('caja.norte').get(`${V}/calles`)).body.map((c: { nombre: string }) => c.nombre);
+    const bitacora = async (id: string) => (await admin().get(`${V}/bitacora?entidad=calle&entidadId=${id}`)).body.items;
+    // AC-102 deja al administrador en Demo Sur; estas pruebas son de Demo Norte (donde cobra caja.norte).
+    beforeAll(async () => {
+      await admin().put(`${V}/sesion/privada`, { privadaId: e.ids.privadas.norte });
+    });
+
+    it('AC-1: una calle sin unidades se da de baja (200) y deja de listarse; repetir la baja es 404', async () => {
+      const c = (await admin().post(`${V}/calles`, { nombre: 'Calle Efímera', claveCorta: 'EFI' })).body;
+      expect(await nombres()).toContain('Calle Efímera');
+      const r = await admin().post(`${V}/calles/${c.id}/baja`);
+      expect([r.status, r.body]).toEqual([200, { id: c.id, nombre: 'Calle Efímera', claveCorta: 'EFI' }]);
+      expect(await nombres()).not.toContain('Calle Efímera');
+      expect((await bitacora(c.id))[0]).toMatchObject({ accion: 'baja', antes: { estado: 'activa' }, despues: { estado: 'baja' } });
+      const otra = await admin().post(`${V}/calles/${c.id}/baja`);
+      expect([otra.status, otra.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
+      expect((await admin().patch(`${V}/calles/${c.id}`, { nombre: 'Revivida' })).status).toBe(404);
+    });
+
+    it('AC-2: una calle con 1 unidad activa responde 409 CALLE_CON_UNIDADES con detalles.unidades = 1 y no cambia', async () => {
+      const c = (await admin().post(`${V}/calles`, { nombre: 'Calle Ocupada', claveCorta: 'OCU' })).body;
+      expect((await e.api('caja.norte').post(`${V}/unidades`, { calleId: c.id, edificio: 'A', interior: '1' })).status).toBe(201);
+      const r = await admin().post(`${V}/calles/${c.id}/baja`);
+      expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'CALLE_CON_UNIDADES', { unidades: 1 }]);
+      expect(await nombres()).toContain('Calle Ocupada');
+      expect((await bitacora(c.id)).map((x: { accion: string }) => x.accion)).toEqual(['crear']);
+    });
+
+    it('AC-3: el cajero y el supervisor reciben 403 en la baja y en la edición', async () => {
+      for (const u of ['caja.norte', 'super.norte']) {
+        expect([u, (await e.api(u).post(`${V}/calles/${calleNorte}/baja`)).status]).toEqual([u, 403]);
+        expect([u, (await e.api(u).patch(`${V}/calles/${calleNorte}`, { nombre: 'X' })).status]).toEqual([u, 403]);
+      }
+      expect(await nombres()).toContain('Calle Uno');
+    });
+
+    it('AC-4: tras la baja el nombre se reutiliza y la calle en baja no recibe unidades (404)', async () => {
+      const vieja = (await admin().post(`${V}/calles`, { nombre: 'Calle Reciclada', claveCorta: 'REC' })).body;
+      expect((await admin().post(`${V}/calles/${vieja.id}/baja`)).status).toBe(200);
+      const nueva = await admin().post(`${V}/calles`, { nombre: 'calle  reciclada', claveCorta: 'REC2' });
+      expect(nueva.status).toBe(201);
+      expect(nueva.body.id).not.toBe(vieja.id);
+      expect((await admin().post(`${V}/calles`, { nombre: 'Calle Reciclada', claveCorta: 'REC3' })).body.codigo).toBe('CALLE_DUPLICADA'); // la activa sigue siendo única
+      const r = await e.api('caja.norte').post(`${V}/unidades`, { calleId: vieja.id, edificio: 'A', interior: '1' });
+      expect([r.status, r.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
+      expect((await e.api('caja.norte').post(`${V}/unidades`, { calleId: nueva.body.id, edificio: 'A', interior: '1' })).body.clave).toBe('REC2-A-1');
+    });
+
+    it('AC-5: con unidades no cambia la clave corta (409); cambiar el nombre actualiza la búsqueda de sus unidades', async () => {
+      const c = (await admin().post(`${V}/calles`, { nombre: 'Calle Antigua', claveCorta: 'ANT' })).body;
+      // Sin unidades la clave corta sí cambia.
+      expect((await admin().patch(`${V}/calles/${c.id}`, { claveCorta: 'ANX' })).body.claveCorta).toBe('ANX');
+      const u = (await e.api('caja.norte').post(`${V}/unidades`, { calleId: c.id, edificio: 'Torre Q', interior: '7' })).body;
+      expect(u.clave).toBe('ANX-Q-7');
+      const clave = await admin().patch(`${V}/calles/${c.id}`, { claveCorta: 'ZZZ' });
+      expect([clave.status, clave.body.codigo, clave.body.detalles]).toEqual([409, 'CALLE_CON_UNIDADES', { unidades: 1 }]);
+      expect((await admin().patch(`${V}/calles/${c.id}`, { claveCorta: 'anx' })).status).toBe(200); // misma clave: no es cambio
+      const unidadesDe = async (q: string) => (await e.api('caja.norte').get(`${V}/busqueda?q=${encodeURIComponent(q)}`)).body.resultados.filter((x: { tipo: string }) => x.tipo === 'unidad').map((x: { id: string }) => x.id);
+      expect(await unidadesDe('antigua q 7')).toEqual([u.id]);
+      const r = await admin().patch(`${V}/calles/${c.id}`, { nombre: 'Avenida Zafiro' });
+      expect([r.status, r.body.nombre, r.body.claveCorta]).toEqual([200, 'Avenida Zafiro', 'ANX']);
+      expect(await unidadesDe('zafiro q 7')).toEqual([u.id]);
+      expect(await unidadesDe('antigua q 7')).toEqual([]);
+      expect((await e.api('caja.norte').get(`${V}/unidades/${u.id}`)).body).toMatchObject({ clave: 'ANX-Q-7', calle: 'Avenida Zafiro' });
+    });
+  });
+
 });

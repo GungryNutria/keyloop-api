@@ -72,6 +72,11 @@ export class BajaDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 
+/** Nota visible al cobrar (spec 004, R-6); `""`, `null` o sin el campo la borran. */
+export class NotaTitularDto {
+  @IsOptional() @IsString() @MaxLength(300) nota?: string | null;
+}
+
 export class CrearVehiculoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
   @IsOptional() @IsString() @MaxLength(20) placas?: string;
@@ -202,6 +207,8 @@ export class TitularFichaDto {
   nivel!: string | null;
   dependenciaMotivo!: string | null;
   comentarios!: string | null;
+  /** Nota visible al cobrar (spec 004); `null` si no hay. */
+  nota!: string | null;
   unidad!: UnidadResumenDto | null;
   vehiculos!: VehiculoVistaDto[];
   tags!: TagVistaDto[];

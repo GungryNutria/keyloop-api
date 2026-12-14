@@ -19,6 +19,7 @@ describe('frases del historial (REQ-47)', () => {
     [fila('ticket', 'anular', { entidadId: 'otro', despues: { folio: 7 } }), 'Ticket 7 anulado'],
     [fila('titular', 'editar', { despues: { nombre: 'x', razonSocial: 'y' } }), 'Cambio de datos: nombre, razón social'],
     [fila('titular', 'completar', { despues: { celular: '8710000001' } }), 'Dato completado: celular'],
+    [fila('titular', 'nota', { antes: { nota: null }, despues: { nota: 'Paga con transferencia' } }), 'Nota actualizada'],
     [fila('vehiculo', 'crear', { despues: { marcaModelo: 'Auto', placas: null } }), 'Vehículo agregado: Auto'],
     [fila('vehiculo', 'editar', { entidadId: 'v1' }), 'Cambio de vehículo Auto ABC'],
     [fila('documento', 'abrir'), 'Documento abierto'],

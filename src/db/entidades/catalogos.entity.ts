@@ -26,6 +26,10 @@ export class Calle extends Operativa {
 
   @Column('text')
   claveCorta!: string;
+
+  /** `baja` = eliminada (spec 004): no se lista ni se usa para unidades nuevas; su nombre queda libre. */
+  @Column({ type: 'text', default: 'activa' })
+  estado!: string;
 }
 
 /** Una fila por versión de precios (REQ-94). */
