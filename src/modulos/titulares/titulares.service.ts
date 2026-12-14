@@ -373,8 +373,10 @@ export class TitularesService {
   /** Spec 004, R-6: la escriben los tres roles; un titular en baja no la cambia (409 `TITULAR_EN_BAJA`). */
   async nota(id: string, d: NotaTitularDto): Promise<TitularFichaDto> {
     const t = await this.titular(id);
-    this.exigirActivo(t);
+    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede cambiar su nota.');
     const nota = textoONulo(d.nota);
+    // `@MaxLength` no cuenta los selectores de variación (U+FE0F) y el CHECK (`char_length`) sí: se cuenta por código, como Postgres.
+    if (nota !== null && [...nota].length > 300) this.lanzar([{ campo: 'nota', codigo: 'invalido', mensaje: 'La nota admite hasta 300 caracteres.' }]);
     await this.m.update(Titular, { id }, { nota, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'nota', antes: { nota: t.nota }, despues: { nota } });
     return this.ficha(id);

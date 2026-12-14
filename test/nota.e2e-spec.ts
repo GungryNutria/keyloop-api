@@ -30,6 +30,10 @@ describe('nota del titular (spec 004: R-6, AC-9)', () => {
     expect([r.status, r.body.campos?.[0]?.campo]).toEqual([400, 'nota']);
     expect((await ficha(maria)).nota).toBe('a'.repeat(300));
     expect((await nota('caja.norte', maria, { nota: 5 })).status).toBe(400);
+    // 300 "❤️" pasan @MaxLength (no cuenta U+FE0F) pero son 600 para char_length: 400, no 500 del CHECK.
+    const emojis = await nota('caja.norte', maria, { nota: '❤️'.repeat(300) });
+    expect([emojis.status, emojis.body.codigo, emojis.body.campos?.[0]?.campo]).toEqual([400, 'VALIDACION', 'nota']);
+    expect((await ficha(maria)).nota).toBe('a'.repeat(300));
   });
 
   it('AC-9: "", solo espacios y null borran la nota', async () => {
@@ -46,7 +50,7 @@ describe('nota del titular (spec 004: R-6, AC-9)', () => {
     const visita = e.ids.titulares.visita;
     expect((await e.api('super.norte').post(`${V}/titulares/${visita}/baja`, { motivo: 'prueba de nota' })).status).toBe(200);
     const r = await nota('caja.norte', visita, { nota: 'no debe guardarse' });
-    expect([r.status, r.body.codigo]).toEqual([409, 'TITULAR_EN_BAJA']);
+    expect([r.status, r.body.codigo, r.body.mensaje]).toEqual([409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede cambiar su nota.']);
     expect((await ficha(visita)).nota).toBeNull();
     expect((await nota('caja.sur', e.ids.titulares.luis, { nota: 'x' })).status).toBe(404);
   });
