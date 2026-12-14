@@ -19,7 +19,7 @@ import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, Ticket
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { TitularesService } from '../titulares/titulares.service';
-import { bloquearCasa, espejarCasa, modalidadCobro, TagCubierto, vistaTagsCubiertos } from '../unidades/casa';
+import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
 import type {
   AvisoPropuestaDto, BorradorDto, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
@@ -188,22 +188,23 @@ export class CobroService {
       repuestos.add(r.tagAnteriorId);
     });
 
-    // 1. Filas que se bloquean, antes de leerlas: primero el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
+    // 1. Filas que se bloquean, antes de leerlas. Spec 008 (F-3): la privada FOR SHARE va primero; con ella se relee la modalidad y
+    // nadie la cambia hasta el fin de la transacción (el cambio de modalidad toma la privada FOR NO KEY UPDATE antes que las casas).
+    if ((await modalidadBloqueada(this.m, this.privadaId)) !== modalidad) {
+      throw new ErrorApi(409, 'MODALIDAD_CAMBIO', 'La modalidad de cobro de la privada cambió mientras se armaba el ticket; vuelve a armarlo.');
+    }
+    // Después el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
     // lo bloquea FOR UPDATE antes que a sus TAGs), luego los TAGs del borrador. Mismo orden que la conversión: sin deadlock.
     const existente = d.titularId
       ? await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId }).getOne()
       : null;
     if (d.titularId && !existente) throw NO_ENCONTRADO();
-    // Spec 008 (R-7): en cobro por casa, la casa del titular (FOR UPDATE) y sus TAGs cubiertos (ORDER BY id) van entre el titular y
+    // Spec 008 (R-7): en cobro por casa, la casa del titular (FOR NO KEY UPDATE) y sus TAGs cubiertos (ORDER BY id) van entre el titular y
     // los TAGs del borrador. Dos titulares de la misma casa se serializan en la casa: ninguno espeja sobre un pago que no vio.
     const titularCasa = existente ?? { tipo: d.alta?.titular?.tipo ?? '', estado: 'activo', unidadId: d.alta?.titular?.unidadId ?? null };
     const casaId = modalidad === 'por_unidad' && titularCasa.tipo === 'residente' && titularCasa.estado === 'activo' ? titularCasa.unidadId : null;
     const casa = casaId ? await bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : null;
     await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
-    // Con las filas ya bloqueadas se vuelve a leer la modalidad: un cambio de modalidad que terminó mientras se esperaba no se cuela.
-    if ((await modalidadCobro(this.m, this.privadaId)) !== modalidad) {
-      throw new ErrorApi(409, 'MODALIDAD_CAMBIO', 'La modalidad de cobro de la privada cambió mientras se armaba el ticket; vuelve a armarlo.');
-    }
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;

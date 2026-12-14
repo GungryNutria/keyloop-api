@@ -10,7 +10,7 @@ import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
+import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
 import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, InicializacionCasasDto, MetodoPago } from './configuracion.dto';
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
@@ -78,13 +78,15 @@ export class ConfiguracionService {
       cambios.metodoPagoOmision = dto.metodosPago.porOmision;
     }
     const s = this.contexto.sesion();
-    // Spec 008 (P-13): las casas (por id) y sus TAGs se bloquean antes de cambiar la modalidad; un cobro en curso termina primero y
-    // uno que leyó la modalidad vieja la vuelve a leer con sus filas bloqueadas (409 MODALIDAD_CAMBIO).
+    // Spec 008 (P-13): la privada (FOR NO KEY UPDATE) y luego las casas (por id) se bloquean antes de cambiar la modalidad. Los cobros
+    // y anulaciones leen la modalidad con la privada FOR SHARE como primer bloqueo: uno en curso termina primero y uno que llega
+    // después espera y ve la modalidad nueva. La modalidad se escribe antes de inicializar: `espejarCasa` solo escribe en por_unidad.
     let inicializacion: InicializacionCasasDto | null = null;
-    if (dto.modalidadCobro !== undefined && dto.modalidadCobro !== actual.modalidadCobro) {
-      const m = this.contexto.manager();
+    const m = this.contexto.manager();
+    if (dto.modalidadCobro !== undefined && dto.modalidadCobro !== (await bloquearPrivada(m, actual.id))) {
       const unidades = await bloquearUnidades(m, actual.id);
       cambios.modalidadCobro = dto.modalidadCobro;
+      await m.update(Privada, { id: actual.id }, { modalidadCobro: dto.modalidadCobro });
       if (dto.modalidadCobro === 'por_unidad') inicializacion = await inicializarCasas(m, actual.id, unidades, s.usuarioId, false);
       // De regreso a por TAG cada TAG conserva lo que tenía su casa (ya espejado); la casa deja de ser fuente de verdad.
       else await m.query('UPDATE unidades SET pagado_hasta = NULL, actualizado_en = now(), actualizado_por = $2 WHERE privada_id = $1 AND pagado_hasta IS NOT NULL', [actual.id, s.usuarioId]);

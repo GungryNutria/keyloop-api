@@ -296,3 +296,98 @@ describe('cobro por casa: concurrencia (spec 008)', () => {
     }
   });
 });
+
+/**
+ * Anulaciones entre modalidades (revisión de la 008): F-1 (la cuota de una casa no se anula fuera de por casa), decisión 2 (opción b,
+ * provisional: un ticket por TAG previo no se anula si su TAG hoy lo cubre una casa) y F-3 (cambio de modalidad contra cobros).
+ */
+describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
+  let x: Awaited<ReturnType<typeof preparar>>;
+  beforeAll(async () => {
+    x = await preparar(['admin.demo', 'super.norte', 'caja.norte']);
+  });
+  afterAll(async () => {
+    await x.db.end();
+    await x.e.cerrar();
+  });
+  afterEach(async () => {
+    expect(await x.desincronizados()).toBe(0);
+  });
+  const solicitar = (id: string) => x.e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado' });
+  const aprobar = (id: string) => x.e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
+  const cobrarMes = async (titularId: string, numero: string, llave: string) => {
+    const borrador = { titularId, renglones: [{ tagId: x.tag(numero), esquema: 'mensual', meses: 1 }] };
+    const previa = await x.vistaPrevia('caja.norte', borrador);
+    expect(previa.status).toBe(200);
+    const r = await x.ticket('caja.norte', borrador, previa.body.totalCentavos, llave);
+    expect(r.status).toBe(201);
+    return r.body.id as string;
+  };
+  let idCuota = '';
+  let idSolicitudCuota = '';
+
+  it('decisión 2 (b): el ticket por TAG de antes de cobrar por casa no se anula si su TAG hoy lo cubre la casa ⇒ 409 ANULAR_DESDE_LA_CASA; el de un TAG no cubierto sí', async () => {
+    const deAna = await cobrarMes(x.e.ids.titulares.ana, '10000003', 'd2-ana'); // por TAG: 2026-12 → 2027-01
+    const deJardines = await cobrarMes(x.e.ids.titulares.jardines, '10000010', 'd2-jardines'); // proveedor: 2026-11 → 2026-12
+    await x.tarifaConCuota();
+    expect((await x.modalidad('por_unidad')).status).toBe(200);
+    expect([await x.pagadoCasa('UNO-B-204'), await x.pagados(['10000003', '10000004'])]).toEqual(['2027-01', { 10000003: '2027-01', 10000004: '2027-01' }]);
+
+    const r = await solicitar(deAna);
+    expect([r.status, r.body.codigo, r.body.detalles?.tagId]).toEqual([409, 'ANULAR_DESDE_LA_CASA', x.tag('10000003')]);
+    expect(r.body.mensaje).toContain('casa');
+    expect((await x.db.query('SELECT count(*)::int AS n FROM solicitudes WHERE ticket_id = $1', [deAna])).rows[0].n).toBe(0);
+    expect([await x.pagadoCasa('UNO-B-204'), await x.pagados(['10000003', '10000004'])]).toEqual(['2027-01', { 10000003: '2027-01', 10000004: '2027-01' }]);
+
+    // Un TAG que ninguna casa cubre (proveedor) se anula igual que en por TAG.
+    const s = await solicitar(deJardines);
+    expect(s.status).toBe(201);
+    expect((await aprobar(s.body.solicitudId)).status).toBe(200);
+    expect(await x.pagados(['10000010'])).toEqual({ 10000010: '2026-11' });
+  });
+
+  it('F-1: la cuota de la casa no se anula ya de regreso en por TAG ⇒ 409 ANULAR_CUOTA_FUERA_DE_MODALIDAD; ni la casa ni los TAGs cambian', async () => {
+    const cuota = await x.ticket('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1 } }, CUOTA, 'f1-cuota');
+    expect([cuota.status, cuota.body.casa?.pagadoHastaNuevo]).toEqual([201, '2027-02']);
+    idCuota = cuota.body.id;
+    // La solicitud se pide aún en por casa; se autoriza ya de regreso en por TAG.
+    const s = await solicitar(idCuota);
+    expect(s.status).toBe(201);
+    idSolicitudCuota = s.body.solicitudId;
+
+    expect((await x.modalidad('por_tag')).status).toBe(200);
+    await cobrarMes(x.e.ids.titulares.ana, '10000003', 'f1-ana'); // por TAG: 2027-02 → 2027-03
+    const antes = await x.pagados(['10000003', '10000004']);
+    expect(antes).toEqual({ 10000003: '2027-03', 10000004: '2027-02' });
+
+    const a = await aprobar(idSolicitudCuota);
+    expect([a.status, a.body.codigo]).toEqual([409, 'ANULAR_CUOTA_FUERA_DE_MODALIDAD']);
+    expect(await x.pagados(['10000003', '10000004'])).toEqual(antes);
+    expect((await x.db.query('SELECT count(pagado_hasta)::int AS n FROM unidades')).rows[0].n).toBe(0);
+    expect((await x.db.query('SELECT estado FROM tickets WHERE id = $1', [idCuota])).rows[0].estado).toBe('vigente');
+    expect((await x.db.query('SELECT estado FROM solicitudes WHERE id = $1', [idSolicitudCuota])).rows[0].estado).toBe('pendiente');
+    // La bandeja sigue respondiendo (el efecto de esa solicitud queda vacío).
+    const bandeja = await x.e.api('super.norte').get(`${V}/solicitudes?estado=pendiente`);
+    expect([bandeja.status, bandeja.body.items.find((i: { id: string }) => i.id === idSolicitudCuota)?.regresos]).toEqual([200, []]);
+
+    // Rechazada esa solicitud, pedir otra también da 409 y no crea nada.
+    expect((await x.e.api('super.norte').post(`${V}/solicitudes/${idSolicitudCuota}/rechazar`, { motivo: 'Ya no cobra por casa' })).status).toBe(200);
+    const otra = await solicitar(idCuota);
+    expect([otra.status, otra.body.codigo]).toEqual([409, 'ANULAR_CUOTA_FUERA_DE_MODALIDAD']);
+    expect(await x.pagados(['10000003', '10000004'])).toEqual(antes);
+  });
+
+  it('F-3: cambiar la modalidad mientras se cobra la casa: sin 500 (40P01) y nada queda desincronizado', async () => {
+    let destino: 'por_unidad' | 'por_tag' = 'por_unidad';
+    for (let i = 0; i < 6; i++) {
+      const rs = await Promise.all([
+        x.modalidad(destino),
+        x.ticket('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1 } }, CUOTA, `f3-cuota-${i}`),
+      ]);
+      expect([i, rs[0].status, rs[1].status >= 500]).toEqual([i, 200, false]);
+      expect([i, [201, 409, 422].includes(rs[1].status)]).toEqual([i, true]);
+      expect([i, await x.desincronizados()]).toEqual([i, 0]);
+      destino = destino === 'por_unidad' ? 'por_tag' : 'por_unidad';
+    }
+  });
+});

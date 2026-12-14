@@ -11,7 +11,9 @@ import type { ContextoEstado } from '../titulares/estado-tags';
  * Cobro por casa (spec 008, R-2, R-7). `unidades.pagado_hasta` es la fuente de verdad y se espeja en `tags.pagado_hasta` de
  * cada TAG cubierto, en la misma transacción y SIEMPRE con `espejarCasa`: así ningún lector de `tags.pagado_hasta` (carga al
  * panel, búsqueda, residentes, importación, estado SQL) cambia.
- * Orden de bloqueo: titular → unidad (FOR UPDATE al cobrar o anular, FOR SHARE al convertir o cambiar de casa) → TAGs ORDER BY id.
+ * Orden de bloqueo: privada (FOR SHARE al cobrar o anular; FOR NO KEY UPDATE al cambiar la modalidad) → titular → unidad (FOR NO
+ * KEY UPDATE al cobrar o anular, FOR SHARE al convertir o cambiar de casa) → TAGs ORDER BY id. NO KEY: un FOR UPDATE choca con el
+ * FOR KEY SHARE que toma cada INSERT con FK a la fila (renglones, titulares, bitácora), que no cambia la casa.
  */
 
 /**
@@ -36,6 +38,21 @@ export async function modalidadCobro(m: EntityManager, privadaId: string): Promi
   return (await m.findOneByOrFail(Privada, { id: privadaId })).modalidadCobro as ModalidadCobro;
 }
 
+/**
+ * La modalidad leída con la privada FOR SHARE: mientras viva la transacción nadie la cambia (el cambio de modalidad toma la privada
+ * FOR NO KEY UPDATE antes que las casas). Va antes que cualquier otro bloqueo del cobro o de la anulación.
+ */
+export async function modalidadBloqueada(m: EntityManager, privadaId: string): Promise<ModalidadCobro> {
+  const [fila]: { modalidad_cobro: ModalidadCobro }[] = await m.query('SELECT modalidad_cobro FROM privadas WHERE id = $1 FOR SHARE', [privadaId]);
+  return fila.modalidad_cobro;
+}
+
+/** Para cambiar la modalidad: la privada FOR NO KEY UPDATE (espera a los cobros y anulaciones en curso; no choca con las FK). */
+export async function bloquearPrivada(m: EntityManager, privadaId: string): Promise<ModalidadCobro> {
+  const [fila]: { modalidad_cobro: ModalidadCobro }[] = await m.query('SELECT modalidad_cobro FROM privadas WHERE id = $1 FOR NO KEY UPDATE', [privadaId]);
+  return fila.modalidad_cobro;
+}
+
 /** Los TAGs cubiertos por las casas, por id; con `bloquear`, FOR UPDATE (solo las filas de `tags`). */
 export async function tagsCubiertos(m: EntityManager, privadaId: string, unidadIds: string[], bloquear = false): Promise<TagCubierto[]> {
   if (unidadIds.length === 0) return [];
@@ -47,12 +64,12 @@ export async function tagsCubiertos(m: EntityManager, privadaId: string, unidadI
 }
 
 /**
- * Bloquea la casa antes que los TAGs (R-7). `escribir` (cobrar, anular): la unidad FOR UPDATE y después sus TAGs cubiertos
+ * Bloquea la casa antes que los TAGs (R-7). `escribir` (cobrar, anular): la unidad FOR NO KEY UPDATE y después sus TAGs cubiertos
  * FOR UPDATE ORDER BY id. `leer` (convertir, cambiar de casa): la unidad FOR SHARE; los TAGs los bloquea quien llama (los de su titular).
  * Nulo si la unidad no es de la privada.
  */
 export async function bloquearCasa(m: EntityManager, privadaId: string, unidadId: string, modo: 'escribir' | 'leer'): Promise<{ unidad: Unidad; tags: TagCubierto[] } | null> {
-  const unidad = await m.createQueryBuilder(Unidad, 'u').setLock(modo === 'escribir' ? 'pessimistic_write' : 'pessimistic_read').where('u.id = :id AND u.privadaId = :p', { id: unidadId, p: privadaId }).getOne();
+  const unidad = await m.createQueryBuilder(Unidad, 'u').setLock(modo === 'escribir' ? 'for_no_key_update' : 'pessimistic_read').where('u.id = :id AND u.privadaId = :p', { id: unidadId, p: privadaId }).getOne();
   if (!unidad) return null;
   return { unidad, tags: modo === 'escribir' ? await tagsCubiertos(m, privadaId, [unidadId], true) : [] };
 }
@@ -66,6 +83,7 @@ export interface CambioEspejo {
 
 /**
  * Copia `unidades.pagado_hasta` a los TAGs cubiertos que difieren (único escritor de `tags.pagado_hasta` en `por_unidad`).
+ * Nunca escribe si la privada no cobra por casa (la condición va en el mismo UPDATE): en `por_tag` cada TAG es su propia fuente.
  * `titularId` lo limita a los TAGs de ese titular (conversión y cambio de casa, que solo bloquean los suyos). Devuelve lo que cambió
  * (el `FROM tags viejo` lee el valor previo a este UPDATE).
  */
@@ -75,7 +93,8 @@ export async function espejarCasa(m: EntityManager, privadaId: string, unidadIds
     `UPDATE tags g SET pagado_hasta = u.pagado_hasta, actualizado_en = now(), actualizado_por = $3
      FROM titulares dueno, unidades u, tags viejo
      WHERE ${CUBIERTOS} AND dueno.id = g.titular_id AND u.id = dueno.unidad_id AND u.privada_id = $1 AND viejo.id = g.id
-       AND g.pagado_hasta IS DISTINCT FROM u.pagado_hasta${titularId ? ' AND g.titular_id = $4' : ''}
+       AND g.pagado_hasta IS DISTINCT FROM u.pagado_hasta
+       AND EXISTS (SELECT 1 FROM privadas p WHERE p.id = $1 AND p.modalidad_cobro = 'por_unidad')${titularId ? ' AND g.titular_id = $4' : ''}
      RETURNING g.id, g.numero, viejo.pagado_hasta::text AS antes, g.pagado_hasta::text AS despues`,
     titularId ? [privadaId, unidadIds, usuarioId, titularId] : [privadaId, unidadIds, usuarioId],
   );
@@ -129,10 +148,10 @@ export async function vistaTagsCubiertos(m: EntityManager, privadaId: string, un
   });
 }
 
-/** Bloquea FOR UPDATE, por id, las casas de la privada (todas, o las indicadas) y devuelve sus ids. */
+/** Bloquea FOR NO KEY UPDATE, por id, las casas de la privada (todas, o las indicadas) y devuelve sus ids. */
 export async function bloquearUnidades(m: EntityManager, privadaId: string, unidadIds?: string[]): Promise<string[]> {
   const filas: { id: string }[] = await m.query(
-    `SELECT id FROM unidades WHERE privada_id = $1${unidadIds ? ' AND id = ANY ($2::uuid[])' : ''} ORDER BY id FOR UPDATE`,
+    `SELECT id FROM unidades WHERE privada_id = $1${unidadIds ? ' AND id = ANY ($2::uuid[])' : ''} ORDER BY id FOR NO KEY UPDATE`,
     unidadIds ? [privadaId, unidadIds] : [privadaId],
   );
   return filas.map((f) => f.id);
