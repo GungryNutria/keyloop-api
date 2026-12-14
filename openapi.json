@@ -894,6 +894,46 @@
         ]
       }
     },
+    "/api/v1/calles/{id}/transferir": {
+      "post": {
+        "operationId": "CallesController_transferir_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferirCalleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferenciaCalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      }
+    },
     "/api/v1/unidades": {
       "post": {
         "operationId": "UnidadesController_crear_v1",
@@ -3769,12 +3809,16 @@
           },
           "claveCorta": {
             "type": "string"
+          },
+          "unidades": {
+            "type": "number"
           }
         },
         "required": [
           "id",
           "nombre",
-          "claveCorta"
+          "claveCorta",
+          "unidades"
         ]
       },
       "CrearCalleDto": {
@@ -3808,6 +3852,66 @@
             "pattern": "^[A-Za-z0-9]{1,10}$"
           }
         }
+      },
+      "TransferirCalleDto": {
+        "type": "object",
+        "properties": {
+          "calleDestinoId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "darDeBaja": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "calleDestinoId"
+        ]
+      },
+      "UnidadTransferidaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "claveAntes": {
+            "type": "string"
+          },
+          "claveDespues": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "claveAntes",
+          "claveDespues"
+        ]
+      },
+      "TransferenciaCalleDto": {
+        "type": "object",
+        "properties": {
+          "origen": {
+            "$ref": "#/components/schemas/CalleDto"
+          },
+          "destino": {
+            "$ref": "#/components/schemas/CalleDto"
+          },
+          "unidades": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnidadTransferidaDto"
+            }
+          },
+          "origenEnBaja": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "origen",
+          "destino",
+          "unidades",
+          "origenEnBaja"
+        ]
       },
       "CrearUnidadDto": {
         "type": "object",
