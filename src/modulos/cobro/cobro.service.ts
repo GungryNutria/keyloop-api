@@ -162,7 +162,12 @@ export class CobroService {
       repuestos.add(r.tagAnteriorId);
     });
 
-    // 1. Filas que se bloquean: las del borrador antes de leerlas.
+    // 1. Filas que se bloquean, antes de leerlas: primero el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
+    // lo bloquea FOR UPDATE antes que a sus TAGs), luego los TAGs del borrador. Mismo orden que la conversión: sin deadlock.
+    const existente = d.titularId
+      ? await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId }).getOne()
+      : null;
+    if (d.titularId && !existente) throw NO_ENCONTRADO();
     await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
@@ -180,8 +185,7 @@ export class CobroService {
         await this.titulares.validarAltaSinEscribir(nuevo, alta.vehiculos ?? [], alta.tags, undefined, false);
       }
     } else {
-      const t = await this.m.findOneBy(Titular, { id: titularId as string, privadaId: this.privadaId });
-      if (!t) throw NO_ENCONTRADO();
+      const t = existente as Titular;
       if (t.estado !== 'activo') throw new ErrorApi(422, 'TITULAR_EN_BAJA', 'El titular está dado de baja.');
       tipoTitular = t.tipo as TipoTitular;
       if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {

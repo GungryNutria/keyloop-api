@@ -200,6 +200,13 @@ describe('conversión de tipo del titular (spec 005)', () => {
     expect([previa.status, previa.body.renglones[0].importeCentavos]).toEqual([200, 11500]);
   });
 
+  it('O-2: residente → proveedor → residente sin `unidadId` usa la unidad que conserva: 200', async () => {
+    const jose = e.ids.titulares.jose;
+    const unidad = (await ficha(jose)).unidad.id;
+    const r = await convertir(jose, { tipo: 'residente', motivo: 'Vuelve a vivir aquí' });
+    expect([r.status, r.body.tipo, r.body.unidad.id, r.body.tenencia]).toEqual([200, 'residente', unidad, null]);
+  });
+
   it('AC-15: un TAG cancelado de un titular que pasa a personal especial queda intacto', async () => {
     const luis = e.ids.titulares.luis;
     const id = tag('10000020');
@@ -221,5 +228,47 @@ describe('conversión de tipo del titular (spec 005)', () => {
     expect(await sinCobroDesde(tag('10000040'))).toBeNull();
     expect(await entran()).not.toContain('10000040');
     expect(await convertidos([tag('10000040')])).toEqual([expect.objectContaining({ antes: { sinCobro: true, sinCobroDesde: null, pagadoHasta: null }, despues: { sinCobro: false, sinCobroDesde: null, pagadoHasta: null } })]);
+  });
+
+  /** Review F-1: el titular se bloquea antes que sus TAGs en la conversión (FOR UPDATE), el cobro y el alta de TAGs (FOR SHARE). */
+  describe('concurrencia: conversión contra cobro y alta de TAG del mismo titular', () => {
+    // Personal especial a $0 en F1: sin cobro; residente y proveedor se cobran.
+    const esperado = (tipo: string) => tipo === 'personal_especial';
+    const tagsDe = async (titular: string) =>
+      (await db.query("SELECT numero, sin_cobro, sin_cobro_desde::text AS desde FROM tags WHERE titular_id = $1 AND estado_admin <> 'cancelado' ORDER BY numero", [titular])).rows as { numero: string; sin_cobro: boolean; desde: string | null }[];
+    const sinErrorDeServidor = (rs: { status: number }[]) => expect(rs.map((r) => r.status).filter((s) => s >= 500)).toEqual([]);
+
+    it('conversión y cobro a la vez: sin 500 (deadlock 40P01) y los TAGs con el `sin_cobro` del tipo final', async () => {
+      const jardines = e.ids.titulares.jardines;
+      let tipo = 'proveedor';
+      for (let i = 0; i < 6; i++) {
+        tipo = tipo === 'proveedor' ? 'personal_especial' : 'proveedor';
+        const rs = await Promise.all([
+          convertir(jardines, { tipo, motivo: `Concurrencia ${i}` }),
+          cobrar({ titularId: jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 1 }] }, 11500, `conv-carrera-${i}`),
+        ]);
+        sinErrorDeServidor(rs);
+        expect([i, rs[0].status]).toEqual([i, 200]);
+        expect([i, [201, 422].includes(rs[1].status)]).toEqual([i, true]); // cobró antes, o ya era sin cobro (TAG_SIN_COBRO)
+        expect(await tagsDe(jardines)).toEqual([expect.objectContaining({ numero: '10000010', sin_cobro: esperado(tipo) })]);
+      }
+    });
+
+    it('conversión y alta de TAG a la vez: el TAG nuevo nunca queda con el régimen del tipo anterior', async () => {
+      const pedro = e.ids.titulares.pedro; // residente desde AC-7, con unidad y teléfono
+      let tipo = 'residente';
+      for (let i = 0; i < 6; i++) {
+        tipo = tipo === 'residente' ? 'personal_especial' : 'residente';
+        const rs = await Promise.all([
+          convertir(pedro, { tipo, motivo: `Concurrencia ${i}` }),
+          e.api('super.norte').post(`${V}/titulares/${pedro}/tags`, { numero: `1000090${i}` }),
+        ]);
+        sinErrorDeServidor(rs);
+        expect([i, rs[0].status]).toEqual([i, 200]);
+        // Antes de la conversión a residente (o después de la de especial) se da de alta sin cobro; si no, pide cobro.
+        expect([i, rs[1].status === 201 || rs[1].body.codigo === 'ALTA_REQUIERE_COBRO']).toEqual([i, true]);
+        for (const t of await tagsDe(pedro)) expect([i, t.numero, t.sin_cobro]).toEqual([i, t.numero, esperado(tipo)]);
+      }
+    });
   });
 });

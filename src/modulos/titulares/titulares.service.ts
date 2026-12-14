@@ -220,7 +220,7 @@ export class TitularesService {
 
   /** TAGs (y vehículos) nuevos de un titular que ya existe, dentro del ticket (REQ-54). Devuelve los ids de los TAGs en orden. */
   async agregarTagsInterno(titularId: string, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<string[]> {
-    const titular = await this.titular(titularId);
+    const titular = await this.titularParaAlta(titularId);
     this.lanzar([...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', true), ...(await this.validarVehiculoIds(titularId, tags))]);
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
     await this.verificarNumeros(tags.map((x) => x.numero));
@@ -256,7 +256,7 @@ export class TitularesService {
   }
 
   async crearTag(titularId: string, d: CrearTagDto): Promise<TitularFichaDto> {
-    const titular = await this.titular(titularId);
+    const titular = await this.titularParaAlta(titularId);
     this.lanzar(this.validarTags([{ numero: d.numero }], 0));
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
     this.exigirAltaSinCobro(titular.tipo as TipoTitularDto, regla);
@@ -280,6 +280,13 @@ export class TitularesService {
 
   private async titular(id: string, privadaId = this.privadaId): Promise<Titular> {
     const t = await this.m.findOneBy(Titular, { id, privadaId });
+    if (!t) throw NO_ENCONTRADO();
+    return t;
+  }
+
+  /** El titular FOR SHARE antes de dar de alta TAGs: su tipo decide `sin_cobro` y un cambio de tipo en curso no puede colarse. */
+  private async titularParaAlta(id: string): Promise<Titular> {
+    const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!t) throw NO_ENCONTRADO();
     return t;
   }
@@ -390,10 +397,12 @@ export class TitularesService {
    * Los datos del tipo anterior (razón social, escuela, alumno, nivel, puesto) se conservan (D5-7).
    */
   async convertirTipo(id: string, d: ConvertirTipoDto): Promise<TitularFichaDto> {
-    // Titular y TAGs bloqueados: un cobro en curso (que bloquea sus TAGs) y la conversión se serializan.
+    // Orden de bloqueo: el titular (FOR UPDATE) y luego sus TAGs (FOR UPDATE, por id). El cobro y el alta de TAGs toman el
+    // titular FOR SHARE antes que los TAGs, así que esperan a que termine la conversión (o ella a que terminen ellos) y nunca
+    // se cruzan; el INSERT con FK a `titulares` (FOR KEY SHARE) ya no espera a una conversión que espera sus TAGs.
     const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!actual) throw NO_ENCONTRADO();
-    const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).getMany();
+    const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).orderBy('g.id').getMany();
     if (actual.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede cambiar su tipo.');
     if (d.tipo === actual.tipo) throw new ErrorApi(422, 'TIPO_SIN_CAMBIO', 'El titular ya es de ese tipo.');
     if (!lleno(d.motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de tipo necesita un motivo.');
