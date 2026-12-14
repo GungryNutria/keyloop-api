@@ -33,9 +33,11 @@ export class UnidadesService {
     return this.contexto.sesion().privadaActivaId as string;
   }
 
-  private async datos(calleId: string, edificio: string | undefined | null, interior: string) {
+  /** También la usa la transferencia de calle (spec 009, R-2): misma clave y búsqueda que el alta y la edición. */
+  async datos(calleId: string, edificio: string | undefined | null, interior: string) {
     // Una calle en baja no recibe unidades (spec 004, R-1).
-    const calle = await this.m.findOneBy(Calle, { id: calleId, privadaId: this.privadaId, estado: 'activa' });
+    // FOR SHARE (spec 009, N3): una baja o transferencia en curso (FOR UPDATE) termina antes; si dio de baja la calle, aquí no se encuentra.
+    const calle = await this.m.findOne(Calle, { where: { id: calleId, privadaId: this.privadaId, estado: 'activa' }, lock: { mode: 'pessimistic_read' } });
     if (!calle) throw NO_ENCONTRADO();
     const edificioNorm = normalizarEdificio(edificio ?? '');
     const interiorNorm = normalizarInterior(interior);
@@ -136,5 +138,5 @@ export class UnidadesController {
   }
 }
 
-@Module({ controllers: [UnidadesController], providers: [UnidadesService] })
+@Module({ controllers: [UnidadesController], providers: [UnidadesService], exports: [UnidadesService] })
 export class UnidadesModule {}
