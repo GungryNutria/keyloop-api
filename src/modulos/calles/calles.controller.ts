@@ -78,7 +78,8 @@ export class CallesService {
   async editar(id: string, d: EditarCalleDto): Promise<CalleDto> {
     const m = this.contexto.manager();
     const s = this.contexto.sesion();
-    const actual = await this.activa(id);
+    // FOR UPDATE antes de contar (review 009, R-c): un alta concurrente (FOR SHARE) termina antes y se cuenta, o espera al cambio de clave corta.
+    const actual = await this.activa(id, true);
     const nombre = d.nombre?.trim() ?? actual.nombre;
     const cambios = { nombre, nombreNorm: normalizarTexto(nombre), claveCorta: d.claveCorta?.toUpperCase() ?? actual.claveCorta };
     const unidades = await this.unidadesActivas(id);
