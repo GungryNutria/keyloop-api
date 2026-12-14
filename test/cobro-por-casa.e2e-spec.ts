@@ -298,8 +298,8 @@ describe('cobro por casa: concurrencia (spec 008)', () => {
 });
 
 /**
- * Anulaciones entre modalidades (revisión de la 008): F-1 (la cuota de una casa no se anula fuera de por casa), decisión 2 (opción b,
- * provisional: un ticket por TAG previo no se anula si su TAG hoy lo cubre una casa) y F-3 (cambio de modalidad contra cobros).
+ * Anulaciones entre modalidades (revisión de la 008): F-1 (la cuota de una casa no se anula fuera de por casa), P-19 (un ticket
+ * por TAG previo no se anula si su TAG hoy lo cubre una casa) y F-3 (cambio de modalidad contra cobros).
  */
 describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
   let x: Awaited<ReturnType<typeof preparar>>;
@@ -326,7 +326,7 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
   let idCuota = '';
   let idSolicitudCuota = '';
 
-  it('decisión 2 (b): el ticket por TAG de antes de cobrar por casa no se anula si su TAG hoy lo cubre la casa ⇒ 409 ANULAR_DESDE_LA_CASA; el de un TAG no cubierto sí', async () => {
+  it('P-19: el ticket por TAG de antes de cobrar por casa no se anula si su TAG hoy lo cubre la casa ⇒ 409 ANULAR_DESDE_LA_CASA; el de un TAG no cubierto sí', async () => {
     const deAna = await cobrarMes(x.e.ids.titulares.ana, '10000003', 'd2-ana'); // por TAG: 2026-12 → 2027-01
     const deJardines = await cobrarMes(x.e.ids.titulares.jardines, '10000010', 'd2-jardines'); // proveedor: 2026-11 → 2026-12
     await x.tarifaConCuota();
@@ -386,6 +386,26 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
       ]);
       expect([i, rs[0].status, rs[1].status >= 500]).toEqual([i, 200, false]);
       expect([i, [201, 409, 422].includes(rs[1].status)]).toEqual([i, true]);
+      expect([i, await x.desincronizados()]).toEqual([i, 0]);
+      destino = destino === 'por_unidad' ? 'por_tag' : 'por_unidad';
+    }
+  });
+
+  it('R-7: cambiar la modalidad mientras un titular cambia de tipo y otro de casa: sin 500 (40P01) y nada queda desincronizado', async () => {
+    let destino: 'por_unidad' | 'por_tag' = 'por_unidad';
+    let tipo = 'residente';
+    const casas = ['UNO-B-204', 'UNO-A-101'];
+    for (let i = 0; i < 6; i++) {
+      tipo = tipo === 'residente' ? 'proveedor' : 'residente';
+      const conversion = tipo === 'proveedor'
+        ? { tipo, celular: '8710000044', motivo: `Modalidad ${i}` }
+        : { tipo, unidadId: await x.unidad('UNO-B-204'), motivo: `Modalidad ${i}` };
+      const rs = await Promise.all([
+        x.modalidad(destino),
+        x.e.api('admin.demo').post(`${V}/titulares/${x.e.ids.titulares.jose}/tipo`, conversion),
+        x.e.api('super.norte').patch(`${V}/titulares/${x.e.ids.titulares.maria}`, { unidadId: await x.unidad(casas[i % 2]), celular: '8710000055' }),
+      ]);
+      expect([i, rs.map((r) => r.status)]).toEqual([i, [200, 200, 200]]);
       expect([i, await x.desincronizados()]).toEqual([i, 0]);
       destino = destino === 'por_unidad' ? 'por_tag' : 'por_unidad';
     }

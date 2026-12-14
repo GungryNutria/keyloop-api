@@ -13,7 +13,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { bloquearUnidades, inicializarCasas, modalidadCobro } from '../unidades/casa';
+import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
@@ -432,6 +432,9 @@ export class ImportacionService {
 
   async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen }> {
     const s = this.contexto.sesion();
+    // Spec 008 (R-7): la privada FOR SHARE es el primer bloqueo (orden global privada → titular → unidad → TAGs); la modalidad no
+    // cambia hasta que termine la importación.
+    const modalidad = await modalidadBloqueada(this.m, this.privadaId);
     const imp = await this.m.createQueryBuilder(Importacion, 'i').setLock('pessimistic_write').where('i.id = :id AND i.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     if (imp.estado !== 'vista_previa') throw new ErrorApi(409, 'IMPORTACION_RESUELTA', 'Esta importación ya se confirmó.', { detalles: { estado: imp.estado } });
@@ -489,7 +492,7 @@ export class ImportacionService {
     // Spec 008 (P-14, R-7): en una privada por casa, las casas de los titulares del archivo se bloquean (por id) después de los
     // titulares y antes que los TAGs; al final arrancan con el pagado más reciente de sus TAGs, como al activar el cobro por casa.
     const delArchivo = new Set([...plan.titulares.map((t) => t.claveExterna), ...plan.tags.map((t) => t.titular)]);
-    const casas = (await modalidadCobro(this.m, this.privadaId)) === 'por_unidad'
+    const casas = modalidad === 'por_unidad'
       ? await bloquearUnidades(this.m, this.privadaId, [...new Set(titularesPrivada.filter((t) => t.claveExterna && delArchivo.has(t.claveExterna) && t.tipo === 'residente' && t.unidadId).map((t) => t.unidadId as string))])
       : [];
     // 4. Vehículos: los emparejados se completan (sin borrar), los demás son nuevos

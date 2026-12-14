@@ -153,7 +153,7 @@ export class SolicitudesService {
   }
 
   /**
-   * Spec 008, decisión 2 (opción b, provisional): un ticket por TAG emitido antes de cobrar por casa no se anula si alguno de sus TAGs
+   * Spec 008 (P-19): un ticket por TAG emitido antes de cobrar por casa no se anula si alguno de sus TAGs
    * hoy lo cubre una casa: su pagado hasta ya es el de la casa y regresarlo la dejaría dispareja. 409; no se escribe nada.
    */
   private async lineasDeLaCasa(lineas: TicketRenglon[]): Promise<void> {

@@ -11,7 +11,7 @@ import type { ContextoEstado } from '../titulares/estado-tags';
  * Cobro por casa (spec 008, R-2, R-7). `unidades.pagado_hasta` es la fuente de verdad y se espeja en `tags.pagado_hasta` de
  * cada TAG cubierto, en la misma transacción y SIEMPRE con `espejarCasa`: así ningún lector de `tags.pagado_hasta` (carga al
  * panel, búsqueda, residentes, importación, estado SQL) cambia.
- * Orden de bloqueo: privada (FOR SHARE al cobrar o anular; FOR NO KEY UPDATE al cambiar la modalidad) → titular → unidad (FOR NO
+ * Orden de bloqueo: privada (FOR SHARE al cobrar, anular, convertir, cambiar de casa o importar; FOR NO KEY UPDATE al cambiar la modalidad) → titular → unidad (FOR NO
  * KEY UPDATE al cobrar o anular, FOR SHARE al convertir o cambiar de casa) → TAGs ORDER BY id. NO KEY: un FOR UPDATE choca con el
  * FOR KEY SHARE que toma cada INSERT con FK a la fila (renglones, titulares, bitácora), que no cambia la casa.
  */
@@ -40,7 +40,7 @@ export async function modalidadCobro(m: EntityManager, privadaId: string): Promi
 
 /**
  * La modalidad leída con la privada FOR SHARE: mientras viva la transacción nadie la cambia (el cambio de modalidad toma la privada
- * FOR NO KEY UPDATE antes que las casas). Va antes que cualquier otro bloqueo del cobro o de la anulación.
+ * FOR NO KEY UPDATE antes que las casas). Va antes que cualquier otro bloqueo: nadie toma la privada después de un titular o una unidad.
  */
 export async function modalidadBloqueada(m: EntityManager, privadaId: string): Promise<ModalidadCobro> {
   const [fila]: { modalidad_cobro: ModalidadCobro }[] = await m.query('SELECT modalidad_cobro FROM privadas WHERE id = $1 FOR SHARE', [privadaId]);

@@ -15,7 +15,7 @@ import { CONFIG } from '../../db/db.module';
 import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
-import { bloquearCasa, espejarCasa, modalidadCobro, vistaCasa } from '../unidades/casa';
+import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { contextoEstado, vistaTag } from './estado-tags';
 import type {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
@@ -345,7 +345,8 @@ export class TitularesService {
 
   async editar(id: string, d: EditarTitularDto): Promise<TitularFichaDto> {
     const actual = await this.titular(id);
-    // Spec 008 (P-16, R-7): un residente que cambia de casa en una privada por casa: titular (FOR UPDATE) → casa nueva (FOR SHARE) → sus TAGs.
+    // Spec 008 (P-16, R-7): un residente que cambia de casa en una privada por casa: privada (FOR SHARE) → titular (FOR UPDATE) →
+    // casa nueva (FOR SHARE) → sus TAGs.
     const cambiaCasa = !!d.unidadId && d.unidadId !== actual.unidadId;
     const casa = cambiaCasa ? await this.bloquearCambioDeCasa(actual, d.unidadId as string) : null;
     const campos = this.validar(d, false, actual.tipo);
@@ -379,7 +380,8 @@ export class TitularesService {
 
   /** Cambio de casa en cobro por casa: bloquea al titular, la casa nueva y sus TAGs (en ese orden); nula si no aplica. */
   private async bloquearCambioDeCasa(actual: Titular, unidadId: string): Promise<Unidad | null> {
-    if (actual.tipo !== 'residente' || actual.estado !== 'activo' || (await modalidadCobro(this.m, this.privadaId)) !== 'por_unidad') return null;
+    // La privada FOR SHARE es el primer bloqueo (antes del titular): la modalidad no cambia hasta que termine la edición.
+    if (actual.tipo !== 'residente' || actual.estado !== 'activo' || (await modalidadBloqueada(this.m, this.privadaId)) !== 'por_unidad') return null;
     await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id: actual.id, p: this.privadaId }).getOne();
     const casa = await this.casaParaEspejo(actual.tipo, actual.estado, unidadId);
     await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id: actual.id, p: this.privadaId }).orderBy('g.id').getMany();
@@ -421,6 +423,9 @@ export class TitularesService {
     // Orden de bloqueo: el titular (FOR UPDATE) y luego sus TAGs (FOR UPDATE, por id). El cobro y el alta de TAGs toman el
     // titular FOR SHARE antes que los TAGs, así que esperan a que termine la conversión (o ella a que terminen ellos) y nunca
     // se cruzan; el INSERT con FK a `titulares` (FOR KEY SHARE) ya no espera a una conversión que espera sus TAGs.
+    // Spec 008 (R-7): antes que todo, la privada FOR SHARE (orden global privada → titular → unidad → TAGs): la modalidad que lee
+    // `casaParaEspejo` no cambia hasta que termine la conversión.
+    await modalidadBloqueada(this.m, this.privadaId);
     const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!actual) throw NO_ENCONTRADO();
     // Spec 008 (P-15, R-7): si queda como residente en una privada por casa, su casa (FOR SHARE) va entre el titular y sus TAGs.
