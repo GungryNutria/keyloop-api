@@ -23,6 +23,8 @@ export const MATRIZ = {
   'titular.editar': ['no', 'si', 'si'],
   // Completar un dato opcional que está vacío no cambia nada ya registrado: también lo hace el cajero (REQ-129).
   'titular.completar': ['si', 'si', 'si'],
+  // La nota visible al cobrar la escribe también el cajero (spec 004, R-6).
+  'titular.nota': ['si', 'si', 'si'],
   'tag.estadoAdmin': ['no', 'si', 'si'],
   'tag.reponer': ['si', 'si', 'si'],
   // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.

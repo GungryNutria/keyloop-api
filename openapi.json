@@ -864,6 +864,36 @@
         ]
       }
     },
+    "/api/v1/calles/{id}/baja": {
+      "post": {
+        "operationId": "CallesController_baja_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      }
+    },
     "/api/v1/unidades": {
       "post": {
         "operationId": "UnidadesController_crear_v1",
@@ -1169,6 +1199,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CompletarTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/nota": {
+      "put": {
+        "operationId": "TitularesController_nota_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotaTitularDto"
               }
             }
           }
@@ -4262,6 +4332,10 @@
             "type": "string",
             "nullable": true
           },
+          "nota": {
+            "type": "string",
+            "nullable": true
+          },
           "unidad": {
             "nullable": true,
             "type": "object",
@@ -4317,6 +4391,7 @@
           "nivel",
           "dependenciaMotivo",
           "comentarios",
+          "nota",
           "unidad",
           "vehiculos",
           "tags",
@@ -4556,6 +4631,16 @@
           "nivel": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "NotaTitularDto": {
+        "type": "object",
+        "properties": {
+          "nota": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 300
           }
         }
       },
