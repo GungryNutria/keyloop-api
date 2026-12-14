@@ -864,6 +864,36 @@
         ]
       }
     },
+    "/api/v1/calles/{id}/baja": {
+      "post": {
+        "operationId": "CallesController_baja_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      }
+    },
     "/api/v1/unidades": {
       "post": {
         "operationId": "UnidadesController_crear_v1",
@@ -1190,6 +1220,46 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/nota": {
+      "put": {
+        "operationId": "TitularesController_nota_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotaTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/baja": {
       "post": {
         "operationId": "TitularesController_baja_v1",
@@ -1209,6 +1279,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/BajaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/tipo": {
+      "post": {
+        "operationId": "TitularesController_convertirTipo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertirTipoDto"
               }
             }
           }
@@ -3516,6 +3626,9 @@
           "diasAviso": {
             "type": "number"
           },
+          "diaInicioPeriodo": {
+            "type": "number"
+          },
           "formatoTicket": {
             "enum": [
               "carta",
@@ -3553,6 +3666,9 @@
           },
           "hoy": {
             "type": "string"
+          },
+          "periodoEnCurso": {
+            "type": "string"
           }
         },
         "required": [
@@ -3560,6 +3676,7 @@
           "nombre",
           "mesesGracia",
           "diasAviso",
+          "diaInicioPeriodo",
           "formatoTicket",
           "textoAgradecimiento",
           "textoPublicitario",
@@ -3569,7 +3686,8 @@
           "metodosPago",
           "logo",
           "zonaHoraria",
-          "hoy"
+          "hoy",
+          "periodoEnCurso"
         ]
       },
       "CategoriasCargaDto": {
@@ -3601,6 +3719,11 @@
             "type": "number",
             "minimum": 0,
             "maximum": 60
+          },
+          "diaInicioPeriodo": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 28
           },
           "formatoTicket": {
             "type": "string",
@@ -3758,6 +3881,25 @@
           "numero"
         ]
       },
+      "AdeudoPrevioDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "desde",
+          "hasta",
+          "meses"
+        ]
+      },
       "TagVistaDto": {
         "type": "object",
         "properties": {
@@ -3830,6 +3972,15 @@
                 "$ref": "#/components/schemas/TagRelacionadoDto"
               }
             ]
+          },
+          "adeudoPrevio": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdeudoPrevioDto"
+              }
+            ]
           }
         },
         "required": [
@@ -3844,7 +3995,8 @@
           "motivoEstado",
           "bajaEn",
           "reemplazaA",
-          "reemplazadoPor"
+          "reemplazadoPor",
+          "adeudoPrevio"
         ]
       },
       "TitularEnUnidadDto": {
@@ -4262,6 +4414,10 @@
             "type": "string",
             "nullable": true
           },
+          "nota": {
+            "type": "string",
+            "nullable": true
+          },
           "unidad": {
             "nullable": true,
             "type": "object",
@@ -4317,6 +4473,7 @@
           "nivel",
           "dependenciaMotivo",
           "comentarios",
+          "nota",
           "unidad",
           "vehiculos",
           "tags",
@@ -4559,6 +4716,16 @@
           }
         }
       },
+      "NotaTitularDto": {
+        "type": "object",
+        "properties": {
+          "nota": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 300
+          }
+        }
+      },
       "BajaDto": {
         "type": "object",
         "properties": {
@@ -4567,6 +4734,38 @@
             "maxLength": 300
           }
         }
+      },
+      "ConvertirTipoDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "unidadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenencia": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "tipo"
+        ]
       },
       "CrearVehiculoDto": {
         "type": "object",
@@ -4942,17 +5141,56 @@
           }
         }
       },
-      "DescuentoBorradorDto": {
+      "DescuentoTagDto": {
         "type": "object",
         "properties": {
-          "descuentoId": {
+          "tagId": {
             "type": "string",
             "format": "uuid"
           },
-          "libre": {
-            "type": "object"
+          "tagIndiceAlta": {
+            "type": "number",
+            "minimum": 0
+          },
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 1
           }
-        }
+        },
+        "required": [
+          "montoCentavos"
+        ]
+      },
+      "DescuentoBorradorDto": {
+        "type": "object",
+        "properties": {
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "total",
+              "tags"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 1
+          },
+          "tags": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescuentoTagDto"
+            }
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "alcance"
+        ]
       },
       "AjusteDto": {
         "type": "object",
@@ -5280,6 +5518,51 @@
           "pagadoHasta"
         ]
       },
+      "DescuentoTagTicketDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "montoCentavos"
+        ]
+      },
+      "DescuentoTicketDto": {
+        "type": "object",
+        "properties": {
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "tags",
+              "total"
+            ]
+          },
+          "motivo": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescuentoTagTicketDto"
+            }
+          }
+        },
+        "required": [
+          "alcance",
+          "motivo",
+          "tags"
+        ]
+      },
       "TicketCreadoDto": {
         "type": "object",
         "properties": {
@@ -5333,6 +5616,19 @@
             "items": {
               "$ref": "#/components/schemas/TagCreadoDto"
             }
+          },
+          "descuento": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DescuentoTicketDto"
+              }
+            ]
+          },
+          "solicitudDescuentoId": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -5349,7 +5645,9 @@
           "id",
           "folio",
           "estado",
-          "tagsCreados"
+          "tagsCreados",
+          "descuento",
+          "solicitudDescuentoId"
         ]
       },
       "TicketFilaDto": {
@@ -5603,6 +5901,15 @@
               "id",
               "nombre"
             ]
+          },
+          "descuento": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DescuentoTicketDto"
+              }
+            ]
           }
         },
         "required": [
@@ -5628,7 +5935,8 @@
           "anuladoEn",
           "anuladoMotivo",
           "anuladoPor",
-          "anuladoAutorizoPor"
+          "anuladoAutorizoPor",
+          "descuento"
         ]
       },
       "VistaPreviaTicketDto": {
@@ -5789,6 +6097,47 @@
           "regresos"
         ]
       },
+      "DescuentoTagSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "montoCentavos"
+        ]
+      },
+      "DescuentoSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "tags",
+              "total"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescuentoTagSolicitudDto"
+            }
+          }
+        },
+        "required": [
+          "alcance",
+          "tags"
+        ]
+      },
       "PersonaDto": {
         "type": "object",
         "properties": {
@@ -5813,8 +6162,8 @@
           "tipo": {
             "enum": [
               "activacion_reposicion",
-              "anulacion",
-              "descuento_libre"
+              "descuento_libre",
+              "anulacion"
             ],
             "type": "string"
           },
@@ -5834,6 +6183,10 @@
             "type": "number",
             "nullable": true
           },
+          "ticketEstado": {
+            "type": "string",
+            "nullable": true
+          },
           "tagId": {
             "type": "string",
             "nullable": true
@@ -5841,6 +6194,19 @@
           "tagNumero": {
             "type": "string",
             "nullable": true
+          },
+          "montoCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "descuento": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DescuentoSolicitudDto"
+              }
+            ]
           },
           "motivo": {
             "type": "string"
@@ -5884,8 +6250,11 @@
           "estado",
           "ticketId",
           "ticketFolio",
+          "ticketEstado",
           "tagId",
           "tagNumero",
+          "montoCentavos",
+          "descuento",
           "motivo",
           "solicitadaPor",
           "resueltaPor",

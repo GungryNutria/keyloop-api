@@ -75,6 +75,10 @@ export class Titular extends Operativa {
   @Column({ type: 'text', nullable: true })
   comentarios!: string | null;
 
+  /** Nota visible al cobrar (spec 004, R-6); hasta 300 caracteres. */
+  @Column({ type: 'text', nullable: true })
+  nota!: string | null;
+
   /** Llave natural de la importación (REQ-43). */
   @Column({ type: 'text', nullable: true })
   claveExterna!: string | null;
@@ -161,6 +165,10 @@ export class Tag extends Operativa {
 
   @Column({ type: 'boolean', default: false })
   sinCobro!: boolean;
+
+  /** Desde cuándo no se cobra por un cambio de tipo (spec 005); nulo si se cobra o si nació sin cobro. Solo con `sinCobro` (CHECK). */
+  @Column({ type: 'date', nullable: true })
+  sinCobroDesde!: string | null;
 
   @Column({ type: 'text', default: 'activo' })
   estadoAdmin!: string;

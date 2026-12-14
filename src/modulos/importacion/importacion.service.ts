@@ -152,7 +152,7 @@ export class ImportacionService {
     const cuenta = (f: FilaLeida, a: AccionTag) => contar(f.hoja, a === 'nueva' ? 'nuevas' : a === 'actualizada' ? 'actualizadas' : 'sinCambios');
 
     const [calles, unidades, titulares, tags, vehiculos, conCobros] = await Promise.all([
-      this.m.find(Calle, { where: { privadaId: this.privadaId } }),
+      this.m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' } }), // las calles en baja no se reutilizan (spec 004, R-1)
       this.m.find(Unidad, { where: { privadaId: this.privadaId } }),
       this.m.find(Titular, { where: { privadaId: this.privadaId } }),
       this.m.find(Tag, { where: { privadaId: this.privadaId } }),
@@ -405,7 +405,7 @@ export class ImportacionService {
       cuenta(f, accion);
       plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, accion });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
-      const estadoKeyloop = estadoCobranza({ pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
+      const estadoKeyloop = estadoCobranza({ pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo });
       const comparable = estatus !== null && ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER'].includes(estatus);
       if (estatus) totalesExcel[estatus] = (totalesExcel[estatus] ?? 0) + 1;
       totalesKeyloop[estadoKeyloop] = (totalesKeyloop[estadoKeyloop] ?? 0) + 1;
@@ -443,8 +443,9 @@ export class ImportacionService {
         await escribir(items.slice(i, i + LOTE));
       }
     };
-    const crear = <T extends object>(clase: new () => T, valores: object[], actualizar: string[], conflicto: string[]) =>
-      this.m.createQueryBuilder().insert().into(clase).values(valores as never[]).orUpdate(actualizar, conflicto).execute();
+    // `indexPredicate`: el único de calles es parcial (solo activas, spec 004) y ON CONFLICT debe nombrar su predicado.
+    const crear = <T extends object>(clase: new () => T, valores: object[], actualizar: string[], conflicto: string[], indexPredicate?: string) =>
+      this.m.createQueryBuilder().insert().into(clase).values(valores as never[]).orUpdate(actualizar, conflicto, { indexPredicate }).execute();
     /** INSERT ... ON CONFLICT con expresiones en el SET (COALESCE: un vacío del archivo no borra lo que ya hay). */
     const upsert = async (tabla: string, columnas: string[], filas: unknown[][], conflicto: string, cambios: string[]) => {
       const params: unknown[] = [];
@@ -454,9 +455,9 @@ export class ImportacionService {
 
     // 1. Calles
     await lotes(plan.calles.filter((c) => c.accion !== 'sinCambios'), (parte) =>
-      crear(Calle, parte.map((c) => ({ ...base, nombre: c.nombre, nombreNorm: c.nombreNorm, claveCorta: c.claveCorta, creadoPor: s.usuarioId })), ['clave_corta', 'nombre'], ['privada_id', 'nombre_norm']).then(() => undefined),
+      crear(Calle, parte.map((c) => ({ ...base, nombre: c.nombre, nombreNorm: c.nombreNorm, claveCorta: c.claveCorta, creadoPor: s.usuarioId })), ['clave_corta', 'nombre'], ['privada_id', 'nombre_norm'], "estado = 'activa'").then(() => undefined),
     );
-    const idsCalle = new Map((await this.m.find(Calle, { where: { privadaId: this.privadaId } })).map((c) => [c.nombreNorm, c.id]));
+    const idsCalle = new Map((await this.m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' } })).map((c) => [c.nombreNorm, c.id]));
     // 2. Unidades
     await lotes(plan.unidades, (parte) =>
       this.m.createQueryBuilder().insert().into(Unidad).values(parte.map((u) => ({ ...base, calleId: idsCalle.get(u.calleNorm) as string, edificio: u.edificio, interior: u.interior, clave: u.clave, busqueda: u.busqueda, creadoPor: s.usuarioId }))).orIgnore().execute().then(() => undefined),

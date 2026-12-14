@@ -23,6 +23,10 @@ export const MATRIZ = {
   'titular.editar': ['no', 'si', 'si'],
   // Completar un dato opcional que está vacío no cambia nada ya registrado: también lo hace el cajero (REQ-129).
   'titular.completar': ['si', 'si', 'si'],
+  // La nota visible al cobrar la escribe también el cajero (spec 004, R-6).
+  'titular.nota': ['si', 'si', 'si'],
+  // Cambiar el tipo cambia lo que se cobra y quién entra: solo el administrador (spec 005, R-1).
+  'titular.convertir': ['no', 'no', 'si'],
   'tag.estadoAdmin': ['no', 'si', 'si'],
   'tag.reponer': ['si', 'si', 'si'],
   // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.
@@ -30,7 +34,9 @@ export const MATRIZ = {
   'cobranza.ver': ['si', 'si', 'si'],
   'ticket.anular': ['solicita', 'autoriza', 'si'],
   'descuento.catalogo': ['si', 'si', 'si'],
-  'descuento.libre': ['solicita', 'autoriza', 'si'],
+  // Spec 006 (R-4): todo cobro con descuento libre crea una solicitud `descuento_libre`, también el del administrador;
+  // la aprueba o rechaza otra persona con `solicitud.autorizar`.
+  'descuento.libre': ['solicita', 'solicita', 'solicita'],
   'marbete.asignar': ['si', 'si', 'si'],
   'marbete.reasignarBaja': ['no', 'si', 'si'],
   'gasto.registrar': ['captura', 'autoriza', 'si'],

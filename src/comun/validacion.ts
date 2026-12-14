@@ -7,7 +7,8 @@ function aplanar(errores: ValidationError[], prefijo = ''): CampoInvalido[] {
     const propios = Object.keys(e.constraints ?? {}).map((codigo) => ({
       campo,
       codigo,
-      mensaje: `El campo "${campo}" no es válido.`,
+      // Un DTO puede dar su propio texto con `{ context: { mensaje } }` en el decorador (spec 007).
+      mensaje: (e.contexts?.[codigo] as { mensaje?: string } | undefined)?.mensaje ?? `El campo "${campo}" no es válido.`,
     }));
     return [...propios, ...aplanar(e.children ?? [], campo)];
   });

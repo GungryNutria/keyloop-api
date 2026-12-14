@@ -4,14 +4,17 @@ import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza } from '../../core/estado-cobranza';
-import { Mes, normalizarMes, siguienteMes } from '../../core/meses';
+import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
+import { sinCobroDeTipo } from '../../core/precios';
 import { proponerAnualidad, proponerCobro } from '../../core/propuesta';
-import { BorradorTicket, calcularTicket, ContextoCobro, DescuentoCatalogo, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
+import { puedeSolicitar } from '../../core/matriz';
+import { BorradorTicket, calcularTicket, ContextoCobro, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
 import type { Metodo, TipoTitular } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CicloEscolar, Descuento, Privada, Tag, Ticket, TicketRenglon, Titular } from '../../db/entidades';
+import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { TitularesService } from '../titulares/titulares.service';
@@ -40,7 +43,6 @@ interface Resuelto {
   tarifaId: string;
   tags: Map<string, { numero: string | null; tag: TagCobro }>;
   reposiciones: Reposicion[];
-  descuentoId: string | null;
   /** Solo en el modo real: ids de los TAGs creados en el alta, en orden. */
   altaIds: string[];
   /** Solo en la vista previa: algún TAG nuevo o reposición todavía no tiene número válido. */
@@ -81,6 +83,7 @@ export class CobroService {
         diasAviso: p.diasAviso,
         metodosActivos: p.metodosPagoActivos as Metodo[],
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
+        diaInicio: p.diaInicioPeriodo,
       },
     };
   }
@@ -100,7 +103,7 @@ export class CobroService {
     const tipo = titular.tipo as TipoTitular;
     const items = proponerCobro(
       tags.map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
-      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses },
+      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio },
     );
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
       const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : null;
@@ -112,7 +115,7 @@ export class CobroService {
       avisos,
       renglones: items.map((i) => {
         const tag = tags.find((t) => t.id === i.tagId) as Tag;
-        const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy) : null;
+        const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy, ctx.diaInicio) : null;
         return {
           tagId: i.tagId, numero: i.numero, estadoActual: i.estado, esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
           vigenteHastaSugerida: i.vigenteHastaSugerida, rango: i.rango, anualidad: a ? { vencidas: a.vencidas, desde: a.anual.desde, hasta: a.anual.hasta } : null,
@@ -131,7 +134,9 @@ export class CobroService {
 
   private async resolver(d: BorradorDto, real: boolean): Promise<Resuelto> {
     if (d.requiereFactura) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Las facturas llegan en una fase posterior.');
-    if (d.descuento?.libre) throw new ErrorApi(422, 'DESCUENTO_LIBRE_NO_DISPONIBLE', 'El descuento libre llega en una fase posterior.');
+    if (d.descuento && !puedeSolicitar('descuento.libre', this.contexto.sesion().rol)) {
+      throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
+    }
     if ((d.titularId ? 1 : 0) + (d.alta?.titular ? 1 : 0) !== 1) throw invalido('titularId', 'Indica el titular existente o `alta.titular`, no los dos ni ninguno.');
     const { ctx, tarifaId } = await this.contextoCobro();
     const alta = d.alta ?? { tags: [], vehiculos: [] };
@@ -158,7 +163,12 @@ export class CobroService {
       repuestos.add(r.tagAnteriorId);
     });
 
-    // 1. Filas que se bloquean: las del borrador antes de leerlas.
+    // 1. Filas que se bloquean, antes de leerlas: primero el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
+    // lo bloquea FOR UPDATE antes que a sus TAGs), luego los TAGs del borrador. Mismo orden que la conversión: sin deadlock.
+    const existente = d.titularId
+      ? await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId }).getOne()
+      : null;
+    if (d.titularId && !existente) throw NO_ENCONTRADO();
     await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
@@ -176,8 +186,7 @@ export class CobroService {
         await this.titulares.validarAltaSinEscribir(nuevo, alta.vehiculos ?? [], alta.tags, undefined, false);
       }
     } else {
-      const t = await this.m.findOneBy(Titular, { id: titularId as string, privadaId: this.privadaId });
-      if (!t) throw NO_ENCONTRADO();
+      const t = existente as Titular;
       if (t.estado !== 'activo') throw new ErrorApi(422, 'TITULAR_EN_BAJA', 'El titular está dado de baja.');
       tipoTitular = t.tipo as TipoTitular;
       if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {
@@ -203,13 +212,13 @@ export class CobroService {
         const t = altaTags.find((y) => y.id === altaIds[i]) as Tag;
         tags.set(t.id, { numero: t.numero, tag: this.cobro(t, tipoTitular) });
       } else {
-        const sinCobro = tipoTitular === 'visita_programada' || (tipoTitular === 'personal_especial' && tarifa.mensualPersonalEspecial === 0);
+        const sinCobro = sinCobroDeTipo(tipoTitular, tarifa);
         tags.set(refAlta(i), { numero: conNumero(x.numero) ? x.numero : null, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo' } });
       }
     });
 
     // 4. Renglones.
-    const mesHoy = normalizarMes(ctx.hoy);
+    const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
     const renglones: RenglonCobro[] = d.renglones.map((r, i) => {
       const ref = r.tagId ?? (r.tagIndiceAlta !== undefined ? refAlta(r.tagIndiceAlta) : null);
       const entrada = ref ? tags.get(ref) : undefined;
@@ -222,7 +231,7 @@ export class CobroService {
       return { esquema: 'mensual', tag, desde, meses: r.meses };
     });
 
-    // 5. Extras, reposiciones, descuento de catálogo y ajuste.
+    // 5. Extras, reposiciones, descuento libre y ajuste.
     const extras: Extra[] = [];
     if (d.extras?.nuevoTag) extras.push({ tipo: 'nuevo_tag', cantidad: d.extras.nuevoTag });
     const reposiciones: Reposicion[] = [];
@@ -239,14 +248,7 @@ export class CobroService {
     if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)));
     if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });
 
-    let descuento: DescuentoCatalogo | undefined;
-    let descuentoId: string | null = null;
-    if (d.descuento?.descuentoId) {
-      const x = await this.m.findOneBy(Descuento, { id: d.descuento.descuentoId, privadaId: this.privadaId, activo: true });
-      if (!x) throw NO_ENCONTRADO();
-      descuento = { tipo: x.tipo as 'monto' | 'porcentaje', valor: x.valor, aplicaA: x.aplicaA as DescuentoCatalogo['aplicaA'] };
-      descuentoId = x.id;
-    }
+    const descuento = this.descuentoLibre(d, refAlta, alta.tags.length);
 
     const borrador: BorradorTicket = {
       renglones,
@@ -256,7 +258,33 @@ export class CobroService {
       ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, descuentoId, altaIds, sinNumero };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero };
+  }
+
+  /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
+  private descuentoLibre(d: BorradorDto, refAlta: (i: number) => string, cuantosAlta: number): DescuentoLibre | undefined {
+    const x = d.descuento;
+    if (!x) return undefined;
+    if (x.alcance === 'total') {
+      if (x.tags !== undefined) throw invalido('descuento.tags', 'Con alcance "total" no se indican TAGs.');
+      return { alcance: 'total', centavos: x.montoCentavos as number, motivo: x.motivo };
+    }
+    if (x.montoCentavos !== undefined) throw invalido('descuento.montoCentavos', 'Con alcance "tags" el monto va en cada TAG.');
+    const porTag = (x.tags ?? []).map((t, i) => {
+      const uno = (t.tagId ? 1 : 0) + (t.tagIndiceAlta !== undefined ? 1 : 0) === 1;
+      if (!uno || (t.tagIndiceAlta !== undefined && t.tagIndiceAlta >= cuantosAlta)) {
+        throw invalido(`descuento.tags.${i}.tagId`, 'Indica un TAG existente (`tagId`) o uno del alta (`tagIndiceAlta`).');
+      }
+      return { tagId: t.tagId ?? refAlta(t.tagIndiceAlta as number), centavos: t.montoCentavos };
+    });
+    return { alcance: 'tags', porTag, motivo: x.motivo };
+  }
+
+  /** Lo que se guarda en `tickets.descuento_detalle`: el alcance y, por TAG, cuánto se descontó a cada uno. */
+  private detalleDescuento(b: BorradorTicket): DescuentoDetalle | null {
+    const x = b.descuento;
+    if (!x) return null;
+    return x.alcance === 'total' ? { alcance: 'total' } : { alcance: 'tags', tags: x.porTag.map((t) => ({ tagId: t.tagId, centavos: t.centavos })) };
   }
 
   private vista(calc: TicketCalculado, r: Resuelto): VistaPreviaDto {
@@ -284,7 +312,7 @@ export class CobroService {
         tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
         numero: numero(t.tagId),
         sinNumero: numero(t.tagId) === null,
-        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso }),
+        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio }),
         estadoNuevo: t.estadoNuevo,
         pagadoHastaAnterior: t.pagadoHastaAnterior,
         pagadoHastaNuevo: t.pagadoHastaNuevo,
@@ -300,10 +328,28 @@ export class CobroService {
     };
   }
 
+  /**
+   * La cuenta del núcleo. Si un error señala un TAG del alta, su referencia interna (`alta:<i>` en la vista previa, o el id
+   * recién creado que se revierte con el error) no le sirve al cliente: sale como `detalles.tagIndiceAlta`, igual que en `vista()`.
+   */
+  private calcular(r: Resuelto): TicketCalculado {
+    try {
+      return calcularTicket(r.borrador, r.ctx);
+    } catch (e) {
+      const tagId = e instanceof ErrorNegocio ? e.detalles?.tagId : undefined;
+      if (!(e instanceof ErrorNegocio) || typeof tagId !== 'string') throw e;
+      const i = tagId.startsWith('alta:') ? Number(tagId.slice('alta:'.length)) : r.altaIds.indexOf(tagId);
+      if (i < 0) throw e;
+      const detalles: Record<string, unknown> = { ...e.detalles, tagIndiceAlta: i };
+      delete detalles.tagId;
+      throw new ErrorNegocio(e.codigo, e.message, detalles);
+    }
+  }
+
   /** La cuenta la hace siempre el servidor con el núcleo; no escribe nada. */
   async vistaPrevia(d: BorradorDto): Promise<VistaPreviaDto> {
     const r = await this.resolver(d, false);
-    return this.vista(calcularTicket(r.borrador, r.ctx), r);
+    return this.vista(this.calcular(r), r);
   }
 
   // --- ticket ---
@@ -315,7 +361,7 @@ export class CobroService {
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7)
 
     const r = await this.resolver(d, true);
-    const calc = calcularTicket(r.borrador, r.ctx);
+    const calc = this.calcular(r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
       throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: this.vista(calc, r) as unknown as Record<string, unknown> } });
     }
@@ -334,8 +380,10 @@ export class CobroService {
     try {
       await this.m.insert(Ticket, {
         ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: s.usuarioId, metodo: d.metodo,
-        referencia: d.metodo === 'efectivo' ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId,
-        ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null, descuentoId: r.descuentoId, descuentoCentavos: calc.descuentoCentavos,
+        referencia: d.metodo === 'efectivo' ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
+        ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null,
+        // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
+        descuentoId: null, descuentoCentavos: calc.descuentoCentavos, descuentoMotivo: r.borrador.descuento?.motivo?.trim() ?? null, descuentoDetalle: this.detalleDescuento(r.borrador),
         subtotalCentavos: calc.subtotalCentavos, extrasCentavos: calc.extrasCentavos, baseIvaCentavos: calc.baseIvaCentavos, ivaBp: calc.ivaBp,
         ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, idempotencyKey: llave,
       });
@@ -354,7 +402,7 @@ export class CobroService {
       const final = calc.tags.find((t) => t.tagId === n.anterior.id)?.pagadoHastaNuevo;
       await this.m.insert(Tag, {
         ...base, id: n.nuevoId, numero: n.numeroNuevo, titularId: n.anterior.titularId, unidadId: n.anterior.unidadId, vehiculoId: n.anterior.vehiculoId,
-        pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
+        pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, sinCobroDesde: n.anterior.sinCobroDesde, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
       });
     }
 
@@ -385,6 +433,19 @@ export class CobroService {
       await this.bitacora.registrar({
         entidad: 'tag', entidadId: n.anterior.id, privadaId: this.privadaId, accion: 'reponer',
         antes: { estadoAdmin: n.anterior.estadoAdmin }, despues: { estadoAdmin: 'cancelado', reemplazadoPor: n.numeroNuevo }, motivo: 'reposición',
+      });
+    }
+    // Spec 006 (R-4): todo cobro con descuento deja, en la misma transacción, una solicitud `descuento_libre` pendiente que
+    // autoriza otra persona; aprobarla o rechazarla no cambia el ticket.
+    if (r.borrador.descuento) {
+      const motivo = r.borrador.descuento.motivo?.trim() as string;
+      const solicitudId = (await this.m.insert(Solicitud, {
+        ...base, tipo: 'descuento_libre', estado: 'pendiente', ticketId: id, montoCentavos: calc.descuentoCentavos, motivo,
+        solicitadaPor: s.usuarioId, registroDineroPor: s.usuarioId,
+      })).identifiers[0].id as string;
+      await this.bitacora.registrar({
+        entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_descuento',
+        despues: { ticketId: id, folio, montoCentavos: calc.descuentoCentavos, ...this.detalleDescuento(r.borrador) }, motivo,
       });
     }
     await this.bitacora.registrar({

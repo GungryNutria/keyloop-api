@@ -3,7 +3,7 @@ import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(34);
+    expect(ACCIONES).toHaveLength(36);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -15,6 +15,14 @@ describe('matriz de permisos', () => {
 
   it('003/REQ-16: la lista de titulares sin teléfono es del supervisor y el administrador', () => {
     expect(ROLES.filter((r) => puede('reporte.sinTelefono', r))).toEqual(['supervisor', 'administrador']);
+  });
+
+  it('004/R-6: la nota del titular la escriben los tres roles', () => {
+    expect(ROLES.filter((r) => puede('titular.nota', r))).toEqual(['cajero', 'supervisor', 'administrador']);
+  });
+
+  it('005/R-1: solo el administrador cambia el tipo del titular', () => {
+    expect(ROLES.filter((r) => puede('titular.convertir', r))).toEqual(['administrador']);
   });
 
   it('solo el administrador configura; el supervisor no', () => {

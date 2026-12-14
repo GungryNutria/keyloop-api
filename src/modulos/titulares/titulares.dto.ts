@@ -72,6 +72,23 @@ export class BajaDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 
+/** Nota visible al cobrar (spec 004, R-6); `""`, `null` o sin el campo la borran. */
+export class NotaTitularDto {
+  @IsOptional() @IsString() @MaxLength(300) nota?: string | null;
+}
+
+/**
+ * Cambio de tipo del titular (spec 005, R-2). `unidadId` la exige el residente (si no tiene una); el teléfono, el tipo destino
+ * que lo pide (si no tiene uno real). `motivo` es obligatorio: sin él, 422 `MOTIVO_REQUERIDO`.
+ */
+export class ConvertirTipoDto {
+  @IsIn(['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial']) tipo!: TipoTitularDto;
+  @IsOptional() @IsUUID() unidadId?: string;
+  @IsOptional() @IsString() tenencia?: string;
+  @IsOptional() @IsString() celular?: string;
+  @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+}
+
 export class CrearVehiculoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
   @IsOptional() @IsString() @MaxLength(20) placas?: string;
@@ -110,6 +127,14 @@ export class TagRelacionadoDto {
   numero!: string;
 }
 
+export class AdeudoPrevioDto {
+  /** Primer mes adeudado (AAAA-MM). */
+  desde!: string;
+  /** Último mes adeudado (AAAA-MM): el anterior al cambio de tipo. */
+  hasta!: string;
+  meses!: number;
+}
+
 export class TagVistaDto {
   id!: string;
   numero!: string;
@@ -129,6 +154,8 @@ export class TagVistaDto {
   reemplazaA!: TagRelacionadoDto | null;
   /** TAG que repuso a este. */
   reemplazadoPor!: TagRelacionadoDto | null;
+  /** Lo que debía al dejar de cobrarse por un cambio de tipo (spec 005, R-7): solo se ve, no se cobra; nulo si no aplica. */
+  adeudoPrevio!: AdeudoPrevioDto | null;
 }
 
 export class VehiculoVistaDto {
@@ -202,6 +229,8 @@ export class TitularFichaDto {
   nivel!: string | null;
   dependenciaMotivo!: string | null;
   comentarios!: string | null;
+  /** Nota visible al cobrar (spec 004); `null` si no hay. */
+  nota!: string | null;
   unidad!: UnidadResumenDto | null;
   vehiculos!: VehiculoVistaDto[];
   tags!: TagVistaDto[];

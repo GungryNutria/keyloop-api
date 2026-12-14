@@ -1,6 +1,8 @@
 import { Column, Entity } from 'typeorm';
 import { bigintNumero, centavos, Operativa } from './base';
 
+export type DescuentoDetalle = { alcance: 'total' } | { alcance: 'tags'; tags: { tagId: string; centavos: number }[] };
+
 @Entity('tickets')
 export class Ticket extends Operativa {
   /** Nulo mientras está `en_espera` (E3). */
@@ -38,6 +40,10 @@ export class Ticket extends Operativa {
   @Column('uuid')
   tarifaId!: string;
 
+  /** Día de inicio del periodo de la privada al cobrar (spec 007): congelado para que reimprimir dé el mismo PDF. */
+  @Column({ type: 'int', default: 1 })
+  diaInicioPeriodo!: number;
+
   @Column({ ...centavos, default: 0 })
   ajusteCentavos!: number;
 
@@ -55,6 +61,10 @@ export class Ticket extends Operativa {
 
   @Column({ type: 'uuid', nullable: true })
   descuentoAutorizadoPor!: string | null;
+
+  /** Descuento libre (spec 006): `{ alcance: 'total' }` o `{ alcance: 'tags', tags: [{ tagId, centavos }] }`; nulo sin descuento libre. */
+  @Column({ type: 'jsonb', nullable: true })
+  descuentoDetalle!: DescuentoDetalle | null;
 
   @Column(centavos)
   subtotalCentavos!: number;

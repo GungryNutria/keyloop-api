@@ -157,6 +157,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   for (const c of t.ciclo) campo(c.etiqueta, c.valor);
   if (t.periodo) {
     texto(`Periodo: ${t.periodo.texto}`, p.texto + 0.5, true);
+    if (t.cubre) texto(t.cubre, p.texto, false);
     y += 2;
     const fila = p.casilla + 4;
     for (let i = 0; i < 6; i++) {

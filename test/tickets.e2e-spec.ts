@@ -69,7 +69,7 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
   });
 
   it('AC-14: un total de cero se rechaza y no consume folio', async () => {
-    const cero = { titularId: e.ids.titulares.ana, extras: { portaTag: 1 }, renglones: [], descuento: { descuentoId: (await e.api('caja.norte').get(`${V}/descuentos`)).body.find((d: { nombre: string }) => d.nombre === 'Porta tag de cortesía').id } };
+    const cero = { titularId: e.ids.titulares.ana, renglones: [] }; // spec 006: sin descuento de catálogo; un ticket vacío suma cero
     const p = await previa(cero);
     expect([p.status, p.body.codigo]).toEqual([422, 'TOTAL_NO_POSITIVO']);
     expect((await ticket('caja.norte', cero, 1)).body.codigo).toBe('TOTAL_NO_POSITIVO');
@@ -92,8 +92,8 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
     expect(nuevo).toMatchObject({ pagadoHasta: '2026-12', estadoCobranza: 'AVISAR', estadoAdmin: 'activo' });
     expect((await ticket('caja.norte', { ...borrador, alta: { tags: [{ numero: '10000005' }] } }, 32000)).body.codigo).toBe('TAG_DUPLICADO');
 
-    const cortesia = (await e.api('caja.norte').get(`${V}/descuentos`)).body.find((d: { nombre: string }) => d.nombre === 'Porta tag de cortesía').id;
-    const gratis = await previa({ titularId: e.ids.titulares.maria, alta: { tags: [{ numero: '10000006' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1, portaTag: 1 }, descuento: { descuentoId: cortesia } });
+    // spec 006: la cortesía del porta tag ahora es un descuento libre de $30.00 con justificación
+    const gratis = await previa({ titularId: e.ids.titulares.maria, alta: { tags: [{ numero: '10000006' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1, portaTag: 1 }, descuento: { alcance: 'total', montoCentavos: 3000, motivo: 'porta tag de cortesía' } });
     expect([gratis.body.totalCentavos, gratis.body.descuentoCentavos]).toEqual([29000, 3000]);
   });
 
@@ -139,16 +139,17 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
   });
 
   it('AC-85: el cajero elige "Vigente hasta" del escolar; fuera del rango, 422 VIGENCIA_INVALIDA con el rango', async () => {
+    // spec 007 (D-8): pagado hasta jul 2027 cubre el 1 de ago, así que el rango arranca el 2 (antes 2027-08-01 a 2028-08-01)
     const propuesta = (await e.api('caja.norte').get(`${V}/cobro/propuesta?titularId=${e.ids.titulares.luis}`)).body;
-    expect(propuesta.renglones[0]).toMatchObject({ numero: '10000020', esquema: 'ciclo', vigenteHastaSugerida: '2028-07-31', rango: { min: '2027-08-01', max: '2028-08-01' } });
+    expect(propuesta.renglones[0]).toMatchObject({ numero: '10000020', esquema: 'ciclo', vigenteHastaSugerida: '2028-07-31', rango: { min: '2027-08-02', max: '2028-08-02' } });
     const mala = await previa({ titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-09-30' }] });
-    expect([mala.status, mala.body.codigo, mala.body.detalles]).toEqual([422, 'VIGENCIA_INVALIDA', { tagId: tag('10000020'), min: '2027-08-01', max: '2028-08-01' }]);
+    expect([mala.status, mala.body.codigo, mala.body.detalles]).toEqual([422, 'VIGENCIA_INVALIDA', { tagId: tag('10000020'), min: '2027-08-02', max: '2028-08-02' }]);
     const r = await ticket('caja.norte', { titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-07-31' }] }, 20000);
     expect([r.status, r.body.renglones[0].vigenteHasta, r.body.tags[0].pagadoHastaNuevo]).toEqual([201, '2028-07-31', '2028-07']);
     // el tope lo manda la configuración de la privada activa
     await e.api('admin.demo').patch(`${V}/configuracion`, { topeVigenciaEscolarMeses: 3 });
     const luis2 = await previa({ titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-12-31' }] });
-    expect(luis2.body.detalles).toMatchObject({ min: '2028-08-01', max: '2028-11-01' });
+    expect(luis2.body.detalles).toMatchObject({ min: '2028-08-02', max: '2028-11-02' });
   });
 
   it('AC-109 y D-6: un TAG sacado no se cobra hasta que un supervisor lo reintegra', async () => {
@@ -166,17 +167,21 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
     expect([r.status, r.body.codigo]).toEqual([422, 'TITULARES_DISTINTOS']);
   });
 
-  it('AC-36: solo los métodos activos de la privada; la factura y el descuento libre son de fases posteriores', async () => {
+  it('AC-36: solo los métodos activos de la privada; la factura es de una fase posterior; spec 006 AC-4: `descuentoId` y `libre` ya no existen', async () => {
     const base = { titularId: e.ids.titulares.ana, extras: { portaTag: 1 }, renglones: [] };
     const t = await previa({ ...base, metodo: 'transferencia' });
     expect([t.status, t.body.codigo]).toEqual([422, 'METODO_INACTIVO']);
     expect((await previa({ ...base, metodo: 'tarjeta', referencia: 'AUT-1' })).status).toBe(200);
     expect((await previa({ ...base, metodo: 'cheque' })).status).toBe(400);
     expect((await previa({ ...base, requiereFactura: true })).body.codigo).toBe('FACTURA_NO_DISPONIBLE');
-    expect((await previa({ ...base, descuento: { libre: { montoCentavos: 100, motivo: 'x' } } })).body.codigo).toBe('DESCUENTO_LIBRE_NO_DISPONIBLE');
+    const viejo = await previa({ ...base, descuento: { libre: { montoCentavos: 100, motivo: 'x' } } });
+    expect([viejo.status, viejo.body.codigo]).toEqual([400, 'VALIDACION']);
     expect((await previa({ ...base, ajuste: { montoCentavos: 500 } })).body.codigo).toBe('MOTIVO_REQUERIDO');
     expect((await previa({ ...base, ajuste: { montoCentavos: 500, motivo: 'otros' } })).body.totalCentavos).toBe(3500);
-    expect((await previa({ ...base, descuento: { descuentoId: '00000000-0000-4000-8000-000000000001' } })).status).toBe(404);
+    const catalogo = await previa({ ...base, descuento: { descuentoId: '00000000-0000-4000-8000-000000000001' } });
+    expect([catalogo.status, catalogo.body.codigo]).toEqual([400, 'VALIDACION']);
+    const conAlcance = await previa({ ...base, descuento: { alcance: 'total', montoCentavos: 100, motivo: 'x', descuentoId: '00000000-0000-4000-8000-000000000001' } });
+    expect([conAlcance.status, conAlcance.body.codigo]).toEqual([400, 'VALIDACION']);
   });
 
   it('un titular de otra privada o inexistente responde 404, y sin sesión 401', async () => {

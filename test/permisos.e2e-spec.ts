@@ -24,7 +24,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   });
 
   /** Rutas que ya existen para cada acción de la matriz; las demás las agregan las tareas siguientes. */
-  type Ruta = ['get' | 'post' | 'patch', string, object?];
+  type Ruta = ['get' | 'post' | 'put' | 'patch', string, object?];
   const V = '/api/v1';
   const RUTAS: Partial<Record<Accion, Ruta>> = {
     'usuarios.administrar': ['get', `${V}/usuarios`],
@@ -41,6 +41,10 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.altaSinCobro': ['post', `${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Demo', celular: '8710000099' }],
     'titular.editar': ['patch', `${V}/titulares/${ids.titulares.ana}`, { comentarios: 'prueba' }],
     'titular.completar': ['post', `${V}/titulares/${ids.titulares.ana}/completar`, { correo: 'ana@demo.test' }],
+    // Spec 004: la nota la escriben los tres roles
+    'titular.nota': ['put', `${V}/titulares/${ids.titulares.ana}/nota`, { nota: 'Prueba de permisos' }],
+    // Spec 005: solo el administrador cambia el tipo; cuerpo vacío ⇒ 400 sin escribir nada
+    'titular.convertir': ['post', `${V}/titulares/${ids.titulares.ana}/tipo`, {}],
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
     'panel.exportar': ['get', `${V}/cargas`],
     'ticket.anular': ['post', `${V}/tickets/00000000-0000-4000-8000-000000000001/solicitar-anulacion`, { motivo: 'x' }],
@@ -55,7 +59,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     for (const { accion, ruta, rol } of casos) {
       const [metodo, url, cuerpo] = ruta;
       const api = como(USUARIO_DE[rol]);
-      const r = await (metodo === 'get' ? api.get(url) : metodo === 'post' ? api.post(url, cuerpo) : api.patch(url, cuerpo));
+      const r = await (metodo === 'get' ? api.get(url) : metodo === 'post' ? api.post(url, cuerpo) : metodo === 'put' ? api.put(url, cuerpo) : api.patch(url, cuerpo));
       const permitido = puede(accion, rol);
       expect([accion, rol, r.status === 403]).toEqual([accion, rol, !permitido]);
       if (permitido) expect([accion, rol, r.status !== 401 && r.status < 500]).toEqual([accion, rol, true]);

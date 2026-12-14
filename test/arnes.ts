@@ -87,8 +87,9 @@ export async function baseAislada(): Promise<{ urlApp: string; urlOwner: string;
 export const ORIGEN = 'http://localhost:5173';
 export const PASSWORD = 'demo-f1-no-real';
 
-export async function appHttp(urlApp: string): Promise<INestApplication> {
-  Object.assign(process.env, { APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05' });
+/** `hoy`: el `KEYLOOP_HOY` de la app (2026-12-05 por omisión, el de F1). */
+export async function appHttp(urlApp: string, hoy = '2026-12-05'): Promise<INestApplication> {
+  Object.assign(process.env, { APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: hoy });
   delete process.env.RESIDENTES_HABILITADO;
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = mod.createNestApplication({ logger: process.env.TEST_LOG ? ['error'] : false });
@@ -125,9 +126,9 @@ export async function entrar(app: INestApplication, usuario: string, contrasena 
 }
 
 /** App + base aislada + sesiones ya abiertas (con Demo Norte activa) para los usuarios pedidos. */
-export async function escenarioHttp(usuarios: string[]) {
+export async function escenarioHttp(usuarios: string[], opciones: { hoy?: string } = {}) {
   const base = await baseAislada();
-  const app = await appHttp(base.urlApp);
+  const app = await appHttp(base.urlApp, opciones.hoy);
   const ids = idsF1();
   const sesiones: Record<string, Awaited<ReturnType<typeof entrar>>> = {};
   for (const u of usuarios) {

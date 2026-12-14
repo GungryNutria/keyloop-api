@@ -51,6 +51,7 @@ async function main(): Promise<void> {
     reemplazos: new Map(), creados: [], vehiculos: new Map([['a', 'Versa gris'], ['b', 'Aveo rojo']]), ciclo: null,
     ajusteCentavos: 0, descuentoCentavos: 0, baseIvaCentavos: 54000, ivaBp: 1600, ivaCentavos: 0, totalCentavos: 54000, observaciones: null, cajero: 'caja.norte',
     agradecimiento: null, emergencia: '5555500100', publicidad: '¡¡ TIENES UN NEGOCIO !!\nANÚNCIATE CON NOSOTROS\nEN ESTE ESPACIO',
+    diaInicio: 1, // spec 007: con día 1 las muestras quedan idénticas
   };
   const guardar = async (nombre: string, e: EntradaTicket) => writeFileSync(join(salida, `${nombre}.pdf`), await renderizar(armarTicket(e)));
 

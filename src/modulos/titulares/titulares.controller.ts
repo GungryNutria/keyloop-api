@@ -1,10 +1,10 @@
-import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
-  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
+  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { HistorialService } from './historial.service';
 import { TitularesService } from './titulares.service';
@@ -60,12 +60,32 @@ export class TitularesController {
     return this.titulares.completar(id, d);
   }
 
+  /** Spec 004: la nota visible al cobrar la escribe cualquier rol; `""` o `null` la borran. 409 `TITULAR_EN_BAJA`. */
+  @Put(':id/nota')
+  @Permiso('titular.nota')
+  @ApiOkResponse({ type: TitularFichaDto })
+  nota(@Param('id', ParseUUIDPipe) id: string, @Body() d: NotaTitularDto): Promise<TitularFichaDto> {
+    return this.titulares.nota(id, d);
+  }
+
   @Post(':id/baja')
   @HttpCode(200)
   @Permiso('titular.editar')
   @ApiOkResponse({ type: TitularFichaDto })
   baja(@Param('id', ParseUUIDPipe) id: string, @Body() d: BajaDto): Promise<TitularFichaDto> {
     return this.titulares.baja(id, d);
+  }
+
+  /**
+   * Spec 005: solo el administrador cambia el tipo, con motivo. Sus TAGs pasan a cobrarse o dejan de cobrarse según el tipo
+   * nuevo sin tocar lo pagado. 409 `TITULAR_EN_BAJA`; 422 `TIPO_SIN_CAMBIO` o `MOTIVO_REQUERIDO`; 400 `VALIDACION`.
+   */
+  @Post(':id/tipo')
+  @HttpCode(200)
+  @Permiso('titular.convertir')
+  @ApiOkResponse({ type: TitularFichaDto })
+  convertirTipo(@Param('id', ParseUUIDPipe) id: string, @Body() d: ConvertirTipoDto): Promise<TitularFichaDto> {
+    return this.titulares.convertirTipo(id, d);
   }
 
   @Post(':id/vehiculos')

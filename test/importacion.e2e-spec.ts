@@ -149,6 +149,26 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect((await e.api('caja.norte').get(`${V}/busqueda?q=${encodeURIComponent('tres b 204')}`)).body.resultados.filter((x: { tipo: string }) => x.tipo === 'unidad')).toHaveLength(1);
   });
 
+  it('spec 004 AC-4: la importación no reutiliza una calle en baja; la hoja Calles crea otra con el mismo nombre', async () => {
+    const vieja = (await e.api('admin.demo').post(`${V}/calles`, { nombre: 'Calle Retirada', claveCorta: 'RET' })).body;
+    expect((await e.api('admin.demo').post(`${V}/calles/${vieja.id}/baja`)).status).toBe(200);
+    const tit: Fila[] = [
+      ['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia'],
+      ['B-1', 'residente', 'Baja Uno', '8710000401', 'Calle Retirada', 'Torre A', '1', 'propietario'],
+    ];
+    const sinCatalogo = await subir('baja.xlsx', await xlsx({ Titulares: tit }));
+    expect(sinCatalogo.body.errores).toEqual([{ hoja: 'Titulares', fila: 2, columna: 'calle', motivo: 'La calle no está en el catálogo.' }]);
+    // Con la hoja Calles la calle es nueva (no "actualizada"): el ON CONFLICT usa el único parcial de las activas.
+    const r = await subir('baja-calles.xlsx', await xlsx({ Calles: [['nombre', 'clave_corta'], ['Calle Retirada', 'RT2']], Titulares: tit }));
+    expect([r.body.errores, r.body.porHoja.Calles, r.body.unidadesNuevas]).toEqual([[], { nuevas: 1, actualizadas: 0, sinCambios: 0, conError: 0 }, ['RT2-A-1']]);
+    expect((await confirmar(r.body.id)).status).toBe(200);
+    const activas = (await e.api('caja.norte').get(`${V}/calles`)).body.filter((c: { nombre: string }) => c.nombre === 'Calle Retirada');
+    expect(activas).toEqual([{ id: expect.any(String), nombre: 'Calle Retirada', claveCorta: 'RT2' }]);
+    expect(activas[0].id).not.toBe(vieja.id);
+    const unidad = (await e.api('caja.norte').get(`${V}/busqueda?q=${encodeURIComponent('retirada a 1')}`)).body.resultados.find((x: { tipo: string }) => x.tipo === 'unidad');
+    expect(unidad.titulo).toBe('Unidad RT2-A-1');
+  });
+
   it('AC-55 y AC-91: cada TAG con su pagado hasta y vigencia, ESTATUS contra el estado de Keyloop, SACAR y CANCELAR fijan el estado y REVISIÓN se ignora', async () => {
     const r = await subir('est.xlsx', await xlsx({
       Titulares: [['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia', 'REVISIÓN'], ['S-1', 'residente', 'Estatus Demo', '8710000301', 'Calle Uno', 'Torre B', '204', 'propietario', 'REVISAR']],

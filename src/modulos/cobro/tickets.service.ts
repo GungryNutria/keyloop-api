@@ -8,7 +8,7 @@ import { normalizarMes } from '../../core/meses';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Privada, Tag, Ticket, TicketRenglon, Titular, Usuario } from '../../db/entidades';
+import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Usuario } from '../../db/entidades';
 import type { ConsultaTicketsDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -66,7 +66,7 @@ export class TicketsService {
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const estado = (pagadoHasta: string | null) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
+    const estado = (pagadoHasta: string | null) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo });
     const resultado: TagResultadoDto[] = tagIds.flatMap((tagId) => {
       const propias = lineas.filter((r) => r.tagId === tagId && r.hastaMes);
       if (propias.length === 0) return [];
@@ -98,6 +98,14 @@ export class TicketsService {
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
+      // Spec 006: los TAGs con descuento siempre tienen renglón en el ticket, así que su número ya está leído.
+      descuento: t.descuentoDetalle
+        ? {
+            alcance: t.descuentoDetalle.alcance,
+            motivo: t.descuentoMotivo ?? '',
+            tags: t.descuentoDetalle.alcance === 'tags' ? t.descuentoDetalle.tags.map((x) => ({ tagId: x.tagId, numero: numero(x.tagId) ?? '', montoCentavos: x.centavos })) : [],
+          }
+        : null,
       renglones: vista,
       tags: resultado,
       subtotalCentavos: t.subtotalCentavos,
@@ -116,9 +124,11 @@ export class TicketsService {
     const d = await this.detalle(id);
     const creados = await this.m.find(Tag, { where: { creadoPorTicketId: id }, order: { creadoEn: 'ASC', numero: 'ASC' } });
     const anteriores = creados.some((t) => t.reponeATagId) ? await this.m.find(Tag, { where: { id: In(creados.flatMap((t) => (t.reponeATagId ? [t.reponeATagId] : []))) } }) : [];
+    const solicitud = await this.m.findOne(Solicitud, { where: { ticketId: id, tipo: 'descuento_libre' }, select: { id: true } });
     return {
       ...d,
       folio: d.folio as number,
+      solicitudDescuentoId: solicitud?.id ?? null,
       tagsCreados: creados.map((t): TagCreadoDto => {
         const anterior = anteriores.find((x) => x.id === t.reponeATagId);
         return {

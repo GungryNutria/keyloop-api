@@ -1,5 +1,6 @@
 import type { Centavos } from './dinero';
-import { Fecha, Mes, normalizarMes, sumarDias, sumarMesesFecha, ultimoDiaDelMes } from './meses';
+import { venceEl } from './fechas-cobranza';
+import { Fecha, Mes, sumarDias, sumarMesesFecha } from './meses';
 import type { TipoTitular } from './tipos';
 
 export interface Tarifa {
@@ -45,6 +46,14 @@ export function precioMensual(tarifa: Tarifa, tipo: TipoTitular): Centavos | nul
   }
 }
 
+/**
+ * Si los TAGs de un titular de este tipo quedan sin cobro (REQ-54, REQ-109; spec 005, R-4): la visita nunca paga y el
+ * personal especial solo si su precio vigente es $0. `tarifa` solo se lee para el personal especial (null: no se consultó).
+ */
+export function sinCobroDeTipo(tipo: TipoTitular, tarifa: Pick<Tarifa, 'mensualPersonalEspecial'> | null): boolean {
+  if (tipo === 'visita_programada') return true;
+  return tipo === 'personal_especial' && tarifa !== null && tarifa.mensualPersonalEspecial === 0;
+}
 
 /** Ciclo configurado que contiene la fecha (REQ-95: solo sirve para sugerir "Vigente hasta"). */
 export function cicloQueContiene(ciclos: readonly Ciclo[], fecha: Fecha): Ciclo | undefined {
@@ -60,9 +69,9 @@ export interface RangoVigencia {
   max: Fecha;
 }
 
-/** Rango permitido de "Vigente hasta" de un TAG escolar (REQ-96). */
-export function rangoVigenciaEscolar(pagadoHasta: Mes | Fecha | null, hoy: Fecha, topeMeses: number): RangoVigencia {
-  const finPagado = pagadoHasta === null ? null : ultimoDiaDelMes(normalizarMes(pagadoHasta));
+/** Rango permitido de "Vigente hasta" de un TAG escolar (REQ-96); lo pagado acaba el día en que vence (spec 007, D-4, D-8). */
+export function rangoVigenciaEscolar(pagadoHasta: Mes | Fecha | null, hoy: Fecha, topeMeses: number, diaInicio: number): RangoVigencia {
+  const finPagado = pagadoHasta === null ? null : venceEl(pagadoHasta, diaInicio);
   const inicio = finPagado !== null && finPagado >= hoy ? sumarDias(finPagado, 1) : hoy;
   const base = finPagado !== null && finPagado > hoy ? finPagado : hoy;
   return { inicio, min: sumarDias(base, 1), max: sumarMesesFecha(inicio, topeMeses) };

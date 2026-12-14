@@ -1,4 +1,4 @@
-import { aplicarBp, Centavos, ivaCentavos } from './dinero';
+import { Centavos, ivaCentavos } from './dinero';
 import { ErrorNegocio } from './errores';
 import { estadoCobranza } from './estado-cobranza';
 import {
@@ -8,6 +8,7 @@ import {
   Fecha,
   Mes,
   normalizarMes,
+  periodoDe,
   siguienteMes,
   sumarMeses,
 } from './meses';
@@ -41,12 +42,13 @@ export interface Extra {
   tagId?: string;
 }
 
-export interface DescuentoCatalogo {
-  tipo: 'monto' | 'porcentaje';
-  /** Centavos si es `monto`; puntos base si es `porcentaje`. */
-  valor: number;
-  aplicaA: 'mensualidades' | TipoExtra;
-}
+/**
+ * Descuento libre en pesos (spec 006, R-2): del total o por TAG, siempre con justificación. El cobro con descuento genera
+ * una solicitud `descuento_libre` que se aprueba después; el núcleo solo hace la cuenta y aplica los topes (R-3).
+ */
+export type DescuentoLibre =
+  | { alcance: 'total'; centavos: Centavos; motivo?: string }
+  | { alcance: 'tags'; porTag: { tagId: string; centavos: Centavos }[]; motivo?: string };
 
 export interface BorradorTicket {
   renglones: RenglonCobro[];
@@ -55,7 +57,7 @@ export interface BorradorTicket {
   requiereFactura?: boolean;
   /** Solo positivo (REQ-62); con motivo obligatorio. */
   ajuste?: { centavos: Centavos; motivo?: string };
-  descuento?: DescuentoCatalogo;
+  descuento?: DescuentoLibre;
 }
 
 export interface ContextoCobro {
@@ -67,6 +69,8 @@ export interface ContextoCobro {
   metodosActivos: readonly Metodo[];
   /** Tope de "Vigente hasta" de un escolar, en meses (`privadas.tope_vigencia_escolar_meses`, 12 por omisión). */
   topeVigenciaEscolarMeses: number;
+  /** `privadas.dia_inicio_periodo` (1 a 28; spec 007). */
+  diaInicio: number;
 }
 
 export interface RenglonCalculado {
@@ -105,17 +109,17 @@ export interface TicketCalculado {
   tags: TagResultante[];
 }
 
-/** Meses vencidos de un TAG: del mes siguiente al pagado hasta al mes anterior al en curso (REQ-59). */
-export function mesesVencidos(pagadoHasta: Mes | Fecha | null, hoy: Fecha): { desde: Mes; meses: number } | null {
+/** Meses vencidos de un TAG: del periodo siguiente al pagado hasta al anterior al en curso (REQ-59; spec 007). */
+export function mesesVencidos(pagadoHasta: Mes | Fecha | null, hoy: Fecha, diaInicio: number): { desde: Mes; meses: number } | null {
   if (pagadoHasta === null) return null;
   const desde = siguienteMes(normalizarMes(pagadoHasta));
-  const meses = diferenciaMeses(desde, normalizarMes(hoy));
+  const meses = diferenciaMeses(desde, periodoDe(hoy, diaInicio));
   return meses > 0 ? { desde, meses } : null;
 }
 
-/** La anualidad arranca en el mes siguiente al pagado hasta, nunca antes del mes en curso (REQ-59). */
-export function inicioAnualidad(pagadoHasta: Mes | Fecha | null, hoy: Fecha): Mes {
-  const mesHoy = normalizarMes(hoy);
+/** La anualidad arranca en el periodo siguiente al pagado hasta, nunca antes del periodo en curso (REQ-59; spec 007). */
+export function inicioAnualidad(pagadoHasta: Mes | Fecha | null, hoy: Fecha, diaInicio: number): Mes {
+  const mesHoy = periodoDe(hoy, diaInicio);
   if (pagadoHasta === null) return mesHoy;
   const siguiente = siguienteMes(normalizarMes(pagadoHasta));
   return compararMeses(siguiente, mesHoy) > 0 ? siguiente : mesHoy;
@@ -178,7 +182,7 @@ function cobrarAnual(
   borrador: BorradorTicket,
   encadenada: Mes | null,
 ): RenglonCalculado {
-  const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy);
+  const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
   // REQ-50: la tarjeta no tiene el mes de descuento de la anualidad; efectivo y transferencia sí.
   const cobrados = borrador.metodo === 'tarjeta' ? 12 : tarifa.anualidadMesesCobrados;
   return {
@@ -195,17 +199,17 @@ function cobrarAnual(
   };
 }
 
-/** REQ-96: precio fijo; el cajero elige "Vigente hasta" dentro del rango; el pagado hasta es el mes de esa fecha. */
+/** REQ-96: precio fijo; el cajero elige "Vigente hasta" dentro del rango; el pagado hasta es el periodo de esa fecha (spec 007, D-4). */
 function cobrarCiclo(r: Extract<RenglonCobro, { esquema: 'ciclo' }>, tarifa: Tarifa, ctx: ContextoCobro): RenglonCalculado {
   if (r.tag.tipoTitular !== 'escolar') {
     throw new ErrorNegocio('ESQUEMA_INVALIDO', 'El ciclo escolar aplica solo a escolares.', { tagId: r.tag.tagId });
   }
-  const { inicio, min, max } = rangoVigenciaEscolar(r.tag.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses);
+  const { inicio, min, max } = rangoVigenciaEscolar(r.tag.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses, ctx.diaInicio);
   if (!esFecha(r.vigenteHasta) || r.vigenteHasta < min || r.vigenteHasta > max) {
     throw new ErrorNegocio('VIGENCIA_INVALIDA', `"Vigente hasta" debe estar entre ${min} y ${max}.`, { tagId: r.tag.tagId, min, max });
   }
-  const desde = normalizarMes(inicio);
-  const hasta = normalizarMes(r.vigenteHasta);
+  const desde = periodoDe(inicio, ctx.diaInicio);
+  const hasta = periodoDe(r.vigenteHasta, ctx.diaInicio);
   return {
     tipo: 'ciclo',
     tagId: r.tag.tagId,
@@ -236,7 +240,7 @@ function cobrarTag(renglones: RenglonCobro[], ctx: ContextoCobro, borrador: Borr
 
   if (!anual) return [renglones[0].esquema === 'ciclo' ? cobrarCiclo(renglones[0], ctx.tarifa, ctx) : cobrarMensual(renglones[0] as Extract<RenglonCobro, { esquema: 'mensual' }>, ctx.tarifa)];
 
-  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy);
+  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
   const detalles = { tagId: tag.tagId, ...(vencidos ?? {}) };
   if (tag.tipoTitular !== 'residente') {
     throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La anualidad aplica solo a residentes.', { tagId: tag.tagId });
@@ -253,6 +257,38 @@ function cobrarTag(renglones: RenglonCobro[], ctx: ContextoCobro, borrador: Borr
 
 function precioExtra(tarifa: Tarifa, tipo: TipoExtra): Centavos {
   return tipo === 'nuevo_tag' ? tarifa.nuevoTag : tipo === 'reposicion' ? tarifa.reposicion : tarifa.portaTag;
+}
+
+const suma = (ls: RenglonCalculado[]): Centavos => ls.reduce((s, l) => s + l.importeCentavos, 0);
+
+/**
+ * Monto del descuento libre (spec 006, R-3). Nunca topa en silencio: si se pasa, 422 DESCUENTO_EXCEDE con el máximo.
+ * `lineasTag` son solo renglones mensual, anual o ciclo (la reposición no cuenta en "por TAG"); `topeTotal` es
+ * mensualidades + ajuste + extras antes de IVA. El total final debe quedar > 0 (D-1), así que la base conserva al menos 1 centavo.
+ */
+function montoDescuento(d: DescuentoLibre | undefined, lineasTag: RenglonCalculado[], topeTotal: Centavos): Centavos {
+  if (!d) return 0;
+  if (!d.motivo?.trim()) throw new ErrorNegocio('MOTIVO_REQUERIDO', 'El descuento necesita una justificación.');
+  const montos = d.alcance === 'total' ? [d.centavos] : d.porTag.map((x) => x.centavos);
+  if (montos.length === 0 || montos.some((c) => !Number.isInteger(c) || c < 1)) {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Cada monto de descuento debe ser un entero de 1 centavo o más.');
+  }
+  if (d.alcance === 'tags') {
+    const vistos = new Set<string>();
+    for (const x of d.porTag) {
+      const propias = lineasTag.filter((l) => l.tagId === x.tagId);
+      if (propias.length === 0 || vistos.has(x.tagId)) {
+        throw new ErrorNegocio('DESCUENTO_TAG_INVALIDO', 'Cada TAG con descuento debe pagar mensualidad, anualidad o ciclo en este ticket, y una sola vez.', { tagId: x.tagId });
+      }
+      vistos.add(x.tagId);
+      const tope = suma(propias);
+      if (x.centavos > tope) throw new ErrorNegocio('DESCUENTO_EXCEDE', 'El descuento del TAG pasa de lo que paga ese TAG.', { tagId: x.tagId, maximoCentavos: tope });
+    }
+  }
+  const total = montos.reduce((s, c) => s + c, 0);
+  const maximo = Math.max(0, topeTotal - 1);
+  if (total > maximo) throw new ErrorNegocio('DESCUENTO_EXCEDE', 'El descuento no puede dejar el total del ticket en cero.', { maximoCentavos: maximo });
+  return total;
 }
 
 /**
@@ -293,15 +329,14 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
     throw new ErrorNegocio('MOTIVO_REQUERIDO', 'El ajuste necesita un motivo.');
   }
 
-  const suma = (ls: RenglonCalculado[]): Centavos => ls.reduce((s, l) => s + l.importeCentavos, 0);
   const mensualidades = suma(lineasTag);
-  const d = borrador.descuento;
-  const baseDescuento = d ? (d.aplicaA === 'mensualidades' ? mensualidades : suma(lineasExtra.filter((l) => l.tipo === d.aplicaA))) : 0;
-  const descuento = d ? Math.min(baseDescuento, d.tipo === 'monto' ? d.valor : aplicarBp(baseDescuento, d.valor)) : 0;
+  const extrasBruto = suma(lineasExtra);
+  const descuento = montoDescuento(borrador.descuento, lineasTag, mensualidades + ajuste + extrasBruto);
 
-  const descuentoEnMensualidades = d?.aplicaA === 'mensualidades' ? descuento : 0;
-  const subtotal = mensualidades + ajuste - descuentoEnMensualidades;
-  const extrasTotal = suma(lineasExtra) - (descuento - descuentoEnMensualidades);
+  // El descuento resta primero del subtotal (mensualidades + ajuste) y lo que sobre, de los extras; nada queda negativo.
+  const descuentoEnSubtotal = Math.min(descuento, mensualidades + ajuste);
+  const subtotal = mensualidades + ajuste - descuentoEnSubtotal;
+  const extrasTotal = extrasBruto - (descuento - descuentoEnSubtotal);
   const baseIva = subtotal + extrasTotal;
   const iva = borrador.requiereFactura ? ivaCentavos(baseIva, tarifa.ivaBp) : 0;
   const total = baseIva + iva;
@@ -327,6 +362,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
         hoy: ctx.hoy,
         mesesGracia: ctx.mesesGracia,
         diasAviso: ctx.diasAviso,
+        diaInicio: ctx.diaInicio,
       }),
     })),
   };

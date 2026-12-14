@@ -31,7 +31,8 @@ export class UnidadesService {
   }
 
   private async datos(calleId: string, edificio: string | undefined | null, interior: string) {
-    const calle = await this.m.findOneBy(Calle, { id: calleId, privadaId: this.privadaId });
+    // Una calle en baja no recibe unidades (spec 004, R-1).
+    const calle = await this.m.findOneBy(Calle, { id: calleId, privadaId: this.privadaId, estado: 'activa' });
     if (!calle) throw NO_ENCONTRADO();
     const edificioNorm = normalizarEdificio(edificio ?? '');
     const interiorNorm = normalizarInterior(interior);
