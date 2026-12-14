@@ -14,6 +14,8 @@ export class CrearTarifaDto {
   @IsInt() @Min(1) @Max(12) anualidadMesesCobrados!: number;
   /** Puntos base: 1600 = 16 %. */
   @IsInt() @Min(0) @Max(10000) ivaBp!: number;
+  /** Cuota mensual por casa (spec 008, R-3). Opcional: si no viene, se copia la de la tarifa vigente (0 si no hay). */
+  @IsOptional() @IsInt() @Min(0) @Max(CENTAVOS_MAX) mensualUnidad?: number;
 
   /** Desde cuándo aplica (AAAA-MM-DD); por omisión, hoy. */
   @IsOptional()
@@ -33,6 +35,8 @@ export class TarifaDto {
   portaTag!: number;
   anualidadMesesCobrados!: number;
   ivaBp!: number;
+  /** Cuota mensual por casa (spec 008); 0 si la privada cobra por TAG. */
+  mensualUnidad!: number;
 }
 
 export class CrearCicloDto {

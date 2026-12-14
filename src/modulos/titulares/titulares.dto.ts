@@ -156,6 +156,8 @@ export class TagVistaDto {
   reemplazadoPor!: TagRelacionadoDto | null;
   /** Lo que debía al dejar de cobrarse por un cambio de tipo (spec 005, R-7): solo se ve, no se cobra; nulo si no aplica. */
   adeudoPrevio!: AdeudoPrevioDto | null;
+  /** Solo en una privada por casa (spec 008): lo cubre la cuota de su casa (su pagado hasta es el de la casa). */
+  cubiertoPorCasa?: boolean;
 }
 
 export class VehiculoVistaDto {
@@ -209,6 +211,16 @@ export class AltaTitularDto {
   importacion!: AltaImportacionDto | null;
 }
 
+/** Estado de la casa en una privada por casa (spec 008): lo pagado por la casa cubre los TAGs de sus residentes. */
+export class CasaVistaDto {
+  unidadId!: string;
+  clave!: string;
+  /** AAAA-MM; nulo si la casa nunca ha pagado. */
+  pagadoHasta!: string | null;
+  estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  mesesAtraso!: number;
+}
+
 export class TitularFichaDto {
   id!: string;
   tipo!: TipoTitularDto;
@@ -237,6 +249,8 @@ export class TitularFichaDto {
   ultimosTickets!: TicketResumenDto[];
   datosFiscales!: DatosFiscalesVistaDto[];
   alta!: AltaTitularDto;
+  /** Solo en una privada por casa y si la casa cubre a este titular (residente activo con casa; spec 008). */
+  casa?: CasaVistaDto;
 }
 
 export class HistorialTagDto {

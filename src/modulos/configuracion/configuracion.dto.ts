@@ -48,6 +48,25 @@ export class EditarConfiguracionDto {
   /** REQ-96: tope de "Vigente hasta" de un escolar, en meses (1 a 24). */
   @IsOptional() @IsInt() @Min(1) @Max(24) topeVigenciaEscolarMeses?: number;
   @IsOptional() @ValidateNested() @Type(() => MetodosPagoDto) metodosPago?: MetodosPagoDto;
+  /**
+   * Spec 008 (R-1, P-13, P-18): modalidad de cobro; solo el administrador. Al pasar a `por_unidad` cada casa arranca con el pagado
+   * más reciente de sus TAGs residentes (la respuesta trae `inicializacionCasas`); al regresar a `por_tag` cada TAG conserva lo que tenía.
+   */
+  @IsOptional() @IsIn(['por_tag', 'por_unidad']) modalidadCobro?: 'por_tag' | 'por_unidad';
+}
+
+/** Lo que dejó la inicialización de las casas al activar el cobro por casa (P-13). */
+export class InicializacionCasasDto {
+  /** Casas con TAGs cubiertos. */
+  casas!: number;
+  /** Casas cuyos TAGs tenían pagados distintos (arrancaron con el más reciente). */
+  casasDisparejas!: number;
+}
+
+/** `GET /configuracion/modalidad/impacto`: lo que pasaría al activar el cobro por casa, sin escribir nada (P-13). */
+export class ImpactoModalidadDto {
+  casas!: number;
+  casasDisparejas!: number;
 }
 
 export class LogoOrigenDto {
@@ -73,6 +92,10 @@ export class ConfiguracionDto {
   zonaHoraria!: string;
   /** "Hoy" en la zona de la privada (AAAA-MM-DD); en pruebas, `KEYLOOP_HOY`. La web no usa el reloj del navegador. */
   hoy!: string;
+  /** Spec 008: `por_tag` (cada TAG paga) o `por_unidad` (cuota por casa). */
+  modalidadCobro!: 'por_tag' | 'por_unidad';
+  /** Solo en la respuesta del PATCH que activó el cobro por casa (P-13). */
+  inicializacionCasas?: InicializacionCasasDto;
   /** Periodo de cobro en curso (AAAA-MM) según `hoy` y `diaInicioPeriodo`; la web lo usa en lugar del mes del navegador (spec 007, R-7). */
   periodoEnCurso!: string;
 }

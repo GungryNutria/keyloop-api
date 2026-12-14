@@ -11,7 +11,7 @@ describe('calles y unidades (AC-102, AC-103, REQ-111 a REQ-113)', () => {
   afterAll(() => e.cerrar());
 
   it('calles: las lee quien cobra y las cambia el administrador, sin repetir nombre', async () => {
-    expect((await e.api('caja.norte').get(`${V}/calles`)).body).toEqual([{ id: calleNorte, nombre: 'Calle Uno', claveCorta: 'UNO' }]);
+    expect((await e.api('caja.norte').get(`${V}/calles`)).body).toEqual([{ id: calleNorte, nombre: 'Calle Uno', claveCorta: 'UNO', unidades: 2 }]);
     expect((await e.api('super.norte').post(`${V}/calles`, { nombre: 'Calle Dos', claveCorta: 'DOS' })).status).toBe(403);
     const dos = await e.api('admin.demo').post(`${V}/calles`, { nombre: 'Calle Dos', claveCorta: 'dos' });
     expect([dos.status, dos.body.claveCorta]).toEqual([201, 'DOS']);
@@ -100,7 +100,7 @@ describe('calles y unidades (AC-102, AC-103, REQ-111 a REQ-113)', () => {
       const c = (await admin().post(`${V}/calles`, { nombre: 'Calle Efímera', claveCorta: 'EFI' })).body;
       expect(await nombres()).toContain('Calle Efímera');
       const r = await admin().post(`${V}/calles/${c.id}/baja`);
-      expect([r.status, r.body]).toEqual([200, { id: c.id, nombre: 'Calle Efímera', claveCorta: 'EFI' }]);
+      expect([r.status, r.body]).toEqual([200, { id: c.id, nombre: 'Calle Efímera', claveCorta: 'EFI', unidades: 0 }]);
       expect(await nombres()).not.toContain('Calle Efímera');
       expect((await bitacora(c.id))[0]).toMatchObject({ accion: 'baja', antes: { estado: 'activa' }, despues: { estado: 'baja' } });
       const otra = await admin().post(`${V}/calles/${c.id}/baja`);

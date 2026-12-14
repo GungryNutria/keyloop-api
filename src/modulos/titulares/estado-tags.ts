@@ -22,7 +22,7 @@ export async function contextoEstado(m: EntityManager, privadaId: string, config
 }
 
 /** El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. `relacionados`: los TAGs entre los que se busca la reposición. */
-export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = []): TagVistaDto {
+export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = [], cubiertoPorCasa?: boolean): TagVistaDto {
   const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
   const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio });
   const rel = (x: Tag | undefined) => (x ? { id: x.id, numero: x.numero } : null);
@@ -41,5 +41,7 @@ export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo
     reemplazaA: rel(t.reponeATagId ? relacionados.find((x) => x.id === t.reponeATagId) : undefined),
     reemplazadoPor: rel(relacionados.find((x) => x.reponeATagId === t.id)),
     adeudoPrevio: t.sinCobro ? adeudoPrevio(t.pagadoHasta, t.sinCobroDesde, c.diaInicio) : null,
+    // Spec 008: solo se manda en cobro por casa; en por TAG la vista queda igual.
+    ...(cubiertoPorCasa === undefined ? {} : { cubiertoPorCasa }),
   };
 }

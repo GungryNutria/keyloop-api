@@ -6,7 +6,7 @@ import { ApiBody, ApiConsumes, ApiOkResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
-import { AmbitoLogoDto, ConfiguracionDto, ConsultaLogoDto, EditarConfiguracionDto } from './configuracion.dto';
+import { AmbitoLogoDto, ConfiguracionDto, ConsultaLogoDto, EditarConfiguracionDto, ImpactoModalidadDto } from './configuracion.dto';
 import { ConfiguracionService } from './configuracion.service';
 import { LogoService } from './logo.service';
 
@@ -29,6 +29,14 @@ export class ConfiguracionController {
   @ApiOkResponse({ type: ConfiguracionDto })
   cambiar(@Body() dto: EditarConfiguracionDto): Promise<ConfiguracionDto> {
     return this.configuracion.cambiar(dto);
+  }
+
+  /** Spec 008 (P-13): antes de activar el cobro por casa, cuántas casas tienen TAGs con pagados distintos. No escribe nada. */
+  @Get('modalidad/impacto')
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: ImpactoModalidadDto })
+  impactoModalidad(): Promise<ImpactoModalidadDto> {
+    return this.configuracion.impactoModalidad();
   }
 
   /** Logo (PNG, JPEG o WebP, máximo 1 MB y 2000 × 2000 px) de la empresa o de la privada activa. */

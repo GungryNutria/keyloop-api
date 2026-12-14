@@ -10,6 +10,9 @@ import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { contextoEstado, vistaTag } from '../titulares/estado-tags';
+import { cubiertoPorCasa } from '../../core/casa';
+import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
+import { modalidadCobro, vistaCasa } from './casa';
 import { CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -30,9 +33,11 @@ export class UnidadesService {
     return this.contexto.sesion().privadaActivaId as string;
   }
 
-  private async datos(calleId: string, edificio: string | undefined | null, interior: string) {
+  /** También la usa la transferencia de calle (spec 009, R-2): misma clave y búsqueda que el alta y la edición. */
+  async datos(calleId: string, edificio: string | undefined | null, interior: string) {
     // Una calle en baja no recibe unidades (spec 004, R-1).
-    const calle = await this.m.findOneBy(Calle, { id: calleId, privadaId: this.privadaId, estado: 'activa' });
+    // FOR SHARE (spec 009, N3): una baja o transferencia en curso (FOR UPDATE) termina antes; si dio de baja la calle, aquí no se encuentra.
+    const calle = await this.m.findOne(Calle, { where: { id: calleId, privadaId: this.privadaId, estado: 'activa' }, lock: { mode: 'pessimistic_read' } });
     if (!calle) throw NO_ENCONTRADO();
     const edificioNorm = normalizarEdificio(edificio ?? '');
     const interiorNorm = normalizarInterior(interior);
@@ -91,13 +96,18 @@ export class UnidadesService {
     const tags = await this.m.find(Tag, { where: { unidadId: id }, order: { numero: 'ASC' } });
     const idsVehiculo = tags.map((x) => x.vehiculoId).filter((x): x is string => !!x);
     const vehiculos = idsVehiculo.length ? await this.m.find(Vehiculo, { where: { id: In(idsVehiculo) } }) : [];
+    // Spec 008: en cobro por casa, el estado de la casa (también para Cambiar tipo, P-15) y si cada TAG lo cubre la casa.
+    const porCasa = (await modalidadCobro(this.m, this.privadaId)) === 'por_unidad';
+    const cubre = (t: Titular, x: Tag): boolean | undefined =>
+      porCasa ? cubiertoPorCasa('por_unidad', { tipoTitular: t.tipo as TipoTitular, titularActivo: t.estado === 'activo', unidadId: t.unidadId, sinCobro: x.sinCobro, estadoAdmin: x.estadoAdmin as EstadoAdmin }) : undefined;
     return {
       id: u.id,
       clave: u.clave,
       calle: calle.nombre,
       edificio: u.edificio,
       interior: u.interior,
-      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos, tags)) })),
+      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos, tags, cubre(t, x))) })),
+      ...(porCasa ? { casa: vistaCasa(u, ce) } : {}),
     };
   }
 }
@@ -128,5 +138,5 @@ export class UnidadesController {
   }
 }
 
-@Module({ controllers: [UnidadesController], providers: [UnidadesService] })
+@Module({ controllers: [UnidadesController], providers: [UnidadesService], exports: [UnidadesService] })
 export class UnidadesModule {}
