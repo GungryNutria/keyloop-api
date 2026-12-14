@@ -13,6 +13,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
@@ -431,6 +432,9 @@ export class ImportacionService {
 
   async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen }> {
     const s = this.contexto.sesion();
+    // Spec 008 (R-7): la privada FOR SHARE es el primer bloqueo (orden global privada → titular → unidad → TAGs); la modalidad no
+    // cambia hasta que termine la importación.
+    const modalidad = await modalidadBloqueada(this.m, this.privadaId);
     const imp = await this.m.createQueryBuilder(Importacion, 'i').setLock('pessimistic_write').where('i.id = :id AND i.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     if (imp.estado !== 'vista_previa') throw new ErrorApi(409, 'IMPORTACION_RESUELTA', 'Esta importación ya se confirmó.', { detalles: { estado: imp.estado } });
@@ -483,7 +487,14 @@ export class ImportacionService {
         ],
       ),
     );
-    const idsTitular = new Map((await this.m.find(Titular, { where: { privadaId: this.privadaId } })).filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t.id]));
+    const titularesPrivada = await this.m.find(Titular, { where: { privadaId: this.privadaId } });
+    const idsTitular = new Map(titularesPrivada.filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t.id]));
+    // Spec 008 (P-14, R-7): en una privada por casa, las casas de los titulares del archivo se bloquean (por id) después de los
+    // titulares y antes que los TAGs; al final arrancan con el pagado más reciente de sus TAGs, como al activar el cobro por casa.
+    const delArchivo = new Set([...plan.titulares.map((t) => t.claveExterna), ...plan.tags.map((t) => t.titular)]);
+    const casas = modalidad === 'por_unidad'
+      ? await bloquearUnidades(this.m, this.privadaId, [...new Set(titularesPrivada.filter((t) => t.claveExterna && delArchivo.has(t.claveExterna) && t.tipo === 'residente' && t.unidadId).map((t) => t.unidadId as string))])
+      : [];
     // 4. Vehículos: los emparejados se completan (sin borrar), los demás son nuevos
     const nuevos = plan.vehiculos.filter((v) => v.accion === 'nueva');
     // Orden explícito: cada vehículo nuevo lleva un `creado_en` creciente (en el orden del archivo), así el "orden dentro del titular" no depende del UUID.
@@ -533,6 +544,8 @@ export class ImportacionService {
     for (const t of plan.tags.filter((x) => x.accion === 'conservado')) {
       await this.m.query('UPDATE tags SET estatus_excel = $1, vehiculo_id = COALESCE(vehiculo_id, $2) WHERE privada_id = $3 AND numero = $4', [t.estatus, vehiculoDe(t, idsTitular.get(t.titular) as string), this.privadaId, t.numero]);
     }
+
+    if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true);
 
     const previos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
     const conteos: ConteosResumen = { ...previos, actualizadas: previos.actualizadas - nuevosConservados, sinCambios: previos.sinCambios + nuevosConservados, conservados: previos.conservados + nuevosConservados };

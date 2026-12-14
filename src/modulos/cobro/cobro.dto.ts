@@ -70,10 +70,22 @@ export class AjusteDto {
   @IsOptional() @IsString() @MaxLength(200) motivo?: string;
 }
 
+/**
+ * Cuota de la casa del titular (spec 008, R-4): solo en una privada por casa y con un residente con casa; si no, 422
+ * CUOTA_CASA_NO_APLICA. La casa es la del titular (`titularId` o `alta.titular.unidadId`).
+ */
+export class CuotaCasaBorradorDto {
+  @IsInt() @Min(1) @Max(60) meses!: number;
+  /** Primer mes (AAAA-MM); por omisión, el siguiente al pagado por la casa o el periodo en curso. */
+  @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'AAAA-MM' }) desde?: string;
+}
+
 export class BorradorDto {
   @IsOptional() @IsUUID() titularId?: string;
   @IsOptional() @ValidateNested() @Type(() => AltaDto) alta?: AltaDto;
   @IsArray() @ValidateNested({ each: true }) @Type(() => RenglonBorradorDto) renglones!: RenglonBorradorDto[];
+  /** Spec 008: la cuota de la casa (cobro por casa). Los TAGs que cubre no llevan renglón (422 TAG_CUBIERTO_POR_CASA). */
+  @IsOptional() @ValidateNested() @Type(() => CuotaCasaBorradorDto) cuotaCasa?: CuotaCasaBorradorDto;
   @IsOptional() @ValidateNested() @Type(() => ExtrasDto) extras?: ExtrasDto;
   @IsOptional() @ValidateNested() @Type(() => DescuentoBorradorDto) descuento?: DescuentoBorradorDto;
   @IsOptional() @ValidateNested() @Type(() => AjusteDto) ajuste?: AjusteDto;
@@ -90,7 +102,7 @@ export class CrearTicketDto extends BorradorDto {
 }
 
 export class RenglonVistaDto {
-  tipo!: 'mensual' | 'anual' | 'ciclo' | 'nuevo_tag' | 'reposicion' | 'porta_tag';
+  tipo!: 'mensual' | 'anual' | 'ciclo' | 'cuota_unidad' | 'nuevo_tag' | 'reposicion' | 'porta_tag';
   tagId!: string | null;
   numero!: string | null;
   /** Vista previa: el TAG nuevo o la reposición todavía no tiene número válido (`numero` va null). En `nuevo_tag`: algún TAG nuevo del ticket sin número. Siempre false en un ticket real. */
@@ -103,6 +115,43 @@ export class RenglonVistaDto {
   cantidad!: number;
   precioUnitarioCentavos!: number;
   importeCentavos!: number;
+  /** Solo en `cuota_unidad` (spec 008): la casa que paga (`tagId` y `numero` van null). */
+  unidadId?: string;
+  /** Solo en `cuota_unidad`: la clave de la casa (`UNO-B-204`). */
+  unidadClave?: string;
+  /** Solo en `cuota_unidad`: lo pagado por la casa antes de este renglón (AAAA-MM; nulo si nunca había pagado). */
+  pagadoHastaAnterior?: string | null;
+}
+
+export class VehiculoCubiertoDto {
+  id!: string;
+  descripcion!: string;
+  placas!: string | null;
+}
+
+/** Un TAG que cubre la cuota de la casa (spec 008); puede ser de otro residente de la misma casa. */
+export class TagCubiertoDto {
+  tagId!: string;
+  numero!: string;
+  titularId!: string;
+  /** Nombre de su titular. */
+  titular!: string;
+  vehiculo!: VehiculoCubiertoDto | null;
+}
+
+/**
+ * La casa del titular en una privada por casa (spec 008) y cómo queda con este ticket; sus TAGs cubiertos toman su pagado hasta.
+ * Sin cuota en el ticket, `estadoNuevo`/`pagadoHastaNuevo` repiten los actuales. `pagadoHastaAnterior` nulo = la casa nunca ha pagado.
+ */
+export class CasaResultadoDto {
+  unidadId!: string;
+  clave!: string;
+  estadoActual!: string;
+  estadoNuevo!: string;
+  pagadoHastaAnterior!: string | null;
+  pagadoHastaNuevo!: string | null;
+  /** Los TAGs que hoy cubre la casa (de todos sus residentes); solo informativo. */
+  tagsCubiertos!: TagCubiertoDto[];
 }
 
 export class TagResultadoDto {
@@ -119,6 +168,8 @@ export class TagResultadoDto {
 export class VistaPreviaDto {
   renglones!: RenglonVistaDto[];
   tags!: TagResultadoDto[];
+  /** Vista previa: solo si la casa del titular paga por él (privada por casa, residente con casa). Ticket: solo si lleva cuota de la casa (spec 008). */
+  casa?: CasaResultadoDto;
   subtotalCentavos!: number;
   ajusteCentavos!: number;
   descuentoCentavos!: number;
@@ -181,7 +232,21 @@ export class PropuestaRenglonDto {
 export class AvisoPropuestaDto {
   tagId!: string;
   numero!: string;
-  motivo!: 'SACADO' | 'SIN_COBRO' | 'CANCELADO' | 'PENDIENTE_ACTIVAR';
+  /** `CUBIERTO_POR_CASA` (spec 008): lo cubre la cuota de la casa (ver `cuotaCasa`); no se cobra por TAG. */
+  motivo!: 'SACADO' | 'SIN_COBRO' | 'CANCELADO' | 'PENDIENTE_ACTIVAR' | 'CUBIERTO_POR_CASA';
+}
+
+/** Cuota de la casa propuesta (spec 008, R-5): misma regla que la mensualidad de un TAG. */
+export class PropuestaCuotaCasaDto {
+  unidadId!: string;
+  clave!: string;
+  /** AAAA-MM; nulo si la casa nunca ha pagado (la primera venta de TAG exige al menos una cuota, P-6). */
+  pagadoHasta!: string | null;
+  estadoActual!: string;
+  desdeMes!: string;
+  meses!: number;
+  precioUnitarioCentavos!: number;
+  tagsCubiertos!: TagCubiertoDto[];
 }
 
 export class PropuestaDto {
@@ -189,6 +254,8 @@ export class PropuestaDto {
   nombre!: string;
   renglones!: PropuestaRenglonDto[];
   avisos!: AvisoPropuestaDto[];
+  /** Solo en una privada por casa y con un residente con casa (spec 008). */
+  cuotaCasa?: PropuestaCuotaCasaDto;
 }
 
 export class ConsultaPropuestaDto {

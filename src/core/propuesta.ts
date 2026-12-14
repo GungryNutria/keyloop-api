@@ -80,3 +80,22 @@ export function proponerAnualidad(tag: TagCobro, hoy: Fecha, diaInicio: number):
   const desde = inicioAnualidad(tag.pagadoHasta, hoy, diaInicio);
   return { vencidas: mesesVencidos(tag.pagadoHasta, hoy, diaInicio), anual: { desde, hasta: sumarMeses(desde, 11) } };
 }
+
+export interface PropuestaCuotaCasa {
+  estado: EstadoCobranza;
+  /** Primer mes propuesto y cuántos: la misma regla que la mensualidad de un TAG (REQ-60). */
+  desde: Mes;
+  meses: number;
+}
+
+/**
+ * Cuota de la casa propuesta (spec 008, R-5): del mes siguiente al pagado por la casa hasta el periodo en curso (al menos uno);
+ * sin pagos, el periodo en curso. El estado es el de la casa, con la misma regla (y el mismo día de inicio) que un TAG.
+ */
+export function proponerCuotaCasa(pagadoHasta: Mes | Fecha | null, ctx: Pick<ContextoPropuesta, 'hoy' | 'mesesGracia' | 'diasAviso' | 'diaInicio'>): PropuestaCuotaCasa {
+  const estado = estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio });
+  const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
+  if (pagadoHasta === null) return { estado, desde: mesHoy, meses: 1 };
+  const desde = siguienteMes(normalizarMes(pagadoHasta));
+  return { estado, desde, meses: Math.max(1, diferenciaMeses(desde, mesHoy) + 1) };
+}

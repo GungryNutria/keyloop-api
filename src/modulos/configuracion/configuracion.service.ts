@@ -10,17 +10,19 @@ import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import type { ConfiguracionDto, EditarConfiguracionDto, MetodoPago } from './configuracion.dto';
+import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
+import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, InicializacionCasasDto, MetodoPago } from './configuracion.dto';
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 
-type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso'>;
+type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'inicializacionCasas'>;
 const vista = (p: Privada): Base => ({
   privadaId: p.id,
   nombre: p.nombre,
   mesesGracia: p.mesesGracia,
   diasAviso: p.diasAviso,
   diaInicioPeriodo: p.diaInicioPeriodo,
+  modalidadCobro: p.modalidadCobro as 'por_tag' | 'por_unidad',
   formatoTicket: p.formatoTicket as 'carta' | '80mm',
   textoAgradecimiento: p.textoAgradecimiento,
   textoPublicitario: p.textoPublicitario,
@@ -76,6 +78,19 @@ export class ConfiguracionService {
       cambios.metodoPagoOmision = dto.metodosPago.porOmision;
     }
     const s = this.contexto.sesion();
+    // Spec 008 (P-13): la privada (FOR NO KEY UPDATE) y luego las casas (por id) se bloquean antes de cambiar la modalidad. Los cobros
+    // y anulaciones leen la modalidad con la privada FOR SHARE como primer bloqueo: uno en curso termina primero y uno que llega
+    // después espera y ve la modalidad nueva. La modalidad se escribe antes de inicializar: `espejarCasa` solo escribe en por_unidad.
+    let inicializacion: InicializacionCasasDto | null = null;
+    const m = this.contexto.manager();
+    if (dto.modalidadCobro !== undefined && dto.modalidadCobro !== (await bloquearPrivada(m, actual.id))) {
+      const unidades = await bloquearUnidades(m, actual.id);
+      cambios.modalidadCobro = dto.modalidadCobro;
+      await m.update(Privada, { id: actual.id }, { modalidadCobro: dto.modalidadCobro });
+      if (dto.modalidadCobro === 'por_unidad') inicializacion = await inicializarCasas(m, actual.id, unidades, s.usuarioId, false);
+      // De regreso a por TAG cada TAG conserva lo que tenía su casa (ya espejado); la casa deja de ser fuente de verdad.
+      else await m.query('UPDATE unidades SET pagado_hasta = NULL, actualizado_en = now(), actualizado_por = $2 WHERE privada_id = $1 AND pagado_hasta IS NOT NULL', [actual.id, s.usuarioId]);
+    }
     await this.contexto.manager().update(Privada, { id: actual.id }, { ...cambios, actualizadoEn: new Date(), actualizadoPor: s.usuarioId } as object);
     const nueva = await this.privada();
     const despues = vista(nueva);
@@ -91,7 +106,16 @@ export class ConfiguracionService {
         despues: Object.fromEntries(campos.map((k) => [k, despues[k]])),
       });
     }
+    if (inicializacion) {
+      await this.bitacora.registrar({ entidad: 'configuracion', entidadId: actual.id, privadaId: actual.id, accion: 'inicializar_casas', despues: { ...inicializacion } });
+      return { ...(await this.completa(nueva)), inicializacionCasas: inicializacion };
+    }
     return this.completa(nueva);
+  }
+
+  /** P-13: cuántas casas tienen TAGs disparejos si se activa el cobro por casa; no escribe nada. */
+  async impactoModalidad(): Promise<ImpactoModalidadDto> {
+    return contarDisparejas(this.contexto.manager(), (await this.privada()).id);
   }
 
   /** Mezcla las categorías nuevas con las que ya había; solo se aceptan los 5 tipos, con texto corto. */

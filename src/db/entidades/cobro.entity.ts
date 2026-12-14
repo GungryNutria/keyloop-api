@@ -108,7 +108,7 @@ export class TicketRenglon extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   tagId!: string | null;
 
-  /** Reservado para la spec 003 (cobro por unidad). */
+  /** Renglón `cuota_unidad` (spec 008): la casa que paga la cuota; nulo en los demás renglones. */
   @Column({ type: 'uuid', nullable: true })
   unidadId!: string | null;
 
