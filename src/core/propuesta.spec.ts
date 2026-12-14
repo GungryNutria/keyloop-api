@@ -1,7 +1,7 @@
 import { CICLOS_NORTE, HOY, tag } from '../../test/f1-core';
 import { proponerAnualidad, proponerCobro, TagParaPropuesta } from './propuesta';
 
-const ctx = { hoy: HOY, mesesGracia: 1, diasAviso: 7, ciclos: CICLOS_NORTE, topeVigenciaEscolarMeses: 12 };
+const ctx = { hoy: HOY, mesesGracia: 1, diasAviso: 7, ciclos: CICLOS_NORTE, topeVigenciaEscolarMeses: 12, diaInicio: 1 };
 const t = (numero: string, ...args: Parameters<typeof tag> extends [string, ...infer R] ? R : never): TagParaPropuesta => ({
   ...tag(numero, ...args),
   numero,
@@ -49,7 +49,8 @@ describe('propuesta de cobro', () => {
     const sinPago = proponerCobro([t('21', 'o', 'escolar', null)], ctx)[0];
     expect([sinPago.esquema, sinPago.vigenteHastaSugerida, sinPago.rango]).toEqual(['ciclo', '2027-07-31', { min: '2026-12-06', max: '2027-12-05' }]);
     const pagado = proponerCobro([t('20', 'l', 'escolar', '2027-07')], { ...ctx, hoy: '2027-06-10' })[0];
-    expect([pagado.vigenteHastaSugerida, pagado.rango]).toEqual(['2028-07-31', { min: '2027-08-01', max: '2028-08-01' }]);
+    // spec 007 (D-8): jul 2027 cubre hasta el 1 de ago, así que el rango arranca el 2 (antes el 1)
+    expect([pagado.vigenteHastaSugerida, pagado.rango]).toEqual(['2028-07-31', { min: '2027-08-02', max: '2028-08-02' }]);
   });
 
   it('REQ-95: sin ciclo configurado la sugerencia es null y el cobro sigue siendo posible', () => {
@@ -58,17 +59,27 @@ describe('propuesta de cobro', () => {
   });
 
   it('AC-119: la propuesta de anualidad trae primero las mensualidades vencidas', () => {
-    expect(proponerAnualidad(tag('6', 'm', 'residente', '2026-08'), HOY)).toEqual({
+    expect(proponerAnualidad(tag('6', 'm', 'residente', '2026-08'), HOY, 1)).toEqual({
       vencidas: { desde: '2026-09', meses: 3 },
       anual: { desde: '2026-12', hasta: '2027-11' },
     });
-    expect(proponerAnualidad(tag('1', 'm', 'residente', '2026-11'), HOY)).toEqual({ vencidas: null, anual: { desde: '2026-12', hasta: '2027-11' } });
-    expect(proponerAnualidad(tag('3', 'a', 'residente', '2026-12'), HOY)).toEqual({ vencidas: null, anual: { desde: '2027-01', hasta: '2027-12' } });
-    expect(proponerAnualidad(tag('5', 'm', 'residente', null), HOY).anual).toEqual({ desde: '2026-12', hasta: '2027-11' });
+    expect(proponerAnualidad(tag('1', 'm', 'residente', '2026-11'), HOY, 1)).toEqual({ vencidas: null, anual: { desde: '2026-12', hasta: '2027-11' } });
+    expect(proponerAnualidad(tag('3', 'a', 'residente', '2026-12'), HOY, 1)).toEqual({ vencidas: null, anual: { desde: '2027-01', hasta: '2027-12' } });
+    expect(proponerAnualidad(tag('5', 'm', 'residente', null), HOY, 1).anual).toEqual({ desde: '2026-12', hasta: '2027-11' });
   });
 
   it('un TAG pagado a futuro propone solo el mes siguiente', () => {
     const [i] = proponerCobro([t('1', 'm', 'residente', '2027-03')], ctx);
     expect([i.desde, i.meses]).toEqual(['2027-04', 1]);
+  });
+
+  it('spec 007: con día 15 la propuesta usa el periodo en curso (2026-11 al 2026-12-05)', () => {
+    const c15 = { ...ctx, diaInicio: 15 };
+    const items = proponerCobro([t('10000002', 'maria', 'residente', '2026-09'), t('10000001', 'maria', 'residente', '2026-11')], c15);
+    expect(items.map((i) => [i.numero, i.estado, i.desde, i.meses])).toEqual([['10000002', 'SUSPENDER', '2026-10', 2]]);
+    expect(proponerCobro([t('5', 'm', 'residente', null)], c15)[0]).toMatchObject({ desde: '2026-11', meses: 1 });
+    expect(proponerAnualidad(tag('6', 'm', 'residente', '2026-08'), HOY, 15)).toEqual({ vencidas: { desde: '2026-09', meses: 2 }, anual: { desde: '2026-11', hasta: '2027-10' } });
+    const [escolar] = proponerCobro([t('20', 'l', 'escolar', '2027-07')], { ...c15, hoy: '2027-06-10' });
+    expect(escolar.rango).toEqual({ min: '2027-08-16', max: '2028-08-16' });
   });
 });

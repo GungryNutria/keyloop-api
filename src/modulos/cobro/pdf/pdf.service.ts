@@ -101,6 +101,8 @@ export class PdfService {
       agradecimiento: privada.textoAgradecimiento,
       emergencia: privada.telefonoEmergencia,
       publicidad: privada.textoPublicitario,
+      // El del ticket, no el actual de la privada: cambiar el día después no cambia la reimpresión (REQ-35).
+      diaInicio: ticket.diaInicioPeriodo,
     };
     return armarTicket(entrada);
   }
@@ -151,6 +153,7 @@ export class PdfService {
       agradecimiento: privada.textoAgradecimiento,
       emergencia: cuerpo.telefonoEmergencia === undefined ? privada.telefonoEmergencia : cuerpo.telefonoEmergencia || null,
       publicidad: cuerpo.textoPublicitario === undefined ? privada.textoPublicitario : cuerpo.textoPublicitario,
+      diaInicio: privada.diaInicioPeriodo,
     });
     return renderizar(ticket);
   }

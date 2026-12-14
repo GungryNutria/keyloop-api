@@ -13,7 +13,7 @@ const base: EntradaTicket = {
   renglones: [mensual('a', '10000001', '2026-12', '2027-02', 3), mensual('b', '10000002', '2026-12', '2027-02', 3)],
   reemplazos: new Map(), creados: [], vehiculos: new Map([['a', 'Versa gris']]), ciclo: null,
   ajusteCentavos: 0, descuentoCentavos: 0, baseIvaCentavos: 54000, ivaBp: 1600, ivaCentavos: 0, totalCentavos: 54000, observaciones: null, cajero: 'caja.norte',
-  agradecimiento: null, emergencia: '5555500100', publicidad: 'HOLA\nANUNCIATE',
+  agradecimiento: null, emergencia: '5555500100', publicidad: 'HOLA\nANUNCIATE', diaInicio: 1,
 };
 const marcados = (t: ReturnType<typeof armarTicket>) => (t.periodo?.marcados ?? []).flatMap((m, i) => (m ? [i + 1] : []));
 
@@ -104,5 +104,36 @@ describe('armarTicket: variantes y regla de la cuadrícula (FX-9, REQ-31 a REQ-3
   it('ANULADO: la fecha y el motivo van en Observaciones, después de las del ticket', () => {
     const t = armarTicket({ ...base, observaciones: 'Pago de prueba', anulado: { fecha: '7 dic 2026', motivo: 'cobro duplicado' } });
     expect([t.anulado, t.observaciones]).toEqual([true, ['Pago de prueba', 'Anulado 7 dic 2026', 'Motivo: cobro duplicado']]);
+  });
+});
+
+describe('spec 007 (R-8, D-3, AC-11): línea "Cubre del…" con día de inicio distinto de 1', () => {
+  const dic = [mensual('a', '10000001', '2026-12', '2026-12', 1), mensual('b', '10000002', '2026-12', '2026-12', 1)];
+  const distintos = [mensual('a', '10000001', '2026-12', '2026-12', 1), mensual('b', '10000002', '2026-10', '2026-12', 3)];
+  const ciclo: RenglonVistaDto = { ...mensual('a', '10000060', '2026-08', '2027-07', 12), tipo: 'ciclo', desdeMes: null, hastaMes: null, vigenteHasta: '2027-07-31', importeCentavos: 360000 };
+  const escolar = { titular: { ...base.titular, tipo: 'escolar', escuela: 'Colegio Demo', alumno: 'Luis Demo' }, domicilio: null, renglones: [ciclo], ciclo: '2026-2027' };
+
+  it('con cuadrícula: va bajo "Periodo" con las fechas reales del periodo', () => {
+    const t = armarTicket({ ...base, renglones: dic, diaInicio: 15 });
+    expect([t.periodo?.texto, t.cubre, t.tarjetas]).toEqual(['dic 2026', 'Cubre del 15/12/2026 al 15/01/2027', ['10000001 · Versa gris', '10000002']]);
+    expect(armarTicket({ ...base, diaInicio: 28 }).cubre).toBe('Cubre del 28/12/2026 al 28/03/2027');
+  });
+
+  it('sin cuadrícula: segunda línea bajo cada TAG en "Tarjetas que paga"', () => {
+    const t = armarTicket({ ...base, renglones: distintos, diaInicio: 15 });
+    expect([t.periodo, t.cubre, t.tarjetas]).toEqual([null, null, ['10000001 · Versa gris · dic 2026\nCubre del 15/12/2026 al 15/01/2027', '10000002 · oct a dic 2026\nCubre del 15/10/2026 al 15/01/2027']]);
+  });
+
+  it('escolar: no lleva la línea (ya trae "Vigente hasta")', () => {
+    const t = armarTicket({ ...base, ...escolar, diaInicio: 15 });
+    expect([t.cubre, t.tarjetas]).toEqual([null, ['10000060 · Hijo: Luis Demo']]);
+  });
+
+  it('con día 1 no hay línea y lo impreso es igual en todas las variantes', () => {
+    for (const e of [base, { ...base, renglones: dic }, { ...base, renglones: distintos }, { ...base, ...escolar }]) {
+      const t = armarTicket({ ...e, diaInicio: 1 });
+      expect(t.cubre).toBeNull();
+      expect(t.tarjetas.some((x) => x.includes('Cubre'))).toBe(false);
+    }
   });
 });

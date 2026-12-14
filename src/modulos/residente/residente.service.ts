@@ -53,10 +53,10 @@ export class ResidenteService {
     return this.m.findOneByOrFail(Privada, { id: this.titularElegido.privadaId });
   }
 
-  /** El estado de cobranza se calcula al leer, con la gracia y el aviso de la privada (REQ-R7, REQ-R25). */
+  /** El estado de cobranza se calcula al leer, con la gracia, el aviso y el día de inicio del periodo de la privada (REQ-R7, REQ-R25, spec 007). */
   private vistaTag(t: Tag, p: Privada, vehiculos: readonly Vehiculo[]): TagResidenteDto {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso });
+    const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo });
     const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
     const conFecha = !t.sinCobro && t.pagadoHasta !== null;
     return {
@@ -65,8 +65,8 @@ export class ResidenteService {
       estadoCobranza: estado,
       estadoAdmin: t.estadoAdmin as TagResidenteDto['estadoAdmin'],
       pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
-      venceEl: conFecha && (estado === 'OK' || estado === 'AVISAR') ? venceEl(t.pagadoHasta as string) : null,
-      suspendeEl: conFecha && estado === 'MOROSO' ? suspendeEl(t.pagadoHasta as string, p.mesesGracia) : null,
+      venceEl: conFecha && (estado === 'OK' || estado === 'AVISAR') ? venceEl(t.pagadoHasta as string, p.diaInicioPeriodo) : null,
+      suspendeEl: conFecha && estado === 'MOROSO' ? suspendeEl(t.pagadoHasta as string, p.mesesGracia, p.diaInicioPeriodo) : null,
       sinCobro: t.sinCobro,
       vehiculo: v ? { id: v.id, marcaModelo: v.marcaModelo, placas: v.placas } : null,
     };

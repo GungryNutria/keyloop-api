@@ -34,7 +34,7 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     );
   };
 
-  it('AC-R8: con hoy 2026-12-05 María ve Suspendido, Vencido (se suspende el 2027-01-01) y Sin pago, en ese orden', async () => {
+  it('AC-R8: con hoy 2026-12-05 María ve Suspendido, Vencido (se suspende el 2027-01-02, spec 007 D-8) y Sin pago, en ese orden', async () => {
     const { status, body } = await api(maria).get(`${R}/inicio`);
     expect(status).toBe(200);
     expect(body).toMatchObject({ nombre: 'María Ejemplo', privada: { nombre: 'Demo Norte', tieneLogo: false }, faltantes: [] });
@@ -43,15 +43,15 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     ]);
     const [suspendido, vencido, sinPago] = body.tags;
     expect(suspendido).toMatchObject({ pagadoHasta: '2026-09', venceEl: null, suspendeEl: null, estadoAdmin: 'activo', vehiculo: null });
-    expect(vencido).toMatchObject({ pagadoHasta: '2026-11', venceEl: null, suspendeEl: '2027-01-01', vehiculo: { marcaModelo: 'Auto Demo', placas: 'ABC-123-A' } });
+    expect(vencido).toMatchObject({ pagadoHasta: '2026-11', venceEl: null, suspendeEl: '2027-01-02', vehiculo: { marcaModelo: 'Auto Demo', placas: 'ABC-123-A' } });
     expect(sinPago).toMatchObject({ pagadoHasta: null, estadoAdmin: 'pendiente_activar', venceEl: null, suspendeEl: null });
   });
 
-  it('AC-R8: Ana ve Por vencer (vence el 2026-12-31) y Al corriente, y 3 datos faltantes', async () => {
+  it('AC-R8: Ana ve Por vencer (vence el 2027-01-01, spec 007 D-8) y Al corriente, y 3 datos faltantes', async () => {
     const { body } = await api(ana).get(`${R}/inicio`);
     expect(body.tags).toEqual([
-      expect.objectContaining({ numero: '10000003', estadoCobranza: 'AVISAR', pagadoHasta: '2026-12', venceEl: '2026-12-31', suspendeEl: null, vehiculo: null }),
-      expect.objectContaining({ numero: '10000005', estadoCobranza: 'OK', pagadoHasta: '2027-03', venceEl: '2027-03-31', suspendeEl: null, vehiculo: expect.objectContaining({ marcaModelo: 'Sedán Demo', placas: null }) }),
+      expect.objectContaining({ numero: '10000003', estadoCobranza: 'AVISAR', pagadoHasta: '2026-12', venceEl: '2027-01-01', suspendeEl: null, vehiculo: null }),
+      expect.objectContaining({ numero: '10000005', estadoCobranza: 'OK', pagadoHasta: '2027-03', venceEl: '2027-04-01', suspendeEl: null, vehiculo: expect.objectContaining({ marcaModelo: 'Sedán Demo', placas: null }) }),
     ]);
     expect(body.faltantes).toEqual([
       { campo: 'celular' }, { campo: 'tenencia' }, { campo: 'placas', vehiculoId: expect.any(String), vehiculo: 'Sedán Demo' },
@@ -77,7 +77,7 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     await pago(tag, e.ids.titulares.ana, 60005, '2027-01', 'anulado');
     const { status, body } = await api(ana).get(`${R}/tags/${tag}`);
     expect(status).toBe(200);
-    expect(body).toMatchObject({ numero: '10000003', estadoCobranza: 'AVISAR', unidad: 'UNO-B-204', venceEl: '2026-12-31' });
+    expect(body).toMatchObject({ numero: '10000003', estadoCobranza: 'AVISAR', unidad: 'UNO-B-204', venceEl: '2027-01-01' });
     expect(body.ultimosPagos).toEqual([
       { mes: '2026-12', folio: 60004, fecha: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
       { mes: '2026-11', folio: 60003, fecha: expect.any(String) },

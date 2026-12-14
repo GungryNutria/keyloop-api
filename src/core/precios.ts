@@ -1,5 +1,6 @@
 import type { Centavos } from './dinero';
-import { Fecha, Mes, normalizarMes, sumarDias, sumarMesesFecha, ultimoDiaDelMes } from './meses';
+import { venceEl } from './fechas-cobranza';
+import { Fecha, Mes, sumarDias, sumarMesesFecha } from './meses';
 import type { TipoTitular } from './tipos';
 
 export interface Tarifa {
@@ -68,9 +69,9 @@ export interface RangoVigencia {
   max: Fecha;
 }
 
-/** Rango permitido de "Vigente hasta" de un TAG escolar (REQ-96). */
-export function rangoVigenciaEscolar(pagadoHasta: Mes | Fecha | null, hoy: Fecha, topeMeses: number): RangoVigencia {
-  const finPagado = pagadoHasta === null ? null : ultimoDiaDelMes(normalizarMes(pagadoHasta));
+/** Rango permitido de "Vigente hasta" de un TAG escolar (REQ-96); lo pagado acaba el día en que vence (spec 007, D-4, D-8). */
+export function rangoVigenciaEscolar(pagadoHasta: Mes | Fecha | null, hoy: Fecha, topeMeses: number, diaInicio: number): RangoVigencia {
+  const finPagado = pagadoHasta === null ? null : venceEl(pagadoHasta, diaInicio);
   const inicio = finPagado !== null && finPagado >= hoy ? sumarDias(finPagado, 1) : hoy;
   const base = finPagado !== null && finPagado > hoy ? finPagado : hoy;
   return { inicio, min: sumarDias(base, 1), max: sumarMesesFecha(inicio, topeMeses) };

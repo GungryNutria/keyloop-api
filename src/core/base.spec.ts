@@ -6,7 +6,10 @@ import {
   diferenciaMeses,
   esFecha,
   esMes,
+  finPeriodo,
+  inicioPeriodo,
   normalizarMes,
+  periodoDe,
   rangoMeses,
   siguienteMes,
   sumarDias,
@@ -54,6 +57,28 @@ describe('meses', () => {
   });
 });
 
+describe('periodos anclados al día de inicio (spec 007, R-3)', () => {
+  it('periodoDe: con día 1 es el mes calendario; con D el periodo va del día D al D − 1 del mes siguiente', () => {
+    expect([periodoDe('2026-12-01', 1), periodoDe('2026-12-31', 1)]).toEqual(['2026-12', '2026-12']);
+    expect([periodoDe('2026-12-14', 15), periodoDe('2026-12-15', 15), periodoDe('2027-01-14', 15), periodoDe('2027-01-15', 15)]).toEqual(['2026-11', '2026-12', '2026-12', '2027-01']);
+    expect([periodoDe('2027-03-27', 28), periodoDe('2027-03-28', 28), periodoDe('2027-01-01', 2)]).toEqual(['2027-02', '2027-03', '2026-12']);
+  });
+  it('inicioPeriodo y finPeriodo, incluido febrero', () => {
+    // D-8: acaba el día D del mes siguiente, inclusive
+    expect([inicioPeriodo('2026-12', 1), finPeriodo('2026-12', 1), finPeriodo('2028-02', 1)]).toEqual(['2026-12-01', '2027-01-01', '2028-03-01']);
+    expect([inicioPeriodo('2026-12', 15), finPeriodo('2026-12', 15)]).toEqual(['2026-12-15', '2027-01-15']);
+    expect([inicioPeriodo('2027-02', 28), finPeriodo('2027-02', 28), finPeriodo('2027-01', 28)]).toEqual(['2027-02-28', '2027-03-28', '2027-02-28']);
+  });
+  it('periodoDe es consistente con inicio y fin; el día del fin ya es el periodo siguiente', () => {
+    for (const dia of [1, 2, 15, 28]) {
+      for (const m of rangoMeses('2027-11', 5)) {
+        expect([dia, periodoDe(inicioPeriodo(m, dia), dia), periodoDe(sumarDias(finPeriodo(m, dia), -1), dia), periodoDe(finPeriodo(m, dia), dia)]).toEqual([dia, m, m, sumarMeses(m, 1)]);
+        expect(periodoDe(sumarDias(inicioPeriodo(m, dia), -1), dia)).toBe(sumarMeses(m, -1));
+      }
+    }
+  });
+});
+
 describe('precios', () => {
   const v2 = { ...TARIFA_NORTE, vigenteDesde: '2027-01-01', mensualProveedor: 12000 };
   it('AC-42: la tarifa vigente es la última con vigente_desde <= fecha', () => {
@@ -75,11 +100,15 @@ describe('precios', () => {
     expect(cicloQueContiene(CICLOS_NORTE, '2028-08-01')).toBeUndefined();
   });
   it('REQ-96: rango de "Vigente hasta"', () => {
-    expect(rangoVigenciaEscolar(null, '2026-12-05', 12)).toEqual({ inicio: '2026-12-05', min: '2026-12-06', max: '2027-12-05' });
-    expect(rangoVigenciaEscolar('2027-07', '2026-12-05', 12)).toEqual({ inicio: '2027-08-01', min: '2027-08-01', max: '2028-08-01' });
-    expect(rangoVigenciaEscolar('2026-12', '2026-12-31', 6)).toEqual({ inicio: '2027-01-01', min: '2027-01-01', max: '2027-07-01' }); // vence hoy
-    expect(rangoVigenciaEscolar('2026-07', '2026-12-05', 12).inicio).toBe('2026-12-05'); // ya venció
-    expect(rangoVigenciaEscolar(null, '2026-08-31', 6).max).toBe('2027-02-28'); // el día se ajusta al fin de mes
+    expect(rangoVigenciaEscolar(null, '2026-12-05', 12, 1)).toEqual({ inicio: '2026-12-05', min: '2026-12-06', max: '2027-12-05' });
+    // spec 007 (D-4, D-8): lo pagado hasta jul cubre el 1 de ago, así que la nueva vigencia arranca el 2 (antes el 1)
+    expect(rangoVigenciaEscolar('2027-07', '2026-12-05', 12, 1)).toEqual({ inicio: '2027-08-02', min: '2027-08-02', max: '2028-08-02' });
+    expect(rangoVigenciaEscolar('2026-12', '2027-01-01', 6, 1)).toEqual({ inicio: '2027-01-02', min: '2027-01-02', max: '2027-07-02' }); // vence hoy
+    expect(rangoVigenciaEscolar('2026-07', '2026-12-05', 12, 1).inicio).toBe('2026-12-05'); // ya venció
+    expect(rangoVigenciaEscolar(null, '2026-08-31', 6, 1).max).toBe('2027-02-28'); // el día se ajusta al fin de mes
+    // spec 007, D-4/D-8: con día 15 lo pagado cubre hasta el 15 del mes siguiente, inclusive
+    expect(rangoVigenciaEscolar('2027-07', '2026-12-05', 12, 15)).toEqual({ inicio: '2027-08-16', min: '2027-08-16', max: '2028-08-16' });
+    expect(rangoVigenciaEscolar('2026-11', '2026-12-10', 12, 15)).toEqual({ inicio: '2026-12-16', min: '2026-12-16', max: '2027-12-16' });
   });
 });
 

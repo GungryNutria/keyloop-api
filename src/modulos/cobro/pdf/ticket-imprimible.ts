@@ -1,3 +1,5 @@
+import { venceEl } from '../../../core/fechas-cobranza';
+import { inicioPeriodo } from '../../../core/meses';
 import type { RenglonVistaDto } from '../cobro.dto';
 
 export type FormatoTicket = 'carta' | '80mm';
@@ -35,6 +37,11 @@ export interface TicketImprimible {
   anualidad: boolean | null;
   /** `null` = sin cuadrícula (escolar, TAGs con periodos distintos, más de 12 meses o sin meses). */
   periodo: PeriodoTicket | null;
+  /**
+   * Spec 007 (R-8, D-3): "Cubre del DD/MM/AAAA al DD/MM/AAAA" bajo "Periodo" cuando hay cuadrícula y el día de inicio no es 1;
+   * sin cuadrícula va como segunda línea de cada TAG en `tarjetas`. Con día 1 (o escolar), nulo y nada cambia.
+   */
+  cubre: string | null;
   /** Escolar: ciclo y "Vigente hasta" en lugar de la cuadrícula. */
   ciclo: CampoTicket[];
   importes: CampoTicket[];
@@ -67,6 +74,9 @@ export function rangoMeses(desde: string, hasta: string): string {
   if (desde.slice(0, 7) === hasta.slice(0, 7)) return mesLargo(hasta);
   return `${mesLargo(desde)} a ${mesLargo(hasta)}`.replace(/^(\S+) (\d{4}) a (\S+) \2$/, '$1 a $3 $2');
 }
+
+/** `15/12/2026` */
+const fechaNumerica = (f: string): string => `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
 
 /** `871 000 0099`; los 10 dígitos con lada de 2 cifras (55, 33, 81) van en 2-4-4. */
 export function telefonoLegible(t: string): string {
@@ -114,6 +124,8 @@ export interface EntradaTicket {
   agradecimiento: string | null;
   emergencia: string | null;
   publicidad: string | null;
+  /** Día de inicio del periodo con que se cobró el ticket (`tickets.dia_inicio_periodo`, spec 007). */
+  diaInicio: number;
 }
 
 /** Los renglones del texto publicitario, tal como los escribió el administrador. */
@@ -185,11 +197,17 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
       periodo = { texto: rangoMeses(desde, hasta), marcados };
     }
   }
+  // D-3: con día de inicio 1 no se imprime y el PDF queda como siempre. D-8: acaba el día D del mes siguiente, inclusive.
+  const lineaCubre = (desde: string, hasta: string): string | null =>
+    e.diaInicio === 1 ? null : `Cubre del ${fechaNumerica(inicioPeriodo(desde, e.diaInicio))} al ${fechaNumerica(venceEl(hasta, e.diaInicio))}`;
+  const cubre = periodo ? lineaCubre(conPeriodo[0].desde as string, conPeriodo[0].hasta as string) : null;
 
   const tarjetas = tags.map((x) => {
     const adicional = t.tipo === 'escolar' && t.alumno ? `Hijo: ${t.alumno}` : x.descripcion;
     const texto = [x.numero, adicional].filter(Boolean).join(' · ');
-    return !periodo && x.desde && x.hasta ? `${texto} · ${rangoMeses(x.desde, x.hasta)}` : texto;
+    if (periodo || !x.desde || !x.hasta) return texto;
+    const linea = lineaCubre(x.desde, x.hasta);
+    return `${texto} · ${rangoMeses(x.desde, x.hasta)}${linea ? `\n${linea}` : ''}`;
   });
 
   // --- Escolar: ciclo y "Vigente hasta" en lugar de la cuadrícula ---
@@ -244,6 +262,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     numeroDeTags: tags.length,
     anualidad: esResidente ? anuales.length > 0 : null,
     periodo,
+    cubre,
     ciclo,
     importes,
     total: pesos(e.totalCentavos),

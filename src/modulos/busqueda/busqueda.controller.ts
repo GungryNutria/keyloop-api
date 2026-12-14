@@ -153,7 +153,7 @@ export class BusquedaService {
         tipoTitular: t?.tipo ?? null,
         domicilio: u ? [calles.find((x) => x.id === u.calleId)?.nombre, u.edificio, u.interior].filter(Boolean).join(', ') : null,
         numeroDeTags: propios.length,
-        tagsEnSuspender: propios.filter((x) => x.estadoAdmin === 'activo' && estadoCobranza({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso }) === 'SUSPENDER').length,
+        tagsEnSuspender: propios.filter((x) => x.estadoAdmin === 'activo' && estadoCobranza({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso, diaInicio: ce.diaInicio }) === 'SUSPENDER').length,
       };
     });
   }

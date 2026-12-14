@@ -6,7 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza } from '../../core/estado-cobranza';
-import { Mes, normalizarMes, siguienteMes } from '../../core/meses';
+import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
 import { proponerAnualidad, proponerCobro } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
@@ -83,6 +83,7 @@ export class CobroService {
         diasAviso: p.diasAviso,
         metodosActivos: p.metodosPagoActivos as Metodo[],
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
+        diaInicio: p.diaInicioPeriodo,
       },
     };
   }
@@ -102,7 +103,7 @@ export class CobroService {
     const tipo = titular.tipo as TipoTitular;
     const items = proponerCobro(
       tags.map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
-      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses },
+      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio },
     );
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
       const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : null;
@@ -114,7 +115,7 @@ export class CobroService {
       avisos,
       renglones: items.map((i) => {
         const tag = tags.find((t) => t.id === i.tagId) as Tag;
-        const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy) : null;
+        const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy, ctx.diaInicio) : null;
         return {
           tagId: i.tagId, numero: i.numero, estadoActual: i.estado, esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
           vigenteHastaSugerida: i.vigenteHastaSugerida, rango: i.rango, anualidad: a ? { vencidas: a.vencidas, desde: a.anual.desde, hasta: a.anual.hasta } : null,
@@ -217,7 +218,7 @@ export class CobroService {
     });
 
     // 4. Renglones.
-    const mesHoy = normalizarMes(ctx.hoy);
+    const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
     const renglones: RenglonCobro[] = d.renglones.map((r, i) => {
       const ref = r.tagId ?? (r.tagIndiceAlta !== undefined ? refAlta(r.tagIndiceAlta) : null);
       const entrada = ref ? tags.get(ref) : undefined;
@@ -311,7 +312,7 @@ export class CobroService {
         tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
         numero: numero(t.tagId),
         sinNumero: numero(t.tagId) === null,
-        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso }),
+        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio }),
         estadoNuevo: t.estadoNuevo,
         pagadoHastaAnterior: t.pagadoHastaAnterior,
         pagadoHastaNuevo: t.pagadoHastaNuevo,
@@ -379,7 +380,7 @@ export class CobroService {
     try {
       await this.m.insert(Ticket, {
         ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: s.usuarioId, metodo: d.metodo,
-        referencia: d.metodo === 'efectivo' ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId,
+        referencia: d.metodo === 'efectivo' ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
         ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null,
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
         descuentoId: null, descuentoCentavos: calc.descuentoCentavos, descuentoMotivo: r.borrador.descuento?.motivo?.trim() ?? null, descuentoDetalle: this.detalleDescuento(r.borrador),

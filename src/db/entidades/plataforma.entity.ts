@@ -44,6 +44,10 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'int', default: 7 })
   diasAviso!: number;
 
+  /** Día (1 a 28) en que inicia el periodo de cobro; el periodo lleva el nombre del mes en que empieza (spec 007, R-1). */
+  @Column({ type: 'int', default: 1 })
+  diaInicioPeriodo!: number;
+
   @Column({ type: 'text', default: 'carta' })
   formatoTicket!: string;
 

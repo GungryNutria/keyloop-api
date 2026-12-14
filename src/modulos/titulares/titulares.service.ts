@@ -433,11 +433,12 @@ export class TitularesService {
 
     // R-4/R-5: solo los TAGs cuyo `sin_cobro` cambia; los cancelados quedan intactos. Al dejar de cobrarse, `pagado_hasta` no se toca.
     const sinCobro = sinCobroDeTipo(d.tipo, await this.tarifaSiEspecial(d.tipo));
-    const { hoy } = await contextoEstado(this.m, this.privadaId, this.config);
+    const { hoy, diaInicio } = await contextoEstado(this.m, this.privadaId, this.config);
     const mes = (x: string | null) => (x === null ? null : normalizarMes(x));
     for (const tag of tags.filter((x) => x.estadoAdmin !== 'cancelado' && x.sinCobro !== sinCobro)) {
       const sinCobroDesde = sinCobro ? hoy : null;
-      const pagadoHasta = sinCobro ? mes(tag.pagadoHasta) : pagadoHastaAlReconvertir(tag.pagadoHasta, tag.sinCobroDesde, hoy);
+      const pagadoHasta = sinCobro ? mes(tag.pagadoHasta) : pagadoHastaAlReconvertir(tag.pagadoHasta, tag.sinCobroDesde, hoy, diaInicio);
+      // `pagado_hasta` guarda la etiqueta del periodo (el mes en que empieza, spec 007) en su día 1, con cualquier día de inicio.
       const nuevoPagado = sinCobro ? {} : { pagadoHasta: pagadoHasta === null ? null : `${pagadoHasta}-01` };
       await this.m.update(Tag, { id: tag.id }, { sinCobro, sinCobroDesde, ...nuevoPagado, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
       await this.bitacora.registrar({

@@ -3626,6 +3626,9 @@
           "diasAviso": {
             "type": "number"
           },
+          "diaInicioPeriodo": {
+            "type": "number"
+          },
           "formatoTicket": {
             "enum": [
               "carta",
@@ -3663,6 +3666,9 @@
           },
           "hoy": {
             "type": "string"
+          },
+          "periodoEnCurso": {
+            "type": "string"
           }
         },
         "required": [
@@ -3670,6 +3676,7 @@
           "nombre",
           "mesesGracia",
           "diasAviso",
+          "diaInicioPeriodo",
           "formatoTicket",
           "textoAgradecimiento",
           "textoPublicitario",
@@ -3679,7 +3686,8 @@
           "metodosPago",
           "logo",
           "zonaHoraria",
-          "hoy"
+          "hoy",
+          "periodoEnCurso"
         ]
       },
       "CategoriasCargaDto": {
@@ -3711,6 +3719,11 @@
             "type": "number",
             "minimum": 0,
             "maximum": 60
+          },
+          "diaInicioPeriodo": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 28
           },
           "formatoTicket": {
             "type": "string",

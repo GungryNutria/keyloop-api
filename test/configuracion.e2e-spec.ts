@@ -96,4 +96,30 @@ describe('configuración por privada (AC-118, REQ-96, REQ-100)', () => {
     await e.api('admin.demo').put('/api/v1/sesion/privada', { privadaId: e.ids.privadas.sur });
     expect((await e.api('admin.demo').get('/api/v1/configuracion')).body).toMatchObject({ nombre: 'Demo Sur', mesesGracia: 1, formatoTicket: 'carta', topeVigenciaEscolarMeses: 12 });
   });
+
+  it('spec 007, AC-6: el día de inicio del periodo (1 a 28) lo cambia solo el administrador; GET da el día y el periodo en curso', async () => {
+    const api = e.api('admin.demo');
+    const antes = (await api.get('/api/v1/configuracion')).body;
+    expect([antes.diaInicioPeriodo, antes.hoy, antes.periodoEnCurso]).toEqual([1, '2026-12-05', '2026-12']);
+    for (const mal of [0, 29, 1.5, '15']) {
+      const r = await api.patch('/api/v1/configuracion', { diaInicioPeriodo: mal });
+      expect([JSON.stringify(mal), r.status, r.body.codigo, r.body.campos?.[0]?.campo, r.body.campos?.[0]?.mensaje])
+        .toEqual([JSON.stringify(mal), 400, 'VALIDACION', 'diaInicioPeriodo', 'El día de inicio del periodo va del 1 al 28.']);
+    }
+    for (const u of ['caja.norte', 'super.norte']) {
+      const r = await e.api(u).patch('/api/v1/configuracion', { diaInicioPeriodo: 15 });
+      expect([u, r.status, r.body.codigo]).toEqual([u, 403, 'SIN_PERMISO']);
+    }
+    expect((await api.get('/api/v1/configuracion')).body.diaInicioPeriodo).toBe(1); // nada cambió
+
+    const r = await api.patch('/api/v1/configuracion', { diaInicioPeriodo: 15 });
+    expect([r.status, r.body.diaInicioPeriodo, r.body.periodoEnCurso]).toEqual([200, 15, '2026-11']); // 2026-12-05 cae del 15 nov al 14 dic
+    const leida = (await e.api('caja.norte').get('/api/v1/configuracion')).body;
+    expect([leida.diaInicioPeriodo, leida.periodoEnCurso]).toEqual([15, '2026-11']);
+    const log = await e.api('super.norte').get('/api/v1/bitacora?entidad=configuracion');
+    expect(log.body.items[0]).toMatchObject({ accion: 'cambiar', antes: { diaInicioPeriodo: 1 }, despues: { diaInicioPeriodo: 15 } });
+    expect(Object.keys(log.body.items[0].antes)).toEqual(['diaInicioPeriodo']);
+
+    expect((await api.patch('/api/v1/configuracion', { diaInicioPeriodo: 1 })).body.periodoEnCurso).toBe('2026-12');
+  });
 });
