@@ -7,6 +7,7 @@ import { hoyEnZona } from '../../comun/hoy';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, siguienteMes } from '../../core/meses';
+import { sinCobroDeTipo } from '../../core/precios';
 import { proponerAnualidad, proponerCobro } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
 import { BorradorTicket, calcularTicket, ContextoCobro, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
@@ -161,7 +162,12 @@ export class CobroService {
       repuestos.add(r.tagAnteriorId);
     });
 
-    // 1. Filas que se bloquean: las del borrador antes de leerlas.
+    // 1. Filas que se bloquean, antes de leerlas: primero el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
+    // lo bloquea FOR UPDATE antes que a sus TAGs), luego los TAGs del borrador. Mismo orden que la conversión: sin deadlock.
+    const existente = d.titularId
+      ? await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId }).getOne()
+      : null;
+    if (d.titularId && !existente) throw NO_ENCONTRADO();
     await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
@@ -179,8 +185,7 @@ export class CobroService {
         await this.titulares.validarAltaSinEscribir(nuevo, alta.vehiculos ?? [], alta.tags, undefined, false);
       }
     } else {
-      const t = await this.m.findOneBy(Titular, { id: titularId as string, privadaId: this.privadaId });
-      if (!t) throw NO_ENCONTRADO();
+      const t = existente as Titular;
       if (t.estado !== 'activo') throw new ErrorApi(422, 'TITULAR_EN_BAJA', 'El titular está dado de baja.');
       tipoTitular = t.tipo as TipoTitular;
       if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {
@@ -206,7 +211,7 @@ export class CobroService {
         const t = altaTags.find((y) => y.id === altaIds[i]) as Tag;
         tags.set(t.id, { numero: t.numero, tag: this.cobro(t, tipoTitular) });
       } else {
-        const sinCobro = tipoTitular === 'visita_programada' || (tipoTitular === 'personal_especial' && tarifa.mensualPersonalEspecial === 0);
+        const sinCobro = sinCobroDeTipo(tipoTitular, tarifa);
         tags.set(refAlta(i), { numero: conNumero(x.numero) ? x.numero : null, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo' } });
       }
     });
@@ -396,7 +401,7 @@ export class CobroService {
       const final = calc.tags.find((t) => t.tagId === n.anterior.id)?.pagadoHastaNuevo;
       await this.m.insert(Tag, {
         ...base, id: n.nuevoId, numero: n.numeroNuevo, titularId: n.anterior.titularId, unidadId: n.anterior.unidadId, vehiculoId: n.anterior.vehiculoId,
-        pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
+        pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, sinCobroDesde: n.anterior.sinCobroDesde, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
       });
     }
 

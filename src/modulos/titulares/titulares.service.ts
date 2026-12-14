@@ -5,6 +5,9 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
+import { pagadoHastaAlReconvertir } from '../../core/conversion';
+import { normalizarMes } from '../../core/meses';
+import { sinCobroDeTipo } from '../../core/precios';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -13,7 +16,7 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado, vistaTag } from './estado-tags';
 import type {
-  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
@@ -140,15 +143,15 @@ export class TitularesService {
 
   /** Reglas de alta de un TAG sin cobro (REQ-54, REQ-109): decide si queda sin cobro o en SIN PAGO, o si requiere cobro. */
   private async reglaAlta(tipo: TipoTitularDto): Promise<{ sinCobro: boolean; cobrable: boolean }> {
-    const rol = this.contexto.sesion().rol;
-    if (tipo === 'visita_programada') return { sinCobro: true, cobrable: false };
-    if (tipo !== 'personal_especial') return { sinCobro: false, cobrable: true };
-    const precio = (await this.tarifas.vigente()).mensualPersonalEspecial;
-    if (precio === 0) {
-      if (!puede('titular.altaSinCobro', rol)) this.sinPermiso();
-      return { sinCobro: true, cobrable: false };
-    }
-    return { sinCobro: false, cobrable: true };
+    const sinCobro = sinCobroDeTipo(tipo, await this.tarifaSiEspecial(tipo));
+    // La visita la da de alta cualquiera; el personal especial a $0, solo quien tiene `titular.altaSinCobro`.
+    if (sinCobro && tipo === 'personal_especial' && !puede('titular.altaSinCobro', this.contexto.sesion().rol)) this.sinPermiso();
+    return { sinCobro, cobrable: !sinCobro };
+  }
+
+  /** Solo el personal especial depende del precio: a los demás tipos no se les exige tarifa vigente. */
+  private async tarifaSiEspecial(tipo: TipoTitularDto): Promise<{ mensualPersonalEspecial: number } | null> {
+    return tipo === 'personal_especial' ? this.tarifas.vigente() : null;
   }
 
   private sinPermiso(): never {
@@ -217,7 +220,7 @@ export class TitularesService {
 
   /** TAGs (y vehículos) nuevos de un titular que ya existe, dentro del ticket (REQ-54). Devuelve los ids de los TAGs en orden. */
   async agregarTagsInterno(titularId: string, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[]): Promise<string[]> {
-    const titular = await this.titular(titularId);
+    const titular = await this.titularParaAlta(titularId);
     this.lanzar([...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', true), ...(await this.validarVehiculoIds(titularId, tags))]);
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
     await this.verificarNumeros(tags.map((x) => x.numero));
@@ -253,7 +256,7 @@ export class TitularesService {
   }
 
   async crearTag(titularId: string, d: CrearTagDto): Promise<TitularFichaDto> {
-    const titular = await this.titular(titularId);
+    const titular = await this.titularParaAlta(titularId);
     this.lanzar(this.validarTags([{ numero: d.numero }], 0));
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
     this.exigirAltaSinCobro(titular.tipo as TipoTitularDto, regla);
@@ -277,6 +280,13 @@ export class TitularesService {
 
   private async titular(id: string, privadaId = this.privadaId): Promise<Titular> {
     const t = await this.m.findOneBy(Titular, { id, privadaId });
+    if (!t) throw NO_ENCONTRADO();
+    return t;
+  }
+
+  /** El titular FOR SHARE antes de dar de alta TAGs: su tipo decide `sin_cobro` y un cambio de tipo en curso no puede colarse. */
+  private async titularParaAlta(id: string): Promise<Titular> {
+    const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!t) throw NO_ENCONTRADO();
     return t;
   }
@@ -379,6 +389,63 @@ export class TitularesService {
     if (nota !== null && [...nota].length > 300) this.lanzar([{ campo: 'nota', codigo: 'invalido', mensaje: 'La nota admite hasta 300 caracteres.' }]);
     await this.m.update(Titular, { id }, { nota, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'nota', antes: { nota: t.nota }, despues: { nota } });
+    return this.ficha(id);
+  }
+
+  /**
+   * Spec 005 (R-2 a R-5, R-8): cambia el tipo con motivo y recalcula `sin_cobro` de sus TAGs no cancelados sin tocar lo pagado.
+   * Los datos del tipo anterior (razón social, escuela, alumno, nivel, puesto) se conservan (D5-7).
+   */
+  async convertirTipo(id: string, d: ConvertirTipoDto): Promise<TitularFichaDto> {
+    // Orden de bloqueo: el titular (FOR UPDATE) y luego sus TAGs (FOR UPDATE, por id). El cobro y el alta de TAGs toman el
+    // titular FOR SHARE antes que los TAGs, así que esperan a que termine la conversión (o ella a que terminen ellos) y nunca
+    // se cruzan; el INSERT con FK a `titulares` (FOR KEY SHARE) ya no espera a una conversión que espera sus TAGs.
+    const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (!actual) throw NO_ENCONTRADO();
+    const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).orderBy('g.id').getMany();
+    if (actual.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede cambiar su tipo.');
+    if (d.tipo === actual.tipo) throw new ErrorApi(422, 'TIPO_SIN_CAMBIO', 'El titular ya es de ese tipo.');
+    if (!lleno(d.motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de tipo necesita un motivo.');
+    const motivo = d.motivo.trim();
+
+    // Sin celular en el cuerpo se valida el que tiene: el provisional cuenta como ausente (003/REQ-13).
+    const campos = this.validarCelular(lleno(d.celular) ? d.celular : celularVisible(actual.celular), d.tipo, true);
+    if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) campos.push({ campo: 'tenencia', codigo: 'invalido', mensaje: 'La tenencia es propietario o inquilino.' });
+    if (d.tipo === 'residente' && !d.unidadId && !actual.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
+    this.lanzar(campos);
+    const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
+
+    const celular = lleno(d.celular) ? normalizarCelular(d.celular) : esTelefonoProvisional(actual.celular) && !exigeTelefono(d.tipo) ? null : actual.celular;
+    const tenencia = d.tipo !== 'residente' ? null : d.tenencia !== undefined ? textoONulo(d.tenencia) : actual.tenencia;
+    const unidadId = unidad?.id ?? actual.unidadId;
+    const s = this.contexto.sesion();
+    await this.m.update(Titular, { id }, {
+      tipo: d.tipo, tenencia, unidadId, celular, actualizadoEn: new Date(), actualizadoPor: s.usuarioId,
+      busqueda: normalizarTexto(`${actual.nombre} ${actual.razonSocial ?? ''} ${actual.alumno ?? ''} ${celularVisible(celular) ?? ''}`),
+    });
+    // Los TAGs que tenían la unidad del titular siguen a su titular (REQ-112).
+    if (unidad && unidad.id !== actual.unidadId) await this.m.update(Tag, { titularId: id, unidadId: actual.unidadId ?? IsNull() }, { unidadId: unidad.id });
+    await this.bitacora.registrar({
+      entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'convertir', motivo,
+      antes: { tipo: actual.tipo, tenencia: actual.tenencia, unidadId: actual.unidadId, celular: celularVisible(actual.celular) },
+      despues: { tipo: d.tipo, tenencia, unidadId, celular: celularVisible(celular) },
+    });
+
+    // R-4/R-5: solo los TAGs cuyo `sin_cobro` cambia; los cancelados quedan intactos. Al dejar de cobrarse, `pagado_hasta` no se toca.
+    const sinCobro = sinCobroDeTipo(d.tipo, await this.tarifaSiEspecial(d.tipo));
+    const { hoy } = await contextoEstado(this.m, this.privadaId, this.config);
+    const mes = (x: string | null) => (x === null ? null : normalizarMes(x));
+    for (const tag of tags.filter((x) => x.estadoAdmin !== 'cancelado' && x.sinCobro !== sinCobro)) {
+      const sinCobroDesde = sinCobro ? hoy : null;
+      const pagadoHasta = sinCobro ? mes(tag.pagadoHasta) : pagadoHastaAlReconvertir(tag.pagadoHasta, tag.sinCobroDesde, hoy);
+      const nuevoPagado = sinCobro ? {} : { pagadoHasta: pagadoHasta === null ? null : `${pagadoHasta}-01` };
+      await this.m.update(Tag, { id: tag.id }, { sinCobro, sinCobroDesde, ...nuevoPagado, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+      await this.bitacora.registrar({
+        entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'convertir', motivo,
+        antes: { sinCobro: tag.sinCobro, sinCobroDesde: tag.sinCobroDesde, pagadoHasta: mes(tag.pagadoHasta) },
+        despues: { sinCobro, sinCobroDesde, pagadoHasta },
+      });
+    }
     return this.ficha(id);
   }
 

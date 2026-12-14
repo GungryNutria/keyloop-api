@@ -166,6 +166,10 @@ export class Tag extends Operativa {
   @Column({ type: 'boolean', default: false })
   sinCobro!: boolean;
 
+  /** Desde cuándo no se cobra por un cambio de tipo (spec 005); nulo si se cobra o si nació sin cobro. Solo con `sinCobro` (CHECK). */
+  @Column({ type: 'date', nullable: true })
+  sinCobroDesde!: string | null;
+
   @Column({ type: 'text', default: 'activo' })
   estadoAdmin!: string;
 

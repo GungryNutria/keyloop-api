@@ -46,6 +46,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - `test:integracion` usa `dist/` y `nest build` borra `dist/` (`deleteOutDir`); compilar en paralelo rompe pruebas a la mitad → Do instead: `npm run build` antes de `npm run test:integracion`.
 - Los ids `alta:<i>` de la vista previa nunca salen en respuestas ni en `detalles` de error → Do instead: tradúcelos a `tagIndiceAlta` (como `vista()` y `calcular()` en `cobro.service.ts`).
 - El contenedor corre las migraciones al arrancar (`node dist/migrar.js && node dist/main.js`); si una falla, la API no arranca → Do instead: prueba toda migración con `test:integracion` antes de mergear.
+- Un INSERT con FK a `titulares` (tickets, tags) toma FOR KEY SHARE, que choca con FOR UPDATE del titular → Do instead: bloquea siempre el titular antes que sus TAGs (FOR SHARE para leer `tipo` en cobro y alta de TAG; FOR UPDATE en conversión) y los TAGs con `ORDER BY id`.
 
 ## Review
 - Capas respetadas (lint verde) y ningún acceso a la base fuera de `src/db`.
