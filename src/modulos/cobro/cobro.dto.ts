@@ -53,6 +53,8 @@ export class DescuentoTagDto {
  * Descuento libre en pesos (spec 006): `total` con `montoCentavos`, o `tags` con un monto por TAG que paga mensualidad,
  * anualidad o ciclo en este ticket. La justificación es obligatoria (422 MOTIVO_REQUERIDO); pasarse del tope es
  * 422 DESCUENTO_EXCEDE con `detalles.maximoCentavos`. El cobro crea una solicitud `descuento_libre` pendiente.
+ * Cuando el error es de un TAG, `detalles` trae `tagId` si es un TAG existente, o `tagIndiceAlta` (su posición en
+ * `alta.tags`) si es uno del alta; nunca una referencia interna. Un `tagIndiceAlta` fuera de `alta.tags` es 400 VALIDACION.
  */
 export class DescuentoBorradorDto {
   @IsIn(['total', 'tags']) alcance!: 'total' | 'tags';

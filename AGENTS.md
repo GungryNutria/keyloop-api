@@ -42,6 +42,8 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - `keyloop_app` no tiene `DELETE` (salvo sesiones, asignaciones de usuario y logos) y solo `SELECT`/`INSERT` en `bitacora` → Do instead: no asumas `DELETE`; si de verdad hace falta, concédelo explícitamente en una migración manual.
 - Cambiar un DTO o controller cambia el contrato y CI no falla si `openapi.json` difiere del commiteado → Do instead: corre `npm run openapi:generar`, commitea `openapi.json` y avisa a `keyloop-web` para regenerar sus tipos.
 - `test:integracion` usa `dist/` y `nest build` borra `dist/` (`deleteOutDir`); compilar en paralelo rompe pruebas a la mitad → Do instead: `npm run build` antes de `npm run test:integracion`.
+- Las pruebas de integración no leen `src/db/migraciones/` por glob: la lista de migraciones está escrita a mano en `test/global-setup.ts`, `test/arranque.e2e-spec.ts` y `test/sembrar-f1.e2e-spec.ts`; una migración que falta ahí tumba toda la integración (la entidad mapea columnas que no existen) → Do instead: al crear una migración, impórtala y agrégala al final de las tres listas, en orden.
+- Los ids `alta:<i>` de la vista previa nunca salen en respuestas ni en `detalles` de error → Do instead: tradúcelos a `tagIndiceAlta` (como `vista()` y `calcular()` en `cobro.service.ts`).
 - El contenedor corre las migraciones al arrancar (`node dist/migrar.js && node dist/main.js`); si una falla, la API no arranca → Do instead: prueba toda migración con `test:integracion` antes de mergear.
 
 ## Review

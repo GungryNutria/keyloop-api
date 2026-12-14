@@ -7,8 +7,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * - CHECK `tickets_descuento_libre_ck`: un descuento libre no lleva `descuento_id` de catálogo, tiene monto y justificación.
  * - Índice único parcial: a lo más una solicitud `descuento_libre` por ticket.
  */
-export class DescuentoLibre1797274616172 implements MigrationInterface {
-  name = 'DescuentoLibre1797274616172';
+export class DescuentoLibre1797274800000 implements MigrationInterface {
+  name = 'DescuentoLibre1797274800000';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query('ALTER TABLE tickets ADD COLUMN descuento_detalle jsonb');
@@ -23,8 +23,8 @@ export class DescuentoLibre1797274616172 implements MigrationInterface {
   }
 
   public async down(q: QueryRunner): Promise<void> {
-    await q.query('DROP INDEX solicitudes_descuento_libre_ticket_uq');
-    await q.query('ALTER TABLE tickets DROP CONSTRAINT tickets_descuento_libre_ck');
-    await q.query('ALTER TABLE tickets DROP COLUMN descuento_detalle');
+    await q.query('DROP INDEX IF EXISTS solicitudes_descuento_libre_ticket_uq');
+    await q.query('ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_descuento_libre_ck');
+    await q.query('ALTER TABLE tickets DROP COLUMN IF EXISTS descuento_detalle');
   }
 }

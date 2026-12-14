@@ -21,6 +21,7 @@ import { TelefonoProvisional1795734200000 } from '../src/db/migraciones/17957342
 import { ReposicionActiva1795734300000 } from '../src/db/migraciones/1795734300000-reposicion-activa';
 import { TicketInnovaccess1795734400000 } from '../src/db/migraciones/1795734400000-ticket-innovaccess';
 import { TitularOrigen1795734500000 } from '../src/db/migraciones/1795734500000-titular-origen';
+import { DescuentoLibre1797274800000 } from '../src/db/migraciones/1797274800000-descuento-libre';
 
 describe('sembrar-f1 compilado (T-48)', () => {
   let urlApp: string;
@@ -36,7 +37,7 @@ describe('sembrar-f1 compilado (T-48)', () => {
     const url = (rol: string) => (process.env.TEST_DB_APP_URL as string).replace('keyloop_app:app', rol).replace(/\/keyloop_test$/, `/${nombre}`);
     urlApp = url('keyloop_app:app');
     const owner = crearDs(url('keyloop_owner:owner'), 1);
-    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000] });
+    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000, DescuentoLibre1797274800000] });
     await owner.initialize();
     await owner.runMigrations({ transaction: 'each' });
     await owner.destroy();

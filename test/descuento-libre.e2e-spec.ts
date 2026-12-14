@@ -112,6 +112,30 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
     expect((await db.query('SELECT pagado_hasta::text AS p FROM tags WHERE id = $1', [tag('10000004')])).rows[0].p).toBe('2026-07-01');
   });
 
+  it('descuento por TAG sobre un TAG del alta: se refiere con `tagIndiceAlta`, los errores lo devuelven así (nunca `alta:<i>`) y se guarda con el id creado', async () => {
+    const borrador = (tags: object[]) => ({
+      titularId: e.ids.titulares.maria, alta: { tags: [{ numero: '10000071' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 },
+      descuento: { alcance: 'tags', tags, motivo },
+    }); // $90.00 del mes + $200.00 del TAG nuevo
+    const antes = await conteo();
+    const p = await previa('caja.norte', borrador([{ tagIndiceAlta: 0, montoCentavos: 9001 }]));
+    expect([p.status, p.body.codigo, p.body.detalles]).toEqual([422, 'DESCUENTO_EXCEDE', { tagIndiceAlta: 0, maximoCentavos: 9000 }]);
+    // En el cobro real el TAG ya tiene id (se revierte con el error): tampoco sale.
+    const real = await ticket('caja.norte', borrador([{ tagIndiceAlta: 0, montoCentavos: 9001 }]), 1);
+    expect([real.status, real.body.codigo, real.body.detalles]).toEqual([422, 'DESCUENTO_EXCEDE', { tagIndiceAlta: 0, maximoCentavos: 9000 }]);
+    expect(JSON.stringify([p.body, real.body])).not.toContain('alta:');
+    const fuera = await previa('caja.norte', borrador([{ tagIndiceAlta: 1, montoCentavos: 100 }]));
+    expect([fuera.status, fuera.body.codigo, fuera.body.campos?.[0]?.campo]).toEqual([400, 'VALIDACION', 'descuento.tags.0.tagId']);
+    expect(await conteo()).toEqual(antes);
+
+    const ok = await ticket('caja.norte', borrador([{ tagIndiceAlta: 0, montoCentavos: 1000 }]), 28000);
+    expect([ok.status, ok.body.totalCentavos, ok.body.descuentoCentavos]).toEqual([201, 28000, 1000]);
+    const creado = ok.body.tagsCreados[0].tagId as string;
+    expect(ok.body.descuento.tags).toEqual([{ tagId: creado, numero: '10000071', montoCentavos: 1000 }]);
+    const detalle = (await db.query('SELECT descuento_detalle FROM tickets WHERE id = $1', [ok.body.id])).rows[0].descuento_detalle;
+    expect(detalle).toEqual({ alcance: 'tags', tags: [{ tagId: creado, centavos: 1000 }] });
+  });
+
   let joseTicket: { id: string; solicitudDescuentoId: string };
 
   it('AC-2 y B-5: la misma Idempotency-Key devuelve el mismo ticket con una sola solicitud; un segundo INSERT choca con el índice único', async () => {

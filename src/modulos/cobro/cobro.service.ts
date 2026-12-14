@@ -4,6 +4,7 @@ import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, siguienteMes } from '../../core/meses';
 import { proponerAnualidad, proponerCobro } from '../../core/propuesta';
@@ -321,10 +322,28 @@ export class CobroService {
     };
   }
 
+  /**
+   * La cuenta del núcleo. Si un error señala un TAG del alta, su referencia interna (`alta:<i>` en la vista previa, o el id
+   * recién creado que se revierte con el error) no le sirve al cliente: sale como `detalles.tagIndiceAlta`, igual que en `vista()`.
+   */
+  private calcular(r: Resuelto): TicketCalculado {
+    try {
+      return calcularTicket(r.borrador, r.ctx);
+    } catch (e) {
+      const tagId = e instanceof ErrorNegocio ? e.detalles?.tagId : undefined;
+      if (!(e instanceof ErrorNegocio) || typeof tagId !== 'string') throw e;
+      const i = tagId.startsWith('alta:') ? Number(tagId.slice('alta:'.length)) : r.altaIds.indexOf(tagId);
+      if (i < 0) throw e;
+      const detalles: Record<string, unknown> = { ...e.detalles, tagIndiceAlta: i };
+      delete detalles.tagId;
+      throw new ErrorNegocio(e.codigo, e.message, detalles);
+    }
+  }
+
   /** La cuenta la hace siempre el servidor con el núcleo; no escribe nada. */
   async vistaPrevia(d: BorradorDto): Promise<VistaPreviaDto> {
     const r = await this.resolver(d, false);
-    return this.vista(calcularTicket(r.borrador, r.ctx), r);
+    return this.vista(this.calcular(r), r);
   }
 
   // --- ticket ---
@@ -336,7 +355,7 @@ export class CobroService {
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7)
 
     const r = await this.resolver(d, true);
-    const calc = calcularTicket(r.borrador, r.ctx);
+    const calc = this.calcular(r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
       throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: this.vista(calc, r) as unknown as Record<string, unknown> } });
     }
