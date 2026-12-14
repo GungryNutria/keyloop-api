@@ -6,3 +6,4 @@ coverage/
 !.env.example
 *.log
 perf/muestra.json
+.napkin.md
