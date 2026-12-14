@@ -99,8 +99,10 @@ describe('configuración por privada (AC-118, REQ-96, REQ-100)', () => {
 
   it('spec 007, AC-6: el día de inicio del periodo (1 a 28) lo cambia solo el administrador; GET da el día y el periodo en curso', async () => {
     const api = e.api('admin.demo');
+    // El caso anterior deja a admin.demo en Demo Sur: sin esto el PATCH cambiaría Sur y la caja de Norte leería otra privada.
+    await api.put('/api/v1/sesion/privada', { privadaId: e.ids.privadas.norte });
     const antes = (await api.get('/api/v1/configuracion')).body;
-    expect([antes.diaInicioPeriodo, antes.hoy, antes.periodoEnCurso]).toEqual([1, '2026-12-05', '2026-12']);
+    expect([antes.privadaId, antes.diaInicioPeriodo, antes.hoy, antes.periodoEnCurso]).toEqual([e.ids.privadas.norte, 1, '2026-12-05', '2026-12']);
     for (const mal of [0, 29, 1.5, '15']) {
       const r = await api.patch('/api/v1/configuracion', { diaInicioPeriodo: mal });
       expect([JSON.stringify(mal), r.status, r.body.codigo, r.body.campos?.[0]?.campo, r.body.campos?.[0]?.mensaje])
@@ -113,13 +115,18 @@ describe('configuración por privada (AC-118, REQ-96, REQ-100)', () => {
     expect((await api.get('/api/v1/configuracion')).body.diaInicioPeriodo).toBe(1); // nada cambió
 
     const r = await api.patch('/api/v1/configuracion', { diaInicioPeriodo: 15 });
-    expect([r.status, r.body.diaInicioPeriodo, r.body.periodoEnCurso]).toEqual([200, 15, '2026-11']); // 2026-12-05 cae del 15 nov al 14 dic
+    expect([r.status, r.body.privadaId, r.body.diaInicioPeriodo, r.body.periodoEnCurso]).toEqual([200, e.ids.privadas.norte, 15, '2026-11']); // 2026-12-05 cae en el periodo que inició el 15 nov
+    // lo que cambió el administrador lo ve la caja de la misma privada, en otra sesión
     const leida = (await e.api('caja.norte').get('/api/v1/configuracion')).body;
-    expect([leida.diaInicioPeriodo, leida.periodoEnCurso]).toEqual([15, '2026-11']);
+    expect([leida.privadaId, leida.diaInicioPeriodo, leida.periodoEnCurso]).toEqual([e.ids.privadas.norte, 15, '2026-11']);
     const log = await e.api('super.norte').get('/api/v1/bitacora?entidad=configuracion');
     expect(log.body.items[0]).toMatchObject({ accion: 'cambiar', antes: { diaInicioPeriodo: 1 }, despues: { diaInicioPeriodo: 15 } });
     expect(Object.keys(log.body.items[0].antes)).toEqual(['diaInicioPeriodo']);
 
+    // la otra privada no se tocó
+    await api.put('/api/v1/sesion/privada', { privadaId: e.ids.privadas.sur });
+    expect((await api.get('/api/v1/configuracion')).body).toMatchObject({ privadaId: e.ids.privadas.sur, diaInicioPeriodo: 1, periodoEnCurso: '2026-12' });
+    await api.put('/api/v1/sesion/privada', { privadaId: e.ids.privadas.norte });
     expect((await api.patch('/api/v1/configuracion', { diaInicioPeriodo: 1 })).body.periodoEnCurso).toBe('2026-12');
   });
 });
