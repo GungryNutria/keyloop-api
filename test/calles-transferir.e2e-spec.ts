@@ -190,5 +190,23 @@ describe('transferir las unidades de una calle (spec 009)', () => {
       expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'CALLE_CON_UNIDADES', { unidades: 1 }]);
       expect((await calles()).find((x) => x.id === c)?.unidades).toBe(1);
     });
+
+    /**
+     * Review 009, R-c: editar toma la calle FOR UPDATE antes de contar. Sin candado contaría 0 (el INSERT aún no se ve),
+     * su UPDATE esperaría al FOR SHARE y, tras el COMMIT, cambiaría la clave corta con una unidad dentro (200).
+     */
+    it('el alta va primero: cambiar la clave corta espera, cuenta la unidad nueva y responde 409 CALLE_CON_UNIDADES', async () => {
+      const c = await crearCalle('Calle Carrera Tres', 'CAR3');
+      const { empresa_id, privada_id } = (await db.query('SELECT empresa_id, privada_id FROM calles WHERE id = $1', [c])).rows[0];
+      await tx.query('BEGIN');
+      await tx.query('SELECT id FROM calles WHERE id = $1 FOR SHARE', [c]); // lo que toma el alta
+      await tx.query("INSERT INTO unidades (empresa_id, privada_id, calle_id, edificio, interior, clave, busqueda) VALUES ($1, $2, $3, 'A', '1', 'CAR3-A-1', 'calle carrera tres a 1')", [empresa_id, privada_id, c]);
+      const pendiente = admin().patch(`${V}/calles/${c}`, { claveCorta: 'CAR9' }).then((r) => r);
+      await esperarCandado();
+      await tx.query('COMMIT');
+      const r = await pendiente;
+      expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'CALLE_CON_UNIDADES', { unidades: 1 }]);
+      expect((await db.query('SELECT clave_corta FROM calles WHERE id = $1', [c])).rows[0].clave_corta).toBe('CAR3');
+    });
   });
 });

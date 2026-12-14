@@ -95,7 +95,7 @@ export class CallesService {
     }
     // La búsqueda de la unidad incluye el nombre de la calle; se arma igual que en el alta de la unidad.
     if (cambios.nombre !== actual.nombre) {
-      for (const u of await m.find(Unidad, { where: { calleId: id, privadaId: this.privadaId } })) {
+      for (const u of await m.find(Unidad, { where: { calleId: id, privadaId: this.privadaId }, order: { id: 'ASC' } })) {
         const busqueda = normalizarTexto(`${cambios.nombre} ${normalizarEdificio(u.edificio ?? '')} ${normalizarInterior(u.interior)}`);
         if (busqueda !== u.busqueda) await m.update(Unidad, { id: u.id }, { busqueda });
       }
