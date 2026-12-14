@@ -32,7 +32,9 @@ export const MATRIZ = {
   'cobranza.ver': ['si', 'si', 'si'],
   'ticket.anular': ['solicita', 'autoriza', 'si'],
   'descuento.catalogo': ['si', 'si', 'si'],
-  'descuento.libre': ['solicita', 'autoriza', 'si'],
+  // Spec 006 (R-4): todo cobro con descuento libre crea una solicitud `descuento_libre`, también el del administrador;
+  // la aprueba o rechaza otra persona con `solicitud.autorizar`.
+  'descuento.libre': ['solicita', 'solicita', 'solicita'],
   'marbete.asignar': ['si', 'si', 'si'],
   'marbete.reasignarBaja': ['no', 'si', 'si'],
   'gasto.registrar': ['captura', 'autoriza', 'si'],

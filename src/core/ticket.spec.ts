@@ -121,7 +121,7 @@ describe('ticket', () => {
     expect(t.tags[0]).toMatchObject({ pagadoHastaNuevo: '2026-12', estadoNuevo: 'AVISAR' });
   });
 
-  it('AC-87: el porta tag de cortesía lo deja en $0.00: ($90 + $200) × 1.16 = $336.40', () => {
+  it('AC-87 (con descuento libre, spec 006): $30.00 menos sobre ($90 + $200 + $30) con factura: $290.00 × 1.16 = $336.40', () => {
     const t = calcularTicket(
       base({
         renglones: [{ esquema: 'mensual', tag: tag('10000005', 'maria', 'residente', null), desde: '2026-12', meses: 1 }],
@@ -130,31 +130,94 @@ describe('ticket', () => {
           { tipo: 'porta_tag', cantidad: 1 },
         ],
         requiereFactura: true,
-        descuento: { tipo: 'porcentaje', valor: 10000, aplicaA: 'porta_tag' },
+        descuento: { alcance: 'total', centavos: 3000, motivo: 'porta tag de cortesía' },
       }),
       ctx,
     );
-    expect(t.descuentoCentavos).toBe(3000);
-    expect(t.totalCentavos).toBe(33640);
-  });
-
-  it('descuento de catálogo sobre mensualidades (monto y porcentaje, sin pasar de la base)', () => {
-    const r = [{ esquema: 'mensual' as const, tag: maria2, desde: '2026-10', meses: 3 }];
-    expect(calcularTicket(base({ renglones: r, descuento: { tipo: 'porcentaje', valor: 1000, aplicaA: 'mensualidades' } }), ctx)).toMatchObject({
-      descuentoCentavos: 2700,
-      subtotalCentavos: 24300,
-    });
-    expect(calcularTicket(base({ renglones: r, descuento: { tipo: 'monto', valor: 5000, aplicaA: 'mensualidades' } }), ctx).totalCentavos).toBe(22000);
-    expect(calcularTicket(base({ renglones: r, extras: [{ tipo: 'porta_tag', cantidad: 1 }], descuento: { tipo: 'monto', valor: 99999, aplicaA: 'mensualidades' } }), ctx)).toMatchObject({
-      descuentoCentavos: 27000,
-      totalCentavos: 3000,
-    });
+    expect([t.descuentoCentavos, t.baseIvaCentavos, t.totalCentavos]).toEqual([3000, 29000, 33640]);
   });
 
   it('AC-14: un total de cero se rechaza', () => {
-    const r = [{ esquema: 'mensual' as const, tag: ana, desde: '2027-01', meses: 1 }];
-    expect(codigo(() => calcularTicket(base({ renglones: r, descuento: { tipo: 'porcentaje', valor: 10000, aplicaA: 'mensualidades' } }), ctx))).toBe('TOTAL_NO_POSITIVO');
     expect(codigo(() => calcularTicket(base({}), ctx))).toBe('TOTAL_NO_POSITIVO');
+  });
+
+  describe('spec 006 AC-1: descuento libre', () => {
+    const motivo = 'cliente frecuente';
+    const m1 = { esquema: 'mensual' as const, tag: maria1, desde: '2026-12', meses: 1 }; // $90.00
+    const m2 = { esquema: 'mensual' as const, tag: maria2, desde: '2026-10', meses: 3 }; // $270.00
+    const porta = { tipo: 'porta_tag' as const, cantidad: 1 }; // $30.00
+
+    it('del total: resta del subtotal y deja los extras', () => {
+      const t = calcularTicket(base({ renglones: [m2], extras: [porta], descuento: { alcance: 'total', centavos: 5000, motivo } }), ctx);
+      expect([t.descuentoCentavos, t.subtotalCentavos, t.extrasCentavos, t.baseIvaCentavos, t.totalCentavos]).toEqual([5000, 22000, 3000, 25000, 25000]);
+    });
+
+    it('ajuste + extras: resta primero del subtotal y después de los extras, sin negativos', () => {
+      const t = calcularTicket(
+        base({ renglones: [m1], extras: [porta], ajuste: { centavos: 1000, motivo: 'anterior' }, requiereFactura: true, descuento: { alcance: 'total', centavos: 11000, motivo } }),
+        ctx,
+      );
+      expect([t.ajusteCentavos, t.descuentoCentavos, t.subtotalCentavos, t.extrasCentavos, t.baseIvaCentavos, t.ivaCentavos, t.totalCentavos]).toEqual([1000, 11000, 0, 2000, 2000, 320, 2320]);
+      // B-2: base = renglones + ajuste − descuento
+      expect(t.baseIvaCentavos).toBe(9000 + 3000 + 1000 - 11000);
+    });
+
+    it('tope del total: mensualidades + ajuste + extras − 1 (el total final queda > 0); pasarse es 422 con el máximo, nunca se topa', () => {
+      const b = (centavos: number) => base({ renglones: [m2], extras: [porta], descuento: { alcance: 'total', centavos, motivo } });
+      expect(calcularTicket(b(29999), ctx).totalCentavos).toBe(1);
+      const e = falla(() => calcularTicket(b(30000), ctx));
+      expect([e.codigo, e.detalles]).toEqual(['DESCUENTO_EXCEDE', { maximoCentavos: 29999 }]);
+      expect(falla(() => calcularTicket(b(99999), ctx)).detalles).toEqual({ maximoCentavos: 29999 });
+      // con factura, la base de 1 centavo no genera IVA y el total sigue siendo > 0
+      expect(calcularTicket({ ...b(29999), requiereFactura: true }, ctx).totalCentavos).toBe(1);
+      // sin nada que cobrar, el máximo es 0
+      expect(falla(() => calcularTicket(base({ descuento: { alcance: 'total', centavos: 1, motivo } }), ctx)).detalles).toEqual({ maximoCentavos: 0 });
+    });
+
+    it('por TAG: un monto por TAG, sumados', () => {
+      const t = calcularTicket(base({ renglones: [m1, m2], descuento: { alcance: 'tags', porTag: [{ tagId: '10000001', centavos: 1000 }, { tagId: '10000002', centavos: 2000 }], motivo } }), ctx);
+      expect([t.descuentoCentavos, t.subtotalCentavos, t.totalCentavos]).toEqual([3000, 33000, 33000]);
+      // un TAG puede quedar en cero si el ticket conserva algo que cobrar
+      expect(calcularTicket(base({ renglones: [m1, m2], descuento: { alcance: 'tags', porTag: [{ tagId: '10000001', centavos: 9000 }], motivo } }), ctx).totalCentavos).toBe(27000);
+    });
+
+    it('tope por TAG: lo que paga ese TAG; pasarse es 422 con tagId y máximo', () => {
+      const e = falla(() => calcularTicket(base({ renglones: [m1, m2], descuento: { alcance: 'tags', porTag: [{ tagId: '10000002', centavos: 100 }, { tagId: '10000001', centavos: 9001 }], motivo } }), ctx));
+      expect([e.codigo, e.detalles]).toEqual(['DESCUENTO_EXCEDE', { tagId: '10000001', maximoCentavos: 9000 }]);
+      // todos los TAGs al 100 % dejan el total en cero: también se rechaza, con el máximo del ticket
+      const todo = falla(() => calcularTicket(base({ renglones: [m1], descuento: { alcance: 'tags', porTag: [{ tagId: '10000001', centavos: 9000 }], motivo } }), ctx));
+      expect([todo.codigo, todo.detalles]).toEqual(['DESCUENTO_EXCEDE', { maximoCentavos: 8999 }]);
+    });
+
+    it('TAG ajeno, repetido o que solo lleva reposición se rechaza', () => {
+      const d = (porTag: { tagId: string; centavos: number }[]) => ({ alcance: 'tags' as const, porTag, motivo });
+      const ajeno = falla(() => calcularTicket(base({ renglones: [m1], descuento: d([{ tagId: '10000003', centavos: 100 }]) }), ctx));
+      expect([ajeno.codigo, ajeno.detalles]).toEqual(['DESCUENTO_TAG_INVALIDO', { tagId: '10000003' }]);
+      expect(codigo(() => calcularTicket(base({ renglones: [m1, m2], descuento: d([{ tagId: '10000001', centavos: 100 }, { tagId: '10000001', centavos: 100 }]) }), ctx))).toBe('DESCUENTO_TAG_INVALIDO');
+      const soloReposicion = base({ renglones: [m2], extras: [{ tipo: 'reposicion', cantidad: 1, tagId: '10000001' }], descuento: d([{ tagId: '10000001', centavos: 100 }]) });
+      expect(falla(() => calcularTicket(soloReposicion, ctx)).detalles).toEqual({ tagId: '10000001' });
+    });
+
+    it('sin justificación: 422 MOTIVO_REQUERIDO', () => {
+      expect(codigo(() => calcularTicket(base({ renglones: [m1], descuento: { alcance: 'total', centavos: 100 } }), ctx))).toBe('MOTIVO_REQUERIDO');
+      expect(codigo(() => calcularTicket(base({ renglones: [m1], descuento: { alcance: 'tags', porTag: [{ tagId: '10000001', centavos: 100 }], motivo: '   ' } }), ctx))).toBe('MOTIVO_REQUERIDO');
+    });
+
+    it('montos que no son enteros positivos, o sin TAGs, se rechazan', () => {
+      for (const centavos of [0, -100, 1.5]) {
+        expect(codigo(() => calcularTicket(base({ renglones: [m1], descuento: { alcance: 'total', centavos, motivo } }), ctx))).toBe('ESQUEMA_INVALIDO');
+      }
+      expect(codigo(() => calcularTicket(base({ renglones: [m1], descuento: { alcance: 'tags', porTag: [], motivo } }), ctx))).toBe('ESQUEMA_INVALIDO');
+    });
+
+    it('anualidad + vencidas: el tope del TAG suma ambos renglones', () => {
+      const t6 = tag('10000006', 'maria', 'residente', '2026-08');
+      const renglones = [{ esquema: 'mensual' as const, tag: t6, desde: '2026-09', meses: 3 }, { esquema: 'anual' as const, tag: t6 }]; // $270 + $1,080
+      const d = (centavos: number) => base({ renglones, descuento: { alcance: 'tags', porTag: [{ tagId: '10000006', centavos }], motivo } });
+      expect(calcularTicket(d(100000), ctx).totalCentavos).toBe(35000);
+      expect(falla(() => calcularTicket(d(135000), ctx)).detalles).toEqual({ maximoCentavos: 134999 });
+      expect(falla(() => calcularTicket(d(135001), ctx)).detalles).toEqual({ tagId: '10000006', maximoCentavos: 135000 });
+    });
   });
 
   it('AC-45: el mes ya pagado se rechaza y los meses deben ser consecutivos', () => {

@@ -47,14 +47,32 @@ export class PersonaDto {
   nombre!: string;
 }
 
+export class DescuentoTagSolicitudDto {
+  tagId!: string;
+  numero!: string;
+  montoCentavos!: number;
+}
+
+export class DescuentoSolicitudDto {
+  alcance!: 'total' | 'tags';
+  /** Vacío con `alcance: total`. */
+  tags!: DescuentoTagSolicitudDto[];
+}
+
 export class SolicitudDto {
   id!: string;
   tipo!: 'anulacion' | 'descuento_libre' | 'activacion_reposicion';
   estado!: 'pendiente' | 'aprobada' | 'rechazada';
   ticketId!: string | null;
   ticketFolio!: number | null;
+  /** Estado del ticket (`vigente`, `anulado`, …); un descuento sigue pendiente aunque su ticket se anule (spec 006, R-5). */
+  ticketEstado!: string | null;
   tagId!: string | null;
   tagNumero!: string | null;
+  /** En `descuento_libre`: el monto descontado, en centavos. */
+  montoCentavos!: number | null;
+  /** Solo en `descuento_libre`: alcance y, si es por TAG, cuánto se descontó a cada uno. */
+  descuento!: DescuentoSolicitudDto | null;
   motivo!: string;
   solicitadaPor!: PersonaDto;
   resueltaPor!: PersonaDto | null;
