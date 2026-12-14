@@ -20,6 +20,7 @@ import { TicketInnovaccess1795734400000 } from '../src/db/migraciones/1795734400
 import { TitularOrigen1795734500000 } from '../src/db/migraciones/1795734500000-titular-origen';
 import { CallesBaja1797274600000 } from '../src/db/migraciones/1797274600000-calles-baja';
 import { TitularNota1797274700000 } from '../src/db/migraciones/1797274700000-titular-nota';
+import { ConversionTipo1797274900000 } from '../src/db/migraciones/1797274900000-conversion-tipo';
 import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
 
 const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8' }).trim();
@@ -73,7 +74,7 @@ export default async function globalSetup(): Promise<void> {
   process.env.TEST_DB_APP_URL = url('keyloop_app', 'app');
 
   const owner = crearDs(process.env.TEST_DB_OWNER_URL, 2);
-  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000, CallesBaja1797274600000, TitularNota1797274700000] });
+  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000, CallesBaja1797274600000, TitularNota1797274700000, ConversionTipo1797274900000] });
   await owner.initialize();
   await owner.runMigrations({ transaction: 'each' });
   await owner.destroy();

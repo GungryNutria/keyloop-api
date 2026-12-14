@@ -1,6 +1,7 @@
 import type { EntityManager } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
+import { adeudoPrevio } from '../../core/conversion';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes } from '../../core/meses';
 import { Privada, Tag, Vehiculo } from '../../db/entidades';
@@ -37,5 +38,6 @@ export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo
     bajaEn: t.estadoAdmin === 'cancelado' && t.bajaEn ? t.bajaEn.toISOString() : null,
     reemplazaA: rel(t.reponeATagId ? relacionados.find((x) => x.id === t.reponeATagId) : undefined),
     reemplazadoPor: rel(relacionados.find((x) => x.reponeATagId === t.id)),
+    adeudoPrevio: t.sinCobro ? adeudoPrevio(t.pagadoHasta, t.sinCobroDesde) : null,
   };
 }

@@ -6,6 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, siguienteMes } from '../../core/meses';
+import { sinCobroDeTipo } from '../../core/precios';
 import { proponerAnualidad, proponerCobro } from '../../core/propuesta';
 import { BorradorTicket, calcularTicket, ContextoCobro, DescuentoCatalogo, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
 import type { Metodo, TipoTitular } from '../../core/tipos';
@@ -203,7 +204,7 @@ export class CobroService {
         const t = altaTags.find((y) => y.id === altaIds[i]) as Tag;
         tags.set(t.id, { numero: t.numero, tag: this.cobro(t, tipoTitular) });
       } else {
-        const sinCobro = tipoTitular === 'visita_programada' || (tipoTitular === 'personal_especial' && tarifa.mensualPersonalEspecial === 0);
+        const sinCobro = sinCobroDeTipo(tipoTitular, tarifa);
         tags.set(refAlta(i), { numero: conNumero(x.numero) ? x.numero : null, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo' } });
       }
     });
@@ -354,7 +355,7 @@ export class CobroService {
       const final = calc.tags.find((t) => t.tagId === n.anterior.id)?.pagadoHastaNuevo;
       await this.m.insert(Tag, {
         ...base, id: n.nuevoId, numero: n.numeroNuevo, titularId: n.anterior.titularId, unidadId: n.anterior.unidadId, vehiculoId: n.anterior.vehiculoId,
-        pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
+        pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, sinCobroDesde: n.anterior.sinCobroDesde, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
       });
     }
 

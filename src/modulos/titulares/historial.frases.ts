@@ -27,6 +27,8 @@ const CAMPOS: Record<string, string> = {
 const objeto = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' ? (x as Record<string, unknown>) : {});
 const campos = (x: unknown): string => Object.keys(objeto(x)).map((k) => CAMPOS[k] ?? k).join(', ');
 const texto = (x: unknown): string => (typeof x === 'string' || typeof x === 'number' ? String(x) : '');
+const TIPOS: Record<string, string> = { residente: 'Residente', proveedor: 'Proveedor', escolar: 'Escolar', visita_programada: 'Visita programada', personal_especial: 'Personal especial' };
+const tipo = (x: unknown): string => TIPOS[texto(x)] ?? texto(x);
 
 export function tipoDeEntidad(entidad: string): TipoMovimiento | null {
   switch (entidad) {
@@ -47,6 +49,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'titular/completar': return `Dato completado: ${campos(f.despues)}`;
     case 'titular/baja': return 'Baja del titular';
     case 'titular/nota': return 'Nota actualizada';
+    case 'titular/convertir': return `Cambio de tipo: ${tipo(antes.tipo)} → ${tipo(despues.tipo)}`;
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();
     case 'vehiculo/completar': return `Dato del vehículo completado: ${campos(f.despues)}`;
@@ -68,6 +71,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'cancelar': return f.motivo === 'reposición' ? `TAG ${numero}: cancelado por reposición` : `TAG ${numero}: cancelado`;
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
+      case 'convertir': return `TAG ${numero}: ${despues.sinCobro ? 'deja de cobrarse' : 'vuelve a cobrarse'} por cambio de tipo`;
       case 'regresar_pagado_hasta': return `TAG ${numero}: pagado hasta regresado a ${texto(despues.pagadoHasta) || texto(antes.pagadoHasta)}`;
     }
     return `TAG ${numero}: ${f.accion}`;

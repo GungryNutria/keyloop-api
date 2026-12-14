@@ -1300,6 +1300,46 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/tipo": {
+      "post": {
+        "operationId": "TitularesController_convertirTipo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertirTipoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/vehiculos": {
       "post": {
         "operationId": "TitularesController_crearVehiculo_v1",
@@ -3828,6 +3868,25 @@
           "numero"
         ]
       },
+      "AdeudoPrevioDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "desde",
+          "hasta",
+          "meses"
+        ]
+      },
       "TagVistaDto": {
         "type": "object",
         "properties": {
@@ -3900,6 +3959,15 @@
                 "$ref": "#/components/schemas/TagRelacionadoDto"
               }
             ]
+          },
+          "adeudoPrevio": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdeudoPrevioDto"
+              }
+            ]
           }
         },
         "required": [
@@ -3914,7 +3982,8 @@
           "motivoEstado",
           "bajaEn",
           "reemplazaA",
-          "reemplazadoPor"
+          "reemplazadoPor",
+          "adeudoPrevio"
         ]
       },
       "TitularEnUnidadDto": {
@@ -4652,6 +4721,38 @@
             "maxLength": 300
           }
         }
+      },
+      "ConvertirTipoDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "unidadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenencia": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "tipo"
+        ]
       },
       "CrearVehiculoDto": {
         "type": "object",

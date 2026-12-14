@@ -45,6 +45,14 @@ export function precioMensual(tarifa: Tarifa, tipo: TipoTitular): Centavos | nul
   }
 }
 
+/**
+ * Si los TAGs de un titular de este tipo quedan sin cobro (REQ-54, REQ-109; spec 005, R-4): la visita nunca paga y el
+ * personal especial solo si su precio vigente es $0. `tarifa` solo se lee para el personal especial (null: no se consultó).
+ */
+export function sinCobroDeTipo(tipo: TipoTitular, tarifa: Pick<Tarifa, 'mensualPersonalEspecial'> | null): boolean {
+  if (tipo === 'visita_programada') return true;
+  return tipo === 'personal_especial' && tarifa !== null && tarifa.mensualPersonalEspecial === 0;
+}
 
 /** Ciclo configurado que contiene la fecha (REQ-95: solo sirve para sugerir "Vigente hasta"). */
 export function cicloQueContiene(ciclos: readonly Ciclo[], fecha: Fecha): Ciclo | undefined {

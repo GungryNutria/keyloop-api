@@ -25,6 +25,8 @@ export const MATRIZ = {
   'titular.completar': ['si', 'si', 'si'],
   // La nota visible al cobrar la escribe también el cajero (spec 004, R-6).
   'titular.nota': ['si', 'si', 'si'],
+  // Cambiar el tipo cambia lo que se cobra y quién entra: solo el administrador (spec 005, R-1).
+  'titular.convertir': ['no', 'no', 'si'],
   'tag.estadoAdmin': ['no', 'si', 'si'],
   'tag.reponer': ['si', 'si', 'si'],
   // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.
