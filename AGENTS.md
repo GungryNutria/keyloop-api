@@ -1,0 +1,51 @@
+# AGENTS.md
+
+## Purpose
+API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de cuotas y control de accesos por TAG en privadas. Es dueña del contrato `openapi.json` con el que `keyloop-web` genera sus tipos.
+
+## Repo map
+- `src/core/` — dominio puro (dinero, meses, precios, matriz de permisos, ticket); sin I/O.
+- `src/modulos/<dominio>/` — controller + dto + service por dominio (Nest).
+- `src/db/` — entidades, contexto RLS (`conContexto`), acceso a la base y `migraciones/`.
+- `src/comun/` — config (validación de env), guards, sesión, `ErrorApi`, OpenAPI.
+- `src/migrar.ts`, `arranque.ts`, `sembrar-f1*.ts`, `openapi.ts` — CLIs compiladas a `dist/`.
+- `test/` — integración `*.e2e-spec.ts` contra Postgres real (`arnes.ts`, `global-setup.ts`).
+- `scripts/`, `perf/` — convertidor InnovAccess, generador de volumen y medición de rendimiento.
+
+## Commands
+- Install: `npm ci` con Node >=24 (copia `.env.example` a `.env` para `dev`).
+- Build: `npm run build`
+- Lint / tipos: `npm run lint` · `npm run typecheck`
+- Test (targeted): `npx jest <ruta-o-patrón>` (unitarias, sin base)
+- Test (full unit): `npm test` · cobertura: `npm run test:cobertura` (falla si `src/core` < 95 %)
+- Integración: `npm run build && npm run test:integracion` (Docker con Postgres 17, o `TEST_PG_ADMIN_URL`)
+- Migraciones: `npm run db:migrar` · `npm run migracion:generar|migracion:crear -- src/db/migraciones/<nombre>`
+- Contrato: `npm run openapi:generar` (reescribe `openapi.json`)
+
+## Required checks
+| Check | CI job | Local command | Owner |
+|---|---|---|---|
+| lint, tipos, unitarias, build, openapi | `calidad` | `npm run lint && npm run typecheck && npm test && npm run build && npm run openapi:generar` | specialist |
+| integración (Postgres 17) | `integracion` | `npm run build && npm run test:integracion` | Tester |
+| secretos en historial | `gitleaks` | n/a | CI-only |
+
+## Conventions
+- Capas forzadas por ESLint: `src/core` solo importa archivos de `src/core` (sin `process`, `fetch`, Nest ni pg). Fuera de `src/db` están prohibidos `@InjectRepository`, `@InjectDataSource`, `@InjectEntityManager`, `getRepositoryToken` y `dataSource.query/manager`: todo acceso pasa por `src/db` con contexto RLS.
+- Errores siempre `{ codigo, mensaje, campos?, detalles? }`, `mensaje` en español; los de negocio con `ErrorApi(estado, codigo, mensaje, …)`.
+- `synchronize` es `false`: el esquema cambia solo por migraciones `src/db/migraciones/<timestamp>-<slug>.ts`.
+- Una migración que transforma datos lleva su `test/migracion-*.e2e-spec.ts`.
+- Código, nombres, commits y docs en español. Commits Conventional Commits (`feat(...)`, `fix(...)`, a veces con gitmoji). PR a `develop`; `develop` → `main` por PR.
+
+## Gotchas
+- `migracion:generar` no conoce llaves compuestas, CHECKs ni índices de las migraciones manuales y emite `DROP CONSTRAINT`/`DROP INDEX` de ellos → Do instead: bórralos del archivo generado y deja solo lo de tus entidades.
+- Una tabla nueva queda invisible o inaccesible para la app (RLS forzado, rol `keyloop_app` sin permisos) → Do instead: en una migración manual agrega `ENABLE`+`FORCE ROW LEVEL SECURITY`, su política `TO keyloop_app`, sus `GRANT` y sus llaves.
+- `keyloop_app` no tiene `DELETE` (salvo sesiones, asignaciones de usuario y logos) y solo `SELECT`/`INSERT` en `bitacora` → Do instead: no asumas `DELETE`; si de verdad hace falta, concédelo explícitamente en una migración manual.
+- Cambiar un DTO o controller cambia el contrato y CI no falla si `openapi.json` difiere del commiteado → Do instead: corre `npm run openapi:generar`, commitea `openapi.json` y avisa a `keyloop-web` para regenerar sus tipos.
+- `test:integracion` usa `dist/` y `nest build` borra `dist/` (`deleteOutDir`); compilar en paralelo rompe pruebas a la mitad → Do instead: `npm run build` antes de `npm run test:integracion`.
+- El contenedor corre las migraciones al arrancar (`node dist/migrar.js && node dist/main.js`); si una falla, la API no arranca → Do instead: prueba toda migración con `test:integracion` antes de mergear.
+
+## Review
+- Capas respetadas (lint verde) y ningún acceso a la base fuera de `src/db`.
+- Migraciones: sin DROPs accidentales; tabla nueva con RLS + política + GRANT; test si transforma datos.
+- `openapi.json` regenerado y commiteado cuando cambia el contrato.
+- Errores vía `ErrorApi` con `codigo` estable; textos en español.
