@@ -16,6 +16,8 @@ export interface Tarifa {
   /** Meses que se cobran en la anualidad con efectivo o transferencia (el administrador puede bajarlos; con tarjeta siempre se cobran 12, REQ-50). */
   anualidadMesesCobrados: number;
   ivaBp: number;
+  /** Cuota mensual por casa (spec 008, R-3); sin ella, 0. */
+  mensualUnidad?: Centavos;
 }
 
 export interface Ciclo {

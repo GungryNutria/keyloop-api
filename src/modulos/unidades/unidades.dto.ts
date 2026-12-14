@@ -1,5 +1,5 @@
 import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
-import { TagVistaDto } from '../titulares/titulares.dto';
+import { CasaVistaDto, TagVistaDto } from '../titulares/titulares.dto';
 
 export class CrearUnidadDto {
   @IsUUID() calleId!: string;
@@ -34,4 +34,6 @@ export class UnidadFichaDto {
   edificio!: string | null;
   interior!: string;
   titulares!: TitularEnUnidadDto[];
+  /** Solo en una privada por casa (spec 008): lo pagado por la casa y su estado. */
+  casa?: CasaVistaDto;
 }

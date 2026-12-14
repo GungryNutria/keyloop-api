@@ -5,6 +5,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
+import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReconvertir } from '../../core/conversion';
 import { normalizarMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
@@ -14,6 +15,7 @@ import { CONFIG } from '../../db/db.module';
 import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
+import { bloquearCasa, espejarCasa, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { contextoEstado, vistaTag } from './estado-tags';
 import type {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
@@ -306,13 +308,18 @@ export class TitularesService {
       t.creadoPor ? this.m.findOne(Usuario, { where: { id: t.creadoPor }, select: { id: true, nombre: true } }) : null,
       t.importacionId ? this.m.findOne(Importacion, { where: { id: t.importacionId }, select: { id: true, confirmadaEn: true, creadoEn: true } }) : null,
     ]);
+    // Spec 008: en cobro por casa, cada TAG dice si lo cubre la casa y la ficha trae el estado de la casa que paga por el titular.
+    const porCasa = (await modalidadCobro(this.m, this.privadaId)) === 'por_unidad';
+    const cubre = (x: Tag): boolean | undefined =>
+      porCasa ? cubiertoPorCasa('por_unidad', { tipoTitular: t.tipo as TipoTitularDto, titularActivo: t.estado === 'activo', unidadId: t.unidadId, sinCobro: x.sinCobro, estadoAdmin: x.estadoAdmin as TagVistaDto['estadoAdmin'] }) : undefined;
+    const casa = porCasa && unidad && t.tipo === 'residente' && t.estado === 'activo' ? vistaCasa(unidad, ce) : null;
     return {
       id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
       alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios, nota: t.nota,
       unidad: unidad ? { id: unidad.id, clave: unidad.clave } : null,
       vehiculos: vehiculos.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas, marbete: marbetes.find((x) => x.vehiculoId === v.id)?.folio ?? null })),
-      tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags)),
+      tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags, cubre(x))),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
       datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
       alta: {
@@ -320,6 +327,7 @@ export class TitularesService {
         por: autor ? { id: autor.id, nombre: autor.nombre } : null,
         importacion: importacion ? { id: importacion.id, en: (importacion.confirmadaEn ?? importacion.creadoEn).toISOString() } : null,
       },
+      ...(casa ? { casa } : {}),
     };
   }
 
@@ -337,6 +345,9 @@ export class TitularesService {
 
   async editar(id: string, d: EditarTitularDto): Promise<TitularFichaDto> {
     const actual = await this.titular(id);
+    // Spec 008 (P-16, R-7): un residente que cambia de casa en una privada por casa: titular (FOR UPDATE) → casa nueva (FOR SHARE) → sus TAGs.
+    const cambiaCasa = !!d.unidadId && d.unidadId !== actual.unidadId;
+    const casa = cambiaCasa ? await this.bloquearCambioDeCasa(actual, d.unidadId as string) : null;
     const campos = this.validar(d, false, actual.tipo);
     // REQ-14: sin teléfono real no se guarda ninguna edición, aunque se edite otro campo.
     if (d.celular === undefined && exigeTelefono(actual.tipo) && celularVisible(actual.celular) === null) campos.push({ campo: 'celular', codigo: 'requerido', mensaje: TELEFONO_DE_10 });
@@ -359,10 +370,20 @@ export class TitularesService {
     await this.m.update(Titular, { id }, cambios as object);
     // Los TAGs que tenían la unidad del titular siguen a su titular (REQ-112).
     if (unidad && unidad.id !== actual.unidadId) await this.m.update(Tag, { titularId: id, unidadId: actual.unidadId ?? IsNull() }, { unidadId: unidad.id });
+    if (casa) await this.espejarTitular(id, casa.id, [], 'Cambio de casa');
     const antes = Object.fromEntries(Object.keys(cambios).filter((k) => !['actualizadoEn', 'actualizadoPor', 'busqueda'].includes(k)).map((k) => [k, k === 'celular' ? celularVisible(actual.celular) : (actual as unknown as Record<string, unknown>)[k]]));
     const despues = Object.fromEntries(Object.keys(antes).map((k) => [k, (cambios as Record<string, unknown>)[k]]));
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes, despues });
     return this.ficha(id);
+  }
+
+  /** Cambio de casa en cobro por casa: bloquea al titular, la casa nueva y sus TAGs (en ese orden); nula si no aplica. */
+  private async bloquearCambioDeCasa(actual: Titular, unidadId: string): Promise<Unidad | null> {
+    if (actual.tipo !== 'residente' || actual.estado !== 'activo' || (await modalidadCobro(this.m, this.privadaId)) !== 'por_unidad') return null;
+    await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id: actual.id, p: this.privadaId }).getOne();
+    const casa = await this.casaParaEspejo(actual.tipo, actual.estado, unidadId);
+    await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id: actual.id, p: this.privadaId }).orderBy('g.id').getMany();
+    return casa;
   }
 
   /** REQ-9: se conserva el historial; sus TAGs activos se cancelan y salen de la carga. */
@@ -402,6 +423,8 @@ export class TitularesService {
     // se cruzan; el INSERT con FK a `titulares` (FOR KEY SHARE) ya no espera a una conversión que espera sus TAGs.
     const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!actual) throw NO_ENCONTRADO();
+    // Spec 008 (P-15, R-7): si queda como residente en una privada por casa, su casa (FOR SHARE) va entre el titular y sus TAGs.
+    const casa = await this.casaParaEspejo(d.tipo, actual.estado, d.unidadId ?? actual.unidadId);
     const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).orderBy('g.id').getMany();
     if (actual.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede cambiar su tipo.');
     if (d.tipo === actual.tipo) throw new ErrorApi(422, 'TIPO_SIN_CAMBIO', 'El titular ya es de ese tipo.');
@@ -437,9 +460,10 @@ export class TitularesService {
     const mes = (x: string | null) => (x === null ? null : normalizarMes(x));
     for (const tag of tags.filter((x) => x.estadoAdmin !== 'cancelado' && x.sinCobro !== sinCobro)) {
       const sinCobroDesde = sinCobro ? hoy : null;
-      const pagadoHasta = sinCobro ? mes(tag.pagadoHasta) : pagadoHastaAlReconvertir(tag.pagadoHasta, tag.sinCobroDesde, hoy, diaInicio);
+      // Spec 008 (P-15): con casa, el TAG que vuelve a cobrarse toma lo pagado por la casa (lo escribe `espejarCasa`, abajo) y no arrastra adeudo propio.
+      const pagadoHasta = sinCobro ? mes(tag.pagadoHasta) : casa ? mes(casa.pagadoHasta) : pagadoHastaAlReconvertir(tag.pagadoHasta, tag.sinCobroDesde, hoy, diaInicio);
       // `pagado_hasta` guarda la etiqueta del periodo (el mes en que empieza, spec 007) en su día 1, con cualquier día de inicio.
-      const nuevoPagado = sinCobro ? {} : { pagadoHasta: pagadoHasta === null ? null : `${pagadoHasta}-01` };
+      const nuevoPagado = sinCobro || casa ? {} : { pagadoHasta: pagadoHasta === null ? null : `${pagadoHasta}-01` };
       await this.m.update(Tag, { id: tag.id }, { sinCobro, sinCobroDesde, ...nuevoPagado, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
       await this.bitacora.registrar({
         entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'convertir', motivo,
@@ -447,7 +471,29 @@ export class TitularesService {
         despues: { sinCobro, sinCobroDesde, pagadoHasta },
       });
     }
+    if (casa) await this.espejarTitular(id, casa.id, tags.filter((x) => x.estadoAdmin !== 'cancelado' && x.sinCobro !== sinCobro).map((x) => x.id), motivo);
     return this.ficha(id);
+  }
+
+  /**
+   * Spec 008 (P-15, P-16, R-7): la casa que paga por el titular si queda como residente activo con casa en una privada por casa,
+   * bloqueada FOR SHARE (quien llama ya bloqueó al titular y bloquea sus TAGs después). Nula en los demás casos.
+   */
+  private async casaParaEspejo(tipo: string, estado: string, unidadId: string | null | undefined): Promise<Unidad | null> {
+    if (tipo !== 'residente' || estado !== 'activo' || !unidadId) return null;
+    if ((await modalidadCobro(this.m, this.privadaId)) !== 'por_unidad') return null;
+    return (await bloquearCasa(this.m, this.privadaId, unidadId, 'leer'))?.unidad ?? null;
+  }
+
+  /** Los TAGs cubiertos del titular toman lo pagado por su casa; la bitácora lo deja por TAG (salvo los que ya registró `convertir`). */
+  private async espejarTitular(titularId: string, unidadId: string, yaRegistrados: string[], motivo: string | null): Promise<void> {
+    for (const c of await espejarCasa(this.m, this.privadaId, [unidadId], this.contexto.sesion().usuarioId, titularId)) {
+      if (yaRegistrados.includes(c.tagId)) continue;
+      await this.bitacora.registrar({
+        entidad: 'tag', entidadId: c.tagId, privadaId: this.privadaId, accion: 'espejar_casa', motivo,
+        antes: { pagadoHasta: c.antes ? normalizarMes(c.antes) : null }, despues: { pagadoHasta: c.despues ? normalizarMes(c.despues) : null, unidadId },
+      });
+    }
   }
 
   async editarVehiculo(id: string, d: EditarVehiculoDto): Promise<TitularFichaDto> {

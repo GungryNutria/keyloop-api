@@ -668,6 +668,27 @@
         ]
       }
     },
+    "/api/v1/configuracion/modalidad/impacto": {
+      "get": {
+        "operationId": "ConfiguracionController_impactoModalidad_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpactoModalidadDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      }
+    },
     "/api/v1/configuracion/logo": {
       "put": {
         "operationId": "ConfiguracionController_subir_v1",
@@ -3250,7 +3271,11 @@
             "minimum": 1
           },
           "modalidadCobro": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "por_tag",
+              "por_unidad"
+            ]
           },
           "copiarConfiguracionDe": {
             "type": "string",
@@ -3311,6 +3336,9 @@
           },
           "ivaBp": {
             "type": "number"
+          },
+          "mensualUnidad": {
+            "type": "number"
           }
         },
         "required": [
@@ -3324,7 +3352,8 @@
           "reposicion",
           "portaTag",
           "anualidadMesesCobrados",
-          "ivaBp"
+          "ivaBp",
+          "mensualUnidad"
         ]
       },
       "CrearTarifaDto": {
@@ -3374,6 +3403,11 @@
             "type": "number",
             "minimum": 0,
             "maximum": 10000
+          },
+          "mensualUnidad": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
           },
           "vigenteDesde": {
             "type": "string"
@@ -3611,6 +3645,21 @@
           "origen"
         ]
       },
+      "InicializacionCasasDto": {
+        "type": "object",
+        "properties": {
+          "casas": {
+            "type": "number"
+          },
+          "casasDisparejas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "casas",
+          "casasDisparejas"
+        ]
+      },
       "ConfiguracionDto": {
         "type": "object",
         "properties": {
@@ -3667,6 +3716,16 @@
           "hoy": {
             "type": "string"
           },
+          "modalidadCobro": {
+            "enum": [
+              "por_tag",
+              "por_unidad"
+            ],
+            "type": "string"
+          },
+          "inicializacionCasas": {
+            "$ref": "#/components/schemas/InicializacionCasasDto"
+          },
           "periodoEnCurso": {
             "type": "string"
           }
@@ -3687,6 +3746,7 @@
           "logo",
           "zonaHoraria",
           "hoy",
+          "modalidadCobro",
           "periodoEnCurso"
         ]
       },
@@ -3755,8 +3815,30 @@
           },
           "metodosPago": {
             "$ref": "#/components/schemas/MetodosPagoDto"
+          },
+          "modalidadCobro": {
+            "type": "string",
+            "enum": [
+              "por_tag",
+              "por_unidad"
+            ]
           }
         }
+      },
+      "ImpactoModalidadDto": {
+        "type": "object",
+        "properties": {
+          "casas": {
+            "type": "number"
+          },
+          "casasDisparejas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "casas",
+          "casasDisparejas"
+        ]
       },
       "CalleDto": {
         "type": "object",
@@ -3981,6 +4063,9 @@
                 "$ref": "#/components/schemas/AdeudoPrevioDto"
               }
             ]
+          },
+          "cubiertoPorCasa": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4029,6 +4114,41 @@
           "tags"
         ]
       },
+      "CasaVistaDto": {
+        "type": "object",
+        "properties": {
+          "unidadId": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "estadoCobranza": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "AVISAR",
+              "MOROSO",
+              "SUSPENDER",
+              "SIN_PAGO"
+            ]
+          },
+          "mesesAtraso": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "unidadId",
+          "clave",
+          "pagadoHasta",
+          "estadoCobranza",
+          "mesesAtraso"
+        ]
+      },
       "UnidadFichaDto": {
         "type": "object",
         "properties": {
@@ -4053,6 +4173,9 @@
             "items": {
               "$ref": "#/components/schemas/TitularEnUnidadDto"
             }
+          },
+          "casa": {
+            "$ref": "#/components/schemas/CasaVistaDto"
           }
         },
         "required": [
@@ -4453,6 +4576,9 @@
           },
           "alta": {
             "$ref": "#/components/schemas/AltaTitularDto"
+          },
+          "casa": {
+            "$ref": "#/components/schemas/CasaVistaDto"
           }
         },
         "required": [
@@ -5001,7 +5127,8 @@
               "SACADO",
               "SIN_COBRO",
               "CANCELADO",
-              "PENDIENTE_ACTIVAR"
+              "PENDIENTE_ACTIVAR",
+              "CUBIERTO_POR_CASA"
             ]
           }
         },
@@ -5009,6 +5136,102 @@
           "tagId",
           "numero",
           "motivo"
+        ]
+      },
+      "VehiculoCubiertoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "descripcion": {
+            "type": "string"
+          },
+          "placas": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "descripcion",
+          "placas"
+        ]
+      },
+      "TagCubiertoDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "titularId": {
+            "type": "string"
+          },
+          "titular": {
+            "type": "string"
+          },
+          "vehiculo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VehiculoCubiertoDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "titularId",
+          "titular",
+          "vehiculo"
+        ]
+      },
+      "PropuestaCuotaCasaDto": {
+        "type": "object",
+        "properties": {
+          "unidadId": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "estadoActual": {
+            "type": "string"
+          },
+          "desdeMes": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          },
+          "precioUnitarioCentavos": {
+            "type": "number"
+          },
+          "tagsCubiertos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagCubiertoDto"
+            }
+          }
+        },
+        "required": [
+          "unidadId",
+          "clave",
+          "pagadoHasta",
+          "estadoActual",
+          "desdeMes",
+          "meses",
+          "precioUnitarioCentavos",
+          "tagsCubiertos"
         ]
       },
       "PropuestaDto": {
@@ -5031,6 +5254,9 @@
             "items": {
               "$ref": "#/components/schemas/AvisoPropuestaDto"
             }
+          },
+          "cuotaCasa": {
+            "$ref": "#/components/schemas/PropuestaCuotaCasaDto"
           }
         },
         "required": [
@@ -5102,6 +5328,23 @@
         },
         "required": [
           "esquema"
+        ]
+      },
+      "CuotaCasaBorradorDto": {
+        "type": "object",
+        "properties": {
+          "meses": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "desde": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          }
+        },
+        "required": [
+          "meses"
         ]
       },
       "ReposicionDto": {
@@ -5224,6 +5467,9 @@
               "$ref": "#/components/schemas/RenglonBorradorDto"
             }
           },
+          "cuotaCasa": {
+            "$ref": "#/components/schemas/CuotaCasaBorradorDto"
+          },
           "extras": {
             "$ref": "#/components/schemas/ExtrasDto"
           },
@@ -5269,7 +5515,8 @@
               "nuevo_tag",
               "ciclo",
               "mensual",
-              "anual"
+              "anual",
+              "cuota_unidad"
             ]
           },
           "tagId": {
@@ -5311,6 +5558,16 @@
           },
           "importeCentavos": {
             "type": "number"
+          },
+          "unidadId": {
+            "type": "string"
+          },
+          "unidadClave": {
+            "type": "string"
+          },
+          "pagadoHastaAnterior": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -5366,6 +5623,46 @@
           "pagadoHastaNuevo"
         ]
       },
+      "CasaResultadoDto": {
+        "type": "object",
+        "properties": {
+          "unidadId": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "estadoActual": {
+            "type": "string"
+          },
+          "estadoNuevo": {
+            "type": "string"
+          },
+          "pagadoHastaAnterior": {
+            "type": "string",
+            "nullable": true
+          },
+          "pagadoHastaNuevo": {
+            "type": "string",
+            "nullable": true
+          },
+          "tagsCubiertos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagCubiertoDto"
+            }
+          }
+        },
+        "required": [
+          "unidadId",
+          "clave",
+          "estadoActual",
+          "estadoNuevo",
+          "pagadoHastaAnterior",
+          "pagadoHastaNuevo",
+          "tagsCubiertos"
+        ]
+      },
       "VistaPreviaDto": {
         "type": "object",
         "properties": {
@@ -5380,6 +5677,9 @@
             "items": {
               "$ref": "#/components/schemas/TagResultadoDto"
             }
+          },
+          "casa": {
+            "$ref": "#/components/schemas/CasaResultadoDto"
           },
           "subtotalCentavos": {
             "type": "number"
@@ -5434,6 +5734,9 @@
             "items": {
               "$ref": "#/components/schemas/RenglonBorradorDto"
             }
+          },
+          "cuotaCasa": {
+            "$ref": "#/components/schemas/CuotaCasaBorradorDto"
           },
           "extras": {
             "$ref": "#/components/schemas/ExtrasDto"
@@ -5577,6 +5880,9 @@
             "items": {
               "$ref": "#/components/schemas/TagResultadoDto"
             }
+          },
+          "casa": {
+            "$ref": "#/components/schemas/CasaResultadoDto"
           },
           "subtotalCentavos": {
             "type": "number"
@@ -5785,6 +6091,9 @@
             "items": {
               "$ref": "#/components/schemas/TagResultadoDto"
             }
+          },
+          "casa": {
+            "$ref": "#/components/schemas/CasaResultadoDto"
           },
           "subtotalCentavos": {
             "type": "number"

@@ -23,6 +23,21 @@ export interface TagCobro {
   pagadoHasta: Mes | Fecha | null;
   sinCobro: boolean;
   estadoAdmin: EstadoAdmin;
+  /** Spec 008 (P-1): lo cubre la cuota de su casa; no se cobra por TAG (422 TAG_CUBIERTO_POR_CASA). */
+  cubiertoPorCasa?: boolean;
+}
+
+/** La casa que paga la cuota (spec 008, R-2): `unidades.pagado_hasta`. */
+export interface CasaCobro {
+  unidadId: string;
+  pagadoHasta: Mes | Fecha | null;
+}
+
+/** Cuota mensual de la casa (spec 008, R-4): meses consecutivos a partir de lo pagado por la casa, como la mensualidad. */
+export interface CuotaCasa {
+  casa: CasaCobro;
+  desde: Mes;
+  meses: number;
 }
 
 /**
@@ -52,6 +67,8 @@ export type DescuentoLibre =
 
 export interface BorradorTicket {
   renglones: RenglonCobro[];
+  /** Spec 008: la cuota de la casa del titular (solo en cobro por casa). */
+  cuota?: CuotaCasa;
   extras?: Extra[];
   metodo: Metodo;
   requiereFactura?: boolean;
@@ -74,8 +91,10 @@ export interface ContextoCobro {
 }
 
 export interface RenglonCalculado {
-  tipo: 'mensual' | 'anual' | 'ciclo' | TipoExtra;
+  tipo: 'mensual' | 'anual' | 'ciclo' | 'cuota_unidad' | TipoExtra;
   tagId?: string;
+  /** Solo en `cuota_unidad` (spec 008). */
+  unidadId?: string;
   desdeMes?: Mes;
   hastaMes?: Mes;
   mesesCubiertos?: number;
@@ -96,6 +115,14 @@ export interface TagResultante {
   estadoNuevo: EstadoCobranza;
 }
 
+/** Cómo queda la casa después del ticket (spec 008); su pagado hasta se espeja en los TAGs que cubre. */
+export interface CasaResultante {
+  unidadId: string;
+  pagadoHastaAnterior: Mes | null;
+  pagadoHastaNuevo: Mes;
+  estadoNuevo: EstadoCobranza;
+}
+
 export interface TicketCalculado {
   renglones: RenglonCalculado[];
   subtotalCentavos: Centavos;
@@ -107,6 +134,8 @@ export interface TicketCalculado {
   ivaCentavos: Centavos;
   totalCentavos: Centavos;
   tags: TagResultante[];
+  /** Solo con cuota de la casa (spec 008). */
+  casa?: CasaResultante;
 }
 
 /** Meses vencidos de un TAG: del periodo siguiente al pagado hasta al anterior al en curso (REQ-59; spec 007). */
@@ -129,6 +158,9 @@ const anterior = (tag: TagCobro): Mes | null => (tag.pagadoHasta === null ? null
 
 function verificarCobrable(tag: TagCobro): void {
   const id = { tagId: tag.tagId };
+  if (tag.cubiertoPorCasa) {
+    throw new ErrorNegocio('TAG_CUBIERTO_POR_CASA', 'Ese TAG lo cubre la cuota de su casa: se cobra la cuota de la casa, no el TAG.', id);
+  }
   if (tag.estadoAdmin === 'sacado') {
     throw new ErrorNegocio('TAG_SACADO', 'El TAG está sacado: un supervisor debe reintegrarlo antes de cobrarlo.', id);
   }
@@ -140,15 +172,18 @@ function verificarCobrable(tag: TagCobro): void {
   }
 }
 
-/** REQ-61 y REQ-60: los meses son consecutivos a partir del pagado hasta y nunca se repite uno pagado. */
-function verificarConsecutivo(tag: TagCobro, desde: Mes): void {
-  if (tag.pagadoHasta === null) return;
-  const cmp = compararMeses(desde, siguienteMes(normalizarMes(tag.pagadoHasta)));
+/**
+ * REQ-61 y REQ-60: los meses son consecutivos a partir del pagado hasta y nunca se repite uno pagado. `id` va en los
+ * detalles del error: `{ tagId }` en un TAG, `{ unidadId }` en la cuota de la casa (spec 008).
+ */
+function verificarConsecutivo(pagadoHasta: Mes | Fecha | null, desde: Mes, id: Record<string, string>): void {
+  if (pagadoHasta === null) return;
+  const cmp = compararMeses(desde, siguienteMes(normalizarMes(pagadoHasta)));
   if (cmp < 0) {
-    throw new ErrorNegocio('MES_YA_PAGADO', 'Ese mes ya está pagado.', { tagId: tag.tagId, mes: normalizarMes(desde) });
+    throw new ErrorNegocio('MES_YA_PAGADO', 'Ese mes ya está pagado.', { ...id, mes: normalizarMes(desde) });
   }
   if (cmp > 0) {
-    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Los meses pagados deben ser consecutivos al pagado hasta.', { tagId: tag.tagId });
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Los meses pagados deben ser consecutivos al pagado hasta.', id);
   }
 }
 
@@ -160,7 +195,7 @@ function cobrarMensual(r: Extract<RenglonCobro, { esquema: 'mensual' }>, tarifa:
   if (!Number.isInteger(r.meses) || r.meses < 1) {
     throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Los meses a pagar deben ser un entero de 1 o más.', { tagId: r.tag.tagId });
   }
-  verificarConsecutivo(r.tag, r.desde);
+  verificarConsecutivo(r.tag.pagadoHasta, r.desde, { tagId: r.tag.tagId });
   return {
     tipo: 'mensual',
     tagId: r.tag.tagId,
@@ -172,6 +207,28 @@ function cobrarMensual(r: Extract<RenglonCobro, { esquema: 'mensual' }>, tarifa:
     precioUnitarioCentavos: precio,
     importeCentavos: precio * r.meses,
     pagadoHastaAnterior: anterior(r.tag),
+  };
+}
+
+/** Cuota de la casa (spec 008, R-4): como la mensualidad, con el precio `mensual_unidad` y lo pagado por la casa. */
+function cobrarCuota(c: CuotaCasa, tarifa: Tarifa): RenglonCalculado {
+  const id = { unidadId: c.casa.unidadId };
+  if (!Number.isInteger(c.meses) || c.meses < 1) {
+    throw new ErrorNegocio('ESQUEMA_INVALIDO', 'Los meses de cuota deben ser un entero de 1 o más.', id);
+  }
+  verificarConsecutivo(c.casa.pagadoHasta, c.desde, id);
+  const precio = tarifa.mensualUnidad ?? 0;
+  return {
+    tipo: 'cuota_unidad',
+    unidadId: c.casa.unidadId,
+    desdeMes: normalizarMes(c.desde),
+    hastaMes: sumarMeses(c.desde, c.meses - 1),
+    mesesCubiertos: c.meses,
+    mesesCobrados: c.meses,
+    cantidad: 1,
+    precioUnitarioCentavos: precio,
+    importeCentavos: precio * c.meses,
+    pagadoHastaAnterior: c.casa.pagadoHasta === null ? null : normalizarMes(c.casa.pagadoHasta),
   };
 }
 
@@ -307,6 +364,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
   for (const r of borrador.renglones) porTag.set(r.tag.tagId, [...(porTag.get(r.tag.tagId) ?? []), r]);
   const lineasPorTag = [...porTag.values()].map((rs) => cobrarTag(rs, ctx, borrador));
   const lineasTag = lineasPorTag.flat();
+  const lineaCuota = borrador.cuota ? cobrarCuota(borrador.cuota, tarifa) : null;
 
   const lineasExtra: RenglonCalculado[] = extras.map((e) => {
     if (!Number.isInteger(e.cantidad) || e.cantidad < 1) {
@@ -329,7 +387,8 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
     throw new ErrorNegocio('MOTIVO_REQUERIDO', 'El ajuste necesita un motivo.');
   }
 
-  const mensualidades = suma(lineasTag);
+  // La cuota de la casa es mensualidad: solo le aplica el descuento del total (P-12), que tiene como tope todo el ticket.
+  const mensualidades = suma(lineasTag) + (lineaCuota?.importeCentavos ?? 0);
   const extrasBruto = suma(lineasExtra);
   const descuento = montoDescuento(borrador.descuento, lineasTag, mensualidades + ajuste + extrasBruto);
 
@@ -342,8 +401,10 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
   const total = baseIva + iva;
   if (total <= 0) throw new ErrorNegocio('TOTAL_NO_POSITIVO', 'El total del ticket debe ser mayor a cero.');
 
+  const estadoTras = (pagadoHasta: Mes): EstadoCobranza =>
+    estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio });
   return {
-    renglones: [...lineasTag, ...lineasExtra],
+    renglones: [...(lineaCuota ? [lineaCuota] : []), ...lineasTag, ...lineasExtra],
     subtotalCentavos: subtotal,
     ajusteCentavos: ajuste,
     descuentoCentavos: descuento,
@@ -365,5 +426,8 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
         diaInicio: ctx.diaInicio,
       }),
     })),
+    ...(lineaCuota
+      ? { casa: { unidadId: lineaCuota.unidadId as string, pagadoHastaAnterior: lineaCuota.pagadoHastaAnterior, pagadoHastaNuevo: lineaCuota.hastaMes as Mes, estadoNuevo: estadoTras(lineaCuota.hastaMes as Mes) } }
+      : {}),
   };
 }
