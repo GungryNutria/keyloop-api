@@ -14,7 +14,7 @@ import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado, vistaTag } from './estado-tags';
 import type {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  HistorialTagDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
+  HistorialTagDto, NotaTitularDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
 type Campo = { campo: string; codigo: string; mensaje: string };
@@ -299,7 +299,7 @@ export class TitularesService {
     return {
       id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
-      alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios,
+      alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios, nota: t.nota,
       unidad: unidad ? { id: unidad.id, clave: unidad.clave } : null,
       vehiculos: vehiculos.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas, marbete: marbetes.find((x) => x.vehiculoId === v.id)?.folio ?? null })),
       tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags)),
@@ -367,6 +367,16 @@ export class TitularesService {
       await this.bitacora.registrar({ entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'cancelar', antes: { estadoAdmin: tag.estadoAdmin }, despues: { estadoAdmin: 'cancelado' }, motivo: `Baja del titular: ${d.motivo}` });
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'baja', antes: { estado: t.estado }, despues: { estado: 'baja' }, motivo: d.motivo });
+    return this.ficha(id);
+  }
+
+  /** Spec 004, R-6: la escriben los tres roles; un titular en baja no la cambia (409 `TITULAR_EN_BAJA`). */
+  async nota(id: string, d: NotaTitularDto): Promise<TitularFichaDto> {
+    const t = await this.titular(id);
+    this.exigirActivo(t);
+    const nota = textoONulo(d.nota);
+    await this.m.update(Titular, { id }, { nota, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'nota', antes: { nota: t.nota }, despues: { nota } });
     return this.ficha(id);
   }
 

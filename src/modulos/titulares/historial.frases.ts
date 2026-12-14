@@ -46,6 +46,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'titular/editar': return `Cambio de datos: ${campos(f.despues)}`;
     case 'titular/completar': return `Dato completado: ${campos(f.despues)}`;
     case 'titular/baja': return 'Baja del titular';
+    case 'titular/nota': return 'Nota actualizada';
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();
     case 'vehiculo/completar': return `Dato del vehículo completado: ${campos(f.despues)}`;

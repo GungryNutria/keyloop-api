@@ -1,0 +1,53 @@
+import { escenarioHttp } from './arnes';
+
+describe('nota del titular (spec 004: R-6, AC-9)', () => {
+  let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  const V = '/api/v1';
+  beforeAll(async () => {
+    e = await escenarioHttp(['super.norte', 'caja.norte', 'caja.sur']);
+  });
+  afterAll(() => e.cerrar());
+
+  const nota = (u: string, titular: string, cuerpo: object) => e.api(u).put(`${V}/titulares/${titular}/nota`, cuerpo);
+  const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
+
+  it('AC-9: el cajero escribe la nota (200), la ficha la trae y queda en la bitácora y el historial', async () => {
+    const luis = e.ids.titulares.luis;
+    expect((await ficha(luis)).nota).toBeNull();
+    const r = await nota('caja.norte', luis, { nota: '  Paga siempre con transferencia  ' });
+    expect([r.status, r.body.id, r.body.nota]).toEqual([200, luis, 'Paga siempre con transferencia']);
+    expect((await ficha(luis)).nota).toBe('Paga siempre con transferencia');
+    const log = await e.api('super.norte').get(`${V}/bitacora?entidad=titular&entidadId=${luis}`);
+    expect(log.body.items[0]).toMatchObject({ accion: 'nota', usuarioId: e.ids.usuarios['caja.norte'], antes: { nota: null }, despues: { nota: 'Paga siempre con transferencia' } });
+    const historial = await e.api('super.norte').get(`${V}/titulares/${luis}/historial`);
+    expect(historial.body.items[0]).toMatchObject({ tipo: 'titular', accion: 'nota', frase: 'Nota actualizada' });
+  });
+
+  it('AC-9: 300 caracteres se aceptan; 301 dan 400 con campo nota y no se guarda nada', async () => {
+    const maria = e.ids.titulares.maria;
+    expect((await nota('caja.norte', maria, { nota: 'a'.repeat(300) })).body.nota).toHaveLength(300);
+    const r = await nota('caja.norte', maria, { nota: 'b'.repeat(301) });
+    expect([r.status, r.body.campos?.[0]?.campo]).toEqual([400, 'nota']);
+    expect((await ficha(maria)).nota).toBe('a'.repeat(300));
+    expect((await nota('caja.norte', maria, { nota: 5 })).status).toBe(400);
+  });
+
+  it('AC-9: "", solo espacios y null borran la nota', async () => {
+    const jose = e.ids.titulares.jose;
+    for (const vacia of ['', '   ', null]) {
+      expect((await nota('caja.norte', jose, { nota: 'temporal' })).body.nota).toBe('temporal');
+      const r = await nota('caja.norte', jose, { nota: vacia });
+      expect([JSON.stringify(vacia), r.status, r.body.nota]).toEqual([JSON.stringify(vacia), 200, null]);
+    }
+    expect((await ficha(jose)).nota).toBeNull();
+  });
+
+  it('AC-9: un titular dado de baja responde 409 TITULAR_EN_BAJA; uno de otra privada, 404', async () => {
+    const visita = e.ids.titulares.visita;
+    expect((await e.api('super.norte').post(`${V}/titulares/${visita}/baja`, { motivo: 'prueba de nota' })).status).toBe(200);
+    const r = await nota('caja.norte', visita, { nota: 'no debe guardarse' });
+    expect([r.status, r.body.codigo]).toEqual([409, 'TITULAR_EN_BAJA']);
+    expect((await ficha(visita)).nota).toBeNull();
+    expect((await nota('caja.sur', e.ids.titulares.luis, { nota: 'x' })).status).toBe(404);
+  });
+});

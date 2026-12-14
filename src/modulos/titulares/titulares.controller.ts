@@ -1,10 +1,10 @@
-import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
+  ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { HistorialService } from './historial.service';
 import { TitularesService } from './titulares.service';
@@ -58,6 +58,14 @@ export class TitularesController {
   @ApiOkResponse({ type: TitularFichaDto })
   completar(@Param('id', ParseUUIDPipe) id: string, @Body() d: CompletarTitularDto): Promise<TitularFichaDto> {
     return this.titulares.completar(id, d);
+  }
+
+  /** Spec 004: la nota visible al cobrar la escribe cualquier rol; `""` o `null` la borran. 409 `TITULAR_EN_BAJA`. */
+  @Put(':id/nota')
+  @Permiso('titular.nota')
+  @ApiOkResponse({ type: TitularFichaDto })
+  nota(@Param('id', ParseUUIDPipe) id: string, @Body() d: NotaTitularDto): Promise<TitularFichaDto> {
+    return this.titulares.nota(id, d);
   }
 
   @Post(':id/baja')

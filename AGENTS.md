@@ -41,6 +41,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - Una tabla nueva queda invisible o inaccesible para la app (RLS forzado, rol `keyloop_app` sin permisos) → Do instead: en una migración manual agrega `ENABLE`+`FORCE ROW LEVEL SECURITY`, su política `TO keyloop_app`, sus `GRANT` y sus llaves.
 - `keyloop_app` no tiene `DELETE` (salvo sesiones, asignaciones de usuario y logos) y solo `SELECT`/`INSERT` en `bitacora` → Do instead: no asumas `DELETE`; si de verdad hace falta, concédelo explícitamente en una migración manual.
 - Cambiar un DTO o controller cambia el contrato y CI no falla si `openapi.json` difiere del commiteado → Do instead: corre `npm run openapi:generar`, commitea `openapi.json` y avisa a `keyloop-web` para regenerar sus tipos.
+- Un único parcial (p. ej. `calles_nombre_uq ... WHERE estado = 'activa'`) hace fallar `ON CONFLICT (cols)` sin su predicado ("no unique or exclusion constraint matching") → Do instead: pasa `orUpdate(cols, conflicto, { indexPredicate: "estado = 'activa'" })` o `ON CONFLICT (...) WHERE <predicado>`.
 - `test:integracion` usa `dist/` y `nest build` borra `dist/` (`deleteOutDir`); compilar en paralelo rompe pruebas a la mitad → Do instead: `npm run build` antes de `npm run test:integracion`.
 - El contenedor corre las migraciones al arrancar (`node dist/migrar.js && node dist/main.js`); si una falla, la API no arranca → Do instead: prueba toda migración con `test:integracion` antes de mergear.
 

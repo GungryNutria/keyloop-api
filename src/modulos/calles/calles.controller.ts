@@ -1,15 +1,16 @@
-import { Body, Controller, Get, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { CalleDto, CrearCalleDto, EditarCalleDto } from './calles.dto';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
-import { normalizarTexto } from '../../core/unidad';
+import { normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Calle } from '../../db/entidades';
+import { Calle, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { esUnicoDuplicado } from '../usuarios/usuarios.service';
 
 const dto = (c: Calle): CalleDto => ({ id: c.id, nombre: c.nombre, claveCorta: c.claveCorta });
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 
 @Injectable()
 export class CallesService {
@@ -18,8 +19,23 @@ export class CallesService {
     private readonly bitacora: BitacoraService,
   ) {}
 
+  private get privadaId(): string {
+    return this.contexto.sesion().privadaActivaId as string;
+  }
+
+  /** Solo las calles activas: una calle en baja no se ve ni se edita (spec 004, R-1). */
+  private async activa(id: string): Promise<Calle> {
+    const c = await this.contexto.manager().findOneBy(Calle, { id, privadaId: this.privadaId, estado: 'activa' });
+    if (!c) throw NO_ENCONTRADO();
+    return c;
+  }
+
+  private async unidadesActivas(calleId: string): Promise<number> {
+    return this.contexto.manager().countBy(Unidad, { calleId, privadaId: this.privadaId, estado: 'activa' });
+  }
+
   async listar(): Promise<CalleDto[]> {
-    const filas = await this.contexto.manager().find(Calle, { where: { privadaId: this.contexto.sesion().privadaActivaId as string }, order: { nombre: 'ASC' } });
+    const filas = await this.contexto.manager().find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' }, order: { nombre: 'ASC' } });
     return filas.map(dto);
   }
 
@@ -39,18 +55,40 @@ export class CallesService {
   async editar(id: string, d: EditarCalleDto): Promise<CalleDto> {
     const m = this.contexto.manager();
     const s = this.contexto.sesion();
-    const actual = await m.findOneBy(Calle, { id, privadaId: s.privadaActivaId as string });
-    if (!actual) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+    const actual = await this.activa(id);
     const nombre = d.nombre?.trim() ?? actual.nombre;
     const cambios = { nombre, nombreNorm: normalizarTexto(nombre), claveCorta: d.claveCorta?.toUpperCase() ?? actual.claveCorta };
+    // La clave de cada unidad se armó con la clave corta (D4-1 b): cambiarla con unidades activas las desalinearía.
+    if (cambios.claveCorta !== actual.claveCorta) {
+      const unidades = await this.unidadesActivas(id);
+      if (unidades > 0) throw new ErrorApi(409, 'CALLE_CON_UNIDADES', `La calle tiene ${unidades} unidades: no se puede cambiar su clave corta.`, { detalles: { unidades } });
+    }
     try {
       await m.update(Calle, { id }, { ...cambios, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     } catch (e) {
       if (esUnicoDuplicado(e)) throw new ErrorApi(409, 'CALLE_DUPLICADA', 'Ya existe una calle con ese nombre.');
       throw e;
     }
+    // La búsqueda de la unidad incluye el nombre de la calle; se arma igual que en el alta de la unidad.
+    if (cambios.nombre !== actual.nombre) {
+      for (const u of await m.find(Unidad, { where: { calleId: id, privadaId: this.privadaId } })) {
+        const busqueda = normalizarTexto(`${cambios.nombre} ${normalizarEdificio(u.edificio ?? '')} ${normalizarInterior(u.interior)}`);
+        if (busqueda !== u.busqueda) await m.update(Unidad, { id: u.id }, { busqueda });
+      }
+    }
     await this.bitacora.registrar({ entidad: 'calle', entidadId: id, privadaId: s.privadaActivaId, accion: 'editar', antes: dto(actual), despues: dto({ id, ...cambios } as Calle) });
     return dto({ id, ...cambios } as Calle);
+  }
+
+  /** Baja lógica (spec 004, R-1): solo sin unidades activas; el nombre queda libre para otra calle. */
+  async baja(id: string): Promise<CalleDto> {
+    const s = this.contexto.sesion();
+    const actual = await this.activa(id);
+    const unidades = await this.unidadesActivas(id);
+    if (unidades > 0) throw new ErrorApi(409, 'CALLE_CON_UNIDADES', `La calle tiene ${unidades} unidades: no se puede eliminar.`, { detalles: { unidades } });
+    await this.contexto.manager().update(Calle, { id }, { estado: 'baja', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.bitacora.registrar({ entidad: 'calle', entidadId: id, privadaId: s.privadaActivaId, accion: 'baja', antes: { ...dto(actual), estado: 'activa' }, despues: { estado: 'baja' } });
+    return dto(actual);
   }
 }
 
@@ -77,6 +115,15 @@ export class CallesController {
   @ApiOkResponse({ type: CalleDto })
   editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarCalleDto): Promise<CalleDto> {
     return this.calles.editar(id, d);
+  }
+
+  /** 409 `CALLE_CON_UNIDADES` (`detalles.unidades`) si tiene unidades activas; 404 si no existe o ya está en baja. */
+  @Post(':id/baja')
+  @HttpCode(200)
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: CalleDto })
+  baja(@Param('id', ParseUUIDPipe) id: string): Promise<CalleDto> {
+    return this.calles.baja(id);
   }
 }
 

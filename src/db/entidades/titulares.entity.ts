@@ -75,6 +75,10 @@ export class Titular extends Operativa {
   @Column({ type: 'text', nullable: true })
   comentarios!: string | null;
 
+  /** Nota visible al cobrar (spec 004, R-6); hasta 300 caracteres. */
+  @Column({ type: 'text', nullable: true })
+  nota!: string | null;
+
   /** Llave natural de la importación (REQ-43). */
   @Column({ type: 'text', nullable: true })
   claveExterna!: string | null;
