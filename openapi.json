@@ -4942,17 +4942,56 @@
           }
         }
       },
-      "DescuentoBorradorDto": {
+      "DescuentoTagDto": {
         "type": "object",
         "properties": {
-          "descuentoId": {
+          "tagId": {
             "type": "string",
             "format": "uuid"
           },
-          "libre": {
-            "type": "object"
+          "tagIndiceAlta": {
+            "type": "number",
+            "minimum": 0
+          },
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 1
           }
-        }
+        },
+        "required": [
+          "montoCentavos"
+        ]
+      },
+      "DescuentoBorradorDto": {
+        "type": "object",
+        "properties": {
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "total",
+              "tags"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 1
+          },
+          "tags": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescuentoTagDto"
+            }
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "alcance"
+        ]
       },
       "AjusteDto": {
         "type": "object",
@@ -5280,6 +5319,51 @@
           "pagadoHasta"
         ]
       },
+      "DescuentoTagTicketDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "montoCentavos"
+        ]
+      },
+      "DescuentoTicketDto": {
+        "type": "object",
+        "properties": {
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "tags",
+              "total"
+            ]
+          },
+          "motivo": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescuentoTagTicketDto"
+            }
+          }
+        },
+        "required": [
+          "alcance",
+          "motivo",
+          "tags"
+        ]
+      },
       "TicketCreadoDto": {
         "type": "object",
         "properties": {
@@ -5333,6 +5417,19 @@
             "items": {
               "$ref": "#/components/schemas/TagCreadoDto"
             }
+          },
+          "descuento": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DescuentoTicketDto"
+              }
+            ]
+          },
+          "solicitudDescuentoId": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -5349,7 +5446,9 @@
           "id",
           "folio",
           "estado",
-          "tagsCreados"
+          "tagsCreados",
+          "descuento",
+          "solicitudDescuentoId"
         ]
       },
       "TicketFilaDto": {
@@ -5603,6 +5702,15 @@
               "id",
               "nombre"
             ]
+          },
+          "descuento": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DescuentoTicketDto"
+              }
+            ]
           }
         },
         "required": [
@@ -5628,7 +5736,8 @@
           "anuladoEn",
           "anuladoMotivo",
           "anuladoPor",
-          "anuladoAutorizoPor"
+          "anuladoAutorizoPor",
+          "descuento"
         ]
       },
       "VistaPreviaTicketDto": {
@@ -5789,6 +5898,47 @@
           "regresos"
         ]
       },
+      "DescuentoTagSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "montoCentavos"
+        ]
+      },
+      "DescuentoSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "tags",
+              "total"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescuentoTagSolicitudDto"
+            }
+          }
+        },
+        "required": [
+          "alcance",
+          "tags"
+        ]
+      },
       "PersonaDto": {
         "type": "object",
         "properties": {
@@ -5813,8 +5963,8 @@
           "tipo": {
             "enum": [
               "activacion_reposicion",
-              "anulacion",
-              "descuento_libre"
+              "descuento_libre",
+              "anulacion"
             ],
             "type": "string"
           },
@@ -5834,6 +5984,10 @@
             "type": "number",
             "nullable": true
           },
+          "ticketEstado": {
+            "type": "string",
+            "nullable": true
+          },
           "tagId": {
             "type": "string",
             "nullable": true
@@ -5841,6 +5995,19 @@
           "tagNumero": {
             "type": "string",
             "nullable": true
+          },
+          "montoCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "descuento": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DescuentoSolicitudDto"
+              }
+            ]
           },
           "motivo": {
             "type": "string"
@@ -5884,8 +6051,11 @@
           "estado",
           "ticketId",
           "ticketFolio",
+          "ticketEstado",
           "tagId",
           "tagNumero",
+          "montoCentavos",
+          "descuento",
           "motivo",
           "solicitadaPor",
           "resueltaPor",

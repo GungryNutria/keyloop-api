@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { CrearTitularDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
 
@@ -41,10 +41,26 @@ export class ExtrasDto {
   @IsOptional() @IsInt() @Min(0) @Max(50) portaTag?: number;
 }
 
+export class DescuentoTagDto {
+  /** Un TAG que ya existe, o... */
+  @IsOptional() @IsUUID() tagId?: string;
+  /** ...un TAG de `alta.tags`, por su posición. */
+  @IsOptional() @IsInt() @Min(0) tagIndiceAlta?: number;
+  @IsInt() @Min(1) montoCentavos!: number;
+}
+
+/**
+ * Descuento libre en pesos (spec 006): `total` con `montoCentavos`, o `tags` con un monto por TAG que paga mensualidad,
+ * anualidad o ciclo en este ticket. La justificación es obligatoria (422 MOTIVO_REQUERIDO); pasarse del tope es
+ * 422 DESCUENTO_EXCEDE con `detalles.maximoCentavos`. El cobro crea una solicitud `descuento_libre` pendiente.
+ */
 export class DescuentoBorradorDto {
-  @IsOptional() @IsUUID() descuentoId?: string;
-  /** El descuento libre es de la fase E3: se rechaza. */
-  @IsOptional() libre?: object;
+  @IsIn(['total', 'tags']) alcance!: 'total' | 'tags';
+  /** Solo con `alcance: total`. */
+  @ValidateIf((o: DescuentoBorradorDto) => o.alcance === 'total') @IsInt() @Min(1) montoCentavos?: number;
+  /** Solo con `alcance: tags`. */
+  @ValidateIf((o: DescuentoBorradorDto) => o.alcance === 'tags') @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => DescuentoTagDto) tags?: DescuentoTagDto[];
+  @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 
 export class AjusteDto {
@@ -122,11 +138,28 @@ export class TagCreadoDto {
   pagadoHasta!: string | null;
 }
 
+export class DescuentoTagTicketDto {
+  tagId!: string;
+  numero!: string;
+  montoCentavos!: number;
+}
+
+/** Descuento libre de un ticket (spec 006): alcance, justificación y, por TAG, el monto. Nulo sin descuento libre (también en los de catálogo). */
+export class DescuentoTicketDto {
+  alcance!: 'total' | 'tags';
+  motivo!: string;
+  /** Vacío con `alcance: total`. */
+  tags!: DescuentoTagTicketDto[];
+}
+
 export class TicketCreadoDto extends VistaPreviaDto {
   id!: string;
   folio!: number;
   estado!: string;
   tagsCreados!: TagCreadoDto[];
+  descuento!: DescuentoTicketDto | null;
+  /** La solicitud `descuento_libre` pendiente que creó el cobro con descuento (spec 006); nula sin descuento. */
+  solicitudDescuentoId!: string | null;
 }
 
 export class PropuestaRenglonDto {
@@ -220,4 +253,5 @@ export class TicketDetalleDto extends VistaPreviaDto {
   anuladoPor!: { id: string; nombre: string } | null;
   /** Quién la autorizó; nulo si el ticket no está anulado. */
   anuladoAutorizoPor!: { id: string; nombre: string } | null;
+  descuento!: DescuentoTicketDto | null;
 }
