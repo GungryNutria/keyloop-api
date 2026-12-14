@@ -83,3 +83,24 @@ export function sumarMesesFecha(f: Fecha, n: number): Fecha {
   const dia = Math.min(Number(f.slice(8)), Number(ultimoDiaDelMes(mes).slice(8)));
   return `${mes}-${String(dia).padStart(2, '0')}`;
 }
+
+/*
+ * Periodo de cobro anclado al día de inicio D de la privada (spec 007, R-3, D-8): inicia el día D de un mes, acaba el día D
+ * del mes siguiente (inclusive: ese día lo pagado aún cubre) y lleva el nombre del mes en que empieza. D va de 1 a 28, así
+ * que el día D existe en todo mes. El día D es a la vez el último cubierto del periodo anterior y el primero del siguiente.
+ */
+
+/** Periodo (etiqueta "AAAA-MM") que corre en una fecha: el último que ya inició. Con D = 1 es el mes calendario. */
+export function periodoDe(f: Fecha, diaInicio: number): Mes {
+  return normalizarMes(sumarDias(f, 1 - diaInicio));
+}
+
+/** Primer día real del periodo `m`. */
+export function inicioPeriodo(m: Mes, diaInicio: number): Fecha {
+  return `${normalizarMes(m)}-${String(diaInicio).padStart(2, '0')}`;
+}
+
+/** Último día que cubre el periodo `m` pagado: el día D del mes siguiente, inclusive (D-8). */
+export function finPeriodo(m: Mes, diaInicio: number): Fecha {
+  return inicioPeriodo(siguienteMes(m), diaInicio);
+}

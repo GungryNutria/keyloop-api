@@ -9,6 +9,7 @@ const ctx: ContextoCobro = {
   diasAviso: 7,
   metodosActivos: ['efectivo', 'tarjeta'],
   topeVigenciaEscolarMeses: 12,
+  diaInicio: 1,
 };
 const maria1 = tag('10000001', 'maria', 'residente', '2026-11');
 const maria2 = tag('10000002', 'maria', 'residente', '2026-09');
@@ -261,8 +262,10 @@ describe('ticket', () => {
   it('AC-85: la fecha debe pasar del fin del pagado hasta, y un escolar vencido arranca hoy', () => {
     const r = (vigenteHasta: string, c = ctx) => calcularTicket(base({ renglones: [{ esquema: 'ciclo', tag: luis, vigenteHasta }] }), c);
     expect(codigo(() => r('2027-07-31'))).toBe('VIGENCIA_INVALIDA'); // ya está pagado hasta jul 2027
-    expect(codigo(() => r('2028-08-02'))).toBe('VIGENCIA_INVALIDA'); // inicio 2027-08-01 + 12 meses = 2028-08-01
-    expect(r('2028-08-01').tags[0].pagadoHastaNuevo).toBe('2028-08');
+    // spec 007 (D-8): jul 2027 cubre el 1 de ago, así que inicio 2027-08-02 + 12 meses = 2028-08-02 (antes 08-01)
+    expect(codigo(() => r('2028-08-03'))).toBe('VIGENCIA_INVALIDA');
+    expect(codigo(() => r('2027-08-01'))).toBe('VIGENCIA_INVALIDA'); // ese día ya está cubierto
+    expect(r('2028-08-02').tags[0].pagadoHastaNuevo).toBe('2028-08');
     const vencido = r('2028-01-31', { ...ctx, hoy: '2027-10-15' }); // venció en jul: arranca hoy
     expect(vencido.renglones[0]).toMatchObject({ desdeMes: '2027-10', hastaMes: '2028-01', mesesCubiertos: 4 });
   });
@@ -331,12 +334,39 @@ describe('ticket', () => {
   });
 
   it('inicio de la anualidad y meses vencidos', () => {
-    expect(inicioAnualidad(null, HOY)).toBe('2026-12');
-    expect(inicioAnualidad('2026-08', HOY)).toBe('2026-12');
-    expect(inicioAnualidad('2026-12', HOY)).toBe('2027-01');
-    expect(mesesVencidos(null, HOY)).toBeNull();
-    expect(mesesVencidos('2026-11', HOY)).toBeNull();
-    expect(mesesVencidos('2026-08-01', HOY)).toEqual({ desde: '2026-09', meses: 3 });
+    expect(inicioAnualidad(null, HOY, 1)).toBe('2026-12');
+    expect(inicioAnualidad('2026-08', HOY, 1)).toBe('2026-12');
+    expect(inicioAnualidad('2026-12', HOY, 1)).toBe('2027-01');
+    expect(mesesVencidos(null, HOY, 1)).toBeNull();
+    expect(mesesVencidos('2026-11', HOY, 1)).toBeNull();
+    expect(mesesVencidos('2026-08-01', HOY, 1)).toEqual({ desde: '2026-09', meses: 3 });
+  });
+
+  describe('spec 007: anclado al día de inicio (hoy 2026-12-05 cae en el periodo 2026-11 con día 15)', () => {
+    const c15 = { ...ctx, diaInicio: 15 };
+    it('inicio de la anualidad y meses vencidos usan el periodo en curso', () => {
+      expect(inicioAnualidad(null, HOY, 15)).toBe('2026-11');
+      expect(inicioAnualidad('2026-08', HOY, 15)).toBe('2026-11');
+      expect(mesesVencidos('2026-08-01', HOY, 15)).toEqual({ desde: '2026-09', meses: 2 });
+      expect(mesesVencidos('2026-10', HOY, 15)).toBeNull();
+    });
+    it('el estado nuevo del ticket se calcula con el día de inicio', () => {
+      const r = { renglones: [{ esquema: 'mensual' as const, tag: maria1, desde: '2026-12', meses: 1 }] };
+      expect(calcularTicket(base(r), ctx).tags[0].estadoNuevo).toBe('AVISAR');
+      expect(calcularTicket(base(r), c15).tags[0].estadoNuevo).toBe('OK'); // vence el 2027-01-14
+    });
+    it('anualidad con día 15: arranca en el periodo en curso y exige los vencidos por periodo', () => {
+      const t = calcularTicket(base({ renglones: [{ esquema: 'anual', tag: tag('n', 'x', 'residente', null) }] }), c15);
+      expect(t.renglones[0]).toMatchObject({ desdeMes: '2026-11', hastaMes: '2027-10' });
+      const t6 = tag('10000006', 'maria', 'residente', '2026-08');
+      expect(falla(() => calcularTicket(base({ renglones: [{ esquema: 'anual', tag: t6 }] }), c15)).detalles).toEqual({ tagId: '10000006', desde: '2026-09', meses: 2 });
+    });
+    it('D-4: el ciclo escolar cubre del periodo del inicio al periodo de "Vigente hasta"', () => {
+      const r = { renglones: [{ esquema: 'ciclo' as const, tag: escolarSinPago, vigenteHasta: '2027-07-31' }] };
+      expect(calcularTicket(base(r), ctx).renglones[0]).toMatchObject({ desdeMes: '2026-12', hastaMes: '2027-07', mesesCubiertos: 8 });
+      expect(calcularTicket(base(r), c15).renglones[0]).toMatchObject({ desdeMes: '2026-11', hastaMes: '2027-07', mesesCubiertos: 9 });
+      expect(calcularTicket(base({ renglones: [{ esquema: 'ciclo', tag: escolarSinPago, vigenteHasta: '2027-07-10' }] }), c15).renglones[0]).toMatchObject({ hastaMes: '2027-06' });
+    });
   });
 
   describe('AC-119: la anualidad no perdona los meses vencidos', () => {

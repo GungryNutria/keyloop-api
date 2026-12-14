@@ -8,6 +8,7 @@ import {
   Fecha,
   Mes,
   normalizarMes,
+  periodoDe,
   siguienteMes,
   sumarMeses,
 } from './meses';
@@ -68,6 +69,8 @@ export interface ContextoCobro {
   metodosActivos: readonly Metodo[];
   /** Tope de "Vigente hasta" de un escolar, en meses (`privadas.tope_vigencia_escolar_meses`, 12 por omisión). */
   topeVigenciaEscolarMeses: number;
+  /** `privadas.dia_inicio_periodo` (1 a 28; spec 007). */
+  diaInicio: number;
 }
 
 export interface RenglonCalculado {
@@ -106,17 +109,17 @@ export interface TicketCalculado {
   tags: TagResultante[];
 }
 
-/** Meses vencidos de un TAG: del mes siguiente al pagado hasta al mes anterior al en curso (REQ-59). */
-export function mesesVencidos(pagadoHasta: Mes | Fecha | null, hoy: Fecha): { desde: Mes; meses: number } | null {
+/** Meses vencidos de un TAG: del periodo siguiente al pagado hasta al anterior al en curso (REQ-59; spec 007). */
+export function mesesVencidos(pagadoHasta: Mes | Fecha | null, hoy: Fecha, diaInicio: number): { desde: Mes; meses: number } | null {
   if (pagadoHasta === null) return null;
   const desde = siguienteMes(normalizarMes(pagadoHasta));
-  const meses = diferenciaMeses(desde, normalizarMes(hoy));
+  const meses = diferenciaMeses(desde, periodoDe(hoy, diaInicio));
   return meses > 0 ? { desde, meses } : null;
 }
 
-/** La anualidad arranca en el mes siguiente al pagado hasta, nunca antes del mes en curso (REQ-59). */
-export function inicioAnualidad(pagadoHasta: Mes | Fecha | null, hoy: Fecha): Mes {
-  const mesHoy = normalizarMes(hoy);
+/** La anualidad arranca en el periodo siguiente al pagado hasta, nunca antes del periodo en curso (REQ-59; spec 007). */
+export function inicioAnualidad(pagadoHasta: Mes | Fecha | null, hoy: Fecha, diaInicio: number): Mes {
+  const mesHoy = periodoDe(hoy, diaInicio);
   if (pagadoHasta === null) return mesHoy;
   const siguiente = siguienteMes(normalizarMes(pagadoHasta));
   return compararMeses(siguiente, mesHoy) > 0 ? siguiente : mesHoy;
@@ -179,7 +182,7 @@ function cobrarAnual(
   borrador: BorradorTicket,
   encadenada: Mes | null,
 ): RenglonCalculado {
-  const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy);
+  const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
   // REQ-50: la tarjeta no tiene el mes de descuento de la anualidad; efectivo y transferencia sí.
   const cobrados = borrador.metodo === 'tarjeta' ? 12 : tarifa.anualidadMesesCobrados;
   return {
@@ -196,17 +199,17 @@ function cobrarAnual(
   };
 }
 
-/** REQ-96: precio fijo; el cajero elige "Vigente hasta" dentro del rango; el pagado hasta es el mes de esa fecha. */
+/** REQ-96: precio fijo; el cajero elige "Vigente hasta" dentro del rango; el pagado hasta es el periodo de esa fecha (spec 007, D-4). */
 function cobrarCiclo(r: Extract<RenglonCobro, { esquema: 'ciclo' }>, tarifa: Tarifa, ctx: ContextoCobro): RenglonCalculado {
   if (r.tag.tipoTitular !== 'escolar') {
     throw new ErrorNegocio('ESQUEMA_INVALIDO', 'El ciclo escolar aplica solo a escolares.', { tagId: r.tag.tagId });
   }
-  const { inicio, min, max } = rangoVigenciaEscolar(r.tag.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses);
+  const { inicio, min, max } = rangoVigenciaEscolar(r.tag.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses, ctx.diaInicio);
   if (!esFecha(r.vigenteHasta) || r.vigenteHasta < min || r.vigenteHasta > max) {
     throw new ErrorNegocio('VIGENCIA_INVALIDA', `"Vigente hasta" debe estar entre ${min} y ${max}.`, { tagId: r.tag.tagId, min, max });
   }
-  const desde = normalizarMes(inicio);
-  const hasta = normalizarMes(r.vigenteHasta);
+  const desde = periodoDe(inicio, ctx.diaInicio);
+  const hasta = periodoDe(r.vigenteHasta, ctx.diaInicio);
   return {
     tipo: 'ciclo',
     tagId: r.tag.tagId,
@@ -237,7 +240,7 @@ function cobrarTag(renglones: RenglonCobro[], ctx: ContextoCobro, borrador: Borr
 
   if (!anual) return [renglones[0].esquema === 'ciclo' ? cobrarCiclo(renglones[0], ctx.tarifa, ctx) : cobrarMensual(renglones[0] as Extract<RenglonCobro, { esquema: 'mensual' }>, ctx.tarifa)];
 
-  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy);
+  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
   const detalles = { tagId: tag.tagId, ...(vencidos ?? {}) };
   if (tag.tipoTitular !== 'residente') {
     throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La anualidad aplica solo a residentes.', { tagId: tag.tagId });
@@ -359,6 +362,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
         hoy: ctx.hoy,
         mesesGracia: ctx.mesesGracia,
         diasAviso: ctx.diasAviso,
+        diaInicio: ctx.diaInicio,
       }),
     })),
   };

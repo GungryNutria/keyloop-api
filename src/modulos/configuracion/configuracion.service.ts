@@ -4,6 +4,7 @@ import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
 import { CONFIG } from '../../db/db.module';
 import { ErrorApi } from '../../comun/error-api';
+import { periodoDe } from '../../core/meses';
 import { validarConfigMetodos } from '../../core/metodos-pago';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -13,12 +14,13 @@ import type { ConfiguracionDto, EditarConfiguracionDto, MetodoPago } from './con
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 
-type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy'>;
+type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso'>;
 const vista = (p: Privada): Base => ({
   privadaId: p.id,
   nombre: p.nombre,
   mesesGracia: p.mesesGracia,
   diasAviso: p.diasAviso,
+  diaInicioPeriodo: p.diaInicioPeriodo,
   formatoTicket: p.formatoTicket as 'carta' | '80mm',
   textoAgradecimiento: p.textoAgradecimiento,
   textoPublicitario: p.textoPublicitario,
@@ -41,13 +43,14 @@ export class ConfiguracionService {
     return this.contexto.manager().findOneByOrFail(Privada, { id: this.contexto.sesion().privadaActivaId as string });
   }
 
-  /** La configuración más lo que la web necesita para pintarse: el origen del logo y el "hoy" de la privada. */
+  /** La configuración más lo que la web necesita para pintarse: el origen del logo, el "hoy" de la privada y su periodo en curso. */
   private async completa(p: Privada): Promise<ConfiguracionDto> {
     const m = this.contexto.manager();
     const s = this.contexto.sesion();
     const propio = await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: p.id });
     const empresa = !propio && (await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: IsNull() }));
-    return { ...vista(p), logo: { origen: propio ? 'privada' : empresa ? 'empresa' : null }, zonaHoraria: p.zonaHoraria, hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy) };
+    const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    return { ...vista(p), logo: { origen: propio ? 'privada' : empresa ? 'empresa' : null }, zonaHoraria: p.zonaHoraria, hoy, periodoEnCurso: periodoDe(hoy, p.diaInicioPeriodo) };
   }
 
   async leer(): Promise<ConfiguracionDto> {
@@ -59,6 +62,7 @@ export class ConfiguracionService {
     const cambios: Partial<Privada> = {};
     if (dto.mesesGracia !== undefined) cambios.mesesGracia = dto.mesesGracia;
     if (dto.diasAviso !== undefined) cambios.diasAviso = dto.diasAviso;
+    if (dto.diaInicioPeriodo !== undefined) cambios.diaInicioPeriodo = dto.diaInicioPeriodo;
     if (dto.formatoTicket !== undefined) cambios.formatoTicket = dto.formatoTicket;
     if (dto.textoAgradecimiento !== undefined) cambios.textoAgradecimiento = dto.textoAgradecimiento;
     if (dto.textoPublicitario !== undefined) cambios.textoPublicitario = dto.textoPublicitario;

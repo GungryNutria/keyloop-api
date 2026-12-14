@@ -139,16 +139,17 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
   });
 
   it('AC-85: el cajero elige "Vigente hasta" del escolar; fuera del rango, 422 VIGENCIA_INVALIDA con el rango', async () => {
+    // spec 007 (D-8): pagado hasta jul 2027 cubre el 1 de ago, así que el rango arranca el 2 (antes 2027-08-01 a 2028-08-01)
     const propuesta = (await e.api('caja.norte').get(`${V}/cobro/propuesta?titularId=${e.ids.titulares.luis}`)).body;
-    expect(propuesta.renglones[0]).toMatchObject({ numero: '10000020', esquema: 'ciclo', vigenteHastaSugerida: '2028-07-31', rango: { min: '2027-08-01', max: '2028-08-01' } });
+    expect(propuesta.renglones[0]).toMatchObject({ numero: '10000020', esquema: 'ciclo', vigenteHastaSugerida: '2028-07-31', rango: { min: '2027-08-02', max: '2028-08-02' } });
     const mala = await previa({ titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-09-30' }] });
-    expect([mala.status, mala.body.codigo, mala.body.detalles]).toEqual([422, 'VIGENCIA_INVALIDA', { tagId: tag('10000020'), min: '2027-08-01', max: '2028-08-01' }]);
+    expect([mala.status, mala.body.codigo, mala.body.detalles]).toEqual([422, 'VIGENCIA_INVALIDA', { tagId: tag('10000020'), min: '2027-08-02', max: '2028-08-02' }]);
     const r = await ticket('caja.norte', { titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-07-31' }] }, 20000);
     expect([r.status, r.body.renglones[0].vigenteHasta, r.body.tags[0].pagadoHastaNuevo]).toEqual([201, '2028-07-31', '2028-07']);
     // el tope lo manda la configuración de la privada activa
     await e.api('admin.demo').patch(`${V}/configuracion`, { topeVigenciaEscolarMeses: 3 });
     const luis2 = await previa({ titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-12-31' }] });
-    expect(luis2.body.detalles).toMatchObject({ min: '2028-08-01', max: '2028-11-01' });
+    expect(luis2.body.detalles).toMatchObject({ min: '2028-08-02', max: '2028-11-02' });
   });
 
   it('AC-109 y D-6: un TAG sacado no se cobra hasta que un supervisor lo reintegra', async () => {

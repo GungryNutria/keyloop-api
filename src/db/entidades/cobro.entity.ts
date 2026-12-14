@@ -40,6 +40,10 @@ export class Ticket extends Operativa {
   @Column('uuid')
   tarifaId!: string;
 
+  /** Día de inicio del periodo de la privada al cobrar (spec 007): congelado para que reimprimir dé el mismo PDF. */
+  @Column({ type: 'int', default: 1 })
+  diaInicioPeriodo!: number;
+
   @Column({ ...centavos, default: 0 })
   ajusteCentavos!: number;
 
