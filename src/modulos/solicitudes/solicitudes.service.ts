@@ -4,8 +4,11 @@ import { ErrorApi } from '../../comun/error-api';
 import { normalizarMes } from '../../core/meses';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Solicitud, Tag, Ticket, TicketRenglon, Usuario } from '../../db/entidades';
+import { Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { cubiertoPorCasa } from '../../core/casa';
+import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
+import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import type {
   AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto,
 } from './solicitudes.dto';
@@ -63,7 +66,31 @@ export class SolicitudesService {
     const renglones = await this.m.find(TicketRenglon, { where: { ticketId: ticket.id } });
     const lineas = renglones.filter((r) => LINEAS_DE_TAG.includes(r.tipo) && r.tagId);
     const creados = await this.m.find(Tag, { where: { creadoPorTicketId: ticket.id } });
-    if (lineas.length === 0 && creados.length === 0) return [];
+    const cuota = renglones.find((r) => r.tipo === 'cuota_unidad' && r.unidadId);
+    if (lineas.length === 0 && creados.length === 0 && !cuota) return [];
+    const modalidad = await modalidadCobro(this.m, this.privadaId);
+    // Spec 008 (F-1): la cuota de una casa solo se anula mientras la privada cobra por casa; de regreso en por TAG la casa ya no es la
+    // fuente de verdad y regresarla pisaría lo que se cobró después por TAG. No se escribe nada.
+    if (cuota && modalidad !== 'por_unidad') {
+      throw new ErrorApi(409, 'ANULAR_CUOTA_FUERA_DE_MODALIDAD', 'Este ticket cobra la cuota de una casa y la privada ya no cobra por casa; no se puede anular.', {
+        detalles: { unidadId: cuota.unidadId, modalidadCobro: modalidad },
+      });
+    }
+    if (modalidad === 'por_unidad' && lineas.length > 0) await this.lineasDeLaCasa(lineas);
+    if (cuota) {
+      // Spec 008 (R-6): otro ticket vigente que paga meses posteriores de la misma casa se anula primero.
+      const [posterior]: { folio: string; unidad_id: string }[] = await this.m.query(
+        `SELECT t2.folio, r2.unidad_id FROM ticket_renglones r2 JOIN tickets t2 ON t2.id = r2.ticket_id
+         WHERE r2.privada_id = $1 AND r2.unidad_id = $2 AND r2.tipo = 'cuota_unidad' AND t2.estado = 'vigente' AND t2.id <> $3 AND r2.hasta_mes >= $4
+         ORDER BY t2.folio LIMIT 1`,
+        [this.privadaId, cuota.unidadId, ticket.id, cuota.desdeMes],
+      );
+      if (posterior) {
+        throw new ErrorApi(409, 'ANULAR_POSTERIOR_PRIMERO', `Primero hay que anular el ticket ${posterior.folio}, que paga meses posteriores de la misma casa.`, {
+          detalles: { folioPosterior: Number(posterior.folio), unidadId: posterior.unidad_id },
+        });
+      }
+    }
     if (lineas.length > 0) {
       const [posterior]: { folio: string; tag_id: string }[] = await this.m.query(
         `SELECT t2.folio, r2.tag_id FROM ticket_renglones r2
@@ -90,6 +117,13 @@ export class SolicitudesService {
     }
 
     const regresos = new Map<string, RegresoDto>();
+    // Spec 008 (R-6): la casa regresa a lo que tenía antes de la cuota, y con ella (espejo) los TAGs que cubre hoy.
+    if (cuota) {
+      const anterior = cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null;
+      for (const t of await tagsCubiertos(this.m, this.privadaId, [cuota.unidadId as string])) {
+        regresos.set(t.id, { tagId: t.id, numero: t.numero, pagadoHasta: anterior, efecto: 'regresa_pagado', estadoAdminNuevo: null });
+      }
+    }
     const porTag = new Map<string, TicketRenglon>();
     for (const l of lineas) {
       const previo = porTag.get(l.tagId as string);
@@ -116,6 +150,33 @@ export class SolicitudesService {
       regresos.set(t.id, { tagId: t.id, numero: t.numero, pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado' });
     }
     return [...regresos.values()].sort((x, y) => x.numero.localeCompare(y.numero));
+  }
+
+  /**
+   * Spec 008 (P-19): un ticket por TAG emitido antes de cobrar por casa no se anula si alguno de sus TAGs
+   * hoy lo cubre una casa: su pagado hasta ya es el de la casa y regresarlo la dejaría dispareja. 409; no se escribe nada.
+   */
+  private async lineasDeLaCasa(lineas: TicketRenglon[]): Promise<void> {
+    const tags = await this.m.find(Tag, { where: { id: In([...new Set(lineas.map((l) => l.tagId as string))]) } });
+    const titulares = await this.m.find(Titular, { where: { id: In([...new Set(tags.map((t) => t.titularId))]) } });
+    const cubierto = tags
+      .filter((t) => {
+        const d = titulares.find((x) => x.id === t.titularId);
+        return !!d && cubiertoPorCasa('por_unidad', { tipoTitular: d.tipo as TipoTitular, titularActivo: d.estado === 'activo', unidadId: d.unidadId, sinCobro: t.sinCobro, estadoAdmin: t.estadoAdmin as EstadoAdmin });
+      })
+      .sort((a, b) => a.numero.localeCompare(b.numero))[0];
+    if (cubierto) {
+      throw new ErrorApi(409, 'ANULAR_DESDE_LA_CASA', `El TAG ${cubierto.numero} ahora lo cubre la cuota de su casa: su pagado hasta es el de la casa y este ticket ya no se puede anular.`, {
+        detalles: { tagId: cubierto.id, unidadId: titulares.find((x) => x.id === cubierto.titularId)?.unidadId ?? null },
+      });
+    }
+  }
+
+  /** La casa del titular si la privada cobra por casa y la casa lo cubre (residente activo con casa); si no, nula. */
+  private async casaDelTitular(titularId: string): Promise<string | null> {
+    if ((await modalidadCobro(this.m, this.privadaId)) !== 'por_unidad') return null;
+    const t = await this.m.findOneBy(Titular, { id: titularId });
+    return t && t.tipo === 'residente' && t.estado === 'activo' ? t.unidadId : null;
   }
 
   private bloquear(posterior: { folio: string; tag_id: string }): never {
@@ -248,10 +309,17 @@ export class SolicitudesService {
 
   private async anular(sol: Solicitud): Promise<void> {
     const s = this.contexto.sesion();
+    // Spec 008 (F-3): la privada FOR SHARE primero; la modalidad no cambia hasta que termine la anulación.
+    await modalidadBloqueada(this.m, this.privadaId);
     const ticket = await this.m.createQueryBuilder(Ticket, 't').setLock('pessimistic_write').where('t.id = :id', { id: sol.ticketId }).getOneOrFail();
     if (ticket.estado !== 'vigente') throw new ErrorApi(409, 'TICKET_NO_VIGENTE', 'El ticket ya no está vigente.', { detalles: { estado: ticket.estado } });
     const renglones = await this.m.find(TicketRenglon, { where: { ticketId: ticket.id } });
     const creados = await this.m.find(Tag, { where: { creadoPorTicketId: ticket.id } });
+    // Spec 008 (R-6, R-7): en una privada por casa, la casa del ticket (la de su cuota, o la del titular) se bloquea FOR NO KEY UPDATE con sus
+    // TAGs cubiertos antes que los demás TAGs, y al final se vuelve a espejar: lo que regrese un TAG cubierto no deja la casa dispareja.
+    const cuota = renglones.find((r) => r.tipo === 'cuota_unidad' && r.unidadId);
+    const casaId = cuota?.unidadId ?? (await this.casaDelTitular(ticket.titularId));
+    if (casaId) await bloquearCasa(this.m, this.privadaId, casaId, 'escribir');
     const idsTags = [...new Set([...renglones.map((r) => r.tagId), ...creados.map((t) => t.id), ...creados.map((t) => t.reponeATagId)].filter((x): x is string => !!x))];
     if (idsTags.length) await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids)', { ids: idsTags }).getMany();
 
@@ -289,6 +357,14 @@ export class SolicitudesService {
         });
       }
     }
+    if (cuota) {
+      await this.m.update(Unidad, { id: cuota.unidadId as string }, { pagadoHasta: cuota.pagadoHastaAnterior, ...ahora() });
+      await this.bitacora.registrar({
+        entidad: 'unidad', entidadId: cuota.unidadId as string, privadaId: this.privadaId, accion: 'regresar_pagado_hasta',
+        antes: { pagadoHasta: mes(cuota.hastaMes) }, despues: { pagadoHasta: mes(cuota.pagadoHastaAnterior) }, motivo: sol.motivo, ...quien,
+      });
+    }
+    if (casaId) await espejarCasa(this.m, this.privadaId, [casaId], s.usuarioId);
     await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', anuladoEn: new Date(), anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio },

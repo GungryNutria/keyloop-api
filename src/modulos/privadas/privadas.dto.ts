@@ -1,4 +1,4 @@
-import { Equals, IsInt, IsOptional, IsString, IsUUID, Length, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Min } from 'class-validator';
 
 export class CrearPrivadaDto {
   @IsString()
@@ -17,8 +17,9 @@ export class CrearPrivadaDto {
   @Min(1)
   folioInicial!: number;
 
-  @Equals('por_tag')
-  modalidadCobro!: 'por_tag';
+  /** Spec 008 (R-1, P-18): `por_tag` o `por_unidad` (cuota por casa). Una privada nueva no tiene casas que inicializar. */
+  @IsIn(['por_tag', 'por_unidad'])
+  modalidadCobro!: 'por_tag' | 'por_unidad';
 
   /** Una privada de InnovAccess a la que el usuario tiene acceso; si no existe, 404. */
   @IsOptional()

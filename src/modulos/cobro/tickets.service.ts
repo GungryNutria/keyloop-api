@@ -8,7 +8,8 @@ import { normalizarMes } from '../../core/meses';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Usuario } from '../../db/entidades';
+import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { vistaTagsCubiertos } from '../unidades/casa';
 import type { ConsultaTicketsDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -42,6 +43,9 @@ export class TicketsService {
     const tagIds = [...new Set(renglones.map((r) => r.tagId).filter((x): x is string => !!x))];
     const tags = tagIds.length ? await this.m.find(Tag, { where: { id: In(tagIds) } }) : [];
     const numero = (tagId: string | null) => tags.find((x) => x.id === tagId)?.numero ?? null;
+    // Spec 008: la cuota de la casa (a lo más una por ticket).
+    const cuota = renglones.find((r) => r.tipo === 'cuota_unidad' && r.unidadId);
+    const casa = cuota ? await this.m.findOneByOrFail(Unidad, { id: cuota.unidadId as string }) : null;
 
     const lineas = [...renglones].sort((a, b) => {
       const ea = ORDEN_EXTRA.indexOf(a.tipo);
@@ -62,6 +66,7 @@ export class TicketsService {
       cantidad: r.cantidad,
       precioUnitarioCentavos: r.precioUnitarioCentavos,
       importeCentavos: r.importeCentavos,
+      ...(r.tipo === 'cuota_unidad' && casa ? { unidadId: casa.id, unidadClave: casa.clave, pagadoHastaAnterior: r.pagadoHastaAnterior ? normalizarMes(r.pagadoHastaAnterior) : null } : {}),
     }));
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
@@ -107,6 +112,16 @@ export class TicketsService {
           }
         : null,
       renglones: vista,
+      ...(cuota && casa
+        ? {
+            casa: {
+              unidadId: casa.id, clave: casa.clave,
+              estadoActual: estado(cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null), estadoNuevo: estado(cuota.hastaMes),
+              pagadoHastaAnterior: cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null, pagadoHastaNuevo: normalizarMes(cuota.hastaMes as string),
+              tagsCubiertos: await vistaTagsCubiertos(this.m, t.privadaId, casa.id),
+            },
+          }
+        : {}),
       tags: resultado,
       subtotalCentavos: t.subtotalCentavos,
       ajusteCentavos: t.ajusteCentavos,

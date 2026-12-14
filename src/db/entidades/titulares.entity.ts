@@ -20,6 +20,10 @@ export class Unidad extends Operativa {
 
   @Column({ type: 'text', default: 'activa' })
   estado!: string;
+
+  /** Cobro por casa (spec 008, R-2): periodo pagado por la casa (día 1); fuente de verdad que se espeja en sus TAGs cubiertos. Nulo en por TAG. */
+  @Column({ type: 'date', nullable: true })
+  pagadoHasta!: string | null;
 }
 
 @Entity('titulares')

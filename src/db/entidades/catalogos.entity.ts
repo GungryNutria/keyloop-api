@@ -64,6 +64,10 @@ export class Tarifa extends Operativa {
 
   @Column({ type: 'int', default: 1600 })
   ivaBp!: number;
+
+  /** Cuota mensual por casa (spec 008, R-3); 0 por omisión. */
+  @Column({ ...centavos, default: 0 })
+  mensualUnidad!: number;
 }
 
 @Entity('ciclos_escolares')

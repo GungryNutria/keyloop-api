@@ -4,23 +4,25 @@ import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../core/casa';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
-import { proponerAnualidad, proponerCobro } from '../../core/propuesta';
+import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
-import { BorradorTicket, calcularTicket, ContextoCobro, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
+import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
 import type { Metodo, TipoTitular } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular } from '../../db/entidades';
+import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { TitularesService } from '../titulares/titulares.service';
+import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
 import type {
-  AvisoPropuestaDto, BorradorDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
+  AvisoPropuestaDto, BorradorDto, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
 } from './cobro.dto';
 import { TicketsService } from './tickets.service';
 
@@ -47,6 +49,8 @@ interface Resuelto {
   altaIds: string[];
   /** Solo en la vista previa: algún TAG nuevo o reposición todavía no tiene número válido. */
   sinNumero: boolean;
+  /** Spec 008: la casa del titular en una privada por casa (bloqueada con sus TAGs cubiertos); nula en por TAG. */
+  casa: { unidad: Unidad; tags: TagCubierto[] } | null;
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -72,10 +76,11 @@ export class CobroService {
     return this.m.findOneByOrFail(Privada, { id: this.privadaId });
   }
 
-  private async contextoCobro(): Promise<{ ctx: ContextoCobro; tarifaId: string }> {
+  private async contextoCobro(): Promise<{ ctx: ContextoCobro; tarifaId: string; modalidad: ModalidadCobro }> {
     const [p, tarifa] = await Promise.all([this.privada(), this.tarifas.vigente()]);
     return {
       tarifaId: tarifa.id,
+      modalidad: p.modalidadCobro as ModalidadCobro,
       ctx: {
         tarifa: { ...tarifa },
         hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy),
@@ -88,8 +93,13 @@ export class CobroService {
     };
   }
 
-  private cobro(t: Tag, tipo: TipoTitular): TagCobro {
-    return { tagId: t.id, titularId: t.titularId, tipoTitular: tipo, pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, estadoAdmin: t.estadoAdmin as TagCobro['estadoAdmin'] };
+  private cobro(t: Tag, tipo: TipoTitular, cubierto = false): TagCobro {
+    return { tagId: t.id, titularId: t.titularId, tipoTitular: tipo, pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, estadoAdmin: t.estadoAdmin as TagCobro['estadoAdmin'], ...(cubierto ? { cubiertoPorCasa: true } : {}) };
+  }
+
+  /** P-1: si la cuota de la casa cubre el TAG (la casa es la del titular). */
+  private cubierto(modalidad: ModalidadCobro, t: Pick<Tag, 'sinCobro' | 'estadoAdmin'>, titular: Pick<Titular, 'tipo' | 'estado' | 'unidadId'>): boolean {
+    return cubiertoPorCasa(modalidad, { tipoTitular: titular.tipo as TipoTitular, titularActivo: titular.estado === 'activo', unidadId: titular.unidadId, sinCobro: t.sinCobro, estadoAdmin: t.estadoAdmin as TagCobro['estadoAdmin'] });
   }
 
   // --- propuesta (D-2, D-8, REQ-60, REQ-96) ---
@@ -97,22 +107,37 @@ export class CobroService {
   async propuesta(titularId: string): Promise<PropuestaDto> {
     const titular = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
     if (!titular) throw NO_ENCONTRADO();
-    const { ctx } = await this.contextoCobro();
+    const { ctx, modalidad } = await this.contextoCobro();
     const tags = await this.m.find(Tag, { where: { titularId }, order: { numero: 'ASC' } });
     const ciclos = await this.m.find(CicloEscolar, { where: { privadaId: this.privadaId } });
     const tipo = titular.tipo as TipoTitular;
+    // Spec 008 (R-5): en cobro por casa, los TAGs que cubre la casa no se proponen por TAG; se propone la cuota de la casa.
+    const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));
     const items = proponerCobro(
-      tags.map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
+      tags.filter((t) => !cubiertos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
       { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio },
     );
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
-      const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : null;
+      const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
       return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
     });
+    const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
+      ? await this.m.findOneBy(Unidad, { id: titular.unidadId, privadaId: this.privadaId })
+      : null;
+    const cuota = unidad ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
     return {
       titularId,
       nombre: titular.nombre,
       avisos,
+      ...(unidad && cuota
+        ? {
+            cuotaCasa: {
+              unidadId: unidad.id, clave: unidad.clave, pagadoHasta: unidad.pagadoHasta ? normalizarMes(unidad.pagadoHasta) : null, estadoActual: cuota.estado,
+              desdeMes: cuota.desde, meses: cuota.meses, precioUnitarioCentavos: ctx.tarifa.mensualUnidad ?? 0,
+              tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, unidad.id),
+            },
+          }
+        : {}),
       renglones: items.map((i) => {
         const tag = tags.find((t) => t.id === i.tagId) as Tag;
         const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy, ctx.diaInicio) : null;
@@ -138,7 +163,7 @@ export class CobroService {
       throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
     }
     if ((d.titularId ? 1 : 0) + (d.alta?.titular ? 1 : 0) !== 1) throw invalido('titularId', 'Indica el titular existente o `alta.titular`, no los dos ni ninguno.');
-    const { ctx, tarifaId } = await this.contextoCobro();
+    const { ctx, tarifaId, modalidad } = await this.contextoCobro();
     const alta = d.alta ?? { tags: [], vehiculos: [] };
     const reposDto = d.extras?.reposicion ?? [];
 
@@ -163,12 +188,22 @@ export class CobroService {
       repuestos.add(r.tagAnteriorId);
     });
 
-    // 1. Filas que se bloquean, antes de leerlas: primero el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
+    // 1. Filas que se bloquean, antes de leerlas. Spec 008 (F-3): la privada FOR SHARE va primero; con ella se relee la modalidad y
+    // nadie la cambia hasta el fin de la transacción (el cambio de modalidad toma la privada FOR NO KEY UPDATE antes que las casas).
+    if ((await modalidadBloqueada(this.m, this.privadaId)) !== modalidad) {
+      throw new ErrorApi(409, 'MODALIDAD_CAMBIO', 'La modalidad de cobro de la privada cambió mientras se armaba el ticket; vuelve a armarlo.');
+    }
+    // Después el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
     // lo bloquea FOR UPDATE antes que a sus TAGs), luego los TAGs del borrador. Mismo orden que la conversión: sin deadlock.
     const existente = d.titularId
       ? await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId }).getOne()
       : null;
     if (d.titularId && !existente) throw NO_ENCONTRADO();
+    // Spec 008 (R-7): en cobro por casa, la casa del titular (FOR NO KEY UPDATE) y sus TAGs cubiertos (ORDER BY id) van entre el titular y
+    // los TAGs del borrador. Dos titulares de la misma casa se serializan en la casa: ninguno espeja sobre un pago que no vio.
+    const titularCasa = existente ?? { tipo: d.alta?.titular?.tipo ?? '', estado: 'activo', unidadId: d.alta?.titular?.unidadId ?? null };
+    const casaId = modalidad === 'por_unidad' && titularCasa.tipo === 'residente' && titularCasa.estado === 'activo' ? titularCasa.unidadId : null;
+    const casa = casaId ? await bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : null;
     await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
@@ -201,7 +236,10 @@ export class CobroService {
     const existentes = idsExistentes.length ? await this.m.find(Tag, { where: { id: In(idsExistentes), privadaId: this.privadaId } }) : [];
     if (existentes.length !== idsExistentes.length) throw NO_ENCONTRADO();
     const titularesDe = existentes.length ? await this.m.find(Titular, { where: { id: In([...new Set(existentes.map((t) => t.titularId))]) } }) : [];
-    for (const t of existentes) tags.set(t.id, { numero: t.numero, tag: this.cobro(t, titularesDe.find((x) => x.id === t.titularId)?.tipo as TipoTitular) });
+    for (const t of existentes) {
+      const dueno = titularesDe.find((x) => x.id === t.titularId) as Titular;
+      tags.set(t.id, { numero: t.numero, tag: this.cobro(t, dueno.tipo as TipoTitular, this.cubierto(modalidad, t, dueno)) });
+    }
     const tarifa = ctx.tarifa;
     const altaTags = real
       ? await this.m.find(Tag, { where: { id: In(altaIds.length ? altaIds : ['00000000-0000-0000-0000-000000000000']) } })
@@ -210,10 +248,11 @@ export class CobroService {
     alta.tags.forEach((x, i) => {
       if (real) {
         const t = altaTags.find((y) => y.id === altaIds[i]) as Tag;
-        tags.set(t.id, { numero: t.numero, tag: this.cobro(t, tipoTitular) });
+        tags.set(t.id, { numero: t.numero, tag: this.cobro(t, tipoTitular, this.cubierto(modalidad, t, titularCasa)) });
       } else {
         const sinCobro = sinCobroDeTipo(tipoTitular, tarifa);
-        tags.set(refAlta(i), { numero: conNumero(x.numero) ? x.numero : null, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo' } });
+        const cubierto = this.cubierto(modalidad, { sinCobro, estadoAdmin: 'activo' }, titularCasa);
+        tags.set(refAlta(i), { numero: conNumero(x.numero) ? x.numero : null, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo', ...(cubierto ? { cubiertoPorCasa: true } : {}) } });
       }
     });
 
@@ -230,6 +269,15 @@ export class CobroService {
       const desde = r.desde ?? (tag.pagadoHasta ? siguienteMes(normalizarMes(tag.pagadoHasta)) : mesHoy);
       return { esquema: 'mensual', tag, desde, meses: r.meses };
     });
+
+    // 4b. Spec 008 (R-4): la cuota de la casa, consecutiva a lo pagado por la casa; P-6: una casa sin pagos no compra TAGs sin cuota.
+    let cuota: CuotaCasa | undefined;
+    if (d.cuotaCasa) {
+      if (!casa) throw new ErrorApi(422, 'CUOTA_CASA_NO_APLICA', 'La cuota de la casa solo se cobra a un residente con casa en una privada que cobra por casa.');
+      const p = casa.unidad.pagadoHasta;
+      cuota = { casa: { unidadId: casa.unidad.id, pagadoHasta: p }, desde: d.cuotaCasa.desde ?? (p ? siguienteMes(normalizarMes(p)) : mesHoy), meses: d.cuotaCasa.meses };
+    }
+    if (casa) verificarCuotaInicial(casa.unidad.pagadoHasta, alta.tags.length, cuota?.meses ?? 0, casa.unidad.id);
 
     // 5. Extras, reposiciones, descuento libre y ajuste.
     const extras: Extra[] = [];
@@ -252,13 +300,14 @@ export class CobroService {
 
     const borrador: BorradorTicket = {
       renglones,
+      ...(cuota ? { cuota } : {}),
       extras,
       metodo: d.metodo,
       descuento,
       ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa };
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
@@ -287,7 +336,7 @@ export class CobroService {
     return x.alcance === 'total' ? { alcance: 'total' } : { alcance: 'tags', tags: x.porTag.map((t) => ({ tagId: t.tagId, centavos: t.centavos })) };
   }
 
-  private vista(calc: TicketCalculado, r: Resuelto): VistaPreviaDto {
+  private async vista(calc: TicketCalculado, r: Resuelto): Promise<VistaPreviaDto> {
     const numero = (tagId: string | undefined) => (tagId ? r.tags.get(tagId)?.numero ?? null : null);
     const repoNumero = (i: number): string | null => {
       const n = r.reposiciones[calc.renglones.slice(0, i).filter((x) => x.tipo === 'reposicion').length]?.numeroNuevo;
@@ -307,7 +356,9 @@ export class CobroService {
         cantidad: l.cantidad,
         precioUnitarioCentavos: l.precioUnitarioCentavos,
         importeCentavos: l.importeCentavos,
+        ...(l.tipo === 'cuota_unidad' && r.casa ? { unidadId: r.casa.unidad.id, unidadClave: r.casa.unidad.clave, pagadoHastaAnterior: l.pagadoHastaAnterior } : {}),
       })),
+      ...(r.casa ? { casa: await this.casaResultado(calc, r) } : {}),
       tags: calc.tags.map((t): TagResultadoDto => ({
         tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
         numero: numero(t.tagId),
@@ -325,6 +376,17 @@ export class CobroService {
       ivaBp: calc.ivaBp,
       ivaCentavos: calc.ivaCentavos,
       totalCentavos: calc.totalCentavos,
+    };
+  }
+
+  private async casaResultado(calc: TicketCalculado, r: Resuelto): Promise<CasaResultadoDto> {
+    const casa = r.casa as NonNullable<Resuelto['casa']>;
+    const actual = casa.unidad.pagadoHasta ? normalizarMes(casa.unidad.pagadoHasta) : null;
+    const estadoActual = estadoCobranza({ pagadoHasta: actual, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio });
+    return {
+      unidadId: casa.unidad.id, clave: casa.unidad.clave, estadoActual, pagadoHastaAnterior: actual,
+      estadoNuevo: calc.casa?.estadoNuevo ?? estadoActual, pagadoHastaNuevo: calc.casa?.pagadoHastaNuevo ?? actual,
+      tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, casa.unidad.id, casa.tags),
     };
   }
 
@@ -363,7 +425,7 @@ export class CobroService {
     const r = await this.resolver(d, true);
     const calc = this.calcular(r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
-      throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: this.vista(calc, r) as unknown as Record<string, unknown> } });
+      throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: (await this.vista(calc, r)) as unknown as Record<string, unknown> } });
     }
 
     // Folio consecutivo por privada: el UPDATE bloquea la fila, así que las cajas se serializan y un rollback no deja huecos (AC-13).
@@ -414,6 +476,7 @@ export class CobroService {
         return {
           ...base, ticketId: id,
           tagId: n ? n.nuevoId : l.tagId ?? null,
+          unidadId: l.unidadId ?? null,
           estadoAdminAnterior: n ? (n.anterior.estadoAdmin as 'activo' | 'sacado') : null,
           tipo: l.tipo, desdeMes: l.desdeMes ? primerDia(l.desdeMes) : null, hastaMes: l.hastaMes ? primerDia(l.hastaMes) : null,
           mesesCubiertos: l.mesesCubiertos ?? null, mesesCobrados: l.mesesCobrados ?? null, cicloId: l.cicloId ?? null, vigenteHasta: l.vigenteHasta ?? null,
@@ -435,6 +498,12 @@ export class CobroService {
         antes: { estadoAdmin: n.anterior.estadoAdmin }, despues: { estadoAdmin: 'cancelado', reemplazadoPor: n.numeroNuevo }, motivo: 'reposición',
       });
     }
+    // Spec 008 (R-2): la casa paga y su pagado hasta se espeja en todos sus TAGs cubiertos (también los que este ticket dio de alta o
+    // repuso: nacen con lo pagado por la casa, P-7), en esta misma transacción.
+    if (r.casa) {
+      if (calc.casa) await this.m.update(Unidad, { id: r.casa.unidad.id }, { pagadoHasta: primerDia(calc.casa.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+      await espejarCasa(this.m, this.privadaId, [r.casa.unidad.id], s.usuarioId);
+    }
     // Spec 006 (R-4): todo cobro con descuento deja, en la misma transacción, una solicitud `descuento_libre` pendiente que
     // autoriza otra persona; aprobarla o rechazarla no cambia el ticket.
     if (r.borrador.descuento) {
@@ -450,7 +519,10 @@ export class CobroService {
     }
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: id, privadaId: this.privadaId, accion: 'crear',
-      despues: { folio, totalCentavos: calc.totalCentavos, metodo: d.metodo, tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })) },
+      despues: {
+        folio, totalCentavos: calc.totalCentavos, metodo: d.metodo, tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })),
+        ...(calc.casa && r.casa ? { casa: { unidadId: calc.casa.unidadId, clave: r.casa.unidad.clave, pagadoHastaAnterior: calc.casa.pagadoHastaAnterior, pagadoHasta: calc.casa.pagadoHastaNuevo } } : {}),
+      },
     });
     return this.tickets.respuesta(id);
   }

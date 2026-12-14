@@ -140,6 +140,8 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   const anuales = e.renglones.filter((r) => r.tipo === 'anual');
   const mensuales = e.renglones.filter((r) => r.tipo === 'mensual');
   const ciclos = e.renglones.filter((r) => r.tipo === 'ciclo');
+  // Spec 008 (P-17): la cuota de la casa lleva la cuadrícula; de los TAGs solo van los plásticos que vendió este ticket.
+  const cuota = e.renglones.find((r) => r.tipo === 'cuota_unidad' && r.desdeMes && r.hastaMes);
 
   // --- Bloque 3: datos del titular, según la variante ---
   const datos: CampoTicket[] = [];
@@ -188,8 +190,9 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   // --- Regla de la cuadrícula (FX-9.3, REQ-32, AC-UX-19) ---
   let periodo: PeriodoTicket | null = null;
   const iguales = conPeriodo.length > 0 && conPeriodo.every((x) => x.desde === conPeriodo[0].desde && x.hasta === conPeriodo[0].hasta);
-  if (ciclos.length === 0 && iguales) {
-    const { desde, hasta } = conPeriodo[0] as { desde: string; hasta: string };
+  const rango = cuota ? { desde: cuota.desdeMes as string, hasta: cuota.hastaMes as string } : iguales ? (conPeriodo[0] as { desde: string; hasta: string }) : null;
+  if (ciclos.length === 0 && rango) {
+    const { desde, hasta } = rango;
     const n = indice(hasta) - indice(desde) + 1;
     if (n >= 1 && n <= 12) {
       const marcados = Array<boolean>(12).fill(false);
@@ -200,7 +203,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   // D-3: con día de inicio 1 no se imprime y el PDF queda como siempre. D-8: acaba el día D del mes siguiente, inclusive.
   const lineaCubre = (desde: string, hasta: string): string | null =>
     e.diaInicio === 1 ? null : `Cubre del ${fechaNumerica(inicioPeriodo(desde, e.diaInicio))} al ${fechaNumerica(venceEl(hasta, e.diaInicio))}`;
-  const cubre = periodo ? lineaCubre(conPeriodo[0].desde as string, conPeriodo[0].hasta as string) : null;
+  const cubre = periodo && rango ? lineaCubre(rango.desde, rango.hasta) : null;
 
   const tarjetas = tags.map((x) => {
     const adicional = t.tipo === 'escolar' && t.alumno ? `Hijo: ${t.alumno}` : x.descripcion;
@@ -222,6 +225,10 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   const suma = (rs: RenglonVistaDto[]) => rs.reduce((s, r) => s + r.importeCentavos, 0);
   const importes: CampoTicket[] = [];
   const importe = (etiqueta: string, centavos: number, signo = '') => importes.push({ etiqueta, valor: `${signo}${pesos(centavos)}` });
+  if (cuota) {
+    const n = cuota.mesesCubiertos ?? 0;
+    importe(`${n} ${n === 1 ? 'cuota' : 'cuotas'} de la casa${cuota.unidadClave ? ` ${cuota.unidadClave}` : ''}`, cuota.importeCentavos);
+  }
   if (anuales.length > 0) importe(`Anualidad x${anuales.length}`, suma(anuales));
   if (mensuales.length > 0) {
     const n = mensuales.reduce((s, r) => s + (r.mesesCubiertos ?? r.mesesCobrados ?? 0), 0);
