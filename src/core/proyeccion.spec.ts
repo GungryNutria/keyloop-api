@@ -1,0 +1,409 @@
+import { estadoCobranza } from './estado-cobranza';
+import { type Mes, rangoMeses, sumarMeses } from './meses';
+import {
+  clasificarCohorte,
+  type EntradaProyeccion,
+  etiquetaConfianza,
+  type FilaProyeccion,
+  type PagoPeriodo,
+  proyectar,
+  repartoPorMetodo,
+  type ResultadoProyeccion,
+} from './proyeccion';
+
+/*
+ * Spec 014, T-1a. Los números esperados salen del oráculo: el port Python del VBA `Module4` (model.py del T-0) con las
+ * desviaciones de la SPEC (D-1 estado exacto al origen, D-4 winsorización, Q2 p inicial, Q3 e_1, D-6 exposición al
+ * origen). Ese oráculo reproduce a model.py al decimal en X, Z, probable y WAPE cuando las desviaciones no aplican.
+ * Cohortes sintéticas, sin datos del Excel. M = 2026-12, D = 10, corrida el 2026-12-15 (D + 5) y tarifa de $500.00.
+ */
+
+const M = '2026-12';
+const TARIFA = 50_000;
+const MEZCLA_30_50_20 = { ytd: { transferencia: 30_000, efectivo: 50_000, tarjeta: 20_000 }, anioAnterior: {} };
+
+const mensual = (desde: Mes, hasta: Mes, excepto: Mes[] = []): PagoServicio[] =>
+  rangoMeses(desde, Number(hasta.slice(0, 4)) * 12 + Number(hasta.slice(5)) - (Number(desde.slice(0, 4)) * 12 + Number(desde.slice(5))) + 1)
+    .filter((m) => !excepto.includes(m))
+    .map((periodo) => ({ periodo, meses: 1 }));
+/** Pago de la serie TAG × periodo de un fixture (spec 015: sin importes ni método). */
+interface PagoServicio {
+  periodo: Mes;
+  meses: number;
+  origen?: PagoPeriodo['origen'];
+}
+type FilaConPagos = FilaProyeccion & { pagos: PagoServicio[] };
+const fila = (id: string, pagadoInicio: Mes | null, pagos: PagoServicio[], extra: Partial<FilaProyeccion> = {}): FilaConPagos => ({
+  id,
+  pagadoInicio,
+  estadoAdmin: 'activo',
+  sinCobro: false,
+  pagos,
+  ...extra,
+});
+/** Separa las filas de la serie `pagosPorPeriodo` como la entrega la spec 015. */
+const entrada = (filas: FilaConPagos[], extra: Partial<EntradaProyeccion> = {}): EntradaProyeccion => ({
+  fechaCorrida: '2026-12-15',
+  diaInicio: 10,
+  modalidad: 'por_tag',
+  tarifaMensual: TARIFA,
+  anualidadMesesCobrados: 11,
+  filas: filas.map(({ pagos: _, ...f }) => f),
+  historial: {
+    arranque: null,
+    pagos: filas.flatMap((f) => f.pagos.map((x) => ({ tagId: f.id, mes: x.periodo, meses: x.meses, origen: x.origen ?? 'ticket' }))),
+  },
+  yCentavos: 0,
+  mezcla: MEZCLA_30_50_20,
+  ...extra,
+});
+const p = (periodo: Mes, meses: number): PagoServicio => ({ periodo, meses });
+
+/** D-17: pagado hasta M−1, hoy D + 5 y sin pago en la ventana. */
+const A = fila('A-mensual', '2026-11', mensual('2025-06', '2026-11'));
+/** Paga mes a mes, pero en M paga 3 de golpe (Z ≠ X − Y). */
+const B = fila('B-mensual-paga-3', '2026-11', [...mensual('2025-06', '2026-11'), p('2026-12', 3)]);
+const C = fila('C-anual', '2026-11', [p('2024-12', 12), p('2025-12', 12)]);
+const D = fila('D-trimestral', '2026-11', [p('2025-12', 3), p('2026-03', 3), p('2026-06', 3), p('2026-09', 3), p('2026-12', 3)]);
+const E = fila('E-atraso', '2026-10', mensual('2025-06', '2026-11', ['2026-02']));
+/** Atípico: 30 meses de golpe (> 24), entra al patrón winsorizado a 12 (D-4). */
+const F = fila('F-atipico', '2026-11', [p('2024-06', 30)]);
+const G = fila('G-sin-historial', '2026-11', []);
+const EXCLUIDOS = [
+  fila('X-sacado', '2026-11', [], { estadoAdmin: 'sacado' }),
+  fila('X-cancelado', '2026-11', [], { estadoAdmin: 'cancelado' }),
+  fila('X-pendiente', '2026-11', [], { estadoAdmin: 'pendiente_activar' }),
+  fila('X-sin-cobro', '2026-11', [], { sinCobro: true }),
+  fila('X-sin-pago', null, []),
+  fila('X-atraso-2', '2026-09', mensual('2025-06', '2026-09')),
+];
+/** Y en caja de M: B pagó 3 meses y D 3 meses (D-2). */
+const Y_MAIN = 6 * TARIFA;
+
+const valores = (r: ResultadoProyeccion) =>
+  r.meses.map((m) => [m.xCentavos, m.zCentavos, m.probableCentavos, m.rangoMinCentavos - (m.yCentavos ?? 0), m.rangoMaxCentavos - (m.yCentavos ?? 0), m.errorDecimas, m.confianzaDecimas]);
+
+describe('proyección de ingresos (spec 014, T-1a)', () => {
+  describe('oráculo (Module4 + desviaciones)', () => {
+    const r = proyectar(entrada([A, B, C, D, E, F, G, ...EXCLUIDOS], { yCentavos: Y_MAIN }));
+
+    it('X, Z, probable, rango, error y confianza por horizonte coinciden con el oráculo', () => {
+      expect(r.mes).toBe(M);
+      expect(r.meses.map((m) => m.mes)).toEqual(['2026-12', '2027-01', '2027-02']);
+      expect(valores(r)).toEqual([
+        [1_460_000, 1_260_000, 1_252_923, 1_210_668, 1_260_000, 34, 541],
+        [151_985, 151_985, 147_643, 140_601, 151_985, 48, 486],
+        [150_003, 150_003, 145_665, 137_156, 150_003, 58, 437],
+      ]);
+      expect(r.parametros).toEqual({
+        pGrupoDecimas: { al_corriente: 998, atraso: 900 },
+        wapeDecimas: [34, 43, 43],
+        origenes: 12,
+        avanceDecimas: 161,
+        exposicionDecimas: 440,
+        arranque: null,
+      });
+    });
+
+    it('conteos: proporciones OK/atraso y outliers, y excluidos informados aparte (D-10, Q1)', () => {
+      expect(r.conteos).toEqual({
+        alCorriente: 6,
+        atraso: 1,
+        outliers: 1,
+        porcentajeAlCorrienteDecimas: 857,
+        porcentajeAtrasoDecimas: 143,
+        porcentajeOutliersDecimas: 143,
+        excluidos: { sacado: 1, cancelado: 1, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1 },
+      });
+    });
+
+    it('Changed-path Z ≠ X − Y: quien paga de más en M no vuelve negativo ni distorsiona Z (D-3)', () => {
+      const m = r.meses[0];
+      expect(m.yCentavos).toBe(Y_MAIN);
+      expect(m.xCentavos - Y_MAIN).toBe(1_160_000);
+      expect(m.zCentavos).toBe(1_260_000);
+      // Z = X menos el importe habitual de B (1 mes) y D (3 meses), no lo que pagaron.
+      expect(m.xCentavos - m.zCentavos).toBe(4 * TARIFA);
+    });
+
+    it('estimado = Y + probable en M; en M+1 y M+2 Y es "—" (D-2, D-16)', () => {
+      expect(r.meses[0].estimadoCentavos).toBe(Y_MAIN + 1_252_923);
+      expect(r.meses[0].rangoMinCentavos).toBe(Y_MAIN + 1_210_668);
+      expect(r.meses.slice(1).map((m) => [m.yCentavos, m.estimadoCentavos])).toEqual([
+        [null, 147_643],
+        [null, 145_665],
+      ]);
+    });
+
+    it('D-21: el estimado NO se topa en X; el invariante es probable ≤ Z ≤ X y rango_max − Y ≤ Z', () => {
+      const m = r.meses[0];
+      expect(m.estimadoCentavos).toBe(1_552_923);
+      expect(m.estimadoCentavos).toBeGreaterThan(m.xCentavos);
+      expect(m.xCentavos).toBe(1_460_000);
+      expect(m.rangoMaxCentavos - Y_MAIN).toBeLessThanOrEqual(m.zCentavos);
+    });
+
+    it('confianza baja estricto: conf(M+2) < conf(M+1) < conf(M) (D-6, AC-5)', () => {
+      const [m, m1, m2] = r.meses.map((x) => x.confianzaDecimas);
+      expect(m1).toBeLessThan(m);
+      expect(m2).toBeLessThan(m1);
+      expect(r.meses.map((x) => x.etiqueta)).toEqual(['media', 'media', 'media']);
+    });
+
+    it('Z ≤ X y probable ≤ Z en cada horizonte', () => {
+      for (const m of r.meses) {
+        expect(m.zCentavos).toBeLessThanOrEqual(m.xCentavos);
+        expect(m.probableCentavos).toBeLessThanOrEqual(m.zCentavos);
+      }
+    });
+
+    it('reparto de Z: 50 % transferencia + 50 % según YTD (R-5: 30/50/20 → 65/25/10), suma exacta', () => {
+      expect(r.mezcla).toEqual({
+        fuente: 'ytd',
+        porcentajes: [
+          { metodo: 'efectivo', porcentajeDecimas: 250 },
+          { metodo: 'tarjeta', porcentajeDecimas: 100 },
+          { metodo: 'transferencia', porcentajeDecimas: 650 },
+          { metodo: 'sin_metodo', porcentajeDecimas: 0 },
+        ],
+      });
+      expect(r.meses[0].reparto.map((s) => s.centavos)).toEqual([315_000, 126_000, 819_000, 0]);
+      for (const m of r.meses) expect(m.reparto.reduce((s, x) => s + x.centavos, 0)).toBe(m.zCentavos);
+    });
+  });
+
+  it('confianza baja estricto por el tope 0.9 (D-6, AC-5): con backtest perfecto la confianza solo baja por el tope (sin él quedaría 1000/1000/1000)', () => {
+    // 10 TAGs mes a mes desde 2024-01: WAPE ≈ 0, exposición 0 y calidad 1 ⇒ score_h redondea a 1000 en los 3 horizontes.
+    // Oráculo con el tope: 1000/900/810; sin el tope: 1000/1000/1000. Este test muere si se quita conf_h ≤ 0.9·conf_{h−1}.
+    const perfectos = Array.from({ length: 10 }, (_, i) => fila(`P${i}`, '2026-11', mensual('2024-01', '2026-11')));
+    const r = proyectar(entrada(perfectos));
+    expect(r.parametros.wapeDecimas).toEqual([0, 0, 0]);
+    expect(r.meses.map((m) => [m.errorDecimas, m.confianzaDecimas, m.etiqueta])).toEqual([
+      [0, 1000, 'alta'],
+      [0, 900, 'alta'],
+      [0, 810, 'alta'],
+    ]);
+  });
+
+  it('Changed-path D-17: pagado hasta M−1, hoy = D + 5, sin pago → entra en X y en Z (con estado de hoy quedaría fuera)', () => {
+    // El camino viejo (estado_cobranza evaluado hoy) lo marca MOROSO y lo dejaría fuera de la cohorte.
+    expect(estadoCobranza({ pagadoHasta: '2026-11', sinCobro: false, hoy: '2026-12-15', mesesGracia: 1, diasAviso: 7, diaInicio: 10 })).toBe('MOROSO');
+    expect(clasificarCohorte(A, M)).toBe('al_corriente');
+    const [m] = proyectar(entrada([A])).meses;
+    expect(m.xCentavos).toBe(TARIFA);
+    expect(m.zCentavos).toBe(TARIFA);
+    expect(m.probableCentavos).toBeGreaterThan(0);
+  });
+
+  it('cohorte = estado_cobranza de 6 argumentos al inicio de M: OK/AVISAR al corriente, MOROSO de 1 periodo = atraso (Q1)', () => {
+    const alInicio = (pagadoHasta: Mes) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy: '2026-12-10', mesesGracia: 3, diasAviso: 7, diaInicio: 10 });
+    const casos: [Mes, string, string][] = [
+      ['2027-03', 'OK', 'al_corriente'],
+      ['2026-11', 'AVISAR', 'al_corriente'],
+      ['2026-10', 'MOROSO', 'atraso'],
+      ['2026-09', 'MOROSO', 'atraso_2_o_mas'],
+    ];
+    for (const [pagado, estado, grupo] of casos) {
+      expect(alInicio(pagado)).toBe(estado);
+      expect(clasificarCohorte(fila('t', pagado, []), M)).toBe(grupo);
+    }
+  });
+
+  it('historial corto: menos de 3 orígenes ⇒ e_1 = 0.5 y error e_1·√h (Q3); p inicial por grupo (Q2)', () => {
+    const r = proyectar(
+      entrada([fila('K1', '2026-11', [p('2026-10', 1), p('2026-11', 1)]), fila('K2', '2026-10', [p('2026-10', 1)])]),
+    );
+    expect(valores(r)).toEqual([
+      [100_000, 100_000, 73_517, 36_758, 100_000, 500, 500],
+      [100_000, 100_000, 75_778, 22_195, 100_000, 707, 293],
+      [100_000, 100_000, 75_778, 10_152, 100_000, 866, 134],
+    ]);
+    expect(r.parametros.origenes).toBe(1);
+    expect(r.parametros.wapeDecimas).toEqual([910, null, null]);
+    expect(r.parametros.pGrupoDecimas).toEqual({ al_corriente: 980, atraso: 567 });
+  });
+
+  it('sin historial alguno: patrón de 1 mes y p inicial 0.94 / 0.70 (Q2, D-4)', () => {
+    const r = proyectar(entrada([G, fila('G2', '2026-10', [])], { fechaCorrida: '2026-12-10' }));
+    expect(r.parametros.pGrupoDecimas).toEqual({ al_corriente: 940, atraso: 700 });
+    expect(r.parametros).toMatchObject({ origenes: 0, wapeDecimas: [null, null, null], avanceDecimas: 0 });
+    // Avance 0 (día D): probable = Σ tarifa · p sin ajuste.
+    expect(r.meses[0]).toMatchObject({ xCentavos: 2 * TARIFA, zCentavos: 2 * TARIFA, probableCentavos: 82_000 });
+  });
+
+  it('por_unidad: 12 meses valen 12 cuotas, sin anualidad (D-8); en por_tag la anualidad vale amc + (12−amc)·pTarjeta', () => {
+    const casas = [fila('U1', '2026-11', [p('2024-12', 12), p('2025-12', 12)]), fila('U2', '2026-11', mensual('2025-06', '2026-11'))];
+    const r = proyectar(entrada(casas, { modalidad: 'por_unidad' }));
+    expect(valores(r)).toEqual([
+      [650_000, 650_000, 648_448, 647_072, 649_824, 2, 998],
+      [51_532, 51_532, 51_513, 51_286, 51_532, 4, 898],
+      [50_003, 50_003, 49_987, 49_803, 50_003, 4, 808],
+    ]);
+    // Misma cohorte por TAG: 11 + 1 · 0.1 = 11.1 meses de tarifa por la anualidad.
+    expect(proyectar(entrada(casas)).meses[0].xCentavos).toBe(Math.round(12.1 * TARIFA));
+  });
+
+  it('el avance del periodo baja la probabilidad de lo que falta por cobrar en M (D-5)', () => {
+    const dia = (f: string) => proyectar(entrada([A, C, E], { fechaCorrida: f })).meses[0].probableCentavos;
+    expect(dia('2026-12-10')).toBeGreaterThan(dia('2026-12-15'));
+    expect(dia('2026-12-15')).toBeGreaterThan(dia('2027-01-09'));
+    expect(proyectar(entrada([A], { fechaCorrida: '2027-01-09' })).parametros.avanceDecimas).toBe(968);
+  });
+
+  it('cohorte vacía: todo en cero, confianza 0 y sin división entre cero', () => {
+    for (const filas of [[], EXCLUIDOS]) {
+      const r = proyectar(entrada(filas, { mezcla: { ytd: {}, anioAnterior: {} } }));
+      for (const m of r.meses) {
+        expect([m.xCentavos, m.zCentavos, m.probableCentavos, m.estimadoCentavos, m.rangoMinCentavos, m.rangoMaxCentavos, m.confianzaDecimas]).toEqual([0, 0, 0, 0, 0, 0, 0]);
+        expect(m.etiqueta).toBe('baja');
+        expect(m.reparto.every((s) => s.centavos === 0)).toBe(true);
+      }
+      expect(r.conteos).toMatchObject({ alCorriente: 0, atraso: 0, outliers: 0, porcentajeAlCorrienteDecimas: 0, porcentajeOutliersDecimas: 0 });
+      expect(r.parametros).toMatchObject({ exposicionDecimas: 0 });
+    }
+  });
+
+  it('backtest sin cobro real en los objetivos ⇒ WAPE = 100 % (Excel)', () => {
+    // Prepagó 24 meses: en ningún objetivo del backtest hay pagos.
+    const r = proyectar(entrada([fila('P24', '2026-12', [p('2025-01', 24)])]));
+    expect(r.parametros.wapeDecimas).toEqual([1000, 1000, 1000]);
+    expect(r.meses[0]).toMatchObject({ xCentavos: 0, zCentavos: 0, confianzaDecimas: 0 });
+  });
+
+  it('arrastre anterior a 2022 (36 y 60 meses en la primera columna importada): cubre los meses reales y el patrón lo winsoriza a 12 (D-4)', () => {
+    // H60 cubre mar-2022..feb-2027: nada vence en M..M+2 aunque su patrón sea 12. H36 cubre dic-2023..nov-2026 y vence en M
+    // con patrón winsorizado a 12 = anualidad (11 + 1 · 0.1 = 11.1 tarifas); sin winsorizar valdría 36 tarifas (el VBA lo
+    // descartaba y valdría 1). Oráculo: X = Z = 555,000, probable 515,749; la exposición atípica es 100 % ⇒ confianza 0.
+    const H60 = fila('H60', '2027-02', [{ periodo: '2022-03', meses: 60, origen: 'importado' }]);
+    const H36 = fila('H36', '2026-11', [{ periodo: '2023-12', meses: 36, origen: 'importado' }]);
+    const r = proyectar(entrada([H60, H36], { historial: { arranque: '2025-01', pagos: entrada([H60, H36]).historial.pagos } }));
+    expect(r.meses.map((m) => [m.xCentavos, m.zCentavos, m.probableCentavos, m.confianzaDecimas])).toEqual([
+      [555_000, 555_000, 515_749, 0],
+      [39_251, 39_251, 36_896, 0],
+      [2_355, 2_355, 2_214, 0],
+    ]);
+    expect(r.conteos.outliers).toBe(2);
+    expect(r.parametros).toMatchObject({ exposicionDecimas: 1000, arranque: '2025-01' });
+  });
+
+  it('id repetido en filas ⇒ RangeError (la regla de la primera fila es de la importación 015, no del core)', () => {
+    expect(() => proyectar(entrada([fila('dup', '2026-11', []), fila('dup', '2026-08', [])]))).toThrow('fila repetida: dup');
+  });
+
+  it('la serie de TAGs fuera de la cohorte se ignora; arranque inválido se rechaza', () => {
+    const conAjeno = entrada([A]);
+    const ajeno = { ...conAjeno, historial: { arranque: null, pagos: [...conAjeno.historial.pagos, { tagId: 'otro', mes: '2026-12', meses: 5, origen: 'ticket' as const }] } };
+    expect(proyectar(ajeno).meses).toEqual(proyectar(conAjeno).meses);
+    expect(() => proyectar({ ...conAjeno, historial: { arranque: '2025-13', pagos: [] } })).toThrow(RangeError);
+  });
+
+  it('pagos repetidos en el mismo periodo se suman', () => {
+    const doble = fila('dup', '2026-11', [p('2026-12', 1), p('2026-12', 2)]);
+    const r = proyectar(entrada([doble]));
+    // Sin historial previo, el pago de M define el patrón (Excel); cubre M..M+2, así que nada vence en M+1 ni M+2.
+    expect(r.meses[0]).toMatchObject({ xCentavos: 3 * TARIFA, zCentavos: 0 });
+    expect(r.meses.slice(1).map((m) => m.xCentavos)).toEqual([0, 0]);
+  });
+
+  describe('reparto por método (R-5, Q4)', () => {
+    const pct = (r: ReturnType<typeof repartoPorMetodo>) => r.segmentos.map((s) => [s.metodo, s.porcentajeDecimas, s.centavos]);
+
+    it('ejemplo verificable: YTD 30/50/20 → 65/25/10', () => {
+      expect(pct(repartoPorMetodo(100_000, MEZCLA_30_50_20))).toEqual([
+        ['efectivo', 250, 25_000],
+        ['tarjeta', 100, 10_000],
+        ['transferencia', 650, 65_000],
+        ['sin_metodo', 0, 0],
+      ]);
+    });
+
+    it('sin YTD usa el año anterior; sin ninguno, 50 % transferencia y 50 % sin método', () => {
+      const anterior = repartoPorMetodo(1_001, { ytd: { efectivo: 0 }, anioAnterior: { efectivo: 1, tarjeta: 1, transferencia: 1 } });
+      expect(anterior.fuente).toBe('anio_anterior');
+      expect(pct(anterior)).toEqual([
+        ['efectivo', 167, 167],
+        ['tarjeta', 167, 167],
+        ['transferencia', 666, 667],
+        ['sin_metodo', 0, 0],
+      ]);
+      const vacia = repartoPorMetodo(1_001, { ytd: {}, anioAnterior: {} });
+      expect(vacia.fuente).toBe('sin_historial');
+      expect(pct(vacia)).toEqual([
+        ['efectivo', 0, 0],
+        ['tarjeta', 0, 0],
+        ['transferencia', 500, 501],
+        ['sin_metodo', 500, 500],
+      ]);
+    });
+
+    it('mezcla vacía en la proyección: anualidad sin tarjeta (amc) y Z mitad sin método', () => {
+      const r = proyectar(entrada([C], { mezcla: { ytd: {}, anioAnterior: {} } }));
+      expect(r.mezcla.fuente).toBe('sin_historial');
+      expect(r.meses[0].xCentavos).toBe(11 * TARIFA);
+      expect(r.meses[0].reparto.map((s) => s.centavos)).toEqual([0, 0, 275_000, 275_000]);
+    });
+
+    it('rechaza montos inválidos', () => {
+      expect(() => repartoPorMetodo(-1, MEZCLA_30_50_20)).toThrow(RangeError);
+      expect(() => repartoPorMetodo(1, { ytd: { efectivo: -5 }, anioAnterior: {} })).toThrow('efectivo debe ser un entero no negativo');
+    });
+  });
+
+  it('etiquetas de confianza: alta ≥ 70, media 40-69.9, baja < 40 (Q3)', () => {
+    expect([1000, 700, 699, 400, 399, 0].map(etiquetaConfianza)).toEqual(['alta', 'alta', 'media', 'media', 'baja', 'baja']);
+  });
+
+  it('valida la entrada', () => {
+    const malas: Partial<EntradaProyeccion>[] = [
+      { fechaCorrida: '2026-02-30' },
+      { diaInicio: 0 },
+      { diaInicio: 29 },
+      { diaInicio: 1.5 },
+      { tarifaMensual: -1 },
+      { yCentavos: 0.5 },
+      { anualidadMesesCobrados: 13 },
+      { anualidadMesesCobrados: -1 },
+      { anualidadMesesCobrados: 1.5 },
+    ];
+    for (const m of malas) expect(() => proyectar(entrada([A], m))).toThrow(RangeError);
+    for (const meses of [0, 1.5, 1201]) expect(() => proyectar(entrada([fila('m', '2026-11', [p('2026-11', meses)])]))).toThrow('meses inválidos en m');
+  });
+
+  describe('invariantes sobre cohortes pseudoaleatorias', () => {
+    // LCG determinista: historiales irregulares con atrasos ≥ 3 (escenarios 20/30/50), prepagos y atípicos.
+    const cohorte = (semilla: number): FilaConPagos[] => {
+      let s = semilla;
+      const azar = () => (s = (s * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648;
+      return Array.from({ length: 25 }, (_, i) => {
+        const pagos: PagoServicio[] = [];
+        for (const periodo of rangoMeses('2025-01', 24)) {
+          const u = azar();
+          if (u < 0.55) pagos.push(p(periodo, 1));
+          else if (u < 0.62) pagos.push(p(periodo, 3));
+          else if (u < 0.66) pagos.push(p(periodo, 12));
+          else if (u < 0.67) pagos.push(p(periodo, 30));
+        }
+        return fila(`r${i}`, sumarMeses(M, -1 - Math.floor(azar() * 2.5) + (azar() < 0.15 ? 3 : 0)), pagos);
+      });
+    };
+
+    it.each([1, 7, 42, 2026, 31337])('semilla %i: probable ≤ Z ≤ X, rango envuelve al estimado, reparto exacto, confianza no creciente', (semilla) => {
+      const r = proyectar(entrada(cohorte(semilla), { yCentavos: 12_345 }));
+      for (const m of r.meses) {
+        expect(m.probableCentavos).toBeLessThanOrEqual(m.zCentavos);
+        expect(m.zCentavos).toBeLessThanOrEqual(m.xCentavos);
+        expect(m.rangoMinCentavos).toBeLessThanOrEqual(m.estimadoCentavos);
+        expect(m.estimadoCentavos).toBeLessThanOrEqual(m.rangoMaxCentavos);
+        expect(m.rangoMaxCentavos - (m.yCentavos ?? 0)).toBeLessThanOrEqual(m.zCentavos);
+        expect(m.reparto.reduce((x, seg) => x + seg.centavos, 0)).toBe(m.zCentavos);
+        for (const v of [m.xCentavos, m.zCentavos, m.probableCentavos, m.confianzaDecimas]) expect(Number.isSafeInteger(v)).toBe(true);
+      }
+      // Baja estricta mientras haya confianza; en 0 se queda en 0 (historiales erráticos: WAPE ≥ 100 %).
+      const [c0, c1, c2] = r.meses.map((m) => m.confianzaDecimas);
+      expect(c0).toBeGreaterThan(0);
+      expect(c1).toBeLessThan(c0);
+      if (c1 > 0) expect(c2).toBeLessThan(c1);
+      else expect(c2).toBe(0);
+    });
+  });
+});
