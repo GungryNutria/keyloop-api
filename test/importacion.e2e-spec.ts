@@ -41,7 +41,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
   const buscarTag = async (n: string) => (await e.api('caja.norte').get(`${V}/busqueda?q=${n}`)).body.resultados.find((r: { tipo: string }) => r.tipo === 'tag');
 
-  it('solo el administrador importa; la plantilla trae las 4 hojas', async () => {
+  it('solo el administrador importa; la plantilla trae las 5 hojas (Historial: spec 015, D-4)', async () => {
     expect((await e.api('super.norte').get(`${V}/importaciones/plantilla`)).status).toBe(403);
     expect((await e.api('caja.norte').enviarArchivo(`${V}/importaciones`, Buffer.from('x'), 'a.xlsx')).status).toBe(403);
     const r = await e.api('admin.demo').get(`${V}/importaciones/plantilla`).buffer(true).parse((res, cb) => {
@@ -51,7 +51,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     });
     const libro = new ExcelJS.Workbook();
     await libro.xlsx.load(r.body as ArrayBuffer);
-    expect(libro.worksheets.map((w) => w.name)).toEqual(['Calles', 'Titulares', 'Vehiculos', 'Tags']);
+    expect(libro.worksheets.map((w) => w.name)).toEqual(['Calles', 'Titulares', 'Vehiculos', 'Tags', 'Historial']);
   });
 
   it('archivos ilegibles o sin columnas: 400 ARCHIVO_INVALIDO y nada se guarda', async () => {

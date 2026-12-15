@@ -1,5 +1,6 @@
 import type { ModalidadCobro } from './casa';
 import type { Centavos } from './dinero';
+import type { HistorialPagos } from './historial-pagos';
 import { diasEntre, diferenciaMeses, esFecha, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, sumarMeses } from './meses';
 import { dividirRedondeando, enteroNoNegativo, formaDePago, porcentajeDecimas } from './reporte-cierre';
 import type { EstadoAdmin, Metodo } from './tipos';
@@ -36,28 +37,8 @@ export type MetodoReparto = Metodo | 'sin_metodo';
 export type FuenteMezcla = 'ytd' | 'anio_anterior' | 'sin_historial';
 export type EtiquetaConfianza = 'alta' | 'media' | 'baja';
 
-// TODO(015): importar OrigenPago, PagoPeriodo e HistorialPagos de core/historial-pagos (dueño: spec 015); quien llegue
-// segundo a develop deduplica.
-export type OrigenPago = 'importado' | 'ticket';
-
-/**
- * Renglón de la serie TAG × periodo (`pagosPorPeriodo`, spec 015): meses de servicio pagados en la ventana del periodo
- * `mes`. No trae importes, método ni ticket: Y y la mezcla salen solo de tickets por su propia entrada. En `por_unidad`
- * `tagId` es la casa y la serie son sus `cuota_unidad` desde el cambio de modalidad (D-8): la importada no aplica.
- * Varios renglones del mismo TAG y periodo se suman.
- */
-export interface PagoPeriodo {
-  tagId: string;
-  mes: Mes;
-  meses: number;
-  origen: OrigenPago;
-}
-
-export interface HistorialPagos {
-  /** Arranque de Keyloop en la privada: antes, la serie es la importada del Excel (spec 015). */
-  arranque: Mes | null;
-  pagos: readonly PagoPeriodo[];
-}
+// Serie TAG × periodo: tipos de la spec 015 (dueña); se reexportan para quien ya los importa de aquí.
+export type { HistorialPagos, OrigenPago, PagoPeriodo } from './historial-pagos';
 
 /** Una fila de la proyección: el TAG en `por_tag` o la casa en `por_unidad` (D-8). */
 export interface FilaProyeccion {
