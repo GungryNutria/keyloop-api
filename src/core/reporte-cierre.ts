@@ -10,11 +10,11 @@ import type { Metodo } from './tipos';
  */
 
 /** round(a / b) con la mitad hacia arriba, exacto con BigInt; enteros no negativos y b > 0. */
-function dividirRedondeando(a: bigint, b: bigint): number {
+export function dividirRedondeando(a: bigint, b: bigint): number {
   return Number((2n * a + b) / (2n * b));
 }
 
-function enteroNoNegativo(campo: string, x: number): void {
+export function enteroNoNegativo(campo: string, x: number): void {
   if (!Number.isSafeInteger(x) || x < 0) throw new RangeError(`${campo} debe ser un entero no negativo`);
 }
 
