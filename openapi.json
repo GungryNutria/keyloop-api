@@ -3234,6 +3234,29 @@
           "Proyecciones"
         ]
       }
+    },
+    "/api/v1/proyecciones/{corridaId}/pdf": {
+      "get": {
+        "operationId": "ProyeccionesController_pdf_v1",
+        "parameters": [
+          {
+            "name": "corridaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Proyecciones"
+        ]
+      }
     }
   },
   "info": {

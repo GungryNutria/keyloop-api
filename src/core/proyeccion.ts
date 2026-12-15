@@ -648,7 +648,7 @@ export interface TotalHorizonte {
  * D o su zona difieren, por eso se suma por horizonte y no por mes); la confianza se pondera por X y conserva la baja estricta
  * conf_h ≤ 0.9·conf_{h−1} (R-7): ponderar con otra X en cada horizonte podría subirla.
  */
-export function totalDePrivadas(resultados: readonly ResultadoProyeccion[]): TotalHorizonte[] {
+export function totalDePrivadas(resultados: readonly Pick<ResultadoProyeccion, 'meses'>[]): TotalHorizonte[] {
   let anterior = 0;
   return HORIZONTES.map((h) => {
     const meses = resultados.map((r) => r.meses[h - 1]);

@@ -1,9 +1,10 @@
 import type { EntityManager } from 'typeorm';
 import { type HistorialPagos, unirHistorial } from '../../core/historial-pagos';
-import { type Fecha, type Mes, normalizarMes, sumarDias } from '../../core/meses';
+import { type Fecha, type Mes, normalizarMes } from '../../core/meses';
 import type { FilaProyeccion, MontosPorMetodo, TicketIngreso, TipoRenglonSubtotal } from '../../core/proyeccion';
-import type { EstadoAdmin, Metodo } from '../../core/tipos';
+import type { EstadoAdmin } from '../../core/tipos';
 import { arranquePrivada } from '../importacion/historial-pagos';
+import { ingresosPorDia } from '../reportes/consultas';
 
 /**
  * Lecturas de la proyección (spec 014, T-1b). Corren con el `EntityManager` de la petición (RLS). Ventanas semiabiertas
@@ -127,23 +128,16 @@ export async function ticketsIngreso(m: EntityManager, privadaId: string, tz: st
 }
 
 /**
- * Mezcla por método (R-5, Q4) con el mismo criterio que el reporte de cierre (012): `total_centavos` de los tickets vigentes por
- * método, del 1 de enero del año de `fecha` a `fecha` (YTD, inclusive) y del año calendario anterior completo.
+ * Mezcla por método (R-5, Q4) con la misma consulta del reporte de cierre (012, `ingresosPorDia`: `total_centavos` de los tickets
+ * vigentes por día local y método): del 1 de enero del año anterior a `fecha` (inclusive), separado en YTD y año anterior completo.
  */
 export async function mezclaMetodos(m: EntityManager, privadaId: string, tz: string, fecha: Fecha): Promise<{ ytd: MontosPorMetodo; anioAnterior: MontosPorMetodo }> {
-  const anio = Number(fecha.slice(0, 4));
-  const filas: { metodo: Metodo; ytd: string | null; anterior: string | null }[] = await m.query(
-    `SELECT t.metodo, sum(t.total_centavos) FILTER (WHERE t.creado_en >= (CAST($5 AS date)::timestamp AT TIME ZONE $4))::text AS ytd,
-       sum(t.total_centavos) FILTER (WHERE t.creado_en < (CAST($5 AS date)::timestamp AT TIME ZONE $4))::text AS anterior
-     FROM tickets t WHERE t.privada_id = $1 AND t.estado = 'vigente' AND ${VENTANA}
-     GROUP BY t.metodo`,
-    [privadaId, `${anio - 1}-01-01`, sumarDias(fecha, 1), tz, `${anio}-01-01`],
-  );
+  const inicioAnio = `${fecha.slice(0, 4)}-01-01`;
   const ytd: MontosPorMetodo = {};
   const anioAnterior: MontosPorMetodo = {};
-  for (const f of filas) {
-    if (f.ytd !== null) ytd[f.metodo] = Number(f.ytd);
-    if (f.anterior !== null) anioAnterior[f.metodo] = Number(f.anterior);
+  for (const d of await ingresosPorDia(m, privadaId, tz, `${Number(fecha.slice(0, 4)) - 1}-01-01`, fecha)) {
+    const destino = d.fecha < inicioAnio ? anioAnterior : ytd;
+    destino[d.metodo] = (destino[d.metodo] ?? 0) + d.centavos;
   }
   return { ytd, anioAnterior };
 }

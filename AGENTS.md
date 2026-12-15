@@ -61,6 +61,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - El PDF de un ticket debe reimprimirse idéntico: nada del PDF puede salir de la configuración actual de la privada → Do instead: congela en `tickets` lo que el PDF necesite (como `tickets.dia_inicio_periodo`).
 - Una acción nueva en `core/matriz.ts` sin su ruta en `RUTAS` de `test/permisos.e2e-spec.ts` deja el permiso sin probar para los 3 roles (AC-56 solo revisa las rutas listadas) → Do instead: agrega la ruta (de preferencia una que no escriba) y sube el conteo de `matriz-metodos.spec.ts`.
 - La proyección (spec 014) evaluando `estado_cobranza` de hoy deja Z(M) en 0: a mitad del periodo quien debe M ya es MOROSO; y en `por_unidad` `pagosPorPeriodo` (015) no trae `cuota_unidad` → Do instead: fija la cohorte al inicio de M con el `pagado_hasta_anterior` del primer renglón de servicio vigente en la ventana de M (`proyecciones/consultas.ts`, `clasificarCohorte`) y lee la serie por casa con `seriePorCasa`.
+- Copiar tablas, títulos o el pie del renderizador del reporte de cierre a otro PDF duplica la paginación medida y rompe sus invariantes en silencio → Do instead: importa las piezas exportadas de `reportes/pdf/renderizador.ts` (`medirTabla`, `bloqueTabla`, `titulo`, `planDe`, `componer`…) y `graficas.ts`, como `proyecciones/pdf/`; prueba en `test/*-pdf.e2e-spec.ts` con `test/pdf-paginas.ts`.
 
 ## Review
 - Capas respetadas (lint verde) y ningún acceso a la base fuera de `src/db`.

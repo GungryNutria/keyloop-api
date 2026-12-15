@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Module, Post, Query } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
+import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Post, Query, Res, StreamableFile } from '@nestjs/common';
+import { ApiCreatedResponse, ApiOkResponse, ApiProduces } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Permiso } from '../../comun/decoradores';
 import { ConsultaHistorialProyeccionesDto, CorrerProyeccionDto, HistorialProyeccionesDto, ProyeccionDto } from './proyecciones.dto';
 import { ProyeccionesService } from './proyecciones.service';
@@ -27,6 +28,20 @@ export class ProyeccionesController {
   @ApiOkResponse({ type: HistorialProyeccionesDto })
   historial(@Query() q: ConsultaHistorialProyeccionesDto): Promise<HistorialProyeccionesDto> {
     return this.proyecciones.historial(q);
+  }
+
+  /**
+   * PDF ejecutivo (A4 apaisado) de una corrida guardada (`corridaId` de `POST /proyecciones` o del histórico): indicadores con su
+   * gráfica, reparto de lo pendiente, confianza, cohorte y supuestos; en una corrida "Todas", además, el mes en curso por privada.
+   * 404 `NO_ENCONTRADO` si la corrida no existe o no es de las privadas de la sesión.
+   */
+  @Get(':corridaId/pdf')
+  @Permiso('reporte.proyeccion')
+  @ApiProduces('application/pdf')
+  async pdf(@Param('corridaId', ParseUUIDPipe) corridaId: string, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const { datos, nombre } = await this.proyecciones.pdf(corridaId);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${nombre}"`, 'Cache-Control': 'private, no-store' });
+    return new StreamableFile(datos);
   }
 }
 

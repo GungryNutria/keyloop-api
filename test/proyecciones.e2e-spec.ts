@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
+import { paginasPdf } from './pdf-paginas';
 
 /**
  * Proyección de ingresos (spec 014, T-1b): API sobre Postgres real con datos sintéticos de F1 (Demo Norte, D = 1, zona de
@@ -197,6 +198,53 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     // El histórico es de la privada activa: el supervisor de Norte no ve las filas de Sur.
     const h = await x.e.api('super.norte').get(`${V}/proyecciones/historial`);
     expect(h.body.filas.filter((f: { corridaId: string }) => f.corridaId === r.body.corridaId)).toHaveLength(3);
+  });
+
+  it('AC-10, R-8: PDF ejecutivo de la corrida guardada (A4 apaisado, sin escribir); 404 ajena o inexistente, 400 id inválido, 403 cajero', async () => {
+    const pdf = (u: string, id: string) => x.e.api(u).get(`${V}/proyecciones/${id}/pdf`).buffer(true).parse((res, cb) => {
+      const trozos: Buffer[] = [];
+      res.on('data', (c: Buffer) => trozos.push(c));
+      res.on('end', () => cb(null, Buffer.concat(trozos)));
+    });
+    const r = await x.e.api('super.norte').post(`${V}/proyecciones`, {});
+    const antes = await x.foto();
+    const d = await pdf('super.norte', r.body.corridaId);
+    expect(d.status).toBe(200);
+    expect(d.headers['content-type']).toBe('application/pdf');
+    expect(d.headers['content-disposition']).toBe('attachment; filename="proyeccion-demo-norte-2026-12-05.pdf"');
+    expect(d.headers['cache-control']).toBe('private, no-store');
+    const paginas = paginasPdf(d.body as Buffer);
+    paginas.forEach((p, i) => expect(p.texto).toContain(`Página ${i + 1} de ${paginas.length}`));
+    const texto = paginas.map((p) => p.texto).join('\n');
+    // Los mismos números que la API (X = $270.00, Y = $350.00, Z = $180.00) y la cohorte de 3 TAGs.
+    for (const t of ['Proyección de ingresos', 'Demo Norte · cobro por TAG', 'Corrida del 5 dic 2026', '$270.00', '$350.00', '$180.00', 'En la proyección', 'Supuestos']) {
+      expect(texto).toContain(t);
+    }
+    expect(await x.foto()).toEqual(antes); // imprimir no escribe
+
+    const todas = await x.e.api('admin.demo').post(`${V}/proyecciones`, { alcance: 'todas' });
+    const t = await pdf('admin.demo', todas.body.corridaId);
+    expect([t.status, t.headers['content-disposition']]).toEqual([200, 'attachment; filename="proyeccion-todas-2026-12-05.pdf"']);
+    const textoTodas = paginasPdf(t.body as Buffer).map((p) => p.texto).join('\n');
+    for (const n of ['Todas las privadas (2)', 'Demo Norte', 'Demo Sur', 'por privada']) expect(textoTodas).toContain(n);
+
+    const caja = await pdf('caja.norte', r.body.corridaId);
+    expect([caja.status, JSON.parse(caja.body.toString()).codigo]).toEqual([403, 'SIN_PERMISO']);
+    const nada = await pdf('super.norte', '00000000-0000-4000-8000-000000000000');
+    expect([nada.status, JSON.parse(nada.body.toString()).codigo]).toEqual([404, 'NO_ENCONTRADO']);
+    expect((await pdf('super.norte', 'no-es-uuid')).status).toBe(400);
+
+    // AC-8: una corrida ajena (de Demo Sur) no se imprime desde Norte: 404, como la inexistente; su dueño sí la imprime.
+    await x.e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: x.e.ids.privadas.sur });
+    try {
+      const sur = await x.e.api('admin.demo').post(`${V}/proyecciones`, { alcance: 'privada' });
+      expect(sur.status).toBe(201);
+      expect((await pdf('admin.demo', sur.body.corridaId)).headers['content-disposition']).toBe('attachment; filename="proyeccion-demo-sur-2026-12-05.pdf"');
+      const ajena = await pdf('super.norte', sur.body.corridaId);
+      expect([ajena.status, JSON.parse(ajena.body.toString()).codigo]).toEqual([404, 'NO_ENCONTRADO']);
+    } finally {
+      await x.e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: x.e.ids.privadas.norte });
+    }
   });
 });
 

@@ -9,20 +9,22 @@ import { nivel } from '../../core/matriz';
 import { compararMeses, diferenciaMeses, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, sumarMeses } from '../../core/meses';
 import { tarifaVigente } from '../../core/precios';
 import {
-  celdasMatriz, clasificarCohorte, columnasMatriz, etiquetaConfianza, proyectar, type ResultadoProyeccion, servicioNeto, totalDePrivadas,
+  celdasMatriz, clasificarCohorte, columnasMatriz, etiquetaConfianza, type MontosPorMetodo, proyectar, type ResultadoProyeccion, servicioNeto, totalDePrivadas,
 } from '../../core/proyeccion';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Privada, ProyeccionHistorial, Tarifa } from '../../db/entidades';
+import { Privada, ProyeccionHistorial, Tarifa, Usuario } from '../../db/entidades';
 import { pagosPorPeriodo } from '../importacion/historial-pagos';
+import { slug } from '../reportes/reportes.service';
+import { filasDeCorrida } from './corrida';
+import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from './pdf/proyeccion-imprimible';
+import { renderizarProyeccion } from './pdf/renderizador';
 import { filasPorCasa, filasPorTag, mezclaMetodos, seriePorCasa, ticketsIngreso } from './consultas';
 import type {
   ConsultaHistorialProyeccionesDto, CorrerProyeccionDto, FilaHistorialProyeccionDto, HistorialProyeccionesDto, MatrizProyeccionDto, ProyeccionDto,
   ProyeccionPrivadaDto,
 } from './proyecciones.dto';
 
-/** Versión del jsonb `parametros` de `proyecciones_historial` (el CHECK exige 1). */
-const VERSION_PARAMETROS = 1;
 /** Rango máximo del histórico: acota la lectura de tickets para lo cobrado real. */
 const MAX_MESES_HISTORIAL = 36;
 
@@ -32,7 +34,7 @@ interface Corrida {
   mes: Mes;
   tarifaMensual: number;
   anualidadMesesCobrados: number;
-  mezcla: { ytd: object; anioAnterior: object };
+  mezcla: { ytd: MontosPorMetodo; anioAnterior: MontosPorMetodo };
   resultado: ResultadoProyeccion;
   matriz: MatrizProyeccionDto | null;
 }
@@ -71,19 +73,10 @@ export class ProyeccionesService {
     await this.m.insert(
       ProyeccionHistorial,
       corridas.flatMap((c) =>
-        c.resultado.meses.map((x) => ({
-          empresaId: s.empresaId, privadaId: c.privada.id, corridaId, fechaCorrida: c.fecha, mesObjetivo: `${x.mes}-01`, horizonte: x.horizonte,
-          xCentavos: x.xCentavos, yCentavos: x.yCentavos, zCentavos: x.zCentavos, probableCentavos: x.probableCentavos,
-          rangoMinCentavos: x.rangoMinCentavos, rangoMaxCentavos: x.rangoMaxCentavos, confianzaDecimas: x.confianzaDecimas,
-          conteos: c.resultado.conteos,
-          mezcla: { ...c.resultado.mezcla, ...c.mezcla },
-          parametros: {
-            version: VERSION_PARAMETROS, modelo: c.resultado.version, mes: c.mes, diaInicioPeriodo: c.privada.diaInicioPeriodo, zonaHoraria: c.privada.zonaHoraria,
-            modalidad: c.privada.modalidadCobro, tarifaMensualCentavos: c.tarifaMensual, anualidadMesesCobrados: c.anualidadMesesCobrados,
-            errorDecimas: x.errorDecimas, ...c.resultado.parametros,
-          },
-          creadoPor: s.usuarioId,
-        })),
+        filasDeCorrida({
+          fecha: c.fecha, mes: c.mes, diaInicioPeriodo: c.privada.diaInicioPeriodo, zonaHoraria: c.privada.zonaHoraria, modalidad: c.privada.modalidadCobro as ModalidadCobro,
+          tarifaMensual: c.tarifaMensual, anualidadMesesCobrados: c.anualidadMesesCobrados, mezcla: c.mezcla, resultado: c.resultado,
+        }).map((f) => ({ ...f, empresaId: s.empresaId, privadaId: c.privada.id, corridaId, creadoPor: s.usuarioId })),
       ),
     );
 
@@ -211,5 +204,29 @@ export class ProyeccionesService {
         };
       }),
     };
+  }
+
+  /**
+   * PDF ejecutivo de una corrida (R-8, D-15): sale solo de sus filas guardadas, así que reimprimir da lo mismo aunque después cambien
+   * tickets o tarifas. Solo las privadas de la sesión (además de RLS); 404 `NO_ENCONTRADO` si no hay filas visibles de esa corrida.
+   */
+  async pdf(corridaId: string): Promise<{ datos: Buffer; nombre: string }> {
+    const s = this.contexto.sesion();
+    const filas = await this.m.find(ProyeccionHistorial, { where: { corridaId, privadaId: In(s.privadas) }, order: { privadaId: 'ASC', horizonte: 'ASC' } });
+    if (filas.length === 0) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No existe esa corrida de la proyección.', { detalles: { corridaId } });
+    const privadas = await this.m.find(Privada, { where: { id: In([...new Set(filas.map((f) => f.privadaId))]) }, order: { nombre: 'ASC' } });
+    const usuario = await this.m.findOneBy(Usuario, { id: s.usuarioId });
+    const tz = privadas[0].zonaHoraria;
+    const ahora = new Date();
+    const corrida: CorridaGuardada = {
+      fechaCorrida: filas[0].fechaCorrida,
+      privadas: privadas.map((p) => ({ nombre: p.nombre, filas: filas.filter((f) => f.privadaId === p.id) as unknown as FilaGuardada[] })),
+    };
+    const imprimible = proyeccionImprimible(corrida, {
+      generadoEl: { fecha: ahora.toLocaleDateString('en-CA', { timeZone: tz }), hora: new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ahora) },
+      generadoPor: usuario?.nombre ?? '',
+    });
+    const quien = privadas.length > 1 ? 'todas' : slug(privadas[0].nombre);
+    return { datos: await renderizarProyeccion(imprimible), nombre: `proyeccion-${quien}-${corrida.fechaCorrida}.pdf` };
   }
 }

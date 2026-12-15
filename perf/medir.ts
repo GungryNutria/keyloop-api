@@ -79,6 +79,11 @@ async function main(): Promise<void> {
   const proyectar = () => fetch(`${BASE}${V}/proyecciones`, { method: 'POST', headers: { cookie: admin, origin: ORIGEN, 'content-type': 'application/json' }, body: '{}' });
   await medir(3, proyectar, 201); // calentamiento
   filas.push({ nombre: 'proyección de ingresos (014 D-18)', n: 30, ms: await medir(30, proyectar, 201), meta: 3000 });
+  // El PDF de la última corrida: sale de sus filas guardadas (no recalcula), así que mide la lectura y el render.
+  const corridaId = ((await (await proyectar()).json()) as { corridaId: string }).corridaId;
+  const imprimir = () => fetch(`${BASE}${V}/proyecciones/${corridaId}/pdf`, { headers: { cookie: admin, origin: ORIGEN } });
+  await medir(3, imprimir); // calentamiento
+  filas.push({ nombre: 'proyección en PDF (014 D-18)', n: 30, ms: await medir(30, imprimir), meta: 2000 });
 
   console.log('| Medición | Repeticiones | p50 ms | p95 ms | p99 ms | máx ms | Meta p95 | Cumple |');
   console.log('|---|---|---|---|---|---|---|---|');
