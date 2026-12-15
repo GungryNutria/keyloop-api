@@ -1,7 +1,8 @@
 /**
  * Medición de AC-31 y RNF-6 contra una API que ya corre (con el volumen de `scripts/generar-volumen.ts`):
- * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero), 3 cajeros cobrando a la vez y, como `super.volumen`
- * (spec 012, D-6), el reporte de cierre, su PDF y el corte del día de `FECHA_REPORTE` (por omisión 2026-11-30, con tickets y gastos).
+ * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero), 3 cajeros cobrando a la vez, como `super.volumen`
+ * (spec 012, D-6) el reporte de cierre, su PDF y el corte del día de `FECHA_REPORTE` (por omisión 2026-11-30, con tickets y gastos)
+ * y, como `admin.volumen` (spec 014, D-18/AC-14), la proyección de ingresos y su PDF (cada corrida guarda sus 3 filas en el histórico).
  *   BASE=http://localhost:3100 ORIGEN=http://localhost:5173 MUESTRA=perf/muestra.json npx ts-node --transpile-only perf/medir.ts
  * Imprime una tabla con los percentiles; sale con código 1 si algún percentil 95 rebasa su meta.
  */
@@ -72,6 +73,17 @@ async function main(): Promise<void> {
   filas.push({ nombre: 'reporte de cierre (012 D-6)', n: 50, ms: await medir(50, () => comoSupervisor(`/reportes/cierre?fecha=${FECHA_REPORTE}`)), meta: 1000 });
   filas.push({ nombre: 'reporte de cierre en PDF (012 D-6)', n: 30, ms: await medir(30, () => comoSupervisor(`/reportes/cierre/pdf?fecha=${FECHA_REPORTE}`)), meta: 2000 });
   filas.push({ nombre: 'corte del día /cierres/dia (011 D-6)', n: 50, ms: await medir(50, () => comoSupervisor(`/cierres/dia?fecha=${FECHA_REPORTE}`)), meta: 500 });
+
+  // Spec 014 (D-18, AC-14): proyección de ingresos sobre los 15,000 TAGs residentes y sus 100,000 tickets (patrón, p_i y backtest).
+  const admin = await entrar('admin.volumen');
+  const proyectar = () => fetch(`${BASE}${V}/proyecciones`, { method: 'POST', headers: { cookie: admin, origin: ORIGEN, 'content-type': 'application/json' }, body: '{}' });
+  await medir(3, proyectar, 201); // calentamiento
+  filas.push({ nombre: 'proyección de ingresos (014 D-18)', n: 30, ms: await medir(30, proyectar, 201), meta: 3000 });
+  // El PDF de la última corrida: sale de sus filas guardadas (no recalcula), así que mide la lectura y el render.
+  const corridaId = ((await (await proyectar()).json()) as { corridaId: string }).corridaId;
+  const imprimir = () => fetch(`${BASE}${V}/proyecciones/${corridaId}/pdf`, { headers: { cookie: admin, origin: ORIGEN } });
+  await medir(3, imprimir); // calentamiento
+  filas.push({ nombre: 'proyección en PDF (014 D-18)', n: 30, ms: await medir(30, imprimir), meta: 2000 });
 
   console.log('| Medición | Repeticiones | p50 ms | p95 ms | p99 ms | máx ms | Meta p95 | Cumple |');
   console.log('|---|---|---|---|---|---|---|---|');

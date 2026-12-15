@@ -3,7 +3,7 @@ import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(37);
+    expect(ACCIONES).toHaveLength(38);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -57,6 +57,8 @@ describe('matriz de permisos', () => {
     expect([nivel('reportes.ver', 'cajero'), nivel('reportes.ver', 'supervisor'), nivel('reportes.ver', 'administrador')]).toEqual(['turno', 'dia-mes', 'todo']);
     // Spec 012 (D-9, Q4): el reporte de cierre no lo ve el cajero; supervisor y administrador, con el YTD.
     expect(ROLES.map((r) => nivel('reporte.cierre', r))).toEqual(['no', 'si', 'si']);
+    // Spec 014 (D-11): la proyección no la ve el cajero; supervisor y administrador sí ("Todas" solo el administrador).
+    expect(ROLES.map((r) => nivel('reporte.proyeccion', r))).toEqual(['no', 'si', 'si']);
   });
 
   it('el supervisor no puede cambiar los métodos de pago (AC-118) y sí ver la bitácora', () => {

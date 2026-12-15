@@ -4,7 +4,8 @@ import { paginar, type Colocado, type Elemento, type Pagina } from './paginacion
 import { NOTA_REDONDEO, type PastelImprimible, type ReporteImprimible } from './reporte-imprimible';
 
 /**
- * Renderizador pdfkit del reporte de cierre (spec 012, R-8, D-7, D-12). Reglas:
+ * Renderizador pdfkit del reporte de cierre (spec 012, R-8, D-7, D-12). Sus piezas de texto, tabla, `componer` y `planDe` las reusa el
+ * PDF de la proyección (spec 014, D-15). Reglas:
  * 1. Cada bloque se mide con el mismo layout con que se dibuja: `medir*()` devuelve los altos para `paginar` y un `dibujar()` que
  *    coloca todo con esos mismos altos.
  * 2. `ALTO_UTIL` sale de las constantes de la página (alto − márgenes); el pie queda fuera.
@@ -27,13 +28,13 @@ export const ALTO_UTIL = PAGINA_ALTO - MARGEN.arriba - MARGEN.abajo;
 export const SEPARACION = 12;
 const Y_PIE = 573;
 
-const FONDO_ENCABEZADO = '#F3F5F8';
-const FONDO_RESALTADA = '#E6ECF5';
-const LINEA_FILA = '#CBD3DE';
+export const FONDO_ENCABEZADO = '#F3F5F8';
+export const FONDO_RESALTADA = '#E6ECF5';
+export const LINEA_FILA = '#CBD3DE';
 const TAM_TABLA = 8.5;
 const TAM_REDUCIDO = 7.5;
-const TAM_NOTA = 7.5;
-const PAD_X = 4;
+export const TAM_NOTA = 7.5;
+export const PAD_X = 4;
 const FILA_MIN = 12;
 const ENCABEZADO_MIN = 13;
 
@@ -45,11 +46,11 @@ export interface BloquePdf {
 
 // ---------- texto ----------
 
-function fuente(doc: Doc, negrita: boolean, tam: number): Doc {
+export function fuente(doc: Doc, negrita: boolean, tam: number): Doc {
   return doc.font(negrita ? 'Helvetica-Bold' : 'Helvetica').fontSize(tam);
 }
 
-function altoLinea(doc: Doc, negrita: boolean, tam: number): number {
+export function altoLinea(doc: Doc, negrita: boolean, tam: number): number {
   return fuente(doc, negrita, tam).currentLineHeight(true);
 }
 
@@ -61,8 +62,8 @@ function recortar(doc: Doc, texto: string, ancho: number): string {
   return `${s.trimEnd()}…`;
 }
 
-type Alineacion = 'left' | 'right' | 'center';
-interface Estilo {
+export type Alineacion = 'left' | 'right' | 'center';
+export interface Estilo {
   negrita?: boolean;
   tam?: number;
   color?: string;
@@ -70,7 +71,7 @@ interface Estilo {
 }
 
 /** Una línea sin `width` (pdfkit no la parte ni agrega páginas), alineada a mano y centrada en el alto de la celda. */
-function linea(doc: Doc, texto: string, x: number, y: number, ancho: number, alto: number, e: Estilo = {}): void {
+export function linea(doc: Doc, texto: string, x: number, y: number, ancho: number, alto: number, e: Estilo = {}): void {
   fuente(doc, e.negrita ?? false, e.tam ?? TAM_TABLA).fillColor(e.color ?? TINTA);
   const t = recortar(doc, texto, Math.max(0, ancho - 2 * PAD_X));
   const w = doc.widthOfString(t);
@@ -79,45 +80,45 @@ function linea(doc: Doc, texto: string, x: number, y: number, ancho: number, alt
 }
 
 /** Alto de un texto que puede ocupar hasta `lineas` líneas en `ancho`. */
-function altoTexto(doc: Doc, texto: string, ancho: number, e: Estilo, lineas: number): number {
+export function altoTexto(doc: Doc, texto: string, ancho: number, e: Estilo, lineas: number): number {
   fuente(doc, e.negrita ?? false, e.tam ?? TAM_TABLA);
   return Math.min(doc.heightOfString(texto, { width: ancho }), lineas * doc.currentLineHeight(true));
 }
 
 /** Texto en varias líneas con `width` y `height` explícitos: lo que no cabe se corta con "…" (nunca invade lo de abajo). */
-function parrafo(doc: Doc, texto: string, x: number, y: number, ancho: number, alto: number, e: Estilo = {}): void {
+export function parrafo(doc: Doc, texto: string, x: number, y: number, ancho: number, alto: number, e: Estilo = {}): void {
   fuente(doc, e.negrita ?? false, e.tam ?? TAM_TABLA).fillColor(e.color ?? TINTA);
   doc.text(texto, x, y, { width: ancho, height: alto, ellipsis: true, align: e.align ?? 'left' });
 }
 
-function raya(doc: Doc, x0: number, y0: number, x1: number, y1: number, grosor: number, color: string): void {
+export function raya(doc: Doc, x0: number, y0: number, x1: number, y1: number, grosor: number, color: string): void {
   doc.save().moveTo(x0, y0).lineTo(x1, y1).lineWidth(grosor).strokeColor(color).stroke().restore();
 }
 
 // ---------- título de bloque ----------
 
-function altoTitulo(doc: Doc): number {
+export function altoTitulo(doc: Doc): number {
   return altoLinea(doc, true, 10.5) + 2 + 1 + 4;
 }
 
 /** Bold 10.5 con una línea de 1 pt debajo. */
-function titulo(doc: Doc, texto: string, x: number, y: number, ancho: number): void {
+export function titulo(doc: Doc, texto: string, x: number, y: number, ancho: number): void {
   const h = altoLinea(doc, true, 10.5);
   linea(doc, texto, x - PAD_X, y, ancho + PAD_X, h, { negrita: true, tam: 10.5 });
   raya(doc, x, y + h + 2.5, x + ancho, y + h + 2.5, 1, TINTA);
 }
 
-function altoNota(doc: Doc): number {
+export function altoNota(doc: Doc): number {
   return 3 + altoLinea(doc, false, TAM_NOTA);
 }
 
-function nota(doc: Doc, x: number, y: number, ancho: number, texto = NOTA_REDONDEO): void {
+export function nota(doc: Doc, x: number, y: number, ancho: number, texto = NOTA_REDONDEO): void {
   linea(doc, texto, x - PAD_X, y + 3, ancho + PAD_X, altoLinea(doc, false, TAM_NOTA), { tam: TAM_NOTA, color: GRIS });
 }
 
 // ---------- tablas ----------
 
-interface ColumnaTabla {
+export interface ColumnaTabla {
   ancho: number;
   align: Alineacion;
   /** Texto largo (Concepto): hasta 2 líneas con "…". */
@@ -126,7 +127,7 @@ interface ColumnaTabla {
   recortable?: boolean;
 }
 
-interface FilaTabla {
+export interface FilaTabla {
   celdas: string[];
   /** `apagada`: gris con el monto tachado (gasto cancelado); `gris`: solo gris (mes sin datos). */
   estilo?: 'total' | 'resaltada' | 'apagada' | 'gris';
@@ -136,7 +137,7 @@ interface FilaTabla {
   muestra?: keyof typeof COLOR_METODO;
 }
 
-interface LayoutTabla {
+export interface LayoutTabla {
   columnas: ColumnaTabla[];
   encabezados: string[];
   filas: FilaTabla[];
@@ -147,7 +148,7 @@ interface LayoutTabla {
 }
 
 /** Mide una tabla: elige la letra (8.5, o 7.5 para toda la tabla si una cifra no cabe) y el alto de cada fila. */
-function medirTabla(doc: Doc, columnas: ColumnaTabla[], encabezados: string[], filas: FilaTabla[]): LayoutTabla {
+export function medirTabla(doc: Doc, columnas: ColumnaTabla[], encabezados: string[], filas: FilaTabla[]): LayoutTabla {
   const cabe = (tam: number) =>
     filas.every((f) =>
       f.celdas.every((t, i) => {
@@ -166,7 +167,7 @@ function medirTabla(doc: Doc, columnas: ColumnaTabla[], encabezados: string[], f
   return { columnas, encabezados, filas, tam, altoEncabezado, altosFilas, ancho: columnas.reduce((s, c) => s + c.ancho, 0) };
 }
 
-function dibujarEncabezado(doc: Doc, t: LayoutTabla, x: number, y: number): void {
+export function dibujarEncabezado(doc: Doc, t: LayoutTabla, x: number, y: number): void {
   doc.save().rect(x, y, t.ancho, t.altoEncabezado).fill(FONDO_ENCABEZADO).restore();
   let cx = x;
   t.columnas.forEach((col, i) => {
@@ -180,7 +181,7 @@ function dibujarEncabezado(doc: Doc, t: LayoutTabla, x: number, y: number): void
 }
 
 /** Dibuja las filas `[desde, hasta)` desde `y`; devuelve el `y` final. */
-function dibujarFilas(doc: Doc, t: LayoutTabla, x: number, y: number, desde: number, hasta: number): number {
+export function dibujarFilas(doc: Doc, t: LayoutTabla, x: number, y: number, desde: number, hasta: number): number {
   for (let i = desde; i < hasta; i++) {
     const f = t.filas[i];
     const h = t.altosFilas[i];
@@ -220,9 +221,9 @@ function dibujarFilas(doc: Doc, t: LayoutTabla, x: number, y: number, desde: num
   return y;
 }
 
-const altoTabla = (t: LayoutTabla) => t.altoEncabezado + t.altosFilas.reduce((s, a) => s + a, 0);
+export const altoTabla = (t: LayoutTabla) => t.altoEncabezado + t.altosFilas.reduce((s, a) => s + a, 0);
 
-function dibujarTabla(doc: Doc, t: LayoutTabla, x: number, y: number): number {
+export function dibujarTabla(doc: Doc, t: LayoutTabla, x: number, y: number): number {
   dibujarEncabezado(doc, t, x, y);
   return dibujarFilas(doc, t, x, y + t.altoEncabezado, 0, t.filas.length);
 }
@@ -345,7 +346,7 @@ function medirDelDia(doc: Doc, r: ReporteImprimible): BloquePdf {
 }
 
 /** Una `tabla` paginable con su título (que va en `altoEncabezado`) y, opcionalmente, la nota de redondeo bajo la fila total. */
-function bloqueTabla(doc: Doc, id: string, texto: string, t: LayoutTabla, conNota: boolean): BloquePdf {
+export function bloqueTabla(doc: Doc, id: string, texto: string, t: LayoutTabla, conNota: boolean): BloquePdf {
   const hTitulo = altoTitulo(doc);
   const hNota = conNota ? altoNota(doc) : 0;
   const altosFilas = t.altosFilas.map((a, i) => (i === t.altosFilas.length - 1 ? a + hNota : a));

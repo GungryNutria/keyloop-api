@@ -1,7 +1,9 @@
 import { estadoCobranza } from './estado-cobranza';
 import { type Mes, rangoMeses, sumarMeses } from './meses';
 import {
+  celdasMatriz,
   clasificarCohorte,
+  columnasMatriz,
   type EntradaProyeccion,
   etiquetaConfianza,
   type FilaProyeccion,
@@ -9,6 +11,9 @@ import {
   proyectar,
   repartoPorMetodo,
   type ResultadoProyeccion,
+  servicioNeto,
+  type TicketIngreso,
+  totalDePrivadas,
 } from './proyeccion';
 
 /*
@@ -404,6 +409,85 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
       expect(c1).toBeLessThan(c0);
       if (c1 > 0) expect(c2).toBeLessThan(c1);
       else expect(c2).toBe(0);
+    });
+  });
+
+  describe('integración T-1b: Y en caja, total de "Todas" y matriz', () => {
+    const ticket = (extra: Partial<TicketIngreso> = {}): TicketIngreso => ({
+      ajusteCentavos: 0,
+      descuentoCentavos: 0,
+      descuentoPorTag: null,
+      renglones: [{ tipo: 'mensual', tagId: 'T1', importeCentavos: 27_000 }],
+      ...extra,
+    });
+
+    it('Y = servicio sin IVA y neto de descuento; la anualidad y la cuota de la casa cuentan completas (D-2, Q7)', () => {
+      expect(servicioNeto(ticket())).toBe(27_000);
+      expect(servicioNeto(ticket({ renglones: [{ tipo: 'anual', tagId: 'T1', importeCentavos: 99_000 }, { tipo: 'cuota_unidad', tagId: null, importeCentavos: 20_000 }] }))).toBe(119_000);
+      // Descuento del total sobre un solo renglón de servicio: cae entero en Y.
+      expect(servicioNeto(ticket({ renglones: [{ tipo: 'mensual', tagId: 'T1', importeCentavos: 9_000 }], descuentoCentavos: 1_000 }))).toBe(8_000);
+      // Con ajuste el descuento del total se reparte en proporción (9,000 de 10,000): 900 a Y.
+      expect(servicioNeto(ticket({ renglones: [{ tipo: 'mensual', tagId: 'T1', importeCentavos: 9_000 }], ajusteCentavos: 1_000, descuentoCentavos: 1_000 }))).toBe(8_100);
+      // Lo que pasa del subtotal se va a los extras (que no están aquí) y no baja Y de 0.
+      expect(servicioNeto(ticket({ renglones: [{ tipo: 'mensual', tagId: 'T1', importeCentavos: 9_000 }], descuentoCentavos: 15_000 }))).toBe(0);
+    });
+
+    it('Y: el descuento por TAG cae en los renglones de ese TAG; el ciclo escolar no es servicio', () => {
+      const renglones: TicketIngreso['renglones'] = [
+        { tipo: 'mensual', tagId: 'T1', importeCentavos: 9_000 },
+        { tipo: 'mensual', tagId: 'T2', importeCentavos: 9_000 },
+        { tipo: 'ciclo', tagId: 'T3', importeCentavos: 20_000 },
+      ];
+      expect(servicioNeto(ticket({ renglones, descuentoCentavos: 1_500, descuentoPorTag: [{ tagId: 'T1', centavos: 1_000 }, { tagId: 'T3', centavos: 500 }] }))).toBe(17_000);
+      // Del total: 1,500 sobre 38,000 de subtotal ⇒ a Y le tocan 1,500·18,000/38,000 = 711.
+      expect(servicioNeto(ticket({ renglones, descuentoCentavos: 1_500 }))).toBe(18_000 - 711);
+      // Un TAG del descuento sin renglones en el ticket no resta nada.
+      expect(servicioNeto(ticket({ renglones, descuentoCentavos: 100, descuentoPorTag: [{ tagId: 'T9', centavos: 100 }] }))).toBe(18_000);
+      expect(servicioNeto(ticket({ renglones: [{ tipo: 'ciclo', tagId: 'T3', importeCentavos: 20_000 }], descuentoCentavos: 500 }))).toBe(0);
+      expect(() => servicioNeto(ticket({ descuentoCentavos: -1 }))).toThrow(RangeError);
+      expect(() => servicioNeto(ticket({ descuentoPorTag: [{ tagId: 'T1', centavos: 1.5 }] }))).toThrow(RangeError);
+    });
+
+    it('"Todas" (D-9): suma por horizonte, confianza ponderada por X con baja estricta y reparto sumado', () => {
+      const a = proyectar(entrada([A, B, C, D, E, F, G], { yCentavos: Y_MAIN }));
+      const b = proyectar(entrada([A, E], { mezcla: { ytd: {}, anioAnterior: {} } }));
+      const vacia = proyectar(entrada([]));
+      const t = totalDePrivadas([a, b, vacia]);
+      expect(t.map((h) => h.horizonte)).toEqual([1, 2, 3]);
+      for (const h of t) {
+        const i = h.horizonte - 1;
+        expect(h.xCentavos).toBe(a.meses[i].xCentavos + b.meses[i].xCentavos);
+        expect(h.zCentavos).toBe(a.meses[i].zCentavos + b.meses[i].zCentavos);
+        expect(h.estimadoCentavos).toBe(a.meses[i].estimadoCentavos + b.meses[i].estimadoCentavos);
+        expect(h.reparto.reduce((s, x) => s + x.centavos, 0)).toBe(h.zCentavos);
+        expect(h.etiqueta).toBe(etiquetaConfianza(h.confianzaDecimas));
+      }
+      expect(t[0].yCentavos).toBe(Y_MAIN);
+      expect([t[1].yCentavos, t[2].yCentavos]).toEqual([null, null]);
+      // La privada sin cohorte (X = 0) no pesa en la confianza.
+      const ponderada = Math.round((a.meses[0].xCentavos * a.meses[0].confianzaDecimas + b.meses[0].xCentavos * b.meses[0].confianzaDecimas) / (a.meses[0].xCentavos + b.meses[0].xCentavos));
+      expect(t[0].confianzaDecimas).toBe(ponderada);
+      expect(t[1].confianzaDecimas).toBeLessThan(t[0].confianzaDecimas);
+      expect(t[2].confianzaDecimas).toBeLessThan(t[1].confianzaDecimas);
+      // "sin método" solo viene de la privada sin mezcla.
+      expect(t[0].reparto.find((s) => s.metodo === 'sin_metodo')?.centavos).toBe(b.meses[0].reparto[3].centavos);
+      expect(totalDePrivadas([vacia]).map((h) => [h.xCentavos, h.confianzaDecimas, h.reparto.map((s) => s.porcentajeDecimas)])).toEqual(
+        [1, 2, 3].map(() => [0, 0, [0, 0, 0, 0]]),
+      );
+    });
+
+    it('matriz (R-2, AC-6): 12 columnas de M−11 a M; cada celda = meses pagados en ese periodo (mensual, varios y anualidad)', () => {
+      const cols = columnasMatriz(M);
+      expect([cols.length, cols[0], cols[11]]).toEqual([12, '2026-01', '2026-12']);
+      const h = entrada([B, C, D]).historial;
+      const [b, c, d] = celdasMatriz({ ...h, pagos: [...h.pagos, { tagId: 'otro', mes: M, meses: 1, origen: 'ticket' }] }, ['B-mensual-paga-3', 'C-anual', 'D-trimestral'], cols);
+      expect(b).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3]);
+      expect(c).toEqual(new Array(12).fill(0)); // las anualidades de 2024-12 y 2025-12 quedan fuera de la ventana
+      expect(d).toEqual([0, 0, 3, 0, 0, 3, 0, 0, 3, 0, 0, 3]);
+      expect(celdasMatriz({ arranque: null, pagos: [{ tagId: 'Z', mes: '2026-05', meses: 12, origen: 'importado' }] }, ['Z', 'sin-pagos'], cols)).toEqual([
+        [0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0],
+        new Array(12).fill(0),
+      ]);
     });
   });
 });

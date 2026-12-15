@@ -353,3 +353,59 @@ export class CierreCaja extends Operativa {
   @Column('jsonb')
   resumen!: object;
 }
+
+/**
+ * Una fila del histórico de proyecciones (spec 014, R-9, D-13): corrida × privada × mes objetivo. Solo SELECT e INSERT (una corrida
+ * no se edita). Lo que el PDF de la corrida y la calibración necesitan; sin la matriz.
+ */
+@Entity('proyecciones_historial')
+export class ProyeccionHistorial extends Operativa {
+  @Column('uuid')
+  corridaId!: string;
+
+  /** Día local de la privada en que se corrió (AAAA-MM-DD). */
+  @Column('date')
+  fechaCorrida!: string;
+
+  /** Periodo objetivo (día 1). */
+  @Column('date')
+  mesObjetivo!: string;
+
+  @Column('smallint')
+  horizonte!: number;
+
+  @Column(centavos)
+  xCentavos!: number;
+
+  /** Solo en M (horizonte 1). */
+  @Column({ ...centavos, nullable: true })
+  yCentavos!: number | null;
+
+  @Column(centavos)
+  zCentavos!: number;
+
+  @Column(centavos)
+  probableCentavos!: number;
+
+  @Column(centavos)
+  rangoMinCentavos!: number;
+
+  @Column(centavos)
+  rangoMaxCentavos!: number;
+
+  @Column('smallint')
+  confianzaDecimas!: number;
+
+  @Column('jsonb')
+  conteos!: object;
+
+  @Column('jsonb')
+  mezcla!: object;
+
+  @Column('jsonb')
+  parametros!: object;
+
+  /** DV-7: privadas que la corrida "Todas" dejó fuera (sin tarifa vigente); la misma lista en cada fila de la corrida. */
+  @Column('jsonb')
+  omitidas!: { privadaId: string; nombre: string; motivo: 'SIN_TARIFA' }[];
+}
