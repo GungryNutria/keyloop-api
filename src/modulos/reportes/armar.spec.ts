@@ -1,6 +1,6 @@
 import { entradaF1, ESPERADO_F1, FECHA } from '../../../test/escenarios/reporte-f1';
 import { armarReporte } from './armar';
-import { reporteImprimible } from './pdf/reporte-imprimible';
+import { decimal, dinero, porcentaje, reporteImprimible } from './pdf/reporte-imprimible';
 
 describe('armarReporte: cifras F1 del diseño (frames 14 y 17 a 19)', () => {
   const r = armarReporte(entradaF1());
@@ -125,5 +125,12 @@ describe('reporteImprimible: un decimal solo en % y promedios; el dinero con cen
     expect(v.pagos[0]).toMatchObject({ granTotal: '$0.00', totalPorcentaje: '—' });
     expect(v.productividad.valores).toEqual(['0', '0', '0', '0.0', '$0.00']);
     expect(v.recaudacion.total.at(-1)).toBe('—');
+  });
+});
+
+describe('formato del PDF: signo en décimas y dinero', () => {
+  it('decimal() conserva el signo aunque la parte entera sea 0', () => {
+    expect([decimal(24), decimal(0), decimal(-5), decimal(-24), decimal(1000)]).toEqual(['2.4', '0.0', '-0.5', '-2.4', '100.0']);
+    expect([porcentaje(-5), porcentaje(null), dinero(-84_000), dinero(5)]).toEqual(['-0.5 %', '—', '-$840.00', '$0.05']);
   });
 });

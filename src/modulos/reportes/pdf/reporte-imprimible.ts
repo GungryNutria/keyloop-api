@@ -23,8 +23,8 @@ export function dinero(centavos: number): string {
 /** Dinero con signo explícito (`+$45.50`, `-$600.00`, `$0.00`). */
 export const dineroConSigno = (centavos: number): string => (centavos > 0 ? `+${dinero(centavos)}` : dinero(centavos));
 
-/** Décimas a texto con un decimal (`24` → `2.4`). */
-export const decimal = (decimas: number): string => `${Math.trunc(decimas / 10)}.${Math.abs(decimas % 10)}`;
+/** Décimas a texto con un decimal (`24` → `2.4`, `-5` → `-0.5`). */
+export const decimal = (decimas: number): string => `${decimas < 0 ? '-' : ''}${Math.floor(Math.abs(decimas) / 10)}.${Math.abs(decimas) % 10}`;
 
 /** `44.9 %`; nulo (total 0 o sin datos) → `—`. */
 export const porcentaje = (decimas: number | null): string => (decimas === null ? RAYA : `${decimal(decimas)} %`);
