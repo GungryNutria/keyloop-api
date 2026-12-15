@@ -187,7 +187,7 @@ describe('importación del historial de pagos (spec 015)', () => {
       { tagId: tagId('10000001'), mes: '2023-01', meses: 1, origen: 'importado' },
       { tagId: tagId('10000001'), mes: '2023-02', meses: 2, origen: 'importado' },
     ]);
-    expect(Object.keys(serie.pagos[0]).sort()).toEqual(['meses', 'mes', 'origen', 'tagId']); // sin importes, método ni ticket
+    expect(Object.keys(serie.pagos[0]).sort()).toEqual(['mes', 'meses', 'origen', 'tagId']); // sin importes, método ni ticket
 
     const antes = await foto();
     const r = await subir(await xlsx({ Historial: [ENCABEZADO, ['10000003', '2023-04', 1], ['10000003', '2023-05', 1], ['10000003', '2023-06', 1], ['10000003', '2023-07', 1]] }));
