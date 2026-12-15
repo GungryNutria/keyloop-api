@@ -178,6 +178,10 @@ export class Solicitud extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   registroDineroPor!: string | null;
 
+  /** Solo en `gasto_cancelacion` (spec 010, D-T4): el gasto que se cancela. */
+  @Column({ type: 'uuid', nullable: true })
+  gastoId!: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   resueltaPor!: string | null;
 
@@ -234,4 +238,45 @@ export class SolicitudFactura extends Operativa {
 
   @Column({ type: 'uuid', nullable: true })
   gestionadaPor!: string | null;
+}
+
+/** Gasto en efectivo de la caja (spec 010, R-1, D-4). Nunca se borra: se cancela por solicitud y conserva su folio. */
+@Entity('gastos')
+export class Gasto extends Operativa {
+  /** Consecutivo por privada (serie `gasto` de `series_folio`), desde 1. */
+  @Column({ type: 'bigint', transformer: bigintNumero })
+  folio!: number;
+
+  @Column(centavos)
+  montoCentavos!: number;
+
+  @Column('text')
+  concepto!: string;
+
+  /** Quién autorizó el gasto, como texto libre (Q2). */
+  @Column({ type: 'text', nullable: true })
+  autorizo!: string | null;
+
+  /** Quien registró el gasto (el dinero que salió de su caja). */
+  @Column('uuid')
+  usuarioId!: string;
+
+  @Column({ type: 'text', default: 'registrado' })
+  estado!: 'registrado' | 'cancelado';
+
+  @Column('text')
+  idempotencyKey!: string;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  canceladoEn!: Date | null;
+
+  /** Quien solicitó la cancelación. */
+  @Column({ type: 'uuid', nullable: true })
+  canceladoPor!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  canceladoMotivo!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  canceladoAutorizoPor!: string | null;
 }
