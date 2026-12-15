@@ -2288,7 +2288,8 @@
                 "Calles",
                 "Titulares",
                 "Vehiculos",
-                "Tags"
+                "Tags",
+                "Historial"
               ]
             }
           }
@@ -7406,6 +7407,142 @@
           "accion"
         ]
       },
+      "RangoMesesDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "desde",
+          "hasta"
+        ]
+      },
+      "ArranqueDto": {
+        "type": "object",
+        "properties": {
+          "mes": {
+            "type": "string"
+          },
+          "tickets": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "mes",
+          "tickets"
+        ]
+      },
+      "OmitidasHistorialDto": {
+        "type": "object",
+        "properties": {
+          "traslape": {
+            "type": "number"
+          },
+          "tagInexistente": {
+            "type": "number"
+          },
+          "valorInvalido": {
+            "type": "number"
+          },
+          "anteriorA2022": {
+            "type": "number"
+          },
+          "tagRepetido": {
+            "type": "number"
+          },
+          "tagInvalido": {
+            "type": "number"
+          },
+          "mesInvalido": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "traslape",
+          "tagInexistente",
+          "valorInvalido",
+          "anteriorA2022",
+          "tagRepetido",
+          "tagInvalido",
+          "mesInvalido"
+        ]
+      },
+      "HistorialResumenDto": {
+        "type": "object",
+        "properties": {
+          "rango": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RangoMesesDto"
+              }
+            ]
+          },
+          "arranque": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArranqueDto"
+              }
+            ]
+          },
+          "hastaGuardado": {
+            "type": "string",
+            "nullable": true
+          },
+          "diaInicio": {
+            "type": "number"
+          },
+          "zonaHoraria": {
+            "type": "string"
+          },
+          "nuevas": {
+            "type": "number"
+          },
+          "actualizadas": {
+            "type": "number"
+          },
+          "aCero": {
+            "type": "number"
+          },
+          "sinCambios": {
+            "type": "number"
+          },
+          "omitidas": {
+            "$ref": "#/components/schemas/OmitidasHistorialDto"
+          },
+          "tagsInexistentes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tagsInexistentesTotal": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "rango",
+          "arranque",
+          "hastaGuardado",
+          "diaInicio",
+          "zonaHoraria",
+          "nuevas",
+          "actualizadas",
+          "aCero",
+          "sinCambios",
+          "omitidas",
+          "tagsInexistentes",
+          "tagsInexistentesTotal"
+        ]
+      },
       "ResumenImportacionDto": {
         "type": "object",
         "properties": {
@@ -7477,6 +7614,9 @@
               "porTag",
               "totales"
             ]
+          },
+          "historial": {
+            "$ref": "#/components/schemas/HistorialResumenDto"
           }
         },
         "required": [

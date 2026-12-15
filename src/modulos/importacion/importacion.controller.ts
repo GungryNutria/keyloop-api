@@ -18,7 +18,7 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export class ImportacionController {
   constructor(private readonly importacion: ImportacionService) {}
 
-  /** La plantilla con las hojas Calles, Titulares, Vehiculos y Tags. */
+  /** La plantilla con las hojas Calles, Titulares, Vehiculos, Tags e Historial (spec 015). */
   @Get('plantilla')
   async plantilla(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
     res.set({ 'Content-Type': XLSX, 'Content-Disposition': 'attachment; filename="plantilla-innovaccess.xlsx"' });

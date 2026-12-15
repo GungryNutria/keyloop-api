@@ -4,7 +4,7 @@
  * Se corre FUERA de la app y fuera del repo, sobre la copia descifrada del Excel real (E-4): el archivo real y la
  * plantilla resultante no se versionan. En el repo solo se prueba con `test/fixtures/inovaccess-ficticio.xlsx`.
  *
- *   npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--ultimo-mes AAAA-MM] [--lista-correcciones <archivo.csv>]
+ *   npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--ultimo-mes AAAA-MM] [--lista-correcciones <archivo.csv>] [--solo-historial]
  *
  * Reglas [E-inf; las valida Aron en la vista previa de la importación]:
  * - `RESIDENTES` y `proveedores`: pagado hasta = primer mes con pago + MESES − 1; sin pagos queda vacío (SIN PAGO).
@@ -34,12 +34,19 @@
  * - ESTATUS (2026-11-28): CORRECTO se toma como OK [P]; un texto que no es un estatus conocido (una nota) sale vacío y va a la lista de correcciones. PUESTO: "docente o personal escolar" es docente [P]; uno desconocido sale vacío.
  * - `RESIDENTES` no trae tenencia ni nivel escolar: se usa una columna TENENCIA / NIVEL si existe y, si no, quedan vacías (no se inventa
  *   la tenencia; un dato opcional vacío no es error en la importación).
+ * - Hoja `Historial` (spec 015, D-5): por cada TAG que entró a `Tags` desde RESIDENTES (primera fila en repetidos, sin los que
+ *   gana proveedores; una celda con varios TAGs da los mismos conteos a cada uno), una fila (tag, mes, meses_pagados) por columna
+ *   de mes desde marzo 2022 con un entero de 1 a 120. Solo conteos: nunca nombre, teléfono, correo ni domicilio. Una celda con
+ *   texto, decimal, negativo o mayor que 120 no entra y va a la lista de correcciones. Con celdas válidas, el pagado hasta que
+ *   `pagadoHastaDesdeColumnas` saca del historial del TAG es el de su fila en `Tags` (una sola interpretación de las columnas).
+ *   `--solo-historial` escribe solo esa hoja (en producción los TAGs ya están importados).
  */
 import ExcelJS from 'exceljs';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { normalizarCorreo } from '../src/core/contacto';
-import { normalizarMes, sumarMeses } from '../src/core/meses';
+import { MAX_MESES_CELDA, MES_INICIO_HISTORIAL } from '../src/core/historial-pagos';
+import { compararMeses, normalizarMes, sumarMeses } from '../src/core/meses';
 import { claveAgrupacionTitular, estadoAdminDesdeEstatus, pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
 import { normalizarTexto } from '../src/core/unidad';
 
@@ -85,6 +92,8 @@ export interface Reporte {
   /** Rango de meses detectado en los encabezados de cada hoja. */
   mesesDetectados: { residentes: RangoMeses; proveedores: RangoMeses; escolares: RangoMeses };
   filasSinPagos: number;
+  /** Hoja Historial (spec 015): filas escritas, TAGs con historial, celdas que no entraron y celdas anteriores a marzo 2022. */
+  historial: { filas: number; tags: number; celdasInvalidas: number; anterioresA2022: number };
   advertencias: Advertencia[];
   correcciones: Correccion[];
 }
@@ -101,6 +110,8 @@ export interface Opciones {
   ultimoMes?: string;
   /** Mes en que termina el ciclo escolar vigente (AAAA-MM). */
   cicloFin?: string;
+  /** Escribe solo la hoja Historial (spec 015). */
+  soloHistorial?: boolean;
 }
 
 type Valor = string | number | Date | null | undefined | ExcelJS.CellValue;
@@ -218,7 +229,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
 
   const reporte: Reporte = {
     filasLeidas: { residentes: residentes.filas.length, proveedores: proveedores.filas.length, escolares: escolares.filas.length },
-    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, correosInvalidos: 0, filasConMesesAnterior: 0, mesesDetectados: { residentes: rango(residentes), proveedores: rango(proveedores), escolares: rango(escolares) }, filasSinPagos: 0, advertencias: [], correcciones: [],
+    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, correosInvalidos: 0, filasConMesesAnterior: 0, mesesDetectados: { residentes: rango(residentes), proveedores: rango(proveedores), escolares: rango(escolares) }, filasSinPagos: 0, historial: { filas: 0, tags: 0, celdasInvalidas: 0, anterioresA2022: 0 }, advertencias: [], correcciones: [],
   };
   const avisar = (h: string, fila: number, motivo: string) => reporte.advertencias.push({ hoja: h, fila, motivo });
   const corregir = (h: string, fila: number, motivo: string, tag = '') => {
@@ -244,6 +255,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   const titulares: string[][] = [];
   const vehiculosFilas: string[][] = [];
   const tagsFilas: string[][] = [];
+  const historialFilas: (string | number)[][] = [];
   const titularDe = new Map<string, string>(); // clave de agrupación -> clave externa
   const numerosVistos = new Set<string>();
   const placasVistas = new Set<string>();
@@ -287,9 +299,11 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   };
   // Los TAGs de proveedores ganan sobre los de RESIDENTES (2026-11-28): se conocen antes de leer RESIDENTES.
   const tagsDeProveedores = new Set(proveedores.filas.filter(({ v }) => primero(v, 'nombre')).flatMap(({ v }) => separarTags(primero(v, 'tag'))).filter((n) => /^\d{8}$/.test(n)));
-  const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string) => {
+  /** Escribe los TAGs de la celda en `Tags` y devuelve los que entraron. */
+  const agregarTags = (nombreHoja: string, numeroFila: number, titular: string, celdaTag: string, pagadoHasta: string | null, estatus: string, vehiculo: string): string[] => {
     const lista = separarTags(celdaTag);
-    if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG: el titular se importa sin TAG.', tag: '' }); return; }
+    const entraron: string[] = [];
+    if (lista.length === 0) { reporte.filasSinTag++; reporte.correcciones.push({ hoja: nombreHoja, fila: numeroFila, motivo: 'La fila no tiene TAG: el titular se importa sin TAG.', tag: '' }); return entraron; }
     const primer = interpretarVehiculos(vehiculo)[0];
     const placas = primer?.placas ?? '';
     // Un TAG solo en su fila, con un vehículo sin placas, se liga a ese vehículo por su marca o modelo.
@@ -301,7 +315,26 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
       numerosVistos.add(n);
       tagsFilas.push([n, titular, lista.length === 1 ? placas : '', pagadoHasta ?? '', estatus, lista.length === 1 ? marcaDelTag : '']);
       reporte.tags++;
+      entraron.push(n);
     }
+    return entraron;
+  };
+  /** Celdas de mes de una fila de RESIDENTES para la hoja Historial: entero de 1 a 120 desde marzo 2022; lo demás se corrige. */
+  const historialDe = (numeroFila: number, v: Record<string, Valor>, tags: string[]): [string, number][] => {
+    const celdas: [string, number][] = [];
+    for (const mes of residentes.meses) {
+      const crudo = texto(v[mes]);
+      if (crudo === '' || esMarcadorVacio(crudo)) continue;
+      const n = Number(crudo);
+      if (!/^\d+$/.test(crudo) || n < 1 || n > MAX_MESES_CELDA) {
+        reporte.historial.celdasInvalidas++;
+        for (const t of tags) corregir('RESIDENTES', numeroFila, `La celda de ${mes} no es un entero de 1 a ${MAX_MESES_CELDA}: no entra al historial.`, t);
+        continue;
+      }
+      if (compararMeses(mes, MES_INICIO_HISTORIAL) < 0) { reporte.historial.anterioresA2022++; continue; }
+      celdas.push([mes, n]);
+    }
+    return celdas;
   };
   const agregarVehiculos = (nombreHoja: string, numeroFila: number, titular: string, celda: string) => {
     const sinPlacasEnFila = new Map<string, number>(); // marca -> vehículos sin placas de esta celda
@@ -354,8 +387,13 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const pagadoHasta = pagadoHastaDesdeColumnas(pagos);
     if (pagadoHasta === null) reporte.filasSinPagos++;
     agregarVehiculos('RESIDENTES', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
-    agregarTags('RESIDENTES', numero, titular, primero(v, 'tag'), pagadoHasta, estatusDe('RESIDENTES', numero, primero(v, 'estatus')), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    const entraron = agregarTags('RESIDENTES', numero, titular, primero(v, 'tag'), pagadoHasta, estatusDe('RESIDENTES', numero, primero(v, 'estatus')), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    // Spec 015: solo los TAGs que entraron a Tags desde esta fila; los mismos conteos a cada uno.
+    const celdas = entraron.length > 0 ? historialDe(numero, v, entraron) : [];
+    for (const t of entraron) for (const [mes, n] of celdas) historialFilas.push([t, mes, n]);
+    if (celdas.length > 0) reporte.historial.tags += entraron.length;
   }
+  reporte.historial.filas = historialFilas.length;
 
   // proveedores: una fila por titular con todos sus TAGs.
   for (const { numero, v } of proveedores.filas) {
@@ -401,8 +439,8 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   reporte.calles = callesFilas.length;
 
   const salida = new ExcelJS.Workbook();
-  const datos: Record<string, string[][]> = { Calles: callesFilas, Titulares: titulares, Vehiculos: vehiculosFilas, Tags: tagsFilas };
-  for (const h of HOJAS) {
+  const datos: Record<string, (string | number)[][]> = { Calles: callesFilas, Titulares: titulares, Vehiculos: vehiculosFilas, Tags: tagsFilas, Historial: historialFilas };
+  for (const h of opciones.soloHistorial ? (['Historial'] as const) : HOJAS) {
     const ws = salida.addWorksheet(h);
     ws.addRow(PLANTILLA[h].columnas);
     datos[h].forEach((f) => ws.addRow(f));
@@ -419,12 +457,12 @@ export function csvCorrecciones(lista: Correccion[]): string {
 async function main(): Promise<void> {
   const [entrada, salida, ...resto] = process.argv.slice(2);
   if (!entrada || !salida) {
-    console.error('Uso: npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--ultimo-mes AAAA-MM] [--lista-correcciones <archivo.csv>]');
+    console.error('Uso: npx ts-node scripts/convertir-inovaccess.ts <entrada.xlsx> <plantilla-keyloop.xlsx> [--ciclo-fin AAAA-MM] [--ultimo-mes AAAA-MM] [--lista-correcciones <archivo.csv>] [--solo-historial]');
     process.exit(1);
   }
   const i = resto.indexOf('--ciclo-fin');
   const u = resto.indexOf('--ultimo-mes');
-  const { plantilla, reporte } = await convertir(readFileSync(entrada), { cicloFin: i >= 0 ? resto[i + 1] : undefined, ultimoMes: u >= 0 ? resto[u + 1] : undefined });
+  const { plantilla, reporte } = await convertir(readFileSync(entrada), { cicloFin: i >= 0 ? resto[i + 1] : undefined, ultimoMes: u >= 0 ? resto[u + 1] : undefined, soloHistorial: resto.includes('--solo-historial') });
   writeFileSync(salida, plantilla);
   const j = resto.indexOf('--lista-correcciones');
   if (j >= 0 && resto[j + 1]) writeFileSync(resto[j + 1], csvCorrecciones(reporte.correcciones));

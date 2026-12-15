@@ -76,6 +76,26 @@ export class Importacion extends Operativa {
   confirmadaEn!: Date | null;
 }
 
+/**
+ * Historial de pagos importado del Excel (spec 015, D-1): meses pagados por TAG y mes, solo conteos. Sin DELETE (D-2): una
+ * celda retirada queda en 0, así que todo lector filtra `mesesPagados > 0` o usa `pagosPorPeriodo`.
+ */
+@Entity('historial_pagos_importado')
+export class HistorialPagoImportado extends Operativa {
+  @Column('uuid')
+  tagId!: string;
+
+  /** Día 1 del mes (AAAA-MM-01). */
+  @Column('date')
+  mes!: string;
+
+  @Column('smallint')
+  mesesPagados!: number;
+
+  @Column('uuid')
+  importacionId!: string;
+}
+
 /** Solo inserción: ver la migración de la bitácora (grants y trigger). */
 @Entity('bitacora')
 export class Bitacora {
