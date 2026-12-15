@@ -38,6 +38,8 @@ export interface CorridaGuardada {
   fechaCorrida: string;
   /** Una o varias (corrida "Todas"), por nombre; cada una con sus 3 filas en orden de horizonte. */
   privadas: { nombre: string; filas: FilaGuardada[] }[];
+  /** DV-7: nombres de las privadas que la corrida "Todas" dejó fuera por no tener tarifa vigente (guardados en la corrida). */
+  omitidas: string[];
 }
 
 export interface MetaImpresion {
@@ -55,6 +57,8 @@ export interface MesImprimible {
 export interface ProyeccionImprimible {
   info: { titulo: string };
   encabezado: { titulo: string; subtitulo: string; corrida: string; periodos: string };
+  /** DV-7: "No incluidas: …" en la primera página si la corrida "Todas" omitió privadas; nulo si no. */
+  aviso: string | null;
   indicadores: string[];
   meses: MesImprimible[];
   reparto: { titulo: string; total: string; segmentos: { metodo: MetodoGrafica; etiqueta: string; monto: string; porcentaje: string; centavos: number }[] };
@@ -94,7 +98,8 @@ const confianzaTexto = (decimas: number) => `${porcentaje(decimas)} (${NIVEL[eti
 
 export function proyeccionImprimible(c: CorridaGuardada, meta: MetaImpresion): ProyeccionImprimible {
   if (c.privadas.length === 0) throw new RangeError('la corrida no tiene privadas');
-  const varias = c.privadas.length > 1;
+  // Con omitidas la corrida fue "Todas" aunque solo quede una privada: se imprime como tal (total y tabla por privada).
+  const varias = c.privadas.length > 1 || c.omitidas.length > 0;
   const porPrivada = c.privadas.map((p) => p.filas.map(aMes));
   const etiquetas = porPrivada[0].map((m) => mesCorto(m.mes));
   // Una privada: sus meses; varias: el total por horizonte (D-9).
@@ -158,6 +163,7 @@ export function proyeccionImprimible(c: CorridaGuardada, meta: MetaImpresion): P
       corrida: `Corrida del ${fechaCorta(c.fechaCorrida)}`,
       periodos: `${etiquetas[0]} a ${etiquetas[etiquetas.length - 1]}`,
     },
+    aviso: c.omitidas.length > 0 ? `No incluidas: ${c.omitidas.map((n) => `${n} (sin tarifa vigente)`).join(', ')}.` : null,
     indicadores: INDICADORES,
     meses: mesesImprimibles,
     reparto: { titulo: `Lo pendiente (Z) de ${etiquetas[0]} por método`, total: dinero(m0.zCentavos), segmentos },

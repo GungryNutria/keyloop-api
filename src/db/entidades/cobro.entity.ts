@@ -404,4 +404,8 @@ export class ProyeccionHistorial extends Operativa {
 
   @Column('jsonb')
   parametros!: object;
+
+  /** DV-7: privadas que la corrida "Todas" dejó fuera (sin tarifa vigente); la misma lista en cada fila de la corrida. */
+  @Column('jsonb')
+  omitidas!: { privadaId: string; nombre: string; motivo: 'SIN_TARIFA' }[];
 }

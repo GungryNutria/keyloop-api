@@ -7,7 +7,7 @@ import { hoyEnZona } from '../../comun/hoy';
 import type { ModalidadCobro } from '../../core/casa';
 import { nivel } from '../../core/matriz';
 import { compararMeses, diferenciaMeses, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, sumarMeses } from '../../core/meses';
-import { tarifaVigente } from '../../core/precios';
+import { type Tarifa as TarifaVigente, tarifaVigente } from '../../core/precios';
 import {
   celdasMatriz, clasificarCohorte, columnasMatriz, etiquetaConfianza, type MontosPorMetodo, proyectar, type ResultadoProyeccion, servicioNeto, totalDePrivadas,
 } from '../../core/proyeccion';
@@ -21,8 +21,8 @@ import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from '.
 import { renderizarProyeccion } from './pdf/renderizador';
 import { filasPorCasa, filasPorTag, mezclaMetodos, seriePorCasa, ticketsIngreso } from './consultas';
 import type {
-  ConsultaHistorialProyeccionesDto, CorrerProyeccionDto, FilaHistorialProyeccionDto, HistorialProyeccionesDto, MatrizProyeccionDto, ProyeccionDto,
-  ProyeccionPrivadaDto,
+  ConsultaHistorialProyeccionesDto, CorrerProyeccionDto, FilaHistorialProyeccionDto, HistorialProyeccionesDto, MatrizProyeccionDto, PrivadaOmitidaDto,
+  ProyeccionDto, ProyeccionPrivadaDto,
 } from './proyecciones.dto';
 
 /** Rango máximo del histórico: acota la lectura de tickets para lo cobrado real. */
@@ -67,7 +67,18 @@ export class ProyeccionesService {
     const ids = alcance === 'todas' ? s.privadas : [s.privadaActivaId as string];
     const privadas = await this.m.find(Privada, { where: { id: In(ids) }, order: { nombre: 'ASC' } });
     const corridas: Corrida[] = [];
-    for (const p of privadas) corridas.push(await this.calcular(p, alcance === 'privada'));
+    const omitidas: PrivadaOmitidaDto[] = [];
+    for (const p of privadas) {
+      const fecha = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+      const tarifa = tarifaVigente(await this.m.find(Tarifa, { where: { privadaId: p.id } }), fecha);
+      if (tarifa) corridas.push(await this.calcular(p, fecha, tarifa, alcance === 'privada'));
+      // DV-7: en "Todas" la privada sin tarifa se omite y se avisa; sola, o si ninguna tiene, 422.
+      else if (alcance === 'todas') omitidas.push({ privadaId: p.id, nombre: p.nombre, motivo: 'SIN_TARIFA' });
+      else throw new ErrorApi(422, 'SIN_TARIFA', `La privada ${p.nombre} no tiene una tarifa vigente.`, { detalles: { privadaId: p.id } });
+    }
+    if (corridas.length === 0 && omitidas.length > 0) {
+      throw new ErrorApi(422, 'SIN_TARIFA', 'Ninguna privada tiene una tarifa vigente.', { detalles: { privadaIds: omitidas.map((o) => o.privadaId) } });
+    }
 
     const corridaId = randomUUID();
     await this.m.insert(
@@ -76,7 +87,7 @@ export class ProyeccionesService {
         filasDeCorrida({
           fecha: c.fecha, mes: c.mes, diaInicioPeriodo: c.privada.diaInicioPeriodo, zonaHoraria: c.privada.zonaHoraria, modalidad: c.privada.modalidadCobro as ModalidadCobro,
           tarifaMensual: c.tarifaMensual, anualidadMesesCobrados: c.anualidadMesesCobrados, mezcla: c.mezcla, resultado: c.resultado,
-        }).map((f) => ({ ...f, empresaId: s.empresaId, privadaId: c.privada.id, corridaId, creadoPor: s.usuarioId })),
+        }).map((f) => ({ ...f, omitidas, empresaId: s.empresaId, privadaId: c.privada.id, corridaId, creadoPor: s.usuarioId })),
       ),
     );
 
@@ -86,19 +97,17 @@ export class ProyeccionesService {
       privadas: corridas.map((c) => this.aDto(c)),
       total: alcance === 'todas' ? totalDePrivadas(corridas.map((c) => c.resultado)) : null,
       matriz: corridas[0]?.matriz ?? null,
+      omitidas,
     };
   }
 
-  private async calcular(p: Privada, conMatriz: boolean): Promise<Corrida> {
+  private async calcular(p: Privada, fecha: Fecha, tarifa: TarifaVigente, conMatriz: boolean): Promise<Corrida> {
     const tz = p.zonaHoraria;
-    const fecha = hoyEnZona(tz, this.config.keyloopHoy);
     const dia = p.diaInicioPeriodo;
     const modalidad = p.modalidadCobro as ModalidadCobro;
     const mes = periodoDe(fecha, dia);
     const inicio = inicioPeriodo(mes, dia);
     const fin = inicioPeriodo(sumarMeses(mes, 1), dia);
-    const tarifa = tarifaVigente(await this.m.find(Tarifa, { where: { privadaId: p.id } }), fecha);
-    if (!tarifa) throw new ErrorApi(422, 'SIN_TARIFA', `La privada ${p.nombre} no tiene una tarifa vigente.`, { detalles: { privadaId: p.id } });
     const tarifaMensual = modalidad === 'por_unidad' ? (tarifa.mensualUnidad ?? 0) : tarifa.mensualResidente;
 
     const filas = modalidad === 'por_unidad' ? await filasPorCasa(this.m, p.id, inicio, fin, tz) : await filasPorTag(this.m, p.id, inicio, fin, tz);
@@ -220,13 +229,14 @@ export class ProyeccionesService {
     const ahora = new Date();
     const corrida: CorridaGuardada = {
       fechaCorrida: filas[0].fechaCorrida,
+      omitidas: filas[0].omitidas.map((o) => o.nombre),
       privadas: privadas.map((p) => ({ nombre: p.nombre, filas: filas.filter((f) => f.privadaId === p.id) as unknown as FilaGuardada[] })),
     };
     const imprimible = proyeccionImprimible(corrida, {
       generadoEl: { fecha: ahora.toLocaleDateString('en-CA', { timeZone: tz }), hora: new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ahora) },
       generadoPor: usuario?.nombre ?? '',
     });
-    const quien = privadas.length > 1 ? 'todas' : slug(privadas[0].nombre);
+    const quien = privadas.length > 1 || corrida.omitidas.length > 0 ? 'todas' : slug(privadas[0].nombre);
     return { datos: await renderizarProyeccion(imprimible), nombre: `proyeccion-${quien}-${corrida.fechaCorrida}.pdf` };
   }
 }

@@ -9894,6 +9894,28 @@
           "filas"
         ]
       },
+      "PrivadaOmitidaDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "SIN_TARIFA"
+            ]
+          },
+          "privadaId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "motivo",
+          "privadaId",
+          "nombre"
+        ]
+      },
       "ProyeccionDto": {
         "type": "object",
         "properties": {
@@ -9928,6 +9950,12 @@
                 "$ref": "#/components/schemas/MatrizProyeccionDto"
               }
             ]
+          },
+          "omitidas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivadaOmitidaDto"
+            }
           }
         },
         "required": [
@@ -9935,7 +9963,8 @@
           "alcance",
           "privadas",
           "total",
-          "matriz"
+          "matriz",
+          "omitidas"
         ]
       },
       "FilaHistorialProyeccionDto": {

@@ -58,15 +58,15 @@ describe('migración histórico de proyecciones (spec 014)', () => {
       const fila = async (cambios: Record<string, unknown> = {}) => {
         const v = {
           mes_objetivo: '2026-12-01', horizonte: 1, x_centavos: 27000, y_centavos: 35000, z_centavos: 18000, probable_centavos: 16000,
-          rango_min_centavos: 43000, rango_max_centavos: 53000, confianza_decimas: 500, parametros: '{"version": 1}', ...cambios,
+          rango_min_centavos: 43000, rango_max_centavos: 53000, confianza_decimas: 500, parametros: '{"version": 1}', omitidas: '[]', ...cambios,
         };
         await db.query('SAVEPOINT p');
         try {
           await db.query(
             `INSERT INTO proyecciones_historial (empresa_id, privada_id, corrida_id, fecha_corrida, mes_objetivo, horizonte, x_centavos, y_centavos, z_centavos,
-               probable_centavos, rango_min_centavos, rango_max_centavos, confianza_decimas, conteos, mezcla, parametros)
-             VALUES ($1, $2, $3, '2026-12-05', $4, $5, $6, $7, $8, $9, $10, $11, $12, '{}', '{}', $13)`,
-            [innovaccess, norte, corrida, v.mes_objetivo, v.horizonte, v.x_centavos, v.y_centavos, v.z_centavos, v.probable_centavos, v.rango_min_centavos, v.rango_max_centavos, v.confianza_decimas, v.parametros],
+               probable_centavos, rango_min_centavos, rango_max_centavos, confianza_decimas, conteos, mezcla, parametros, omitidas)
+             VALUES ($1, $2, $3, '2026-12-05', $4, $5, $6, $7, $8, $9, $10, $11, $12, '{}', '{}', $13, $14)`,
+            [innovaccess, norte, corrida, v.mes_objetivo, v.horizonte, v.x_centavos, v.y_centavos, v.z_centavos, v.probable_centavos, v.rango_min_centavos, v.rango_max_centavos, v.confianza_decimas, v.parametros, v.omitidas],
           );
           await db.query('RELEASE SAVEPOINT p');
           return 'ok';
@@ -88,6 +88,7 @@ describe('migración histórico de proyecciones (spec 014)', () => {
       expect(await fila({ mes_objetivo: '2027-02-01', confianza_decimas: 1001 })).toBe('23514');
       expect(await fila({ mes_objetivo: '2027-02-02' })).toBe('23514');
       expect(await fila({ mes_objetivo: '2027-02-01', parametros: '{"version": 2}' })).toBe('23514');
+      expect(await fila({ mes_objetivo: '2027-02-01', omitidas: '{}' })).toBe('23514'); // DV-7: omitidas es un arreglo
       expect(await fila()).toBe('23505');
     } finally {
       await db.query('ROLLBACK');

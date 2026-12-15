@@ -163,6 +163,16 @@ export class MatrizProyeccionDto {
   filas!: FilaMatrizDto[];
 }
 
+/** Una privada que la corrida "Todas" dejó fuera (DV-7): no entra ni en `privadas` ni en `total`. */
+export class PrivadaOmitidaDto {
+  privadaId!: string;
+  nombre!: string;
+  /** `SIN_TARIFA`: sin tarifa vigente a la fecha de la corrida. */
+  // El plugin de Swagger emite un literal único como `string` a secas: el enum se declara para que keyloop-web tipe el motivo.
+  @ApiProperty({ enum: ['SIN_TARIFA'] })
+  motivo!: 'SIN_TARIFA';
+}
+
 export class ProyeccionDto {
   /** Id de la corrida: con él se pide el PDF y se ubica en el histórico. */
   corridaId!: string;
@@ -173,6 +183,8 @@ export class ProyeccionDto {
   total!: TotalHorizonteDto[] | null;
   /** Solo en `privada` (Q6). */
   matriz!: MatrizProyeccionDto | null;
+  /** Solo en `todas` (DV-7): las privadas sin tarifa vigente, por nombre; en `privada` siempre vacío (sin tarifa es 422 `SIN_TARIFA`). */
+  omitidas!: PrivadaOmitidaDto[];
 }
 
 /** Una fila del histórico: lo proyectado en una corrida para un mes y lo cobrado en caja en ese periodo (calibración, R-9). */

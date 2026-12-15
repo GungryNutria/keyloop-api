@@ -1,7 +1,7 @@
 import { barrasAgrupadas, GRIS, muestraSerie, pastel, type SerieBarras } from '../../reportes/pdf/graficas';
 import {
-  altoLinea, altoTabla, altoTexto, altoTitulo, ANCHO_UTIL, bloqueTabla, type BloquePdf, componer, dibujarTabla, linea, medirTabla, nuevoDocumento, PAD_X,
-  parrafo, TAM_NOTA, titulo,
+  altoLinea, altoTabla, altoTexto, altoTitulo, ANCHO_UTIL, bloqueTabla, type BloquePdf, componer, dibujarTabla, FONDO_RESALTADA, linea, medirTabla,
+  nuevoDocumento, PAD_X, parrafo, TAM_NOTA, titulo,
 } from '../../reportes/pdf/renderizador';
 import type { ProyeccionImprimible } from './proyeccion-imprimible';
 
@@ -21,19 +21,34 @@ const SERIES: SerieBarras[] = [
 ];
 const HUECO = 18;
 
-/** P0: título y privada a la izquierda; corrida y meses a la derecha. */
+/** Alto máximo del aviso de omitidas: con muchas, lo que no cabe se corta con "…" (P0 nunca desborda). */
+const LINEAS_AVISO = 4;
+const PAD_AVISO = 4;
+
+/**
+ * P0: título y privada a la izquierda; corrida y meses a la derecha. Abajo, si la corrida "Todas" omitió privadas (DV-7), el aviso
+ * "No incluidas: …" resaltado: va dentro de P0 para que siempre salga en la primera página, con su alto medido para `paginar`.
+ */
 function medirEncabezado(doc: Doc, r: ProyeccionImprimible): BloquePdf {
   const hTitulo = altoLinea(doc, true, 15);
   const hSub = altoLinea(doc, false, 9);
-  const alto = hTitulo + 2 + hSub;
+  const altoCabecera = hTitulo + 2 + hSub;
+  const anchoAviso = ANCHO_UTIL - 2 * PAD_X;
+  const hTextoAviso = r.aviso ? altoTexto(doc, r.aviso, anchoAviso, { negrita: true, tam: 9 }, LINEAS_AVISO) : 0;
+  const hAviso = r.aviso ? 6 + hTextoAviso + 2 * PAD_AVISO : 0;
   const mitad = ANCHO_UTIL / 2;
   return {
-    elemento: { tipo: 'bloque', id: 'P0', alto },
+    elemento: { tipo: 'bloque', id: 'P0', alto: altoCabecera + hAviso },
     dibujar(d, x, y) {
       linea(d, r.encabezado.titulo, x - PAD_X, y, mitad, hTitulo, { negrita: true, tam: 15 });
-      linea(d, r.encabezado.subtitulo, x - PAD_X, y + alto - hSub, mitad, hSub, { tam: 9, color: GRIS });
-      linea(d, r.encabezado.corrida, x + mitad, y + alto - 2 * hSub - 2, mitad + PAD_X, hSub, { negrita: true, tam: 9, align: 'right' });
-      linea(d, r.encabezado.periodos, x + mitad, y + alto - hSub, mitad + PAD_X, hSub, { tam: 9, color: GRIS, align: 'right' });
+      linea(d, r.encabezado.subtitulo, x - PAD_X, y + altoCabecera - hSub, mitad, hSub, { tam: 9, color: GRIS });
+      linea(d, r.encabezado.corrida, x + mitad, y + altoCabecera - 2 * hSub - 2, mitad + PAD_X, hSub, { negrita: true, tam: 9, align: 'right' });
+      linea(d, r.encabezado.periodos, x + mitad, y + altoCabecera - hSub, mitad + PAD_X, hSub, { tam: 9, color: GRIS, align: 'right' });
+      if (r.aviso) {
+        const ya = y + altoCabecera + 6;
+        d.save().rect(x, ya, ANCHO_UTIL, hTextoAviso + 2 * PAD_AVISO).fill(FONDO_RESALTADA).restore();
+        parrafo(d, r.aviso, x + PAD_X, ya + PAD_AVISO, anchoAviso, hTextoAviso, { negrita: true, tam: 9 });
+      }
     },
   };
 }

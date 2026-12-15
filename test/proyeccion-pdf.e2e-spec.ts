@@ -49,11 +49,20 @@ function privada(nombre: string, e: EntradaProyeccion): CorridaGuardada['privada
 }
 
 const CASOS: [string, CorridaGuardada][] = [
-  ['una privada por TAG (300 TAGs)', { fechaCorrida: '2026-12-05', privadas: [privada('Demo Norte', entrada(300, 7))] }],
-  ['por casa, sin mezcla de métodos (sin método asignado)', { fechaCorrida: '2026-12-05', privadas: [privada('Demo Norte', entrada(40, 3, { modalidad: 'por_unidad', tarifaMensual: 20_000, mezcla: { ytd: {}, anioAnterior: {} } }))] }],
-  ['cohorte vacía (nada pendiente)', { fechaCorrida: '2026-12-05', privadas: [privada('Demo Sur', entrada(0, 1, { yCentavos: 0 }))] }],
+  ['una privada por TAG (300 TAGs)', { fechaCorrida: '2026-12-05', omitidas: [], privadas: [privada('Demo Norte', entrada(300, 7))] }],
+  ['por casa, sin mezcla de métodos (sin método asignado)', { fechaCorrida: '2026-12-05', omitidas: [], privadas: [privada('Demo Norte', entrada(40, 3, { modalidad: 'por_unidad', tarifaMensual: 20_000, mezcla: { ytd: {}, anioAnterior: {} } }))] }],
+  ['cohorte vacía (nada pendiente)', { fechaCorrida: '2026-12-05', omitidas: [], privadas: [privada('Demo Sur', entrada(0, 1, { yCentavos: 0 }))] }],
   ['Todas con 45 privadas (la tabla por privada se parte)', {
     fechaCorrida: '2026-12-05',
+    omitidas: [],
+    privadas: Array.from({ length: 45 }, (_, i) => privada(`Privada Demo ${String(i + 1).padStart(2, '0')} con un nombre largo de ejemplo`, entrada(20 + i, 11 + i))),
+  }],
+  // DV-7: "Todas" con una sola privada calculada y otra sin tarifa (aviso en la primera página).
+  ['Todas con una privada omitida (sin tarifa)', { fechaCorrida: '2026-12-05', omitidas: ['Demo Sur'], privadas: [privada('Demo Norte', entrada(300, 7))] }],
+  // DV-7 al límite: 45 privadas y 60 omitidas de nombre largo (el aviso se corta con "…" sin desbordar P0).
+  ['Todas con 45 privadas y 60 omitidas', {
+    fechaCorrida: '2026-12-05',
+    omitidas: Array.from({ length: 60 }, (_, i) => `Privada Omitida ${String(i + 1).padStart(2, '0')} con un nombre largo de ejemplo`),
     privadas: Array.from({ length: 45 }, (_, i) => privada(`Privada Demo ${String(i + 1).padStart(2, '0')} con un nombre largo de ejemplo`, entrada(20 + i, 11 + i))),
   }],
 ];
@@ -105,6 +114,12 @@ describe('PDF ejecutivo de la proyección: invariantes (spec 014, AC-10, R-8)', 
       }
     });
 
+    it('el aviso de omitidas (DV-7) sale solo en la primera página y solo si la corrida omitió privadas', () => {
+      const avisos = paginas.map((p) => p.lineas.filter((l) => l.texto.startsWith('No incluidas:')).length);
+      expect(avisos.slice(1).every((n) => n === 0)).toBe(true);
+      expect(avisos[0]).toBe(corrida.omitidas.length > 0 ? 1 : 0);
+    });
+
     it('trae indicadores, confianza, reparto y supuestos; un decimal solo en porcentajes (H-8); sin NaN ni undefined', () => {
       const todo = paginas.map((p) => p.texto).join('\n');
       for (const t of ['Indicadores por mes', 'Recaudación teórica (X)', 'Cobrado en caja (Y)', 'Pendiente teórico (Z)', 'Estimado (Y + probable)', 'Confianza', 'Quiénes entran', 'Supuestos', 'no es X menos Y']) {
@@ -128,6 +143,14 @@ describe('PDF ejecutivo de la proyección: invariantes (spec 014, AC-10, R-8)', 
       expect(segs.reduce((s, x) => s + x.centavos, 0)).toBe(c.privadas[0].filas[0].zCentavos);
       expect(Number(segs.find((s) => s.metodo === 'transferencia')?.porcentaje.replace(' %', ''))).toBeGreaterThanOrEqual(50);
     }
+  });
+
+  it('DV-7: el aviso nombra cada omitida "(sin tarifa vigente)" y la corrida se imprime como "Todas" aunque quede una privada', () => {
+    const r = proyeccionImprimible(CASOS[4][1], META);
+    expect(r.aviso).toBe('No incluidas: Demo Sur (sin tarifa vigente).');
+    expect(r.encabezado.subtitulo).toBe('Todas las privadas (1)');
+    expect(r.privadas).toEqual([expect.arrayContaining(['Demo Norte'])]);
+    expect(proyeccionImprimible(CASOS[0][1], META).aviso).toBeNull();
   });
 
   it('"Todas": la tabla por privada lleva su total y la confianza total baja mes a mes (D-9, R-7)', () => {

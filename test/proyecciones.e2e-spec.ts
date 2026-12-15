@@ -118,7 +118,7 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     const r = await x.e.api('super.norte').post(`${V}/proyecciones`, {});
     expect(r.status).toBe(201);
     expect(await x.foto()).toEqual(antes); // B-1, B-2: solo lectura de la cobranza
-    expect([r.body.alcance, r.body.total, r.body.privadas.length]).toEqual(['privada', null, 1]);
+    expect([r.body.alcance, r.body.total, r.body.privadas.length, r.body.omitidas]).toEqual(['privada', null, 1, []]);
     const p = r.body.privadas[0];
     expect(p).toMatchObject({ nombre: 'Demo Norte', modalidad: 'por_tag', fechaCorrida: '2026-12-05', diaInicioPeriodo: 1, mes: '2026-12', tarifaMensualCentavos: 9000 });
     expect(p.conteos).toMatchObject({
@@ -186,7 +186,7 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
   it('AC-8, D-9: "Todas" (admin) = cada privada por nombre + total, sin matriz; cada privada guarda sus filas', async () => {
     const r = await x.e.api('admin.demo').post(`${V}/proyecciones`, { alcance: 'todas' });
     expect(r.status).toBe(201);
-    expect([r.body.alcance, r.body.matriz, r.body.privadas.map((p: { nombre: string }) => p.nombre)]).toEqual(['todas', null, ['Demo Norte', 'Demo Sur']]);
+    expect([r.body.alcance, r.body.matriz, r.body.privadas.map((p: { nombre: string }) => p.nombre), r.body.omitidas]).toEqual(['todas', null, ['Demo Norte', 'Demo Sur'], []]);
     const [norte, sur] = r.body.privadas;
     expect(sur.meses.map((m: { xCentavos: number }) => m.xCentavos)).toEqual([0, 0, 0]); // Demo Sur no tiene residentes
     expect(r.body.total.map((t: { horizonte: number; xCentavos: number }) => [t.horizonte, t.xCentavos])).toEqual(norte.meses.map((m: { horizonte: number; xCentavos: number }) => [m.horizonte, m.xCentavos]));
@@ -198,6 +198,66 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     // El histórico es de la privada activa: el supervisor de Norte no ve las filas de Sur.
     const h = await x.e.api('super.norte').get(`${V}/proyecciones/historial`);
     expect(h.body.filas.filter((f: { corridaId: string }) => f.corridaId === r.body.corridaId)).toHaveLength(3);
+  });
+
+  it('DV-7: "Todas" omite y avisa la privada sin tarifa (201, persistido, aviso en el PDF); ninguna con tarifa o "privada" sin tarifa: 422', async () => {
+    const { e, db } = x;
+    const { norte, sur } = e.ids.privadas;
+    const filas = async (corridaId: string) => (await db.query('SELECT privada_id, omitidas FROM proyecciones_historial WHERE corrida_id = $1', [corridaId])).rows;
+    const cuantas = async () => Number((await db.query('SELECT count(*) AS n FROM proyecciones_historial')).rows[0].n);
+    // Sin tarifa vigente = todas sus tarifas empiezan después de hoy (2026-12-05); se regresan al final.
+    const sinTarifa = (ids: string[], dias: number) => db.query('UPDATE tarifas SET vigente_desde = vigente_desde + $2::int WHERE privada_id = ANY ($1)', [ids, dias]);
+    await sinTarifa([sur], 36500);
+    try {
+      const r = await e.api('admin.demo').post(`${V}/proyecciones`, { alcance: 'todas' });
+      expect(r.status).toBe(201);
+      expect(r.body.privadas.map((p: { nombre: string }) => p.nombre)).toEqual(['Demo Norte']);
+      expect(r.body.omitidas).toEqual([{ privadaId: sur, nombre: 'Demo Sur', motivo: 'SIN_TARIFA' }]);
+      // Totales sin Sur: los de Norte, campo a campo.
+      const [norteDto] = r.body.privadas;
+      expect(r.body.total.map((t: Record<string, unknown>) => [t.horizonte, t.xCentavos, t.yCentavos, t.zCentavos, t.estimadoCentavos, t.confianzaDecimas])).toEqual(
+        norteDto.meses.map((m: Record<string, unknown>) => [m.horizonte, m.xCentavos, m.yCentavos, m.zCentavos, m.estimadoCentavos, m.confianzaDecimas]),
+      );
+      // Persistido: solo filas de Norte, cada una con la lista de omitidas (lo que lee el PDF).
+      const guardadas = await filas(r.body.corridaId);
+      expect(guardadas).toHaveLength(3);
+      expect(guardadas.every((f: { privada_id: string }) => f.privada_id === norte)).toBe(true);
+      for (const f of guardadas) expect(f.omitidas).toEqual([{ privadaId: sur, nombre: 'Demo Sur', motivo: 'SIN_TARIFA' }]);
+      const d = await e.api('admin.demo').get(`${V}/proyecciones/${r.body.corridaId}/pdf`).buffer(true).parse((res, cb) => {
+        const trozos: Buffer[] = [];
+        res.on('data', (c: Buffer) => trozos.push(c));
+        res.on('end', () => cb(null, Buffer.concat(trozos)));
+      });
+      expect([d.status, d.headers['content-disposition']]).toEqual([200, 'attachment; filename="proyeccion-todas-2026-12-05.pdf"']);
+      const paginas = paginasPdf(d.body as Buffer);
+      expect(paginas[0].texto).toContain('No incluidas: Demo Sur (sin tarifa vigente).');
+      expect(paginas.slice(1).some((p) => p.texto.includes('No incluidas:'))).toBe(false);
+
+      // "privada" no cambia: la activa sin tarifa es 422, sin guardar nada.
+      await e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: sur });
+      try {
+        const antes = await cuantas();
+        const sola = await e.api('admin.demo').post(`${V}/proyecciones`, { alcance: 'privada' });
+        expect([sola.status, sola.body.codigo, sola.body.detalles]).toEqual([422, 'SIN_TARIFA', { privadaId: sur }]);
+        expect(await cuantas()).toBe(antes);
+      } finally {
+        await e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: norte });
+      }
+
+      // Ninguna con tarifa: 422, sin guardar nada.
+      await sinTarifa([norte], 36500);
+      try {
+        const antes = await cuantas();
+        const ninguna = await e.api('admin.demo').post(`${V}/proyecciones`, { alcance: 'todas' });
+        expect([ninguna.status, ninguna.body.codigo]).toEqual([422, 'SIN_TARIFA']);
+        expect([...ninguna.body.detalles.privadaIds].sort()).toEqual([norte, sur].sort());
+        expect(await cuantas()).toBe(antes);
+      } finally {
+        await sinTarifa([norte], -36500);
+      }
+    } finally {
+      await sinTarifa([sur], -36500);
+    }
   });
 
   it('AC-10, R-8: PDF ejecutivo de la corrida guardada (A4 apaisado, sin escribir); 404 ajena o inexistente, 400 id inválido, 403 cajero', async () => {
