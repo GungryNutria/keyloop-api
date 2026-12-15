@@ -182,6 +182,10 @@ export class Solicitud extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   gastoId!: string | null;
 
+  /** Solo en `cierre_ajuste` (spec 011, D-T4): el cierre cuyo saldo se ajusta; el ajuste acumulado va en `montoCentavos`. */
+  @Column({ type: 'uuid', nullable: true })
+  cierreId!: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   resueltaPor!: string | null;
 
@@ -279,4 +283,73 @@ export class Gasto extends Operativa {
 
   @Column({ type: 'uuid', nullable: true })
   canceladoAutorizoPor!: string | null;
+}
+
+/**
+ * Cierre de caja de un día local y privada (spec 011, R-1, D-4, D-5). Sin estado: la fila existe solo si el día está cerrado. Las cifras
+ * cumplen las fórmulas por CHECK; `resumen` es el snapshot congelado al cerrar (no cambia con un ajuste ni con movimientos posteriores).
+ */
+@Entity('cierres_caja')
+export class CierreCaja extends Operativa {
+  /** Día calendario local de la privada (AAAA-MM-DD). */
+  @Column('date')
+  fecha!: string;
+
+  @Column(centavos)
+  saldoInicialCentavos!: number;
+
+  @Column(centavos)
+  efectivoCobradoCentavos!: number;
+
+  @Column(centavos)
+  gastosEfectivoCentavos!: number;
+
+  @Column(centavos)
+  esperadoCentavos!: number;
+
+  @Column(centavos)
+  contadoCentavos!: number;
+
+  @Column(centavos)
+  diferenciaCentavos!: number;
+
+  @Column(centavos)
+  retiroBancoCentavos!: number;
+
+  @Column(centavos)
+  saldoCalculadoCentavos!: number;
+
+  /** Ajuste acumulado (D-6): el saldo a continuar es el saldo calculado más este ajuste. */
+  @Column({ ...centavos, default: 0 })
+  ajusteSaldoCentavos!: number;
+
+  /** De aquí se arrastra el saldo inicial del día siguiente (D-13), no de `resumen`. */
+  @Column({ ...centavos, name: 'saldo_a_continuar_centavos' })
+  saldoAContinuarCentavos!: number;
+
+  @Column({ type: 'text', nullable: true })
+  observaciones!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  motivoAjuste!: string | null;
+
+  /** Quien pidió el ajuste (el supervisor de la solicitud, o el administrador que lo aplicó directo). */
+  @Column({ type: 'uuid', nullable: true })
+  ajusteSolicitadoPor!: string | null;
+
+  /** El administrador que aplicó o autorizó el ajuste. */
+  @Column({ type: 'uuid', nullable: true })
+  ajusteAutorizoPor!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  ajustadoEn!: Date | null;
+
+  @Column('uuid')
+  cerradoPor!: string;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  cerradoEn!: Date;
+
+  @Column('jsonb')
+  resumen!: object;
 }

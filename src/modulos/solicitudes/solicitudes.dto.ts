@@ -68,9 +68,18 @@ export class GastoSolicitudDto {
   estado!: 'registrado' | 'cancelado';
 }
 
+/** Spec 011 (API-4): el cierre de una solicitud `cierre_ajuste`. */
+export class CierreAjusteSolicitudDto {
+  cierreId!: string;
+  cierreFecha!: string;
+  saldoCalculadoCentavos!: number;
+  /** El ajuste acumulado que quedaría al autorizarla (saldo correcto − saldo calculado), no un incremento sobre el ajuste anterior. */
+  ajusteCentavos!: number;
+}
+
 export class SolicitudDto {
   id!: string;
-  tipo!: 'anulacion' | 'descuento_libre' | 'activacion_reposicion' | 'gasto_cancelacion';
+  tipo!: 'anulacion' | 'descuento_libre' | 'activacion_reposicion' | 'gasto_cancelacion' | 'cierre_ajuste';
   estado!: 'pendiente' | 'aprobada' | 'rechazada';
   ticketId!: string | null;
   ticketFolio!: number | null;
@@ -78,12 +87,14 @@ export class SolicitudDto {
   ticketEstado!: string | null;
   tagId!: string | null;
   tagNumero!: string | null;
-  /** En `descuento_libre`: el monto descontado, en centavos. */
+  /** En `descuento_libre`: el monto descontado, en centavos; en `cierre_ajuste`, el ajuste acumulado (igual que `cierreAjuste.ajusteCentavos`). */
   montoCentavos!: number | null;
   /** Solo en `descuento_libre`: alcance y, si es por TAG, cuánto se descontó a cada uno. */
   descuento!: DescuentoSolicitudDto | null;
   /** Solo en `gasto_cancelacion` (spec 010): el gasto que se cancela al aprobar; nulo en los demás tipos. */
   gasto!: GastoSolicitudDto | null;
+  /** Solo en `cierre_ajuste` (spec 011): el cierre y el ajuste; nulo en los demás tipos. */
+  cierreAjuste!: CierreAjusteSolicitudDto | null;
   motivo!: string;
   solicitadaPor!: PersonaDto;
   resueltaPor!: PersonaDto | null;

@@ -4,9 +4,11 @@ import { ErrorApi } from '../../comun/error-api';
 import { normalizarMes } from '../../core/meses';
 import { type Accion, puede, puedeAutorizar } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Gasto, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { CierreCaja, Gasto, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { aplicarAjusteAprobado } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
+import { candadoCierreExclusivo } from '../gastos/cierre-del-dia';
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
@@ -21,8 +23,8 @@ const MOTIVO_REQUERIDO = (mensaje: string) => new ErrorApi(422, 'MOTIVO_REQUERID
 const lleno = (x: string | undefined): x is string => typeof x === 'string' && x.trim() !== '';
 const LINEAS_DE_TAG = ['mensual', 'anual', 'ciclo'];
 const primerDia = (m: string | null): string | null => (m ? `${m}-01` : null);
-/** Tipos cuya autorización exige además su propia acción de la matriz (011 agrega `cierre_ajuste` → `cierre.modificar`). */
-const ACCION_DEL_TIPO: Partial<Record<string, Accion>> = { gasto_cancelacion: 'gasto.cancelar' };
+/** Tipos cuya autorización exige además su propia acción de la matriz; `cierre_ajuste` → `cierre.modificar`: solo el administrador (spec 011, D-T5). */
+const ACCION_DEL_TIPO: Partial<Record<string, Accion>> = { gasto_cancelacion: 'gasto.cancelar', cierre_ajuste: 'cierre.modificar' };
 
 /** Solicitudes de anulación (y las de activación de reposición que quedaron de antes de la 003), con la regla de dos personas (REQ-51, REQ-72, REQ-86, D-4). */
 @Injectable()
@@ -213,6 +215,7 @@ export class SolicitudesService {
     const tickets = await this.m.find(Ticket, { where: { id: In(filas.map((f) => f.ticketId).filter((x): x is string => !!x)) } });
     const tags = await this.m.find(Tag, { where: { id: In(filas.map((f) => f.tagId).filter((x): x is string => !!x)) } });
     const gastos = await this.m.find(Gasto, { where: { id: In(filas.map((f) => f.gastoId).filter((x): x is string => !!x)) } });
+    const cierres = await this.m.find(CierreCaja, { where: { id: In(filas.map((f) => f.cierreId).filter((x): x is string => !!x)) } });
     const persona = (id: string | null) => (id ? { id, nombre: usuarios.find((u) => u.id === id)?.nombre ?? '' } : null);
     // El efecto por TAG de las anulaciones pendientes, calculado igual que al solicitarlas; si otro ticket posterior la bloquea, queda vacío.
     const regresos = new Map<string, RegresoDto[]>();
@@ -243,10 +246,15 @@ export class SolicitudesService {
       const g = gastos.find((x) => x.id === f.gastoId);
       return g ? { id: g.id, folio: g.folio, montoCentavos: g.montoCentavos, concepto: g.concepto, estado: g.estado } : null;
     };
+    // Spec 011 (API-4): el cierre de un `cierre_ajuste`; `ajusteCentavos` es el ajuste acumulado que quedaría, no un incremento.
+    const cierreAjuste = (f: Solicitud): SolicitudDto['cierreAjuste'] => {
+      const c = cierres.find((x) => x.id === f.cierreId);
+      return c ? { cierreId: c.id, cierreFecha: c.fecha, saldoCalculadoCentavos: c.saldoCalculadoCentavos, ajusteCentavos: f.montoCentavos as number } : null;
+    };
     return filas.map((f): SolicitudDto => ({
       id: f.id, tipo: f.tipo as SolicitudDto['tipo'], estado: f.estado as SolicitudDto['estado'], ticketId: f.ticketId,
       ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, ticketEstado: tickets.find((t) => t.id === f.ticketId)?.estado ?? null,
-      tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null, montoCentavos: f.montoCentavos, descuento: descuento(f), gasto: gasto(f),
+      tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null, montoCentavos: f.montoCentavos, descuento: descuento(f), gasto: gasto(f), cierreAjuste: cierreAjuste(f),
       motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
       resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
       regresos: regresos.get(f.id) ?? [],
@@ -284,10 +292,14 @@ export class SolicitudesService {
   }
 
   async aprobar(id: string, dto: AprobarDto): Promise<SolicitudDto> {
+    // Spec 011 (D-7): el candado exclusivo `cierre:` va antes de cualquier bloqueo de fila, incluida la solicitud FOR UPDATE de `paraResolver`.
+    const previa = await this.m.findOneBy(Solicitud, { id, privadaId: this.privadaId });
+    if (previa?.tipo === 'cierre_ajuste') await candadoCierreExclusivo(this.m, this.privadaId);
     const sol = await this.paraResolver(id, dto.credenciales);
     if (sol.tipo === 'activacion_reposicion') throw ACTIVACION_RETIRADA();
     if (sol.tipo === 'anulacion') await this.anular(sol);
     if (sol.tipo === 'gasto_cancelacion') await cancelarGastoAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
+    if (sol.tipo === 'cierre_ajuste') await aplicarAjusteAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
     await this.cerrar(sol, 'aprobada', null);
     if (sol.tipo === 'descuento_libre') {
       // Spec 006 (R-5): el cobro ya se hizo con el descuento; aprobar solo cierra la solicitud y lo deja en la bitácora.

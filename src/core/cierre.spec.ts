@@ -1,4 +1,4 @@
-import { ajustarSaldo, calcularCierre, construirResumen, saldoInicialDelDia, validarFechaCierre, type CifrasCierre } from './cierre';
+import { ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, saldoInicialDelDia, validarFechaCierre, type CifrasCierre } from './cierre';
 import { ErrorNegocio } from './errores';
 
 const falla = (f: () => unknown): ErrorNegocio => {
@@ -57,23 +57,30 @@ describe('cierre de caja: fórmulas (spec 011, R-2, D-1)', () => {
     expect(calcularCierre({ ...base, retiroBanco: 515_463 }).saldoCalculado).toBe(0);
   });
 
-  it('montos: enteros de centavos; negativos solo en saldo inicial y ajuste', () => {
-    for (const campo of ['efectivoCobrado', 'gastosEfectivo', 'contado', 'retiroBanco'] as const) {
+  it('montos capturados: enteros de centavos no negativos → MONTO_INVALIDO (422); el ajuste puede ser negativo', () => {
+    for (const campo of ['contado', 'retiroBanco'] as const) {
       expect(falla(() => calcularCierre({ ...base, [campo]: -1 })).detalles).toEqual({ campo });
       expect(falla(() => calcularCierre({ ...base, [campo]: 1.5 })).codigo).toBe('MONTO_INVALIDO');
     }
-    expect(falla(() => calcularCierre({ ...base, saldoInicial: 0.1 })).detalles).toEqual({ campo: 'saldoInicial' });
     expect(falla(() => calcularCierre({ ...base, ajusteSaldo: Number.NaN })).detalles).toEqual({ campo: 'ajusteSaldo' });
     expect(falla(() => calcularCierre({ ...base, contado: Number.MAX_SAFE_INTEGER + 1 })).codigo).toBe('MONTO_INVALIDO');
+  });
+
+  it('D-13: los montos que salen de la base (efectivo, gastos, saldo inicial) inválidos son RangeError (500), no 422', () => {
+    for (const campo of ['efectivoCobrado', 'gastosEfectivo'] as const) {
+      expect(() => calcularCierre({ ...base, [campo]: -1 })).toThrow(RangeError);
+      expect(() => calcularCierre({ ...base, [campo]: 1.5 })).toThrow(RangeError);
+    }
+    expect(() => calcularCierre({ ...base, saldoInicial: 0.1 })).toThrow(RangeError);
   });
 });
 
 describe('ajuste de saldo (D-6)', () => {
   const c = calcularCierre({ ...base, retiroBanco: 400_000 });
 
-  it('fija el ajuste y recalcula el saldo a continuar sin tocar el resto', () => {
+  it('fija el ajuste, recalcula el saldo a continuar sin tocar el resto y devuelve el motivo recortado (D-13)', () => {
     const a = ajustarSaldo(c, -15_463, ' redondeo de caja ');
-    expect(a).toEqual({ ...c, ajusteSaldo: -15_463, saldoAContinuar: 100_000 });
+    expect(a).toEqual({ cifras: { ...c, ajusteSaldo: -15_463, saldoAContinuar: 100_000 }, motivo: 'redondeo de caja' });
     expect(c.ajusteSaldo).toBe(0);
   });
 
@@ -147,8 +154,10 @@ describe('saldo inicial arrastrado (R-3, D-2)', () => {
     expect(arrastre('2026-12-07', [dia('2026-12-07')])).toThrow('fuera de rango');
     expect(arrastre('2026-12-07', [dia('2026-12-05'), dia('2026-12-05')])).toThrow('repetido');
     expect(arrastre('2026-12-07', [dia('2026-12-31x')])).toThrow(RangeError);
-    expect(falla(arrastre('2026-12-07', [dia('2026-12-05', -1)])).codigo).toBe('MONTO_INVALIDO');
-    expect(falla(arrastre('2026-12-07', [dia('2026-12-05', 0, 1.5)])).codigo).toBe('MONTO_INVALIDO');
+    // D-13: el arrastre sale de la base; un monto inválido es RangeError (500).
+    expect(arrastre('2026-12-07', [dia('2026-12-05', -1)])).toThrow(RangeError);
+    expect(arrastre('2026-12-07', [dia('2026-12-05', 0, 1.5)])).toThrow(RangeError);
+    expect(() => saldoInicialDelDia('2026-12-07', { tipo: 'arrastre', ultimoCierre: { fecha: '2026-12-04', saldoAContinuar: 0.5 }, diasSinCerrar: [] })).toThrow(RangeError);
     expect(() => saldoInicialDelDia('2026-12-07', { tipo: 'arrastre', ultimoCierre: { fecha: 'x', saldoAContinuar: 0 }, diasSinCerrar: [] })).toThrow(RangeError);
     expect(() => saldoInicialDelDia('2026-12-7', { tipo: 'captura', saldoInicial: 0 })).toThrow(RangeError);
   });
@@ -186,7 +195,42 @@ describe('snapshot resumen versionado (D-5)', () => {
     expect(arma({ saldoInicial: { ...saldoInicial, centavos: 1 } })).toThrow('saldo inicial');
     expect(arma({ fecha: '07/12/2026' })).toThrow(RangeError);
     expect(arma({ tickets: [{ id: 'x', folio: 1, metodo: 'cheque' as never, totalCentavos: 1 }] })).toThrow('método desconocido');
-    expect(arma({ tickets: [{ ...tickets[0], totalCentavos: -1 }] })).toThrow(ErrorNegocio);
-    expect(arma({ gastos: [{ ...gastos[0], montoCentavos: 0.5 }] })).toThrow(ErrorNegocio);
+    expect(arma({ tickets: [{ ...tickets[0], totalCentavos: -1 }] })).toThrow(RangeError);
+    expect(arma({ gastos: [{ ...gastos[0], montoCentavos: 0.5 }] })).toThrow(RangeError);
+  });
+});
+
+describe('movimientos posteriores al cierre (D-5, D-12, R-7)', () => {
+  const mov = (tipo: 'ticket_anulado' | 'ticket_cobrado' | 'gasto_cancelado', folio: number, metodo: 'efectivo' | 'tarjeta' | 'transferencia' | null, montoCentavos: number, en: string) =>
+    ({ tipo, folio, metodo, montoCentavos, en, hora: en.slice(11, 16) });
+
+  it('AC-5: anulado en efectivo resta, cobrado en efectivo suma, gasto cancelado suma; otros métodos en $0.00; orden cronológico', () => {
+    const d = deltaPosterior(115_463, [
+      mov('gasto_cancelado', 15, null, 4_000, '2026-12-08T03:10:00.000Z'),
+      mov('ticket_anulado', 1287, 'efectivo', 9_000, '2026-12-08T03:05:00.000Z'),
+      mov('ticket_cobrado', 1290, 'tarjeta', 7_500, '2026-12-08T03:20:00.000Z'),
+      mov('ticket_cobrado', 1289, 'efectivo', 12_000, '2026-12-08T03:20:00.000Z'),
+      mov('ticket_anulado', 1280, 'transferencia', 5_000, '2026-12-08T03:30:00.000Z'),
+    ]);
+    expect(d.movimientos.map((x) => [x.tipo, x.folio, x.efectoCentavos, x.hora])).toEqual([
+      ['ticket_anulado', 1287, -9_000, '03:05'],
+      ['gasto_cancelado', 15, 4_000, '03:10'],
+      ['ticket_cobrado', 1289, 12_000, '03:20'],
+      ['ticket_cobrado', 1290, 0, '03:20'],
+      ['ticket_anulado', 1280, 0, '03:30'],
+    ]);
+    expect([d.efectoCentavos, d.saldoConMovimientosCentavos]).toEqual([7_000, 122_463]);
+  });
+
+  it('sin movimientos: efecto 0 y el saldo calculado tal cual (no el saldo a continuar con ajuste)', () => {
+    expect(deltaPosterior(-500, [])).toEqual({ movimientos: [], efectoCentavos: 0, saldoConMovimientosCentavos: -500 });
+  });
+
+  it('D-13: datos de la base inválidos son RangeError', () => {
+    expect(() => deltaPosterior(0.5, [])).toThrow(RangeError);
+    expect(() => deltaPosterior(0, [mov('ticket_anulado', 1, 'efectivo', -1, 'x')])).toThrow(RangeError);
+    expect(() => deltaPosterior(0, [mov('ticket_cobrado', 1, null, 1, 'x')])).toThrow('método desconocido');
+    expect(() => deltaPosterior(0, [mov('ticket_cobrado', 1, 'cheque' as never, 1, 'x')])).toThrow('método desconocido');
+    expect(() => deltaPosterior(0, [mov('otro' as never, 1, 'efectivo', 1, 'x')])).toThrow('movimiento desconocido');
   });
 });
