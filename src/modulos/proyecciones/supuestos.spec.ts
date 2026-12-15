@@ -1,5 +1,5 @@
 import type { FuenteMezcla } from '../../core/proyeccion';
-import { type FilaSupuestos, supuestosDeCorrida } from './supuestos';
+import { type FilaSupuestos, supuestosDeCorrida, supuestosDeResultado } from './supuestos';
 
 /** Variantes de los supuestos de la corrida (spec 014, R-8): las mismas frases del PDF y de `ProyeccionDto.supuestos`. */
 
@@ -61,5 +61,35 @@ describe('supuestosDeCorrida (spec 014, R-8)', () => {
 
   it('sin privadas no hay supuestos que armar', () => {
     expect(() => supuestosDeCorrida([], false)).toThrow(RangeError);
+  });
+});
+
+describe('supuestosDeResultado (respuesta de correr(), regla "varias" del PDF)', () => {
+  const SINGULAR = 'Cada mes es el periodo de cobro que inicia el día 15.';
+  const VARIAS = 'Cada mes es el periodo de cobro de cada privada, anclado a su día de inicio.';
+  const OMITIDA = { privadaId: 'p-sur', nombre: 'Demo Sur', motivo: 'SIN_TARIFA' };
+
+  it('una privada sola: las 6 frases en singular, las mismas que supuestosDeCorrida', () => {
+    const r = supuestosDeResultado([[fila({ dia: 15 }), fila({ dia: 15 })]], []);
+    expect(r).toEqual(supuestosDeCorrida([fila({ dia: 15 })], false));
+    expect(r).toHaveLength(6);
+    expect(r[5]).toBe(SINGULAR);
+  });
+
+  it('DV-7: "Todas" con una privada y una omitida se lee como "varias", igual que su PDF', () => {
+    const r = supuestosDeResultado([[fila({ dia: 15 })]], [OMITIDA]);
+    expect(r).toEqual(supuestosDeCorrida([fila({ dia: 15 })], true));
+    expect(r[5]).toBe(VARIAS);
+  });
+
+  it('dos privadas sin omitidas: "varias", con la primera fila de cada una', () => {
+    const r = supuestosDeResultado([[fila({ modalidad: 'por_unidad' })], [fila({ fuente: 'sin_historial' })]], []);
+    expect(r[3]).toBe('Reparto de lo pendiente: 50 % por transferencia fijo y el otro 50 % según la mezcla de cada privada.');
+    expect(r[5]).toBe(VARIAS);
+  });
+
+  it('sin privadas calculadas: [] (sin RangeError)', () => {
+    expect(supuestosDeResultado([], [])).toEqual([]);
+    expect(supuestosDeResultado([], [OMITIDA])).toEqual([]);
   });
 });

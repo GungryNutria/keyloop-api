@@ -19,7 +19,7 @@ import { slug } from '../reportes/reportes.service';
 import { filasDeCorrida } from './corrida';
 import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from './pdf/proyeccion-imprimible';
 import { renderizarProyeccion } from './pdf/renderizador';
-import { supuestosDeCorrida } from './supuestos';
+import { supuestosDeResultado } from './supuestos';
 import { filasPorCasa, filasPorTag, mezclaMetodos, seriePorCasa, ticketsIngreso } from './consultas';
 import type {
   ConsultaHistorialProyeccionesDto, CorrerProyeccionDto, FilaHistorialProyeccionDto, HistorialProyeccionesDto, MatrizProyeccionDto, PrivadaOmitidaDto,
@@ -100,8 +100,7 @@ export class ProyeccionesService {
       total: alcance === 'todas' ? totalDePrivadas(corridas.map((c) => c.resultado)) : null,
       matriz: corridas[0]?.matriz ?? null,
       omitidas,
-      // Las mismas frases que el PDF de esta corrida, con su misma regla de "varias" (con omitidas es "Todas" aunque quede una).
-      supuestos: corridas.length === 0 ? [] : supuestosDeCorrida(filas.map((f) => f[0]), corridas.length > 1 || omitidas.length > 0),
+      supuestos: supuestosDeResultado(filas, omitidas),
     };
   }
 

@@ -31,3 +31,12 @@ export function supuestosDeCorrida(primeras: FilaSupuestos[], varias: boolean): 
     varias ? 'Cada mes es el periodo de cobro de cada privada, anclado a su día de inicio.' : `Cada mes es el periodo de cobro que inicia el día ${primera.parametros.diaInicioPeriodo}.`,
   ];
 }
+
+/**
+ * Los supuestos de la respuesta de `correr()`, con la misma regla de "varias" que el PDF (`proyeccionImprimible`): más de una privada
+ * o alguna omitida (DV-7), aunque quede una sola. Sin privadas calculadas no hay supuestos.
+ */
+export function supuestosDeResultado(filasPorPrivada: FilaSupuestos[][], omitidas: readonly unknown[]): string[] {
+  if (filasPorPrivada.length === 0) return [];
+  return supuestosDeCorrida(filasPorPrivada.map((f) => f[0]), filasPorPrivada.length > 1 || omitidas.length > 0);
+}
