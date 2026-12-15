@@ -2896,6 +2896,118 @@
           "Residente"
         ]
       }
+    },
+    "/api/v1/gastos": {
+      "post": {
+        "operationId": "GastosController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearGastoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GastoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gastos"
+        ]
+      },
+      "get": {
+        "operationId": "GastosController_listar_v1",
+        "parameters": [
+          {
+            "name": "dia",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "registrado",
+                "cancelado"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaGastosDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gastos"
+        ]
+      }
+    },
+    "/api/v1/gastos/{id}/solicitar-cancelacion": {
+      "post": {
+        "operationId": "GastosController_solicitarCancelacion_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarCancelacionGastoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelacionSolicitadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gastos"
+        ]
+      }
     }
   },
   "info": {
@@ -6551,6 +6663,37 @@
           "tags"
         ]
       },
+      "GastoSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "registrado",
+              "cancelado"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "montoCentavos",
+          "concepto",
+          "estado"
+        ]
+      },
       "PersonaDto": {
         "type": "object",
         "properties": {
@@ -6576,7 +6719,8 @@
             "enum": [
               "activacion_reposicion",
               "descuento_libre",
-              "anulacion"
+              "anulacion",
+              "gasto_cancelacion"
             ],
             "type": "string"
           },
@@ -6618,6 +6762,15 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/DescuentoSolicitudDto"
+              }
+            ]
+          },
+          "gasto": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GastoSolicitudDto"
               }
             ]
           },
@@ -6668,6 +6821,7 @@
           "tagNumero",
           "montoCentavos",
           "descuento",
+          "gasto",
           "motivo",
           "solicitadaPor",
           "resueltaPor",
@@ -7839,6 +7993,151 @@
         },
         "required": [
           "contrasena"
+        ]
+      },
+      "CrearGastoDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "maximum": 9007199254740991
+          },
+          "concepto": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "autorizo": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "montoCentavos",
+          "concepto"
+        ]
+      },
+      "CancelacionGastoDto": {
+        "type": "object",
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "solicitadaPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "en",
+          "solicitadaPor",
+          "autorizoPor",
+          "motivo"
+        ]
+      },
+      "GastoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "autorizo": {
+            "type": "string",
+            "nullable": true
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "registrado",
+              "cancelado"
+            ]
+          },
+          "registradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "creadoEn": {
+            "type": "string"
+          },
+          "cancelacion": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CancelacionGastoDto"
+              }
+            ]
+          },
+          "solicitudCancelacionId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "montoCentavos",
+          "concepto",
+          "autorizo",
+          "estado",
+          "registradoPor",
+          "creadoEn",
+          "cancelacion",
+          "solicitudCancelacionId"
+        ]
+      },
+      "ListaGastosDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GastoDto"
+            }
+          }
+        },
+        "required": [
+          "dia",
+          "totalCentavos",
+          "items"
+        ]
+      },
+      "SolicitarCancelacionGastoDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "CancelacionSolicitadaDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "solicitudId"
         ]
       }
     }

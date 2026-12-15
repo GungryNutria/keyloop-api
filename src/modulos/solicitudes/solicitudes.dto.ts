@@ -59,9 +59,18 @@ export class DescuentoSolicitudDto {
   tags!: DescuentoTagSolicitudDto[];
 }
 
+/** Spec 010: el gasto de una solicitud `gasto_cancelacion`. */
+export class GastoSolicitudDto {
+  id!: string;
+  folio!: number;
+  montoCentavos!: number;
+  concepto!: string;
+  estado!: 'registrado' | 'cancelado';
+}
+
 export class SolicitudDto {
   id!: string;
-  tipo!: 'anulacion' | 'descuento_libre' | 'activacion_reposicion';
+  tipo!: 'anulacion' | 'descuento_libre' | 'activacion_reposicion' | 'gasto_cancelacion';
   estado!: 'pendiente' | 'aprobada' | 'rechazada';
   ticketId!: string | null;
   ticketFolio!: number | null;
@@ -73,6 +82,8 @@ export class SolicitudDto {
   montoCentavos!: number | null;
   /** Solo en `descuento_libre`: alcance y, si es por TAG, cuánto se descontó a cada uno. */
   descuento!: DescuentoSolicitudDto | null;
+  /** Solo en `gasto_cancelacion` (spec 010): el gasto que se cancela al aprobar; nulo en los demás tipos. */
+  gasto!: GastoSolicitudDto | null;
   motivo!: string;
   solicitadaPor!: PersonaDto;
   resueltaPor!: PersonaDto | null;
