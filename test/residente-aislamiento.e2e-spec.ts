@@ -83,7 +83,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     const vacias = [
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
-      'bitacora', 'gastos', 'cierres_caja',
+      'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
@@ -96,8 +96,11 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
          VALUES ($1, $2, '2026-01-01', 0, 0, 0, 0, 0, 0, 0, 0, 0, $3, '{"version": 1}')`,
         [innovaccess, norte, ids.usuarios['super.norte']],
       );
+      // Spec 015 (D-1): una celda del historial importado del TAG de la propia Ana, que el residente tampoco debe ver.
+      const [{ id: imp }] = await m.query("INSERT INTO importaciones (empresa_id, privada_id, archivo_nombre, archivo_sha256, creada_por) VALUES ($1, $2, 'h.xlsx', 'x', $3) RETURNING id", [innovaccess, norte, ids.usuarios['admin.demo']]);
+      await m.query("INSERT INTO historial_pagos_importado (empresa_id, privada_id, tag_id, mes, meses_pagados, importacion_id) VALUES ($1, $2, $3, '2023-01-01', 1, $4)", [innovaccess, norte, ids.tags['norte:10000003'], imp]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });
