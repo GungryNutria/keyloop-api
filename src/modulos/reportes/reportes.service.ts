@@ -1,0 +1,111 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
+import { hoyEnZona } from '../../comun/hoy';
+import { deltaPosterior, type ResumenCierreV1 } from '../../core/cierre';
+import type { Fecha } from '../../core/meses';
+import type { Metodo } from '../../core/tipos';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
+import { movimientosPosteriores } from '../cierres/movimientos';
+import { armarReporte } from './armar';
+import { datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, productividadDelDia } from './consultas';
+import { renderizarReporte } from './pdf/renderizador';
+import { reporteImprimible } from './pdf/reporte-imprimible';
+import type { EfectivoEnCajaDto, ReporteCierreDto } from './reportes.dto';
+
+/** `HH:mm` de un instante en la zona de la privada. */
+const horaLocal = (d: Date, tz: string): string => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+/** `AAAA-MM-DD` de un instante en la zona de la privada. */
+const fechaLocal = (d: Date, tz: string): Fecha => d.toLocaleDateString('en-CA', { timeZone: tz });
+
+/**
+ * Reporte de cierre de caja (spec 012): siempre se recalcula en vivo (D-8). Del cierre (011) solo sale "Efectivo en caja" y, en vivo,
+ * sus movimientos posteriores. El PDF se arma con estos mismos datos (R-9: una sola fuente).
+ */
+@Injectable()
+export class ReportesService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  private get m() {
+    return this.contexto.manager();
+  }
+
+  async cierre(fecha: Fecha | undefined): Promise<ReporteCierreDto> {
+    const privadaId = this.contexto.sesion().privadaActivaId as string;
+    const privada = await this.m.findOneByOrFail(Privada, { id: privadaId });
+    const tz = privada.zonaHoraria;
+    const hoy = hoyEnZona(tz, this.config.keyloopHoy);
+    const dia = fecha ?? hoy;
+    if (dia > hoy) throw new ErrorApi(422, 'FECHA_FUTURA', 'No se puede consultar un día futuro.', { detalles: { fecha: dia, hoy } });
+    const ytdDesde = `${dia.slice(0, 4)}-01-01`;
+
+    const empresa = await this.m.findOneBy(Empresa, { id: privada.empresaId });
+    const desde = await datosDesde(this.m, privadaId, tz);
+    const ingresos = await ingresosPorDia(this.m, privadaId, tz, ytdDesde, dia);
+    const gastos = await gastosPorDia(this.m, privadaId, tz, ytdDesde, dia);
+    const prod = await productividadDelDia(this.m, privadaId, tz, dia);
+    const delDia = await gastosDelDia(this.m, privadaId, tz, dia);
+    const cierre = await this.m.findOneBy(CierreCaja, { privadaId, fecha: dia });
+
+    return armarReporte({
+      fecha: dia,
+      hoy,
+      privada: { id: privada.id, nombre: privada.nombre },
+      empresa: empresa?.nombre ?? '',
+      zonaHoraria: tz,
+      metodosActivos: privada.metodosPagoActivos as Metodo[],
+      datosDesde: desde,
+      ingresosPorDia: ingresos,
+      gastosPorDia: gastos,
+      horas: prod.horas,
+      clientesAtendidos: prod.clientesAtendidos,
+      gastosDelDia: delDia,
+      efectivoEnCaja: cierre ? await this.efectivoEnCaja(cierre, privadaId, tz) : null,
+    });
+  }
+
+  /** PDF A4 apaisado con los mismos datos que la pantalla. */
+  async pdf(fecha: Fecha | undefined): Promise<{ datos: Buffer; nombre: string }> {
+    const reporte = await this.cierre(fecha);
+    const usuario = await this.m.findOneBy(Usuario, { id: this.contexto.sesion().usuarioId });
+    const ahora = new Date();
+    const imprimible = reporteImprimible(reporte, {
+      generadoEl: { fecha: fechaLocal(ahora, reporte.zonaHoraria), hora: horaLocal(ahora, reporte.zonaHoraria) },
+      generadoPor: usuario?.nombre ?? '',
+    });
+    return { datos: await renderizarReporte(imprimible), nombre: `reporte-cierre-${slug(reporte.privada.nombre)}-${reporte.fecha}.pdf` };
+  }
+
+  private async efectivoEnCaja(c: CierreCaja, privadaId: string, tz: string): Promise<EfectivoEnCajaDto> {
+    const resumen = c.resumen as unknown as ResumenCierreV1;
+    const snapshot = { ticketIds: resumen.tickets.map((t) => t.id), gastoIds: resumen.gastos.map((g) => g.id), cerradoEn: c.cerradoEn };
+    const delta = deltaPosterior(c.saldoCalculadoCentavos, await movimientosPosteriores(this.m, privadaId, tz, c.fecha, snapshot));
+    const quien = await this.m.findOneBy(Usuario, { id: c.cerradoPor });
+    return {
+      cerradoPor: { id: c.cerradoPor, nombre: quien?.nombre ?? '' },
+      cerradoEn: c.cerradoEn.toISOString(),
+      horaCierre: horaLocal(c.cerradoEn, tz),
+      saldoInicialCentavos: c.saldoInicialCentavos,
+      efectivoCobradoCentavos: c.efectivoCobradoCentavos,
+      gastosEfectivoCentavos: c.gastosEfectivoCentavos,
+      retiroBancoCentavos: c.retiroBancoCentavos,
+      saldoCalculadoCentavos: c.saldoCalculadoCentavos,
+      ajusteSaldoCentavos: c.ajusteSaldoCentavos,
+      saldoAContinuarCentavos: c.saldoAContinuarCentavos,
+      contadoCentavos: c.contadoCentavos,
+      diferenciaCentavos: c.diferenciaCentavos,
+      movimientosPosteriores: delta.movimientos.length,
+      efectoPosteriorCentavos: delta.efectoCentavos,
+    };
+  }
+}
+
+/** `Demo Norte` → `demo-norte` (sin acentos ni símbolos), para el nombre del archivo. */
+export function slug(texto: string): string {
+  return texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'privada';
+}

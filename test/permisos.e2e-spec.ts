@@ -57,6 +57,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     // Spec 011: el corte del día (sin escribir nada); ajustar un cierre que no existe ⇒ 404. El cajero recibe 403 en ambas (Q4).
     'cierre.dia': ['get', `${V}/cierres/dia`],
     'cierre.modificar': ['post', `${V}/cierres/00000000-0000-4000-8000-000000000001/ajuste`, { ajusteCentavos: 100, motivo: 'x' }],
+    // Spec 012: el reporte de cierre (de hoy, sin escribir nada). El cajero recibe 403 (D-9, Q4).
+    'reporte.cierre': ['get', `${V}/reportes/cierre`],
     // Spec 014 (D-11): el histórico de proyecciones (sin escribir nada). El cajero recibe 403.
     'reporte.proyeccion': ['get', `${V}/proyecciones/historial`],
   };

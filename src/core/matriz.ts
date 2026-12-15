@@ -47,6 +47,8 @@ export const MATRIZ = {
   'panel.exportar': ['no', 'si', 'si'],
   'privada.elegir': ['asignadas', 'asignadas', 'empresa'],
   'reportes.ver': ['turno', 'dia-mes', 'todo'],
+  // Reporte de cierre (spec 012, D-9/Q4): el cajero no lo ve; supervisor y administrador ven DÍA, MTD y YTD.
+  'reporte.cierre': ['no', 'si', 'si'],
   // Proyección de ingresos (spec 014, D-11): el cajero no la ve; "Todas" exige además nivel empresa en `privada.elegir` (admin).
   'reporte.proyeccion': ['no', 'si', 'si'],
   'factura.gestionar': ['si', 'si', 'si'],

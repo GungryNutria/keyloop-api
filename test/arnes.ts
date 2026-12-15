@@ -153,6 +153,9 @@ export function textoPdf(pdf: Buffer): string {
   return [...fuente.matchAll(/<([0-9a-f]{2,})>/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join('');
 }
 
+/** Texto por página de un PDF de PDFKit sin compresión (reporte de cierre, spec 012, D-7). */
+export { paginasPdf, type LineaPdf, type PaginaPdf } from './pdf-paginas';
+
 // --- App de residentes (spec 002) ---
 
 /** Con un enviador falso que guarda los códigos; `RESIDENTES_HABILITADO` y la IP detrás de un proxy como en dev. */
