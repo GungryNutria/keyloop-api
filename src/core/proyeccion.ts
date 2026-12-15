@@ -1,7 +1,7 @@
 import type { ModalidadCobro } from './casa';
 import type { Centavos } from './dinero';
 import type { HistorialPagos } from './historial-pagos';
-import { diasEntre, diferenciaMeses, esFecha, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, sumarMeses } from './meses';
+import { diasEntre, diferenciaMeses, esFecha, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, rangoMeses, sumarMeses } from './meses';
 import { dividirRedondeando, enteroNoNegativo, formaDePago, porcentajeDecimas } from './reporte-cierre';
 import type { EstadoAdmin, Metodo } from './tipos';
 
@@ -61,7 +61,12 @@ export interface EntradaProyeccion {
   anualidadMesesCobrados: number;
   /** Una fila por TAG (o casa); un id repetido es RangeError (la regla de la primera fila es de la importación, 015). */
   filas: readonly FilaProyeccion[];
-  /** Serie de pagos de servicio, incluidos los del periodo M en curso (patrón, p_i y backtest: D-4, D-5, D-6). */
+  /**
+   * Serie de pagos de servicio, incluidos los del periodo M en curso (patrón, p_i y backtest: D-4, D-5, D-6). En `por_tag`
+   * es `pagosPorPeriodo` (015: `mensual`/`anual` por TAG). En `por_unidad` NO: esa serie excluye `cuota_unidad` (D-6 de
+   * la 015), así que quien llama lee aparte la serie por casa (`cuota_unidad` por `unidad_id`, D-8 y D-27) y pone el id de
+   * la casa en `tagId`, igual que en `filas`.
+   */
   historial: HistorialPagos;
   /** Y del periodo M: cobrado en caja en su ventana, sin IVA y neto de descuento (D-2, Q7). */
   yCentavos: Centavos;
@@ -577,4 +582,115 @@ export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
       arranque: e.historial.arranque,
     },
   };
+}
+
+// --- integración (T-1b): Y en caja, total de "Todas" y matriz ---
+
+/** Renglones a los que se aplica primero el descuento (subtotal de `core/ticket.ts`): servicio y ciclo escolar. */
+export type TipoRenglonSubtotal = 'mensual' | 'anual' | 'ciclo' | 'cuota_unidad';
+
+/** Lo que Y necesita de un ticket vigente (D-2, Q7): sus renglones de subtotal, el ajuste y el descuento. */
+export interface TicketIngreso {
+  ajusteCentavos: Centavos;
+  descuentoCentavos: Centavos;
+  /** Descuento libre por TAG (spec 006, alcance `tags`); null si el descuento es del total o no hay. */
+  descuentoPorTag: readonly { tagId: string; centavos: Centavos }[] | null;
+  renglones: readonly { tipo: TipoRenglonSubtotal; tagId: string | null; importeCentavos: Centavos }[];
+}
+
+const ES_SERVICIO = (tipo: TipoRenglonSubtotal): boolean => tipo !== 'ciclo';
+
+/**
+ * Lo que un ticket aporta a Y (D-2, Q7): sus renglones `mensual|anual|cuota_unidad` sin IVA y netos de la parte del descuento
+ * que les toca, con la misma regla que `calcularTicket`: el descuento por TAG cae en los renglones de ese TAG (en proporción
+ * a su servicio) y el del total cae primero en el subtotal (renglones + ajuste), en proporción al servicio; lo que sobra va a
+ * los extras y no toca Y. La anualidad cuenta completa (en caja).
+ */
+export function servicioNeto(t: TicketIngreso): Centavos {
+  enteroNoNegativo('ajusteCentavos', t.ajusteCentavos);
+  enteroNoNegativo('descuentoCentavos', t.descuentoCentavos);
+  t.renglones.forEach((r) => enteroNoNegativo('importeCentavos', r.importeCentavos));
+  const suma = (rs: TicketIngreso['renglones']): number => rs.reduce((s, r) => s + r.importeCentavos, 0);
+  const servicio = suma(t.renglones.filter((r) => ES_SERVICIO(r.tipo)));
+  if (servicio === 0) return 0;
+  let descuento = 0;
+  if (t.descuentoPorTag) {
+    for (const d of t.descuentoPorTag) {
+      enteroNoNegativo('descuento por TAG', d.centavos);
+      const propios = t.renglones.filter((r) => r.tagId === d.tagId);
+      const total = suma(propios);
+      if (total > 0) descuento += dividirRedondeando(BigInt(d.centavos) * BigInt(suma(propios.filter((r) => ES_SERVICIO(r.tipo)))), BigInt(total));
+    }
+  } else {
+    const base = suma(t.renglones) + t.ajusteCentavos;
+    descuento = dividirRedondeando(BigInt(Math.min(t.descuentoCentavos, base)) * BigInt(servicio), BigInt(base));
+  }
+  return Math.max(0, servicio - descuento);
+}
+
+/** Un horizonte del total de "Todas" (D-9). */
+export interface TotalHorizonte {
+  horizonte: 1 | 2 | 3;
+  xCentavos: Centavos;
+  yCentavos: Centavos | null;
+  zCentavos: Centavos;
+  probableCentavos: Centavos;
+  estimadoCentavos: Centavos;
+  rangoMinCentavos: Centavos;
+  rangoMaxCentavos: Centavos;
+  confianzaDecimas: number;
+  etiqueta: EtiquetaConfianza;
+  reparto: SegmentoReparto[];
+}
+
+/**
+ * "Todas" (D-9, Q6): X/Y/Z, probable, estimado, rango y reparto sumados por horizonte (las privadas pueden tener otro M si su
+ * D o su zona difieren, por eso se suma por horizonte y no por mes); la confianza se pondera por X y conserva la baja estricta
+ * conf_h ≤ 0.9·conf_{h−1} (R-7): ponderar con otra X en cada horizonte podría subirla.
+ */
+export function totalDePrivadas(resultados: readonly ResultadoProyeccion[]): TotalHorizonte[] {
+  let anterior = 0;
+  return HORIZONTES.map((h) => {
+    const meses = resultados.map((r) => r.meses[h - 1]);
+    const sumar = (f: (m: MesProyectado) => number): number => meses.reduce((s, m) => s + f(m), 0);
+    const x = sumar((m) => m.xCentavos);
+    const z = sumar((m) => m.zCentavos);
+    let conf = x === 0 ? 0 : dividirRedondeando(meses.reduce((s, m) => s + BigInt(m.xCentavos) * BigInt(m.confianzaDecimas), 0n), BigInt(x));
+    if (h > 1) conf = Math.min(conf, Math.floor((9 * anterior) / 10));
+    anterior = conf;
+    const metodos: MetodoReparto[] = ['efectivo', 'tarjeta', 'transferencia', 'sin_metodo'];
+    return {
+      horizonte: h,
+      xCentavos: x,
+      yCentavos: h === 1 ? sumar((m) => m.yCentavos ?? 0) : null,
+      zCentavos: z,
+      probableCentavos: sumar((m) => m.probableCentavos),
+      estimadoCentavos: sumar((m) => m.estimadoCentavos),
+      rangoMinCentavos: sumar((m) => m.rangoMinCentavos),
+      rangoMaxCentavos: sumar((m) => m.rangoMaxCentavos),
+      confianzaDecimas: conf,
+      etiqueta: etiquetaConfianza(conf),
+      reparto: metodos.map((metodo) => {
+        const centavos = sumar((m) => m.reparto.find((s) => s.metodo === metodo)?.centavos ?? 0);
+        return { metodo, porcentajeDecimas: porcentajeDecimas(centavos, z), centavos };
+      }),
+    };
+  });
+}
+
+/** Columnas de la matriz (R-2, AC-6): los 12 periodos que mira p_i (ventana del modelo), de M−11 a M. */
+export function columnasMatriz(mes: Mes): Mes[] {
+  return rangoMeses(sumarMeses(normalizarMes(mes), 1 - VENTANA), VENTANA);
+}
+
+/** Meses pagados de cada id en cada columna (0 si no pagó); los pagos fuera de las columnas o de otros ids se ignoran. */
+export function celdasMatriz(historial: HistorialPagos, ids: readonly string[], columnas: readonly Mes[]): number[][] {
+  const col = new Map(columnas.map((m, i) => [m, i]));
+  const filas = new Map(ids.map((id) => [id, new Array<number>(columnas.length).fill(0)]));
+  for (const p of historial.pagos) {
+    const i = col.get(p.mes);
+    const f = filas.get(p.tagId);
+    if (i !== undefined && f) f[i] += p.meses;
+  }
+  return ids.map((id) => filas.get(id) as number[]);
 }

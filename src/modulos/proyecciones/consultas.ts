@@ -1,0 +1,149 @@
+import type { EntityManager } from 'typeorm';
+import { type HistorialPagos, unirHistorial } from '../../core/historial-pagos';
+import { type Fecha, type Mes, normalizarMes, sumarDias } from '../../core/meses';
+import type { FilaProyeccion, MontosPorMetodo, TicketIngreso, TipoRenglonSubtotal } from '../../core/proyeccion';
+import type { EstadoAdmin, Metodo } from '../../core/tipos';
+import { arranquePrivada } from '../importacion/historial-pagos';
+
+/**
+ * Lecturas de la proyección (spec 014, T-1b). Corren con el `EntityManager` de la petición (RLS). Ventanas semiabiertas
+ * `[desde, hasta)` en días locales con la zona aplicada a los límites (R-10, como `cierres/movimientos.ts`), para usar
+ * `tickets_creado`. Solo leen: la proyección no escribe `tags`, `unidades` ni tickets (B-1, B-2).
+ */
+
+/** `t.creado_en` en `[$2, $3)` (días locales) en la zona `$4`. */
+const VENTANA = 't.creado_en >= (CAST($2 AS date)::timestamp AT TIME ZONE $4) AND t.creado_en < (CAST($3 AS date)::timestamp AT TIME ZONE $4)';
+
+/** Una fila de la proyección con lo que la matriz muestra (R-2). */
+export interface FilaLeida extends FilaProyeccion {
+  /** Número de TAG o clave de la casa. */
+  clave: string;
+  unidad: string | null;
+}
+
+const aMes = (fecha: string | null): Mes | null => (fecha === null ? null : normalizarMes(fecha));
+
+/**
+ * `por_tag`: un TAG de titular residente por fila (R-2; varias tarjetas o domicilios = varias filas). Pagado al inicio de M (D-1):
+ * el `pagado_hasta_anterior` del primer renglón `mensual|anual` de un ticket vigente en la ventana de M (aunque sea nulo: era su
+ * primer pago) o, si no pagó en M, el `pagado_hasta` actual.
+ */
+export async function filasPorTag(m: EntityManager, privadaId: string, inicio: Fecha, fin: Fecha, tz: string): Promise<FilaLeida[]> {
+  const filas: { id: string; clave: string; unidad: string | null; estado_admin: EstadoAdmin; sin_cobro: boolean; pagado_inicio: string | null }[] = await m.query(
+    `SELECT g.id, g.numero AS clave, u.clave AS unidad, g.estado_admin, g.sin_cobro,
+       (CASE WHEN v.tag_id IS NOT NULL THEN v.anterior ELSE g.pagado_hasta END)::text AS pagado_inicio
+     FROM tags g
+     JOIN titulares ti ON ti.id = g.titular_id AND ti.tipo = 'residente'
+     LEFT JOIN unidades u ON u.id = coalesce(g.unidad_id, ti.unidad_id)
+     LEFT JOIN (
+       SELECT DISTINCT ON (r.tag_id) r.tag_id, r.pagado_hasta_anterior AS anterior
+       FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id
+       WHERE t.privada_id = $1 AND r.privada_id = $1 AND t.estado = 'vigente' AND r.tipo IN ('mensual', 'anual') AND r.tag_id IS NOT NULL AND ${VENTANA}
+       ORDER BY r.tag_id, t.creado_en, t.folio
+     ) v ON v.tag_id = g.id
+     WHERE g.privada_id = $1
+     ORDER BY g.numero`,
+    [privadaId, inicio, fin, tz],
+  );
+  return filas.map((f) => ({ id: f.id, clave: f.clave, unidad: f.unidad, estadoAdmin: f.estado_admin, sinCobro: f.sin_cobro, pagadoInicio: aMes(f.pagado_inicio) }));
+}
+
+/**
+ * `por_unidad` (D-8): una fila por casa con TAGs que cubre su cuota (la regla de `CUBIERTOS`/`cubiertoPorCasa`: titular residente
+ * activo con casa, TAG no cancelado y con cobro). Entra si alguno está `activo`; si no, se informa como `pendiente_activar` o
+ * `sacado`. Pagado al inicio de M: el `pagado_hasta_anterior` del primer renglón `cuota_unidad` vigente en la ventana o el
+ * `unidades.pagado_hasta` actual.
+ */
+export async function filasPorCasa(m: EntityManager, privadaId: string, inicio: Fecha, fin: Fecha, tz: string): Promise<FilaLeida[]> {
+  const filas: { id: string; clave: string; estado_admin: EstadoAdmin; pagado_inicio: string | null }[] = await m.query(
+    `SELECT u.id, u.clave,
+       CASE WHEN bool_or(g.estado_admin = 'activo') THEN 'activo' WHEN bool_or(g.estado_admin = 'pendiente_activar') THEN 'pendiente_activar' ELSE 'sacado' END AS estado_admin,
+       (CASE WHEN v.unidad_id IS NOT NULL THEN v.anterior ELSE u.pagado_hasta END)::text AS pagado_inicio
+     FROM unidades u
+     JOIN titulares ti ON ti.unidad_id = u.id AND ti.privada_id = $1 AND ti.tipo = 'residente' AND ti.estado = 'activo'
+     JOIN tags g ON g.titular_id = ti.id AND g.privada_id = $1 AND g.estado_admin <> 'cancelado' AND NOT g.sin_cobro
+     LEFT JOIN (
+       SELECT DISTINCT ON (r.unidad_id) r.unidad_id, r.pagado_hasta_anterior AS anterior
+       FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id
+       WHERE t.privada_id = $1 AND r.privada_id = $1 AND t.estado = 'vigente' AND r.tipo = 'cuota_unidad' AND ${VENTANA}
+       ORDER BY r.unidad_id, t.creado_en, t.folio
+     ) v ON v.unidad_id = u.id
+     WHERE u.privada_id = $1
+     GROUP BY u.id, u.clave, u.pagado_hasta, v.unidad_id, v.anterior
+     ORDER BY u.clave`,
+    [privadaId, inicio, fin, tz],
+  );
+  return filas.map((f) => ({ id: f.id, clave: f.clave, unidad: f.clave, estadoAdmin: f.estado_admin, sinCobro: false, pagadoInicio: aMes(f.pagado_inicio) }));
+}
+
+/**
+ * Serie por casa para `por_unidad` (D-8, D-27): `pagosPorPeriodo` (015) excluye `cuota_unidad` a propósito (su D-6), así que la
+ * casa tiene su propia lectura: renglones `cuota_unidad` de tickets vigentes por `periodoDe(fecha local, D)`, con el id de la
+ * casa en `tagId` (el mismo id que su fila). Solo hay `cuota_unidad` desde el cambio a `por_unidad`: la serie empieza ahí.
+ * Sin historial importado (es por TAG) ni importes.
+ */
+export async function seriePorCasa(m: EntityManager, privadaId: string): Promise<HistorialPagos> {
+  const { arranque, diaInicio, zonaHoraria } = await arranquePrivada(m, privadaId);
+  const renglones: { unidad_id: string; fecha: string; meses: number }[] = await m.query(
+    `SELECT r.unidad_id, (t.creado_en AT TIME ZONE $2)::date::text AS fecha, r.meses_cubiertos AS meses
+     FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id
+     WHERE t.privada_id = $1 AND r.privada_id = $1 AND t.estado = 'vigente' AND r.tipo = 'cuota_unidad' AND r.unidad_id IS NOT NULL AND r.meses_cubiertos > 0`,
+    [privadaId, zonaHoraria],
+  );
+  return unirHistorial(arranque, [], renglones.map((f) => ({ tagId: f.unidad_id, fechaLocal: f.fecha, meses: Number(f.meses) })), diaInicio);
+}
+
+/**
+ * Tickets vigentes de titulares residentes en `[desde, hasta)` con sus renglones de subtotal, para Y (D-2, Q7; `servicioNeto`).
+ * Y solo lee tickets (nunca el historial importado, AGENTS.md).
+ */
+export async function ticketsIngreso(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha): Promise<{ fecha: Fecha; ticket: TicketIngreso }[]> {
+  const filas: {
+    fecha: string;
+    ajuste: string;
+    descuento: string;
+    detalle: { alcance: 'total' } | { alcance: 'tags'; tags: { tagId: string; centavos: number }[] } | null;
+    renglones: { tipo: TipoRenglonSubtotal; tagId: string | null; importe: number }[];
+  }[] = await m.query(
+    `SELECT (t.creado_en AT TIME ZONE $4)::date::text AS fecha, t.ajuste_centavos::text AS ajuste, t.descuento_centavos::text AS descuento,
+       t.descuento_detalle AS detalle,
+       json_agg(json_build_object('tipo', r.tipo, 'tagId', r.tag_id, 'importe', r.importe_centavos)) AS renglones
+     FROM tickets t
+     JOIN titulares ti ON ti.id = t.titular_id AND ti.tipo = 'residente'
+     JOIN ticket_renglones r ON r.ticket_id = t.id AND r.privada_id = $1 AND r.tipo IN ('mensual', 'anual', 'ciclo', 'cuota_unidad')
+     WHERE t.privada_id = $1 AND t.estado = 'vigente' AND ${VENTANA}
+     GROUP BY t.id`,
+    [privadaId, desde, hasta, tz],
+  );
+  return filas.map((f) => ({
+    fecha: f.fecha,
+    ticket: {
+      ajusteCentavos: Number(f.ajuste),
+      descuentoCentavos: Number(f.descuento),
+      descuentoPorTag: f.detalle?.alcance === 'tags' ? f.detalle.tags : null,
+      renglones: f.renglones.map((r) => ({ tipo: r.tipo, tagId: r.tagId, importeCentavos: Number(r.importe) })),
+    },
+  }));
+}
+
+/**
+ * Mezcla por método (R-5, Q4) con el mismo criterio que el reporte de cierre (012): `total_centavos` de los tickets vigentes por
+ * método, del 1 de enero del año de `fecha` a `fecha` (YTD, inclusive) y del año calendario anterior completo.
+ */
+export async function mezclaMetodos(m: EntityManager, privadaId: string, tz: string, fecha: Fecha): Promise<{ ytd: MontosPorMetodo; anioAnterior: MontosPorMetodo }> {
+  const anio = Number(fecha.slice(0, 4));
+  const filas: { metodo: Metodo; ytd: string | null; anterior: string | null }[] = await m.query(
+    `SELECT t.metodo, sum(t.total_centavos) FILTER (WHERE t.creado_en >= (CAST($5 AS date)::timestamp AT TIME ZONE $4))::text AS ytd,
+       sum(t.total_centavos) FILTER (WHERE t.creado_en < (CAST($5 AS date)::timestamp AT TIME ZONE $4))::text AS anterior
+     FROM tickets t WHERE t.privada_id = $1 AND t.estado = 'vigente' AND ${VENTANA}
+     GROUP BY t.metodo`,
+    [privadaId, `${anio - 1}-01-01`, sumarDias(fecha, 1), tz, `${anio}-01-01`],
+  );
+  const ytd: MontosPorMetodo = {};
+  const anioAnterior: MontosPorMetodo = {};
+  for (const f of filas) {
+    if (f.ytd !== null) ytd[f.metodo] = Number(f.ytd);
+    if (f.anterior !== null) anioAnterior[f.metodo] = Number(f.anterior);
+  }
+  return { ytd, anioAnterior };
+}

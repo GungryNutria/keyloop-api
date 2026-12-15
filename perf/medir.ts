@@ -1,6 +1,7 @@
 /**
  * Medición de AC-31 y RNF-6 contra una API que ya corre (con el volumen de `scripts/generar-volumen.ts`):
- * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero) y 3 cajeros cobrando a la vez.
+ * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero), 3 cajeros cobrando a la vez y, como `admin.volumen`
+ * (spec 014, D-18/AC-14), la proyección de ingresos (cada corrida guarda sus 3 filas en el histórico).
  *   BASE=http://localhost:3100 ORIGEN=http://localhost:5173 MUESTRA=perf/muestra.json npx ts-node --transpile-only perf/medir.ts
  * Imprime una tabla con los percentiles; sale con código 1 si algún percentil 95 rebasa su meta.
  */
@@ -62,6 +63,12 @@ async function main(): Promise<void> {
   const lotes = await Promise.all(cajeros.map((c, j) => medir(50, (i) => cobrar(c, MUESTRA.tags[200 + j * 50 + i], `perf-${llave++}`))));
   const total = Number(process.hrtime.bigint() - t0) / 1e6;
   filas.push({ nombre: 'ticket con 3 cajas a la vez (RNF-6)', n: 150, ms: lotes.flat(), meta: 1000 });
+
+  // Spec 014 (D-18, AC-14): proyección de ingresos sobre los 15,000 TAGs residentes y sus 100,000 tickets (patrón, p_i y backtest).
+  const admin = await entrar('admin.volumen');
+  const proyectar = () => fetch(`${BASE}${V}/proyecciones`, { method: 'POST', headers: { cookie: admin, origin: ORIGEN, 'content-type': 'application/json' }, body: '{}' });
+  await medir(3, proyectar, 201); // calentamiento
+  filas.push({ nombre: 'proyección de ingresos (014 D-18)', n: 30, ms: await medir(30, proyectar, 201), meta: 3000 });
 
   console.log('| Medición | Repeticiones | p50 ms | p95 ms | p99 ms | máx ms | Meta p95 | Cumple |');
   console.log('|---|---|---|---|---|---|---|---|');
