@@ -36,6 +36,7 @@ jobs:
           DATABASE_URL: postgres://decoy:decoy@localhost:5432/decoy
           DATABASE_URL_MIGRACIONES: postgres://decoy:decoy@localhost:5432/decoy
           APP_ORIGEN: http://localhost:5173
+      - run: git diff --exit-code openapi.json
       - uses: actions/upload-artifact@v4
         with:
           name: openapi

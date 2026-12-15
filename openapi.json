@@ -3055,7 +3055,7 @@
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "",
             "content": {
               "application/json": {
@@ -3095,7 +3095,7 @@
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "",
             "content": {
               "application/json": {
@@ -8890,6 +8890,11 @@
           "fecha": {
             "type": "string"
           },
+          "esperadoCentavos": {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "contadoCentavos": {
             "type": "number",
             "minimum": 0,
@@ -8912,6 +8917,7 @@
         },
         "required": [
           "fecha",
+          "esperadoCentavos",
           "contadoCentavos",
           "retiroBancoCentavos"
         ]
@@ -8919,11 +8925,19 @@
       "AjusteCierreDto": {
         "type": "object",
         "properties": {
+          "ajusteCentavos": {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "motivo": {
             "type": "string",
             "maxLength": 300
           }
-        }
+        },
+        "required": [
+          "ajusteCentavos"
+        ]
       },
       "FilaResultadoDto": {
         "type": "object",
