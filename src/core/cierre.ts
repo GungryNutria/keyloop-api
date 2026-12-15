@@ -7,6 +7,8 @@ import type { Metodo } from './tipos';
 /**
  * Cierre de caja del día y privada (spec 011, R-2, D-1, D-2, D-3, D-4, D-5, D-8). Núcleo puro: todo en centavos enteros.
  * Errores de negocio: `ErrorNegocio` (422 por omisión; `DIA_CERRADO` y `CIERRE_FUERA_DE_ORDEN` son 409 en la capa HTTP).
+ * Lo que captura el usuario (contado, retiro, ajuste, saldo inicial del primer cierre) es `ErrorNegocio`; lo que sale de la base
+ * (efectivo, gastos, arrastre, tickets y gastos del snapshot) es `RangeError` (500): un dato derivado inválido es un error de programación (D-13).
  */
 
 export interface EntradaCierre {
@@ -40,9 +42,9 @@ export interface CifrasCierre {
  * saldo calculado = esperado − retiro (D-1, F11 = B9−B11, reemplaza contado − retiro de R-2); saldo a continuar = saldo calculado + ajuste.
  */
 export function calcularCierre(e: EntradaCierre): CifrasCierre {
-  entero('saldoInicial', e.saldoInicial);
-  noNegativo('efectivoCobrado', e.efectivoCobrado);
-  noNegativo('gastosEfectivo', e.gastosEfectivo);
+  derivadoEntero('saldoInicial', e.saldoInicial);
+  derivadoNoNegativo('efectivoCobrado', e.efectivoCobrado);
+  derivadoNoNegativo('gastosEfectivo', e.gastosEfectivo);
   noNegativo('contado', e.contado);
   noNegativo('retiroBanco', e.retiroBanco);
   const ajusteSaldo = e.ajusteSaldo ?? 0;
@@ -76,11 +78,15 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
   };
 }
 
-/** Ajuste de saldo (D-6): fija el ajuste acumulado del cierre y recalcula el saldo a continuar; exige motivo. */
-export function ajustarSaldo(cifras: CifrasCierre, ajusteSaldo: Centavos, motivo: string | null | undefined): CifrasCierre {
+/**
+ * Ajuste de saldo (D-6): fija el ajuste acumulado del cierre y recalcula el saldo a continuar; exige motivo y lo devuelve recortado
+ * (D-13), para que quien lo guarde no repita la limpieza.
+ */
+export function ajustarSaldo(cifras: CifrasCierre, ajusteSaldo: Centavos, motivo: string | null | undefined): { cifras: CifrasCierre; motivo: string } {
   entero('ajusteSaldo', ajusteSaldo);
-  if (textoONulo(motivo) === null) throw new ErrorNegocio('MOTIVO_REQUERIDO', 'Escribe el motivo del ajuste de saldo.');
-  return { ...cifras, ajusteSaldo, saldoAContinuar: cifras.saldoCalculado + ajusteSaldo };
+  const limpio = textoONulo(motivo);
+  if (limpio === null) throw new ErrorNegocio('MOTIVO_REQUERIDO', 'Escribe el motivo del ajuste de saldo.');
+  return { cifras: { ...cifras, ajusteSaldo, saldoAContinuar: cifras.saldoCalculado + ajusteSaldo }, motivo: limpio };
 }
 
 /** D-3: el día a cerrar no es futuro, no está cerrado y va después del último cierre. */
@@ -132,15 +138,15 @@ export function saldoInicialDelDia(fecha: Fecha, origen: OrigenSaldoInicial): Sa
   }
   const { ultimoCierre } = origen;
   fechaValida('ultimoCierre', ultimoCierre.fecha);
-  entero('saldoAContinuar', ultimoCierre.saldoAContinuar);
+  derivadoEntero('saldoAContinuar', ultimoCierre.saldoAContinuar);
   if (fecha <= ultimoCierre.fecha) throw new RangeError('fecha debe ser posterior al último cierre');
   const dias = [...origen.diasSinCerrar].sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
   const diasSinCerrar = dias.map((d, i): DiaSinCerrarResumen => {
     fechaValida('diasSinCerrar.fecha', d.fecha);
     if (d.fecha <= ultimoCierre.fecha || d.fecha >= fecha) throw new RangeError(`día sin cerrar fuera de rango: ${d.fecha}`);
     if (i > 0 && dias[i - 1].fecha === d.fecha) throw new RangeError(`día sin cerrar repetido: ${d.fecha}`);
-    noNegativo('diasSinCerrar.efectivoCobrado', d.efectivoCobrado);
-    noNegativo('diasSinCerrar.gastosEfectivo', d.gastosEfectivo);
+    derivadoNoNegativo('diasSinCerrar.efectivoCobrado', d.efectivoCobrado);
+    derivadoNoNegativo('diasSinCerrar.gastosEfectivo', d.gastosEfectivo);
     return { fecha: d.fecha, efectivoCentavos: d.efectivoCobrado, gastosCentavos: d.gastosEfectivo, netoCentavos: d.efectivoCobrado - d.gastosEfectivo };
   });
   const centavos = diasSinCerrar.reduce((s, d) => s + d.netoCentavos, ultimoCierre.saldoAContinuar);
@@ -188,14 +194,14 @@ export function construirResumen(entrada: {
   const porMetodo = Object.fromEntries(METODOS.map((m) => [m, { tickets: 0, centavos: 0 }])) as ResumenCierreV1['porMetodo'];
   for (const t of entrada.tickets) {
     if (!METODOS.includes(t.metodo)) throw new RangeError(`método desconocido: ${t.metodo}`);
-    noNegativo('tickets.totalCentavos', t.totalCentavos);
+    derivadoNoNegativo('tickets.totalCentavos', t.totalCentavos);
     porMetodo[t.metodo].tickets += 1;
     porMetodo[t.metodo].centavos += t.totalCentavos;
   }
   if (porMetodo.efectivo.centavos !== cifras.efectivoCobrado) throw new RangeError('el efectivo cobrado no coincide con los tickets en efectivo');
   let gastos = 0;
   for (const g of entrada.gastos) {
-    noNegativo('gastos.montoCentavos', g.montoCentavos);
+    derivadoNoNegativo('gastos.montoCentavos', g.montoCentavos);
     gastos += g.montoCentavos;
   }
   if (gastos !== cifras.gastosEfectivo) throw new RangeError('los gastos en efectivo no coinciden con los gastos');
@@ -210,6 +216,52 @@ export function construirResumen(entrada: {
   };
 }
 
+/**
+ * Movimientos posteriores al cierre (D-5, D-12, R-7): lo que cambió en la caja del día después de congelar el snapshot. No cambian el
+ * cierre: se muestran como delta y se corrigen con un ajuste (Q3).
+ * - `ticket_anulado`: un ticket del snapshot que se anuló después; resta si fue en efectivo.
+ * - `ticket_cobrado`: un ticket vigente del día que no está en el snapshot (cobrado después del cierre); suma si fue en efectivo.
+ * - `gasto_cancelado`: un gasto del snapshot que se canceló después; suma (todo gasto es en efectivo).
+ */
+export type TipoMovimientoPosterior = 'ticket_anulado' | 'ticket_cobrado' | 'gasto_cancelado';
+
+export interface MovimientoPosteriorEntrada {
+  tipo: TipoMovimientoPosterior;
+  folio: number | null;
+  /** Método del ticket; nulo en `gasto_cancelado`. */
+  metodo: Metodo | null;
+  montoCentavos: Centavos;
+  /** Instante del movimiento (ISO 8601 en UTC), para ordenarlos. */
+  en: string;
+}
+
+export interface DeltaPosterior<T extends MovimientoPosteriorEntrada> {
+  /** En orden cronológico, cada uno con su efecto en la caja (con signo). */
+  movimientos: (T & { efectoCentavos: Centavos })[];
+  efectoCentavos: Centavos;
+  /** Lo que sería el saldo a continuar con estos movimientos: saldo calculado + efecto (un ajuste anterior no se suma dos veces). */
+  saldoConMovimientosCentavos: Centavos;
+}
+
+export function deltaPosterior<T extends MovimientoPosteriorEntrada>(saldoCalculado: Centavos, entradas: readonly T[]): DeltaPosterior<T> {
+  derivadoEntero('saldoCalculado', saldoCalculado);
+  const movimientos = [...entradas]
+    .sort((a, b) => (a.en < b.en ? -1 : a.en > b.en ? 1 : (a.folio ?? 0) - (b.folio ?? 0)))
+    .map((x) => ({ ...x, efectoCentavos: efectoEnCaja(x) }));
+  const efectoCentavos = movimientos.reduce((s, x) => s + x.efectoCentavos, 0);
+  return { movimientos, efectoCentavos, saldoConMovimientosCentavos: saldoCalculado + efectoCentavos };
+}
+
+function efectoEnCaja(x: MovimientoPosteriorEntrada): Centavos {
+  derivadoNoNegativo('movimientos.montoCentavos', x.montoCentavos);
+  if (x.tipo === 'gasto_cancelado') return x.montoCentavos;
+  if (x.metodo === null || !METODOS.includes(x.metodo)) throw new RangeError(`método desconocido: ${String(x.metodo)}`);
+  if (x.metodo !== 'efectivo') return 0;
+  if (x.tipo === 'ticket_anulado') return -x.montoCentavos;
+  if (x.tipo === 'ticket_cobrado') return x.montoCentavos;
+  throw new RangeError(`movimiento desconocido: ${String(x.tipo)}`);
+}
+
 function textoONulo(x: string | null | undefined): string | null {
   const t = (x ?? '').trim();
   return t === '' ? null : t;
@@ -222,6 +274,16 @@ function entero(campo: string, x: number): void {
 function noNegativo(campo: string, x: number): void {
   entero(campo, x);
   if (x < 0) throw new ErrorNegocio('MONTO_INVALIDO', 'Los montos no pueden ser negativos.', { campo });
+}
+
+/** Datos que salen de la base (D-13): si no son centavos enteros es un error de programación (500), no del usuario. */
+function derivadoEntero(campo: string, x: number): void {
+  if (!Number.isSafeInteger(x)) throw new RangeError(`${campo} no es un entero de centavos: ${x}`);
+}
+
+function derivadoNoNegativo(campo: string, x: number): void {
+  derivadoEntero(campo, x);
+  if (x < 0) throw new RangeError(`${campo} negativo: ${x}`);
 }
 
 function fechaValida(campo: string, x: string): void {

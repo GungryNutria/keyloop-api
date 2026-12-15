@@ -1,0 +1,51 @@
+import type { EntityManager } from 'typeorm';
+import { ErrorApi } from '../../comun/error-api';
+import { ajustarSaldo, type CifrasCierre } from '../../core/cierre';
+import { CierreCaja, type Solicitud } from '../../db/entidades';
+import type { BitacoraService } from '../bitacora/bitacora.service';
+
+/** Las cifras de un cierre guardado, en la forma del núcleo (las columnas cumplen las fórmulas por CHECK). */
+export function cifrasDe(c: CierreCaja): CifrasCierre {
+  return {
+    saldoInicial: c.saldoInicialCentavos, efectivoCobrado: c.efectivoCobradoCentavos, gastosEfectivo: c.gastosEfectivoCentavos, esperado: c.esperadoCentavos,
+    contado: c.contadoCentavos, diferencia: c.diferenciaCentavos, retiroBanco: c.retiroBancoCentavos, saldoCalculado: c.saldoCalculadoCentavos,
+    ajusteSaldo: c.ajusteSaldoCentavos, saldoAContinuar: c.saldoAContinuarCentavos, observaciones: c.observaciones,
+  };
+}
+
+/**
+ * Fija el ajuste acumulado del cierre (D-6, R-6): cambia el saldo a continuar (y con él el arrastre del día siguiente) y deja bitácora;
+ * no toca el snapshot `resumen`. Quien llama ya tomó el candado exclusivo `cierre:` y comprobó que es el último cierre.
+ */
+export async function aplicarAjuste(
+  m: EntityManager,
+  bitacora: BitacoraService,
+  cierre: CierreCaja,
+  a: { ajusteCentavos: number; motivo: string; solicitadoPor: string; autorizoId: string },
+): Promise<void> {
+  const { cifras, motivo } = ajustarSaldo(cifrasDe(cierre), a.ajusteCentavos, a.motivo);
+  const ahora = new Date();
+  await m.update(CierreCaja, { id: cierre.id }, {
+    ajusteSaldoCentavos: cifras.ajusteSaldo, saldoAContinuarCentavos: cifras.saldoAContinuar, motivoAjuste: motivo,
+    ajusteSolicitadoPor: a.solicitadoPor, ajusteAutorizoPor: a.autorizoId, ajustadoEn: ahora, actualizadoEn: ahora, actualizadoPor: a.autorizoId,
+  });
+  await bitacora.registrar({
+    entidad: 'cierre', entidadId: cierre.id, privadaId: cierre.privadaId, accion: 'ajustar_saldo',
+    antes: { ajusteSaldo: cierre.ajusteSaldoCentavos, saldoAContinuar: cierre.saldoAContinuarCentavos },
+    despues: { ajusteSaldo: cifras.ajusteSaldo, saldoAContinuar: cifras.saldoAContinuar },
+    motivo, usuarioId: a.solicitadoPor, autorizoId: a.autorizoId,
+  });
+}
+
+/**
+ * Rama `cierre_ajuste` de `SolicitudesService.aprobar()` (spec 011, D-T4, D-T5). `aprobar()` toma el candado exclusivo `cierre:` antes de
+ * bloquear la solicitud (el candado va antes de cualquier bloqueo de fila). Solo el último cierre se ajusta: con un ajuste pendiente no
+ * se puede cerrar el día siguiente, pero se vuelve a comprobar aquí.
+ */
+export async function aplicarAjusteAprobado(m: EntityManager, bitacora: BitacoraService, sol: Solicitud, autorizoId: string): Promise<void> {
+  const cierre = await m.findOneBy(CierreCaja, { id: sol.cierreId as string, privadaId: sol.privadaId });
+  if (!cierre) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+  const ultimo = await m.findOne(CierreCaja, { where: { privadaId: sol.privadaId }, order: { fecha: 'DESC' } });
+  if (ultimo?.id !== cierre.id) throw new ErrorApi(409, 'NO_ES_ULTIMO_CIERRE', 'Solo se ajusta el último cierre.', { detalles: { ultimoCierreFecha: ultimo?.fecha ?? null } });
+  await aplicarAjuste(m, bitacora, cierre, { ajusteCentavos: sol.montoCentavos as number, motivo: sol.motivo, solicitadoPor: sol.solicitadaPor, autorizoId });
+}

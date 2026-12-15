@@ -3008,6 +3008,107 @@
           "Gastos"
         ]
       }
+    },
+    "/api/v1/cierres/dia": {
+      "get": {
+        "operationId": "CierresController_dia_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CierreDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
+    },
+    "/api/v1/cierres": {
+      "post": {
+        "operationId": "CierresController_cerrar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CerrarDiaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CierreDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
+    },
+    "/api/v1/cierres/{id}/ajuste": {
+      "post": {
+        "operationId": "CierresController_ajustar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AjusteCierreDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CierreDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
     }
   },
   "info": {
@@ -6694,6 +6795,29 @@
           "estado"
         ]
       },
+      "CierreAjusteSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "cierreId": {
+            "type": "string"
+          },
+          "cierreFecha": {
+            "type": "string"
+          },
+          "saldoCalculadoCentavos": {
+            "type": "number"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "cierreId",
+          "cierreFecha",
+          "saldoCalculadoCentavos",
+          "ajusteCentavos"
+        ]
+      },
       "PersonaDto": {
         "type": "object",
         "properties": {
@@ -6720,7 +6844,8 @@
               "activacion_reposicion",
               "descuento_libre",
               "anulacion",
-              "gasto_cancelacion"
+              "gasto_cancelacion",
+              "cierre_ajuste"
             ],
             "type": "string"
           },
@@ -6774,6 +6899,15 @@
               }
             ]
           },
+          "cierreAjuste": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CierreAjusteSolicitudDto"
+              }
+            ]
+          },
           "motivo": {
             "type": "string"
           },
@@ -6822,6 +6956,7 @@
           "montoCentavos",
           "descuento",
           "gasto",
+          "cierreAjuste",
           "motivo",
           "solicitadaPor",
           "resueltaPor",
@@ -8139,6 +8274,369 @@
         "required": [
           "solicitudId"
         ]
+      },
+      "DiaSinCerrarDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "efectivoCentavos": {
+            "type": "number"
+          },
+          "gastosCentavos": {
+            "type": "number"
+          },
+          "netoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "fecha",
+          "efectivoCentavos",
+          "gastosCentavos",
+          "netoCentavos"
+        ]
+      },
+      "SaldoInicialDto": {
+        "type": "object",
+        "properties": {
+          "centavos": {
+            "type": "number"
+          },
+          "origen": {
+            "type": "string",
+            "enum": [
+              "captura",
+              "arrastre"
+            ]
+          },
+          "desdeCierre": {
+            "type": "string",
+            "nullable": true
+          },
+          "diasSinCerrar": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaSinCerrarDto"
+            }
+          }
+        },
+        "required": [
+          "centavos",
+          "origen",
+          "desdeCierre",
+          "diasSinCerrar"
+        ]
+      },
+      "AjusteAplicadoDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string"
+          },
+          "solicitadoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "motivo",
+          "solicitadoPor",
+          "autorizoPor",
+          "en"
+        ]
+      },
+      "CierreDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "contadoCentavos": {
+            "type": "number"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "retiroBancoCentavos": {
+            "type": "number"
+          },
+          "saldoCalculadoCentavos": {
+            "type": "number"
+          },
+          "ajusteSaldoCentavos": {
+            "type": "number"
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number"
+          },
+          "observaciones": {
+            "type": "string",
+            "nullable": true
+          },
+          "cerradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "cerradoEn": {
+            "type": "string"
+          },
+          "ajuste": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AjusteAplicadoDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fecha",
+          "contadoCentavos",
+          "diferenciaCentavos",
+          "retiroBancoCentavos",
+          "saldoCalculadoCentavos",
+          "ajusteSaldoCentavos",
+          "saldoAContinuarCentavos",
+          "observaciones",
+          "cerradoPor",
+          "cerradoEn",
+          "ajuste"
+        ]
+      },
+      "MovimientoPosteriorDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "ticket_anulado",
+              "ticket_cobrado",
+              "gasto_cancelado"
+            ]
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "metodo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "en": {
+            "type": "string"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "efectoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "folio",
+          "metodo",
+          "montoCentavos",
+          "en",
+          "hora",
+          "efectoCentavos"
+        ]
+      },
+      "AjustePendienteDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          },
+          "cierreId": {
+            "type": "string"
+          },
+          "cierreFecha": {
+            "type": "string"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "solicitudId",
+          "cierreId",
+          "cierreFecha",
+          "ajusteCentavos"
+        ]
+      },
+      "CierreDiaDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "hoy": {
+            "type": "string"
+          },
+          "estado": {
+            "enum": [
+              "abierto",
+              "cerrado",
+              "fueraDeOrden"
+            ],
+            "type": "string"
+          },
+          "requiereSaldoInicial": {
+            "type": "boolean"
+          },
+          "saldoInicial": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SaldoInicialDto"
+              }
+            ]
+          },
+          "efectivoCobradoCentavos": {
+            "type": "number"
+          },
+          "gastosEfectivoCentavos": {
+            "type": "number"
+          },
+          "esperadoCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "ticketsEfectivo": {
+            "type": "number"
+          },
+          "gastosRegistrados": {
+            "type": "number"
+          },
+          "gastosCancelados": {
+            "type": "number"
+          },
+          "cierre": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CierreDto"
+              }
+            ]
+          },
+          "movimientosPosteriores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovimientoPosteriorDto"
+            }
+          },
+          "efectoPosteriorCentavos": {
+            "type": "number"
+          },
+          "saldoConMovimientosCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "ajustePendiente": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AjustePendienteDto"
+              }
+            ]
+          },
+          "esUltimoCierre": {
+            "type": "boolean"
+          },
+          "ultimoCierreFecha": {
+            "type": "string",
+            "nullable": true
+          },
+          "primerCierreFecha": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "fecha",
+          "hoy",
+          "estado",
+          "requiereSaldoInicial",
+          "saldoInicial",
+          "efectivoCobradoCentavos",
+          "gastosEfectivoCentavos",
+          "esperadoCentavos",
+          "ticketsEfectivo",
+          "gastosRegistrados",
+          "gastosCancelados",
+          "cierre",
+          "movimientosPosteriores",
+          "efectoPosteriorCentavos",
+          "saldoConMovimientosCentavos",
+          "ajustePendiente",
+          "esUltimoCierre",
+          "ultimoCierreFecha",
+          "primerCierreFecha"
+        ]
+      },
+      "CerrarDiaDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "contadoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "retiroBancoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "observaciones": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "saldoInicialCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "fecha",
+          "contadoCentavos",
+          "retiroBancoCentavos"
+        ]
+      },
+      "AjusteCierreDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
       }
     }
   }

@@ -14,10 +14,15 @@ export async function candadoCierreCompartido(m: EntityManager, privadaId: strin
 }
 
 /**
- * ¿El día local `dia` (AAAA-MM-DD) de la privada ya está cerrado? Se llama con el candado compartido tomado.
- * Hasta la 011 no existe `cierres_caja` y ningún día está cerrado: la 011 solo cambia el cuerpo por
- * `SELECT EXISTS (SELECT 1 FROM cierres_caja WHERE privada_id = $1 AND fecha = $2::date)`.
+ * El candado EXCLUSIVO del cierre (spec 011, D-7): lo toman cerrar el día y ajustar el saldo (directo, al pedirlo o al aprobarlo).
+ * Va antes de cualquier bloqueo de fila de la transacción, incluida la privada FOR SHARE.
  */
-export async function diaCerrado(_m: EntityManager, _privadaId: string, _dia: string): Promise<boolean> {
-  return false;
+export async function candadoCierreExclusivo(m: EntityManager, privadaId: string): Promise<void> {
+  await m.query(`SELECT pg_advisory_xact_lock(${LLAVE_CANDADO_CIERRE})`, [privadaId]);
+}
+
+/** ¿El día local `dia` (AAAA-MM-DD) de la privada ya está cerrado (spec 011)? Se llama con el candado compartido tomado. */
+export async function diaCerrado(m: EntityManager, privadaId: string, dia: string): Promise<boolean> {
+  const [fila]: { x: boolean }[] = await m.query('SELECT EXISTS (SELECT 1 FROM cierres_caja WHERE privada_id = $1 AND fecha = $2::date) AS x', [privadaId, dia]);
+  return fila.x;
 }

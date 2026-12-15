@@ -54,6 +54,9 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     // Spec 010: sin Idempotency-Key ⇒ 400 sin escribir nada; cancelar un gasto que no existe ⇒ 404
     'gasto.registrar': ['post', `${V}/gastos`, {}],
     'gasto.cancelar': ['post', `${V}/gastos/00000000-0000-4000-8000-000000000001/solicitar-cancelacion`, { motivo: 'x' }],
+    // Spec 011: el corte del día (sin escribir nada); ajustar un cierre que no existe ⇒ 404. El cajero recibe 403 en ambas (Q4).
+    'cierre.dia': ['get', `${V}/cierres/dia`],
+    'cierre.modificar': ['post', `${V}/cierres/00000000-0000-4000-8000-000000000001/ajuste`, { ajusteCentavos: 100, motivo: 'x' }],
   };
 
   it('AC-56: cada ruta existente se permite o se rechaza exactamente como dice la matriz, para los 3 roles', async () => {
