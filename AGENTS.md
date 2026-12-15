@@ -25,7 +25,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 ## Required checks
 | Check | CI job | Local command | Owner |
 |---|---|---|---|
-| lint, tipos, unitarias, build, openapi | `calidad` | `npm run lint && npm run typecheck && npm test && npm run build && npm run openapi:generar` | specialist |
+| lint, tipos, unitarias, build, openapi | `calidad` | `npm run lint && npm run typecheck && npm test && npm run build && npm run openapi:generar && git diff --exit-code openapi.json` | specialist |
 | integración (Postgres 17) | `integracion` | `npm run build && npm run test:integracion` | Tester |
 | secretos en historial | `gitleaks` | n/a | CI-only |
 | rendimiento p95 (API 384 MB, base 512 MB; solo PR a main y workflow_dispatch) | `p95` (`perf.yml`) | `perf/README.md` (requiere Docker) | CI-only |
@@ -41,7 +41,8 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - `migracion:generar` no conoce llaves compuestas, CHECKs ni índices de las migraciones manuales y emite `DROP CONSTRAINT`/`DROP INDEX` de ellos → Do instead: bórralos del archivo generado y deja solo lo de tus entidades.
 - Una tabla nueva queda invisible o inaccesible para la app (RLS forzado, rol `keyloop_app` sin permisos) o visible para el rol residente → Do instead: en una migración manual agrega `ENABLE`+`FORCE ROW LEVEL SECURITY`, su política `TO keyloop_app`, las 4 `residente_*` AS RESTRICTIVE con `NOT app_es_residente()` (patrón `1795733700000-residentes.ts`), sus `GRANT` y sus llaves, y agrégala a `vacias` en `test/residente-aislamiento.e2e-spec.ts`.
 - `keyloop_app` no tiene `DELETE` (salvo sesiones, asignaciones de usuario y logos) y solo `SELECT`/`INSERT` en `bitacora` → Do instead: no asumas `DELETE`; si de verdad hace falta, concédelo explícitamente en una migración manual.
-- Cambiar un DTO o controller cambia el contrato y CI no falla si `openapi.json` difiere del commiteado → Do instead: corre `npm run openapi:generar`, commitea `openapi.json` y avisa a `keyloop-web` para regenerar sus tipos.
+- Cambiar un DTO o controller cambia el contrato y `calidad` falla (`git diff --exit-code openapi.json`) si `openapi.json` no se regeneró → Do instead: corre `npm run openapi:generar`, commitea `openapi.json` en el mismo cambio y avisa a `keyloop-web` para regenerar sus tipos.
+- El plugin de @nestjs/swagger omite **la propiedad entera** de `openapi.json`, sin aviso, si un validador recibe un negativo no literal (`@Min(-Number.MAX_SAFE_INTEGER)`), y un `@Post` con `@ApiOkResponse` sin `@HttpCode(200)` publica 200 aunque responde 201 → Do instead: pasa los negativos como constante con nombre (`MIN_CENTAVOS_CON_SIGNO` en `cierres.dto.ts`), usa `@ApiCreatedResponse` en los POST sin `@HttpCode` (los campos omitidos los detecta `src/comun/openapi-contrato.spec.ts`, DTO validados vs `openapi.json` commiteado; los códigos no).
 - Un único parcial (p. ej. `calles_nombre_uq ... WHERE estado = 'activa'`) hace fallar `ON CONFLICT (cols)` sin su predicado ("no unique or exclusion constraint matching") → Do instead: pasa `orUpdate(cols, conflicto, { indexPredicate: "estado = 'activa'" })` o `ON CONFLICT (...) WHERE <predicado>`.
 - Migración nueva ⇒ regístrala en las listas explícitas de `test/global-setup.ts`, `test/arranque.e2e-spec.ts` y `test/sembrar-f1.e2e-spec.ts` (si falta, toda la integración cae: las entidades mapean columnas inexistentes) → Do instead: agrega la clase (import + lista, en orden) a las tres en el mismo cambio.
 - `test:integracion` usa `dist/` y `nest build` borra `dist/` (`deleteOutDir`); compilar en paralelo rompe pruebas a la mitad → Do instead: `npm run build` antes de `npm run test:integracion`.
