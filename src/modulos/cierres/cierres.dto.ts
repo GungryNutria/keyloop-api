@@ -4,6 +4,9 @@ import { PersonaDto } from '../solicitudes/solicitudes.dto';
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const fechaFormato = { context: { mensaje: 'La fecha va como AAAA-MM-DD.' } };
 const fechaExiste = { context: { mensaje: 'La fecha no existe.' } };
+// Constante y no `-Number.MAX_SAFE_INTEGER` en línea: el plugin de @nestjs/swagger truena al clonar un negativo que no es
+// literal y omite la propiedad entera de openapi.json sin avisar (lo cuida `src/comun/openapi-contrato.spec.ts`).
+const MIN_CENTAVOS_CON_SIGNO = -Number.MAX_SAFE_INTEGER;
 
 export class ConsultaCierreDiaDto {
   /** Día local de la privada (AAAA-MM-DD); por omisión, hoy en su zona horaria. Un día futuro da 422 `FECHA_FUTURA`. */
@@ -20,7 +23,7 @@ export class CerrarDiaDto {
   @Matches(FECHA, fechaFormato) @IsISO8601({ strict: true }, fechaExiste)
   fecha!: string;
   /** El esperado en caja que vio el usuario (D-11). Si el servidor calcula otro (entró un movimiento), 409 `CIFRAS_CAMBIARON`. */
-  @IsInt() @Min(-Number.MAX_SAFE_INTEGER) @Max(Number.MAX_SAFE_INTEGER) esperadoCentavos!: number;
+  @IsInt() @Min(MIN_CENTAVOS_CON_SIGNO) @Max(Number.MAX_SAFE_INTEGER) esperadoCentavos!: number;
   /** Efectivo contado antes del retiro. */
   @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) contadoCentavos!: number;
   /** No puede ser mayor que lo contado (422 `RETIRO_MAYOR_QUE_CONTADO`). */
@@ -37,7 +40,7 @@ export class CerrarDiaDto {
 /** Ajuste de saldo del último cierre (D-6): el administrador lo aplica directo; el supervisor crea una solicitud `cierre_ajuste`. */
 export class AjusteCierreDto {
   /** El ajuste acumulado del cierre (saldo correcto − saldo calculado), con signo; no un incremento sobre el ajuste anterior. */
-  @IsInt() @Min(-Number.MAX_SAFE_INTEGER) @Max(Number.MAX_SAFE_INTEGER) ajusteCentavos!: number;
+  @IsInt() @Min(MIN_CENTAVOS_CON_SIGNO) @Max(Number.MAX_SAFE_INTEGER) ajusteCentavos!: number;
   /** Obligatorio (si falta o va vacío, 422 `MOTIVO_REQUERIDO`), hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }

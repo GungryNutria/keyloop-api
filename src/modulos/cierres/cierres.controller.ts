@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ApiOkResponse } from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { AjusteCierreDto, CerrarDiaDto, CierreDiaDto, ConsultaCierreDiaDto } from './cierres.dto';
 import { CierresService } from './cierres.service';
@@ -24,7 +24,7 @@ export class CierresController {
    */
   @Post()
   @Permiso('cierre.dia')
-  @ApiOkResponse({ type: CierreDiaDto })
+  @ApiCreatedResponse({ type: CierreDiaDto })
   cerrar(@Body() d: CerrarDiaDto): Promise<CierreDiaDto> {
     return this.cierres.cerrar(d);
   }
@@ -35,7 +35,7 @@ export class CierresController {
    */
   @Post(':id/ajuste')
   @Permiso('cierre.modificar')
-  @ApiOkResponse({ type: CierreDiaDto })
+  @ApiCreatedResponse({ type: CierreDiaDto })
   ajustar(@Param('id', ParseUUIDPipe) id: string, @Body() d: AjusteCierreDto): Promise<CierreDiaDto> {
     return this.cierres.ajustar(id, d);
   }
