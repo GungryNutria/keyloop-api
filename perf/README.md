@@ -21,4 +21,6 @@ MUESTRA=perf/muestra.json npx ts-node --transpile-only perf/medir.ts
 docker stats --no-stream kl-api kl-db
 ```
 
+El generador también siembra 3,340 gastos de 2026 y el supervisor `super.volumen`; `medir.ts` mide con él `GET /reportes/cierre` (p95 ≤ 1000 ms), `GET /reportes/cierre/pdf` (≤ 2000 ms) y `GET /cierres/dia` (≤ 500 ms) del día `FECHA_REPORTE` (por omisión `2026-11-30`; spec 012, D-6).
+
 `perf/muestra.json` son ids sintéticos y no se versiona. Tras una carga masiva, el `ANALYZE` (que el autovacuum haría en segundos) lo hace el generador con `DATABASE_URL_MIGRACIONES`.

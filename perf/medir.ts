@@ -1,6 +1,7 @@
 /**
  * Medición de AC-31 y RNF-6 contra una API que ya corre (con el volumen de `scripts/generar-volumen.ts`):
- * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero) y 3 cajeros cobrando a la vez.
+ * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero), 3 cajeros cobrando a la vez y, como `super.volumen`
+ * (spec 012, D-6), el reporte de cierre, su PDF y el corte del día de `FECHA_REPORTE` (por omisión 2026-11-30, con tickets y gastos).
  *   BASE=http://localhost:3100 ORIGEN=http://localhost:5173 MUESTRA=perf/muestra.json npx ts-node --transpile-only perf/medir.ts
  * Imprime una tabla con los percentiles; sale con código 1 si algún percentil 95 rebasa su meta.
  */
@@ -11,6 +12,7 @@ const ORIGEN = process.env.ORIGEN ?? 'http://localhost:5173';
 const MUESTRA = JSON.parse(readFileSync(process.env.MUESTRA ?? 'perf/muestra.json', 'utf8')) as { titulares: string[]; tags: { id: string; numero: string; titular_id: string }[] };
 const PASSWORD = 'demo-volumen-no-real';
 const V = '/api/v1';
+const FECHA_REPORTE = process.env.FECHA_REPORTE ?? '2026-11-30';
 
 async function entrar(usuario: string): Promise<string> {
   const r = await fetch(`${BASE}${V}/sesion`, { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGEN }, body: JSON.stringify({ usuario, contrasena: PASSWORD }) });
@@ -62,6 +64,14 @@ async function main(): Promise<void> {
   const lotes = await Promise.all(cajeros.map((c, j) => medir(50, (i) => cobrar(c, MUESTRA.tags[200 + j * 50 + i], `perf-${llave++}`))));
   const total = Number(process.hrtime.bigint() - t0) / 1e6;
   filas.push({ nombre: 'ticket con 3 cajas a la vez (RNF-6)', n: 150, ms: lotes.flat(), meta: 1000 });
+
+  // Spec 012 (D-6): reporte de cierre (DÍA/MTD/YTD sobre 100,000 tickets y los gastos del año), su PDF y el corte del día.
+  const supervisor = await entrar('super.volumen');
+  const comoSupervisor = (u: string) => fetch(`${BASE}${V}${u}`, { headers: { cookie: supervisor, origin: ORIGEN } });
+  await medir(5, () => comoSupervisor(`/reportes/cierre?fecha=${FECHA_REPORTE}`)); // calentamiento
+  filas.push({ nombre: 'reporte de cierre (012 D-6)', n: 50, ms: await medir(50, () => comoSupervisor(`/reportes/cierre?fecha=${FECHA_REPORTE}`)), meta: 1000 });
+  filas.push({ nombre: 'reporte de cierre en PDF (012 D-6)', n: 30, ms: await medir(30, () => comoSupervisor(`/reportes/cierre/pdf?fecha=${FECHA_REPORTE}`)), meta: 2000 });
+  filas.push({ nombre: 'corte del día /cierres/dia (011 D-6)', n: 50, ms: await medir(50, () => comoSupervisor(`/cierres/dia?fecha=${FECHA_REPORTE}`)), meta: 500 });
 
   console.log('| Medición | Repeticiones | p50 ms | p95 ms | p99 ms | máx ms | Meta p95 | Cumple |');
   console.log('|---|---|---|---|---|---|---|---|');

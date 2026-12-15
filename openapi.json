@@ -3110,6 +3110,61 @@
           "Cierres"
         ]
       }
+    },
+    "/api/v1/reportes/cierre": {
+      "get": {
+        "operationId": "ReportesController_cierre_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReporteCierreDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
+    },
+    "/api/v1/reportes/cierre/pdf": {
+      "get": {
+        "operationId": "ReportesController_pdf_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
     }
   },
   "info": {
@@ -8777,6 +8832,531 @@
             "maxLength": 300
           }
         }
+      },
+      "FilaResultadoDto": {
+        "type": "object",
+        "properties": {
+          "etiqueta": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          },
+          "valores": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "etiqueta",
+          "valores",
+          "total"
+        ]
+      },
+      "TablaResultadosDto": {
+        "type": "object",
+        "properties": {
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaResultadoDto"
+            }
+          },
+          "totalesColumna": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "granTotal": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "filas",
+          "totalesColumna",
+          "granTotal"
+        ]
+      },
+      "ResultadosDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "$ref": "#/components/schemas/TablaResultadosDto"
+          },
+          "mtd": {
+            "$ref": "#/components/schemas/TablaResultadosDto"
+          },
+          "ytd": {
+            "$ref": "#/components/schemas/TablaResultadosDto"
+          }
+        },
+        "required": [
+          "dia",
+          "mtd",
+          "ytd"
+        ]
+      },
+      "SegmentoPagoDto": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          },
+          "centavos": {
+            "type": "number"
+          },
+          "porcentajeDecimas": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "metodo",
+          "centavos",
+          "porcentajeDecimas"
+        ]
+      },
+      "FormaDePagoPeriodoDto": {
+        "type": "object",
+        "properties": {
+          "segmentos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SegmentoPagoDto"
+            }
+          },
+          "granTotalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "segmentos",
+          "granTotalCentavos"
+        ]
+      },
+      "FormaDePagoDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "$ref": "#/components/schemas/FormaDePagoPeriodoDto"
+          },
+          "mtd": {
+            "$ref": "#/components/schemas/FormaDePagoPeriodoDto"
+          },
+          "ytd": {
+            "$ref": "#/components/schemas/FormaDePagoPeriodoDto"
+          }
+        },
+        "required": [
+          "dia",
+          "mtd",
+          "ytd"
+        ]
+      },
+      "EfectivoEnCajaDto": {
+        "type": "object",
+        "properties": {
+          "cerradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "cerradoEn": {
+            "type": "string"
+          },
+          "horaCierre": {
+            "type": "string"
+          },
+          "saldoInicialCentavos": {
+            "type": "number"
+          },
+          "efectivoCobradoCentavos": {
+            "type": "number"
+          },
+          "gastosEfectivoCentavos": {
+            "type": "number"
+          },
+          "retiroBancoCentavos": {
+            "type": "number"
+          },
+          "saldoCalculadoCentavos": {
+            "type": "number"
+          },
+          "ajusteSaldoCentavos": {
+            "type": "number"
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number"
+          },
+          "contadoCentavos": {
+            "type": "number"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "movimientosPosteriores": {
+            "type": "number"
+          },
+          "efectoPosteriorCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "cerradoPor",
+          "cerradoEn",
+          "horaCierre",
+          "saldoInicialCentavos",
+          "efectivoCobradoCentavos",
+          "gastosEfectivoCentavos",
+          "retiroBancoCentavos",
+          "saldoCalculadoCentavos",
+          "ajusteSaldoCentavos",
+          "saldoAContinuarCentavos",
+          "contadoCentavos",
+          "diferenciaCentavos",
+          "movimientosPosteriores",
+          "efectoPosteriorCentavos"
+        ]
+      },
+      "HoraProductividadDto": {
+        "type": "object",
+        "properties": {
+          "hora": {
+            "type": "number"
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "ticketPromedioCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "hora",
+          "tickets",
+          "totalCentavos",
+          "ticketPromedioCentavos"
+        ]
+      },
+      "ProductividadDto": {
+        "type": "object",
+        "properties": {
+          "clientesAtendidos": {
+            "type": "number"
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "horasConActividad": {
+            "type": "number"
+          },
+          "ticketsPorHoraDecimas": {
+            "type": "number"
+          },
+          "ticketPromedioCentavos": {
+            "type": "number"
+          },
+          "horas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HoraProductividadDto"
+            }
+          }
+        },
+        "required": [
+          "clientesAtendidos",
+          "tickets",
+          "totalCentavos",
+          "horasConActividad",
+          "ticketsPorHoraDecimas",
+          "ticketPromedioCentavos",
+          "horas"
+        ]
+      },
+      "DiaRecaudacionDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "type": "number"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "efectivoCentavos": {
+            "type": "number"
+          },
+          "tarjetaCentavos": {
+            "type": "number"
+          },
+          "transferenciaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "porcentajeDecimas": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "dia",
+          "fecha",
+          "efectivoCentavos",
+          "tarjetaCentavos",
+          "transferenciaCentavos",
+          "totalCentavos",
+          "porcentajeDecimas"
+        ]
+      },
+      "TotalRecaudacionDto": {
+        "type": "object",
+        "properties": {
+          "efectivoCentavos": {
+            "type": "number"
+          },
+          "tarjetaCentavos": {
+            "type": "number"
+          },
+          "transferenciaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "efectivoCentavos",
+          "tarjetaCentavos",
+          "transferenciaCentavos",
+          "totalCentavos"
+        ]
+      },
+      "RecaudacionDiariaDto": {
+        "type": "object",
+        "properties": {
+          "dias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaRecaudacionDto"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/TotalRecaudacionDto"
+          }
+        },
+        "required": [
+          "dias",
+          "total"
+        ]
+      },
+      "GastoMesDto": {
+        "type": "object",
+        "properties": {
+          "mes": {
+            "type": "string"
+          },
+          "centavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "porcentajeDecimas": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "mes",
+          "centavos",
+          "porcentajeDecimas"
+        ]
+      },
+      "GastosYtdDto": {
+        "type": "object",
+        "properties": {
+          "meses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GastoMesDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "meses",
+          "totalCentavos"
+        ]
+      },
+      "GastoDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "folio": {
+            "type": "number"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "autorizo": {
+            "type": "string",
+            "nullable": true
+          },
+          "registradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "registrado",
+              "cancelado"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "folio",
+          "hora",
+          "concepto",
+          "autorizo",
+          "registradoPor",
+          "estado",
+          "montoCentavos"
+        ]
+      },
+      "GastosDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GastoDelDiaDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "totalCentavos"
+        ]
+      },
+      "ReporteCierreDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "hoy": {
+            "type": "string"
+          },
+          "privada": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "empresa": {
+            "type": "string"
+          },
+          "zonaHoraria": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "abierto",
+              "cerrado"
+            ]
+          },
+          "mtdDesde": {
+            "type": "string"
+          },
+          "ytdDesde": {
+            "type": "string"
+          },
+          "datosDesde": {
+            "type": "string",
+            "nullable": true
+          },
+          "metodos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "efectivo",
+                "tarjeta",
+                "transferencia"
+              ]
+            }
+          },
+          "resultados": {
+            "$ref": "#/components/schemas/ResultadosDto"
+          },
+          "formaDePago": {
+            "$ref": "#/components/schemas/FormaDePagoDto"
+          },
+          "efectivoEnCaja": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EfectivoEnCajaDto"
+              }
+            ]
+          },
+          "productividad": {
+            "$ref": "#/components/schemas/ProductividadDto"
+          },
+          "recaudacionDiaria": {
+            "$ref": "#/components/schemas/RecaudacionDiariaDto"
+          },
+          "gastosYtdPorMes": {
+            "$ref": "#/components/schemas/GastosYtdDto"
+          },
+          "gastosDelDia": {
+            "$ref": "#/components/schemas/GastosDelDiaDto"
+          }
+        },
+        "required": [
+          "fecha",
+          "hoy",
+          "privada",
+          "empresa",
+          "zonaHoraria",
+          "estado",
+          "mtdDesde",
+          "ytdDesde",
+          "datosDesde",
+          "metodos",
+          "resultados",
+          "formaDePago",
+          "efectivoEnCaja",
+          "productividad",
+          "recaudacionDiaria",
+          "gastosYtdPorMes",
+          "gastosDelDia"
+        ]
       }
     }
   }
