@@ -1,4 +1,5 @@
 import { Client } from 'pg';
+import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from '../src/modulos/proyecciones/pdf/proyeccion-imprimible';
 import { escenarioHttp } from './arnes';
 import { paginasPdf } from './pdf-paginas';
 
@@ -12,6 +13,30 @@ import { paginasPdf } from './pdf-paginas';
  * - 10000004 (José): pagado jul (2+ de atraso) ⇒ excluido, pero su pago de M sí es Y (en caja).
  */
 const V = '/api/v1';
+
+/**
+ * Los supuestos que imprime el PDF de la corrida, armados de sus filas guardadas como `ProyeccionesService.pdf()` (privadas por
+ * nombre, filas por horizonte), sin el renglón "Fuera de la proyección" (ese lo arma la web con los conteos).
+ */
+async function supuestosDelPdf(db: Client, corridaId: string): Promise<string[]> {
+  const { rows } = await db.query(
+    `SELECT p.nombre, h.fecha_corrida::text AS "fechaCorrida", h.mes_objetivo::text AS "mesObjetivo", h.horizonte, h.x_centavos::int AS "xCentavos",
+            h.y_centavos::int AS "yCentavos", h.z_centavos::int AS "zCentavos", h.probable_centavos::int AS "probableCentavos",
+            h.rango_min_centavos::int AS "rangoMinCentavos", h.rango_max_centavos::int AS "rangoMaxCentavos", h.confianza_decimas AS "confianzaDecimas",
+            h.conteos, h.mezcla, h.parametros, h.omitidas
+       FROM proyecciones_historial h JOIN privadas p ON p.id = h.privada_id WHERE h.corrida_id = $1 ORDER BY p.nombre, h.horizonte`,
+    [corridaId],
+  );
+  const nombres = [...new Set(rows.map((f: { nombre: string }) => f.nombre))];
+  const corrida: CorridaGuardada = {
+    fechaCorrida: rows[0].fechaCorrida,
+    omitidas: rows[0].omitidas.map((o: { nombre: string }) => o.nombre),
+    privadas: nombres.map((nombre) => ({ nombre, filas: rows.filter((f: { nombre: string }) => f.nombre === nombre) as FilaGuardada[] })),
+  };
+  const { supuestos } = proyeccionImprimible(corrida, { generadoEl: { fecha: '2026-12-05', hora: '08:00' }, generadoPor: 'prueba' });
+  expect(supuestos.at(-1)).toMatch(/^Fuera de la proyección: /);
+  return supuestos.slice(0, -1);
+}
 
 interface Renglon {
   tipo: 'mensual' | 'cuota_unidad';
@@ -119,6 +144,10 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect(r.status).toBe(201);
     expect(await x.foto()).toEqual(antes); // B-1, B-2: solo lectura de la cobranza
     expect([r.body.alcance, r.body.total, r.body.privadas.length, r.body.omitidas]).toEqual(['privada', null, 1, []]);
+    // B4: los supuestos de la respuesta son los del PDF de la corrida, frase por frase.
+    expect(r.body.supuestos).toEqual(await supuestosDelPdf(x.db, r.body.corridaId));
+    expect(r.body.supuestos).toHaveLength(6);
+    expect(r.body.supuestos[5]).toBe('Cada mes es el periodo de cobro que inicia el día 1.');
     const p = r.body.privadas[0];
     expect(p).toMatchObject({ nombre: 'Demo Norte', modalidad: 'por_tag', fechaCorrida: '2026-12-05', diaInicioPeriodo: 1, mes: '2026-12', tarifaMensualCentavos: 9000 });
     expect(p.conteos).toMatchObject({
@@ -187,6 +216,8 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     const r = await x.e.api('admin.demo').post(`${V}/proyecciones`, { alcance: 'todas' });
     expect(r.status).toBe(201);
     expect([r.body.alcance, r.body.matriz, r.body.privadas.map((p: { nombre: string }) => p.nombre), r.body.omitidas]).toEqual(['todas', null, ['Demo Norte', 'Demo Sur'], []]);
+    expect(r.body.supuestos).toEqual(await supuestosDelPdf(x.db, r.body.corridaId));
+    expect(r.body.supuestos[5]).toBe('Cada mes es el periodo de cobro de cada privada, anclado a su día de inicio.');
     const [norte, sur] = r.body.privadas;
     expect(sur.meses.map((m: { xCentavos: number }) => m.xCentavos)).toEqual([0, 0, 0]); // Demo Sur no tiene residentes
     expect(r.body.total.map((t: { horizonte: number; xCentavos: number }) => [t.horizonte, t.xCentavos])).toEqual(norte.meses.map((m: { horizonte: number; xCentavos: number }) => [m.horizonte, m.xCentavos]));
@@ -213,6 +244,9 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
       expect(r.status).toBe(201);
       expect(r.body.privadas.map((p: { nombre: string }) => p.nombre)).toEqual(['Demo Norte']);
       expect(r.body.omitidas).toEqual([{ privadaId: sur, nombre: 'Demo Sur', motivo: 'SIN_TARIFA' }]);
+      // Con una omitida se lee como "Todas" aunque quede una sola privada, igual que el PDF.
+      expect(r.body.supuestos).toEqual(await supuestosDelPdf(db, r.body.corridaId));
+      expect(r.body.supuestos[5]).toBe('Cada mes es el periodo de cobro de cada privada, anclado a su día de inicio.');
       // Totales sin Sur: los de Norte, campo a campo.
       const [norteDto] = r.body.privadas;
       expect(r.body.total.map((t: Record<string, unknown>) => [t.horizonte, t.xCentavos, t.yCentavos, t.zCentavos, t.estimadoCentavos, t.confianzaDecimas])).toEqual(
@@ -344,6 +378,8 @@ describe('proyección de ingresos por casa (spec 014, T-1b, AC-7)', () => {
     expect(await x.foto()).toEqual(antes);
     const p = r.body.privadas[0];
     expect([p.modalidad, p.tarifaMensualCentavos]).toEqual(['por_unidad', CUOTA]);
+    expect(r.body.supuestos).toEqual(await supuestosDelPdf(x.db, r.body.corridaId));
+    expect(r.body.supuestos[0]).toContain('Solo residentes. Entran las casas al corriente');
     expect([p.conteos.alCorriente, p.conteos.atraso]).toEqual([1, 1]);
     // X = 2 casas × 1 cuota (patrón de UNO-A-101 = oct y nov, 1 mes); Y = 2 cuotas en caja; Z = solo UNO-B-204.
     expect([p.meses[0].xCentavos, p.meses[0].yCentavos, p.meses[0].zCentavos]).toEqual([2 * CUOTA, 2 * CUOTA, CUOTA]);
