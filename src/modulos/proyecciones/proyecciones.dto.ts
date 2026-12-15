@@ -185,6 +185,11 @@ export class ProyeccionDto {
   matriz!: MatrizProyeccionDto | null;
   /** Solo en `todas` (DV-7): las privadas sin tarifa vigente, por nombre; en `privada` siempre vacío (sin tarifa es 422 `SIN_TARIFA`). */
   omitidas!: PrivadaOmitidaDto[];
+  /**
+   * Los supuestos de la corrida, las mismas frases y en el mismo orden que la sección "Supuestos" de su PDF, para pintarlas tal cual.
+   * No incluye "Fuera de la proyección" (sale de `privadas[].conteos.excluidos`).
+   */
+  supuestos!: string[];
 }
 
 /** Una fila del histórico: lo proyectado en una corrida para un mes y lo cobrado en caja en ese periodo (calibración, R-9). */

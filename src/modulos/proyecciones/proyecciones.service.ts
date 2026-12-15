@@ -19,6 +19,7 @@ import { slug } from '../reportes/reportes.service';
 import { filasDeCorrida } from './corrida';
 import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from './pdf/proyeccion-imprimible';
 import { renderizarProyeccion } from './pdf/renderizador';
+import { supuestosDeResultado } from './supuestos';
 import { filasPorCasa, filasPorTag, mezclaMetodos, seriePorCasa, ticketsIngreso } from './consultas';
 import type {
   ConsultaHistorialProyeccionesDto, CorrerProyeccionDto, FilaHistorialProyeccionDto, HistorialProyeccionesDto, MatrizProyeccionDto, PrivadaOmitidaDto,
@@ -81,14 +82,15 @@ export class ProyeccionesService {
     }
 
     const corridaId = randomUUID();
+    const filas = corridas.map((c) =>
+      filasDeCorrida({
+        fecha: c.fecha, mes: c.mes, diaInicioPeriodo: c.privada.diaInicioPeriodo, zonaHoraria: c.privada.zonaHoraria, modalidad: c.privada.modalidadCobro as ModalidadCobro,
+        tarifaMensual: c.tarifaMensual, anualidadMesesCobrados: c.anualidadMesesCobrados, mezcla: c.mezcla, resultado: c.resultado,
+      }),
+    );
     await this.m.insert(
       ProyeccionHistorial,
-      corridas.flatMap((c) =>
-        filasDeCorrida({
-          fecha: c.fecha, mes: c.mes, diaInicioPeriodo: c.privada.diaInicioPeriodo, zonaHoraria: c.privada.zonaHoraria, modalidad: c.privada.modalidadCobro as ModalidadCobro,
-          tarifaMensual: c.tarifaMensual, anualidadMesesCobrados: c.anualidadMesesCobrados, mezcla: c.mezcla, resultado: c.resultado,
-        }).map((f) => ({ ...f, omitidas, empresaId: s.empresaId, privadaId: c.privada.id, corridaId, creadoPor: s.usuarioId })),
-      ),
+      corridas.flatMap((c, i) => filas[i].map((f) => ({ ...f, omitidas, empresaId: s.empresaId, privadaId: c.privada.id, corridaId, creadoPor: s.usuarioId }))),
     );
 
     return {
@@ -98,6 +100,7 @@ export class ProyeccionesService {
       total: alcance === 'todas' ? totalDePrivadas(corridas.map((c) => c.resultado)) : null,
       matriz: corridas[0]?.matriz ?? null,
       omitidas,
+      supuestos: supuestosDeResultado(filas, omitidas),
     };
   }
 

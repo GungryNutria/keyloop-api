@@ -9970,6 +9970,12 @@
             "items": {
               "$ref": "#/components/schemas/PrivadaOmitidaDto"
             }
+          },
+          "supuestos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -9978,7 +9984,8 @@
           "privadas",
           "total",
           "matriz",
-          "omitidas"
+          "omitidas",
+          "supuestos"
         ]
       },
       "FilaHistorialProyeccionDto": {

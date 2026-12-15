@@ -5,6 +5,7 @@ import {
 } from '../../../core/proyeccion';
 import type { MetodoGrafica } from '../../reportes/pdf/graficas';
 import { dinero, fechaCorta, mesCorto, porcentaje, RAYA } from '../../reportes/pdf/reporte-imprimible';
+import { supuestosDeCorrida } from '../supuestos';
 
 /**
  * La corrida de la proyección ya formateada para el PDF ejecutivo (spec 014, R-8, D-12, D-15): sale solo de las filas guardadas en
@@ -106,7 +107,6 @@ export function proyeccionImprimible(c: CorridaGuardada, meta: MetaImpresion): P
   const meses = varias
     ? totalDePrivadas(porPrivada.map((meses) => ({ meses }))).map((t, i) => ({ ...t, mes: porPrivada[0][i].mes }))
     : porPrivada[0];
-  const primera = c.privadas[0].filas[0];
 
   const mesesImprimibles: MesImprimible[] = meses.map((m, i) => ({
     etiqueta: etiquetas[i],
@@ -135,24 +135,8 @@ export function proyeccionImprimible(c: CorridaGuardada, meta: MetaImpresion): P
   const filaCohorte = (etiqueta: string, n: number): string[] => [etiqueta, n.toLocaleString('en-US'), porcentaje(porcentajeDecimas(n, cohorte))];
   const excluidos = ex('sacado') + ex('cancelado') + ex('pendiente_activar') + ex('sin_cobro') + ex('sin_pago') + ex('atraso_2_o_mas');
 
-  const fuentes = new Set(c.privadas.map((p) => p.filas[0].mezcla.fuente));
-  const mezcla = fuentes.size > 1
-    ? 'según la mezcla de cada privada'
-    : { ytd: 'según la mezcla por método del año a la fecha', anio_anterior: 'según la mezcla por método del año anterior (aún no hay cobros este año)', sin_historial: 'como "sin método asignado" (aún no hay cobros con qué medir la mezcla)' }[primera.mezcla.fuente];
   const porCasa = c.privadas.some((p) => p.filas[0].parametros.modalidad === 'por_unidad');
-  const unidad = porCasa ? (varias ? 'TAGs (o casas, donde se cobra por casa)' : 'casas') : 'TAGs';
-  const supuestos = [
-    `Solo residentes. Entran los ${unidad} al corriente o con 1 periodo de atraso al inicio de cada periodo; quedan fuera los sacados, cancelados, por activar, sin cobro, sin pagos y con 2 o más periodos de atraso. No se suponen altas ni bajas.`,
-    'X es lo que esa cohorte paga habitualmente (el patrón de sus últimos pagos por la tarifa vigente). Y es lo cobrado en caja en el periodo, sin IVA y neto de descuentos. Z es la parte de X de quienes aún no pagan en el periodo: no es X menos Y.',
-    'Estimado = Y + lo probable de Z; el rango sale del error de los meses anteriores. Con adelantos o anualidades Y puede pasar de X, y con ello el estimado.',
-    `Reparto de lo pendiente: 50 % por transferencia fijo y el otro 50 % ${mezcla}.`,
-    varias
-      ? 'La probabilidad de pago y el error se miden en cada privada con sus propios pagos; la confianza total se pondera por X y baja en cada mes siguiente.'
-      : `Probabilidad de pago: ${porcentaje(primera.parametros.pGrupoDecimas.al_corriente)} al corriente y ${porcentaje(primera.parametros.pGrupoDecimas.atraso)} con 1 periodo de atraso. ` +
-        `Confianza medida contra ${primera.parametros.origenes} ${primera.parametros.origenes === 1 ? 'periodo anterior' : 'periodos anteriores'}` +
-        `${primera.parametros.origenes < 3 ? ' (con menos de 3 se supone un error del 50 %)' : ''}; baja en cada mes siguiente.`,
-    varias ? 'Cada mes es el periodo de cobro de cada privada, anclado a su día de inicio.' : `Cada mes es el periodo de cobro que inicia el día ${primera.parametros.diaInicioPeriodo}.`,
-  ];
+  const supuestos = supuestosDeCorrida(c.privadas.map((p) => p.filas[0]), varias);
 
   const nombre = varias ? `Todas las privadas (${c.privadas.length})` : c.privadas[0].nombre;
   return {
