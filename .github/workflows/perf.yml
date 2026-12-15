@@ -1,0 +1,95 @@
+name: Perf
+
+# Gate de rendimiento p95 (spec 012 D-6, AC-31) del release develop -> main. Reproduce perf/README.md con los límites de
+# memoria de Coolify (API 384 MB, base 512 MB). No corre en PRs a develop: generar el volumen tarda minutos.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+# Cada gate es un job independiente (un job futuro, p. ej. el de memoria de la importación, spec 015, va al lado de `p95`).
+jobs:
+  p95:
+    name: Perf p95 (API 384 MB, base 512 MB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        # Con `shell: bash` explícito GitHub usa `bash -eo pipefail`; sin él, `bash -e` y el `| tee` ocultaría el exit 1 de medir.ts.
+        shell: bash
+    env:
+      # Credenciales descartables de la base efímera del runner; no hay secretos de producción.
+      APP_ENV: development
+      APP_ORIGEN: http://localhost:5173
+      DATABASE_URL: postgres://keyloop_app:app@localhost:54330/keyloop
+      DATABASE_URL_MIGRACIONES: postgres://keyloop_owner:owner@localhost:54330/keyloop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Base de datos (512 MB)
+        run: |
+          docker network create keyloop-perf
+          docker run -d --name kl-db --network keyloop-perf --memory=512m --memory-swap=512m -e POSTGRES_PASSWORD=postgres -p 54330:5432 postgres:17 -c shared_buffers=128MB
+          # Por TCP: durante el init de la imagen solo escucha el socket y luego reinicia.
+          for i in $(seq 60); do docker exec kl-db pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
+          docker exec kl-db pg_isready -h 127.0.0.1 -U postgres
+          docker exec kl-db psql -U postgres -c "CREATE ROLE keyloop_owner LOGIN PASSWORD 'owner' CREATEROLE" -c "CREATE ROLE keyloop_app LOGIN PASSWORD 'app'" -c "CREATE DATABASE keyloop OWNER keyloop_owner"
+
+      - name: Migrar y generar el volumen de referencia
+        run: |
+          npm run db:migrar
+          npx ts-node --transpile-only scripts/generar-volumen.ts --muestra perf/muestra.json
+
+      - name: API (384 MB)
+        run: |
+          docker build -f perf/Dockerfile -t keyloop-api-perf .
+          # --memory-swap igual a --memory: sin swap, para que un exceso sea OOM y no lentitud.
+          docker run -d --name kl-api --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 \
+            -e APP_ENV=development -e APP_ORIGEN=http://localhost:5173 \
+            -e DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop \
+            -e DATABASE_URL_MIGRACIONES=postgres://keyloop_owner:owner@kl-db:5432/keyloop \
+            keyloop-api-perf
+          for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 2; done
+          curl -sf http://localhost:3100/api/health
+
+      # medir.ts sale con 1 si algún p95 rebasa su meta; el pipefail de `defaults.run.shell: bash` evita que el tee lo oculte.
+      - name: Medir p95
+        env:
+          MUESTRA: perf/muestra.json
+        run: npx ts-node --transpile-only perf/medir.ts | tee perf/resultado-p95.md
+
+      - name: Resumen y memoria
+        if: always()
+        run: |
+          {
+            echo '## Perf p95'
+            if [ -s perf/resultado-p95.md ]; then cat perf/resultado-p95.md; else echo 'Sin resultados: falló antes de medir.'; fi
+            echo
+            echo '### Memoria al terminar (límites: API 384 MB, base 512 MB)'
+            echo '```'
+            docker stats --no-stream kl-api kl-db || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY" > perf/resumen.md
+          docker logs kl-api > perf/api.log 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-p95
+          path: |
+            perf/resultado-p95.md
+            perf/resumen.md
+            perf/api.log
+          if-no-files-found: warn
