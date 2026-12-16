@@ -1,7 +1,9 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
 import type { Response } from 'express';
+import { QueryFailedError } from 'typeorm';
 import { ErrorNegocio } from '../core/errores';
-import type { CuerpoError } from './error-api';
+import { MENSAJE_DIAS_PARA_PAGAR } from '../core/estado-cobranza';
+import type { CampoInvalido, CuerpoError } from './error-api';
 
 /** Reglas del núcleo: 422 salvo estos conflictos, que son 409 (los del cierre de caja: spec 011, D-3, D-11, D-13). */
 const CONFLICTOS = new Set(['MES_YA_PAGADO', 'DIA_CERRADO', 'CIERRE_FUERA_DE_ORDEN', 'CIFRAS_CAMBIARON']);
@@ -13,6 +15,22 @@ const POR_ESTADO: Record<number, { codigo: string; mensaje: string }> = {
   404: { codigo: 'NO_ENCONTRADO', mensaje: 'No se encontró lo que buscas.' },
   429: { codigo: 'DEMASIADOS_INTENTOS', mensaje: 'Demasiados intentos; espera un momento.' },
 };
+
+/**
+ * CHECKs de la base (23514) que son datos inválidos del cliente y no errores internos: la validación previa los cubre, pero
+ * una petición concurrente (dos PATCH que cambian D y N a la vez) o un camino sin validar llega hasta el CHECK. Salen como
+ * el 400 `VALIDACION` de la validación previa. Un CHECK que no está aquí sigue siendo 500: señala un error del servidor.
+ */
+const CHECKS_DE_VALIDACION: Record<string, CampoInvalido> = {
+  privadas_dias_para_pagar_ck: { campo: 'diasParaPagar', codigo: 'invalido', mensaje: MENSAJE_DIAS_PARA_PAGAR }, // spec 017, D-2
+};
+
+/** El campo inválido de un CHECK conocido (23514), o nulo si el error no es uno de ellos. */
+export function campoDeCheck(error: unknown): CampoInvalido | null {
+  if (!(error instanceof QueryFailedError)) return null;
+  const { code, constraint } = error.driverError as { code?: string; constraint?: string };
+  return code === '23514' && constraint !== undefined && Object.hasOwn(CHECKS_DE_VALIDACION, constraint) ? CHECKS_DE_VALIDACION[constraint] : null;
+}
 
 function esCuerpoError(x: unknown): x is CuerpoError {
   return typeof x === 'object' && x !== null && 'codigo' in x && 'mensaje' in x;
@@ -37,6 +55,13 @@ export class FiltroErrores implements ExceptionFilter {
       const cuerpo = error.getResponse();
       const generico = POR_ESTADO[estado] ?? { codigo: 'ERROR_HTTP', mensaje: 'No se pudo completar la solicitud.' };
       res.status(estado).json(esCuerpoError(cuerpo) ? cuerpo : generico);
+      return;
+    }
+
+    const campo = campoDeCheck(error);
+    if (campo) {
+      this.log.warn(`CHECK de la base traducido a 400 VALIDACION (campo ${campo.campo}).`);
+      res.status(400).json({ codigo: 'VALIDACION', mensaje: 'Hay datos inválidos en la solicitud.', campos: [campo] } satisfies CuerpoError);
       return;
     }
 
