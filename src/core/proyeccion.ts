@@ -214,55 +214,93 @@ export function etiquetaConfianza(confianzaDecimas: number): EtiquetaConfianza {
 
 // --- estados de cobertura del Excel (PR_AddState, PR_Allocate, PR_Payment, PR_Due, PR_Advance) ---
 
-/** Distribución del primer periodo sin cubrir: [periodo, peso]. */
-type Estados = [number, number][];
+/**
+ * Distribución del primer periodo sin cubrir: periodo `v[k]` con peso `w[k]`, en orden de inserción (el orden de las sumas,
+ * así que de los flotantes). Arreglos paralelos y no pares [periodo, peso]: con atrasos largos son decenas de estados por
+ * miembro y paso, y un arreglo por estado era la mitad de la basura del cálculo (SCRUM-36).
+ */
+interface Estados {
+  v: number[];
+  w: number[];
+}
 
-function agregar(b: Estados, vence: number, peso: number): void {
-  for (const k of b) {
-    if (k[0] === vence) {
-      k[1] += peso;
+const estado = (vence: number): Estados => ({ v: [vence], w: [1] });
+
+/**
+ * Estados en construcción. Conserva el orden de inserción y suma en el mismo orden que la búsqueda lineal original
+ * (flotantes idénticos); el índice por periodo evita recorrer la lista en cada `agregar`, que con K estados hacía O(K²)
+ * cada paso de la máquina de estados (SCRUM-36).
+ */
+class Acumulador {
+  private readonly v: number[] = [];
+  private readonly w: number[] = [];
+  /** Posición de cada periodo, densa desde `desde`: ningún estado derivado queda antes del menor periodo de origen. */
+  private readonly pos: number[] = [];
+
+  constructor(private readonly desde: number) {}
+
+  agregar(vence: number, peso: number): void {
+    const i = this.pos[vence - this.desde];
+    if (i !== undefined) {
+      this.w[i] += peso;
       return;
     }
+    this.pos[vence - this.desde] = this.v.length;
+    this.v.push(vence);
+    this.w.push(peso);
   }
-  b.push([vence, peso]);
+
+  /** Sin el índice: lo que se guarda (p. ej. en `Miembro.estados`) no lo retiene. */
+  estados(): Estados {
+    return { v: this.v, w: this.w };
+  }
+}
+
+/** Acumulador para lo que se deriva de `st` (pago o propagación): nada queda antes de su menor periodo. */
+function acumuladorDe(st: Estados): Acumulador {
+  let min = Infinity;
+  for (const v of st.v) if (v < min) min = v;
+  return new Acumulador(min);
 }
 
 /** Con 3+ periodos de atraso, el pago se reparte en escenarios: 20 % cubre atrasos, 30 % mitad y mitad, 50 % desde hoy. */
-function asignar(b: Estados, vence: number, mes: number, meses: number, peso: number): void {
+function asignar(b: Acumulador, vence: number, mes: number, meses: number, peso: number): void {
   if (mes - vence < 3) {
-    agregar(b, vence + meses, peso);
+    b.agregar(vence + meses, peso);
     return;
   }
   const atras = Math.min(mes - vence, Math.floor(meses / 2));
-  agregar(b, vence + meses, peso * 0.2);
-  agregar(b, mes + meses - atras, peso * 0.3);
-  agregar(b, mes + meses, peso * 0.5);
+  b.agregar(vence + meses, peso * 0.2);
+  b.agregar(mes + meses - atras, peso * 0.3);
+  b.agregar(mes + meses, peso * 0.5);
 }
 
 function pagar(st: Estados, mes: number, meses: number): Estados {
-  const b: Estados = [];
-  for (const [v, w] of st) asignar(b, v, mes, meses, w);
-  return b;
+  const b = acumuladorDe(st);
+  for (let k = 0; k < st.v.length; k++) asignar(b, st.v[k], mes, meses, st.w[k]);
+  return b.estados();
 }
 
 function probVence(st: Estados, mes: number): number {
   let s = 0;
-  for (const k of st) if (k[0] <= mes) s += k[1];
+  for (let k = 0; k < st.v.length; k++) if (st.v[k] <= mes) s += st.w[k];
   return Math.min(1, Math.max(0, s));
 }
 
 /** Propagación (D-7): quien vence y no paga sigue debiendo con prob. 1−p; quien paga sigue su patrón. */
 function avanzar(st: Estados, mes: number, p: number, pat: Patron): Estados {
-  const b: Estados = [];
-  for (const [v, w] of st) {
+  const b = acumuladorDe(st);
+  for (let k = 0; k < st.v.length; k++) {
+    const v = st.v[k];
+    const w = st.w[k];
     if (v > mes) {
-      agregar(b, v, w);
+      b.agregar(v, w);
       continue;
     }
-    agregar(b, v, w * (1 - p));
-    pat.meses.forEach((q, j) => asignar(b, v, mes, q, w * p * pat.pesos[j]));
+    b.agregar(v, w * (1 - p));
+    for (let j = 0; j < pat.meses.length; j++) asignar(b, v, mes, pat.meses[j], w * p * pat.pesos[j]);
   }
-  return b;
+  return b.estados();
 }
 
 // --- patrón e importe habitual (D-3, D-4) ---
@@ -298,17 +336,24 @@ interface Miembro {
   primerPago: number | null;
   /** Primer periodo sin cubrir al inicio de M (D-1). */
   venceInicio: number;
-  /** Cobertura reconstruida (PR_Payment/PR_Due) desde `primerPago`: no depende del origen, se calcula una vez. */
+  /**
+   * Cobertura reconstruida (PR_Payment/PR_Due) desde `primerPago`: no depende del origen, se calcula una vez. Solo se guarda
+   * al inicio de los orígenes que lee el backtest (M−VENTANA..M−1), en `estados[origen + VENTANA]`: guardar cada mes desde el
+   * primer pago hacía crecer la memoria con el historial (SCRUM-36).
+   */
   estados: Estados[];
   /** Probabilidad de vencer en cada periodo desde `primerPago` hasta M−1. */
   vence: number[];
   /** Pagos anteriores a M en orden: [periodo, meses]. */
   previos: [number, number][];
+  /** `atipicoAntes[n]`: alguno de los primeros n pagos previos es atípico (marcador "alguna vez", D-25). */
+  atipicoAntes: boolean[];
 }
 
 interface Perfil {
   m: Miembro;
   st: Estados;
+  /** Últimos pagos antes del origen, winsorizados (los que el patrón puede usar: a lo más `PAGOS_PATRON`). */
   historial: number[];
   pat: Patron;
   atipico: boolean;
@@ -334,7 +379,8 @@ function perfiles(miembros: readonly Miembro[], origen: number, actual: boolean,
   for (const m of miembros) {
     const primero = m.primerPago !== null && m.primerPago < origen ? m.primerPago : null;
     if (primero === null && !actual) continue;
-    let st: Estados = primero === null ? [] : m.estados[origen - primero];
+    // En la corrida real el estado al origen es el exacto (D-1); en el backtest, el reconstruido (primero < origen ≥ −VENTANA).
+    const st: Estados = actual ? estado(m.venceInicio) : m.estados[origen + VENTANA];
     let s = 0;
     let t = 0;
     let atipico = false;
@@ -345,17 +391,17 @@ function perfiles(miembros: readonly Miembro[], origen: number, actual: boolean,
         t += d;
         if (cantidad(m, mes) > 0) s += d;
       }
-      for (const [mes, q] of m.previos) {
-        if (mes >= origen) break;
-        historial.push(aPatron(q));
-        atipico ||= q > UMBRAL_ATIPICO;
-      }
+      // Pagos previos al origen: los orígenes son los últimos periodos, así que se cuentan desde el final. El patrón solo
+      // usa los últimos PAGOS_PATRON; recorrerlos todos en cada origen crecía con el historial (SCRUM-36).
+      let n = m.previos.length;
+      while (n > 0 && m.previos[n - 1][0] >= origen) n--;
+      for (let k = Math.max(0, n - PAGOS_PATRON); k < n; k++) historial.push(aPatron(m.previos[k][1]));
+      atipico = m.atipicoAntes[n];
     } else {
       // Sin historial (solo pasa en la corrida real): 1 mes (D-4); si ya pagó en M, ese pago define el patrón (Excel).
       const q = cantidad(m, origen);
       historial.push(q > 0 ? aPatron(q) : 1);
     }
-    if (actual) st = [[m.venceInicio, 1]];
     exitos[m.grupo] += s;
     intentos[m.grupo] += t;
     lista.push({ m, st, historial, pat: patron(historial, cuota), atipico, p: 0 });
@@ -378,12 +424,14 @@ interface Totales {
   expuesto: number;
 }
 
-function simular(lista: readonly Perfil[], origen: number, actual: boolean, avance: number, cuota: Tarifador): Totales[] {
+/** `horizontes`: cuántos simular (el backtest no evalúa los que caen en M o después); los demás quedan en 0. */
+function simular(lista: readonly Perfil[], origen: number, actual: boolean, avance: number, cuota: Tarifador, horizontes: number = HORIZONTES.length): Totales[] {
   const tot: Totales[] = HORIZONTES.map(() => ({ x: 0, z: 0, probable: 0, expuesto: 0 }));
   for (const r of lista) {
     let st = r.st;
     let pat = r.pat;
     for (const h of HORIZONTES) {
+      if (h > horizontes) break;
       const mes = origen + h - 1;
       const d = probVence(st, mes);
       // Solo M tiene pagos: las ventanas de M+1 y M+2 aún no empiezan.
@@ -400,7 +448,8 @@ function simular(lista: readonly Perfil[], origen: number, actual: boolean, avan
       t.z += d * pat.importe;
       t.probable += d * pat.importe * p;
       if (actual && h === 1 && r.atipico) t.expuesto += d * pat.importe;
-      st = avanzar(st, mes, p, pat);
+      // Tras el último horizonte nadie lee el estado: propagarlo era un tercio del costo del backtest (SCRUM-36).
+      if (h < horizontes) st = avanzar(st, mes, p, pat);
     }
   }
   return tot;
@@ -417,7 +466,7 @@ function backtest(miembros: readonly Miembro[], mes: number, cuota: Tarifador): 
     for (let o = Math.max(inicio + 1, ultimo - VENTANA + 1); o <= ultimo; o++) {
       // Nunca vacía: el miembro con el primer pago de la cohorte ya tiene perfil en todo origen posterior.
       const { lista } = perfiles(miembros, o, false, cuota);
-      const pred = simular(lista, o, false, 0, cuota);
+      const pred = simular(lista, o, false, 0, cuota, Math.min(HORIZONTES.length, ultimo - o + 1));
       for (const h of HORIZONTES) {
         const objetivo = o + h - 1;
         if (objetivo > ultimo) continue;
@@ -469,20 +518,21 @@ function indexarSerie(h: HistorialPagos, base: Mes): Map<string, Map<number, num
 function aMiembro(f: FilaProyeccion, grupo: GrupoCohorte, base: Mes, pagos: Map<number, number>): Miembro {
   const previos = [...pagos].filter(([i]) => i < 0).sort((x, y) => x[0] - y[0]);
   const primerPago = previos.length === 0 ? null : previos[0][0];
+  const atipicoAntes = [false];
+  for (const [, q] of previos) atipicoAntes.push(atipicoAntes[atipicoAntes.length - 1] || q > UMBRAL_ATIPICO);
   const estados: Estados[] = [];
   const vence: number[] = [];
   if (primerPago !== null) {
-    let st: Estados = [[primerPago, 1]];
+    let st = estado(primerPago);
     for (let mes = primerPago; mes < 0; mes++) {
-      estados.push(st);
+      if (mes >= -VENTANA) estados[mes + VENTANA] = st;
       vence.push(probVence(st, mes));
       const q = pagos.get(mes) ?? 0;
       if (q > 0) st = pagar(st, mes, q);
     }
-    estados.push(st);
   }
   // clasificarCohorte ya garantizó pagadoInicio no nulo.
-  return { grupo, pagos, primerPago, venceInicio: diferenciaMeses(base, normalizarMes(f.pagadoInicio as Mes)) + 1, estados, vence, previos };
+  return { grupo, pagos, primerPago, venceInicio: diferenciaMeses(base, normalizarMes(f.pagadoInicio as Mes)) + 1, estados, vence, previos, atipicoAntes };
 }
 
 /** Corre la proyección de M (el periodo de `fechaCorrida`), M+1 y M+2 de una privada. */
