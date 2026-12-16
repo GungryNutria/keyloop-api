@@ -192,7 +192,7 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
 
   it('Changed-path D-17: pagado hasta M−1, hoy = D + 5, sin pago → entra en X y en Z (con estado de hoy quedaría fuera)', () => {
     // El camino viejo (estado_cobranza evaluado hoy) lo marca MOROSO y lo dejaría fuera de la cohorte.
-    expect(estadoCobranza({ pagadoHasta: '2026-11', sinCobro: false, hoy: '2026-12-15', mesesGracia: 1, diasAviso: 7, diaInicio: 10 })).toBe('MOROSO');
+    expect(estadoCobranza({ pagadoHasta: '2026-11', sinCobro: false, hoy: '2026-12-15', mesesGracia: 1, diasAviso: 7, diaInicio: 10, diasParaPagar: 0 })).toBe('MOROSO');
     expect(clasificarCohorte(A, M)).toBe('al_corriente');
     const [m] = proyectar(entrada([A])).meses;
     expect(m.xCentavos).toBe(TARIFA);
@@ -201,7 +201,7 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
   });
 
   it('cohorte = estado_cobranza de 6 argumentos al inicio de M: OK/AVISAR al corriente, MOROSO de 1 periodo = atraso (Q1)', () => {
-    const alInicio = (pagadoHasta: Mes) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy: '2026-12-10', mesesGracia: 3, diasAviso: 7, diaInicio: 10 });
+    const alInicio = (pagadoHasta: Mes) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy: '2026-12-10', mesesGracia: 3, diasAviso: 7, diaInicio: 10, diasParaPagar: 0 });
     const casos: [Mes, string, string][] = [
       ['2027-03', 'OK', 'al_corriente'],
       ['2026-11', 'AVISAR', 'al_corriente'],

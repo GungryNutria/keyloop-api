@@ -71,7 +71,7 @@ export class TicketsService {
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const estado = (pagadoHasta: string | null) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo });
+    const estado = (pagadoHasta: string | null) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
     const resultado: TagResultadoDto[] = tagIds.flatMap((tagId) => {
       const propias = lineas.filter((r) => r.tagId === tagId && r.hastaMes);
       if (propias.length === 0) return [];

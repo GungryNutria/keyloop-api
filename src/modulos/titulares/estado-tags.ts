@@ -13,18 +13,20 @@ export interface ContextoEstado {
   diasAviso: number;
   /** `privadas.dia_inicio_periodo` (spec 007). */
   diaInicio: number;
+  /** `privadas.dias_para_pagar` (spec 017). */
+  diasParaPagar: number;
 }
 
-/** Hoy y las reglas de vigencia de la privada activa (con su día de inicio del periodo, spec 007). */
+/** Hoy y las reglas de vigencia de la privada activa (con su día de inicio del periodo, spec 007, y sus días para pagar, spec 017). */
 export async function contextoEstado(m: EntityManager, privadaId: string, config: Config): Promise<ContextoEstado> {
   const p = await m.findOneByOrFail(Privada, { id: privadaId });
-  return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo };
+  return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
 }
 
 /** El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. `relacionados`: los TAGs entre los que se busca la reposición. */
 export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = [], cubiertoPorCasa?: boolean): TagVistaDto {
   const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
-  const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio });
+  const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar });
   const rel = (x: Tag | undefined) => (x ? { id: x.id, numero: x.numero } : null);
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   return {

@@ -44,14 +44,14 @@ export class CargaPanelService {
   private async calcular() {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    // Entran los TAGs activos en OK, AVISAR o MOROSO: la función SQL (6 argumentos, con el día de inicio) es la misma regla que `core/estado-cobranza`.
+    // Entran los TAGs activos en OK, AVISAR o MOROSO: la función SQL (7 argumentos, con el día de inicio y los días para pagar; spec 017) es la misma regla que `core/estado-cobranza`.
     const tags: FilaTag[] = await this.m.query(
       `SELECT g.id, g.numero, g.titular_id, t.tipo, t.nombre FROM tags g JOIN titulares t ON t.id = g.titular_id
        WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND t.estado = 'activo'
-         AND estado_cobranza(g.pagado_hasta, g.sin_cobro, $2::date, $3, $4, $5) IN ('OK', 'AVISAR', 'MOROSO')
+         AND estado_cobranza(g.pagado_hasta, g.sin_cobro, $2::date, $3, $4, $5, $6) IN ('OK', 'AVISAR', 'MOROSO')
        ORDER BY CASE t.tipo WHEN 'residente' THEN 1 WHEN 'proveedor' THEN 2 WHEN 'escolar' THEN 3 WHEN 'visita_programada' THEN 4 ELSE 5 END,
                 t.nombre, t.id, g.numero`,
-      [this.privadaId, hoy, p.mesesGracia, p.diasAviso, p.diaInicioPeriodo],
+      [this.privadaId, hoy, p.mesesGracia, p.diasAviso, p.diaInicioPeriodo, p.diasParaPagar],
     );
     const personas = await this.m.find(PanelPersona, { where: { privadaId: this.privadaId } });
     const guardadas = p.categoriasCarga as Partial<CategoriasCarga>;
@@ -85,7 +85,7 @@ export class CargaPanelService {
     const reemplazos = salenIds.length ? await this.m.find(Tag, { where: { reponeATagId: In(salenIds) }, select: { id: true, numero: true, reponeATagId: true } }) : [];
     const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: anterior && t.creadoEn <= anterior.generadaEn ? 'pagó' : 'nuevo', reemplazadoPor: null }));
     const salen: CambioCargaDto[] = datosSalen.map((t) => {
-      const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo });
+      const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
       const reemplazo = t.estadoAdmin === 'cancelado' && t.motivoEstado === 'reposición' ? reemplazos.find((x) => x.reponeATagId === t.id) : undefined;
       const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';
       return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo, reemplazadoPor: reemplazo ? { tagId: reemplazo.id, numero: reemplazo.numero } : null };

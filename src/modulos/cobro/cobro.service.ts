@@ -89,6 +89,7 @@ export class CobroService {
         metodosActivos: p.metodosPagoActivos as Metodo[],
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
         diaInicio: p.diaInicioPeriodo,
+        diasParaPagar: p.diasParaPagar,
       },
     };
   }
@@ -115,7 +116,7 @@ export class CobroService {
     const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));
     const items = proponerCobro(
       tags.filter((t) => !cubiertos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
-      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio },
+      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar },
     );
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
       const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
@@ -363,7 +364,7 @@ export class CobroService {
         tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
         numero: numero(t.tagId),
         sinNumero: numero(t.tagId) === null,
-        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio }),
+        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar }),
         estadoNuevo: t.estadoNuevo,
         pagadoHastaAnterior: t.pagadoHastaAnterior,
         pagadoHastaNuevo: t.pagadoHastaNuevo,
@@ -382,7 +383,7 @@ export class CobroService {
   private async casaResultado(calc: TicketCalculado, r: Resuelto): Promise<CasaResultadoDto> {
     const casa = r.casa as NonNullable<Resuelto['casa']>;
     const actual = casa.unidad.pagadoHasta ? normalizarMes(casa.unidad.pagadoHasta) : null;
-    const estadoActual = estadoCobranza({ pagadoHasta: actual, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio });
+    const estadoActual = estadoCobranza({ pagadoHasta: actual, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar });
     return {
       unidadId: casa.unidad.id, clave: casa.unidad.clave, estadoActual, pagadoHastaAnterior: actual,
       estadoNuevo: calc.casa?.estadoNuevo ?? estadoActual, pagadoHastaNuevo: calc.casa?.pagadoHastaNuevo ?? actual,
