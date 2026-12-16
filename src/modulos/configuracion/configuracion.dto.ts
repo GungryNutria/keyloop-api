@@ -31,12 +31,20 @@ export const TextoPublicitario = () =>
   ValidateBy({ name: 'textoPublicitario', validator: { validate: publicidadValida, defaultMessage: () => `textoPublicitario admite hasta ${RENGLONES_PUBLICIDAD} renglones de ${CARACTERES_PUBLICIDAD} caracteres, solo letras, números y signos del alfabeto latino (sin emojis ni símbolos como €)` } });
 
 const DIA_FUERA_DE_RANGO = { context: { mensaje: 'El día de inicio del periodo va del 1 al 28.' } };
+/** Spec 017 (D-2): el corte D + N no pasa del día 28; con D = 1 el máximo de N es 27. */
+export const MENSAJE_DIAS_PARA_PAGAR = 'Los días para pagar más el día de inicio del periodo no pueden pasar del día 28.';
+const DIAS_PARA_PAGAR_FUERA_DE_RANGO = { context: { mensaje: MENSAJE_DIAS_PARA_PAGAR } };
 
 export class EditarConfiguracionDto {
   @IsOptional() @IsInt() @Min(0) @Max(12) mesesGracia?: number;
   @IsOptional() @IsInt() @Min(0) @Max(60) diasAviso?: number;
   /** Spec 007 (R-2, D-1): día en que inicia el periodo de cobro, 1 a 28. Aplica al instante (D-2). */
   @IsOptional() @IsInt(DIA_FUERA_DE_RANGO) @Min(1, DIA_FUERA_DE_RANGO) @Max(28, DIA_FUERA_DE_RANGO) diaInicioPeriodo?: number;
+  /**
+   * Spec 017 (R-2, D-1, D-2): días para pagar desde el inicio del periodo; quien no está al corriente al terminar el día D + N
+   * sale de la carga. 0 a 27 y, junto con el día de inicio (el que llega o el guardado), D + N ≤ 28. Aplica al instante.
+   */
+  @IsOptional() @IsInt(DIAS_PARA_PAGAR_FUERA_DE_RANGO) @Min(0, DIAS_PARA_PAGAR_FUERA_DE_RANGO) @Max(27, DIAS_PARA_PAGAR_FUERA_DE_RANGO) diasParaPagar?: number;
   @IsOptional() @IsIn(['carta', '80mm']) formatoTicket?: 'carta' | '80mm';
   @IsOptional() @IsString() @MaxLength(300) textoAgradecimiento?: string;
   @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string;
@@ -81,6 +89,8 @@ export class ConfiguracionDto {
   diasAviso!: number;
   /** Día (1 a 28) en que inicia el periodo de cobro; el periodo lleva el nombre del mes en que empieza (spec 007). */
   diaInicioPeriodo!: number;
+  /** Días para pagar desde el inicio del periodo (spec 017): el corte es el día D + N; 0 = sin días para pagar. */
+  diasParaPagar!: number;
   formatoTicket!: 'carta' | '80mm';
   textoAgradecimiento!: string | null;
   textoPublicitario!: string | null;
@@ -98,6 +108,11 @@ export class ConfiguracionDto {
   inicializacionCasas?: InicializacionCasasDto;
   /** Periodo de cobro en curso (AAAA-MM) según `hoy` y `diaInicioPeriodo`; la web lo usa en lugar del mes del navegador (spec 007, R-7). */
   periodoEnCurso!: string;
+  /**
+   * Día del corte del periodo en curso (AAAA-MM-DD; spec 017, D-10): el día 1 del periodo en curso + D + N. Desde ese día quien no
+   * pagó el periodo ya no entra en la carga al panel; la web avisa que ya se puede descargar la carga del periodo.
+   */
+  corteDelPeriodo!: string;
 }
 
 export class ConsultaLogoDto {

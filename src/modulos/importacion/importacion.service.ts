@@ -437,7 +437,7 @@ export class ImportacionService {
       cuenta(f, accion);
       plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, accion });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
-      const estadoKeyloop = estadoCobranza({ pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo });
+      const estadoKeyloop = estadoCobranza({ pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
       const comparable = estatus !== null && ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER'].includes(estatus);
       if (estatus) totalesExcel[estatus] = (totalesExcel[estatus] ?? 0) + 1;
       totalesKeyloop[estadoKeyloop] = (totalesKeyloop[estadoKeyloop] ?? 0) + 1;

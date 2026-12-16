@@ -112,7 +112,7 @@ export interface CasaVista {
 
 /** Estado de la casa: la regla del núcleo con el mismo día de inicio que un TAG (spec 008; ADR 0005). */
 export function vistaCasa(u: Unidad, c: ContextoEstado): CasaVista {
-  const estado = estadoCobranza({ pagadoHasta: u.pagadoHasta, sinCobro: false, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio });
+  const estado = estadoCobranza({ pagadoHasta: u.pagadoHasta, sinCobro: false, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar });
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   return {
     unidadId: u.id,

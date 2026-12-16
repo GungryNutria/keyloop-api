@@ -48,6 +48,10 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'int', default: 1 })
   diaInicioPeriodo!: number;
 
+  /** Días para pagar desde el inicio del periodo (spec 017, R-2): el corte es el día D + N; 0 = sin días para pagar. */
+  @Column({ type: 'int', default: 0 })
+  diasParaPagar!: number;
+
   @Column({ type: 'text', default: 'carta' })
   formatoTicket!: string;
 

@@ -34,7 +34,7 @@ export class TagResidenteDto {
   pagadoHasta!: string | null;
   /** AVISAR y OK: último día que abre sin problema (AAAA-MM-DD). */
   venceEl!: string | null;
-  /** MOROSO: día 1 en que pasa a SUSPENDER (AAAA-MM-DD). */
+  /** MOROSO: primer día en SUSPENDER (AAAA-MM-DD): el día 1 del mes pagado + gracia + 1, corrido D + N días (el corte; spec 007 y 017). */
   suspendeEl!: string | null;
   sinCobro!: boolean;
   vehiculo!: VehiculoDeTagResidenteDto | null;
