@@ -2288,7 +2288,8 @@
                 "Calles",
                 "Titulares",
                 "Vehiculos",
-                "Tags"
+                "Tags",
+                "Historial"
               ]
             }
           }
@@ -2894,6 +2895,366 @@
         ],
         "tags": [
           "Residente"
+        ]
+      }
+    },
+    "/api/v1/gastos": {
+      "post": {
+        "operationId": "GastosController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearGastoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GastoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gastos"
+        ]
+      },
+      "get": {
+        "operationId": "GastosController_listar_v1",
+        "parameters": [
+          {
+            "name": "dia",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "registrado",
+                "cancelado"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaGastosDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gastos"
+        ]
+      }
+    },
+    "/api/v1/gastos/{id}/solicitar-cancelacion": {
+      "post": {
+        "operationId": "GastosController_solicitarCancelacion_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarCancelacionGastoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelacionSolicitadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Gastos"
+        ]
+      }
+    },
+    "/api/v1/cierres/dia": {
+      "get": {
+        "operationId": "CierresController_dia_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CierreDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
+    },
+    "/api/v1/cierres": {
+      "post": {
+        "operationId": "CierresController_cerrar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CerrarDiaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CierreDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
+    },
+    "/api/v1/cierres/{id}/ajuste": {
+      "post": {
+        "operationId": "CierresController_ajustar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AjusteCierreDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CierreDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
+    },
+    "/api/v1/reportes/cierre": {
+      "get": {
+        "operationId": "ReportesController_cierre_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReporteCierreDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
+    },
+    "/api/v1/reportes/cierre/pdf": {
+      "get": {
+        "operationId": "ReportesController_pdf_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
+    },
+    "/api/v1/proyecciones": {
+      "post": {
+        "operationId": "ProyeccionesController_correr_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrerProyeccionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProyeccionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Proyecciones"
+        ]
+      }
+    },
+    "/api/v1/proyecciones/historial": {
+      "get": {
+        "operationId": "ProyeccionesController_historial_v1",
+        "parameters": [
+          {
+            "name": "desde",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasta",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistorialProyeccionesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Proyecciones"
+        ]
+      }
+    },
+    "/api/v1/proyecciones/{corridaId}/pdf": {
+      "get": {
+        "operationId": "ProyeccionesController_pdf_v1",
+        "parameters": [
+          {
+            "name": "corridaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Proyecciones"
         ]
       }
     }
@@ -6551,6 +6912,60 @@
           "tags"
         ]
       },
+      "GastoSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "registrado",
+              "cancelado"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "montoCentavos",
+          "concepto",
+          "estado"
+        ]
+      },
+      "CierreAjusteSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "cierreId": {
+            "type": "string"
+          },
+          "cierreFecha": {
+            "type": "string"
+          },
+          "saldoCalculadoCentavos": {
+            "type": "number"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "cierreId",
+          "cierreFecha",
+          "saldoCalculadoCentavos",
+          "ajusteCentavos"
+        ]
+      },
       "PersonaDto": {
         "type": "object",
         "properties": {
@@ -6576,7 +6991,9 @@
             "enum": [
               "activacion_reposicion",
               "descuento_libre",
-              "anulacion"
+              "anulacion",
+              "gasto_cancelacion",
+              "cierre_ajuste"
             ],
             "type": "string"
           },
@@ -6618,6 +7035,24 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/DescuentoSolicitudDto"
+              }
+            ]
+          },
+          "gasto": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GastoSolicitudDto"
+              }
+            ]
+          },
+          "cierreAjuste": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CierreAjusteSolicitudDto"
               }
             ]
           },
@@ -6668,6 +7103,8 @@
           "tagNumero",
           "montoCentavos",
           "descuento",
+          "gasto",
+          "cierreAjuste",
           "motivo",
           "solicitadaPor",
           "resueltaPor",
@@ -7062,6 +7499,142 @@
           "accion"
         ]
       },
+      "RangoMesesDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "desde",
+          "hasta"
+        ]
+      },
+      "ArranqueDto": {
+        "type": "object",
+        "properties": {
+          "mes": {
+            "type": "string"
+          },
+          "tickets": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "mes",
+          "tickets"
+        ]
+      },
+      "OmitidasHistorialDto": {
+        "type": "object",
+        "properties": {
+          "traslape": {
+            "type": "number"
+          },
+          "tagInexistente": {
+            "type": "number"
+          },
+          "valorInvalido": {
+            "type": "number"
+          },
+          "anteriorA2022": {
+            "type": "number"
+          },
+          "tagRepetido": {
+            "type": "number"
+          },
+          "tagInvalido": {
+            "type": "number"
+          },
+          "mesInvalido": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "traslape",
+          "tagInexistente",
+          "valorInvalido",
+          "anteriorA2022",
+          "tagRepetido",
+          "tagInvalido",
+          "mesInvalido"
+        ]
+      },
+      "HistorialResumenDto": {
+        "type": "object",
+        "properties": {
+          "rango": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RangoMesesDto"
+              }
+            ]
+          },
+          "arranque": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArranqueDto"
+              }
+            ]
+          },
+          "hastaGuardado": {
+            "type": "string",
+            "nullable": true
+          },
+          "diaInicio": {
+            "type": "number"
+          },
+          "zonaHoraria": {
+            "type": "string"
+          },
+          "nuevas": {
+            "type": "number"
+          },
+          "actualizadas": {
+            "type": "number"
+          },
+          "aCero": {
+            "type": "number"
+          },
+          "sinCambios": {
+            "type": "number"
+          },
+          "omitidas": {
+            "$ref": "#/components/schemas/OmitidasHistorialDto"
+          },
+          "tagsInexistentes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tagsInexistentesTotal": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "rango",
+          "arranque",
+          "hastaGuardado",
+          "diaInicio",
+          "zonaHoraria",
+          "nuevas",
+          "actualizadas",
+          "aCero",
+          "sinCambios",
+          "omitidas",
+          "tagsInexistentes",
+          "tagsInexistentesTotal"
+        ]
+      },
       "ResumenImportacionDto": {
         "type": "object",
         "properties": {
@@ -7133,6 +7706,9 @@
               "porTag",
               "totales"
             ]
+          },
+          "historial": {
+            "$ref": "#/components/schemas/HistorialResumenDto"
           }
         },
         "required": [
@@ -7839,6 +8415,1677 @@
         },
         "required": [
           "contrasena"
+        ]
+      },
+      "CrearGastoDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "maximum": 9007199254740991
+          },
+          "concepto": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "autorizo": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "montoCentavos",
+          "concepto"
+        ]
+      },
+      "CancelacionGastoDto": {
+        "type": "object",
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "solicitadaPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "en",
+          "solicitadaPor",
+          "autorizoPor",
+          "motivo"
+        ]
+      },
+      "GastoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "autorizo": {
+            "type": "string",
+            "nullable": true
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "registrado",
+              "cancelado"
+            ]
+          },
+          "registradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "creadoEn": {
+            "type": "string"
+          },
+          "cancelacion": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CancelacionGastoDto"
+              }
+            ]
+          },
+          "solicitudCancelacionId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "montoCentavos",
+          "concepto",
+          "autorizo",
+          "estado",
+          "registradoPor",
+          "creadoEn",
+          "cancelacion",
+          "solicitudCancelacionId"
+        ]
+      },
+      "ListaGastosDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GastoDto"
+            }
+          }
+        },
+        "required": [
+          "dia",
+          "totalCentavos",
+          "items"
+        ]
+      },
+      "SolicitarCancelacionGastoDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "CancelacionSolicitadaDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "solicitudId"
+        ]
+      },
+      "DiaSinCerrarDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "efectivoCentavos": {
+            "type": "number"
+          },
+          "gastosCentavos": {
+            "type": "number"
+          },
+          "netoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "fecha",
+          "efectivoCentavos",
+          "gastosCentavos",
+          "netoCentavos"
+        ]
+      },
+      "SaldoInicialDto": {
+        "type": "object",
+        "properties": {
+          "centavos": {
+            "type": "number"
+          },
+          "origen": {
+            "type": "string",
+            "enum": [
+              "captura",
+              "arrastre"
+            ]
+          },
+          "desdeCierre": {
+            "type": "string",
+            "nullable": true
+          },
+          "diasSinCerrar": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaSinCerrarDto"
+            }
+          }
+        },
+        "required": [
+          "centavos",
+          "origen",
+          "desdeCierre",
+          "diasSinCerrar"
+        ]
+      },
+      "AjusteAplicadoDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string"
+          },
+          "solicitadoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "motivo",
+          "solicitadoPor",
+          "autorizoPor",
+          "en"
+        ]
+      },
+      "CierreDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "contadoCentavos": {
+            "type": "number"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "retiroBancoCentavos": {
+            "type": "number"
+          },
+          "saldoCalculadoCentavos": {
+            "type": "number"
+          },
+          "ajusteSaldoCentavos": {
+            "type": "number"
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number"
+          },
+          "observaciones": {
+            "type": "string",
+            "nullable": true
+          },
+          "cerradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "cerradoEn": {
+            "type": "string"
+          },
+          "ajuste": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AjusteAplicadoDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fecha",
+          "contadoCentavos",
+          "diferenciaCentavos",
+          "retiroBancoCentavos",
+          "saldoCalculadoCentavos",
+          "ajusteSaldoCentavos",
+          "saldoAContinuarCentavos",
+          "observaciones",
+          "cerradoPor",
+          "cerradoEn",
+          "ajuste"
+        ]
+      },
+      "MovimientoPosteriorDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "ticket_anulado",
+              "ticket_cobrado",
+              "gasto_cancelado"
+            ]
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "metodo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "en": {
+            "type": "string"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "efectoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "folio",
+          "metodo",
+          "montoCentavos",
+          "en",
+          "hora",
+          "efectoCentavos"
+        ]
+      },
+      "AjustePendienteDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          },
+          "cierreId": {
+            "type": "string"
+          },
+          "cierreFecha": {
+            "type": "string"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "solicitudId",
+          "cierreId",
+          "cierreFecha",
+          "ajusteCentavos"
+        ]
+      },
+      "CierreDiaDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "hoy": {
+            "type": "string"
+          },
+          "estado": {
+            "enum": [
+              "abierto",
+              "cerrado",
+              "fueraDeOrden"
+            ],
+            "type": "string"
+          },
+          "requiereSaldoInicial": {
+            "type": "boolean"
+          },
+          "saldoInicial": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SaldoInicialDto"
+              }
+            ]
+          },
+          "efectivoCobradoCentavos": {
+            "type": "number"
+          },
+          "gastosEfectivoCentavos": {
+            "type": "number"
+          },
+          "esperadoCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "ticketsEfectivo": {
+            "type": "number"
+          },
+          "gastosRegistrados": {
+            "type": "number"
+          },
+          "gastosCancelados": {
+            "type": "number"
+          },
+          "cierre": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CierreDto"
+              }
+            ]
+          },
+          "movimientosPosteriores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovimientoPosteriorDto"
+            }
+          },
+          "efectoPosteriorCentavos": {
+            "type": "number"
+          },
+          "saldoConMovimientosCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "ajustePendiente": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AjustePendienteDto"
+              }
+            ]
+          },
+          "esUltimoCierre": {
+            "type": "boolean"
+          },
+          "ultimoCierreFecha": {
+            "type": "string",
+            "nullable": true
+          },
+          "primerCierreFecha": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "fecha",
+          "hoy",
+          "estado",
+          "requiereSaldoInicial",
+          "saldoInicial",
+          "efectivoCobradoCentavos",
+          "gastosEfectivoCentavos",
+          "esperadoCentavos",
+          "ticketsEfectivo",
+          "gastosRegistrados",
+          "gastosCancelados",
+          "cierre",
+          "movimientosPosteriores",
+          "efectoPosteriorCentavos",
+          "saldoConMovimientosCentavos",
+          "ajustePendiente",
+          "esUltimoCierre",
+          "ultimoCierreFecha",
+          "primerCierreFecha"
+        ]
+      },
+      "CerrarDiaDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "esperadoCentavos": {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "contadoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "retiroBancoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "observaciones": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "saldoInicialCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "fecha",
+          "esperadoCentavos",
+          "contadoCentavos",
+          "retiroBancoCentavos"
+        ]
+      },
+      "AjusteCierreDto": {
+        "type": "object",
+        "properties": {
+          "ajusteCentavos": {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "ajusteCentavos"
+        ]
+      },
+      "FilaResultadoDto": {
+        "type": "object",
+        "properties": {
+          "etiqueta": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          },
+          "valores": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "etiqueta",
+          "valores",
+          "total"
+        ]
+      },
+      "TablaResultadosDto": {
+        "type": "object",
+        "properties": {
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaResultadoDto"
+            }
+          },
+          "totalesColumna": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "granTotal": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "filas",
+          "totalesColumna",
+          "granTotal"
+        ]
+      },
+      "ResultadosDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "$ref": "#/components/schemas/TablaResultadosDto"
+          },
+          "mtd": {
+            "$ref": "#/components/schemas/TablaResultadosDto"
+          },
+          "ytd": {
+            "$ref": "#/components/schemas/TablaResultadosDto"
+          }
+        },
+        "required": [
+          "dia",
+          "mtd",
+          "ytd"
+        ]
+      },
+      "SegmentoPagoDto": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia"
+            ]
+          },
+          "centavos": {
+            "type": "number"
+          },
+          "porcentajeDecimas": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "metodo",
+          "centavos",
+          "porcentajeDecimas"
+        ]
+      },
+      "FormaDePagoPeriodoDto": {
+        "type": "object",
+        "properties": {
+          "segmentos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SegmentoPagoDto"
+            }
+          },
+          "granTotalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "segmentos",
+          "granTotalCentavos"
+        ]
+      },
+      "FormaDePagoDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "$ref": "#/components/schemas/FormaDePagoPeriodoDto"
+          },
+          "mtd": {
+            "$ref": "#/components/schemas/FormaDePagoPeriodoDto"
+          },
+          "ytd": {
+            "$ref": "#/components/schemas/FormaDePagoPeriodoDto"
+          }
+        },
+        "required": [
+          "dia",
+          "mtd",
+          "ytd"
+        ]
+      },
+      "EfectivoEnCajaDto": {
+        "type": "object",
+        "properties": {
+          "cerradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "cerradoEn": {
+            "type": "string"
+          },
+          "horaCierre": {
+            "type": "string"
+          },
+          "saldoInicialCentavos": {
+            "type": "number"
+          },
+          "efectivoCobradoCentavos": {
+            "type": "number"
+          },
+          "gastosEfectivoCentavos": {
+            "type": "number"
+          },
+          "retiroBancoCentavos": {
+            "type": "number"
+          },
+          "saldoCalculadoCentavos": {
+            "type": "number"
+          },
+          "ajusteSaldoCentavos": {
+            "type": "number"
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number"
+          },
+          "contadoCentavos": {
+            "type": "number"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "movimientosPosteriores": {
+            "type": "number"
+          },
+          "efectoPosteriorCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "cerradoPor",
+          "cerradoEn",
+          "horaCierre",
+          "saldoInicialCentavos",
+          "efectivoCobradoCentavos",
+          "gastosEfectivoCentavos",
+          "retiroBancoCentavos",
+          "saldoCalculadoCentavos",
+          "ajusteSaldoCentavos",
+          "saldoAContinuarCentavos",
+          "contadoCentavos",
+          "diferenciaCentavos",
+          "movimientosPosteriores",
+          "efectoPosteriorCentavos"
+        ]
+      },
+      "HoraProductividadDto": {
+        "type": "object",
+        "properties": {
+          "hora": {
+            "type": "number"
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "ticketPromedioCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "hora",
+          "tickets",
+          "totalCentavos",
+          "ticketPromedioCentavos"
+        ]
+      },
+      "ProductividadDto": {
+        "type": "object",
+        "properties": {
+          "clientesAtendidos": {
+            "type": "number"
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "horasConActividad": {
+            "type": "number"
+          },
+          "ticketsPorHoraDecimas": {
+            "type": "number"
+          },
+          "ticketPromedioCentavos": {
+            "type": "number"
+          },
+          "horas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HoraProductividadDto"
+            }
+          }
+        },
+        "required": [
+          "clientesAtendidos",
+          "tickets",
+          "totalCentavos",
+          "horasConActividad",
+          "ticketsPorHoraDecimas",
+          "ticketPromedioCentavos",
+          "horas"
+        ]
+      },
+      "DiaRecaudacionDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "type": "number"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "efectivoCentavos": {
+            "type": "number"
+          },
+          "tarjetaCentavos": {
+            "type": "number"
+          },
+          "transferenciaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "porcentajeDecimas": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "dia",
+          "fecha",
+          "efectivoCentavos",
+          "tarjetaCentavos",
+          "transferenciaCentavos",
+          "totalCentavos",
+          "porcentajeDecimas"
+        ]
+      },
+      "TotalRecaudacionDto": {
+        "type": "object",
+        "properties": {
+          "efectivoCentavos": {
+            "type": "number"
+          },
+          "tarjetaCentavos": {
+            "type": "number"
+          },
+          "transferenciaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "efectivoCentavos",
+          "tarjetaCentavos",
+          "transferenciaCentavos",
+          "totalCentavos"
+        ]
+      },
+      "RecaudacionDiariaDto": {
+        "type": "object",
+        "properties": {
+          "dias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaRecaudacionDto"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/TotalRecaudacionDto"
+          }
+        },
+        "required": [
+          "dias",
+          "total"
+        ]
+      },
+      "GastoMesDto": {
+        "type": "object",
+        "properties": {
+          "mes": {
+            "type": "string"
+          },
+          "centavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "porcentajeDecimas": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "mes",
+          "centavos",
+          "porcentajeDecimas"
+        ]
+      },
+      "GastosYtdDto": {
+        "type": "object",
+        "properties": {
+          "meses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GastoMesDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "meses",
+          "totalCentavos"
+        ]
+      },
+      "GastoDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "folio": {
+            "type": "number"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "autorizo": {
+            "type": "string",
+            "nullable": true
+          },
+          "registradoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "registrado",
+              "cancelado"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "folio",
+          "hora",
+          "concepto",
+          "autorizo",
+          "registradoPor",
+          "estado",
+          "montoCentavos"
+        ]
+      },
+      "GastosDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GastoDelDiaDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "totalCentavos"
+        ]
+      },
+      "ReporteCierreDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "hoy": {
+            "type": "string"
+          },
+          "privada": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "empresa": {
+            "type": "string"
+          },
+          "zonaHoraria": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "abierto",
+              "cerrado"
+            ]
+          },
+          "mtdDesde": {
+            "type": "string"
+          },
+          "ytdDesde": {
+            "type": "string"
+          },
+          "datosDesde": {
+            "type": "string",
+            "nullable": true
+          },
+          "metodos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "efectivo",
+                "tarjeta",
+                "transferencia"
+              ]
+            }
+          },
+          "resultados": {
+            "$ref": "#/components/schemas/ResultadosDto"
+          },
+          "formaDePago": {
+            "$ref": "#/components/schemas/FormaDePagoDto"
+          },
+          "efectivoEnCaja": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EfectivoEnCajaDto"
+              }
+            ]
+          },
+          "productividad": {
+            "$ref": "#/components/schemas/ProductividadDto"
+          },
+          "recaudacionDiaria": {
+            "$ref": "#/components/schemas/RecaudacionDiariaDto"
+          },
+          "gastosYtdPorMes": {
+            "$ref": "#/components/schemas/GastosYtdDto"
+          },
+          "gastosDelDia": {
+            "$ref": "#/components/schemas/GastosDelDiaDto"
+          }
+        },
+        "required": [
+          "fecha",
+          "hoy",
+          "privada",
+          "empresa",
+          "zonaHoraria",
+          "estado",
+          "mtdDesde",
+          "ytdDesde",
+          "datosDesde",
+          "metodos",
+          "resultados",
+          "formaDePago",
+          "efectivoEnCaja",
+          "productividad",
+          "recaudacionDiaria",
+          "gastosYtdPorMes",
+          "gastosDelDia"
+        ]
+      },
+      "CorrerProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "privada",
+              "todas"
+            ]
+          }
+        }
+      },
+      "SegmentoRepartoDto": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia",
+              "sin_metodo"
+            ]
+          },
+          "porcentajeDecimas": {
+            "type": "number"
+          },
+          "centavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "metodo",
+          "porcentajeDecimas",
+          "centavos"
+        ]
+      },
+      "MesProyectadoDto": {
+        "type": "object",
+        "properties": {
+          "mes": {
+            "type": "string"
+          },
+          "horizonte": {
+            "type": "number"
+          },
+          "xCentavos": {
+            "type": "number"
+          },
+          "yCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "zCentavos": {
+            "type": "number"
+          },
+          "probableCentavos": {
+            "type": "number"
+          },
+          "estimadoCentavos": {
+            "type": "number"
+          },
+          "rangoMinCentavos": {
+            "type": "number"
+          },
+          "rangoMaxCentavos": {
+            "type": "number"
+          },
+          "errorDecimas": {
+            "type": "number"
+          },
+          "confianzaDecimas": {
+            "type": "number"
+          },
+          "etiqueta": {
+            "type": "string",
+            "enum": [
+              "baja",
+              "alta",
+              "media"
+            ]
+          },
+          "reparto": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SegmentoRepartoDto"
+            }
+          }
+        },
+        "required": [
+          "mes",
+          "horizonte",
+          "xCentavos",
+          "yCentavos",
+          "zCentavos",
+          "probableCentavos",
+          "estimadoCentavos",
+          "rangoMinCentavos",
+          "rangoMaxCentavos",
+          "errorDecimas",
+          "confianzaDecimas",
+          "etiqueta",
+          "reparto"
+        ]
+      },
+      "PorcentajeMetodoDto": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia",
+              "sin_metodo"
+            ]
+          },
+          "porcentajeDecimas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "metodo",
+          "porcentajeDecimas"
+        ]
+      },
+      "MezclaProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "fuente": {
+            "type": "string",
+            "enum": [
+              "ytd",
+              "anio_anterior",
+              "sin_historial"
+            ]
+          },
+          "porcentajes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PorcentajeMetodoDto"
+            }
+          }
+        },
+        "required": [
+          "fuente",
+          "porcentajes"
+        ]
+      },
+      "ExcluidosDto": {
+        "type": "object",
+        "properties": {
+          "sacado": {
+            "type": "number"
+          },
+          "cancelado": {
+            "type": "number"
+          },
+          "pendiente_activar": {
+            "type": "number"
+          },
+          "sin_cobro": {
+            "type": "number"
+          },
+          "sin_pago": {
+            "type": "number"
+          },
+          "atraso_2_o_mas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "sacado",
+          "cancelado",
+          "pendiente_activar",
+          "sin_cobro",
+          "sin_pago",
+          "atraso_2_o_mas"
+        ]
+      },
+      "ConteosProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "alCorriente": {
+            "type": "number"
+          },
+          "atraso": {
+            "type": "number"
+          },
+          "outliers": {
+            "type": "number"
+          },
+          "porcentajeAlCorrienteDecimas": {
+            "type": "number"
+          },
+          "porcentajeAtrasoDecimas": {
+            "type": "number"
+          },
+          "porcentajeOutliersDecimas": {
+            "type": "number"
+          },
+          "excluidos": {
+            "$ref": "#/components/schemas/ExcluidosDto"
+          }
+        },
+        "required": [
+          "alCorriente",
+          "atraso",
+          "outliers",
+          "porcentajeAlCorrienteDecimas",
+          "porcentajeAtrasoDecimas",
+          "porcentajeOutliersDecimas",
+          "excluidos"
+        ]
+      },
+      "PGrupoDto": {
+        "type": "object",
+        "properties": {
+          "al_corriente": {
+            "type": "number"
+          },
+          "atraso": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "al_corriente",
+          "atraso"
+        ]
+      },
+      "ParametrosProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "wapeDecimas": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "nullable": true
+            }
+          },
+          "pGrupoDecimas": {
+            "$ref": "#/components/schemas/PGrupoDto"
+          },
+          "origenes": {
+            "type": "number"
+          },
+          "avanceDecimas": {
+            "type": "number"
+          },
+          "exposicionDecimas": {
+            "type": "number"
+          },
+          "arranque": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "wapeDecimas",
+          "pGrupoDecimas",
+          "origenes",
+          "avanceDecimas",
+          "exposicionDecimas",
+          "arranque"
+        ]
+      },
+      "ProyeccionPrivadaDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "modalidad": {
+            "type": "string",
+            "enum": [
+              "por_tag",
+              "por_unidad"
+            ]
+          },
+          "fechaCorrida": {
+            "type": "string"
+          },
+          "diaInicioPeriodo": {
+            "type": "number"
+          },
+          "mes": {
+            "type": "string"
+          },
+          "tarifaMensualCentavos": {
+            "type": "number"
+          },
+          "version": {
+            "type": "number"
+          },
+          "meses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MesProyectadoDto"
+            }
+          },
+          "mezcla": {
+            "$ref": "#/components/schemas/MezclaProyeccionDto"
+          },
+          "conteos": {
+            "$ref": "#/components/schemas/ConteosProyeccionDto"
+          },
+          "parametros": {
+            "$ref": "#/components/schemas/ParametrosProyeccionDto"
+          }
+        },
+        "required": [
+          "privadaId",
+          "nombre",
+          "modalidad",
+          "fechaCorrida",
+          "diaInicioPeriodo",
+          "mes",
+          "tarifaMensualCentavos",
+          "version",
+          "meses",
+          "mezcla",
+          "conteos",
+          "parametros"
+        ]
+      },
+      "TotalHorizonteDto": {
+        "type": "object",
+        "properties": {
+          "horizonte": {
+            "type": "number"
+          },
+          "xCentavos": {
+            "type": "number"
+          },
+          "yCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "zCentavos": {
+            "type": "number"
+          },
+          "probableCentavos": {
+            "type": "number"
+          },
+          "estimadoCentavos": {
+            "type": "number"
+          },
+          "rangoMinCentavos": {
+            "type": "number"
+          },
+          "rangoMaxCentavos": {
+            "type": "number"
+          },
+          "confianzaDecimas": {
+            "type": "number"
+          },
+          "etiqueta": {
+            "type": "string",
+            "enum": [
+              "baja",
+              "alta",
+              "media"
+            ]
+          },
+          "reparto": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SegmentoRepartoDto"
+            }
+          }
+        },
+        "required": [
+          "horizonte",
+          "xCentavos",
+          "yCentavos",
+          "zCentavos",
+          "probableCentavos",
+          "estimadoCentavos",
+          "rangoMinCentavos",
+          "rangoMaxCentavos",
+          "confianzaDecimas",
+          "etiqueta",
+          "reparto"
+        ]
+      },
+      "FilaMatrizDto": {
+        "type": "object",
+        "properties": {
+          "clave": {
+            "type": "string"
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "grupo": {
+            "type": "string",
+            "enum": [
+              "al_corriente",
+              "atraso"
+            ]
+          },
+          "pagadoInicio": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "clave",
+          "unidad",
+          "grupo",
+          "pagadoInicio",
+          "meses"
+        ]
+      },
+      "MatrizProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "columnas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaMatrizDto"
+            }
+          }
+        },
+        "required": [
+          "columnas",
+          "filas"
+        ]
+      },
+      "PrivadaOmitidaDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "SIN_TARIFA"
+            ]
+          },
+          "privadaId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "motivo",
+          "privadaId",
+          "nombre"
+        ]
+      },
+      "ProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "corridaId": {
+            "type": "string"
+          },
+          "alcance": {
+            "type": "string",
+            "enum": [
+              "privada",
+              "todas"
+            ]
+          },
+          "privadas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProyeccionPrivadaDto"
+            }
+          },
+          "total": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TotalHorizonteDto"
+            }
+          },
+          "matriz": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MatrizProyeccionDto"
+              }
+            ]
+          },
+          "omitidas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivadaOmitidaDto"
+            }
+          },
+          "supuestos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "corridaId",
+          "alcance",
+          "privadas",
+          "total",
+          "matriz",
+          "omitidas",
+          "supuestos"
+        ]
+      },
+      "FilaHistorialProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "corridaId": {
+            "type": "string"
+          },
+          "fechaCorrida": {
+            "type": "string"
+          },
+          "corridaEn": {
+            "type": "string"
+          },
+          "mesObjetivo": {
+            "type": "string"
+          },
+          "horizonte": {
+            "type": "number"
+          },
+          "xCentavos": {
+            "type": "number"
+          },
+          "yCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "zCentavos": {
+            "type": "number"
+          },
+          "probableCentavos": {
+            "type": "number"
+          },
+          "estimadoCentavos": {
+            "type": "number"
+          },
+          "rangoMinCentavos": {
+            "type": "number"
+          },
+          "rangoMaxCentavos": {
+            "type": "number"
+          },
+          "confianzaDecimas": {
+            "type": "number"
+          },
+          "etiqueta": {
+            "type": "string",
+            "enum": [
+              "baja",
+              "alta",
+              "media"
+            ]
+          },
+          "realCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "periodoCerrado": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "corridaId",
+          "fechaCorrida",
+          "corridaEn",
+          "mesObjetivo",
+          "horizonte",
+          "xCentavos",
+          "yCentavos",
+          "zCentavos",
+          "probableCentavos",
+          "estimadoCentavos",
+          "rangoMinCentavos",
+          "rangoMaxCentavos",
+          "confianzaDecimas",
+          "etiqueta",
+          "realCentavos",
+          "periodoCerrado"
+        ]
+      },
+      "HistorialProyeccionesDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          },
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaHistorialProyeccionDto"
+            }
+          }
+        },
+        "required": [
+          "desde",
+          "hasta",
+          "filas"
         ]
       }
     }

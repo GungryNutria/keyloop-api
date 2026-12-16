@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import { ErrorApi } from '../../comun/error-api';
 import { normalizarTexto } from '../../core/unidad';
 
-export type Hoja = 'Calles' | 'Titulares' | 'Vehiculos' | 'Tags';
+export type Hoja = 'Calles' | 'Titulares' | 'Vehiculos' | 'Tags' | 'Historial';
 
 /** La plantilla de importación (REQ-42): una hoja por tipo de dato; `*` marca las columnas obligatorias. */
 export const PLANTILLA: Record<Hoja, { columnas: string[]; obligatorias: string[] }> = {
@@ -14,6 +14,8 @@ export const PLANTILLA: Record<Hoja, { columnas: string[]; obligatorias: string[
   // Campos opcionales (2026-11-27): el vehículo solo exige su titular (marca y placas se advierten si faltan las dos); `marca_modelo` de Tags solo liga el TAG a un vehículo sin placas.
   Vehiculos: { columnas: ['titular', 'marca_modelo', 'placas'], obligatorias: ['titular'] },
   Tags: { columnas: ['numero', 'titular', 'placas', 'pagado_hasta', 'estatus', 'marca_modelo'], obligatorias: ['numero', 'titular'] },
+  // Spec 015 (R-1, D-4): meses pagados por TAG y mes, solo conteos. Opcional; un archivo con solo esta hoja es válido.
+  Historial: { columnas: ['tag', 'mes', 'meses_pagados'], obligatorias: ['tag', 'mes', 'meses_pagados'] },
 };
 
 export const HOJAS = Object.keys(PLANTILLA) as Hoja[];
@@ -116,7 +118,8 @@ export async function leerArchivo(datos: Buffer, nombre: string, hojaCsv?: strin
     // eachRow salta huecos: se rellena a la longitud del encabezado
     const ancho = tabla[0]?.length ?? 0;
     if (ancho === 0) continue;
-    filas.push(...aFilas(hoja, tabla.map((f) => Array.from({ length: ancho }, (_, i) => f[i] ?? ''))));
+    // Sin spread: con ~150k filas (hoja Historial, spec 015 AC-11) `push(...x)` agota la pila.
+    for (const f of aFilas(hoja, tabla.map((x) => Array.from({ length: ancho }, (_, i) => x[i] ?? '')))) filas.push(f);
   }
   if (filas.length === 0 && !libro.worksheets.some((w) => HOJAS.some((h) => encabezado(w.name) === encabezado(h)))) {
     throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `El archivo no trae ninguna hoja de la plantilla (${HOJAS.join(', ')}).`);
@@ -132,6 +135,7 @@ export async function construirPlantilla(): Promise<Buffer> {
     Titulares: ['R-0001', 'residente', 'María Ejemplo', '8710000001', '', 'Calle Uno', 'Torre B', '204', 'propietario', '', '', '', '', '', '', '', ''],
     Vehiculos: ['R-0001', 'Auto Demo', 'ABC-123-A'],
     Tags: ['10000001', 'R-0001', 'ABC-123-A', '2026-11', 'OK', ''],
+    Historial: ['10000001', '2025-10', '1'],
   };
   for (const hoja of HOJAS) {
     const ws = libro.addWorksheet(hoja);

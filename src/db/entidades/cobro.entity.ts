@@ -178,6 +178,14 @@ export class Solicitud extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   registroDineroPor!: string | null;
 
+  /** Solo en `gasto_cancelacion` (spec 010, D-T4): el gasto que se cancela. */
+  @Column({ type: 'uuid', nullable: true })
+  gastoId!: string | null;
+
+  /** Solo en `cierre_ajuste` (spec 011, D-T4): el cierre cuyo saldo se ajusta; el ajuste acumulado va en `montoCentavos`. */
+  @Column({ type: 'uuid', nullable: true })
+  cierreId!: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   resueltaPor!: string | null;
 
@@ -234,4 +242,170 @@ export class SolicitudFactura extends Operativa {
 
   @Column({ type: 'uuid', nullable: true })
   gestionadaPor!: string | null;
+}
+
+/** Gasto en efectivo de la caja (spec 010, R-1, D-4). Nunca se borra: se cancela por solicitud y conserva su folio. */
+@Entity('gastos')
+export class Gasto extends Operativa {
+  /** Consecutivo por privada (serie `gasto` de `series_folio`), desde 1. */
+  @Column({ type: 'bigint', transformer: bigintNumero })
+  folio!: number;
+
+  @Column(centavos)
+  montoCentavos!: number;
+
+  @Column('text')
+  concepto!: string;
+
+  /** Quién autorizó el gasto, como texto libre (Q2). */
+  @Column({ type: 'text', nullable: true })
+  autorizo!: string | null;
+
+  /** Quien registró el gasto (el dinero que salió de su caja). */
+  @Column('uuid')
+  usuarioId!: string;
+
+  @Column({ type: 'text', default: 'registrado' })
+  estado!: 'registrado' | 'cancelado';
+
+  @Column('text')
+  idempotencyKey!: string;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  canceladoEn!: Date | null;
+
+  /** Quien solicitó la cancelación. */
+  @Column({ type: 'uuid', nullable: true })
+  canceladoPor!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  canceladoMotivo!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  canceladoAutorizoPor!: string | null;
+}
+
+/**
+ * Cierre de caja de un día local y privada (spec 011, R-1, D-4, D-5). Sin estado: la fila existe solo si el día está cerrado. Las cifras
+ * cumplen las fórmulas por CHECK; `resumen` es el snapshot congelado al cerrar (no cambia con un ajuste ni con movimientos posteriores).
+ */
+@Entity('cierres_caja')
+export class CierreCaja extends Operativa {
+  /** Día calendario local de la privada (AAAA-MM-DD). */
+  @Column('date')
+  fecha!: string;
+
+  @Column(centavos)
+  saldoInicialCentavos!: number;
+
+  @Column(centavos)
+  efectivoCobradoCentavos!: number;
+
+  @Column(centavos)
+  gastosEfectivoCentavos!: number;
+
+  @Column(centavos)
+  esperadoCentavos!: number;
+
+  @Column(centavos)
+  contadoCentavos!: number;
+
+  @Column(centavos)
+  diferenciaCentavos!: number;
+
+  @Column(centavos)
+  retiroBancoCentavos!: number;
+
+  @Column(centavos)
+  saldoCalculadoCentavos!: number;
+
+  /** Ajuste acumulado (D-6): el saldo a continuar es el saldo calculado más este ajuste. */
+  @Column({ ...centavos, default: 0 })
+  ajusteSaldoCentavos!: number;
+
+  /** De aquí se arrastra el saldo inicial del día siguiente (D-13), no de `resumen`. */
+  @Column({ ...centavos, name: 'saldo_a_continuar_centavos' })
+  saldoAContinuarCentavos!: number;
+
+  @Column({ type: 'text', nullable: true })
+  observaciones!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  motivoAjuste!: string | null;
+
+  /** Quien pidió el ajuste (el supervisor de la solicitud, o el administrador que lo aplicó directo). */
+  @Column({ type: 'uuid', nullable: true })
+  ajusteSolicitadoPor!: string | null;
+
+  /** El administrador que aplicó o autorizó el ajuste. */
+  @Column({ type: 'uuid', nullable: true })
+  ajusteAutorizoPor!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  ajustadoEn!: Date | null;
+
+  @Column('uuid')
+  cerradoPor!: string;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  cerradoEn!: Date;
+
+  @Column('jsonb')
+  resumen!: object;
+}
+
+/**
+ * Una fila del histórico de proyecciones (spec 014, R-9, D-13): corrida × privada × mes objetivo. Solo SELECT e INSERT (una corrida
+ * no se edita). Lo que el PDF de la corrida y la calibración necesitan; sin la matriz.
+ */
+@Entity('proyecciones_historial')
+export class ProyeccionHistorial extends Operativa {
+  @Column('uuid')
+  corridaId!: string;
+
+  /** Día local de la privada en que se corrió (AAAA-MM-DD). */
+  @Column('date')
+  fechaCorrida!: string;
+
+  /** Periodo objetivo (día 1). */
+  @Column('date')
+  mesObjetivo!: string;
+
+  @Column('smallint')
+  horizonte!: number;
+
+  @Column(centavos)
+  xCentavos!: number;
+
+  /** Solo en M (horizonte 1). */
+  @Column({ ...centavos, nullable: true })
+  yCentavos!: number | null;
+
+  @Column(centavos)
+  zCentavos!: number;
+
+  @Column(centavos)
+  probableCentavos!: number;
+
+  @Column(centavos)
+  rangoMinCentavos!: number;
+
+  @Column(centavos)
+  rangoMaxCentavos!: number;
+
+  @Column('smallint')
+  confianzaDecimas!: number;
+
+  @Column('jsonb')
+  conteos!: object;
+
+  @Column('jsonb')
+  mezcla!: object;
+
+  @Column('jsonb')
+  parametros!: object;
+
+  /** DV-7: privadas que la corrida "Todas" dejó fuera (sin tarifa vigente); la misma lista en cada fila de la corrida. */
+  @Column('jsonb')
+  omitidas!: { privadaId: string; nombre: string; motivo: 'SIN_TARIFA' }[];
 }

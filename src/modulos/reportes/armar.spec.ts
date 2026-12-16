@@ -1,0 +1,136 @@
+import { entradaF1, ESPERADO_F1, FECHA } from '../../../test/escenarios/reporte-f1';
+import { armarReporte } from './armar';
+import { decimal, dinero, porcentaje, reporteImprimible } from './pdf/reporte-imprimible';
+
+describe('armarReporte: cifras F1 del diseño (frames 14 y 17 a 19)', () => {
+  const r = armarReporte(entradaF1());
+  const E = ESPERADO_F1;
+
+  it('AC-1: DÍA, MTD y YTD con fila y columna de total (valores = [ingresos, −gastos]); sin total entre periodos (D-10)', () => {
+    for (const p of ['dia', 'mtd', 'ytd'] as const) {
+      const e = E[p];
+      const t = r.resultados[p];
+      expect(t.filas).toEqual([
+        { etiqueta: 'efectivo', valores: [e.efectivo, -e.gastos], total: e.efectivo - e.gastos },
+        { etiqueta: 'tarjeta', valores: [e.tarjeta, 0], total: e.tarjeta },
+        { etiqueta: 'transferencia', valores: [e.transferencia, 0], total: e.transferencia },
+      ]);
+      const ingresos = e.efectivo + e.tarjeta + e.transferencia;
+      expect([t.totalesColumna, t.granTotal]).toEqual([[ingresos, -e.gastos], ingresos - e.gastos]);
+    }
+    expect(Object.keys(r.resultados)).toEqual(['dia', 'mtd', 'ytd']);
+    // `metodos` del rango YTD (API-5): transferencia está inactiva pero tiene tickets en el año.
+    expect(r.metodos).toEqual(['efectivo', 'tarjeta', 'transferencia']);
+  });
+
+  it('AC-2: forma de pago por periodo; el gran total es la suma de sus segmentos; % redondeados por separado', () => {
+    const casos = [['dia', E.pctDia], ['mtd', E.pctMtd], ['ytd', E.pctYtd]] as const;
+    for (const [p, pct] of casos) {
+      const fp = r.formaDePago[p];
+      expect(fp.granTotalCentavos).toBe(fp.segmentos.reduce((s, x) => s + x.centavos, 0));
+      expect(fp.segmentos.map((s) => s.porcentajeDecimas)).toEqual(pct);
+    }
+    expect(r.formaDePago.dia.granTotalCentavos).toBe(1_465_000);
+    expect(E.pctDia.reduce((s, x) => s + x, 0)).toBe(1001);
+  });
+
+  it('AC-3: gasto YTD por mes; meses antes de datosDesde en nulo ("Sin datos")', () => {
+    expect(r.gastosYtdPorMes.meses.slice(0, 9).every((m) => m.centavos === null && m.porcentajeDecimas === null)).toBe(true);
+    expect(r.gastosYtdPorMes.meses.slice(9).map((m) => [m.mes, m.centavos, m.porcentajeDecimas])).toEqual(Object.entries(E.gastoMes).map(([m, [c, p]]) => [m, c, p]));
+    expect(r.gastosYtdPorMes.totalCentavos).toBe(E.ytd.gastos);
+  });
+
+  it('AC-4: productividad con horas con actividad (D-11) y clientes atendidos (D-2)', () => {
+    expect(r.productividad).toMatchObject(E.productividad);
+    expect(r.productividad.horas.map((h) => h.hora)).toEqual([8, 9, 10, 11, 13, 16, 17]);
+  });
+
+  it('AC-5: recaudación diaria del 1 al 14 con días en cero y su % del mes', () => {
+    expect(r.recaudacionDiaria.dias).toHaveLength(14);
+    const d12 = r.recaudacionDiaria.dias[11];
+    const d14 = r.recaudacionDiaria.dias[13];
+    expect([d12.efectivoCentavos, d12.tarjetaCentavos, d12.transferenciaCentavos, d12.porcentajeDecimas]).toEqual(E.recaudacion[12]);
+    expect([d14.efectivoCentavos, d14.tarjetaCentavos, d14.transferenciaCentavos, d14.porcentajeDecimas]).toEqual(E.recaudacion[14]);
+    expect(r.recaudacionDiaria.dias[5]).toMatchObject({ dia: 6, totalCentavos: 0, porcentajeDecimas: 0 });
+    expect(r.recaudacionDiaria.total.totalCentavos).toBe(E.recaudacion.total);
+  });
+
+  it('gastos del día por folio, con el cancelado listado y fuera del total; estado cerrado con el bloque del snapshot', () => {
+    expect(r.gastosDelDia.items.map((g) => [g.folio, g.estado])).toEqual([[13, 'cancelado'], [14, 'registrado'], [15, 'cancelado'], [16, 'registrado']]);
+    expect(r.gastosDelDia.totalCentavos).toBe(E.dia.gastos);
+    expect(r.estado).toBe('cerrado');
+    expect([r.mtdDesde, r.ytdDesde, r.datosDesde]).toEqual(['2026-12-01', '2026-01-01', '2026-10-01']);
+  });
+
+  it('AC-4/AC-6: un día sin tickets ni gastos ni cierre da ceros y porcentajes nulos (sin dividir entre cero)', () => {
+    const v = armarReporte({ ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], horas: [], clientesAtendidos: 0, gastosDelDia: [], datosDesde: null, metodosActivos: ['efectivo'] });
+    expect(v.estado).toBe('abierto');
+    expect(v.metodos).toEqual(['efectivo']);
+    expect(v.formaDePago.dia).toEqual({ segmentos: [{ metodo: 'efectivo', centavos: 0, porcentajeDecimas: null }], granTotalCentavos: 0 });
+    expect(v.productividad).toMatchObject({ clientesAtendidos: 0, tickets: 0, horasConActividad: 0, ticketsPorHoraDecimas: 0, ticketPromedioCentavos: 0 });
+    expect(v.recaudacionDiaria.dias.every((d) => d.porcentajeDecimas === null)).toBe(true);
+    expect(v.gastosYtdPorMes.meses.every((m) => m.centavos === null)).toBe(true);
+  });
+
+  it('los gastos van en la fila Efectivo aunque el efectivo esté inactivo y sin tickets', () => {
+    const v = armarReporte({ ...entradaF1(), metodosActivos: ['tarjeta'], ingresosPorDia: [{ fecha: FECHA, metodo: 'tarjeta', centavos: 100, tickets: 1 }] });
+    expect(v.metodos).toEqual(['efectivo', 'tarjeta']);
+    expect(v.resultados.dia.totalesColumna).toEqual([100, -E.dia.gastos]);
+  });
+
+  it('rechaza una fecha inválida', () => {
+    expect(() => armarReporte({ ...entradaF1(), fecha: '2026-13-01' })).toThrow(RangeError);
+  });
+});
+
+describe('reporteImprimible: un decimal solo en % y promedios; el dinero con centavos (AC-6, H-8)', () => {
+  const imp = reporteImprimible(armarReporte(entradaF1()), { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' });
+
+  it('formatea como el diseño (frames 17 a 19)', () => {
+    expect(imp.encabezado).toEqual({
+      titulo: 'Reporte de cierre de caja',
+      subtitulo: 'InnovAccess · Demo Norte · lunes 14 de diciembre de 2026',
+      estado: 'Día cerrado por super.norte · 14 dic 2026, 21:03',
+      periodos: 'MTD 1–14 dic 2026 · YTD 1 ene–14 dic 2026 · datos desde 1 oct 2026',
+    });
+    expect(imp.pie).toBe('Reporte de cierre · Demo Norte · lun 14 dic 2026 · Generado el 15 dic 2026, 08:12 por super.norte');
+    expect(imp.resultados.filas[0]).toEqual({ metodo: 'Efectivo', celdas: ['$6,250.00', '-$1,680.00', '$4,570.00', '$70,640.00', '-$23,473.00', '$47,167.00', '$268,315.00', '-$157,628.00', '$110,687.00'] });
+    expect(imp.resultados.filas[1].celdas.slice(0, 3)).toEqual(['$3,600.00', '—', '$3,600.00']);
+    expect(imp.pagos.map((p) => [p.etiqueta, p.granTotal, p.totalPorcentaje])).toEqual([['DÍA · 14 dic 2026', '$14,650.00', '100.0 %'], ['MTD · dic 2026', '$181,830.00', '100.0 %'], ['YTD · 2026', '$576,000.00', '100.0 %']]);
+    expect(imp.pagos[0].segmentos.map((s) => s.porcentaje)).toEqual(['42.7 %', '24.6 %', '32.8 %']);
+    expect(imp.caja.titulo).toBe('Efectivo en caja · al cierre, 21:03');
+    expect(imp.caja.filas?.map((f) => f.valor)).toEqual(['$4,215.30', '$6,850.00', '$2,325.50', '$6,000.00', '$2,739.80', '$8,689.80 · Faltan $50.00', '+$45.50']);
+    expect(imp.productividad.valores).toEqual(['15', '17', '7', '2.4', '$861.76']);
+    expect(imp.recaudacion.filas[13]).toEqual(['14', '$6,250.00', '$3,600.00', '$4,800.00', '$14,650.00', '8.1 %']);
+    expect(imp.recaudacion.total).toEqual(['Total MTD', '$70,640.00', '$48,390.00', '$62,800.00', '$181,830.00', '100.0 %']);
+    expect(imp.gastosYtd.filas[0]).toEqual({ mes: 'Enero', gasto: 'Sin datos', porcentaje: '—', sinDatos: true });
+    expect(imp.gastosYtd.filas.slice(9).map((f) => [f.gasto, f.porcentaje])).toEqual([['$61,240.00', '38.9 %'], ['$72,915.00', '46.3 %'], ['$23,473.00', '14.9 %']]);
+    expect(imp.gastosDia.filas.map((g) => g.celdas)).toEqual([
+      ['13', '08:31', 'Focos para la caseta', '—', 'caja.norte', 'Cancelado', '$320.00'],
+      ['14', '09:12', 'Garrafones de agua', 'Administración', 'caja.norte', 'Registrado', '$180.00'],
+      ['15', '12:05', 'Material de limpieza', '—', 'caja.norte', 'Cancelado', '$645.50'],
+      ['16', '17:40', 'Pago de jardinería (quincena)', 'Administración', 'super.norte', 'Registrado', '$1,500.00'],
+    ]);
+    expect(imp.gastosDia.total).toBe('$1,680.00');
+  });
+
+  it('día sin cerrar y sin datos: rayas en % y "Día sin cerrar"', () => {
+    const v = reporteImprimible(
+      armarReporte({ ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], horas: [], clientesAtendidos: 0, gastosDelDia: [], datosDesde: null }),
+      { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' },
+    );
+    expect(v.encabezado.estado).toBe('Día sin cerrar');
+    expect(v.encabezado.periodos).toBe('MTD 1–14 dic 2026 · YTD 1 ene–14 dic 2026');
+    expect(v.caja).toEqual({ titulo: 'Efectivo en caja', filas: null, sinCerrar: 'Día sin cerrar: el efectivo en caja aparece cuando se cierre el día.' });
+    expect(v.pagos[0]).toMatchObject({ granTotal: '$0.00', totalPorcentaje: '—' });
+    expect(v.productividad.valores).toEqual(['0', '0', '0', '0.0', '$0.00']);
+    expect(v.recaudacion.total.at(-1)).toBe('—');
+  });
+});
+
+describe('formato del PDF: signo en décimas y dinero', () => {
+  it('decimal() conserva el signo aunque la parte entera sea 0', () => {
+    expect([decimal(24), decimal(0), decimal(-5), decimal(-24), decimal(1000)]).toEqual(['2.4', '0.0', '-0.5', '-2.4', '100.0']);
+    expect([porcentaje(-5), porcentaje(null), dinero(-84_000), dinero(5)]).toEqual(['-0.5 %', '—', '-$840.00', '$0.05']);
+  });
+});

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { leerArchivo } from '../src/modulos/importacion/plantilla';
 import ExcelJS from 'exceljs';
 import { construirLibro } from '../test/fixtures/construir-inovaccess-ficticio';
+import { pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
 import { claveExterna, convertir, csvCorrecciones } from './convertir-inovaccess';
 import { interpretarVehiculo, interpretarVehiculos } from './vehiculos-mx';
 
@@ -413,5 +414,105 @@ describe('estatus y puesto que la importación no conoce (vista previa de produc
     const motivos = reporte.correcciones.map((c) => `${c.hoja}:${c.fila}:${c.motivo.slice(0, 20)}`);
     expect(motivos).toEqual(expect.arrayContaining(['RESIDENTES:4:El estatus no es OK,', 'ESCOLAR 2026:4:El puesto no es padr']));
     expect(JSON.stringify(reporte.correcciones)).not.toMatch(/nota demo/);
+  });
+});
+
+/**
+ * Spec 015 (T-1b, AC-8, AC-9): hoja Historial desde un RESIDENTES sintético. Los patrones (mes a mes, varios meses, anual y
+ * mixto) se generan aquí; ningún dato sale del Excel real.
+ */
+describe('hoja Historial (spec 015)', () => {
+  const MESES = Array.from({ length: 46 }, (_, i) => {
+    const n = 2022 * 12 + 2 + i; // desde 2022-03
+    return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;
+  });
+  const PERSONALES = ['Persona Sintetica', '8719990001', 'sintetica@ejemplo.test', 'Calle Sintetica', 'Torre Z'];
+
+  /** Patrón por índice: 0 mes a mes, 1 cada 3 meses (3), 2 anual (12), 3 mixto; se elige con un LCG para que sea determinista. */
+  function patron(i: number): Record<string, number> {
+    const celdas: Record<string, number> = {};
+    let x = 1103515245 * (i + 7) + 12345;
+    const azar = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const inicio = Math.floor(azar() * 20);
+    for (let k = inicio; k < MESES.length;) {
+      const tipo = i % 4 === 3 ? Math.floor(azar() * 3) : i % 4;
+      const meses = [1, 3, 12][tipo];
+      celdas[MESES[k]] = meses;
+      k += meses + (azar() < 0.2 ? 1 : 0); // a veces se atrasa un mes
+    }
+    return celdas;
+  }
+
+  async function libro(filas: { nombre: string; tag: string; celdas: Record<string, number | string> }[], conProveedor?: string): Promise<Buffer> {
+    const l = new ExcelJS.Workbook();
+    const r = l.addWorksheet('RESIDENTES');
+    r.addRow(['NOMBRE', 'CORREO', 'CALLE', 'EDIFICIO', 'DEPTO/CASA', 'TELEFONO', 'TAG', 'ESTATUS', ...MESES]);
+    filas.forEach((f, i) => r.addRow([f.nombre, PERSONALES[2], PERSONALES[3], PERSONALES[4], String(i + 1), PERSONALES[1], f.tag, 'OK', ...MESES.map((m) => f.celdas[m] ?? '')]));
+    if (conProveedor) {
+      const p = l.addWorksheet('proveedores');
+      p.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'ESTATUS']);
+      p.addRow(['Proveedor Sintetico', '8719990002', 'Calle Sintetica', conProveedor, 'OK']);
+    }
+    return Buffer.from(await l.xlsx.writeBuffer());
+  }
+
+  const historialDe = async (plantilla: Buffer) => (await leerArchivo(plantilla, 'p.xlsx')).filter((f) => f.hoja === 'Historial');
+
+  it('AC-8 invariante: el pagado hasta que sale del historial de cada TAG es el de su fila en Tags (40 TAGs con 4 patrones)', async () => {
+    const filas = Array.from({ length: 40 }, (_, i) => ({ nombre: `${PERSONALES[0]} ${i}`, tag: String(70000000 + i), celdas: patron(i) }));
+    const { plantilla, reporte } = await convertir(await libro(filas));
+    const leidas = await leerArchivo(plantilla, 'p.xlsx');
+    const tags = Object.fromEntries(leidas.filter((f) => f.hoja === 'Tags').map((f) => [f.v.numero, f.v.pagado_hasta]));
+    const porTag = new Map<string, Record<string, number>>();
+    for (const f of leidas.filter((x) => x.hoja === 'Historial')) porTag.set(f.v.tag, { ...(porTag.get(f.v.tag) ?? {}), [f.v.mes]: Number(f.v.meses_pagados) });
+    expect(porTag.size).toBe(40);
+    for (const [tag, celdas] of porTag) expect([tag, pagadoHastaDesdeColumnas(celdas)]).toEqual([tag, tags[tag]]);
+    // Los 4 patrones aparecen: mes a mes (1), varios meses (3) y anual (12).
+    expect(new Set(leidas.filter((x) => x.hoja === 'Historial').map((f) => f.v.meses_pagados))).toEqual(new Set(['1', '3', '12']));
+    expect(reporte.historial).toMatchObject({ tags: 40, celdasInvalidas: 0, anterioresA2022: 0 });
+    expect(reporte.historial.filas).toBe(leidas.filter((x) => x.hoja === 'Historial').length);
+  });
+
+  it('AC-8 datos personales: la hoja Historial solo trae tag, mes y meses_pagados; ninguna celda es nombre, teléfono, correo ni domicilio', async () => {
+    const { plantilla } = await convertir(await libro([{ nombre: PERSONALES[0], tag: '70000001', celdas: { '2024-01': 1, '2024-02': 12 } }]), { soloHistorial: true });
+    const l = new ExcelJS.Workbook();
+    await l.xlsx.load(plantilla as unknown as ArrayBuffer);
+    expect(l.worksheets.map((w) => w.name)).toEqual(['Historial']); // --solo-historial
+    const valores: string[] = [];
+    l.worksheets[0].eachRow((r) => (r.values as ExcelJS.CellValue[]).slice(1).forEach((c) => valores.push(String(c))));
+    expect(valores.slice(0, 3)).toEqual(['tag', 'mes', 'meses_pagados']);
+    expect(valores).toEqual(['tag', 'mes', 'meses_pagados', '70000001', '2024-01', '1', '70000001', '2024-02', '12']);
+    for (const p of PERSONALES) expect(valores.some((v) => v.includes(p))).toBe(false);
+    // Completeness (B-1): un .xlsx con solo Historial no es "ninguna hoja de la plantilla".
+    expect((await leerArchivo(plantilla, 'solo-historial.xlsx')).map((f) => f.hoja)).toEqual(['Historial', 'Historial']);
+  });
+
+  it('AC-9: barra (mismos conteos a cada TAG), repetido (gana la primera fila), proveedor gana, texto e inválidos a correcciones', async () => {
+    const { plantilla, reporte } = await convertir(await libro([
+      { nombre: 'Uno Sintetico', tag: '71000001/71000002', celdas: { '2023-01': 12 } },
+      { nombre: 'Dos Sintetico', tag: '71000001', celdas: { '2023-05': 1 } }, // repetido: se omite
+      { nombre: 'Tres Sintetico', tag: '71000003', celdas: { '2023-01': 'pagó', '2023-02': 1.5, '2023-03': -1, '2023-04': 121, '2023-05': 0, '2023-06': 2 } },
+      { nombre: 'Cuatro Sintetico', tag: '71000004', celdas: { '2023-01': 1 } }, // también en proveedores
+      { nombre: 'Cinco Sintetico', tag: '7100005', celdas: { '2023-01': 1 } }, // 7 dígitos
+    ], '71000004'));
+    const h = (await historialDe(plantilla)).map((f) => [f.v.tag, f.v.mes, f.v.meses_pagados]);
+    expect(h).toEqual([['71000001', '2023-01', '12'], ['71000002', '2023-01', '12'], ['71000003', '2023-06', '2']]);
+    expect(reporte.historial).toEqual({ filas: 3, tags: 3, celdasInvalidas: 4, anterioresA2022: 0 });
+    const motivos = reporte.correcciones.filter((c) => c.tag === '71000003').map((c) => c.motivo);
+    expect(motivos).toHaveLength(4);
+    expect(motivos[0]).toMatch(/2023-01 no es un entero de 1 a 120/);
+    expect(JSON.stringify(reporte.correcciones)).not.toMatch(/pagó|Sintetico/);
+  });
+
+  it('un mes anterior a marzo 2022 no entra al historial (lo cuenta el reporte) y la plantilla completa trae la hoja', async () => {
+    const l = new ExcelJS.Workbook();
+    const r = l.addWorksheet('RESIDENTES');
+    r.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', '2022-02', '2022-03']);
+    r.addRow(['Seis Sintetico', '8719990006', 'Calle Sintetica', '72000001', 1, 1]);
+    const { plantilla, reporte } = await convertir(Buffer.from(await l.xlsx.writeBuffer()));
+    expect(reporte.historial).toMatchObject({ filas: 1, anterioresA2022: 1 });
+    const w = new ExcelJS.Workbook();
+    await w.xlsx.load(plantilla as unknown as ArrayBuffer);
+    expect(w.worksheets.map((x) => x.name)).toEqual(['Calles', 'Titulares', 'Vehiculos', 'Tags', 'Historial']);
   });
 });

@@ -83,12 +83,31 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     const vacias = [
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
-      'bitacora',
+      'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
+      // Spec 010 (D-T1): un gasto, para que `gastos` tenga filas que el residente no debe ver.
+      await m.query("INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, usuario_id, idempotency_key) VALUES ($1, $2, 1, 100, 'Prueba', $3, 'res-1')", [innovaccess, norte, ids.usuarios['caja.norte']]);
+      // Spec 011 (D-T1): un cierre, para que `cierres_caja` tenga filas que el residente no debe ver.
+      await m.query(
+        `INSERT INTO cierres_caja (empresa_id, privada_id, fecha, saldo_inicial_centavos, efectivo_cobrado_centavos, gastos_efectivo_centavos, esperado_centavos,
+           contado_centavos, diferencia_centavos, retiro_banco_centavos, saldo_calculado_centavos, saldo_a_continuar_centavos, cerrado_por, resumen)
+         VALUES ($1, $2, '2026-01-01', 0, 0, 0, 0, 0, 0, 0, 0, 0, $3, '{"version": 1}')`,
+        [innovaccess, norte, ids.usuarios['super.norte']],
+      );
+      // Spec 015 (D-1): una celda del historial importado del TAG de la propia Ana, que el residente tampoco debe ver.
+      const [{ id: imp }] = await m.query("INSERT INTO importaciones (empresa_id, privada_id, archivo_nombre, archivo_sha256, creada_por) VALUES ($1, $2, 'h.xlsx', 'x', $3) RETURNING id", [innovaccess, norte, ids.usuarios['admin.demo']]);
+      await m.query("INSERT INTO historial_pagos_importado (empresa_id, privada_id, tag_id, mes, meses_pagados, importacion_id) VALUES ($1, $2, $3, '2023-01-01', 1, $4)", [innovaccess, norte, ids.tags['norte:10000003'], imp]);
+      // Spec 014 (D-13): una fila del histórico de proyecciones, que el residente tampoco debe ver.
+      await m.query(
+        `INSERT INTO proyecciones_historial (empresa_id, privada_id, corrida_id, fecha_corrida, mes_objetivo, horizonte, x_centavos, y_centavos, z_centavos,
+           probable_centavos, rango_min_centavos, rango_max_centavos, confianza_decimas, conteos, mezcla, parametros)
+         VALUES ($1, $2, gen_random_uuid(), '2026-12-05', '2026-12-01', 1, 9000, 0, 9000, 8000, 7000, 9000, 500, '{}', '{}', '{"version": 1}')`,
+        [innovaccess, norte],
+      );
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });

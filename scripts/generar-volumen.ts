@@ -1,10 +1,12 @@
 /**
  * Volumen de referencia de RNF-9, todo sintético: 6,000 titulares, 6,000 unidades, 15,000 TAGs (2xxxxxxx),
- * 6,000 vehículos y 100,000 tickets con su renglón repartidos en 5 años, en una empresa nueva ("Volumen Demo").
+ * 6,000 vehículos y 100,000 tickets con su renglón repartidos en 5 años, más 3,340 gastos del 1 ene al 30 nov 2026 (10 por día,
+ * spec 012 D-6), en una empresa nueva ("Volumen Demo").
  * Se niega con APP_ENV=production. Uso:
  *   DATABASE_URL=... DATABASE_URL_MIGRACIONES=... APP_ENV=development \
  *   npx ts-node --transpile-only scripts/generar-volumen.ts [--muestra perf/muestra.json]
- * Usuarios: admin.volumen, caja.volumen, caja2.volumen y caja3.volumen (contraseña `demo-volumen-no-real`).
+ * Usuarios: admin.volumen, super.volumen (supervisor, para el reporte y el corte), caja.volumen, caja2.volumen y caja3.volumen
+ * (contraseña `demo-volumen-no-real`).
  * `DATABASE_URL_MIGRACIONES` se usa solo para `ANALYZE` (el autovacuum lo haría en segundos).
  */
 import 'reflect-metadata';
@@ -19,6 +21,10 @@ import { NombresSnake } from '../src/db/nombres-snake';
 const TITULARES = 6000;
 const TAGS = 15000;
 const TICKETS = 100000;
+/** Gastos del año del reporte (D-6): 10 por día del 1 ene al 30 nov 2026. */
+const GASTOS_POR_DIA = 10;
+const DIAS_GASTOS = 334;
+const GASTOS = GASTOS_POR_DIA * DIAS_GASTOS;
 export const PASSWORD_VOLUMEN = 'demo-volumen-no-real';
 
 function ds(url: string): DataSource {
@@ -65,9 +71,9 @@ async function main(): Promise<void> {
 
   const ctx = { empresaId, privadas: [privadaId], privadaId, rol: 'administrador' as const };
   await conContexto(app, ctx, async (m) => {
-    for (const u of ['caja.volumen', 'caja2.volumen', 'caja3.volumen']) {
+    for (const [u, rol] of [['caja.volumen', 'cajero'], ['caja2.volumen', 'cajero'], ['caja3.volumen', 'cajero'], ['super.volumen', 'supervisor']] as const) {
       usuarios[u] = randomUUID();
-      await m.insert(Usuario, { id: usuarios[u], empresaId, usuario: u, nombre: u, rol: 'cajero', hash: hashPass });
+      await m.insert(Usuario, { id: usuarios[u], empresaId, usuario: u, nombre: u, rol, hash: hashPass });
       await m.insert(UsuarioPrivada, { usuarioId: usuarios[u], privadaId, empresaId });
     }
     const p = [empresaId, privadaId];
@@ -123,8 +129,19 @@ async function main(): Promise<void> {
       [empresaId, privadaId],
     );
     lap('renglones');
+    // Spec 012 (D-6): gastos del año para el reporte de cierre y el corte; folios 1..GASTOS de la serie `gasto`.
+    await m.query(
+      `INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, autorizo, usuario_id, idempotency_key, creado_en, estado)
+       SELECT $1, $2, g.i, 5000 + (g.i * 137) % 95000, 'Gasto sintético ' || g.i, CASE WHEN g.i % 3 = 0 THEN 'Administración' END,
+              ($3::uuid[])[1 + g.i % 2], 'vol-gasto-' || g.i,
+              timestamp '2026-01-01 14:00' + ((g.i - 1) / ${GASTOS_POR_DIA}) * interval '1 day' + ((g.i - 1) % ${GASTOS_POR_DIA}) * interval '37 minutes', 'registrado'
+       FROM generate_series(1, ${GASTOS}) g(i)`,
+      [empresaId, privadaId, [usuarios['caja.volumen'], usuarios['super.volumen']]],
+    );
+    await m.insert(SerieFolio, { privadaId, empresaId, serie: 'gasto', siguiente: GASTOS + 1 });
+    lap('gastos');
   });
-  await analizar(urlDueno, ['tickets', 'ticket_renglones', 'vehiculos']);
+  await analizar(urlDueno, ['tickets', 'ticket_renglones', 'vehiculos', 'gastos']);
 
   const muestra = await conContexto(app, ctx, async (m) => ({
     titulares: (await m.query('SELECT id FROM titulares WHERE privada_id = $1 ORDER BY clave_externa LIMIT 1000', [privadaId])).map((x: { id: string }) => x.id),
@@ -132,7 +149,7 @@ async function main(): Promise<void> {
   }));
   if (archivoMuestra) writeFileSync(archivoMuestra, JSON.stringify(muestra));
   const [conteos] = await conContexto(app, ctx, (m) =>
-    m.query('SELECT (SELECT count(*) FROM titulares) titulares, (SELECT count(*) FROM tags) tags, (SELECT count(*) FROM tickets) tickets, (SELECT count(*) FROM ticket_renglones) renglones, (SELECT count(*) FROM unidades) unidades'),
+    m.query('SELECT (SELECT count(*) FROM titulares) titulares, (SELECT count(*) FROM tags) tags, (SELECT count(*) FROM tickets) tickets, (SELECT count(*) FROM ticket_renglones) renglones, (SELECT count(*) FROM unidades) unidades, (SELECT count(*) FROM gastos) gastos'),
   );
   console.log('Volumen generado:', conteos);
   await app.destroy();

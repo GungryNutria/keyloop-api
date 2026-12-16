@@ -6,7 +6,8 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { estadoCobranza } from '../../core/estado-cobranza';
-import { normalizarMes } from '../../core/meses';
+import { CONSERVAR, MotivoOmision, PlanHistorial, planearHistorial, rangoHistorial, validarHistorial } from '../../core/historial-pagos';
+import { compararMeses, Mes, normalizarMes, sumarMeses } from '../../core/meses';
 import { estadoAdminDesdeEstatus } from '../../core/precalculo-inovaccess';
 import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -14,9 +15,12 @@ import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
+import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
+/** Tope de números de TAG inexistentes en la respuesta (AC-14: respuestas acotadas). */
+const TOPE_INEXISTENTES = 100;
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 const NIVELES = ['kinder', 'primaria', 'secundaria'];
 const PUESTOS = ['padre de familia', 'docente'];
@@ -53,7 +57,32 @@ interface PlanTag {
   numero: string; titular: string; placas: string | null; marcaModelo: string | null; pagadoHasta: string | null; estatus: string | null;
   estadoAdmin: 'activo' | 'sacado' | 'cancelado'; accion: AccionTag;
 }
-export interface Plan { calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[] }
+/** `historial`: plan compacto de la hoja Historial (spec 015, D-8); ausente en las importaciones anteriores a la 015. */
+export interface Plan { calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[]; historial?: PlanHistorial | null }
+
+/** Agregados de la hoja Historial (spec 015, D-8): por celda TAG × mes, nunca filas; no se suman en `conteos`. */
+export interface ResumenHistorial {
+  rango: { desde: Mes; hasta: Mes } | null;
+  arranque: { mes: Mes; tickets: number } | null;
+  hastaGuardado: Mes | null;
+  diaInicio: number;
+  zonaHoraria: string;
+  nuevas: number;
+  actualizadas: number;
+  aCero: number;
+  sinCambios: number;
+  omitidas: Record<MotivoOmision | 'traslape', number>;
+  tagsInexistentes: string[];
+  tagsInexistentesTotal: number;
+}
+
+/** Lo que escribió la confirmación en el historial (bitácora, AC-10). */
+export interface HistorialConfirmado {
+  arranque: Mes | null; desde: Mes; hasta: Mes; nuevas: number; actualizadas: number; aCero: number;
+  /** Las de la vista previa, con el traslape recalculado al confirmar. */
+  omitidas: ResumenHistorial['omitidas'];
+  tagsSinAlta: number;
+}
 
 export interface Conteos { nuevas: number; actualizadas: number; sinCambios: number; conError: number }
 export interface ConteosResumen extends Conteos {
@@ -75,6 +104,8 @@ export interface Resumen {
   diferenciasEstatus: { porTag: number; totales: { excel: Record<string, number>; keyloop: Record<string, number> } };
   /** Titulares agrupados por clave, para que se revise (plan.md §Importación). */
   titularesNuevos: number;
+  /** Solo si el archivo trae la hoja Historial (spec 015). */
+  historial?: ResumenHistorial;
 }
 
 interface VehiculoLista { marcaModelo: string | null; placas: string | null }
@@ -115,7 +146,7 @@ export class ImportacionService {
       estado: 'vista_previa', conteos: resumen.conteos as unknown as Record<string, unknown>, resultado: { resumen, plan } as unknown as Record<string, unknown>,
       creadaPor: s.usuarioId, creadoPor: s.usuarioId,
     }) as object)).identifiers[0].id as string;
-    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'vista_previa', despues: { archivo: nombre, ...resumen.conteos } });
+    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'vista_previa', despues: { archivo: nombre, ...resumen.conteos, ...(resumen.historial ? { historial: bitacoraHistorial(resumen.historial) } : {}) } });
     return { id, ...resumen };
   }
 
@@ -413,6 +444,41 @@ export class ImportacionService {
       resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && estatus !== estadoKeyloop, estadoAdmin, accion });
     }
 
+    // Historial (spec 015): solo conteos por TAG y mes; el TAG existe en la privada o entra con la hoja Tags de este archivo.
+    const filasHistorial = por('Historial');
+    let historial: ResumenHistorial | undefined;
+    if (filasHistorial.length > 0) {
+      const tagsDelArchivo = new Set(plan.tags.map((t) => t.numero));
+      const v = validarHistorial(filasHistorial.map((f) => ({ fila: f.fila, tag: f.v.tag, mes: f.v.mes, meses: f.v.meses_pagados })), (n) => tagsDb.has(n) || tagsDelArchivo.has(n));
+      const a = await arranquePrivada(this.m, this.privadaId);
+      const rango = rangoHistorial(v.celdas);
+      const guardado = new Map<string, Map<Mes, number>>();
+      if (rango) {
+        const numeros = [...new Set(v.celdas.map((c) => c.numero))].filter((n) => tagsDb.has(n));
+        const filas: { numero: string; mes: string; meses: number }[] = numeros.length
+          ? await this.m.query(
+            `SELECT g.numero, to_char(h.mes, 'YYYY-MM') AS mes, h.meses_pagados AS meses FROM historial_pagos_importado h JOIN tags g ON g.id = h.tag_id
+             WHERE h.privada_id = $1 AND g.privada_id = $1 AND g.numero = ANY ($2) AND h.mes BETWEEN $3 AND $4 AND h.meses_pagados > 0`,
+            [this.privadaId, numeros, `${rango.desde}-01`, `${rango.hasta}-01`],
+          )
+          : [];
+        for (const f of filas) {
+          if (!guardado.has(f.numero)) guardado.set(f.numero, new Map());
+          (guardado.get(f.numero) as Map<Mes, number>).set(f.mes, Number(f.meses));
+        }
+      }
+      const vacio = new Map<Mes, number>();
+      const { plan: ph, conteos: ch } = planearHistorial(v.celdas, a.arranque, (n) => guardado.get(n) ?? vacio);
+      plan.historial = ph;
+      historial = {
+        rango, arranque: a.arranque ? { mes: a.arranque, tickets: await ticketsEnArranque(this.m, this.privadaId, a) } : null,
+        hastaGuardado: ph?.hasta ?? null, diaInicio: a.diaInicio, zonaHoraria: a.zonaHoraria,
+        nuevas: ch.nuevas, actualizadas: ch.actualizadas, aCero: ch.aCero, sinCambios: ch.sinCambios,
+        omitidas: { traslape: ch.traslape, ...v.omitidas },
+        tagsInexistentes: [...v.inexistentes.keys()].slice(0, TOPE_INEXISTENTES), tagsInexistentesTotal: v.inexistentes.size,
+      };
+    }
+
     const conteos: ConteosResumen = { nuevas: 0, actualizadas: 0, sinCambios: 0, conError: 0, conAdvertencia: 0, conservados: resumenTags.filter((t) => t.accion === 'conservado').length };
     for (const c of Object.values(porHoja)) (['nuevas', 'actualizadas', 'sinCambios', 'conError'] as const).forEach((k) => (conteos[k] += c[k]));
     // Las advertencias de una fila con error no cuentan: esa fila no se importa.
@@ -424,6 +490,7 @@ export class ImportacionService {
       conteos, porHoja, errores, advertencias: advertenciasValidas, unidadesNuevas: plan.unidades.map((u) => u.clave), noNormalizadas, tags: resumenTags,
       diferenciasEstatus: { porTag: resumenTags.filter((t) => t.diferencia).length, totales: { excel: totalesExcel, keyloop: totalesKeyloop } },
       titularesNuevos: plan.titulares.filter((t) => t.accion === 'nueva').length,
+      ...(historial ? { historial } : {}),
     };
     return { resumen, plan };
   }
@@ -547,10 +614,80 @@ export class ImportacionService {
 
     if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true);
 
+    // 6. Historial (spec 015): al final, ordenado por tag_id y mes, sin tomar `tags` para escritura (D-4, Q-7).
+    const omitidasPrevia = (imp.resultado as unknown as { resumen: Resumen }).resumen.historial?.omitidas;
+    const historial = plan.historial && omitidasPrevia ? await this.escribirHistorial(plan.historial, omitidasPrevia, id, base, s.usuarioId, lotes) : null;
+
     const previos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
     const conteos: ConteosResumen = { ...previos, actualizadas: previos.actualizadas - nuevosConservados, sinCambios: previos.sinCambios + nuevosConservados, conservados: previos.conservados + nuevosConservados };
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos } });
+    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}) } });
     return { id, estado: 'confirmada', conteos };
   }
+
+  /**
+   * Reemplazo por TAG del archivo × rango de meses (D-2, sin DELETE): upsert de las celdas > 0 y lo guardado que el archivo ya no
+   * trae pasa a 0; una celda con valor inválido conserva lo guardado. El corte se recalcula aquí (D-5, D-7): si hubo cobros
+   * después de la vista previa, lo del nuevo arranque en adelante se descarta.
+   */
+  private async escribirHistorial(
+    ph: PlanHistorial, omitidas: ResumenHistorial['omitidas'], importacionId: string, base: { empresaId: string; privadaId: string }, usuarioId: string,
+    lotes: <T>(items: T[], escribir: (parte: T[]) => Promise<void>) => Promise<void>,
+  ): Promise<HistorialConfirmado> {
+    const { arranque } = await arranquePrivada(this.m, this.privadaId);
+    const hasta = arranque !== null && compararMeses(ph.hasta, sumarMeses(arranque, -1)) > 0 ? sumarMeses(arranque, -1) : ph.hasta;
+    const ids = new Map<string, string>(
+      ((await this.m.query('SELECT id, numero FROM tags WHERE privada_id = $1 AND numero = ANY ($2)', [this.privadaId, ph.numeros])) as { id: string; numero: string }[]).map((t) => [t.numero, t.id]),
+    );
+    const resultado: HistorialConfirmado = { arranque, desde: ph.desde, hasta, nuevas: 0, actualizadas: 0, aCero: 0, omitidas: { ...omitidas }, tagsSinAlta: ph.numeros.filter((n) => !ids.has(n)).length };
+    const escribir: { tagId: string; mes: string; meses: number }[] = [];
+    const presentes: { tagId: string; mes: string }[] = [];
+    for (let i = 0; i < ph.celdas.length; i += 3) {
+      const tagId = ids.get(ph.numeros[ph.celdas[i]]);
+      const mes = sumarMeses(ph.desde, ph.celdas[i + 1]);
+      if (!tagId) continue;
+      if (compararMeses(mes, hasta) > 0) {
+        // Arranque adelantado desde la vista previa; una celda inválida solo cuenta como `valorInvalido` (un motivo por celda).
+        if (ph.celdas[i + 2] !== CONSERVAR) resultado.omitidas.traslape++;
+        continue;
+      }
+      presentes.push({ tagId, mes: `${mes}-01` });
+      if (ph.celdas[i + 2] !== CONSERVAR) escribir.push({ tagId, mes: `${mes}-01`, meses: ph.celdas[i + 2] });
+    }
+    if (compararMeses(hasta, ph.desde) < 0) return resultado;
+    escribir.sort((a, b) => (a.tagId < b.tagId ? -1 : a.tagId > b.tagId ? 1 : a.mes < b.mes ? -1 : a.mes > b.mes ? 1 : 0));
+    await lotes(escribir, async (parte) => {
+      const filas: { nueva: boolean }[] = await this.m.query(
+        `INSERT INTO historial_pagos_importado (empresa_id, privada_id, tag_id, mes, meses_pagados, importacion_id, creado_por, actualizado_por)
+         SELECT $1, $2, x.t, x.m, x.v, $3, $4, $4 FROM unnest($5::uuid[], $6::date[], $7::smallint[]) AS x(t, m, v)
+         ON CONFLICT (privada_id, tag_id, mes) DO UPDATE SET meses_pagados = EXCLUDED.meses_pagados, importacion_id = EXCLUDED.importacion_id,
+           actualizado_en = now(), actualizado_por = EXCLUDED.actualizado_por
+         WHERE historial_pagos_importado.meses_pagados IS DISTINCT FROM EXCLUDED.meses_pagados
+         RETURNING (xmax = 0) AS nueva`,
+        [base.empresaId, base.privadaId, importacionId, usuarioId, parte.map((c) => c.tagId), parte.map((c) => c.mes), parte.map((c) => c.meses)],
+      );
+      for (const f of filas) {
+        if (f.nueva) resultado.nuevas++;
+        else resultado.actualizadas++;
+      }
+    });
+    const tagIds = [...new Set(ph.numeros.map((n) => ids.get(n)).filter((x): x is string => x !== undefined))];
+    if (tagIds.length > 0) {
+      const [, n]: [unknown, number] = await this.m.query(
+        `UPDATE historial_pagos_importado h SET meses_pagados = 0, importacion_id = $3, actualizado_en = now(), actualizado_por = $4
+         WHERE h.privada_id = $1 AND h.tag_id = ANY ($2::uuid[]) AND h.mes BETWEEN $5 AND $6 AND h.meses_pagados > 0
+           AND NOT EXISTS (SELECT 1 FROM unnest($7::uuid[], $8::date[]) AS x(t, m) WHERE x.t = h.tag_id AND x.m = h.mes)`,
+        [this.privadaId, tagIds, importacionId, usuarioId, `${ph.desde}-01`, `${hasta}-01`, presentes.map((c) => c.tagId), presentes.map((c) => c.mes)],
+      );
+      resultado.aCero = n;
+    }
+    return resultado;
+  }
+}
+
+/** El historial en la bitácora: solo conteos, sin la lista de TAGs (AC-8, AC-10). */
+function bitacoraHistorial(h: ResumenHistorial): Omit<ResumenHistorial, 'tagsInexistentes'> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- se descarta a propósito (`argsIgnorePattern` solo cubre argumentos)
+  const { tagsInexistentes: _, ...resto } = h;
+  return resto;
 }

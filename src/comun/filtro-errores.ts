@@ -3,8 +3,8 @@ import type { Response } from 'express';
 import { ErrorNegocio } from '../core/errores';
 import type { CuerpoError } from './error-api';
 
-/** Reglas del núcleo: 422 salvo estos conflictos, que son 409. */
-const CONFLICTOS = new Set(['MES_YA_PAGADO']);
+/** Reglas del núcleo: 422 salvo estos conflictos, que son 409 (los del cierre de caja: spec 011, D-3, D-11, D-13). */
+const CONFLICTOS = new Set(['MES_YA_PAGADO', 'DIA_CERRADO', 'CIERRE_FUERA_DE_ORDEN', 'CIFRAS_CAMBIARON']);
 
 const POR_ESTADO: Record<number, { codigo: string; mensaje: string }> = {
   400: { codigo: 'VALIDACION', mensaje: 'La solicitud no es válida.' },
