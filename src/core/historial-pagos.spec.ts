@@ -74,6 +74,14 @@ describe('historial de pagos (spec 015)', () => {
       expect(r.pagos[0]).toEqual({ tagId: 'T00000', mes: '2000-01', meses: 1, origen: 'ticket' });
       expect(r.pagos[r.pagos.length - 1]).toEqual({ tagId: 'T05999', mes: '2004-02', meses: 1, origen: 'ticket' });
     });
+
+    it('SCRUM-36: 200,000 celdas de un solo TAG tampoco desbordan la pila (el grupo por TAG se copia sin spread)', () => {
+      // Celdas importadas repetidas del mismo TAG y mes no se fusionan: un solo grupo de 200,000 renglones.
+      const importado = Array.from({ length: 200_000 }, () => ({ tagId: 'UNICO', mes: '2024-01', meses: 1 }));
+      const r = unirHistorial(null, importado, [{ tagId: 'UNICO', fechaLocal: '2024-02-15', meses: 2 }], 1);
+      expect(r.pagos).toHaveLength(200_001);
+      expect(r.pagos[200_000]).toEqual({ tagId: 'UNICO', mes: '2024-02', meses: 2, origen: 'ticket' });
+    });
   });
 
   describe('validarHistorial (R-4, AC-9)', () => {
