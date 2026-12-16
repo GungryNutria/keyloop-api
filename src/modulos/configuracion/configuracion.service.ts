@@ -4,15 +4,15 @@ import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
 import { CONFIG } from '../../db/db.module';
 import { ErrorApi } from '../../comun/error-api';
-import { desfaseCorte } from '../../core/estado-cobranza';
-import { periodoDe, sumarDias } from '../../core/meses';
+import { diasParaPagarValidos, MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
+import { corteDelPeriodo } from '../../core/fechas-cobranza';
+import { periodoDe } from '../../core/meses';
 import { validarConfigMetodos } from '../../core/metodos-pago';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
-import { MENSAJE_DIAS_PARA_PAGAR } from './configuracion.dto';
 import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, InicializacionCasasDto, MetodoPago } from './configuracion.dto';
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
@@ -55,10 +55,15 @@ export class ConfiguracionService {
     const propio = await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: p.id });
     const empresa = !propio && (await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: IsNull() }));
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const periodoEnCurso = periodoDe(hoy, p.diaInicioPeriodo);
-    // Spec 017 (D-10): día 1 del periodo en curso + D + N (no depende de la gracia); desde ese día corre el corte del periodo.
-    const corteDelPeriodo = sumarDias(`${periodoEnCurso}-01`, desfaseCorte(p.diaInicioPeriodo, p.diasParaPagar));
-    return { ...vista(p), logo: { origen: propio ? 'privada' : empresa ? 'empresa' : null }, zonaHoraria: p.zonaHoraria, hoy, periodoEnCurso, corteDelPeriodo };
+    // Spec 017 (D-10): el corte del periodo en curso sale del núcleo (día 1 del periodo + D + N; no depende de la gracia).
+    return {
+      ...vista(p),
+      logo: { origen: propio ? 'privada' : empresa ? 'empresa' : null },
+      zonaHoraria: p.zonaHoraria,
+      hoy,
+      periodoEnCurso: periodoDe(hoy, p.diaInicioPeriodo),
+      corteDelPeriodo: corteDelPeriodo(hoy, p.diaInicioPeriodo, p.diasParaPagar),
+    };
   }
 
   async leer(): Promise<ConfiguracionDto> {
@@ -72,8 +77,9 @@ export class ConfiguracionService {
     if (dto.diasAviso !== undefined) cambios.diasAviso = dto.diasAviso;
     if (dto.diaInicioPeriodo !== undefined) cambios.diaInicioPeriodo = dto.diaInicioPeriodo;
     if (dto.diasParaPagar !== undefined) cambios.diasParaPagar = dto.diasParaPagar;
-    // Spec 017 (D-2): D + N ≤ 28 con lo que llega o, si no llega, lo guardado; el CHECK `privadas_dias_para_pagar_ck` es el respaldo.
-    if ((cambios.diaInicioPeriodo ?? actual.diaInicioPeriodo) + (cambios.diasParaPagar ?? actual.diasParaPagar) > 28) {
+    // Spec 017 (D-2): D + N ≤ 28 con lo que llega o, si no llega, lo guardado; el CHECK `privadas_dias_para_pagar_ck` es el
+    // respaldo (si otra petición cambió D o N entre la lectura y el UPDATE, `FiltroErrores` lo traduce al mismo 400).
+    if (!diasParaPagarValidos(cambios.diaInicioPeriodo ?? actual.diaInicioPeriodo, cambios.diasParaPagar ?? actual.diasParaPagar)) {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', {
         campos: [{ campo: 'diasParaPagar', codigo: 'invalido', mensaje: MENSAJE_DIAS_PARA_PAGAR }],
       });

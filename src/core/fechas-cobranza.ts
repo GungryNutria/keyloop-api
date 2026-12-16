@@ -1,5 +1,5 @@
 import { desfaseCorte, desfaseVencimiento } from './estado-cobranza';
-import { Fecha, Mes, normalizarMes, sumarDias, sumarMeses, ultimoDiaDelMes } from './meses';
+import { Fecha, Mes, normalizarMes, periodoDe, sumarDias, sumarMeses, ultimoDiaDelMes } from './meses';
 
 /**
  * Último día en que el TAG sigue al corriente: el día D del mes siguiente al pagado, inclusive (REQ-R25; spec 007, D-8).
@@ -15,4 +15,13 @@ export function venceEl(pagadoHasta: Mes | Fecha, diaInicio: number): Fecha {
  */
 export function suspendeEl(pagadoHasta: Mes | Fecha, mesesGracia: number, diaInicio: number, diasParaPagar: number): Fecha {
   return sumarDias(`${sumarMeses(normalizarMes(pagadoHasta), mesesGracia + 1)}-01`, desfaseCorte(diaInicio, diasParaPagar));
+}
+
+/**
+ * Día del corte del periodo que corre en `hoy` (spec 017, D-10): el día 1 del mes en que inició + D + N, es decir el día
+ * D + N + 1 de ese mes (con D + N = 28 en febrero no bisiesto, el 1 de marzo). Desde ese día quien no cubrió el periodo
+ * anterior pasa a SUSPENDER: es `suspendeEl(periodo − 1, 0, D, N)`. No depende de la gracia. `hoy` ya viene en la zona de la privada.
+ */
+export function corteDelPeriodo(hoy: Fecha, diaInicio: number, diasParaPagar: number): Fecha {
+  return sumarDias(`${periodoDe(hoy, diaInicio)}-01`, desfaseCorte(diaInicio, diasParaPagar));
 }

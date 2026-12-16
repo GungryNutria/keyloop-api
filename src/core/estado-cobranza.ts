@@ -23,6 +23,20 @@ export function desfaseCorte(diaInicio: number, diasParaPagar: number): number {
   return desfaseVencimiento(diaInicio) + diasParaPagar;
 }
 
+/** Spec 017 (D-2): el corte D + N cae a más tardar el día 28 del mes en que inicia el periodo; con D = 1 el máximo de N es 27. */
+export const DIA_MAXIMO_CORTE = 28;
+
+/** Texto del 400 cuando D + N pasa del día 28 (validación del PATCH y traducción del CHECK en `FiltroErrores`). */
+export const MENSAJE_DIAS_PARA_PAGAR = 'Los días para pagar más el día de inicio del periodo no pueden pasar del día 28.';
+
+/**
+ * Spec 017 (D-2): N ≥ 0 y D + N ≤ 28. Es la misma regla que el CHECK `privadas_dias_para_pagar_ck` (migración
+ * 1797275700000), que queda de respaldo; el rango de D (1 a 28) lo valida el DTO aparte.
+ */
+export function diasParaPagarValidos(diaInicio: number, diasParaPagar: number): boolean {
+  return diasParaPagar >= 0 && diaInicio + diasParaPagar <= DIA_MAXIMO_CORTE;
+}
+
 export interface EntradaEstado {
   /** Periodo (o fecha de su día 1) hasta el que está pagado el TAG; nulo si nunca pagó. */
   pagadoHasta: Mes | Fecha | null;
