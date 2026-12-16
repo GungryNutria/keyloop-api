@@ -1,6 +1,9 @@
 import type { TipoTitular } from './tipos';
 
-/** Columnas de `CARGA PANEL VIGENTE`, en el orden de REQ-68 (las obligatorias llevan asterisco). */
+/**
+ * Columnas de la carga, en el orden de REQ-68 y de la plantilla del panel Hikvision (spec 017, S-5): las obligatorias llevan
+ * asterisco y `Floor No.` va al final, siempre vacía.
+ */
 export const ENCABEZADOS_CARGA = [
   '*Person ID',
   '*Organization',
@@ -12,6 +15,7 @@ export const ENCABEZADOS_CARGA = [
   'Expiry Time',
   'Card No.',
   'Room No.',
+  'Floor No.',
 ] as const;
 
 export interface FilaCarga {
@@ -25,6 +29,7 @@ export interface FilaCarga {
   'Expiry Time': '';
   'Card No.': string;
   'Room No.': 1;
+  'Floor No.': '';
 }
 
 /** Un TAG que entra en la carga, con su titular y tipo; la lista llega ordenada por tipo, titular y número. */
@@ -34,18 +39,20 @@ export interface TagDeCarga {
   numero: string;
 }
 
-/** Fila de `panel_personas`: identidad estable del bloque de un titular entre cargas. */
+/**
+ * Fila de `panel_personas`: identidad estable del bloque de un titular entre cargas. `Person Name` sale del `personId`
+ * (spec 017, S-5), así que el núcleo ya no usa `numero_nombre`.
+ */
 export interface PanelPersona {
   titularId: string;
   bloque: number;
   personId: number;
-  numeroNombre: number;
 }
 
 export interface CategoriasCarga {
   /** Segunda parte de `Organization` por tipo. */
   organizacion: Record<TipoTitular, string>;
-  /** Prefijo de `Person Name` por tipo. */
+  /** Prefijo de `Person Name` por tipo (va seguido del número del Person ID). */
   nombre: Record<TipoTitular, string>;
 }
 
@@ -70,7 +77,6 @@ export const CATEGORIAS_POR_OMISION: CategoriasCarga = {
 export const TAGS_POR_FILA = 5;
 const PRIMER_PERSON_ID = 1_000_001;
 const MAX_PERSON_ID = 9_999_999;
-const MAX_NUMERO_NOMBRE = 99_999;
 
 export interface ResultadoCarga {
   filas: FilaCarga[];
@@ -80,7 +86,8 @@ export interface ResultadoCarga {
 
 /**
  * Arma las filas de la carga (REQ-69): hasta 5 TAGs por fila separados por `;`; más de 5 siguen en otra fila
- * con otro `Person ID`. `Person Name` es sintético y no lleva el nombre del titular.
+ * con otro `Person ID`. `Person Name` es sintético (prefijo del tipo + el Person ID sin ceros a la izquierda, como la
+ * plantilla del panel) y no lleva el nombre del titular.
  */
 export function armarCarga(
   tags: readonly TagDeCarga[],
@@ -90,7 +97,6 @@ export function armarCarga(
 ): ResultadoCarga {
   const existentes = new Map(personas.map((p) => [`${p.titularId}:${p.bloque}`, p]));
   let ultimoId = Math.max(PRIMER_PERSON_ID - 1, ...personas.map((p) => p.personId));
-  let ultimoNombre = Math.max(0, ...personas.map((p) => p.numeroNombre));
   const personasNuevas: PanelPersona[] = [];
 
   const grupos: { titularId: string; tipo: TipoTitular; bloque: number; numeros: string[] }[] = [];
@@ -109,16 +115,14 @@ export function armarCarga(
   const filas = grupos.map((g): FilaCarga => {
     let persona = existentes.get(`${g.titularId}:${g.bloque}`);
     if (!persona) {
-      if (ultimoId >= MAX_PERSON_ID || ultimoNombre >= MAX_NUMERO_NOMBRE) {
-        throw new RangeError('Se agotó la numeración de Person ID o de Person Name de la privada.');
-      }
-      persona = { titularId: g.titularId, bloque: g.bloque, personId: ++ultimoId, numeroNombre: ++ultimoNombre };
+      if (ultimoId >= MAX_PERSON_ID) throw new RangeError('Se agotó la numeración de Person ID de la privada.');
+      persona = { titularId: g.titularId, bloque: g.bloque, personId: ++ultimoId };
       personasNuevas.push(persona);
     }
     return {
       '*Person ID': String(persona.personId).padStart(7, '0'),
       '*Organization': `${organizacionCarga}/${categorias.organizacion[g.tipo]}`,
-      '*Person Name': `${categorias.nombre[g.tipo]} ${String(persona.numeroNombre).padStart(5, '0')}`,
+      '*Person Name': `${categorias.nombre[g.tipo]} ${persona.personId}`,
       '*Gender': 1,
       Contact: '',
       Email: '',
@@ -126,6 +130,7 @@ export function armarCarga(
       'Expiry Time': '',
       'Card No.': g.numeros.join(';'),
       'Room No.': 1,
+      'Floor No.': '',
     };
   });
 
