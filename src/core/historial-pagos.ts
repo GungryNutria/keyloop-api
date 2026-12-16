@@ -55,20 +55,38 @@ export function arranqueDesde(primerTicketLocal: Fecha | null, diaInicio: number
  * Orden: TAG, mes y origen.
  */
 export function unirHistorial(arranque: Mes | null, importado: readonly CeldaImportada[], renglones: readonly RenglonServicio[], diaInicio: number): HistorialPagos {
-  const pagos: PagoPeriodo[] = importado
-    .filter((c) => c.meses > 0 && (arranque === null || compararMeses(c.mes, arranque) < 0))
-    .map((c) => ({ tagId: c.tagId, mes: normalizarMes(c.mes), meses: c.meses, origen: 'importado' }));
-  const tickets = new Map<string, PagoPeriodo>();
+  const corte = arranque === null ? null : normalizarMes(arranque);
+  // Agrupado por TAG y ordenado por grupo: el mismo orden (sorts estables, con los importados antes que los tickets en cada
+  // TAG, como en la lista única) sin ordenar toda la serie, que crece con el historial (SCRUM-36).
+  const porTag = new Map<string, PagoPeriodo[]>();
+  const agregar = (p: PagoPeriodo): void => {
+    const grupo = porTag.get(p.tagId);
+    if (grupo) grupo.push(p);
+    else porTag.set(p.tagId, [p]);
+  };
+  for (const c of importado) {
+    if (c.meses > 0 && (corte === null || normalizarMes(c.mes) < corte)) agregar({ tagId: c.tagId, mes: normalizarMes(c.mes), meses: c.meses, origen: 'importado' });
+  }
+  const tickets = new Map<string, Map<Mes, PagoPeriodo>>();
+  // Muchos renglones comparten día: el periodo se calcula una vez por fecha.
+  const periodos = new Map<Fecha, Mes>();
   for (const r of renglones) {
     if (r.meses <= 0) continue;
-    const mes = periodoDe(r.fechaLocal, diaInicio);
-    const k = `${r.tagId}|${mes}`;
-    const previo = tickets.get(k);
+    let mes = periodos.get(r.fechaLocal);
+    if (mes === undefined) periodos.set(r.fechaLocal, (mes = periodoDe(r.fechaLocal, diaInicio)));
+    let delTag = tickets.get(r.tagId);
+    if (!delTag) tickets.set(r.tagId, (delTag = new Map()));
+    const previo = delTag.get(mes);
     if (previo) previo.meses += r.meses;
-    else tickets.set(k, { tagId: r.tagId, mes, meses: r.meses, origen: 'ticket' });
+    else delTag.set(mes, { tagId: r.tagId, mes, meses: r.meses, origen: 'ticket' });
   }
-  pagos.push(...tickets.values());
-  pagos.sort((a, b) => (a.tagId < b.tagId ? -1 : a.tagId > b.tagId ? 1 : compararMeses(a.mes, b.mes) || (a.origen < b.origen ? -1 : a.origen > b.origen ? 1 : 0)));
+  for (const delTag of tickets.values()) for (const p of delTag.values()) agregar(p);
+  const texto = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const pagos: PagoPeriodo[] = [];
+  for (const tag of [...porTag.keys()].sort(texto)) {
+    // `mes` ya viene normalizado ("AAAA-MM", año de 4 dígitos): el orden de texto es el cronológico de `compararMeses`.
+    for (const p of (porTag.get(tag) as PagoPeriodo[]).sort((a, b) => texto(a.mes, b.mes) || texto(a.origen, b.origen))) pagos.push(p);
+  }
   return { arranque, pagos };
 }
 

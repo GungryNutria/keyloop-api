@@ -291,6 +291,33 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
     expect(r.parametros).toMatchObject({ exposicionDecimas: 1000, arranque: '2025-01' });
   });
 
+  it('atípico "alguna vez" (D-25): un pago de 30 meses seguido de 17 mensuales sigue marcando al TAG aunque ya no esté en los últimos 6', () => {
+    // SCRUM-36: el marcador sale del prefijo `atipicoAntes`, no de la ventana del patrón; con solo los últimos 6 pagos
+    // quedaría outliers = 0 y exposición 0. ATI cubre ene-2023..jun-2025 con el atípico y luego paga mes a mes hasta M−1.
+    const ATI = fila('ATI-viejo', '2026-11', [p('2023-01', 30), ...mensual('2025-07', '2026-11')]);
+    const r = proyectar(entrada([A, ATI]));
+    expect(r.conteos.outliers).toBe(1);
+    expect(r.parametros.exposicionDecimas).toBeGreaterThan(0);
+    // A y ATI deben lo mismo en M (1 tarifa cada uno, patrón mensual): la mitad de Z es de un atípico.
+    expect(r.parametros.exposicionDecimas).toBe(500);
+  });
+
+  it('patrón de los últimos 6 pagos con pesos 1..6 (D-4): el 6.º pago hacia atrás todavía cuenta', () => {
+    // Un trimestre seguido de 5 mensuales: con 6 pagos el importe es (3·1 + 1·(2+3+4+5+6)) / 21 = 23/21 tarifas; con solo 5
+    // pagos (mutante PAGOS_PATRON = 5) sería 1 tarifa exacta y X(M) = 50,000.
+    const SEIS = fila('seis-pagos', '2026-11', [p('2026-04', 3), ...mensual('2026-07', '2026-11')]);
+    const r = proyectar(entrada([SEIS]));
+    expect(r.meses[0].xCentavos).toBe(Math.round((23 / 21) * TARIFA));
+  });
+
+  /*
+   * Orden de las sumas (SCRUM-36): el `Acumulador` conserva el orden de inserción y de suma del VBA. Reordenarlo (probVence al
+   * revés, los 3 escenarios de `asignar` invertidos, estados en orden descendente o el resto de `avanzar` al final) solo mueve
+   * el último bit de los flotantes: con el volumen de perf (15,000 TAGs) y 20,000 cohortes aleatorias, tarifas de 1 a 7 centavos
+   * incluidas, la salida queda idéntica. El core solo expone centavos y décimas redondeados, así que esos mutantes son
+   * equivalentes tras el redondeo y ningún test unitario los distingue; el orden se conserva para no depender de eso.
+   */
+
   it('id repetido en filas ⇒ RangeError (la regla de la primera fila es de la importación 015, no del core)', () => {
     expect(() => proyectar(entrada([fila('dup', '2026-11', []), fila('dup', '2026-08', [])]))).toThrow('fila repetida: dup');
   });
