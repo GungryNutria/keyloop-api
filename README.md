@@ -106,7 +106,7 @@ El host de la base (`keyloop-db`) es el nombre del recurso en la red de Coolify;
 | `keyloop-api` | imagen `ghcr.io/gungrynutria/keyloop-api` (o build desde el repo), **sin dominio**, puerto 3000, 384 MB, healthcheck `/api/health` |
 | `keyloop-web` | imagen `ghcr.io/gungrynutria/keyloop-web`, dominio `https://keyloop.mejsoftware.com`, 64 MB |
 
-DNS: `keyloop.mejsoftware.com` ya resuelve a `192.99.154.142` (registro comodín en GoDaddy; anotado el 2026-11-27). No se tocan recursos de tropical-vitamin ni del privada-hub legado.
+DNS: `keyloop.mejsoftware.com` apunta al servidor de Coolify (registro comodín). La IP y los demás recursos del servidor no se documentan en este repo público.
 
 ### Orden de despliegue
 
