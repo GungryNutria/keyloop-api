@@ -88,6 +88,8 @@ export interface ContextoCobro {
   topeVigenciaEscolarMeses: number;
   /** `privadas.dia_inicio_periodo` (1 a 28; spec 007). */
   diaInicio: number;
+  /** `privadas.dias_para_pagar` (spec 017): el corte a SUSPENDER es el día D + N. */
+  diasParaPagar: number;
 }
 
 export interface RenglonCalculado {
@@ -402,7 +404,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
   if (total <= 0) throw new ErrorNegocio('TOTAL_NO_POSITIVO', 'El total del ticket debe ser mayor a cero.');
 
   const estadoTras = (pagadoHasta: Mes): EstadoCobranza =>
-    estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio });
+    estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });
   return {
     renglones: [...(lineaCuota ? [lineaCuota] : []), ...lineasTag, ...lineasExtra],
     subtotalCentavos: subtotal,
@@ -424,6 +426,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
         mesesGracia: ctx.mesesGracia,
         diasAviso: ctx.diasAviso,
         diaInicio: ctx.diaInicio,
+        diasParaPagar: ctx.diasParaPagar,
       }),
     })),
     ...(lineaCuota

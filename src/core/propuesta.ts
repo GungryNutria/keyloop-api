@@ -31,6 +31,8 @@ export interface ContextoPropuesta {
   topeVigenciaEscolarMeses: number;
   /** `privadas.dia_inicio_periodo` (1 a 28; spec 007). */
   diaInicio: number;
+  /** `privadas.dias_para_pagar` (spec 017): el corte a SUSPENDER es el día D + N. */
+  diasParaPagar: number;
 }
 
 /**
@@ -51,6 +53,7 @@ export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPr
         mesesGracia: ctx.mesesGracia,
         diasAviso: ctx.diasAviso,
         diaInicio: ctx.diaInicio,
+        diasParaPagar: ctx.diasParaPagar,
       }),
     }))
     .sort((a, b) => a.t.numero.localeCompare(b.t.numero));
@@ -92,8 +95,8 @@ export interface PropuestaCuotaCasa {
  * Cuota de la casa propuesta (spec 008, R-5): del mes siguiente al pagado por la casa hasta el periodo en curso (al menos uno);
  * sin pagos, el periodo en curso. El estado es el de la casa, con la misma regla (y el mismo día de inicio) que un TAG.
  */
-export function proponerCuotaCasa(pagadoHasta: Mes | Fecha | null, ctx: Pick<ContextoPropuesta, 'hoy' | 'mesesGracia' | 'diasAviso' | 'diaInicio'>): PropuestaCuotaCasa {
-  const estado = estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio });
+export function proponerCuotaCasa(pagadoHasta: Mes | Fecha | null, ctx: Pick<ContextoPropuesta, 'hoy' | 'mesesGracia' | 'diasAviso' | 'diaInicio' | 'diasParaPagar'>): PropuestaCuotaCasa {
+  const estado = estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });
   const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
   if (pagadoHasta === null) return { estado, desde: mesHoy, meses: 1 };
   const desde = siguienteMes(normalizarMes(pagadoHasta));

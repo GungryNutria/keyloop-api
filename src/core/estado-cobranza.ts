@@ -12,6 +12,17 @@ export function desfaseVencimiento(diaInicio: number): number {
   return diaInicio;
 }
 
+/**
+ * Días que se corre "hoy" hacia atrás para decidir el paso a SUSPENDER con N días para pagar (spec 017, D-1): quien no
+ * está al corriente al terminar el día D + N sale de la carga. Solo mueve el corte; AVISAR y `venceEl` siguen con
+ * `desfaseVencimiento(D)` y la ventana D + 1 .. D + N es MOROSO (debe, pero sigue en la carga). Con N = 0 es `desfaseVencimiento`.
+ * ÚNICO punto del corte en TypeScript; la sobrecarga SQL `estado_cobranza` de 7 argumentos lo replica (migración
+ * 1797275700000) y la prueba de equivalencia falla si divergen.
+ */
+export function desfaseCorte(diaInicio: number, diasParaPagar: number): number {
+  return desfaseVencimiento(diaInicio) + diasParaPagar;
+}
+
 export interface EntradaEstado {
   /** Periodo (o fecha de su día 1) hasta el que está pagado el TAG; nulo si nunca pagó. */
   pagadoHasta: Mes | Fecha | null;
@@ -21,12 +32,20 @@ export interface EntradaEstado {
   diasAviso: number;
   /** `privadas.dia_inicio_periodo` (1 a 28; spec 007). */
   diaInicio: number;
+  /** `privadas.dias_para_pagar` (N ≥ 0, D + N ≤ 28; spec 017): días desde el inicio del periodo antes del corte. */
+  diasParaPagar: number;
+}
+
+/** Periodos de atraso evaluados en el corte (hoy − (D + N)): lo que decide MOROSO contra SUSPENDER (spec 017, D-1). */
+export function atrasoAlCorte(e: Pick<EntradaEstado, 'hoy' | 'diaInicio' | 'diasParaPagar'> & { pagadoHasta: Mes | Fecha }): number {
+  return diferenciaMeses(normalizarMes(e.pagadoHasta), normalizarMes(sumarDias(e.hoy, -desfaseCorte(e.diaInicio, e.diasParaPagar))));
 }
 
 /**
  * Regla de plan.md §Estado de cobranza. La función SQL `estado_cobranza` debe dar lo mismo (la prueba de equivalencia
  * de T-4 lo obliga). Con día de inicio D (spec 007) se evalúa la regla calendario con hoy − desfaseVencimiento(D) días,
- * igual que la sobrecarga SQL de 6 argumentos (= la de 5 argumentos evaluada en hoy − D).
+ * igual que la sobrecarga SQL de 6 argumentos (= la de 5 argumentos evaluada en hoy − D). Con N días para pagar (spec 017,
+ * D-1) el paso a SUSPENDER se decide con `atrasoAlCorte` (hoy − (D + N)), como la sobrecarga SQL de 7 argumentos.
  */
 export function estadoCobranza(e: EntradaEstado): EstadoCobranza {
   if (e.sinCobro) return 'OK';
@@ -38,8 +57,7 @@ export function estadoCobranza(e: EntradaEstado): EstadoCobranza {
     const mismoMes = normalizarMes(hoy) === mesPagado;
     return mismoMes || diasEntre(hoy, vence) <= e.diasAviso ? 'AVISAR' : 'OK';
   }
-  const atraso = diferenciaMeses(mesPagado, normalizarMes(hoy));
-  return atraso <= e.mesesGracia ? 'MOROSO' : 'SUSPENDER';
+  return atrasoAlCorte({ ...e, pagadoHasta: mesPagado }) <= e.mesesGracia ? 'MOROSO' : 'SUSPENDER';
 }
 
 /** Entran en la carga al panel los TAGs OK, AVISAR o MOROSO con estado administrativo activo. */

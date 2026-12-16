@@ -39,7 +39,7 @@ describe('conversión de tipo: pagado hasta al reconvertir y adeudo previo (spec
   });
 
   it('AC-1/AC-7: con el adeudo visible el TAG sin cobro está OK; al reconvertir queda en SUSPENDER con 4 meses', () => {
-    const e = (pagadoHasta: string | null, sinCobro: boolean) => estadoCobranza({ pagadoHasta, sinCobro, hoy: '2026-12-05', mesesGracia: 1, diasAviso: 7, diaInicio: 1 });
+    const e = (pagadoHasta: string | null, sinCobro: boolean) => estadoCobranza({ pagadoHasta, sinCobro, hoy: '2026-12-05', mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0 });
     expect(e('2026-08', true)).toBe('OK');
     const reconvertido = pagadoHastaAlReconvertir('2026-05-01', '2026-09-15', '2026-12-05', 1);
     expect([reconvertido, e(reconvertido, false)]).toEqual(['2026-08', 'SUSPENDER']);

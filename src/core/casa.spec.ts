@@ -13,6 +13,7 @@ const ctx: ContextoCobro = {
   metodosActivos: ['efectivo', 'tarjeta'],
   topeVigenciaEscolarMeses: 12,
   diaInicio: 1,
+  diasParaPagar: 0,
 };
 const cuota = (pagadoHasta: string | null, desde: string, meses: number): CuotaCasa => ({ casa: { unidadId: 'U', pagadoHasta }, desde, meses });
 const base = (b: Partial<BorradorTicket>): BorradorTicket => ({ renglones: [], metodo: 'efectivo', ...b });
@@ -110,7 +111,7 @@ describe('casa (spec 008)', () => {
 });
 
 describe('proponerCuotaCasa (spec 008, R-5)', () => {
-  const c = { hoy: HOY, mesesGracia: 1, diasAviso: 7, diaInicio: 1 };
+  const c = { hoy: HOY, mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0 };
   it('casa atrasada: de P+1 al periodo en curso; al corriente, el mes siguiente; sin pagos, el periodo en curso', () => {
     expect(proponerCuotaCasa('2026-08-01', c)).toEqual({ estado: 'SUSPENDER', desde: '2026-09', meses: 4 });
     expect(proponerCuotaCasa('2026-12-01', c)).toEqual({ estado: 'AVISAR', desde: '2027-01', meses: 1 });

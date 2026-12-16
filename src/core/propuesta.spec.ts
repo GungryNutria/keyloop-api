@@ -1,7 +1,7 @@
 import { CICLOS_NORTE, HOY, tag } from '../../test/f1-core';
 import { proponerAnualidad, proponerCobro, TagParaPropuesta } from './propuesta';
 
-const ctx = { hoy: HOY, mesesGracia: 1, diasAviso: 7, ciclos: CICLOS_NORTE, topeVigenciaEscolarMeses: 12, diaInicio: 1 };
+const ctx = { hoy: HOY, mesesGracia: 1, diasAviso: 7, ciclos: CICLOS_NORTE, topeVigenciaEscolarMeses: 12, diaInicio: 1, diasParaPagar: 0 };
 const t = (numero: string, ...args: Parameters<typeof tag> extends [string, ...infer R] ? R : never): TagParaPropuesta => ({
   ...tag(numero, ...args),
   numero,

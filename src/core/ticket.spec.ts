@@ -10,6 +10,7 @@ const ctx: ContextoCobro = {
   metodosActivos: ['efectivo', 'tarjeta'],
   topeVigenciaEscolarMeses: 12,
   diaInicio: 1,
+  diasParaPagar: 0,
 };
 const maria1 = tag('10000001', 'maria', 'residente', '2026-11');
 const maria2 = tag('10000002', 'maria', 'residente', '2026-09');
