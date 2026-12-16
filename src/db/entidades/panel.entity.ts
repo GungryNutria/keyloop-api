@@ -12,6 +12,7 @@ export class PanelPersona extends Operativa {
   @Column('int')
   personId!: number;
 
+  /** Sin uso desde la spec 017 (S-5): `Person Name` sale del `personId`. Las filas nuevas guardan 0; se conserva sin migración. */
   @Column('int')
   numeroNombre!: number;
 }

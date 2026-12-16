@@ -53,13 +53,13 @@ describe('carga al panel', () => {
   const tags = (titularId: string, tipo: TagDeCarga['tipo'], n: number, desde = 1): TagDeCarga[] =>
     Array.from({ length: n }, (_, i) => ({ titularId, tipo, numero: String(10000000 + desde + i) }));
 
-  it('AC-49: filas con el formato de la hoja, sin nombre del titular', () => {
+  it('AC-49 / 017 S-5: filas con el formato de la plantilla del panel, sin nombre del titular', () => {
     const { filas } = armarCarga(tags('maria', 'residente', 2), 'DEMO', []);
     expect(filas).toEqual([
       {
         '*Person ID': '1000001',
         '*Organization': 'DEMO/Residente',
-        '*Person Name': 'Residente 00001',
+        '*Person Name': 'Residente 1000001',
         'Card No.': '10000001;10000002',
         Contact: '',
         Email: '',
@@ -67,9 +67,20 @@ describe('carga al panel', () => {
         'Room No.': 1,
         'Effective Time': '',
         'Expiry Time': '',
+        'Floor No.': '',
       },
     ]);
     expect(Object.keys(filas[0])).toEqual([...ENCABEZADOS_CARGA]);
+    expect(ENCABEZADOS_CARGA.slice(-2)).toEqual(['Room No.', 'Floor No.']);
+  });
+
+  it('017 S-5: Person Name = prefijo del tipo + el Person ID sin ceros a la izquierda', () => {
+    const previas: PanelPersona[] = [{ titularId: 'a', bloque: 0, personId: 45837 }];
+    const { filas } = armarCarga([...tags('a', 'residente', 1), ...tags('b', 'escolar', 1, 5)], 'DEMO', previas);
+    expect(filas.map((f) => [f['*Person ID'], f['*Person Name']])).toEqual([
+      ['0045837', 'Residente 45837'],
+      ['1000001', 'Escuelas 1000001'],
+    ]);
   });
 
   it('bloques de 5: 7 TAGs son dos filas con distinto Person ID', () => {
@@ -85,18 +96,18 @@ describe('carga al panel', () => {
     const segunda = armarCarga(lista, 'DEMO', primera.personasNuevas);
     expect(segunda.filas).toEqual(primera.filas);
     expect(segunda.personasNuevas).toEqual([]);
-    expect(primera.filas[1]['*Person Name']).toBe('Escuelas 00002');
+    expect(primera.filas[1]['*Person Name']).toBe('Escuelas 1000002');
   });
 
   it('una persona nueva toma el siguiente número', () => {
-    const previas: PanelPersona[] = [{ titularId: 'a', bloque: 0, personId: 1000050, numeroNombre: 42 }];
+    const previas: PanelPersona[] = [{ titularId: 'a', bloque: 0, personId: 1000050 }];
     const { filas, personasNuevas } = armarCarga([...tags('a', 'residente', 1), ...tags('c', 'visita_programada', 1, 9)], 'DEMO', previas, CATEGORIAS_POR_OMISION);
-    expect(personasNuevas).toEqual([{ titularId: 'c', bloque: 0, personId: 1000051, numeroNombre: 43 }]);
-    expect(filas[1]).toMatchObject({ '*Organization': 'DEMO/Visitas Programadas', '*Person Name': 'VPIA 00043' });
+    expect(personasNuevas).toEqual([{ titularId: 'c', bloque: 0, personId: 1000051 }]);
+    expect(filas[1]).toMatchObject({ '*Organization': 'DEMO/Visitas Programadas', '*Person Name': 'VPIA 1000051' });
   });
 
   it('falla si se agota la numeración', () => {
-    const agotadas: PanelPersona[] = [{ titularId: 'x', bloque: 0, personId: 9_999_999, numeroNombre: 1 }];
+    const agotadas: PanelPersona[] = [{ titularId: 'x', bloque: 0, personId: 9_999_999 }];
     expect(() => armarCarga(tags('a', 'residente', 1), 'DEMO', agotadas)).toThrow(RangeError);
   });
 

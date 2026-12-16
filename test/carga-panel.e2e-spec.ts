@@ -10,6 +10,7 @@ interface Fila {
   contact: unknown;
   card: string;
   room: unknown;
+  floor: unknown;
 }
 
 async function leer(buf: Buffer) {
@@ -21,9 +22,9 @@ async function leer(buf: Buffer) {
   hoja.eachRow((r, n) => {
     if (n === 1) return;
     const v = r.values as unknown[];
-    filas.push({ id: v[1] as string, org: v[2] as string, nombre: v[3] as string, gender: v[4], contact: v[5], card: v[9] as string, room: v[10] });
+    filas.push({ id: v[1] as string, org: v[2] as string, nombre: v[3] as string, gender: v[4], contact: v[5], card: v[9] as string, room: v[10], floor: v[11] });
   });
-  return { hojas: libro.worksheets.map((h) => h.name), encabezados, filas, tipoGender: hoja.getCell('D2').type, tipoId: hoja.getCell('A2').type };
+  return { hojas: libro.worksheets.map((h) => h.name), encabezados, filas, tipoGender: hoja.getCell('D2').type, tipoId: hoja.getCell('A2').type, tipoRoom: hoja.getCell('J2').type, tipoNombre: hoja.getCell('C2').type };
 }
 
 describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
@@ -52,7 +53,7 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
     expect((await e.api('admin.demo').post(`${V}/cargas/vista-previa`)).status).toBe(200);
   });
 
-  it('AC-50: una carga en un paso, con las 10 columnas en el orden de REQ-68 y solo los TAGs en OK, AVISAR o MOROSO', async () => {
+  it('AC-50: una carga en un paso, con las 11 columnas de la plantilla del panel (REQ-68, 017 S-5) y solo los TAGs en OK, AVISAR o MOROSO', async () => {
     const previa = await e.api('super.norte').post(`${V}/cargas/vista-previa`);
     expect([previa.body.cargaAnteriorId, previa.body.tags, previa.body.filas]).toEqual([null, 6, 6]);
     const org = previa.body.porOrganizacion as { tipo: string; organizacion: string; filas: number; tags: number }[];
@@ -66,8 +67,8 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
     const carga = await generar();
     expect([carga.filas, carga.tags, carga.generadaPor.nombre, carga.salen]).toEqual([6, 6, 'super.norte', []]);
     const xlsx = await leer(await descargar('super.norte', carga.id));
-    expect(xlsx.hojas).toEqual(['CARGA PANEL VIGENTE']);
-    expect(xlsx.encabezados).toEqual(['*Person ID', '*Organization', '*Person Name', '*Gender', 'Contact', 'Email', 'Effective Time', 'Expiry Time', 'Card No.', 'Room No.']);
+    expect(xlsx.hojas).toEqual(['sheet1']);
+    expect(xlsx.encabezados).toEqual(['*Person ID', '*Organization', '*Person Name', '*Gender', 'Contact', 'Email', 'Effective Time', 'Expiry Time', 'Card No.', 'Room No.', 'Floor No.']);
     expect(xlsx.filas.map((f) => [f.org, f.card])).toEqual([
       ['DEMO/Residente', '10000003'], // Ana
       ['DEMO/Residente', '10000001'], // María: sin 10000002, que está en SUSPENDER
@@ -76,10 +77,10 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
       ['DEMO/Visitas Programadas', '10000040'],
       ['DEMO/Personal Especial', '10000050'],
     ]);
-    expect(xlsx.filas.map((f) => f.nombre)).toEqual(['Residente 00001', 'Residente 00002', 'Proveedor 00003', 'Escuelas 00004', 'VPIA 00005', 'Personal Especial 00006']);
+    expect(xlsx.filas.map((f) => f.nombre)).toEqual(['Residente 1000001', 'Residente 1000002', 'Proveedor 1000003', 'Escuelas 1000004', 'VPIA 1000005', 'Personal Especial 1000006']);
     expect(xlsx.filas.map((f) => f.id)).toEqual(['1000001', '1000002', '1000003', '1000004', '1000005', '1000006']);
-    expect(xlsx.filas.every((f) => f.gender === 1 && f.room === 1 && (f.contact === null || f.contact === undefined || f.contact === ''))).toBe(true);
-    expect([xlsx.tipoGender, xlsx.tipoId]).toEqual([ExcelJS.ValueType.Number, ExcelJS.ValueType.String]); // Gender es número; Person ID, texto
+    expect(xlsx.filas.every((f) => f.gender === 1 && f.room === 1 && [f.contact, f.floor].every((x) => x === null || x === undefined || x === ''))).toBe(true);
+    expect([xlsx.tipoGender, xlsx.tipoRoom, xlsx.tipoId, xlsx.tipoNombre]).toEqual([ExcelJS.ValueType.Number, ExcelJS.ValueType.Number, ExcelJS.ValueType.String, ExcelJS.ValueType.String]); // Gender y Room No. son número; Person ID y Person Name, texto
     expect(JSON.stringify(xlsx.filas)).not.toMatch(/Mar[ií]a|Ana|Jos[eé]|Luis|Jardines/); // Person Name es sintético: nunca lleva el nombre del titular
   });
 
