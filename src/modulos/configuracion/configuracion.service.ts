@@ -56,7 +56,7 @@ export class ConfiguracionService {
     const empresa = !propio && (await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: IsNull() }));
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const periodoEnCurso = periodoDe(hoy, p.diaInicioPeriodo);
-    // Spec 017 (D-10): el corte es el primer día en que `estadoCobranza` (con gracia 0) ya suspende a quien no pagó el periodo en curso.
+    // Spec 017 (D-10): día 1 del periodo en curso + D + N (no depende de la gracia); desde ese día corre el corte del periodo.
     const corteDelPeriodo = sumarDias(`${periodoEnCurso}-01`, desfaseCorte(p.diaInicioPeriodo, p.diasParaPagar));
     return { ...vista(p), logo: { origen: propio ? 'privada' : empresa ? 'empresa' : null }, zonaHoraria: p.zonaHoraria, hoy, periodoEnCurso, corteDelPeriodo };
   }

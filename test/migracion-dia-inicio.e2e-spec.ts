@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { DiaInicioPeriodo1797275000000 } from '../src/db/migraciones/1797275000000-dia-inicio-periodo';
+import { DiasParaPagar1797275700000 } from '../src/db/migraciones/1797275700000-dias-para-pagar';
 import { escenarioHttp } from './arnes';
 
 /** Spec 007, AC-7 (R-1, R-4, B-4): la migración deja todas las privadas en día 1 sin tocar lo pagado ni los tickets. */
@@ -31,13 +32,17 @@ describe('migración dia-inicio-periodo (spec 007)', () => {
 
   it('AC-7: privadas y tickets en 1; hash de `pagado_hasta` y tickets iguales; la sobrecarga con GRANT a keyloop_app', async () => {
     const migracion = new DiaInicioPeriodo1797275000000();
+    // La sobrecarga de 7 de la spec 017 envuelve a la de 6 (LANGUAGE sql no registra la dependencia): se revierte en orden inverso.
+    const diasParaPagar = new DiasParaPagar1797275700000();
     await db.query('BEGIN');
     try {
       await db.query('UPDATE privadas SET dia_inicio_periodo = 15'); // lo que hubiera antes no cuenta: down borra la columna
+      await diasParaPagar.down(qr());
       await migracion.down(qr());
       const [pagado, tickets] = [await hashPagado(), await hashTickets()];
       expect((await db.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'estado_cobranza'")).rows[0].n).toBe(1);
       await migracion.up(qr());
+      await diasParaPagar.up(qr());
       expect([await hashPagado(), await hashTickets()]).toEqual([pagado, tickets]);
       expect(tickets.n).toBeGreaterThan(0);
       expect((await db.query('SELECT DISTINCT dia_inicio_periodo AS d FROM privadas')).rows).toEqual([{ d: 1 }]);
