@@ -105,7 +105,8 @@ export class CargaPanelService {
     const c = await this.calcular();
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId };
     if (c.personasNuevas.length) {
-      for (let i = 0; i < c.personasNuevas.length; i += LOTE) await this.m.insert(PanelPersona, c.personasNuevas.slice(i, i + LOTE).map((x) => ({ ...base, ...x })));
+      // `numero_nombre` ya no se usa (Person Name sale del Person ID, spec 017 S-5); la columna es NOT NULL y su CHECK admite 0.
+      for (let i = 0; i < c.personasNuevas.length; i += LOTE) await this.m.insert(PanelPersona, c.personasNuevas.slice(i, i + LOTE).map((x) => ({ ...base, ...x, numeroNombre: 0 })));
     }
     const archivo = await escribirCarga(c.filas);
     const id = (await this.m.insert(CargaPanel, { ...base, generadaPor: s.usuarioId, filas: c.filas.length, tags: c.tags.length, archivo, creadoPor: s.usuarioId })).identifiers[0].id as string;

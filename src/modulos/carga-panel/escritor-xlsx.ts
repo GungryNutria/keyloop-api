@@ -1,14 +1,15 @@
 import ExcelJS from 'exceljs';
 import { ENCABEZADOS_CARGA, FilaCarga } from '../../core/carga-panel';
 
-/** Hoja de la carga vigente. */
-export const HOJA_CARGA = 'CARGA PANEL VIGENTE';
+/** Nombre de la hoja en la plantilla del panel Hikvision (spec 017, S-5). */
+export const HOJA_CARGA = 'sheet1';
 export const TIPO_ARCHIVO_CARGA = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const EXTENSION_CARGA = 'xlsx';
 
 /**
  * Único lugar que conoce el formato del archivo: si la muestra de E-6 pide csv o texto plano, solo cambia este
- * escritor (las filas las arma `core/carga-panel`). Una hoja, encabezados en la fila 1, texto salvo `*Gender` y `Room No.`.
+ * escritor (las filas las arma `core/carga-panel`). Una hoja, encabezados en la fila 1, texto salvo `*Gender` y `Room No.`
+ * (numéricos, como en la plantilla del panel).
  */
 export async function escribirCarga(filas: readonly FilaCarga[]): Promise<Buffer> {
   const libro = new ExcelJS.Workbook();
