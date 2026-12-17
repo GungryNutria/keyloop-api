@@ -6,7 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../core/casa';
 import { ErrorNegocio } from '../../core/errores';
-import { estadoCobranza } from '../../core/estado-cobranza';
+import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
@@ -134,6 +134,7 @@ export class CobroService {
         ? {
             cuotaCasa: {
               unidadId: unidad.id, clave: unidad.clave, pagadoHasta: unidad.pagadoHasta ? normalizarMes(unidad.pagadoHasta) : null, estadoActual: cuota.estado,
+              suspensionActual: suspension({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
               desdeMes: cuota.desde, meses: cuota.meses, precioUnitarioCentavos: ctx.tarifa.mensualUnidad ?? 0,
               tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, unidad.id),
             },
@@ -143,7 +144,9 @@ export class CobroService {
         const tag = tags.find((t) => t.id === i.tagId) as Tag;
         const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy, ctx.diaInicio) : null;
         return {
-          tagId: i.tagId, numero: i.numero, estadoActual: i.estado, esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
+          tagId: i.tagId, numero: i.numero, estadoActual: i.estado,
+          suspensionActual: suspension({ pagadoHasta: tag.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+          esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
           vigenteHastaSugerida: i.vigenteHastaSugerida, rango: i.rango, anualidad: a ? { vencidas: a.vencidas, desde: a.anual.desde, hasta: a.anual.hasta } : null,
         };
       }),
@@ -364,8 +367,10 @@ export class CobroService {
         tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
         numero: numero(t.tagId),
         sinNumero: numero(t.tagId) === null,
-        estadoActual: estadoCobranza({ pagadoHasta: t.pagadoHastaAnterior, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar }),
+        estadoActual: estadoCobranza(this.entradaEstado(t.pagadoHastaAnterior, r)),
         estadoNuevo: t.estadoNuevo,
+        suspensionActual: suspension(this.entradaEstado(t.pagadoHastaAnterior, r)),
+        suspensionNueva: suspension(this.entradaEstado(t.pagadoHastaNuevo, r)),
         pagadoHastaAnterior: t.pagadoHastaAnterior,
         pagadoHastaNuevo: t.pagadoHastaNuevo,
       })),
@@ -380,13 +385,21 @@ export class CobroService {
     };
   }
 
+  /** Entrada de la regla de cobranza con un pagado hasta y el contexto de la privada (los estados del ticket van sin `sinCobro`). */
+  private entradaEstado(pagadoHasta: string | null, r: Resuelto) {
+    return { pagadoHasta, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar };
+  }
+
   private async casaResultado(calc: TicketCalculado, r: Resuelto): Promise<CasaResultadoDto> {
     const casa = r.casa as NonNullable<Resuelto['casa']>;
     const actual = casa.unidad.pagadoHasta ? normalizarMes(casa.unidad.pagadoHasta) : null;
-    const estadoActual = estadoCobranza({ pagadoHasta: actual, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar });
+    const estadoActual = estadoCobranza(this.entradaEstado(actual, r));
+    const nuevo = calc.casa?.pagadoHastaNuevo ?? actual;
     return {
       unidadId: casa.unidad.id, clave: casa.unidad.clave, estadoActual, pagadoHastaAnterior: actual,
-      estadoNuevo: calc.casa?.estadoNuevo ?? estadoActual, pagadoHastaNuevo: calc.casa?.pagadoHastaNuevo ?? actual,
+      estadoNuevo: calc.casa?.estadoNuevo ?? estadoActual, pagadoHastaNuevo: nuevo,
+      suspensionActual: suspension(this.entradaEstado(actual, r)),
+      suspensionNueva: suspension(this.entradaEstado(nuevo, r)),
       tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, casa.unidad.id, casa.tags),
     };
   }

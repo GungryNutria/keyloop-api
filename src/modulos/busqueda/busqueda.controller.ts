@@ -9,7 +9,8 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad } from '../../db/entidades';
 import { contextoEstado } from '../titulares/estado-tags';
-import { ConsultaBusquedaDto, RespuestaBusquedaDto, ResultadoBusquedaDto, TipoResultado } from './busqueda.dto';
+import { ConsultaBusquedaDto, EstadoBusqueda, RespuestaBusquedaDto, ResultadoBusquedaDto, TipoResultado } from './busqueda.dto';
+import { sqlSuspension } from './suspension-sql';
 
 const MAXIMO = 10;
 const ORDEN_TIPO: TipoResultado[] = ['ticket', 'tag', 'marbete', 'vehiculo', 'unidad', 'titular'];
@@ -34,11 +35,14 @@ export class BusquedaService {
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
-  async buscar(q: string, incluirBajas: boolean): Promise<ResultadoBusquedaDto[]> {
+  async buscar(q: string, incluirBajas: boolean, estado?: EstadoBusqueda): Promise<ResultadoBusquedaDto[]> {
     const m = this.contexto.manager();
     const p = this.contexto.sesion().privadaActivaId as string;
     const qn = normalizarTexto(q);
-    if (qn.length < 2) return [];
+    // Spec 017 (D-3): con `estado`, solo titulares con al menos un TAG activo en Suspendido o Moroso. El filtro va en
+    // cada consulta (antes de su límite) para no perder resultados; sin texto, lista esos titulares por nombre.
+    const conEstado = estado ? await this.titularesEnEstado(estado) : null;
+    if (qn.length < 2) return conEstado ? this.listarEnEstado(conEstado, incluirBajas) : [];
     const digitos = q.replace(/\D/g, '');
     const compacto = qn.replace(/[^a-z0-9]/g, '');
     const palabras = qn.split(/[^a-z0-9ñ]+/).filter(Boolean);
@@ -56,22 +60,22 @@ export class BusquedaService {
       const completo = digitos.length === 8;
       const filas: { id: string; numero: string; titular_id: string }[] = await m.query(
         `SELECT g.id, g.numero, g.titular_id FROM tags g JOIN titulares t ON t.id = g.titular_id
-         WHERE g.privada_id = $1 AND ${completo ? 'g.numero = $2' : 'g.numero_rev LIKE $2'} ${visible} ORDER BY g.numero LIMIT ${MAXIMO}`,
-        [p, completo ? digitos : `${[...digitos].reverse().join('')}%`, incluirBajas],
+         WHERE g.privada_id = $1 AND ${completo ? 'g.numero = $2' : 'g.numero_rev LIKE $2'} ${visible} AND ($4::uuid[] IS NULL OR g.titular_id = ANY ($4)) ORDER BY g.numero LIMIT ${MAXIMO}`,
+        [p, completo ? digitos : `${[...digitos].reverse().join('')}%`, incluirBajas, conEstado],
       );
       for (const f of filas) agregar({ tipo: 'tag', id: f.id, titulo: `TAG ${f.numero}`, coincide: 'TAG', exacta: completo, score: completo ? 100 : 60, titularId: f.titular_id });
     }
 
     // Folio de ticket exacto.
     if (digitos.length > 0 && digitos.length === compacto.length && digitos.length <= 9 && Number(digitos) > 0) {
-      const filas: { id: string; folio: string; titular_id: string }[] = await m.query('SELECT id, folio, titular_id FROM tickets WHERE privada_id = $1 AND folio = $2', [p, Number(digitos)]);
+      const filas: { id: string; folio: string; titular_id: string }[] = await m.query('SELECT id, folio, titular_id FROM tickets WHERE privada_id = $1 AND folio = $2 AND ($3::uuid[] IS NULL OR titular_id = ANY ($3))', [p, Number(digitos), conEstado]);
       for (const f of filas) agregar({ tipo: 'ticket', id: f.id, titulo: `Ticket ${f.folio}`, coincide: 'folio', exacta: digitos === String(Number(digitos)), score: digitos === String(Number(digitos)) ? 100 : 40, titularId: f.titular_id });
     }
 
     // Marbete por folio.
     const marbetes: { id: string; folio: string; placas: string | null; titular_id: string | null }[] = await m.query(
-      `SELECT mb.id, mb.folio, v.placas, v.titular_id FROM marbetes mb LEFT JOIN vehiculos v ON v.id = mb.vehiculo_id WHERE mb.privada_id = $1 AND mb.folio = $2`,
-      [p, q.trim()],
+      `SELECT mb.id, mb.folio, v.placas, v.titular_id FROM marbetes mb LEFT JOIN vehiculos v ON v.id = mb.vehiculo_id WHERE mb.privada_id = $1 AND mb.folio = $2 AND ($3::uuid[] IS NULL OR v.titular_id = ANY ($3))`,
+      [p, q.trim(), conEstado],
     );
     for (const f of marbetes) agregar({ tipo: 'marbete', id: f.id, titulo: `Marbete ${f.folio}${f.placas ? ` · ${f.placas}` : ''}`, coincide: 'marbete', exacta: true, score: 90, titularId: f.titular_id });
 
@@ -79,8 +83,8 @@ export class BusquedaService {
     if (compacto.length >= 3) {
       const filas: { id: string; placas: string; placas_norm: string; titular_id: string }[] = await m.query(
         `SELECT v.id, v.placas, v.placas_norm, v.titular_id FROM vehiculos v JOIN titulares t ON t.id = v.titular_id
-         WHERE v.privada_id = $1 AND v.placas_norm LIKE $2 AND ($3::boolean OR t.estado = 'activo') ORDER BY v.placas LIMIT ${MAXIMO}`,
-        [p, `%${compacto}%`, incluirBajas],
+         WHERE v.privada_id = $1 AND v.placas_norm LIKE $2 AND ($3::boolean OR t.estado = 'activo') AND ($4::uuid[] IS NULL OR t.id = ANY ($4)) ORDER BY v.placas LIMIT ${MAXIMO}`,
+        [p, `%${compacto}%`, incluirBajas, conEstado],
       );
       for (const f of filas) agregar({ tipo: 'vehiculo', id: f.id, titulo: `Placas ${f.placas}`, coincide: 'placas', exacta: false, score: f.placas_norm === compacto ? 80 : 35, titularId: f.titular_id });
     }
@@ -88,8 +92,8 @@ export class BusquedaService {
     // Celular.
     if (digitos.length >= 4 && digitos.length === compacto.length) {
       const filas: { id: string; nombre: string; celular: string }[] = await m.query(
-        `SELECT t.id, t.nombre, t.celular FROM titulares t WHERE t.privada_id = $1 AND t.celular <> '0000000000' AND t.celular LIKE $2 AND ($3::boolean OR t.estado = 'activo') ORDER BY t.nombre LIMIT ${MAXIMO}`,
-        [p, `%${digitos}%`, incluirBajas],
+        `SELECT t.id, t.nombre, t.celular FROM titulares t WHERE t.privada_id = $1 AND t.celular <> '0000000000' AND t.celular LIKE $2 AND ($3::boolean OR t.estado = 'activo') AND ($4::uuid[] IS NULL OR t.id = ANY ($4)) ORDER BY t.nombre LIMIT ${MAXIMO}`,
+        [p, `%${digitos}%`, incluirBajas, conEstado],
       );
       for (const f of filas) agregar({ tipo: 'titular', id: f.id, titulo: f.nombre, coincide: 'celular', exacta: false, score: f.celular === digitos ? 80 : 30, titularId: f.id });
     }
@@ -97,8 +101,8 @@ export class BusquedaService {
     // Nombre, razón social y alumno (texto normalizado con índice trigram).
     if (palabras.length > 0) {
       const filas: { id: string; nombre: string; busqueda: string }[] = await m.query(
-        `SELECT t.id, t.nombre, t.busqueda FROM titulares t WHERE t.privada_id = $1 AND t.busqueda ~ ALL ($2::text[]) AND ($3::boolean OR t.estado = 'activo') ORDER BY t.nombre LIMIT ${MAXIMO}`,
-        [p, patrones(palabras), incluirBajas],
+        `SELECT t.id, t.nombre, t.busqueda FROM titulares t WHERE t.privada_id = $1 AND t.busqueda ~ ALL ($2::text[]) AND ($3::boolean OR t.estado = 'activo') AND ($4::uuid[] IS NULL OR t.id = ANY ($4)) ORDER BY t.nombre LIMIT ${MAXIMO}`,
+        [p, patrones(palabras), incluirBajas, conEstado],
       );
       for (const f of filas) agregar({ tipo: 'titular', id: f.id, titulo: f.nombre, coincide: 'nombre', exacta: false, score: normalizarTexto(f.nombre).startsWith(qn) ? 50 : 45, titularId: f.id });
     }
@@ -110,13 +114,14 @@ export class BusquedaService {
         `SELECT u.id, u.clave FROM unidades u WHERE u.privada_id = $1 AND u.busqueda ~ ALL ($2::text[]) AND u.estado = 'activa' ORDER BY u.clave LIMIT ${MAXIMO}`,
         [p, patrones(palabrasUnidad)],
       );
-      for (const u of unidades) {
+      // Con `estado` la unidad no se lista (no es un titular); sí sus habitantes que cumplen el filtro.
+      for (const u of conEstado ? [] : unidades) {
         agregar({ tipo: 'unidad', id: u.id, titulo: `Unidad ${u.clave}`, coincide: 'unidad', exacta: false, score: 55, titularId: null });
       }
       if (unidades.length > 0) {
         const habitantes: { id: string; nombre: string }[] = await m.query(
-          `SELECT t.id, t.nombre FROM titulares t WHERE t.privada_id = $1 AND t.unidad_id = ANY ($2::uuid[]) AND ($3::boolean OR t.estado = 'activo') ORDER BY t.nombre`,
-          [p, unidades.map((u) => u.id), incluirBajas],
+          `SELECT t.id, t.nombre FROM titulares t WHERE t.privada_id = $1 AND t.unidad_id = ANY ($2::uuid[]) AND ($3::boolean OR t.estado = 'activo') AND ($4::uuid[] IS NULL OR t.id = ANY ($4)) ORDER BY t.nombre`,
+          [p, unidades.map((u) => u.id), incluirBajas, conEstado],
         );
         for (const t of habitantes) agregar({ tipo: 'titular', id: t.id, titulo: t.nombre, coincide: 'unidad', exacta: false, score: 54, titularId: t.id });
       }
@@ -126,6 +131,31 @@ export class BusquedaService {
       .sort((a, b) => b.score - a.score || ORDEN_TIPO.indexOf(a.tipo) - ORDEN_TIPO.indexOf(b.tipo) || a.titulo.localeCompare(b.titulo))
       .slice(0, MAXIMO);
     return this.completar(elegidos);
+  }
+
+  /** Titulares de la privada activa con al menos un TAG activo con esa etiqueta hoy (en la zona de la privada). */
+  private async titularesEnEstado(estado: EstadoBusqueda): Promise<string[]> {
+    const m = this.contexto.manager();
+    const p = this.contexto.sesion().privadaActivaId as string;
+    const ce = await contextoEstado(m, p, this.config);
+    const etiqueta = sqlSuspension({ pagadoHasta: 'g.pagado_hasta', sinCobro: 'g.sin_cobro', hoy: '$2::date', gracia: 'pr.meses_gracia', aviso: 'pr.dias_aviso', dia: 'pr.dia_inicio_periodo', diasPagar: 'pr.dias_para_pagar' });
+    const filas: { titular_id: string }[] = await m.query(
+      `SELECT DISTINCT g.titular_id FROM tags g JOIN privadas pr ON pr.id = g.privada_id
+       WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND (${etiqueta}) = $3`,
+      [p, ce.hoy, estado === 'moroso' ? 'MOROSO' : 'SUSPENDIDO'],
+    );
+    return filas.map((f) => f.titular_id);
+  }
+
+  /** Sin texto y con `estado`: los titulares filtrados, por nombre, hasta 10. */
+  private async listarEnEstado(ids: string[], incluirBajas: boolean): Promise<ResultadoBusquedaDto[]> {
+    const m = this.contexto.manager();
+    const p = this.contexto.sesion().privadaActivaId as string;
+    const filas: { id: string; nombre: string }[] = await m.query(
+      `SELECT t.id, t.nombre FROM titulares t WHERE t.privada_id = $1 AND t.id = ANY ($2::uuid[]) AND ($3::boolean OR t.estado = 'activo') ORDER BY t.nombre, t.id LIMIT ${MAXIMO}`,
+      [p, ids, incluirBajas],
+    );
+    return this.completar(filas.map((f) => ({ tipo: 'titular', id: f.id, titulo: f.nombre, coincide: 'estado', exacta: false, score: 0, titularId: f.id })));
   }
 
   /** Tipo, domicilio, número de TAGs y cuántos están en SUSPENDER (y de esos, cuántos MOROSO; spec 017, D-3), por cada titular que se muestra (REQ-36). */
@@ -173,7 +203,7 @@ export class BusquedaController {
   @Permiso('ticket.cobrar')
   @ApiOkResponse({ type: RespuestaBusquedaDto })
   async buscar(@Query() q: ConsultaBusquedaDto): Promise<RespuestaBusquedaDto> {
-    return { resultados: await this.busqueda.buscar(q.q, q.incluirBajas ?? false) };
+    return { resultados: await this.busqueda.buscar(q.q ?? '', q.incluirBajas ?? false, q.estado) };
   }
 }
 

@@ -7,7 +7,7 @@ import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { armarCarga, CATEGORIAS_POR_OMISION, CategoriasCarga, TAGS_POR_FILA, TagDeCarga } from '../../core/carga-panel';
-import { estadoCobranza } from '../../core/estado-cobranza';
+import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CargaPanel, CargaPanelTag, PanelPersona, Privada, Tag, Titular, Usuario } from '../../db/entidades';
@@ -83,12 +83,14 @@ export class CargaPanelService {
 
     // Un TAG cancelado por reposición sale con el número del que lo reemplazó (003/REQ-27).
     const reemplazos = salenIds.length ? await this.m.find(Tag, { where: { reponeATagId: In(salenIds) }, select: { id: true, numero: true, reponeATagId: true } }) : [];
-    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: anterior && t.creadoEn <= anterior.generadaEn ? 'pagó' : 'nuevo', reemplazadoPor: null }));
+    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: anterior && t.creadoEn <= anterior.generadaEn ? 'pagó' : 'nuevo', suspension: null, reemplazadoPor: null }));
     const salen: CambioCargaDto[] = datosSalen.map((t) => {
-      const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
+      const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+      const estado = estadoCobranza(entrada);
       const reemplazo = t.estadoAdmin === 'cancelado' && t.motivoEstado === 'reposición' ? reemplazos.find((x) => x.reponeATagId === t.id) : undefined;
       const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';
-      return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo, reemplazadoPor: reemplazo ? { tagId: reemplazo.id, numero: reemplazo.numero } : null };
+      // La etiqueta solo acompaña a la salida por SUSPENDER (no a SIN_PAGO, que comparte el motivo, ni a las administrativas).
+      return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo, suspension: motivo === 'SUSPENDER' ? suspension(entrada) : null, reemplazadoPor: reemplazo ? { tagId: reemplazo.id, numero: reemplazo.numero } : null };
     });
     const porNumero = (a: CambioCargaDto, b: CambioCargaDto) => a.numero.localeCompare(b.numero);
     return { filas, tags, porOrganizacion, personasNuevas, anteriorId: anterior?.id ?? null, entran: entran.sort(porNumero), salen: salen.sort(porNumero) };

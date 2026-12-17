@@ -148,6 +148,9 @@ export class CasaResultadoDto {
   clave!: string;
   estadoActual!: string;
   estadoNuevo!: string;
+  /** Spec 017 (D-3): etiqueta de SUSPENDER (`SUSPENDIDO` en el primer corte sin pagar, `MOROSO` desde el segundo); nulo en otro estado. */
+  suspensionActual!: 'SUSPENDIDO' | 'MOROSO' | null;
+  suspensionNueva!: 'SUSPENDIDO' | 'MOROSO' | null;
   pagadoHastaAnterior!: string | null;
   pagadoHastaNuevo!: string | null;
   /** Los TAGs que hoy cubre la casa (de todos sus residentes); solo informativo. */
@@ -161,6 +164,9 @@ export class TagResultadoDto {
   sinNumero!: boolean;
   estadoActual!: string;
   estadoNuevo!: string;
+  /** Spec 017 (D-3): etiqueta de SUSPENDER (`SUSPENDIDO` en el primer corte sin pagar, `MOROSO` desde el segundo); nulo en otro estado. */
+  suspensionActual!: 'SUSPENDIDO' | 'MOROSO' | null;
+  suspensionNueva!: 'SUSPENDIDO' | 'MOROSO' | null;
   pagadoHastaAnterior!: string | null;
   pagadoHastaNuevo!: string;
 }
@@ -219,6 +225,8 @@ export class PropuestaRenglonDto {
   tagId!: string;
   numero!: string;
   estadoActual!: string;
+  /** Spec 017 (D-3): etiqueta de SUSPENDER (`SUSPENDIDO` en el primer corte sin pagar, `MOROSO` desde el segundo); nulo en otro estado. */
+  suspensionActual!: 'SUSPENDIDO' | 'MOROSO' | null;
   esquema!: 'mensual' | 'ciclo';
   desdeMes!: string | null;
   meses!: number;
@@ -243,6 +251,8 @@ export class PropuestaCuotaCasaDto {
   /** AAAA-MM; nulo si la casa nunca ha pagado (la primera venta de TAG exige al menos una cuota, P-6). */
   pagadoHasta!: string | null;
   estadoActual!: string;
+  /** Spec 017 (D-3): etiqueta de SUSPENDER (`SUSPENDIDO` en el primer corte sin pagar, `MOROSO` desde el segundo); nulo en otro estado. */
+  suspensionActual!: 'SUSPENDIDO' | 'MOROSO' | null;
   desdeMes!: string;
   meses!: number;
   precioUnitarioCentavos!: number;
