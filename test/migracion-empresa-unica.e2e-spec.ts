@@ -153,6 +153,9 @@ describe('migración empresa-unica (T-11, AC-4 y AC-5)', () => {
     await expect(sql.query("INSERT INTO usuarios (empresa_id, usuario, nombre, rol, hash) VALUES (NULL, 'y', 'y', 'cajero', 'x')")).rejects.toThrow(/null value/);
 
     // La cuenta convertida entra, ve Norte y Sur y la bitácora de la empresa muestra el registro de la migración.
+    // La app de hoy mapea `bitacora.autor_sistema` (spec 017, migración 1797275800000, muy posterior a esta base): se agrega a
+    // mano para que la entidad lea la bitácora; no cambia lo que se prueba.
+    await sql.query('ALTER TABLE bitacora ADD COLUMN IF NOT EXISTS autor_sistema text NULL');
     const app = await appHttp(url(nombre, 'keyloop_app:app'));
     try {
       const { res, api } = await entrar(app, 'operador');
