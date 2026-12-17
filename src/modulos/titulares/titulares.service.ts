@@ -7,7 +7,7 @@ import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReconvertir } from '../../core/conversion';
-import { noReactivable } from '../../core/reactivar';
+import { rechazoReactivar } from '../../core/reactivar';
 import { normalizarMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
 import { normalizarTexto } from '../../core/unidad';
@@ -652,16 +652,15 @@ export class TitularesService {
     const titular = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: previo.titularId, p: this.privadaId }).getOneOrFail();
     const casa = await this.casaParaEspejo(titular.tipo, titular.estado, titular.unidadId);
     const tag = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
-    if (!lleno(motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de estado necesita un motivo.');
-    if (tag.estadoAdmin !== 'cancelado') {
-      throw new ErrorApi(422, 'TRANSICION_INVALIDA', `No se puede reactivar un TAG que está ${tag.estadoAdmin}.`, { detalles: { estadoAdmin: tag.estadoAdmin, accion: 'reactivar' } });
+    const rechazo = rechazoReactivar({
+      motivo, estadoAdmin: tag.estadoAdmin, titularEnBaja: titular.estado === 'baja',
+      repuesto: await this.m.existsBy(Tag, { privadaId: this.privadaId, reponeATagId: id }), anulado: (await altasAnuladas(this.m, [tag])).has(id),
+    });
+    if (rechazo) {
+      const detalles = rechazo.codigo === 'TRANSICION_INVALIDA' ? { detalles: { estadoAdmin: tag.estadoAdmin, accion: 'reactivar' } } : {};
+      throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, detalles);
     }
-    const repuesto = await this.m.existsBy(Tag, { privadaId: this.privadaId, reponeATagId: id });
-    const porque = noReactivable({ estadoAdmin: tag.estadoAdmin, repuesto, anulado: (await altasAnuladas(this.m, [tag])).has(id) });
-    if (porque === 'REPUESTO') throw new ErrorApi(422, 'TAG_REPUESTO_NO_REACTIVABLE', 'Lo reemplazó otro TAG: no se reactiva.');
-    if (porque === 'ANULADO') throw new ErrorApi(422, 'TAG_ANULADO_NO_REACTIVABLE', 'Se anuló el ticket que lo dio de alta: no se reactiva.');
-    if (titular.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede reactivar su TAG.');
-    const texto = motivo.trim();
+    const texto = (motivo as string).trim();
     const s = this.contexto.sesion();
     // `baja_en` lo limpia el disparador al salir de `cancelado`.
     await this.m.update(Tag, { id }, { estadoAdmin: 'activo', motivoEstado: texto, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });

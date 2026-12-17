@@ -19,3 +19,32 @@ export function noReactivable(t: TagParaReactivar): NoReactivable | null {
   if (t.anulado) return 'ANULADO';
   return null;
 }
+
+export interface SolicitudReactivar {
+  motivo: string | null | undefined;
+  estadoAdmin: string;
+  repuesto: boolean;
+  anulado: boolean;
+  titularEnBaja: boolean;
+}
+
+/** Por qué se rechaza la reactivación: el estado HTTP, el código estable y el mensaje del contrato (spec 017, S-4). */
+export interface RechazoReactivar {
+  estado: 409 | 422;
+  codigo: 'MOTIVO_REQUERIDO' | 'TRANSICION_INVALIDA' | 'TAG_REPUESTO_NO_REACTIVABLE' | 'TAG_ANULADO_NO_REACTIVABLE' | 'TITULAR_EN_BAJA';
+  mensaje: string;
+}
+
+/**
+ * Reglas de `accion: 'reactivar'` en este orden: motivo, que esté cancelado, repuesto, anulado y titular en baja. Nulo si se
+ * puede reactivar. El servicio toma los candados antes y lanza el rechazo como `ErrorApi`.
+ */
+export function rechazoReactivar(s: SolicitudReactivar): RechazoReactivar | null {
+  if (typeof s.motivo !== 'string' || s.motivo.trim() === '') return { estado: 422, codigo: 'MOTIVO_REQUERIDO', mensaje: 'El cambio de estado necesita un motivo.' };
+  if (s.estadoAdmin !== 'cancelado') return { estado: 422, codigo: 'TRANSICION_INVALIDA', mensaje: `No se puede reactivar un TAG que está ${s.estadoAdmin}.` };
+  const porque = noReactivable(s);
+  if (porque === 'REPUESTO') return { estado: 422, codigo: 'TAG_REPUESTO_NO_REACTIVABLE', mensaje: 'Lo reemplazó otro TAG: no se reactiva.' };
+  if (porque === 'ANULADO') return { estado: 422, codigo: 'TAG_ANULADO_NO_REACTIVABLE', mensaje: 'Se anuló el ticket que lo dio de alta: no se reactiva.' };
+  if (s.titularEnBaja) return { estado: 409, codigo: 'TITULAR_EN_BAJA', mensaje: 'El titular está dado de baja: no se puede reactivar su TAG.' };
+  return null;
+}
