@@ -96,6 +96,15 @@ export function coincideEstatusExcel(estatus: string, estado: EstadoCobranza, et
   return estatus === estado;
 }
 
+/**
+ * Columna de `diferenciasEstatus.totales.keyloop` en la que cuenta un TAG: la del ESTATUS del Excel si coincide con él
+ * (`coincideEstatusExcel`) y, si no, su `estadoCobranza`. Así los totales cuadran con `porTag`: un Moroso de Keyloop
+ * (SUSPENDER con etiqueta MOROSO) que el Excel marca MOROSO cuenta en MOROSO y no aparece como diferencia en los totales.
+ */
+export function estadoParaTotales(estatus: string | null, estado: EstadoCobranza, etiqueta: Suspension | null): string {
+  return estatus !== null && coincideEstatusExcel(estatus, estado, etiqueta) ? estatus : estado;
+}
+
 /** Entran en la carga al panel los TAGs OK, AVISAR o MOROSO con estado administrativo activo. */
 export function entraEnCarga(estado: EstadoCobranza, estadoAdmin: EstadoAdmin): boolean {
   return estadoAdmin === 'activo' && (estado === 'OK' || estado === 'AVISAR' || estado === 'MOROSO');

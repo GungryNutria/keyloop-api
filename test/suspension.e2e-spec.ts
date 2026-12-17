@@ -160,6 +160,9 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     const por = Object.fromEntries(r.body.tags.map((t: { numero: string; estadoKeyloop: string; diferencia: boolean }) => [t.numero, [t.estadoKeyloop, t.diferencia]]));
     expect(por).toEqual({ 30000101: ['SUSPENDER', false], 30000102: ['SUSPENDER', true], 30000103: ['SUSPENDER', false], 30000104: ['SUSPENDER', false] });
     expect(r.body.diferenciasEstatus.porTag).toBe(1);
+    // totales coherentes con porTag: el Moroso que coincide cuenta en MOROSO (antes caía en SUSPENDER: 4)
+    expect(r.body.diferenciasEstatus.totales.excel).toEqual({ MOROSO: 2, SUSPENDER: 2 });
+    expect(r.body.diferenciasEstatus.totales.keyloop).toMatchObject({ MOROSO: 1, SUSPENDER: 3 });
   });
 
   it('carga: las salidas por SUSPENDER traen su etiqueta (SUSPENDIDO o MOROSO)', async () => {
@@ -181,6 +184,40 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
     expect((await ficha(e, e.ids.titulares.maria)).casa).toMatchObject({ clave: 'UNO-A-101', pagadoHasta: '2026-11', estadoCobranza: 'SUSPENDER', suspension: 'SUSPENDIDO' });
     expect((await ficha(e, e.ids.titulares.jose)).casa).toMatchObject({ clave: 'UNO-B-204', estadoCobranza: 'AVISAR', suspension: null });
+  });
+});
+
+describe('búsqueda ?estado (spec 017, D-3): con más de 10 coincidencias filtra antes del límite', () => {
+  let e: Escenario;
+  beforeAll(async () => {
+    e = await escenarioHttp(['admin.demo', 'caja.norte'], { hoy: '2026-12-26' });
+    await configurar(e, { mesesGracia: 0, diaInicioPeriodo: 15, diasParaPagar: 10 });
+  });
+  afterAll(() => e.cerrar());
+
+  it('12 titulares "Filtro Lote" al corriente y el último por nombre Moroso: sin filtro no sale (límite 10); con ?estado=moroso sí', async () => {
+    const titulares = [['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia']];
+    const tags = [['numero', 'titular', 'pagado_hasta', 'estatus']];
+    for (let i = 1; i <= 12; i += 1) {
+      const n = String(i).padStart(2, '0');
+      titulares.push([`FL-${n}`, 'residente', `Filtro Lote ${n}`, `87100005${n}`, 'Calle Uno', 'Torre B', '204', 'propietario']);
+      tags.push([`300005${n}`, `FL-${n}`, '2027-06', '']);
+    }
+    titulares.push(['FL-Z', 'residente', 'Filtro Lote Zeta', '8710000599', 'Calle Uno', 'Torre B', '204', 'propietario']);
+    tags.push(['30000599', 'FL-Z', '2026-09', '']); // 3 cortes sin pagar al 26-dic: Moroso
+    const subida = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, await xlsx({ Titulares: titulares, Tags: tags }), 'lote.xlsx');
+    expect(subida.body.errores).toEqual([]);
+    expect((await e.api('admin.demo').post(`${V}/importaciones/${subida.body.id}/confirmar`)).status).toBe(200);
+
+    const sinFiltro = await buscar(e, 'q=filtro%20lote');
+    expect(sinFiltro).toHaveLength(10);
+    expect(sinFiltro.map((x) => x.titularNombre)).not.toContain('Filtro Lote Zeta'); // discriminante: filtrar después del límite daría []
+    const conFiltro = await buscar(e, 'q=filtro%20lote&estado=moroso');
+    expect(conFiltro.map((x) => [x.tipo, x.titularNombre, x.tagsMorosos])).toEqual([['titular', 'Filtro Lote Zeta', 1]]);
+    expect(await buscar(e, 'q=filtro%20lote&estado=suspendido')).toEqual([]);
+    // q de 1 carácter con estado: igual que sin texto (documentado en ConsultaBusquedaDto.q)
+    expect((await buscar(e, 'q=f&estado=moroso')).map((x) => x.titularNombre)).toEqual((await buscar(e, 'estado=moroso')).map((x) => x.titularNombre));
+    expect(await buscar(e, 'q=f')).toEqual([]);
   });
 });
 
