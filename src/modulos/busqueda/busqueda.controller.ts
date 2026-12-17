@@ -3,7 +3,7 @@ import { ApiOkResponse } from '@nestjs/swagger';
 import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { Permiso } from '../../comun/decoradores';
-import { estadoCobranza } from '../../core/estado-cobranza';
+import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -128,7 +128,7 @@ export class BusquedaService {
     return this.completar(elegidos);
   }
 
-  /** Tipo, domicilio, número de TAGs y cuántos están en SUSPENDER, por cada titular que se muestra (REQ-36). */
+  /** Tipo, domicilio, número de TAGs y cuántos están en SUSPENDER (y de esos, cuántos MOROSO; spec 017, D-3), por cada titular que se muestra (REQ-36). */
   private async completar(elegidos: Candidato[]): Promise<ResultadoBusquedaDto[]> {
     const m = this.contexto.manager();
     const p = this.contexto.sesion().privadaActivaId as string;
@@ -142,6 +142,10 @@ export class BusquedaService {
       const t = titulares.find((x) => x.id === c.titularId);
       const u = unidades.find((x) => x.id === t?.unidadId);
       const propios = tags.filter((x) => x.titularId === c.titularId && x.estadoAdmin !== 'cancelado');
+      const enSuspender = propios
+        .filter((x) => x.estadoAdmin === 'activo')
+        .map((x) => ({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso, diaInicio: ce.diaInicio, diasParaPagar: ce.diasParaPagar }))
+        .filter((e) => estadoCobranza(e) === 'SUSPENDER');
       return {
         tipo: c.tipo,
         id: c.id,
@@ -153,7 +157,8 @@ export class BusquedaService {
         tipoTitular: t?.tipo ?? null,
         domicilio: u ? [calles.find((x) => x.id === u.calleId)?.nombre, u.edificio, u.interior].filter(Boolean).join(', ') : null,
         numeroDeTags: propios.length,
-        tagsEnSuspender: propios.filter((x) => x.estadoAdmin === 'activo' && estadoCobranza({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso, diaInicio: ce.diaInicio, diasParaPagar: ce.diasParaPagar }) === 'SUSPENDER').length,
+        tagsEnSuspender: enSuspender.length,
+        tagsMorosos: enSuspender.filter((e) => suspension(e) === 'MOROSO').length,
       };
     });
   }

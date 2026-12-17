@@ -27,7 +27,10 @@ export class ResultadoBusquedaDto {
   tipoTitular!: string | null;
   domicilio!: string | null;
   numeroDeTags!: number;
+  /** TAGs activos en SUSPENDER (fuera de la carga): Suspendidos + Morosos. */
   tagsEnSuspender!: number;
+  /** Spec 017 (D-3): de `tagsEnSuspender`, los que llevan 2 cortes o más sin pagar (`suspension` MOROSO). Suspendidos = `tagsEnSuspender − tagsMorosos`. */
+  tagsMorosos!: number;
 }
 
 export class RespuestaBusquedaDto {
