@@ -75,7 +75,7 @@ const E = fila('E-atraso', '2026-10', mensual('2025-06', '2026-11', ['2026-02'])
 const F = fila('F-atipico', '2026-11', [p('2024-06', 30)]);
 const G = fila('G-sin-historial', '2026-11', []);
 const EXCLUIDOS = [
-  fila('X-sacado', '2026-11', [], { estadoAdmin: 'sacado' }),
+  fila('X-sacado-migrado', '2026-11', [], { estadoAdmin: 'cancelado' }), // spec 017: los sacados ya son cancelados
   fila('X-cancelado', '2026-11', [], { estadoAdmin: 'cancelado' }),
   fila('X-pendiente', '2026-11', [], { estadoAdmin: 'pendiente_activar' }),
   fila('X-sin-cobro', '2026-11', [], { sinCobro: true }),
@@ -118,7 +118,7 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
         porcentajeAlCorrienteDecimas: 857,
         porcentajeAtrasoDecimas: 143,
         porcentajeOutliersDecimas: 143,
-        excluidos: { sacado: 1, cancelado: 1, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1 },
+        excluidos: { sacado: 0, cancelado: 2, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1 },
       });
     });
 

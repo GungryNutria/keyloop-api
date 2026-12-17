@@ -35,9 +35,10 @@ export class ConsultaBitacoraDto {
 export class EntradaBitacoraDto {
   id!: number;
   en!: string;
-  /** Nulo cuando el autor es una cuenta de residente (app). */
+  /** Nulo cuando el autor es una cuenta de residente (app) o el sistema. */
   usuarioId!: string | null;
-  autor!: 'usuario' | 'residente';
+  /** `sistema`: lo escribió una migración (spec 017, p. ej. SACAR → Cancelado); entonces `usuarioId` es nulo. */
+  autor!: 'usuario' | 'residente' | 'sistema';
   autorizoId!: string | null;
   privadaId!: string | null;
   entidad!: string;

@@ -3480,7 +3480,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario"
+              "usuario",
+              "sistema"
             ]
           },
           "autorizoId": {
@@ -4509,9 +4510,16 @@
           "estadoAdmin": {
             "enum": [
               "activo",
-              "sacado",
               "cancelado",
               "pendiente_activar"
+            ],
+            "type": "string"
+          },
+          "noReactivable": {
+            "nullable": true,
+            "enum": [
+              "REPUESTO",
+              "ANULADO"
             ],
             "type": "string"
           },
@@ -4574,6 +4582,7 @@
           "suspension",
           "mesesAtraso",
           "estadoAdmin",
+          "noReactivable",
           "sinCobro",
           "vehiculo",
           "motivoEstado",
@@ -5184,7 +5193,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario"
+              "usuario",
+              "sistema"
             ]
           },
           "usuario": {
@@ -5478,10 +5488,9 @@
           "accion": {
             "type": "string",
             "enum": [
-              "sacar",
-              "reintegrar",
               "cancelar",
-              "activar"
+              "activar",
+              "reactivar"
             ]
           },
           "motivo": {
@@ -5507,7 +5516,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario"
+              "usuario",
+              "sistema"
             ]
           },
           "accion": {
@@ -5641,7 +5651,6 @@
           "motivo": {
             "type": "string",
             "enum": [
-              "SACADO",
               "SIN_COBRO",
               "CANCELADO",
               "PENDIENTE_ACTIVAR",
@@ -6941,7 +6950,6 @@
             "nullable": true,
             "enum": [
               "activo",
-              "sacado",
               "cancelado"
             ]
           }
@@ -8221,7 +8229,6 @@
             "type": "string",
             "enum": [
               "activo",
-              "sacado",
               "pendiente_activar"
             ]
           },
@@ -8353,7 +8360,6 @@
           "estadoAdmin": {
             "enum": [
               "activo",
-              "sacado",
               "pendiente_activar"
             ],
             "type": "string"

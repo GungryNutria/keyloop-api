@@ -4,7 +4,9 @@ import { hoyEnZona } from '../../comun/hoy';
 import { adeudoPrevio } from '../../core/conversion';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
-import { Privada, Tag, Vehiculo } from '../../db/entidades';
+import { noReactivable } from '../../core/reactivar';
+import { Privada, Tag, Ticket, Vehiculo } from '../../db/entidades';
+import { In } from 'typeorm';
 import type { TagVistaDto } from './titulares.dto';
 
 export interface ContextoEstado {
@@ -23,13 +25,28 @@ export async function contextoEstado(m: EntityManager, privadaId: string, config
   return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
 }
 
-/** El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. `relacionados`: los TAGs entre los que se busca la reposición. */
-export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = [], cubiertoPorCasa?: boolean): TagVistaDto {
+/** Spec 017 (S-4, D-9): de esos TAGs, los cancelados cuyo ticket de alta (`creado_por_ticket_id`) está anulado. */
+export async function altasAnuladas(m: EntityManager, tags: readonly Tag[]): Promise<Set<string>> {
+  const conTicket = tags.filter((t) => t.estadoAdmin === 'cancelado' && t.creadoPorTicketId);
+  if (conTicket.length === 0) return new Set();
+  const anulados = await m.find(Ticket, { where: { id: In([...new Set(conTicket.map((t) => t.creadoPorTicketId as string))]), estado: 'anulado' }, select: { id: true } });
+  const ids = new Set(anulados.map((k) => k.id));
+  return new Set(conTicket.filter((t) => ids.has(t.creadoPorTicketId as string)).map((t) => t.id));
+}
+
+/**
+ * El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. `relacionados`: los TAGs entre los que se busca la
+ * reposición. `anulados`: los ids de `altasAnuladas` (para `noReactivable`).
+ */
+export function vistaTag(
+  t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = [], cubiertoPorCasa?: boolean, anulados: ReadonlySet<string> = new Set(),
+): TagVistaDto {
   const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
   const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar };
   const estado = estadoCobranza(entrada);
   const rel = (x: Tag | undefined) => (x ? { id: x.id, numero: x.numero } : null);
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
+  const reemplazadoPor = relacionados.find((x) => x.reponeATagId === t.id);
   return {
     id: t.id,
     numero: t.numero,
@@ -38,12 +55,13 @@ export function vistaTag(t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo
     suspension: suspension(entrada),
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(t.pagadoHasta as string), periodoDe(c.hoy, c.diaInicio)) : 0,
     estadoAdmin: t.estadoAdmin as TagVistaDto['estadoAdmin'],
+    noReactivable: noReactivable({ estadoAdmin: t.estadoAdmin, repuesto: reemplazadoPor !== undefined, anulado: anulados.has(t.id) }),
     sinCobro: t.sinCobro,
     vehiculo: v ? { id: v.id, descripcion: v.marcaModelo ?? '', placas: v.placas } : null,
     motivoEstado: t.motivoEstado,
     bajaEn: t.estadoAdmin === 'cancelado' && t.bajaEn ? t.bajaEn.toISOString() : null,
     reemplazaA: rel(t.reponeATagId ? relacionados.find((x) => x.id === t.reponeATagId) : undefined),
-    reemplazadoPor: rel(relacionados.find((x) => x.reponeATagId === t.id)),
+    reemplazadoPor: rel(reemplazadoPor),
     adeudoPrevio: t.sinCobro ? adeudoPrevio(t.pagadoHasta, t.sinCobroDesde, c.diaInicio) : null,
     // Spec 008: solo se manda en cobro por casa; en por TAG la vista queda igual.
     ...(cubiertoPorCasa === undefined ? {} : { cubiertoPorCasa }),

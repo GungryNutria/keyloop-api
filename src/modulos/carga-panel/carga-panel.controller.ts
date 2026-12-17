@@ -88,7 +88,7 @@ export class CargaPanelService {
       const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       const estado = estadoCobranza(entrada);
       const reemplazo = t.estadoAdmin === 'cancelado' && t.motivoEstado === 'reposición' ? reemplazos.find((x) => x.reponeATagId === t.id) : undefined;
-      const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';
+      const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';
       // La etiqueta solo acompaña a la salida por SUSPENDER (no a SIN_PAGO, que comparte el motivo, ni a las administrativas).
       return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo, suspension: motivo === 'SUSPENDER' ? suspension(entrada) : null, reemplazadoPor: reemplazo ? { tagId: reemplazo.id, numero: reemplazo.numero } : null };
     });

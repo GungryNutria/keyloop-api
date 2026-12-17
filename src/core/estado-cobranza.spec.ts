@@ -46,7 +46,6 @@ describe('estado de cobranza', () => {
     expect(entraEnCarga('MOROSO', 'activo')).toBe(true);
     expect(entraEnCarga('SUSPENDER', 'activo')).toBe(false);
     expect(entraEnCarga('SIN_PAGO', 'activo')).toBe(false);
-    expect(entraEnCarga('OK', 'sacado')).toBe(false);
     expect(entraEnCarga('OK', 'pendiente_activar')).toBe(false);
     expect(entraEnCarga('OK', 'cancelado')).toBe(false);
   });

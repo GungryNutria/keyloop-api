@@ -152,13 +152,13 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
     expect(luis2.body.detalles).toMatchObject({ min: '2028-08-02', max: '2028-11-02' });
   });
 
-  it('AC-109 y D-6: un TAG sacado no se cobra hasta que un supervisor lo reintegra', async () => {
+  it('AC-109 y D-6 (spec 017): un TAG cancelado no se cobra hasta que un supervisor lo reactiva', async () => {
     const id = tag('10000010');
     const borrador = { titularId: e.ids.titulares.jardines, renglones: [{ tagId: id, esquema: 'mensual', meses: 1 }] };
-    await e.api('super.norte').post(`${V}/tags/${id}/estado`, { accion: 'sacar', motivo: 'Robo' });
-    expect((await previa(borrador)).body.codigo).toBe('TAG_SACADO');
-    expect((await e.api('caja.norte').get(`${V}/cobro/propuesta?titularId=${e.ids.titulares.jardines}`)).body.avisos[0]).toMatchObject({ numero: '10000010', motivo: 'SACADO' });
-    await e.api('super.norte').post(`${V}/tags/${id}/estado`, { accion: 'reintegrar', motivo: 'Apareció' });
+    await e.api('super.norte').post(`${V}/tags/${id}/estado`, { accion: 'cancelar', motivo: 'Robo' });
+    expect((await previa(borrador)).body.codigo).toBe('TAG_NO_COBRABLE');
+    expect((await e.api('caja.norte').get(`${V}/cobro/propuesta?titularId=${e.ids.titulares.jardines}`)).body.avisos[0]).toMatchObject({ numero: '10000010', motivo: 'CANCELADO' });
+    await e.api('super.norte').post(`${V}/tags/${id}/estado`, { accion: 'reactivar', motivo: 'Apareció' });
     expect((await ticket('caja.norte', borrador, 11500)).status).toBe(201);
   });
 

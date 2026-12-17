@@ -7,16 +7,17 @@ import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReconvertir } from '../../core/conversion';
+import { noReactivable } from '../../core/reactivar';
 import { normalizarMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
-import { BitacoraService } from '../bitacora/bitacora.service';
+import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
-import { contextoEstado, vistaTag } from './estado-tags';
+import { altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
 import type {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
@@ -313,13 +314,14 @@ export class TitularesService {
     const cubre = (x: Tag): boolean | undefined =>
       porCasa ? cubiertoPorCasa('por_unidad', { tipoTitular: t.tipo as TipoTitularDto, titularActivo: t.estado === 'activo', unidadId: t.unidadId, sinCobro: x.sinCobro, estadoAdmin: x.estadoAdmin as TagVistaDto['estadoAdmin'] }) : undefined;
     const casa = porCasa && unidad && t.tipo === 'residente' && t.estado === 'activo' ? vistaCasa(unidad, ce) : null;
+    const anulados = await altasAnuladas(this.m, tags);
     return {
       id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
       alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios, nota: t.nota,
       unidad: unidad ? { id: unidad.id, clave: unidad.clave } : null,
       vehiculos: vehiculos.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas, marbete: marbetes.find((x) => x.vehiculoId === v.id)?.folio ?? null })),
-      tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags, cubre(x))),
+      tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags, cubre(x), anulados)),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
       datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
       alta: {
@@ -607,13 +609,14 @@ export class TitularesService {
     return this.ficha(tag.titularId);
   }
 
-  /** REQ-28: sacar, reintegrar o cancelar, con motivo; queda en la bitácora (historial del TAG). */
+  /** REQ-28: cancelar o activar (y, spec 017, reactivar), con motivo; queda en la bitácora (historial del TAG). Sacar y reintegrar ya no existen (D-8). */
   async cambiarEstado(id: string, d: CambiarEstadoTagDto): Promise<TagVistaDto> {
+    if (d.accion === 'reactivar') return this.reactivar(id, d.motivo);
     const tag = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
     if (!tag) throw NO_ENCONTRADO();
     if (!lleno(d.motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de estado necesita un motivo.');
-    const hacia = { sacar: 'sacado', reintegrar: 'activo', cancelar: 'cancelado', activar: 'activo' }[d.accion];
-    const validas: Record<string, string[]> = { sacar: ['activo'], reintegrar: ['sacado'], cancelar: ['activo', 'sacado', 'pendiente_activar'], activar: ['pendiente_activar'] };
+    const hacia = { cancelar: 'cancelado', activar: 'activo' }[d.accion];
+    const validas: Record<string, string[]> = { cancelar: ['activo', 'pendiente_activar'], activar: ['pendiente_activar'] };
     if (!validas[d.accion].includes(tag.estadoAdmin)) {
       throw new ErrorApi(422, 'TRANSICION_INVALIDA', `No se puede ${d.accion} un TAG que está ${tag.estadoAdmin}.`, { detalles: { estadoAdmin: tag.estadoAdmin, accion: d.accion } });
     }
@@ -627,15 +630,52 @@ export class TitularesService {
         { estado: 'rechazada', resueltaPor: s.usuarioId, resueltaEn: new Date(), motivoRechazo: 'Resuelta a mano (003/REQ-30)', actualizadoEn: new Date(), actualizadoPor: s.usuarioId },
       );
     }
+    return this.vistaDe(id);
+  }
+
+  private async vistaDe(id: string): Promise<TagVistaDto> {
     const actualizado = await this.m.findOneByOrFail(Tag, { id });
     const vehiculo = actualizado.vehiculoId ? await this.m.find(Vehiculo, { where: { id: actualizado.vehiculoId } }) : [];
     const delTitular = await this.m.find(Tag, { where: { titularId: actualizado.titularId } });
-    return vistaTag(actualizado, await contextoEstado(this.m, this.privadaId, this.config), vehiculo, delTitular);
+    return vistaTag(actualizado, await contextoEstado(this.m, this.privadaId, this.config), vehiculo, delTitular, undefined, await altasAnuladas(this.m, [actualizado]));
+  }
+
+  /**
+   * Spec 017 (S-4, D-9): un cancelado vuelve a activo. `pagado_hasta` no cambia: debe los meses que estuvo cancelado (P5; el
+   * perdón va por el descuento 006). En `por_unidad` toma el de su casa (`espejarCasa`). Candados en el orden global: privada
+   * FOR SHARE → titular FOR SHARE → casa FOR SHARE (si la cubre) → TAG FOR UPDATE; las validaciones van con todo tomado.
+   */
+  private async reactivar(id: string, motivo: string | undefined): Promise<TagVistaDto> {
+    await modalidadBloqueada(this.m, this.privadaId);
+    const previo = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
+    if (!previo) throw NO_ENCONTRADO();
+    const titular = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: previo.titularId, p: this.privadaId }).getOneOrFail();
+    const casa = await this.casaParaEspejo(titular.tipo, titular.estado, titular.unidadId);
+    const tag = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
+    if (!lleno(motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de estado necesita un motivo.');
+    if (tag.estadoAdmin !== 'cancelado') {
+      throw new ErrorApi(422, 'TRANSICION_INVALIDA', `No se puede reactivar un TAG que está ${tag.estadoAdmin}.`, { detalles: { estadoAdmin: tag.estadoAdmin, accion: 'reactivar' } });
+    }
+    const repuesto = await this.m.existsBy(Tag, { privadaId: this.privadaId, reponeATagId: id });
+    const porque = noReactivable({ estadoAdmin: tag.estadoAdmin, repuesto, anulado: (await altasAnuladas(this.m, [tag])).has(id) });
+    if (porque === 'REPUESTO') throw new ErrorApi(422, 'TAG_REPUESTO_NO_REACTIVABLE', 'Lo reemplazó otro TAG: no se reactiva.');
+    if (porque === 'ANULADO') throw new ErrorApi(422, 'TAG_ANULADO_NO_REACTIVABLE', 'Se anuló el ticket que lo dio de alta: no se reactiva.');
+    if (titular.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede reactivar su TAG.');
+    const texto = motivo.trim();
+    const s = this.contexto.sesion();
+    // `baja_en` lo limpia el disparador al salir de `cancelado`.
+    await this.m.update(Tag, { id }, { estadoAdmin: 'activo', motivoEstado: texto, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.bitacora.registrar({
+      entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: 'reactivar', motivo: texto,
+      antes: { estadoAdmin: 'cancelado', motivoEstado: tag.motivoEstado, pagadoHasta: tag.pagadoHasta ? normalizarMes(tag.pagadoHasta) : null }, despues: { estadoAdmin: 'activo' },
+    });
+    if (casa) await this.espejarTitular(titular.id, casa.id, [], texto);
+    return this.vistaDe(id);
   }
 
   async historial(id: string): Promise<HistorialTagDto[]> {
     if (!(await this.m.existsBy(Tag, { id, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
     const filas = await this.m.find(Bitacora, { where: { entidad: 'tag', entidadId: id }, order: { id: 'DESC' } });
-    return filas.map((b) => ({ en: b.en.toISOString(), usuarioId: b.usuarioId, autor: b.cuentaResidenteId ? 'residente' : 'usuario', accion: b.accion, antes: b.antes, despues: b.despues, motivo: b.motivo }));
+    return filas.map((b) => ({ en: b.en.toISOString(), usuarioId: b.usuarioId, autor: autorBitacora(b), accion: b.accion, antes: b.antes, despues: b.despues, motivo: b.motivo }));
   }
 }

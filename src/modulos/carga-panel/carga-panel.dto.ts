@@ -2,7 +2,7 @@ export class CambioCargaDto {
   tagId!: string;
   numero!: string;
   titular!: string | null;
-  /** Entran: `nuevo` (el TAG es posterior a la carga anterior) o `pagó` (volvió a entrar). Salen: `SUSPENDER`, `SACADO`, `CANCELADO`, `REPOSICION`, `PENDIENTE_ACTIVAR` u `otro`. */
+  /** Entran: `nuevo` (el TAG es posterior a la carga anterior) o `pagó` (volvió a entrar). Salen: `SUSPENDER`, `CANCELADO` (también los sacados, spec 017), `REPOSICION`, `PENDIENTE_ACTIVAR` u `otro`. */
   motivo!: string;
   /** Spec 017 (D-3): en las salidas por SUSPENDER, `SUSPENDIDO` (1 corte sin pagar) o `MOROSO` (2 o más); nulo en cualquier otro caso. */
   suspension!: 'SUSPENDIDO' | 'MOROSO' | null;

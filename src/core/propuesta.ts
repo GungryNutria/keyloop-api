@@ -38,7 +38,7 @@ export interface ContextoPropuesta {
 /**
  * Propuesta de cobro de un titular (REQ-60, D-2, D-8, REQ-96, REQ-115):
  * sus TAGs cobrables en MOROSO, SUSPENDER o SIN PAGO; si ninguno debe, todos los cobrables.
- * Excluye sin cobro, sacados, cancelados y pendientes de activar.
+ * Excluye sin cobro, cancelados y pendientes de activar.
  */
 export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPropuesta): ItemPropuesta[] {
   const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);

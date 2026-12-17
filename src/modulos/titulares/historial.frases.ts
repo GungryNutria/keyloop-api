@@ -66,9 +66,12 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'crear': return despues.reponeA ? `Reposición: ${texto(despues.reponeA)} por ${numero}` : `Alta del TAG ${numero}`;
       case 'activar': return `TAG ${numero}: activado`;
       case 'revertir_reposicion': return `TAG ${numero}: vuelve a ${texto(despues.estadoAdmin)} (se anuló la reposición)`; // T-21: la anulación deshace la reposición
-      case 'sacar': return `TAG ${numero}: SACADO`;
-      case 'reintegrar': return `TAG ${numero}: reintegrado`;
-      case 'cancelar': return f.motivo === 'reposición' ? `TAG ${numero}: cancelado por reposición` : `TAG ${numero}: cancelado`;
+      case 'sacar': return `TAG ${numero}: SACADO`; // historia: SACAR ya no existe (spec 017)
+      case 'reintegrar': return `TAG ${numero}: reintegrado`; // historia: SACAR ya no existe (spec 017)
+      case 'cancelar':
+        if (f.motivo === 'reposición') return `TAG ${numero}: cancelado por reposición`;
+        return antes.estadoAdmin === 'sacado' ? `TAG ${numero}: cancelado (era SACADO)` : `TAG ${numero}: cancelado`; // spec 017: la migración fin-sacado
+      case 'reactivar': return `TAG ${numero}: reactivado`; // spec 017, S-4
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
       case 'convertir': return `TAG ${numero}: ${despues.sinCobro ? 'deja de cobrarse' : 'vuelve a cobrarse'} por cambio de tipo`;

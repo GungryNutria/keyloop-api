@@ -2,7 +2,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export type TipoTitularDto = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
-export type AccionTag = 'sacar' | 'reintegrar' | 'cancelar' | 'activar';
+export type AccionTag = 'cancelar' | 'activar' | 'reactivar';
 
 export class VehiculoNuevoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
@@ -110,8 +110,13 @@ export class EditarTagDto {
 }
 
 export class CambiarEstadoTagDto {
-  /** `activar` solo sirve para un TAG que quedó PENDIENTE DE ACTIVAR de antes de la 003 (REQ-30). */
-  @IsIn(['sacar', 'reintegrar', 'cancelar', 'activar']) accion!: AccionTag;
+  /**
+   * `activar` solo sirve para un TAG que quedó PENDIENTE DE ACTIVAR de antes de la 003 (REQ-30). `reactivar` (spec 017, S-4):
+   * un cancelado vuelve a activo con su pagado hasta (debe los meses que estuvo cancelado); no si lo repuso otro TAG (422
+   * `TAG_REPUESTO_NO_REACTIVABLE`), si su alta se anuló (422 `TAG_ANULADO_NO_REACTIVABLE`) o si el titular está de baja (409
+   * `TITULAR_EN_BAJA`). `sacar` y `reintegrar` ya no existen (D-8): responden 400.
+   */
+  @IsIn(['cancelar', 'activar', 'reactivar']) accion!: AccionTag;
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 
@@ -147,11 +152,17 @@ export class TagVistaDto {
    */
   suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   mesesAtraso!: number;
-  estadoAdmin!: 'activo' | 'sacado' | 'cancelado' | 'pendiente_activar';
+  /** Spec 017 (D-8): ya no hay `sacado`; los sacados son `cancelado` con `motivoEstado` `sacado`. */
+  estadoAdmin!: 'activo' | 'cancelado' | 'pendiente_activar';
+  /**
+   * Spec 017 (S-4): solo en un `cancelado`, por qué no se puede reactivar: `REPUESTO` (lo reemplazó otro TAG) o `ANULADO` (se
+   * anuló el ticket que lo dio de alta). Nulo si se puede reactivar o si no está cancelado.
+   */
+  noReactivable!: 'REPUESTO' | 'ANULADO' | null;
   sinCobro!: boolean;
   /** El vehículo al que corresponde el TAG, si lo tiene. */
   vehiculo!: VehiculoDeTagDto | null;
-  /** Motivo del último cambio de estado administrativo ('reposición', 'anulación' o el capturado). */
+  /** Motivo del último cambio de estado administrativo ('reposición', 'anulación', 'sacado' (spec 017) o el capturado). */
   motivoEstado!: string | null;
   /** Cuándo se dio de baja (ISO); solo si `estadoAdmin` es `cancelado`. */
   bajaEn!: string | null;
@@ -265,9 +276,10 @@ export class TitularFichaDto {
 
 export class HistorialTagDto {
   en!: string;
-  /** Nulo cuando el autor es una cuenta de residente (app). */
+  /** Nulo cuando el autor es una cuenta de residente (app) o el sistema. */
   usuarioId!: string | null;
-  autor!: 'usuario' | 'residente';
+  /** `sistema`: lo escribió una migración (spec 017, p. ej. SACAR → Cancelado). */
+  autor!: 'usuario' | 'residente' | 'sistema';
   accion!: string;
   antes!: unknown;
   despues!: unknown;
@@ -289,8 +301,8 @@ export class MovimientoDto {
   tipo!: 'titular' | 'tags' | 'tickets' | 'documentos';
   accion!: string;
   frase!: string;
-  /** `residente` cuando lo hizo una cuenta de la app: entonces `usuario` es nulo. */
-  autor!: 'usuario' | 'residente';
+  /** `residente` cuando lo hizo una cuenta de la app y `sistema` cuando lo escribió una migración (spec 017): entonces `usuario` es nulo. */
+  autor!: 'usuario' | 'residente' | 'sistema';
   usuario!: PersonaRefDto | null;
   autorizo!: PersonaRefDto | null;
   antes!: unknown;

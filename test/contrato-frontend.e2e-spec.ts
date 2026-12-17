@@ -46,7 +46,10 @@ describe('huecos del contrato que pidió el frontend', () => {
     const deUnidad = (await e.api('caja.norte').get(`${V}/unidades/${unidad.id}`)).body;
     expect(deUnidad.titulares[0].tags.find((t: { numero: string }) => t.numero === '10000001').vehiculo).toMatchObject({ placas: 'ABC-123-A' });
 
-    const estado = await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000001']}/estado`, { accion: 'sacar', motivo: 'Prueba' });
+    const cancelado = await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000001']}/estado`, { accion: 'cancelar', motivo: 'Prueba' });
+    expect(cancelado.body).toMatchObject({ estadoAdmin: 'cancelado', noReactivable: null, vehiculo: { descripcion: 'Auto Demo', placas: 'ABC-123-A' } });
+    const estado = await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000001']}/estado`, { accion: 'reactivar', motivo: 'Prueba' });
+    expect(estado.body).toMatchObject({ estadoAdmin: 'activo', noReactivable: null, bajaEn: null });
     expect(estado.body.vehiculo).toMatchObject({ descripcion: 'Auto Demo', placas: 'ABC-123-A' });
   });
 });

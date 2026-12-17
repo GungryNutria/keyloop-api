@@ -3,6 +3,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Tag, Ticket, Titular, Usuario, Vehiculo } from '../../db/entidades';
 import { In } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
+import { autorBitacora } from '../bitacora/bitacora.service';
 import { ContextoFrase, frase, tipoDeEntidad, TipoMovimiento } from './historial.frases';
 import type { ConsultaHistorialDto, HistorialTitularDto, MovimientoDto } from './titulares.dto';
 
@@ -17,6 +18,7 @@ interface Fila {
   motivo: string | null;
   usuario_id: string | null;
   cuenta_residente_id: string | null;
+  autor_sistema: string | null;
   autorizo_id: string | null;
 }
 
@@ -62,7 +64,7 @@ export class HistorialService {
     const sinFiltro = donde('todos');
     const [{ primero }] = (await this.m.query(`SELECT min(b.en) AS primero FROM bitacora b WHERE ${sinFiltro.sql}`, sinFiltro.params)) as { primero: Date | null }[];
     const filas = (await this.m.query(
-      `SELECT b.id, b.en, b.entidad, b.entidad_id, b.accion, b.antes, b.despues, b.motivo, b.usuario_id, b.cuenta_residente_id, b.autorizo_id
+      `SELECT b.id, b.en, b.entidad, b.entidad_id, b.accion, b.antes, b.despues, b.motivo, b.usuario_id, b.cuenta_residente_id, b.autor_sistema, b.autorizo_id
          FROM bitacora b WHERE ${filtro.sql} ORDER BY b.en DESC, b.id DESC LIMIT $${filtro.params.length + 1} OFFSET $${filtro.params.length + 2}`,
       [...filtro.params, tamano, (pagina - 1) * tamano],
     )) as Fila[];
@@ -81,7 +83,7 @@ export class HistorialService {
       tipo: tipoDeEntidad(f.entidad) as TipoMovimiento,
       accion: f.accion,
       frase: frase({ entidad: f.entidad, entidadId: f.entidad_id, accion: f.accion, antes: f.antes, despues: f.despues, motivo: f.motivo }, ctx),
-      autor: f.cuenta_residente_id ? 'residente' : 'usuario',
+      autor: autorBitacora({ cuentaResidenteId: f.cuenta_residente_id, autorSistema: f.autor_sistema }),
       usuario: persona(f.usuario_id),
       autorizo: persona(f.autorizo_id),
       antes: f.antes,
