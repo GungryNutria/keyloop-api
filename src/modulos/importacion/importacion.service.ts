@@ -5,7 +5,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
-import { coincideEstatusExcel, estadoCobranza, suspension } from '../../core/estado-cobranza';
+import { coincideEstatusExcel, estadoCobranza, estadoParaTotales, suspension } from '../../core/estado-cobranza';
 import { CONSERVAR, MotivoOmision, PlanHistorial, planearHistorial, rangoHistorial, validarHistorial } from '../../core/historial-pagos';
 import { compararMeses, Mes, normalizarMes, sumarMeses } from '../../core/meses';
 import { estadoAdminDesdeEstatus, motivoDesdeEstatus } from '../../core/precalculo-inovaccess';
@@ -447,9 +447,11 @@ export class ImportacionService {
       const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       const estadoKeyloop = estadoCobranza(entradaEstado);
       const comparable = estatus !== null && ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER'].includes(estatus);
+      const etiqueta = suspension(entradaEstado);
       if (estatus) totalesExcel[estatus] = (totalesExcel[estatus] ?? 0) + 1;
-      totalesKeyloop[estadoKeyloop] = (totalesKeyloop[estadoKeyloop] ?? 0) + 1;
-      resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && !coincideEstatusExcel(estatus, estadoKeyloop, suspension(entradaEstado)), estadoAdmin, accion });
+      const columna = estadoParaTotales(estatus, estadoKeyloop, etiqueta);
+      totalesKeyloop[columna] = (totalesKeyloop[columna] ?? 0) + 1;
+      resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && !coincideEstatusExcel(estatus, estadoKeyloop, etiqueta), estadoAdmin, accion });
     }
 
     // Historial (spec 015): solo conteos por TAG y mes; el TAG existe en la privada o entra con la hoja Tags de este archivo.

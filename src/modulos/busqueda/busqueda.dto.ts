@@ -4,7 +4,10 @@ import { IsBoolean, IsIn, IsOptional, IsString, MaxLength, ValidateIf } from 'cl
 export type EstadoBusqueda = 'suspendido' | 'moroso';
 
 export class ConsultaBusquedaDto {
-  /** Obligatorio salvo con `estado` (spec 017): sin texto, lista los titulares en ese estado. */
+  /**
+   * Obligatorio salvo con `estado` (spec 017): sin texto, lista los titulares en ese estado. Un texto de menos de 2
+   * caracteres (sin contar espacios) no busca: sin `estado` devuelve `[]`; con `estado`, lo mismo que sin texto.
+   */
   @ValidateIf((o: ConsultaBusquedaDto) => o.estado === undefined || o.q !== undefined)
   @IsString()
   @MaxLength(100)
