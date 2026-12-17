@@ -1,12 +1,13 @@
-import { atrasoAlCorte, coincideEstatusExcel, DIA_MAXIMO_CORTE, estadoCobranza, suspension } from './estado-cobranza';
+import { atrasoAlCorte, coincideEstatusExcel, DIA_MAXIMO_CORTE, estadoCobranza, estadoParaTotales, suspension } from './estado-cobranza';
 import { suspendeEl } from './fechas-cobranza';
 import { sumarDias } from './meses';
 import type { EstadoCobranza, Suspension } from './tipos';
 
 /**
  * Spec 017 (S-2; T-0 D-3; decisión del Chief del 2026-12-17, P1 → A): etiqueta derivada de SUSPENDER. Suspendido en el
- * primer corte sin pagar, Moroso desde el segundo (atrasoAlCorte − gracia ≥ 2). No hay contraparte SQL: ningún filtro
- * en SQL usa la etiqueta (la búsqueda la calcula en TS), así que la matriz de bordes se prueba aquí contra `suspendeEl`.
+ * primer corte sin pagar, Moroso desde el segundo (atrasoAlCorte − gracia ≥ 2). Aquí se prueba la matriz de bordes
+ * contra `suspendeEl`. Su contraparte SQL (`modulos/busqueda/suspension-sql.ts`, filtro `?estado` de la búsqueda) se
+ * compara con esta regla en `test/suspension.e2e-spec.ts`, que solo corre en `integracion`.
  */
 const PARES: [number, number][] = [];
 for (let d = 1; d <= 28; d += 1) for (let n = 0; d + n <= DIA_MAXIMO_CORTE; n += 1) PARES.push([d, n]);
@@ -100,5 +101,27 @@ describe('spec 017, D-3: coincideEstatusExcel (diferencias de la importación, R
   ];
   it.each(casos)('Excel %s contra Keyloop %s/%s → %s', (estatus, estado, s, coincide) => {
     expect(coincideEstatusExcel(estatus, estado, s)).toBe(coincide);
+  });
+});
+
+describe('spec 017, D-3: estadoParaTotales (totales de diferenciasEstatus coherentes con porTag)', () => {
+  const casos: [string | null, EstadoCobranza, Suspension | null, string][] = [
+    ['MOROSO', 'SUSPENDER', 'MOROSO', 'MOROSO'], // coincide: cuenta en la columna del Excel
+    ['MOROSO', 'MOROSO', null, 'MOROSO'],
+    ['MOROSO', 'SUSPENDER', 'SUSPENDIDO', 'SUSPENDER'], // diferencia: su estado
+    ['SUSPENDER', 'SUSPENDER', 'MOROSO', 'SUSPENDER'],
+    ['OK', 'AVISAR', null, 'AVISAR'],
+    ['SACAR', 'OK', null, 'OK'], // no comparable
+    [null, 'SIN_PAGO', null, 'SIN_PAGO'],
+  ];
+  it.each(casos)('Excel %s, Keyloop %s/%s → %s', (estatus, estado, s, columna) => {
+    expect(estadoParaTotales(estatus, estado, s)).toBe(columna);
+  });
+
+  it('sin diferencias por TAG, los totales de Keyloop de las columnas comparables son los del Excel', () => {
+    const tags: [string, EstadoCobranza, Suspension | null][] = [['MOROSO', 'SUSPENDER', 'MOROSO'], ['MOROSO', 'MOROSO', null], ['SUSPENDER', 'SUSPENDER', 'SUSPENDIDO'], ['OK', 'OK', null]];
+    expect(tags.every(([x, e, s]) => coincideEstatusExcel(x, e, s))).toBe(true);
+    const contar = (xs: string[]) => xs.reduce<Record<string, number>>((a, x) => ({ ...a, [x]: (a[x] ?? 0) + 1 }), {});
+    expect(contar(tags.map(([x, e, s]) => estadoParaTotales(x, e, s)))).toEqual(contar(tags.map(([x]) => x)));
   });
 });
