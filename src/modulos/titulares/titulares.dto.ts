@@ -141,6 +141,11 @@ export class TagVistaDto {
   /** Mes hasta el que está pagado (AAAA-MM), o nulo. */
   pagadoHasta!: string | null;
   estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  /**
+   * Spec 017 (D-3): etiqueta de SUSPENDER (los dos fuera de la carga). `SUSPENDIDO` en el primer corte sin pagar, `MOROSO`
+   * desde el segundo (periodos de atraso al corte − meses de gracia ≥ 2). Nulo si `estadoCobranza` no es SUSPENDER.
+   */
+  suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   mesesAtraso!: number;
   estadoAdmin!: 'activo' | 'sacado' | 'cancelado' | 'pendiente_activar';
   sinCobro!: boolean;
@@ -218,6 +223,11 @@ export class CasaVistaDto {
   /** AAAA-MM; nulo si la casa nunca ha pagado. */
   pagadoHasta!: string | null;
   estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  /**
+   * Spec 017 (D-3): etiqueta de SUSPENDER (los dos fuera de la carga). `SUSPENDIDO` en el primer corte sin pagar, `MOROSO`
+   * desde el segundo (periodos de atraso al corte − meses de gracia ≥ 2). Nulo si `estadoCobranza` no es SUSPENDER.
+   */
+  suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   mesesAtraso!: number;
 }
 

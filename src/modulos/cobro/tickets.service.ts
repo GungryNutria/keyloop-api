@@ -3,7 +3,7 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
-import { estadoCobranza } from '../../core/estado-cobranza';
+import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -71,7 +71,9 @@ export class TicketsService {
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const estado = (pagadoHasta: string | null) => estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
+    const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
+    const estado = (pagadoHasta: string | null) => estadoCobranza(entrada(pagadoHasta));
+    const etiqueta = (pagadoHasta: string | null) => suspension(entrada(pagadoHasta));
     const resultado: TagResultadoDto[] = tagIds.flatMap((tagId) => {
       const propias = lineas.filter((r) => r.tagId === tagId && r.hastaMes);
       if (propias.length === 0) return [];
@@ -84,6 +86,8 @@ export class TicketsService {
         sinNumero: false,
         estadoActual: estado(anterior),
         estadoNuevo: estado(ultima.hastaMes),
+        suspensionActual: etiqueta(anterior),
+        suspensionNueva: etiqueta(ultima.hastaMes),
         pagadoHastaAnterior: anterior,
         pagadoHastaNuevo: normalizarMes(ultima.hastaMes as string),
       }];
@@ -117,6 +121,7 @@ export class TicketsService {
             casa: {
               unidadId: casa.id, clave: casa.clave,
               estadoActual: estado(cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null), estadoNuevo: estado(cuota.hastaMes),
+              suspensionActual: etiqueta(cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null), suspensionNueva: etiqueta(cuota.hastaMes),
               pagadoHastaAnterior: cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null, pagadoHastaNuevo: normalizarMes(cuota.hastaMes as string),
               tagsCubiertos: await vistaTagsCubiertos(this.m, t.privadaId, casa.id),
             },

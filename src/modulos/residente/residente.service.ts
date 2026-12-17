@@ -5,7 +5,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { celularVisible } from '../../core/contacto';
-import { estadoCobranza } from '../../core/estado-cobranza';
+import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
 import { normalizarMes } from '../../core/meses';
 import type { EstadoCobranza } from '../../core/tipos';
@@ -56,13 +56,15 @@ export class ResidenteService {
   /** El estado de cobranza se calcula al leer, con la gracia, el aviso, el día de inicio del periodo y los días para pagar de la privada (REQ-R7, REQ-R25, spec 007 y 017). */
   private vistaTag(t: Tag, p: Privada, vehiculos: readonly Vehiculo[]): TagResidenteDto {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const estado = estadoCobranza({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
+    const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+    const estado = estadoCobranza(entrada);
     const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
     const conFecha = !t.sinCobro && t.pagadoHasta !== null;
     return {
       id: t.id,
       numero: t.numero,
       estadoCobranza: estado,
+      suspension: suspension(entrada),
       estadoAdmin: t.estadoAdmin as TagResidenteDto['estadoAdmin'],
       pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
       venceEl: conFecha && (estado === 'OK' || estado === 'AVISAR') ? venceEl(t.pagadoHasta as string, p.diaInicioPeriodo) : null,
