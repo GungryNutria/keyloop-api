@@ -147,7 +147,7 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
     const previa = (await e.api('super.norte').post(`${V}/cargas/vista-previa`)).body;
     expect(previa.cargaAnteriorId).toBe(anterior.id);
     expect(previa.entran.map((x: { numero: string; motivo: string; reemplazadoPor: unknown }) => [x.numero, x.motivo, x.reemplazadoPor])).toEqual([['10000777', 'nuevo', null]]);
-    expect(previa.salen).toEqual([{ tagId: e.ids.tags['norte:10000002'], numero: '10000002', titular: 'María Ejemplo', motivo: 'REPOSICION', reemplazadoPor: { tagId: r.body.tagsCreados[0].tagId, numero: '10000777' } }]);
+    expect(previa.salen).toEqual([{ tagId: e.ids.tags['norte:10000002'], numero: '10000002', titular: 'María Ejemplo', motivo: 'REPOSICION', suspension: null, reemplazadoPor: { tagId: r.body.tagsCreados[0].tagId, numero: '10000777' } }]);
     expect(previa.tags).toBe(anterior.tags); // entra uno y sale uno
 
     const nueva = await generar();
