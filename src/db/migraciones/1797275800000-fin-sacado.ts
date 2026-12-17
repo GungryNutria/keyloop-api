@@ -27,11 +27,16 @@ export class FinSacado1797275800000 implements MigrationInterface {
     await q.query('ALTER TABLE bitacora ADD CONSTRAINT bitacora_autor_ck CHECK (num_nonnulls(usuario_id, cuenta_residente_id, autor_sistema) = 1)');
 
     for (const t of TABLAS_RLS) await q.query(`ALTER TABLE ${t} NO FORCE ROW LEVEL SECURITY`);
-    // `baja_en` va explícito: el disparador `tags_baja_en` conserva el que llega (COALESCE) y solo pone now() si es nulo.
+    // `baja_en` va explícito: el disparador `tags_baja_en` conserva el que llega (COALESCE) y solo pone now() si es nulo. Solo
+    // cuentan los `sacar` de una persona: el que deja el `down` (autor `migracion`) no mueve la fecha en un ciclo down → up.
+    // `b.privada_id = g.privada_id` deja que la subconsulta use `bitacora_entidad (privada_id, entidad, entidad_id, en)`.
     await q.query(
       `WITH sacados AS (
          SELECT g.id, g.motivo_estado,
-           COALESCE((SELECT max(b.en) FROM bitacora b WHERE b.entidad = 'tag' AND b.entidad_id = g.id::text AND b.accion = 'sacar'), g.actualizado_en) AS baja
+           COALESCE((
+             SELECT max(b.en) FILTER (WHERE b.autor_sistema IS NULL) FROM bitacora b
+             WHERE b.privada_id = g.privada_id AND b.entidad = 'tag' AND b.entidad_id = g.id::text AND b.accion = 'sacar'
+           ), g.actualizado_en) AS baja
          FROM tags g WHERE g.estado_admin = 'sacado' FOR UPDATE
        ), cambiados AS (
          UPDATE tags g SET estado_admin = 'cancelado', motivo_estado = 'sacado', baja_en = s.baja

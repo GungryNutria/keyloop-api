@@ -10,16 +10,20 @@ BEGIN TRANSACTION READ ONLY;
 
 SELECT current_user AS rol, (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) AS ve_todo;
 
+-- Tamaño de la bitácora: la migración la consulta una vez por TAG sacado (con índice) e inserta una entrada por TAG; sirve
+-- para estimar cuánto tarda el arranque del contenedor que la corre.
+SELECT count(*) AS filas_bitacora FROM bitacora;
+
 -- Por privada: cuántos sacados hay, cuántos se sacaron en Keyloop (tienen su entrada `sacar` en la bitácora) y cuántos
 -- llegaron así de la importación, y el rango de su pagado hasta. La última fila (privada NULL) es el total.
 SELECT
   p.nombre AS privada,
   count(*) AS sacados,
   count(*) FILTER (WHERE EXISTS (
-    SELECT 1 FROM bitacora b WHERE b.entidad = 'tag' AND b.entidad_id = g.id::text AND b.accion = 'sacar'
+    SELECT 1 FROM bitacora b WHERE b.privada_id = g.privada_id AND b.entidad = 'tag' AND b.entidad_id = g.id::text AND b.accion = 'sacar'
   )) AS sacados_en_keyloop,
   count(*) FILTER (WHERE NOT EXISTS (
-    SELECT 1 FROM bitacora b WHERE b.entidad = 'tag' AND b.entidad_id = g.id::text AND b.accion = 'sacar'
+    SELECT 1 FROM bitacora b WHERE b.privada_id = g.privada_id AND b.entidad = 'tag' AND b.entidad_id = g.id::text AND b.accion = 'sacar'
   )) AS de_importacion,
   to_char(min(g.pagado_hasta), 'YYYY-MM') AS pagado_hasta_min,
   to_char(max(g.pagado_hasta), 'YYYY-MM') AS pagado_hasta_max

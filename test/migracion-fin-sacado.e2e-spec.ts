@@ -96,6 +96,7 @@ describe('migración fin-sacado (spec 017)', () => {
     expect((await filas()).map((f) => [f.numero, f.estado_admin, f.motivo_estado, f.baja_en])).toEqual([['10000001', 'sacado', 'Robo', null], ['10000002', 'sacado', null, null]]);
     expect((await deMigracion()).map((x) => x.accion)).toEqual(['cancelar', 'cancelar', 'sacar', 'sacar']);
     await migracion.up(qr());
-    expect((await filas()).map((f) => [f.estado_admin, f.motivo_estado])).toEqual([['cancelado', 'sacado'], ['cancelado', 'sacado']]);
+    // N2: el `sacar` que dejó el down (autor migracion) no cuenta: baja_en vuelve a ser cuando se sacaron.
+    expect((await filas()).map((f) => [f.estado_admin, f.motivo_estado, f.baja_en?.toISOString()])).toEqual([['cancelado', 'sacado', SACADO_EN], ['cancelado', 'sacado', ACTUALIZADO_EN]]);
   });
 });
