@@ -131,9 +131,10 @@ export function proyeccionImprimible(c: CorridaGuardada, meta: MetaImpresion): P
   const conteos = c.privadas.map((p) => p.filas[0].conteos);
   const suma = (f: (k: ResultadoProyeccion['conteos']) => number) => conteos.reduce((s, k) => s + f(k), 0);
   const cohorte = suma((k) => k.alCorriente + k.atraso);
-  const ex = (motivo: keyof ResultadoProyeccion['conteos']['excluidos']) => suma((k) => k.excluidos[motivo]);
+  // Las corridas guardadas antes de la spec 019 no traen `suspendido`: cuenta 0.
+  const ex = (motivo: keyof ResultadoProyeccion['conteos']['excluidos']) => suma((k) => k.excluidos[motivo] ?? 0);
   const filaCohorte = (etiqueta: string, n: number): string[] => [etiqueta, n.toLocaleString('en-US'), porcentaje(porcentajeDecimas(n, cohorte))];
-  const excluidos = ex('sacado') + ex('cancelado') + ex('pendiente_activar') + ex('sin_cobro') + ex('sin_pago') + ex('atraso_2_o_mas');
+  const excluidos = ex('sacado') + ex('cancelado') + ex('pendiente_activar') + ex('sin_cobro') + ex('sin_pago') + ex('atraso_2_o_mas') + ex('suspendido');
 
   const porCasa = c.privadas.some((p) => p.filas[0].parametros.modalidad === 'por_unidad');
   const supuestos = supuestosDeCorrida(c.privadas.map((p) => p.filas[0]), varias);
@@ -168,7 +169,7 @@ export function proyeccionImprimible(c: CorridaGuardada, meta: MetaImpresion): P
     },
     supuestos: [...supuestos, `Fuera de la proyección: ${excluidos.toLocaleString('en-US')} (${[
       ['sacados', ex('sacado')], ['cancelados', ex('cancelado')], ['por activar', ex('pendiente_activar')], ['sin cobro', ex('sin_cobro')],
-      ['sin pagos', ex('sin_pago')], ['con 2 o más periodos de atraso', ex('atraso_2_o_mas')],
+      ['sin pagos', ex('sin_pago')], ['con 2 o más periodos de atraso', ex('atraso_2_o_mas')], ['suspendidos', ex('suspendido')],
     ].map(([t, n]) => `${t} ${n}`).join(', ')}).`],
     pie: `Proyección de ingresos · ${nombre} · corrida del ${fechaCorta(c.fechaCorrida)} · Generado el ${fechaCorta(meta.generadoEl.fecha)}, ${meta.generadoEl.hora} por ${meta.generadoPor}`,
   };

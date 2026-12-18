@@ -32,7 +32,7 @@ const VENTANA = 12;
 const HORIZONTES = [1, 2, 3] as const;
 
 export type GrupoCohorte = 'al_corriente' | 'atraso';
-export type MotivoExclusion = 'sacado' | 'cancelado' | 'pendiente_activar' | 'sin_cobro' | 'sin_pago' | 'atraso_2_o_mas';
+export type MotivoExclusion = 'sacado' | 'cancelado' | 'pendiente_activar' | 'sin_cobro' | 'sin_pago' | 'atraso_2_o_mas' | 'suspendido';
 export type MetodoReparto = Metodo | 'sin_metodo';
 export type FuenteMezcla = 'ytd' | 'anio_anterior' | 'sin_historial';
 export type EtiquetaConfianza = 'alta' | 'media' | 'baja';
@@ -47,6 +47,8 @@ export interface FilaProyeccion {
   pagadoInicio: Mes | null;
   estadoAdmin: EstadoAdmin;
   sinCobro: boolean;
+  /** Spec 019: suspendido al inicio de M (TAG, o la casa en `por_unidad`); se excluye. Ausente = no suspendido. */
+  suspendido?: boolean;
 }
 
 export type MontosPorMetodo = Partial<Record<Metodo, Centavos>>;
@@ -146,8 +148,9 @@ function decimas(fraccion: number): number {
  * evaluado en `inicioPeriodo(M, D)` sobre `pagadoInicio`: al corriente si cubre M−1 o más; 1 periodo de atraso si
  * cubre M−2 (Q1). No depende de hoy: quien debe M a mitad del periodo sigue en la cohorte (D-17).
  */
-export function clasificarCohorte(fila: Pick<FilaProyeccion, 'pagadoInicio' | 'estadoAdmin' | 'sinCobro'>, mes: Mes): GrupoCohorte | MotivoExclusion {
+export function clasificarCohorte(fila: Pick<FilaProyeccion, 'pagadoInicio' | 'estadoAdmin' | 'sinCobro' | 'suspendido'>, mes: Mes): GrupoCohorte | MotivoExclusion {
   if (fila.estadoAdmin !== 'activo') return fila.estadoAdmin;
+  if (fila.suspendido) return 'suspendido';
   if (fila.sinCobro) return 'sin_cobro';
   if (fila.pagadoInicio === null) return 'sin_pago';
   const atraso = diferenciaMeses(normalizarMes(fila.pagadoInicio), mes) - 1;
@@ -539,7 +542,7 @@ function aMiembro(f: FilaProyeccion, grupo: GrupoCohorte, base: Mes, pagos: Map<
 export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
   validar(e);
   const mes = periodoDe(e.fechaCorrida, e.diaInicio);
-  const excluidos: Record<MotivoExclusion, number> = { sacado: 0, cancelado: 0, pendiente_activar: 0, sin_cobro: 0, sin_pago: 0, atraso_2_o_mas: 0 };
+  const excluidos: Record<MotivoExclusion, number> = { sacado: 0, cancelado: 0, pendiente_activar: 0, sin_cobro: 0, sin_pago: 0, atraso_2_o_mas: 0, suspendido: 0 };
   const miembros: Miembro[] = [];
   // Índices relativos a M (M = 0): los periodos se comparan como enteros.
   const serie = indexarSerie(e.historial, mes);

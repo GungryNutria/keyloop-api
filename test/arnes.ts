@@ -147,6 +147,19 @@ export async function escenarioHttp(usuarios: string[], opciones: { hoy?: string
   };
 }
 
+/**
+ * Espera a que alguna conexión de la base quede bloqueada esperando un candado (`pg_stat_activity.wait_event_type = 'Lock'`): para las
+ * pruebas de carrera, que retienen una fila desde otra conexión y lanzan la petición HTTP. Falla si en ~5 s nadie esperó.
+ */
+export async function esperarBloqueo(db: Client): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    const n = (await db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows[0].n as number;
+    if (n > 0) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error('la petición nunca esperó el candado');
+}
+
 /** Texto de un PDF generado sin compresión por PDFKit (las cadenas van en hexadecimal). */
 export function textoPdf(pdf: Buffer): string {
   const fuente = pdf.toString('latin1');

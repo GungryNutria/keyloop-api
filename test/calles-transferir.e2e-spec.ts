@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, esperarBloqueo } from './arnes';
 
 /** Spec 009: mover todas las unidades de una calle a otra (R-1 a R-4; AC-1 a AC-4) y el bloqueo de la baja contra el alta (N3). */
 describe('transferir las unidades de una calle (spec 009)', () => {
@@ -154,15 +154,6 @@ describe('transferir las unidades de una calle (spec 009)', () => {
     afterEach(async () => {
       await tx.end();
     });
-    /** Espera a que la petición HTTP quede bloqueada por el candado que tiene `tx`. */
-    const esperarCandado = async () => {
-      for (let i = 0; i < 200; i++) {
-        const n = (await db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows[0].n;
-        if (n > 0) return;
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      throw new Error('la petición nunca esperó el candado');
-    };
 
     it('la baja va primero: el alta espera y responde 404; no queda ninguna unidad en la calle', async () => {
       const c = await crearCalle('Calle Carrera Uno', 'CAR1');
@@ -170,7 +161,7 @@ describe('transferir las unidades de una calle (spec 009)', () => {
       await tx.query('SELECT id FROM calles WHERE id = $1 FOR UPDATE', [c]); // lo que toma la baja
       await tx.query("UPDATE calles SET estado = 'baja' WHERE id = $1", [c]);
       const pendiente = alta(c, 'Torre A', '1').then((r) => r);
-      await esperarCandado();
+      await esperarBloqueo(db);
       await tx.query('COMMIT');
       const r = await pendiente;
       expect([r.status, r.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
@@ -184,7 +175,7 @@ describe('transferir las unidades de una calle (spec 009)', () => {
       await tx.query('SELECT id FROM calles WHERE id = $1 FOR SHARE', [c]); // lo que toma el alta
       await tx.query("INSERT INTO unidades (empresa_id, privada_id, calle_id, edificio, interior, clave, busqueda) VALUES ($1, $2, $3, 'A', '1', 'CAR2-A-1', 'calle carrera dos a 1')", [empresa_id, privada_id, c]);
       const pendiente = admin().post(`${V}/calles/${c}/baja`).then((r) => r);
-      await esperarCandado();
+      await esperarBloqueo(db);
       await tx.query('COMMIT');
       const r = await pendiente;
       expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'CALLE_CON_UNIDADES', { unidades: 1 }]);
@@ -202,7 +193,7 @@ describe('transferir las unidades de una calle (spec 009)', () => {
       await tx.query('SELECT id FROM calles WHERE id = $1 FOR SHARE', [c]); // lo que toma el alta
       await tx.query("INSERT INTO unidades (empresa_id, privada_id, calle_id, edificio, interior, clave, busqueda) VALUES ($1, $2, $3, 'A', '1', 'CAR3-A-1', 'calle carrera tres a 1')", [empresa_id, privada_id, c]);
       const pendiente = admin().patch(`${V}/calles/${c}`, { claveCorta: 'CAR9' }).then((r) => r);
-      await esperarCandado();
+      await esperarBloqueo(db);
       await tx.query('COMMIT');
       const r = await pendiente;
       expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'CALLE_CON_UNIDADES', { unidades: 1 }]);

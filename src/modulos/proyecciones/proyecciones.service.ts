@@ -16,7 +16,7 @@ import { CONFIG } from '../../db/db.module';
 import { Privada, ProyeccionHistorial, Tarifa, Usuario } from '../../db/entidades';
 import { pagosPorPeriodo } from '../importacion/historial-pagos';
 import { slug } from '../reportes/reportes.service';
-import { filasDeCorrida } from './corrida';
+import { conteosNormalizados, filasDeCorrida } from './corrida';
 import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from './pdf/proyeccion-imprimible';
 import { renderizarProyeccion } from './pdf/renderizador';
 import { supuestosDeResultado } from './supuestos';
@@ -158,7 +158,7 @@ export class ProyeccionesService {
       version: r.version,
       meses: r.meses,
       mezcla: r.mezcla,
-      conteos: r.conteos,
+      conteos: conteosNormalizados(r.conteos),
       parametros: r.parametros,
     };
   }
@@ -233,7 +233,10 @@ export class ProyeccionesService {
     const corrida: CorridaGuardada = {
       fechaCorrida: filas[0].fechaCorrida,
       omitidas: filas[0].omitidas.map((o) => o.nombre),
-      privadas: privadas.map((p) => ({ nombre: p.nombre, filas: filas.filter((f) => f.privadaId === p.id) as unknown as FilaGuardada[] })),
+      privadas: privadas.map((p) => ({
+        nombre: p.nombre,
+        filas: filas.filter((f) => f.privadaId === p.id).map((f) => ({ ...f, conteos: conteosNormalizados(f.conteos as ResultadoProyeccion['conteos']) })) as unknown as FilaGuardada[],
+      })),
     };
     const imprimible = proyeccionImprimible(corrida, {
       generadoEl: { fecha: ahora.toLocaleDateString('en-CA', { timeZone: tz }), hora: new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ahora) },

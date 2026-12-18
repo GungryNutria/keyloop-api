@@ -1054,6 +1054,46 @@
         ]
       }
     },
+    "/api/v1/unidades/{id}/estado": {
+      "post": {
+        "operationId": "UnidadesController_estado_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarEstadoUnidadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnidadFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Unidades"
+        ]
+      }
+    },
     "/api/v1/titulares": {
       "post": {
         "operationId": "TitularesController_crear_v1",
@@ -2036,6 +2076,86 @@
         },
         "tags": [
           "Anulacion"
+        ]
+      }
+    },
+    "/api/v1/tags/{id}/solicitar-suspension": {
+      "post": {
+        "operationId": "SuspensionTagController_solicitar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarSuspensionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuspensionSolicitadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SuspensionTag"
+        ]
+      }
+    },
+    "/api/v1/unidades/{id}/solicitar-suspension": {
+      "post": {
+        "operationId": "SuspensionCasaController_solicitar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolicitarSuspensionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuspensionSolicitadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SuspensionCasa"
         ]
       }
     },
@@ -4473,6 +4593,31 @@
           "meses"
         ]
       },
+      "SuspendidoDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "vigente": {
+            "type": "boolean"
+          },
+          "adeudoPrevio": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdeudoPrevioDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "desde",
+          "vigente",
+          "adeudoPrevio"
+        ]
+      },
       "TagVistaDto": {
         "type": "object",
         "properties": {
@@ -4570,6 +4715,15 @@
               }
             ]
           },
+          "suspendido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SuspendidoDto"
+              }
+            ]
+          },
           "cubiertoPorCasa": {
             "type": "boolean"
           }
@@ -4589,7 +4743,8 @@
           "bajaEn",
           "reemplazaA",
           "reemplazadoPor",
-          "adeudoPrevio"
+          "adeudoPrevio",
+          "suspendido"
         ]
       },
       "TitularEnUnidadDto": {
@@ -4655,6 +4810,15 @@
           },
           "mesesAtraso": {
             "type": "number"
+          },
+          "suspendido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SuspendidoDto"
+              }
+            ]
           }
         },
         "required": [
@@ -4663,7 +4827,8 @@
           "pagadoHasta",
           "estadoCobranza",
           "suspension",
-          "mesesAtraso"
+          "mesesAtraso",
+          "suspendido"
         ]
       },
       "UnidadFichaDto": {
@@ -4702,6 +4867,29 @@
           "edificio",
           "interior",
           "titulares"
+        ]
+      },
+      "CambiarEstadoUnidadDto": {
+        "type": "object",
+        "properties": {
+          "accion": {
+            "type": "string",
+            "enum": [
+              "suspender",
+              "reanudar"
+            ]
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "desde": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          }
+        },
+        "required": [
+          "accion"
         ]
       },
       "EditarUnidadDto": {
@@ -5490,12 +5678,18 @@
             "enum": [
               "cancelar",
               "activar",
-              "reactivar"
+              "reactivar",
+              "suspender",
+              "reanudar"
             ]
           },
           "motivo": {
             "type": "string",
             "maxLength": 300
+          },
+          "desde": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
           }
         },
         "required": [
@@ -5651,6 +5845,7 @@
           "motivo": {
             "type": "string",
             "enum": [
+              "SUSPENDIDO",
               "SIN_COBRO",
               "CANCELADO",
               "PENDIENTE_ACTIVAR",
@@ -6843,8 +7038,8 @@
               "titular",
               "ticket",
               "unidad",
-              "vehiculo",
               "tag",
+              "vehiculo",
               "marbete"
             ]
           },
@@ -6884,6 +7079,9 @@
           },
           "tagsMorosos": {
             "type": "number"
+          },
+          "tagsSuspendidos": {
+            "type": "number"
           }
         },
         "required": [
@@ -6898,7 +7096,8 @@
           "domicilio",
           "numeroDeTags",
           "tagsEnSuspender",
-          "tagsMorosos"
+          "tagsMorosos",
+          "tagsSuspendidos"
         ]
       },
       "RespuestaBusquedaDto": {
@@ -6978,6 +7177,116 @@
         "required": [
           "solicitudId",
           "regresos"
+        ]
+      },
+      "SolicitarSuspensionDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "DesgloseReembolsoDto": {
+        "type": "object",
+        "properties": {
+          "ticketId": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "en": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "ciclo",
+              "mensual",
+              "anual",
+              "cuota_unidad"
+            ]
+          },
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          },
+          "porMesCentavos": {
+            "type": "number"
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ticketId",
+          "folio",
+          "en",
+          "tipo",
+          "desde",
+          "hasta",
+          "meses",
+          "porMesCentavos",
+          "subtotalCentavos"
+        ]
+      },
+      "SugeridoReembolsoDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string",
+            "nullable": true
+          },
+          "hasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "meses": {
+            "type": "number"
+          },
+          "mesesSinTicket": {
+            "type": "number"
+          },
+          "centavos": {
+            "type": "number"
+          },
+          "desglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DesgloseReembolsoDto"
+            }
+          }
+        },
+        "required": [
+          "desde",
+          "hasta",
+          "meses",
+          "mesesSinTicket",
+          "centavos",
+          "desglose"
+        ]
+      },
+      "SuspensionSolicitadaDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          },
+          "sugerido": {
+            "$ref": "#/components/schemas/SugeridoReembolsoDto"
+          }
+        },
+        "required": [
+          "solicitudId",
+          "sugerido"
         ]
       },
       "DescuentoTagSolicitudDto": {
@@ -7075,6 +7384,120 @@
           "ajusteCentavos"
         ]
       },
+      "SuspensionSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "objetivo": {
+            "type": "string",
+            "enum": [
+              "tag",
+              "casa"
+            ]
+          },
+          "tagId": {
+            "type": "string",
+            "nullable": true
+          },
+          "tagNumero": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidadId": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidadClave": {
+            "type": "string",
+            "nullable": true
+          },
+          "titularId": {
+            "type": "string",
+            "nullable": true
+          },
+          "titularNombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "periodoEnCurso": {
+            "type": "string"
+          },
+          "sugerido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SugeridoReembolsoDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "objetivo",
+          "tagId",
+          "tagNumero",
+          "unidadId",
+          "unidadClave",
+          "titularId",
+          "titularNombre",
+          "pagadoHasta",
+          "periodoEnCurso",
+          "sugerido"
+        ]
+      },
+      "ReembolsoSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "sugeridoCentavos": {
+            "type": "number"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "ticketIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "montoCentavos",
+          "sugeridoCentavos",
+          "metodo",
+          "ticketIds",
+          "desde",
+          "hasta",
+          "meses",
+          "en"
+        ]
+      },
       "PersonaDto": {
         "type": "object",
         "properties": {
@@ -7098,6 +7521,7 @@
           },
           "tipo": {
             "enum": [
+              "suspension",
               "activacion_reposicion",
               "descuento_libre",
               "anulacion",
@@ -7165,6 +7589,24 @@
               }
             ]
           },
+          "suspension": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SuspensionSolicitudDto"
+              }
+            ]
+          },
+          "reembolso": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReembolsoSolicitudDto"
+              }
+            ]
+          },
           "motivo": {
             "type": "string"
           },
@@ -7214,6 +7656,8 @@
           "descuento",
           "gasto",
           "cierreAjuste",
+          "suspension",
+          "reembolso",
           "motivo",
           "solicitadaPor",
           "resueltaPor",
@@ -7242,11 +7686,40 @@
           "pendientes"
         ]
       },
+      "ReembolsoAprobarDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "sugeridoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "montoCentavos",
+          "sugeridoCentavos"
+        ]
+      },
       "AprobarDto": {
         "type": "object",
         "properties": {
           "credenciales": {
             "type": "object"
+          },
+          "reembolso": {
+            "$ref": "#/components/schemas/ReembolsoAprobarDto"
           }
         }
       },
@@ -8708,6 +9181,9 @@
           "gastosCentavos": {
             "type": "number"
           },
+          "reembolsosCentavos": {
+            "type": "number"
+          },
           "netoCentavos": {
             "type": "number"
           }
@@ -8748,6 +9224,57 @@
           "origen",
           "desdeCierre",
           "diasSinCerrar"
+        ]
+      },
+      "ReembolsoDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "en": {
+            "type": "string"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "titularNombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "ticketFolios": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "en",
+          "hora",
+          "concepto",
+          "titularNombre",
+          "autorizoPor",
+          "metodo",
+          "montoCentavos",
+          "ticketFolios"
         ]
       },
       "AjusteAplicadoDto": {
@@ -8855,8 +9382,8 @@
             "nullable": true,
             "enum": [
               "efectivo",
-              "tarjeta",
-              "transferencia"
+              "transferencia",
+              "tarjeta"
             ]
           },
           "montoCentavos": {
@@ -8940,6 +9467,15 @@
           "gastosEfectivoCentavos": {
             "type": "number"
           },
+          "reembolsosEfectivoCentavos": {
+            "type": "number"
+          },
+          "reembolsos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReembolsoDelDiaDto"
+            }
+          },
           "esperadoCentavos": {
             "type": "number",
             "nullable": true
@@ -9004,6 +9540,8 @@
           "saldoInicial",
           "efectivoCobradoCentavos",
           "gastosEfectivoCentavos",
+          "reembolsosEfectivoCentavos",
+          "reembolsos",
           "esperadoCentavos",
           "ticketsEfectivo",
           "gastosRegistrados",
@@ -9080,8 +9618,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "tarjeta",
-              "transferencia"
+              "transferencia",
+              "tarjeta"
             ]
           },
           "valores": {
@@ -9100,6 +9638,43 @@
           "total"
         ]
       },
+      "ReembolsoMetodoDto": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "centavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "metodo",
+          "centavos"
+        ]
+      },
+      "ReembolsosResultadoDto": {
+        "type": "object",
+        "properties": {
+          "totalCentavos": {
+            "type": "number"
+          },
+          "porMetodo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReembolsoMetodoDto"
+            }
+          }
+        },
+        "required": [
+          "totalCentavos",
+          "porMetodo"
+        ]
+      },
       "TablaResultadosDto": {
         "type": "object",
         "properties": {
@@ -9108,6 +9683,9 @@
             "items": {
               "$ref": "#/components/schemas/FilaResultadoDto"
             }
+          },
+          "reembolsos": {
+            "$ref": "#/components/schemas/ReembolsosResultadoDto"
           },
           "totalesColumna": {
             "type": "array",
@@ -9151,8 +9729,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "tarjeta",
-              "transferencia"
+              "transferencia",
+              "tarjeta"
             ]
           },
           "centavos": {
@@ -9225,6 +9803,9 @@
             "type": "number"
           },
           "gastosEfectivoCentavos": {
+            "type": "number"
+          },
+          "reembolsosEfectivoCentavos": {
             "type": "number"
           },
           "retiroBancoCentavos": {
@@ -9545,8 +10126,8 @@
               "type": "string",
               "enum": [
                 "efectivo",
-                "tarjeta",
-                "transferencia"
+                "transferencia",
+                "tarjeta"
               ]
             }
           },
@@ -9576,6 +10157,12 @@
           },
           "gastosDelDia": {
             "$ref": "#/components/schemas/GastosDelDiaDto"
+          },
+          "reembolsosDelDia": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReembolsoDelDiaDto"
+            }
           }
         },
         "required": [
@@ -9595,7 +10182,8 @@
           "productividad",
           "recaudacionDiaria",
           "gastosYtdPorMes",
-          "gastosDelDia"
+          "gastosDelDia",
+          "reembolsosDelDia"
         ]
       },
       "CorrerProyeccionDto": {
@@ -9617,8 +10205,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "tarjeta",
               "transferencia",
+              "tarjeta",
               "sin_metodo"
             ]
           },
@@ -9710,8 +10298,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "tarjeta",
               "transferencia",
+              "tarjeta",
               "sin_metodo"
             ]
           },
@@ -9767,6 +10355,9 @@
           },
           "atraso_2_o_mas": {
             "type": "number"
+          },
+          "suspendido": {
+            "type": "number"
           }
         },
         "required": [
@@ -9775,7 +10366,8 @@
           "pendiente_activar",
           "sin_cobro",
           "sin_pago",
-          "atraso_2_o_mas"
+          "atraso_2_o_mas",
+          "suspendido"
         ]
       },
       "ConteosProyeccionDto": {

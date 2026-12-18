@@ -18,6 +18,10 @@ describe('FiltroErrores: conflictos del núcleo', () => {
     expect(['MES_YA_PAGADO', 'DIA_CERRADO', 'CIERRE_FUERA_DE_ORDEN', 'CIFRAS_CAMBIARON'].map(estadoDe)).toEqual([409, 409, 409, 409]);
     expect(['FECHA_FUTURA', 'RETIRO_MAYOR_QUE_CONTADO', 'OBSERVACIONES_REQUERIDAS', 'MOTIVO_REQUERIDO'].map(estadoDe)).toEqual([422, 422, 422, 422]);
   });
+
+  it('spec 019: SUGERIDO_CAMBIO es 409; REEMBOLSO_REQUERIDO, REEMBOLSO_EXCEDE y METODO_REQUERIDO son 422', () => {
+    expect(['SUGERIDO_CAMBIO', 'REEMBOLSO_REQUERIDO', 'REEMBOLSO_EXCEDE', 'METODO_REQUERIDO'].map(estadoDe)).toEqual([409, 422, 422, 422]);
+  });
 });
 
 /** Respuesta de `FiltroErrores` para un error cualquiera. */

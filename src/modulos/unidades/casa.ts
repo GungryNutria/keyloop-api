@@ -1,11 +1,11 @@
 import type { EntityManager } from 'typeorm';
 import { casaDispareja, ModalidadCobro, pagadoInicialCasa } from '../../core/casa';
 import type { EstadoCobranza, Suspension } from '../../core/tipos';
-import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
+import { vistaSuspendido, type VistaSuspendido } from '../../core/suspendido';
 import { In } from 'typeorm';
 import { Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
-import type { ContextoEstado } from '../titulares/estado-tags';
+import { estadoConReanudado, type ContextoEstado } from '../titulares/estado-tags';
 
 /**
  * Cobro por casa (spec 008, R-2, R-7). `unidades.pagado_hasta` es la fuente de verdad y se espeja en `tags.pagado_hasta` de
@@ -32,6 +32,8 @@ export interface TagCubierto {
   unidadId: string;
   /** `AAAA-MM-DD` (día 1) o nulo. */
   pagadoHasta: string | null;
+  /** Spec 019: `tags.reanudado_periodo` (`AAAA-MM-DD`, día 1) o nulo. */
+  reanudadoPeriodo: string | null;
 }
 
 export async function modalidadCobro(m: EntityManager, privadaId: string): Promise<ModalidadCobro> {
@@ -56,11 +58,12 @@ export async function bloquearPrivada(m: EntityManager, privadaId: string): Prom
 /** Los TAGs cubiertos por las casas, por id; con `bloquear`, FOR UPDATE (solo las filas de `tags`). */
 export async function tagsCubiertos(m: EntityManager, privadaId: string, unidadIds: string[], bloquear = false): Promise<TagCubierto[]> {
   if (unidadIds.length === 0) return [];
-  const filas: { id: string; numero: string; titular_id: string; unidad_id: string; pagado_hasta: string | null }[] = await m.query(
-    `SELECT g.id, g.numero, g.titular_id, (SELECT d.unidad_id FROM titulares d WHERE d.id = g.titular_id) AS unidad_id, g.pagado_hasta::text AS pagado_hasta FROM tags g WHERE ${CUBIERTOS} ORDER BY g.id${bloquear ? ' FOR UPDATE OF g' : ''}`,
+  const filas: { id: string; numero: string; titular_id: string; unidad_id: string; pagado_hasta: string | null; reanudado: string | null }[] = await m.query(
+    `SELECT g.id, g.numero, g.titular_id, (SELECT d.unidad_id FROM titulares d WHERE d.id = g.titular_id) AS unidad_id, g.pagado_hasta::text AS pagado_hasta,
+       g.reanudado_periodo::text AS reanudado FROM tags g WHERE ${CUBIERTOS} ORDER BY g.id${bloquear ? ' FOR UPDATE OF g' : ''}`,
     [privadaId, unidadIds],
   );
-  return filas.map((f) => ({ id: f.id, numero: f.numero, titularId: f.titular_id, unidadId: f.unidad_id, pagadoHasta: f.pagado_hasta }));
+  return filas.map((f) => ({ id: f.id, numero: f.numero, titularId: f.titular_id, unidadId: f.unidad_id, pagadoHasta: f.pagado_hasta, reanudadoPeriodo: f.reanudado }));
 }
 
 /**
@@ -79,26 +82,32 @@ export interface CambioEspejo {
   numero: string;
   antes: string | null;
   despues: string | null;
+  /** Spec 019: `suspendido_desde` antes y después (la casa también espeja su suspensión). */
+  suspendidoAntes: string | null;
+  suspendidoDespues: string | null;
 }
 
 /**
- * Copia `unidades.pagado_hasta` a los TAGs cubiertos que difieren (único escritor de `tags.pagado_hasta` en `por_unidad`).
+ * Copia `unidades.pagado_hasta`, `unidades.suspendida_desde` y `unidades.reanudada_periodo` (spec 019) a los TAGs cubiertos que difieren (único escritor de
+ * `tags.pagado_hasta` y `tags.suspendido_desde` en `por_unidad`).
  * Nunca escribe si la privada no cobra por casa (la condición va en el mismo UPDATE): en `por_tag` cada TAG es su propia fuente.
  * `titularId` lo limita a los TAGs de ese titular (conversión y cambio de casa, que solo bloquean los suyos). Devuelve lo que cambió
  * (el `FROM tags viejo` lee el valor previo a este UPDATE).
  */
 export async function espejarCasa(m: EntityManager, privadaId: string, unidadIds: string[], usuarioId: string | null, titularId?: string): Promise<CambioEspejo[]> {
   if (unidadIds.length === 0) return [];
-  const [filas]: [{ id: string; numero: string; antes: string | null; despues: string | null }[], number] = await m.query(
-    `UPDATE tags g SET pagado_hasta = u.pagado_hasta, actualizado_en = now(), actualizado_por = $3
+  const [filas]: [{ id: string; numero: string; antes: string | null; despues: string | null; susp_antes: string | null; susp_despues: string | null }[], number] = await m.query(
+    `UPDATE tags g SET pagado_hasta = u.pagado_hasta, suspendido_desde = u.suspendida_desde, reanudado_periodo = u.reanudada_periodo, actualizado_en = now(), actualizado_por = $3
      FROM titulares dueno, unidades u, tags viejo
      WHERE ${CUBIERTOS} AND dueno.id = g.titular_id AND u.id = dueno.unidad_id AND u.privada_id = $1 AND viejo.id = g.id
-       AND g.pagado_hasta IS DISTINCT FROM u.pagado_hasta
+       AND (g.pagado_hasta IS DISTINCT FROM u.pagado_hasta OR g.suspendido_desde IS DISTINCT FROM u.suspendida_desde
+            OR g.reanudado_periodo IS DISTINCT FROM u.reanudada_periodo)
        AND EXISTS (SELECT 1 FROM privadas p WHERE p.id = $1 AND p.modalidad_cobro = 'por_unidad')${titularId ? ' AND g.titular_id = $4' : ''}
-     RETURNING g.id, g.numero, viejo.pagado_hasta::text AS antes, g.pagado_hasta::text AS despues`,
+     RETURNING g.id, g.numero, viejo.pagado_hasta::text AS antes, g.pagado_hasta::text AS despues,
+       viejo.suspendido_desde::text AS susp_antes, g.suspendido_desde::text AS susp_despues`,
     titularId ? [privadaId, unidadIds, usuarioId, titularId] : [privadaId, unidadIds, usuarioId],
   );
-  return filas.map((f) => ({ tagId: f.id, numero: f.numero, antes: f.antes, despues: f.despues }));
+  return filas.map((f) => ({ tagId: f.id, numero: f.numero, antes: f.antes, despues: f.despues, suspendidoAntes: f.susp_antes, suspendidoDespues: f.susp_despues }));
 }
 
 export interface CasaVista {
@@ -110,20 +119,22 @@ export interface CasaVista {
   /** Spec 017 (D-3): etiqueta de SUSPENDER; nulo en otro estado. */
   suspension: Suspension | null;
   mesesAtraso: number;
+  /** Spec 019: nulo si la casa no está suspendida. */
+  suspendido: VistaSuspendido | null;
 }
 
 /** Estado de la casa: la regla del núcleo con el mismo día de inicio que un TAG (spec 008; ADR 0005). */
 export function vistaCasa(u: Unidad, c: ContextoEstado): CasaVista {
-  const entrada = { pagadoHasta: u.pagadoHasta, sinCobro: false, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar };
-  const estado = estadoCobranza(entrada);
+  const { estado, suspension: etiqueta } = estadoConReanudado({ pagadoHasta: u.pagadoHasta, sinCobro: false, reanudado: u.reanudadaPeriodo }, c);
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   return {
     unidadId: u.id,
     clave: u.clave,
     pagadoHasta: u.pagadoHasta ? normalizarMes(u.pagadoHasta) : null,
     estadoCobranza: estado,
-    suspension: suspension(entrada),
+    suspension: etiqueta,
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(u.pagadoHasta as string), periodoDe(c.hoy, c.diaInicio)) : 0,
+    suspendido: vistaSuspendido(u.suspendidaDesde, u.pagadoHasta, c.hoy, c.diaInicio),
   };
 }
 
@@ -182,7 +193,8 @@ const agrupar = (tags: TagCubierto[]): Map<string, (string | null)[]> => {
  */
 export async function inicializarCasas(m: EntityManager, privadaId: string, unidadIds: string[], usuarioId: string | null, conservarCobradas: boolean): Promise<{ casas: number; casasDisparejas: number }> {
   if (unidadIds.length === 0) return { casas: 0, casasDisparejas: 0 };
-  const porCasa = agrupar(await tagsCubiertos(m, privadaId, unidadIds, true));
+  const cubiertos = await tagsCubiertos(m, privadaId, unidadIds, true);
+  const porCasa = agrupar(cubiertos);
   const cobradas = new Set<string>(
     conservarCobradas
       ? ((await m.query(
@@ -194,17 +206,22 @@ export async function inicializarCasas(m: EntityManager, privadaId: string, unid
   );
   const ids: string[] = [];
   const pagados: (string | null)[] = [];
+  const reanudadas: (string | null)[] = [];
   for (const [unidadId, ps] of porCasa) {
     if (cobradas.has(unidadId)) continue;
     const p = pagadoInicialCasa(ps);
     ids.push(unidadId);
     pagados.push(p === null ? null : `${p}-01`);
+    // Spec 019: la casa toma también el periodo de reanudación más reciente de sus TAGs, para que el cambio de modalidad no lo borre.
+    const r = pagadoInicialCasa(cubiertos.filter((t) => t.unidadId === unidadId).map((t) => t.reanudadoPeriodo));
+    reanudadas.push(r === null ? null : `${r}-01`);
   }
   if (ids.length > 0) {
     await m.query(
-      `UPDATE unidades u SET pagado_hasta = x.p, actualizado_en = now(), actualizado_por = $3
-       FROM unnest($1::uuid[], $2::date[]) AS x(id, p) WHERE u.id = x.id AND u.privada_id = $4 AND u.pagado_hasta IS DISTINCT FROM x.p`,
-      [ids, pagados, usuarioId, privadaId],
+      `UPDATE unidades u SET pagado_hasta = x.p, reanudada_periodo = x.r, actualizado_en = now(), actualizado_por = $3
+       FROM unnest($1::uuid[], $2::date[], $5::date[]) AS x(id, p, r)
+       WHERE u.id = x.id AND u.privada_id = $4 AND (u.pagado_hasta IS DISTINCT FROM x.p OR u.reanudada_periodo IS DISTINCT FROM x.r)`,
+      [ids, pagados, usuarioId, privadaId, reanudadas],
     );
   }
   await espejarCasa(m, privadaId, unidadIds, usuarioId);

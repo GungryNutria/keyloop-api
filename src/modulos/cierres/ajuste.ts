@@ -7,7 +7,8 @@ import type { BitacoraService } from '../bitacora/bitacora.service';
 /** Las cifras de un cierre guardado, en la forma del núcleo (las columnas cumplen las fórmulas por CHECK). */
 export function cifrasDe(c: CierreCaja): CifrasCierre {
   return {
-    saldoInicial: c.saldoInicialCentavos, efectivoCobrado: c.efectivoCobradoCentavos, gastosEfectivo: c.gastosEfectivoCentavos, esperado: c.esperadoCentavos,
+    saldoInicial: c.saldoInicialCentavos, efectivoCobrado: c.efectivoCobradoCentavos, gastosEfectivo: c.gastosEfectivoCentavos,
+    ...(c.reembolsosEfectivoCentavos > 0 ? { reembolsosEfectivo: c.reembolsosEfectivoCentavos } : {}), esperado: c.esperadoCentavos,
     contado: c.contadoCentavos, diferencia: c.diferenciaCentavos, retiroBanco: c.retiroBancoCentavos, saldoCalculado: c.saldoCalculadoCentavos,
     ajusteSaldo: c.ajusteSaldoCentavos, saldoAContinuar: c.saldoAContinuarCentavos, observaciones: c.observaciones,
   };

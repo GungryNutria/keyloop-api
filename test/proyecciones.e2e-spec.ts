@@ -153,7 +153,7 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect(p).toMatchObject({ nombre: 'Demo Norte', modalidad: 'por_tag', fechaCorrida: '2026-12-05', diaInicioPeriodo: 1, mes: '2026-12', tarifaMensualCentavos: 9000 });
     expect(p.conteos).toMatchObject({
       alCorriente: 2, atraso: 1, outliers: 0,
-      excluidos: { sacado: 0, cancelado: 2, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1 },
+      excluidos: { sacado: 0, cancelado: 2, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1, suspendido: 0 },
     });
     const [m, m1, m2] = p.meses;
     expect([m.mes, m1.mes, m2.mes]).toEqual(['2026-12', '2027-01', '2027-02']);

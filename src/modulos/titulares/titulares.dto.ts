@@ -1,8 +1,8 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export type TipoTitularDto = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
-export type AccionTag = 'cancelar' | 'activar' | 'reactivar';
+export type AccionTag = 'cancelar' | 'activar' | 'reactivar' | 'suspender' | 'reanudar';
 
 export class VehiculoNuevoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
@@ -115,9 +115,16 @@ export class CambiarEstadoTagDto {
    * un cancelado vuelve a activo con su pagado hasta (debe los meses que estuvo cancelado); no si lo repuso otro TAG (422
    * `TAG_REPUESTO_NO_REACTIVABLE`), si su alta se anuló (422 `TAG_ANULADO_NO_REACTIVABLE`) o si el titular está de baja (409
    * `TITULAR_EN_BAJA`). `sacar` y `reintegrar` ya no existen (D-8): responden 400.
+   * `suspender` / `reanudar` (spec 019): el TAG deja de cobrarse desde el periodo en curso y sale de la carga; al reanudar se cobra
+   * desde el periodo en curso, los meses suspendidos no se deben y el adeudo anterior a la suspensión se conserva (un prepago no se
+   * recorre). Solo TAGs activos con cobro; un TAG que cubre su casa (privada por casa) se suspende en la casa: 422
+   * `SUSPENDER_POR_CASA`. `cancelar` un suspendido lo reanuda antes, en la misma transacción. Desde el T-0 complementario de la 019,
+   * `suspender` aquí es 422 `SUSPENDER_CON_SOLICITUD`: se pide en `POST /tags/{id}/solicitar-suspension` y se aplica al aprobarla.
    */
-  @IsIn(['cancelar', 'activar', 'reactivar']) accion!: AccionTag;
+  @IsIn(['cancelar', 'activar', 'reactivar', 'suspender', 'reanudar']) accion!: AccionTag;
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+  /** Solo con `suspender` (spec 019): se suspende en el momento, así que solo se admite el periodo en curso (AAAA-MM); otro valor es 400. */
+  @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'AAAA-MM' }) desde?: string;
 }
 
 export class VehiculoDeTagDto {
@@ -138,6 +145,16 @@ export class AdeudoPrevioDto {
   /** Último mes adeudado (AAAA-MM): el anterior al cambio de tipo. */
   hasta!: string;
   meses!: number;
+}
+
+/** Spec 019: la suspensión de un TAG o una casa. No es `suspension` (la etiqueta de SUSPENDER de la spec 017). */
+export class SuspendidoDto {
+  /** Periodo desde el que no se cobra (AAAA-MM). */
+  desde!: string;
+  /** Ya empezó (desde ≤ el periodo en curso): no cobra ni entra a la carga. */
+  vigente!: boolean;
+  /** Lo que debía al suspenderse (de pagado hasta + 1 al periodo anterior a `desde`): se conserva al reanudar; nulo si nada. */
+  adeudoPrevio!: AdeudoPrevioDto | null;
 }
 
 export class TagVistaDto {
@@ -173,6 +190,8 @@ export class TagVistaDto {
   reemplazadoPor!: TagRelacionadoDto | null;
   /** Lo que debía al dejar de cobrarse por un cambio de tipo (spec 005, R-7): solo se ve, no se cobra; nulo si no aplica. */
   adeudoPrevio!: AdeudoPrevioDto | null;
+  /** Spec 019: nulo si no está suspendido. En una privada por casa, un TAG cubierto trae la suspensión de su casa. */
+  suspendido!: SuspendidoDto | null;
   /** Solo en una privada por casa (spec 008): lo cubre la cuota de su casa (su pagado hasta es el de la casa). */
   cubiertoPorCasa?: boolean;
 }
@@ -242,6 +261,8 @@ export class CasaVistaDto {
    */
   suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   mesesAtraso!: number;
+  /** Spec 019: nulo si la casa no está suspendida. */
+  suspendido!: SuspendidoDto | null;
 }
 
 export class TitularFichaDto {

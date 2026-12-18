@@ -1,5 +1,6 @@
 import type { EntityManager } from 'typeorm';
 import type { Fecha } from '../../core/meses';
+import type { MetodoReembolso } from '../../core/reembolso';
 import type { Metodo } from '../../core/tipos';
 import type { GastoDelDiaDto } from './reportes.dto';
 
@@ -42,6 +43,20 @@ export async function gastosPorDia(m: EntityManager, privadaId: string, tz: stri
     [privadaId, desde, hasta, tz],
   );
   return filas.map((f) => ({ fecha: f.fecha, centavos: Number(f.centavos) }));
+}
+
+/**
+ * Spec 019: reembolsos por suspensión por día local y método entre `desde` y `hasta`. Un reembolso cuenta el día en que se aprobó (como
+ * en el cierre, `cierres/movimientos.ts`); no se cancela ni se edita, así que no hay estado que filtrar.
+ */
+export async function reembolsosPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
+  const filas: { fecha: string; metodo: MetodoReembolso; centavos: string }[] = await m.query(
+    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, sum(monto_centavos)::text AS centavos
+     FROM reembolsos WHERE privada_id = $1 AND ${ENTRE_DIAS}
+     GROUP BY 1, 2 ORDER BY 1, 2`,
+    [privadaId, desde, hasta, tz],
+  );
+  return filas.map((f) => ({ fecha: f.fecha, metodo: f.metodo, centavos: Number(f.centavos) }));
 }
 
 /** Productividad del día (D-2, D-11): tickets vigentes por hora de reloj local y titulares distintos atendidos. */

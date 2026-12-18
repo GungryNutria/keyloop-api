@@ -256,6 +256,13 @@ function medirResultados(doc: Doc, r: ReporteImprimible): BloquePdf {
   const sub = ['Ingresos', 'Gastos', 'Neto'];
   const t = medirTabla(doc, columnas, ['Método', ...sub, ...sub, ...sub], [
     ...r.resultados.filas.map((f) => ({ celdas: [f.metodo, ...f.celdas] })),
+    // Spec 019: la fila "– Reembolsos" (solo Neto; raya corta: Helvetica estándar no trae el signo menos) y su desglose por método en gris, antes del Total.
+    ...(r.resultados.reembolsos
+      ? [
+          { celdas: ['– Reembolsos', ...r.resultados.reembolsos.celdas] },
+          ...r.resultados.reembolsos.metodos.map((m) => ({ celdas: [`  ${m.metodo}`, ...m.celdas], estilo: 'gris' as const })),
+        ]
+      : []),
     { celdas: ['Total', ...r.resultados.total], estilo: 'total' as const },
   ]);
   const hGrupo = 2 * altoLinea(doc, true, t.tam) + 4;

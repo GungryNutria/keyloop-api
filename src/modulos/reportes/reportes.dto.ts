@@ -1,4 +1,5 @@
 import { IsISO8601, IsOptional, Matches } from 'class-validator';
+import { ReembolsoDelDiaDto } from '../cierres/cierres.dto';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 
 /**
@@ -24,13 +25,36 @@ export class FilaResultadoDto {
   total!: number;
 }
 
+/** Un método dentro de la fila "− Reembolsos" (spec 019). */
+export class ReembolsoMetodoDto {
+  metodo!: 'efectivo' | 'transferencia';
+  /** En negativo (sale dinero); 0 si en este periodo no hubo reembolsos con ese método. */
+  centavos!: number;
+}
+
+/**
+ * Fila "− Reembolsos" (spec 019), antes del Total: solo en la columna Neto, con su desglose por método. No cambia el neto de cada
+ * método; el Total la descuenta.
+ */
+export class ReembolsosResultadoDto {
+  /** Suma del periodo, en negativo (efectivo y transferencia). */
+  totalCentavos!: number;
+  /** Los métodos con algún reembolso en el año (YTD), en el orden efectivo, transferencia; los mismos en DÍA, MTD y YTD. */
+  porMetodo!: ReembolsoMetodoDto[];
+}
+
 /** `TablaConTotales` de un periodo (D-10): fila y columna de total. Nunca hay un total entre periodos. */
 export class TablaResultadosDto {
   /** Una fila por método de `metodos`, en el orden efectivo, tarjeta, transferencia. */
   filas!: FilaResultadoDto[];
-  /** `[ingresos, −gastos]` del periodo. */
+  /**
+   * Spec 019: la fila "− Reembolsos". Solo aparece si hubo reembolsos en el año (YTD), y entonces en los 3 periodos (con 0 donde no
+   * hubo); sin reembolsos la tabla es la de siempre.
+   */
+  reembolsos?: ReembolsosResultadoDto;
+  /** `[ingresos, −gastos]` del periodo (no incluyen los reembolsos). */
   totalesColumna!: number[];
-  /** Neto del periodo. */
+  /** Total del periodo: ingresos − gastos − reembolsos (efectivo y transferencia). Sin reembolsos, el neto de siempre. */
   granTotal!: number;
 }
 
@@ -69,6 +93,11 @@ export class EfectivoEnCajaDto {
   saldoInicialCentavos!: number;
   efectivoCobradoCentavos!: number;
   gastosEfectivoCentavos!: number;
+  /**
+   * Spec 019: reembolsos en efectivo del día (salen de la caja), del cierre; solo aparece si los hubo. Saldo inicial + efectivo −
+   * gastos − reembolsos − retiro = saldo calculado.
+   */
+  reembolsosEfectivoCentavos?: number;
   retiroBancoCentavos!: number;
   /** Esperado − retiro (D-1 de la 011). */
   saldoCalculadoCentavos!: number;
@@ -194,4 +223,6 @@ export class ReporteCierreDto {
   recaudacionDiaria!: RecaudacionDiariaDto;
   gastosYtdPorMes!: GastosYtdDto;
   gastosDelDia!: GastosDelDiaDto;
+  /** Spec 019: los reembolsos aprobados ese día (efectivo y transferencia), en vivo; solo el efectivo resta en "Efectivo en caja". */
+  reembolsosDelDia!: ReembolsoDelDiaDto[];
 }

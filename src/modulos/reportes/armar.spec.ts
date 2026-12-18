@@ -134,3 +134,68 @@ describe('formato del PDF: signo en décimas y dinero', () => {
     expect([porcentaje(-5), porcentaje(null), dinero(-84_000), dinero(5)]).toEqual(['-0.5 %', '—', '-$840.00', '$0.05']);
   });
 });
+
+describe('spec 019: fila "− Reembolsos" y reembolsos en efectivo en caja', () => {
+  const E = ESPERADO_F1;
+  const meta = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
+  const reembolsosPorDia = [
+    { fecha: '2026-11-10', metodo: 'transferencia' as const, centavos: 10_000 }, // solo YTD
+    { fecha: '2026-12-03', metodo: 'efectivo' as const, centavos: 5_000 }, // MTD y YTD
+    { fecha: FECHA, metodo: 'efectivo' as const, centavos: 120_000 },
+    { fecha: FECHA, metodo: 'transferencia' as const, centavos: 90_000 },
+  ];
+  const delDia = [
+    { id: 'r1', en: '2026-12-14T22:10:00.000Z', hora: '16:10', concepto: 'Suspensión del TAG 10000001', titularNombre: 'María', autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: 'efectivo' as const, montoCentavos: 120_000, ticketFolios: [1301, 1342] },
+  ];
+  const base = entradaF1();
+  const conCaja = base.efectivoEnCaja ? { ...base.efectivoEnCaja, reembolsosEfectivoCentavos: 120_000 } : null;
+  const r = armarReporte({ ...base, reembolsosPorDia, reembolsosDelDia: delDia, efectivoEnCaja: conCaja });
+
+  it('DÍA, MTD y YTD: la fila lleva el total en negativo y su desglose; el neto de cada método no cambia y el Total los descuenta', () => {
+    const casos = [['dia', E.dia, -210_000, [-120_000, -90_000]], ['mtd', E.mtd, -215_000, [-125_000, -90_000]], ['ytd', E.ytd, -225_000, [-125_000, -100_000]]] as const;
+    for (const [p, e, total, [ef, tr]] of casos) {
+      const t = r.resultados[p];
+      const ingresos = e.efectivo + e.tarjeta + e.transferencia;
+      expect(t.filas[0]).toEqual({ etiqueta: 'efectivo', valores: [e.efectivo, -e.gastos], total: e.efectivo - e.gastos });
+      expect(t.reembolsos).toEqual({ totalCentavos: total, porMetodo: [{ metodo: 'efectivo', centavos: ef }, { metodo: 'transferencia', centavos: tr }] });
+      expect([t.totalesColumna, t.granTotal]).toEqual([[ingresos, -e.gastos], ingresos - e.gastos + total]);
+    }
+    // Forma de pago y recaudación no cambian (son ingresos).
+    expect(r.formaDePago).toEqual(armarReporte(base).formaDePago);
+    expect(r.recaudacionDiaria).toEqual(armarReporte(base).recaudacionDiaria);
+    expect(r.reembolsosDelDia).toEqual(delDia);
+  });
+
+  it('solo los métodos con reembolsos en el año, con 0 en los periodos sin ellos', () => {
+    const v = armarReporte({ ...base, reembolsosPorDia: [{ fecha: '2026-11-10', metodo: 'transferencia', centavos: 10_000 }] });
+    expect([v.resultados.dia.reembolsos, v.resultados.ytd.reembolsos]).toEqual([
+      { totalCentavos: 0, porMetodo: [{ metodo: 'transferencia', centavos: 0 }] },
+      { totalCentavos: -10_000, porMetodo: [{ metodo: 'transferencia', centavos: -10_000 }] },
+    ]);
+    expect(v.resultados.dia.granTotal).toBe(armarReporte(base).resultados.dia.granTotal);
+  });
+
+  it('sin reembolsos en el año la tabla es la de siempre (sin la clave) y reembolsosDelDia va vacío', () => {
+    const v = armarReporte({ ...base, reembolsosPorDia: [] });
+    expect('reembolsos' in v.resultados.dia).toBe(false);
+    expect(v.resultados).toEqual(armarReporte(base).resultados);
+    expect(v.reembolsosDelDia).toEqual([]);
+    expect(reporteImprimible(v, meta).resultados.reembolsos).toBeNull();
+  });
+
+  it('PDF: la fila "– Reembolsos" con rayas en Ingresos y Gastos, el desglose por método, y la línea de reembolsos en efectivo en caja', () => {
+    const imp = reporteImprimible(r, meta);
+    expect(imp.resultados.reembolsos).toEqual({
+      celdas: ['—', '—', '-$2,100.00', '—', '—', '-$2,150.00', '—', '—', '-$2,250.00'],
+      metodos: [
+        { metodo: 'Efectivo', celdas: ['', '', '-$1,200.00', '', '', '-$1,250.00', '', '', '-$1,250.00'] },
+        { metodo: 'Transferencia', celdas: ['', '', '-$900.00', '', '', '-$900.00', '', '', '-$1,000.00'] },
+      ],
+    });
+    expect(imp.resultados.total[2]).toBe(dinero(E.dia.efectivo + E.dia.tarjeta + E.dia.transferencia - E.dia.gastos - 210_000));
+    expect(imp.caja.filas?.map((f) => f.etiqueta).slice(0, 5)).toEqual(['Saldo inicial', '+ Efectivo cobrado', '– Gastos en efectivo', '– Reembolsos en efectivo', '– Retiro al banco']);
+    expect(imp.caja.filas?.[3].valor).toBe('$1,200.00');
+    // discriminante: sin reembolsos en efectivo no hay línea
+    expect(reporteImprimible(armarReporte(base), meta).caja.filas?.map((f) => f.etiqueta)).not.toContain('– Reembolsos en efectivo');
+  });
+});

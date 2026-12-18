@@ -2,15 +2,15 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
-import { deltaPosterior, type ResumenCierreV1 } from '../../core/cierre';
+import { deltaPosterior, reembolsosDelResumen, reembolsosEnEfectivo, type ResumenCierre } from '../../core/cierre';
 import type { Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
-import { movimientosPosteriores } from '../cierres/movimientos';
+import { movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
-import { datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, productividadDelDia } from './consultas';
+import { datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, productividadDelDia, reembolsosPorDia } from './consultas';
 import { renderizarReporte } from './pdf/renderizador';
 import { reporteImprimible } from './pdf/reporte-imprimible';
 import type { EfectivoEnCajaDto, ReporteCierreDto } from './reportes.dto';
@@ -50,6 +50,8 @@ export class ReportesService {
     const gastos = await gastosPorDia(this.m, privadaId, tz, ytdDesde, dia);
     const prod = await productividadDelDia(this.m, privadaId, tz, dia);
     const delDia = await gastosDelDia(this.m, privadaId, tz, dia);
+    const reembolsos = await reembolsosPorDia(this.m, privadaId, tz, ytdDesde, dia);
+    const reembolsosHoy = await reembolsosDelDia(this.m, privadaId, tz, dia);
     const cierre = await this.m.findOneBy(CierreCaja, { privadaId, fecha: dia });
 
     return armarReporte({
@@ -66,6 +68,8 @@ export class ReportesService {
       clientesAtendidos: prod.clientesAtendidos,
       gastosDelDia: delDia,
       efectivoEnCaja: cierre ? await this.efectivoEnCaja(cierre, privadaId, tz) : null,
+      reembolsosPorDia: reembolsos,
+      reembolsosDelDia: reembolsosDto(reembolsosHoy),
     });
   }
 
@@ -82,7 +86,10 @@ export class ReportesService {
   }
 
   private async efectivoEnCaja(c: CierreCaja, privadaId: string, tz: string): Promise<EfectivoEnCajaDto> {
-    const resumen = c.resumen as unknown as ResumenCierreV1;
+    const resumen = c.resumen as unknown as ResumenCierre;
+    // Spec 019 (review PR #72, N1): los reembolsos en efectivo del snapshot (v2; la v1 no tiene), para que el bloque cuadre:
+    // saldo inicial + efectivo − gastos − reembolsos − retiro = saldo calculado.
+    const reembolsosEfectivo = reembolsosEnEfectivo(reembolsosDelResumen(resumen));
     const snapshot = { ticketIds: resumen.tickets.map((t) => t.id), gastoIds: resumen.gastos.map((g) => g.id), cerradoEn: c.cerradoEn };
     const delta = deltaPosterior(c.saldoCalculadoCentavos, await movimientosPosteriores(this.m, privadaId, tz, c.fecha, snapshot));
     const quien = await this.m.findOneBy(Usuario, { id: c.cerradoPor });
@@ -93,6 +100,7 @@ export class ReportesService {
       saldoInicialCentavos: c.saldoInicialCentavos,
       efectivoCobradoCentavos: c.efectivoCobradoCentavos,
       gastosEfectivoCentavos: c.gastosEfectivoCentavos,
+      ...(reembolsosEfectivo > 0 ? { reembolsosEfectivoCentavos: reembolsosEfectivo } : {}),
       retiroBancoCentavos: c.retiroBancoCentavos,
       saldoCalculadoCentavos: c.saldoCalculadoCentavos,
       ajusteSaldoCentavos: c.ajusteSaldoCentavos,

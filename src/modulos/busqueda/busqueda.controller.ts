@@ -4,6 +4,7 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { Permiso } from '../../comun/decoradores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
+import { estadoConReanudacion, reanudadoVigente, suspendidoVigente } from '../../core/suspendido';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -39,7 +40,7 @@ export class BusquedaService {
     const m = this.contexto.manager();
     const p = this.contexto.sesion().privadaActivaId as string;
     const qn = normalizarTexto(q);
-    // Spec 017 (D-3): con `estado`, solo titulares con al menos un TAG activo en Suspendido o Moroso. El filtro va en
+    // Spec 017 (D-3) y 019: con `estado`, solo titulares con al menos un TAG activo Moroso o Suspendido. El filtro va en
     // cada consulta (antes de su límite) para no perder resultados; sin texto, lista esos titulares por nombre.
     const conEstado = estado ? await this.titularesEnEstado(estado) : null;
     if (qn.length < 2) return conEstado ? this.listarEnEstado(conEstado, incluirBajas) : [];
@@ -135,18 +136,22 @@ export class BusquedaService {
 
   /**
    * Titulares de la privada activa con al menos un TAG activo hoy (en la zona de la privada) en el estado pedido:
-   * `moroso` = cualquier SUSPENDER (desde el primer corte; decisión del Chief del 2026-12-18), `suspendido` (alias
-   * deprecado) = solo la etiqueta SUSPENDIDO (primer corte).
+   * `moroso` = cualquier SUSPENDER (desde el primer corte; decisión del Chief del 2026-12-18) sin suspensión vigente;
+   * `suspendido` (spec 019, reutilizado) = con suspensión vigente (lo suspendió un supervisor o administrador).
    */
   private async titularesEnEstado(estado: EstadoBusqueda): Promise<string[]> {
     const m = this.contexto.manager();
     const p = this.contexto.sesion().privadaActivaId as string;
     const ce = await contextoEstado(m, p, this.config);
+    const vigente = 'suspendido_vigente(g.suspendido_desde, $2::date, pr.dia_inicio_periodo)';
     const etiqueta = sqlSuspension({ pagadoHasta: 'g.pagado_hasta', sinCobro: 'g.sin_cobro', hoy: '$2::date', gracia: 'pr.meses_gracia', aviso: 'pr.dias_aviso', dia: 'pr.dia_inicio_periodo', diasPagar: 'pr.dias_para_pagar' });
+    // Un reanudado en su periodo no es Moroso aunque haya pasado el corte (`reanudado_vigente`, spec 019).
+    const reanudado = 'reanudado_vigente(g.reanudado_periodo, g.pagado_hasta, $2::date, pr.dia_inicio_periodo)';
+    const condicion = estado === 'suspendido' ? vigente : `NOT ${vigente} AND NOT ${reanudado} AND (${etiqueta}) IN ('SUSPENDIDO', 'MOROSO')`;
     const filas: { titular_id: string }[] = await m.query(
       `SELECT DISTINCT g.titular_id FROM tags g JOIN privadas pr ON pr.id = g.privada_id
-       WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND (${etiqueta}) = ANY ($3::text[])`,
-      [p, ce.hoy, estado === 'moroso' ? ['SUSPENDIDO', 'MOROSO'] : ['SUSPENDIDO']],
+       WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND ${condicion}`,
+      [p, ce.hoy],
     );
     return filas.map((f) => f.titular_id);
   }
@@ -162,7 +167,10 @@ export class BusquedaService {
     return this.completar(filas.map((f) => ({ tipo: 'titular', id: f.id, titulo: f.nombre, coincide: 'estado', exacta: false, score: 0, titularId: f.id })));
   }
 
-  /** Tipo, domicilio, número de TAGs y cuántos están en SUSPENDER (y de esos, cuántos MOROSO; spec 017, D-3), por cada titular que se muestra (REQ-36). */
+  /**
+   * Tipo, domicilio, número de TAGs y cuántos están en SUSPENDER (y de esos, cuántos MOROSO; spec 017, D-3), por cada titular que se
+   * muestra (REQ-36). Spec 019: los suspendidos se cuentan aparte (`tagsSuspendidos`) y no entran en los otros dos conteos.
+   */
   private async completar(elegidos: Candidato[]): Promise<ResultadoBusquedaDto[]> {
     const m = this.contexto.manager();
     const p = this.contexto.sesion().privadaActivaId as string;
@@ -176,10 +184,12 @@ export class BusquedaService {
       const t = titulares.find((x) => x.id === c.titularId);
       const u = unidades.find((x) => x.id === t?.unidadId);
       const propios = tags.filter((x) => x.titularId === c.titularId && x.estadoAdmin !== 'cancelado');
-      const enSuspender = propios
-        .filter((x) => x.estadoAdmin === 'activo')
-        .map((x) => ({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso, diaInicio: ce.diaInicio, diasParaPagar: ce.diasParaPagar }))
-        .filter((e) => estadoCobranza(e) === 'SUSPENDER');
+      const activos = propios.filter((x) => x.estadoAdmin === 'activo');
+      const suspendidos = activos.filter((x) => suspendidoVigente(x.suspendidoDesde, ce.hoy, ce.diaInicio));
+      const enSuspender = activos
+        .filter((x) => !suspendidoVigente(x.suspendidoDesde, ce.hoy, ce.diaInicio))
+        .map((x) => ({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso, diaInicio: ce.diaInicio, diasParaPagar: ce.diasParaPagar, reanudado: reanudadoVigente(x.reanudadoPeriodo, x.pagadoHasta, ce.hoy, ce.diaInicio) }))
+        .filter((e) => estadoConReanudacion(estadoCobranza(e), e.reanudado) === 'SUSPENDER');
       return {
         tipo: c.tipo,
         id: c.id,
@@ -193,6 +203,7 @@ export class BusquedaService {
         numeroDeTags: propios.length,
         tagsEnSuspender: enSuspender.length,
         tagsMorosos: enSuspender.filter((e) => suspension(e) === 'MOROSO').length,
+        tagsSuspendidos: suspendidos.length,
       };
     });
   }

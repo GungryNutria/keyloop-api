@@ -4,8 +4,8 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import {
-  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, saldoInicialDelDia, validarFechaCierre,
-  type CifrasCierre, type ResumenCierreV1, type SaldoInicial,
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre,
+  type CifrasCierre, type ResumenCierre, type SaldoInicial,
 } from '../../core/cierre';
 import type { Fecha } from '../../core/meses';
 import { puedeAutorizar, puedeSolicitar } from '../../core/matriz';
@@ -16,7 +16,7 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreExclusivo } from '../gastos/cierre-del-dia';
 import { aplicarAjuste, cifrasDe } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto } from './cierres.dto';
-import { gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, ticketsVigentesDelDia } from './movimientos';
+import { gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsVigentesDelDia } from './movimientos';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505';
@@ -76,7 +76,7 @@ export class CierresService {
     const base = { fecha: dia, hoy, ultimoCierreFecha: ultimo?.fecha ?? null, primerCierreFecha: primero?.fecha ?? null };
 
     if (cierre) {
-      const resumen = cierre.resumen as unknown as ResumenCierreV1;
+      const resumen = cierre.resumen as unknown as ResumenCierre;
       const snapshot = { ticketIds: resumen.tickets.map((t) => t.id), gastoIds: resumen.gastos.map((g) => g.id), cerradoEn: cierre.cerradoEn };
       const delta = deltaPosterior(cierre.saldoCalculadoCentavos, await movimientosPosteriores(this.m, this.privadaId, tz, dia, snapshot));
       return {
@@ -86,6 +86,9 @@ export class CierresService {
         saldoInicial: resumen.saldoInicial,
         efectivoCobradoCentavos: cierre.efectivoCobradoCentavos,
         gastosEfectivoCentavos: cierre.gastosEfectivoCentavos,
+        reembolsosEfectivoCentavos: cierre.reembolsosEfectivoCentavos,
+        // Inmutables y sin altas después del cierre (409 `DIA_CERRADO`): se leen de la tabla, con lo que el snapshot no guarda.
+        reembolsos: reembolsosDto(await reembolsosDelDia(this.m, this.privadaId, tz, dia)),
         esperadoCentavos: cierre.esperadoCentavos,
         ticketsEfectivo: resumen.porMetodo.efectivo.tickets,
         gastosRegistrados: resumen.gastos.length,
@@ -101,9 +104,11 @@ export class CierresService {
 
     const tickets = await ticketsVigentesDelDia(this.m, this.privadaId, tz, dia);
     const gastos = await gastosRegistradosDelDia(this.m, this.privadaId, tz, dia);
+    const reembolsos = await reembolsosDelDia(this.m, this.privadaId, tz, dia);
     const efectivo = tickets.filter((t) => t.metodo === 'efectivo');
     const efectivoCobradoCentavos = efectivo.reduce((s, t) => s + t.totalCentavos, 0);
     const gastosEfectivoCentavos = gastos.reduce((s, g) => s + g.montoCentavos, 0);
+    const reembolsosEfectivoCentavos = reembolsosEnEfectivo(reembolsos);
     const fueraDeOrden = ultimo !== null && ultimo.fecha > dia;
     // Fuera de orden se muestra con el arrastre del cierre anterior a ese día, si lo hay; antes del primer cierre no hay saldo inicial.
     const desde = fueraDeOrden ? await this.ultimoCierre(dia) : ultimo;
@@ -115,7 +120,11 @@ export class CierresService {
       saldoInicial,
       efectivoCobradoCentavos,
       gastosEfectivoCentavos,
-      esperadoCentavos: saldoInicial ? saldoInicial.centavos + efectivoCobradoCentavos - gastosEfectivoCentavos : null,
+      reembolsosEfectivoCentavos,
+      reembolsos: reembolsosDto(reembolsos),
+      esperadoCentavos: saldoInicial
+        ? esperadoDelDia({ saldoInicial: saldoInicial.centavos, efectivoCobrado: efectivoCobradoCentavos, gastosEfectivo: gastosEfectivoCentavos, reembolsos }).esperado
+        : null,
       ticketsEfectivo: efectivo.length,
       gastosRegistrados: gastos.length,
       gastosCancelados: await gastosCanceladosDelDia(this.m, this.privadaId, tz, dia),
@@ -162,23 +171,28 @@ export class CierresService {
     // Una sola lectura de tickets y gastos: las sumas salen de las mismas filas que el snapshot (cuadran por construcción).
     const tickets = await ticketsVigentesDelDia(this.m, this.privadaId, tz, d.fecha);
     const gastos = await gastosRegistradosDelDia(this.m, this.privadaId, tz, d.fecha);
+    const reembolsos = await reembolsosDelDia(this.m, this.privadaId, tz, d.fecha);
     const efectivoCobrado = tickets.filter((t) => t.metodo === 'efectivo').reduce((x, t) => x + t.totalCentavos, 0);
     const gastosEfectivo = gastos.reduce((x, g) => x + g.montoCentavos, 0);
-    const esperado = saldoInicial.centavos + efectivoCobrado - gastosEfectivo;
+    const { reembolsosEfectivo, esperado } = esperadoDelDia({ saldoInicial: saldoInicial.centavos, efectivoCobrado, gastosEfectivo, reembolsos });
     if (esperado !== d.esperadoCentavos) {
       throw new ErrorApi(409, 'CIFRAS_CAMBIARON', 'Entraron movimientos mientras revisabas. Revisa las cifras nuevas antes de cerrar.', {
         detalles: { esperadoCentavos: esperado, declaradoCentavos: d.esperadoCentavos },
       });
     }
     const cifras = calcularCierre({
-      saldoInicial: saldoInicial.centavos, efectivoCobrado, gastosEfectivo, contado: d.contadoCentavos, retiroBanco: d.retiroBancoCentavos, observaciones: d.observaciones,
+      saldoInicial: saldoInicial.centavos, efectivoCobrado, gastosEfectivo, reembolsosEfectivo, contado: d.contadoCentavos, retiroBanco: d.retiroBancoCentavos, observaciones: d.observaciones,
     });
-    const resumen = construirResumen({ fecha: d.fecha, saldoInicial, cifras, tickets, gastos });
+    const resumen = construirResumen({
+      fecha: d.fecha, saldoInicial, cifras, tickets, gastos,
+      reembolsos: reembolsos.map((x) => ({ id: x.id, metodo: x.metodo, montoCentavos: x.montoCentavos, concepto: x.concepto, ticketIds: x.ticketIds })),
+    });
     let id: string;
     try {
       id = (await this.m.insert(CierreCaja, {
         empresaId: s.empresaId as string, privadaId: this.privadaId, fecha: d.fecha, creadoPor: s.usuarioId, cerradoPor: s.usuarioId,
         saldoInicialCentavos: cifras.saldoInicial, efectivoCobradoCentavos: cifras.efectivoCobrado, gastosEfectivoCentavos: cifras.gastosEfectivo,
+        reembolsosEfectivoCentavos: cifras.reembolsosEfectivo ?? 0,
         esperadoCentavos: cifras.esperado, contadoCentavos: cifras.contado, diferenciaCentavos: cifras.diferencia, retiroBancoCentavos: cifras.retiroBanco,
         saldoCalculadoCentavos: cifras.saldoCalculado, ajusteSaldoCentavos: 0, saldoAContinuarCentavos: cifras.saldoAContinuar,
         observaciones: cifras.observaciones, resumen: resumen as object,

@@ -73,6 +73,8 @@ export class ExcluidosDto {
   sin_pago!: number;
   /** 2 o más periodos de atraso al inicio de M (Q1). */
   atraso_2_o_mas!: number;
+  /** Spec 019: suspendidos al inicio de M. Las corridas guardadas antes de la 019 no lo traen: cuentan 0. */
+  suspendido!: number;
 }
 
 export class ConteosProyeccionDto {

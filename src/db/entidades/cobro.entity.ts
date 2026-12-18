@@ -186,6 +186,10 @@ export class Solicitud extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   cierreId!: string | null;
 
+  /** Solo en `suspension` (spec 019) de una casa: la unidad que se suspende al aprobar (la de un TAG va en `tagId`). */
+  @Column({ type: 'uuid', nullable: true })
+  unidadId!: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   resueltaPor!: string | null;
 
@@ -304,6 +308,10 @@ export class CierreCaja extends Operativa {
   @Column(centavos)
   gastosEfectivoCentavos!: number;
 
+  /** Spec 019: reembolsos en efectivo del día (el esperado los resta). */
+  @Column({ ...centavos, default: 0 })
+  reembolsosEfectivoCentavos!: number;
+
   @Column(centavos)
   esperadoCentavos!: number;
 
@@ -352,6 +360,53 @@ export class CierreCaja extends Operativa {
 
   @Column('jsonb')
   resumen!: object;
+}
+
+/**
+ * Reembolso al aprobar una solicitud de suspensión (spec 019, T-0 complementario): se entrega en ese momento (P2) con el método que
+ * elige quien aprueba; el efectivo sale de la caja del día (cierre 011). Solo SELECT e INSERT: no se edita ni se borra.
+ */
+@Entity('reembolsos')
+export class Reembolso extends Operativa {
+  @Column('uuid')
+  solicitudId!: string;
+
+  /** El TAG o (en una privada por casa) la casa suspendida: exactamente uno. */
+  @Column({ type: 'uuid', nullable: true })
+  tagId!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  unidadId!: string | null;
+
+  @Column(centavos)
+  montoCentavos!: number;
+
+  /** El tope: lo que sugirió el sistema al aprobar. */
+  @Column(centavos)
+  sugeridoCentavos!: number;
+
+  @Column('text')
+  metodo!: 'efectivo' | 'transferencia';
+
+  /** Los tickets de los meses reembolsados: ninguno se puede anular (409 `TICKET_CON_REEMBOLSO`). */
+  @Column('uuid', { array: true })
+  ticketIds!: string[];
+
+  /** Meses no usados (H, P], día 1. */
+  @Column('date')
+  desdeMes!: string;
+
+  @Column('date')
+  hastaMes!: string;
+
+  @Column('int')
+  meses!: number;
+
+  @Column('uuid')
+  solicitadoPor!: string;
+
+  @Column('uuid')
+  autorizoPor!: string;
 }
 
 /**

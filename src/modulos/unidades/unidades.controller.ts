@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
@@ -10,10 +10,11 @@ import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { altasAnuladas, contextoEstado, vistaTag } from '../titulares/estado-tags';
+import { aplicarSuspensionCasa, bloquearSuspensionCasa } from '../titulares/suspension';
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
 import { modalidadCobro, vistaCasa } from './casa';
-import { CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
+import { CambiarEstadoUnidadDto, CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 
@@ -86,6 +87,21 @@ export class UnidadesService {
     return { id, clave: datos.clave };
   }
 
+  /**
+   * Spec 019: reanudar la casa (privada por casa). Suspender ya no es directo: va por solicitud (`POST /unidades/:id/solicitar-suspension`)
+   * y se ejecuta al aprobarla. Bloqueo, reglas y escritura en `titulares/suspension.ts` (la unidad es la fuente y `espejarCasa` la
+   * copia a sus TAGs cubiertos en la misma transacción).
+   */
+  async cambiarEstado(id: string, d: CambiarEstadoUnidadDto): Promise<UnidadFichaDto> {
+    if (d.accion === 'suspender') {
+      if (!(await this.m.existsBy(Unidad, { id, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
+      throw new ErrorApi(422, 'SUSPENDER_CON_SOLICITUD', 'La suspensión se solicita y la aprueba un supervisor o administrador (Solicitudes).');
+    }
+    const b = await bloquearSuspensionCasa(this.m, this.privadaId, this.config, id, d.accion, d);
+    await aplicarSuspensionCasa(this.m, this.bitacora, this.privadaId, b, d.accion, { usuarioId: this.contexto.sesion().usuarioId });
+    return this.ficha(id);
+  }
+
   /** REQ-113: los titulares de la unidad con sus TAGs y su estado de cobranza. */
   async ficha(id: string): Promise<UnidadFichaDto> {
     const u = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
@@ -129,6 +145,15 @@ export class UnidadesController {
   @ApiOkResponse({ type: UnidadFichaDto })
   ficha(@Param('id', ParseUUIDPipe) id: string): Promise<UnidadFichaDto> {
     return this.unidades.ficha(id);
+  }
+
+  /** Spec 019: `suspender` / `reanudar` la casa (privada por casa); mismo permiso que el estado de un TAG. */
+  @Post(':id/estado')
+  @HttpCode(200)
+  @Permiso('tag.estadoAdmin')
+  @ApiOkResponse({ type: UnidadFichaDto })
+  estado(@Param('id', ParseUUIDPipe) id: string, @Body() d: CambiarEstadoUnidadDto): Promise<UnidadFichaDto> {
+    return this.unidades.cambiarEstado(id, d);
   }
 
   @Patch(':id')
