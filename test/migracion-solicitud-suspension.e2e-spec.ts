@@ -45,7 +45,7 @@ describe('migración solicitud de suspensión (spec 019, T-0 complementario)', (
     db.query(
       `INSERT INTO cierres_caja (empresa_id, privada_id, fecha, saldo_inicial_centavos, efectivo_cobrado_centavos, gastos_efectivo_centavos, reembolsos_efectivo_centavos, esperado_centavos,
          contado_centavos, diferencia_centavos, retiro_banco_centavos, saldo_calculado_centavos, saldo_a_continuar_centavos, cerrado_por, resumen)
-       VALUES ($1, $2, $3, 1000, 0, 0, $4, 1000 - $4, 1000 - $4, 0, 0, 1000 - $4, 1000 - $4, $5, jsonb_build_object('version', $6::int))`,
+       VALUES ($1, $2, $3, 1000, 0, 0, $4::bigint, 1000 - $4::bigint, 1000 - $4::bigint, 0, 0, 1000 - $4::bigint, 1000 - $4::bigint, $5, jsonb_build_object('version', $6::int))`,
       [empresa, norte, fecha, reembolsos, admin, version],
     );
 
