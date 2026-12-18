@@ -5,6 +5,7 @@ import { adeudoPrevio } from '../../core/conversion';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
 import { noReactivable } from '../../core/reactivar';
+import { vistaSuspendido } from '../../core/suspendido';
 import { Privada, Tag, Ticket, Vehiculo } from '../../db/entidades';
 import { In } from 'typeorm';
 import type { TagVistaDto } from './titulares.dto';
@@ -63,6 +64,7 @@ export function vistaTag(
     reemplazaA: rel(t.reponeATagId ? relacionados.find((x) => x.id === t.reponeATagId) : undefined),
     reemplazadoPor: rel(reemplazadoPor),
     adeudoPrevio: t.sinCobro ? adeudoPrevio(t.pagadoHasta, t.sinCobroDesde, c.diaInicio) : null,
+    suspendido: vistaSuspendido(t.suspendidoDesde, t.pagadoHasta, c.hoy, c.diaInicio),
     // Spec 008: solo se manda en cobro por casa; en por TAG la vista queda igual.
     ...(cubiertoPorCasa === undefined ? {} : { cubiertoPorCasa }),
   };

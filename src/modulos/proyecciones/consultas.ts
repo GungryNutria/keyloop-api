@@ -25,13 +25,19 @@ export interface FilaLeida extends FilaProyeccion {
 const aMes = (fecha: string | null): Mes | null => (fecha === null ? null : normalizarMes(fecha));
 
 /**
+ * Spec 019: suspendido al inicio de M. `$2` es `inicioPeriodo(M, D)`, así que con día 1 su periodo es M: la misma regla que
+ * `core/suspendido#suspendidoVigente(desde, inicio, D)` (desde es día 1 y M empieza el día D de su mes).
+ */
+const SUSPENDIDO_EN_M = (columna: string): string => `suspendido_vigente(${columna}, CAST($2 AS date), 1)`;
+
+/**
  * `por_tag`: un TAG de titular residente por fila (R-2; varias tarjetas o domicilios = varias filas). Pagado al inicio de M (D-1):
  * el `pagado_hasta_anterior` del primer renglón `mensual|anual` de un ticket vigente en la ventana de M (aunque sea nulo: era su
  * primer pago) o, si no pagó en M, el `pagado_hasta` actual.
  */
 export async function filasPorTag(m: EntityManager, privadaId: string, inicio: Fecha, fin: Fecha, tz: string): Promise<FilaLeida[]> {
-  const filas: { id: string; clave: string; unidad: string | null; estado_admin: EstadoAdmin; sin_cobro: boolean; pagado_inicio: string | null }[] = await m.query(
-    `SELECT g.id, g.numero AS clave, u.clave AS unidad, g.estado_admin, g.sin_cobro,
+  const filas: { id: string; clave: string; unidad: string | null; estado_admin: EstadoAdmin; sin_cobro: boolean; suspendido: boolean; pagado_inicio: string | null }[] = await m.query(
+    `SELECT g.id, g.numero AS clave, u.clave AS unidad, g.estado_admin, g.sin_cobro, ${SUSPENDIDO_EN_M('g.suspendido_desde')} AS suspendido,
        (CASE WHEN v.tag_id IS NOT NULL THEN v.anterior ELSE g.pagado_hasta END)::text AS pagado_inicio
      FROM tags g
      JOIN titulares ti ON ti.id = g.titular_id AND ti.tipo = 'residente'
@@ -46,7 +52,7 @@ export async function filasPorTag(m: EntityManager, privadaId: string, inicio: F
      ORDER BY g.numero`,
     [privadaId, inicio, fin, tz],
   );
-  return filas.map((f) => ({ id: f.id, clave: f.clave, unidad: f.unidad, estadoAdmin: f.estado_admin, sinCobro: f.sin_cobro, pagadoInicio: aMes(f.pagado_inicio) }));
+  return filas.map((f) => ({ id: f.id, clave: f.clave, unidad: f.unidad, estadoAdmin: f.estado_admin, sinCobro: f.sin_cobro, suspendido: f.suspendido, pagadoInicio: aMes(f.pagado_inicio) }));
 }
 
 /**
@@ -56,8 +62,8 @@ export async function filasPorTag(m: EntityManager, privadaId: string, inicio: F
  * `unidades.pagado_hasta` actual.
  */
 export async function filasPorCasa(m: EntityManager, privadaId: string, inicio: Fecha, fin: Fecha, tz: string): Promise<FilaLeida[]> {
-  const filas: { id: string; clave: string; estado_admin: EstadoAdmin; pagado_inicio: string | null }[] = await m.query(
-    `SELECT u.id, u.clave,
+  const filas: { id: string; clave: string; estado_admin: EstadoAdmin; suspendido: boolean; pagado_inicio: string | null }[] = await m.query(
+    `SELECT u.id, u.clave, ${SUSPENDIDO_EN_M('u.suspendida_desde')} AS suspendido,
        CASE WHEN bool_or(g.estado_admin = 'activo') THEN 'activo' ELSE 'pendiente_activar' END AS estado_admin,
        (CASE WHEN v.unidad_id IS NOT NULL THEN v.anterior ELSE u.pagado_hasta END)::text AS pagado_inicio
      FROM unidades u
@@ -70,11 +76,11 @@ export async function filasPorCasa(m: EntityManager, privadaId: string, inicio: 
        ORDER BY r.unidad_id, t.creado_en, t.folio
      ) v ON v.unidad_id = u.id
      WHERE u.privada_id = $1
-     GROUP BY u.id, u.clave, u.pagado_hasta, v.unidad_id, v.anterior
+     GROUP BY u.id, u.clave, u.pagado_hasta, u.suspendida_desde, v.unidad_id, v.anterior
      ORDER BY u.clave`,
     [privadaId, inicio, fin, tz],
   );
-  return filas.map((f) => ({ id: f.id, clave: f.clave, unidad: f.clave, estadoAdmin: f.estado_admin, sinCobro: false, pagadoInicio: aMes(f.pagado_inicio) }));
+  return filas.map((f) => ({ id: f.id, clave: f.clave, unidad: f.clave, estadoAdmin: f.estado_admin, sinCobro: false, suspendido: f.suspendido, pagadoInicio: aMes(f.pagado_inicio) }));
 }
 
 /**

@@ -1054,6 +1054,46 @@
         ]
       }
     },
+    "/api/v1/unidades/{id}/estado": {
+      "post": {
+        "operationId": "UnidadesController_estado_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarEstadoUnidadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnidadFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Unidades"
+        ]
+      }
+    },
     "/api/v1/titulares": {
       "post": {
         "operationId": "TitularesController_crear_v1",
@@ -4473,6 +4513,31 @@
           "meses"
         ]
       },
+      "SuspendidoDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "vigente": {
+            "type": "boolean"
+          },
+          "adeudoPrevio": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdeudoPrevioDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "desde",
+          "vigente",
+          "adeudoPrevio"
+        ]
+      },
       "TagVistaDto": {
         "type": "object",
         "properties": {
@@ -4570,6 +4635,15 @@
               }
             ]
           },
+          "suspendido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SuspendidoDto"
+              }
+            ]
+          },
           "cubiertoPorCasa": {
             "type": "boolean"
           }
@@ -4589,7 +4663,8 @@
           "bajaEn",
           "reemplazaA",
           "reemplazadoPor",
-          "adeudoPrevio"
+          "adeudoPrevio",
+          "suspendido"
         ]
       },
       "TitularEnUnidadDto": {
@@ -4655,6 +4730,15 @@
           },
           "mesesAtraso": {
             "type": "number"
+          },
+          "suspendido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SuspendidoDto"
+              }
+            ]
           }
         },
         "required": [
@@ -4663,7 +4747,8 @@
           "pagadoHasta",
           "estadoCobranza",
           "suspension",
-          "mesesAtraso"
+          "mesesAtraso",
+          "suspendido"
         ]
       },
       "UnidadFichaDto": {
@@ -4702,6 +4787,29 @@
           "edificio",
           "interior",
           "titulares"
+        ]
+      },
+      "CambiarEstadoUnidadDto": {
+        "type": "object",
+        "properties": {
+          "accion": {
+            "type": "string",
+            "enum": [
+              "suspender",
+              "reanudar"
+            ]
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "desde": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          }
+        },
+        "required": [
+          "accion"
         ]
       },
       "EditarUnidadDto": {
@@ -5490,12 +5598,18 @@
             "enum": [
               "cancelar",
               "activar",
-              "reactivar"
+              "reactivar",
+              "suspender",
+              "reanudar"
             ]
           },
           "motivo": {
             "type": "string",
             "maxLength": 300
+          },
+          "desde": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
           }
         },
         "required": [
@@ -5651,6 +5765,7 @@
           "motivo": {
             "type": "string",
             "enum": [
+              "SUSPENDIDO",
               "SIN_COBRO",
               "CANCELADO",
               "PENDIENTE_ACTIVAR",
@@ -6843,8 +6958,8 @@
               "titular",
               "ticket",
               "unidad",
-              "vehiculo",
               "tag",
+              "vehiculo",
               "marbete"
             ]
           },
@@ -6884,6 +6999,9 @@
           },
           "tagsMorosos": {
             "type": "number"
+          },
+          "tagsSuspendidos": {
+            "type": "number"
           }
         },
         "required": [
@@ -6898,7 +7016,8 @@
           "domicilio",
           "numeroDeTags",
           "tagsEnSuspender",
-          "tagsMorosos"
+          "tagsMorosos",
+          "tagsSuspendidos"
         ]
       },
       "RespuestaBusquedaDto": {
@@ -9767,6 +9886,9 @@
           },
           "atraso_2_o_mas": {
             "type": "number"
+          },
+          "suspendido": {
+            "type": "number"
           }
         },
         "required": [
@@ -9775,7 +9897,8 @@
           "pendiente_activar",
           "sin_cobro",
           "sin_pago",
-          "atraso_2_o_mas"
+          "atraso_2_o_mas",
+          "suspendido"
         ]
       },
       "ConteosProyeccionDto": {

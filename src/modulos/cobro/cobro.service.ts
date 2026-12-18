@@ -9,6 +9,7 @@ import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
+import { suspendidoVigente } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
 import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
@@ -114,18 +115,21 @@ export class CobroService {
     const tipo = titular.tipo as TipoTitular;
     // Spec 008 (R-5): en cobro por casa, los TAGs que cubre la casa no se proponen por TAG; se propone la cuota de la casa.
     const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));
+    // Spec 019: un TAG suspendido (o cubierto por una casa suspendida, que se le espeja) no se propone.
+    const suspendidos = new Set(tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio)).map((t) => t.id));
     const items = proponerCobro(
-      tags.filter((t) => !cubiertos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
+      tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
       { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar },
     );
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
-      const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
+      const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : suspendidos.has(t.id) ? 'SUSPENDIDO'
+        : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
       return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
     });
     const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
       ? await this.m.findOneBy(Unidad, { id: titular.unidadId, privadaId: this.privadaId })
       : null;
-    const cuota = unidad ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
+    const cuota = unidad && !suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio) ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
     return {
       titularId,
       nombre: titular.nombre,
@@ -259,6 +263,20 @@ export class CobroService {
         tags.set(refAlta(i), { numero: conNumero(x.numero) ? x.numero : null, tag: { tagId: refAlta(i), titularId: titularId ?? 'alta', tipoTitular, pagadoHasta: null, sinCobro, estadoAdmin: 'activo', ...(cubierto ? { cubiertoPorCasa: true } : {}) } });
       }
     });
+
+    // 3b. Spec 019: un TAG suspendido no se cobra ni se repone hasta reanudarlo (422 `TAG_SUSPENDIDO`; si lo cubre su casa,
+    // `CASA_SUSPENDIDA`). No se reanuda solo.
+    const suspendido = (tagId: string | null | undefined): void => {
+      const t = tagId ? existentes.find((x) => x.id === tagId) : undefined;
+      if (!t || !suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio)) return;
+      if (tags.get(t.id)?.tag.cubiertoPorCasa) throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { tagId: t.id } });
+      throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${t.numero} está suspendido: reanúdalo antes de cobrarlo.`, { detalles: { tagId: t.id } });
+    };
+    for (const r of d.renglones) suspendido(r.tagId);
+    for (const r of reposDto) suspendido(r.tagAnteriorId);
+    if (d.cuotaCasa && casa && suspendidoVigente(casa.unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio)) {
+      throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { unidadId: casa.unidad.id } });
+    }
 
     // 4. Renglones.
     const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);

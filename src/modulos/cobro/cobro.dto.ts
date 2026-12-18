@@ -249,8 +249,11 @@ export class PropuestaRenglonDto {
 export class AvisoPropuestaDto {
   tagId!: string;
   numero!: string;
-  /** `CUBIERTO_POR_CASA` (spec 008): lo cubre la cuota de la casa (ver `cuotaCasa`); no se cobra por TAG. `SACADO` ya no existe (spec 017, D-8). */
-  motivo!: 'SIN_COBRO' | 'CANCELADO' | 'PENDIENTE_ACTIVAR' | 'CUBIERTO_POR_CASA';
+  /**
+   * `CUBIERTO_POR_CASA` (spec 008): lo cubre la cuota de la casa (ver `cuotaCasa`); no se cobra por TAG. `SACADO` ya no existe (spec 017, D-8).
+   * `SUSPENDIDO` (spec 019): el TAG o su casa están suspendidos; no se cobra hasta reanudar (y con la casa suspendida no hay `cuotaCasa`).
+   */
+  motivo!: 'SIN_COBRO' | 'CANCELADO' | 'PENDIENTE_ACTIVAR' | 'CUBIERTO_POR_CASA' | 'SUSPENDIDO';
 }
 
 /** Cuota de la casa propuesta (spec 008, R-5): misma regla que la mensualidad de un TAG. */

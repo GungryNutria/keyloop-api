@@ -6,9 +6,10 @@ import { ErrorApi } from '../../comun/error-api';
 import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { cubiertoPorCasa } from '../../core/casa';
-import { pagadoHastaAlReconvertir } from '../../core/conversion';
+import { pagadoHastaAlReanudar, pagadoHastaAlReconvertir } from '../../core/conversion';
 import { rechazoReactivar } from '../../core/reactivar';
-import { normalizarMes } from '../../core/meses';
+import { normalizarMes, periodoDe } from '../../core/meses';
+import { rechazoSuspension } from '../../core/suspendido';
 import { sinCobroDeTipo } from '../../core/precios';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -398,6 +399,8 @@ export class TitularesService {
     await this.m.update(Titular, { id }, { estado: 'baja', motivoBaja: d.motivo, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     const tags = await this.m.find(Tag, { where: { titularId: id } });
     for (const tag of tags.filter((x) => x.estadoAdmin !== 'cancelado')) {
+      // Spec 019 (P4): un TAG suspendido se reanuda antes de cancelarse; los meses suspendidos no se cobran.
+      if (tag.suspendidoDesde) await this.reanudarTag(tag, `Baja del titular: ${d.motivo}`);
       await this.m.update(Tag, { id: tag.id }, { estadoAdmin: 'cancelado', motivoEstado: `Baja del titular: ${d.motivo}`, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
       await this.bitacora.registrar({ entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'cancelar', antes: { estadoAdmin: tag.estadoAdmin }, despues: { estadoAdmin: 'cancelado' }, motivo: `Baja del titular: ${d.motivo}` });
     }
@@ -496,10 +499,20 @@ export class TitularesService {
   private async espejarTitular(titularId: string, unidadId: string, yaRegistrados: string[], motivo: string | null): Promise<void> {
     for (const c of await espejarCasa(this.m, this.privadaId, [unidadId], this.contexto.sesion().usuarioId, titularId)) {
       if (yaRegistrados.includes(c.tagId)) continue;
-      await this.bitacora.registrar({
-        entidad: 'tag', entidadId: c.tagId, privadaId: this.privadaId, accion: 'espejar_casa', motivo,
-        antes: { pagadoHasta: c.antes ? normalizarMes(c.antes) : null }, despues: { pagadoHasta: c.despues ? normalizarMes(c.despues) : null, unidadId },
-      });
+      const mes = (x: string | null) => (x ? normalizarMes(x) : null);
+      if (c.antes !== c.despues) {
+        await this.bitacora.registrar({
+          entidad: 'tag', entidadId: c.tagId, privadaId: this.privadaId, accion: 'espejar_casa', motivo,
+          antes: { pagadoHasta: mes(c.antes) }, despues: { pagadoHasta: mes(c.despues), unidadId },
+        });
+      }
+      // Spec 019: también toma la suspensión de su casa (p. ej. al cambiarse a una casa suspendida).
+      if (c.suspendidoAntes !== c.suspendidoDespues) {
+        await this.bitacora.registrar({
+          entidad: 'tag', entidadId: c.tagId, privadaId: this.privadaId, accion: c.suspendidoDespues ? 'suspender' : 'reanudar', motivo,
+          antes: { suspendidoDesde: mes(c.suspendidoAntes) }, despues: { suspendidoDesde: mes(c.suspendidoDespues), unidadId },
+        });
+      }
     }
   }
 
@@ -612,6 +625,7 @@ export class TitularesService {
   /** REQ-28: cancelar o activar (y, spec 017, reactivar), con motivo; queda en la bitácora (historial del TAG). Sacar y reintegrar ya no existen (D-8). */
   async cambiarEstado(id: string, d: CambiarEstadoTagDto): Promise<TagVistaDto> {
     if (d.accion === 'reactivar') return this.reactivar(id, d.motivo);
+    if (d.accion === 'suspender' || d.accion === 'reanudar') return this.suspension(id, d.accion, d);
     const tag = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
     if (!tag) throw NO_ENCONTRADO();
     if (!lleno(d.motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de estado necesita un motivo.');
@@ -620,6 +634,8 @@ export class TitularesService {
     if (!validas[d.accion].includes(tag.estadoAdmin)) {
       throw new ErrorApi(422, 'TRANSICION_INVALIDA', `No se puede ${d.accion} un TAG que está ${tag.estadoAdmin}.`, { detalles: { estadoAdmin: tag.estadoAdmin, accion: d.accion } });
     }
+    // Spec 019 (P4): cancelar un suspendido primero lo reanuda; los meses suspendidos no se cobran.
+    if (d.accion === 'cancelar' && tag.suspendidoDesde) await this.reanudarTag(tag, `Cancelación: ${d.motivo.trim()}`);
     const s = this.contexto.sesion();
     await this.m.update(Tag, { id }, { estadoAdmin: hacia, motivoEstado: d.motivo, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({ entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: d.accion, antes: { estadoAdmin: tag.estadoAdmin }, despues: { estadoAdmin: hacia }, motivo: d.motivo });
@@ -670,6 +686,65 @@ export class TitularesService {
     });
     if (casa) await this.espejarTitular(titular.id, casa.id, [], texto);
     return this.vistaDe(id);
+  }
+
+  /**
+   * Spec 019: suspender o reanudar un TAG. Se suspende en el momento (desde = periodo en curso H, sin `pagado_hasta` tocado); al
+   * reanudar, `pagadoHastaAlReanudar`. Un TAG que cubre su casa se suspende en la casa (422 `SUSPENDER_POR_CASA`). Candados en el
+   * orden global, como `reactivar`: privada FOR SHARE → titular FOR SHARE → casa FOR SHARE (si aplica) → TAG FOR UPDATE.
+   */
+  private async suspension(id: string, accion: 'suspender' | 'reanudar', d: CambiarEstadoTagDto): Promise<TagVistaDto> {
+    await modalidadBloqueada(this.m, this.privadaId);
+    const previo = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
+    if (!previo) throw NO_ENCONTRADO();
+    const titular = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: previo.titularId, p: this.privadaId }).getOneOrFail();
+    const casa = await this.casaParaEspejo(titular.tipo, titular.estado, titular.unidadId);
+    const tag = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
+    const ce = await contextoEstado(this.m, this.privadaId, this.config);
+    const h = periodoDe(ce.hoy, ce.diaInicio);
+    const rechazo = rechazoSuspension({ accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: tag.suspendidoDesde });
+    if (rechazo?.codigo === 'MOTIVO_REQUERIDO') throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje);
+    if (rechazo?.codigo === 'VALIDACION') {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
+    }
+    if (casa && cubiertoPorCasa('por_unidad', { tipoTitular: titular.tipo as TipoTitularDto, titularActivo: true, unidadId: casa.id, sinCobro: tag.sinCobro, estadoAdmin: tag.estadoAdmin as 'activo' })) {
+      throw new ErrorApi(422, 'SUSPENDER_POR_CASA', 'Este TAG lo cubre la cuota de su casa: se suspende o reanuda en la casa.', { detalles: { unidadId: casa.id } });
+    }
+    if (accion === 'suspender') {
+      if (titular.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede suspender su TAG.');
+      if (tag.estadoAdmin !== 'activo' || tag.sinCobro) {
+        const porque = tag.sinCobro ? 'no se cobra' : `está ${tag.estadoAdmin}`;
+        throw new ErrorApi(422, 'TRANSICION_INVALIDA', `No se puede suspender un TAG que ${porque}.`, { detalles: { estadoAdmin: tag.estadoAdmin, accion } });
+      }
+    }
+    if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, { detalles: { estadoAdmin: tag.estadoAdmin, accion } });
+    const motivo = (d.motivo as string).trim();
+    if (accion === 'reanudar') {
+      await this.reanudarTag(tag, motivo, h);
+    } else {
+      await this.m.update(Tag, { id }, { suspendidoDesde: `${h}-01`, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+      await this.bitacora.registrar({
+        entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: 'suspender', motivo,
+        antes: { suspendidoDesde: null, pagadoHasta: tag.pagadoHasta ? normalizarMes(tag.pagadoHasta) : null }, despues: { suspendidoDesde: h },
+      });
+    }
+    return this.vistaDe(id);
+  }
+
+  /** Spec 019: quita la suspensión del TAG con `pagadoHastaAlReanudar` y lo deja en la bitácora. Quien llama ya tiene el TAG. */
+  private async reanudarTag(tag: Tag, motivo: string, periodoHoy?: string): Promise<void> {
+    const desde = tag.suspendidoDesde as string;
+    let h = periodoHoy;
+    if (!h) {
+      const ce = await contextoEstado(this.m, this.privadaId, this.config);
+      h = periodoDe(ce.hoy, ce.diaInicio);
+    }
+    const pagadoHasta = pagadoHastaAlReanudar(tag.pagadoHasta, desde, h);
+    await this.m.update(Tag, { id: tag.id }, { pagadoHasta: `${pagadoHasta}-01`, suspendidoDesde: null, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    await this.bitacora.registrar({
+      entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'reanudar', motivo,
+      antes: { suspendidoDesde: normalizarMes(desde), pagadoHasta: tag.pagadoHasta ? normalizarMes(tag.pagadoHasta) : null }, despues: { suspendidoDesde: null, pagadoHasta },
+    });
   }
 
   async historial(id: string): Promise<HistorialTagDto[]> {

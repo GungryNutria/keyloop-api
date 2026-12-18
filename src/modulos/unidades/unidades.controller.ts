@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
@@ -11,9 +11,12 @@ import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { altasAnuladas, contextoEstado, vistaTag } from '../titulares/estado-tags';
 import { cubiertoPorCasa } from '../../core/casa';
+import { pagadoHastaAlReanudar } from '../../core/conversion';
+import { normalizarMes, periodoDe } from '../../core/meses';
+import { rechazoSuspension } from '../../core/suspendido';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
-import { modalidadCobro, vistaCasa } from './casa';
-import { CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
+import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from './casa';
+import { CambiarEstadoUnidadDto, CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 
@@ -86,6 +89,51 @@ export class UnidadesService {
     return { id, clave: datos.clave };
   }
 
+  /**
+   * Spec 019: suspender o reanudar la casa (privada por casa). La unidad es la fuente (`suspendida_desde`, y `pagado_hasta` al
+   * reanudar, con `pagadoHastaAlReanudar`) y `espejarCasa` lo copia a sus TAGs cubiertos en la misma transacción. Candados: privada
+   * FOR SHARE → unidad FOR NO KEY UPDATE → TAGs cubiertos FOR UPDATE ORDER BY id (`bloquearCasa` 'escribir', como el cobro).
+   * Bitácora: la unidad y cada TAG cubierto (así sale en el historial de cada titular).
+   */
+  async cambiarEstado(id: string, d: CambiarEstadoUnidadDto): Promise<UnidadFichaDto> {
+    if ((await modalidadBloqueada(this.m, this.privadaId)) !== 'por_unidad') {
+      if (!(await this.m.existsBy(Unidad, { id, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
+      throw new ErrorApi(422, 'SUSPENDER_POR_TAG', 'Esta privada cobra por TAG: se suspende cada TAG.');
+    }
+    const bloqueada = await bloquearCasa(this.m, this.privadaId, id, 'escribir');
+    if (!bloqueada) throw NO_ENCONTRADO();
+    const { unidad, tags } = bloqueada;
+    const ce = await contextoEstado(this.m, this.privadaId, this.config);
+    const h = periodoDe(ce.hoy, ce.diaInicio);
+    const rechazo = rechazoSuspension({ accion: d.accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: unidad.suspendidaDesde });
+    if (rechazo?.codigo === 'VALIDACION') {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
+    }
+    if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, rechazo.codigo === 'TRANSICION_INVALIDA' ? { detalles: { accion: d.accion } } : {});
+    const motivo = (d.motivo as string).trim();
+    const s = this.contexto.sesion();
+    const mes = (x: string | null) => (x ? normalizarMes(x) : null);
+    const antes = { suspendidaDesde: mes(unidad.suspendidaDesde), pagadoHasta: mes(unidad.pagadoHasta) };
+    const despues = d.accion === 'suspender'
+      ? { suspendidaDesde: h, pagadoHasta: antes.pagadoHasta }
+      : { suspendidaDesde: null, pagadoHasta: pagadoHastaAlReanudar(unidad.pagadoHasta, unidad.suspendidaDesde as string, h) };
+    await this.m.update(Unidad, { id }, {
+      suspendidaDesde: despues.suspendidaDesde ? `${despues.suspendidaDesde}-01` : null, pagadoHasta: despues.pagadoHasta ? `${despues.pagadoHasta}-01` : null,
+      actualizadoEn: new Date(), actualizadoPor: s.usuarioId,
+    });
+    await this.bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId: this.privadaId, accion: d.accion, motivo, antes, despues });
+    const cambios = await espejarCasa(this.m, this.privadaId, [id], s.usuarioId);
+    for (const t of tags) {
+      const c = cambios.find((x) => x.tagId === t.id);
+      await this.bitacora.registrar({
+        entidad: 'tag', entidadId: t.id, privadaId: this.privadaId, accion: d.accion, motivo,
+        antes: c ? { suspendidoDesde: mes(c.suspendidoAntes), pagadoHasta: mes(c.antes) } : { suspendidoDesde: despues.suspendidaDesde, pagadoHasta: mes(t.pagadoHasta) },
+        despues: { suspendidoDesde: despues.suspendidaDesde, pagadoHasta: despues.pagadoHasta, unidadId: id, clave: unidad.clave },
+      });
+    }
+    return this.ficha(id);
+  }
+
   /** REQ-113: los titulares de la unidad con sus TAGs y su estado de cobranza. */
   async ficha(id: string): Promise<UnidadFichaDto> {
     const u = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
@@ -129,6 +177,15 @@ export class UnidadesController {
   @ApiOkResponse({ type: UnidadFichaDto })
   ficha(@Param('id', ParseUUIDPipe) id: string): Promise<UnidadFichaDto> {
     return this.unidades.ficha(id);
+  }
+
+  /** Spec 019: `suspender` / `reanudar` la casa (privada por casa); mismo permiso que el estado de un TAG. */
+  @Post(':id/estado')
+  @HttpCode(200)
+  @Permiso('tag.estadoAdmin')
+  @ApiOkResponse({ type: UnidadFichaDto })
+  estado(@Param('id', ParseUUIDPipe) id: string, @Body() d: CambiarEstadoUnidadDto): Promise<UnidadFichaDto> {
+    return this.unidades.cambiarEstado(id, d);
   }
 
   @Patch(':id')

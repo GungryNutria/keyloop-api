@@ -29,6 +29,7 @@ const campos = (x: unknown): string => Object.keys(objeto(x)).map((k) => CAMPOS[
 const texto = (x: unknown): string => (typeof x === 'string' || typeof x === 'number' ? String(x) : '');
 const TIPOS: Record<string, string> = { residente: 'Residente', proveedor: 'Proveedor', escolar: 'Escolar', visita_programada: 'Visita programada', personal_especial: 'Personal especial' };
 const tipo = (x: unknown): string => TIPOS[texto(x)] ?? texto(x);
+const porCasa = (d: Record<string, unknown>): string => (texto(d.clave) ? ` (casa ${texto(d.clave)})` : d.unidadId ? ' (por su casa)' : '');
 
 export function tipoDeEntidad(entidad: string): TipoMovimiento | null {
   switch (entidad) {
@@ -72,6 +73,9 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
         if (f.motivo === 'reposición') return `TAG ${numero}: cancelado por reposición`;
         return antes.estadoAdmin === 'sacado' ? `TAG ${numero}: cancelado (era SACADO)` : `TAG ${numero}: cancelado`; // spec 017: la migración fin-sacado
       case 'reactivar': return `TAG ${numero}: reactivado`; // spec 017, S-4
+      // Spec 019: por TAG o por su casa (`despues.clave`, o `despues.unidadId` cuando lo espeja un cambio de casa).
+      case 'suspender': return `TAG ${numero}: suspendido${porCasa(despues)}`;
+      case 'reanudar': return `TAG ${numero}: reanudado${porCasa(despues)}${texto(despues.pagadoHasta) ? `, pagado hasta ${texto(despues.pagadoHasta)}` : ''}`;
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
       case 'convertir': return `TAG ${numero}: ${despues.sinCobro ? 'deja de cobrarse' : 'vuelve a cobrarse'} por cambio de tipo`;
