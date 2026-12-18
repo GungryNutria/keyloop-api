@@ -2,6 +2,7 @@ import type { EntityManager } from 'typeorm';
 import type { DiaSinCerrar, GastoDelCierre, MovimientoPosteriorEntrada, ReembolsoDelCierre, TicketDelCierre } from '../../core/cierre';
 import type { Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
+import type { CierreDiaDto } from './cierres.dto';
 
 /**
  * Consultas del dinero de un día local de la privada (spec 011, D-8), reutilizables por el reporte de cierre (012) y la 014.
@@ -152,4 +153,11 @@ export async function movimientosPosteriores(
     ...tickets.map((t) => ({ tipo: t.tipo, folio: t.folio === null ? null : Number(t.folio), metodo: t.metodo, montoCentavos: Number(t.monto), en: t.en.toISOString(), hora: t.hora })),
     ...gastos.map((g) => ({ tipo: 'gasto_cancelado' as const, folio: Number(g.folio), metodo: null, montoCentavos: Number(g.monto), en: g.en.toISOString(), hora: g.hora })),
   ];
+}
+
+/** Los reembolsos del día como los muestran el corte y el reporte 012. */
+export function reembolsosDto(xs: readonly ReembolsoDelDia[]): CierreDiaDto['reembolsos'] {
+  return xs.map((x) => ({
+    id: x.id, en: x.en, hora: x.hora, concepto: x.concepto, titularNombre: x.titularNombre, autorizoPor: x.autorizoPor, metodo: x.metodo, montoCentavos: x.montoCentavos, ticketFolios: x.ticketFolios,
+  }));
 }

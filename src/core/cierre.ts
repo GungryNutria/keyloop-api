@@ -192,7 +192,8 @@ export function saldoInicialDelDia(fecha: Fecha, origen: OrigenSaldoInicial): Sa
     derivadoNoNegativo('diasSinCerrar.reembolsosEfectivo', reembolsos);
     return {
       fecha: d.fecha, efectivoCentavos: d.efectivoCobrado, gastosCentavos: d.gastosEfectivo, ...(reembolsos > 0 ? { reembolsosCentavos: reembolsos } : {}),
-      netoCentavos: d.efectivoCobrado - d.gastosEfectivo - reembolsos,
+      // Review PR #72 (N5): la misma fórmula que el esperado, con saldo inicial 0: el neto del día es lo que el día movió en la caja.
+      netoCentavos: formulaEsperado(0, d.efectivoCobrado, d.gastosEfectivo, reembolsos),
     };
   });
   const centavos = diasSinCerrar.reduce((s, d) => s + d.netoCentavos, ultimoCierre.saldoAContinuar);

@@ -16,7 +16,7 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreExclusivo } from '../gastos/cierre-del-dia';
 import { aplicarAjuste, cifrasDe } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto } from './cierres.dto';
-import { gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, ticketsVigentesDelDia, type ReembolsoDelDia } from './movimientos';
+import { gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsVigentesDelDia } from './movimientos';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505';
@@ -272,10 +272,4 @@ export class CierresService {
         : null,
     };
   }
-}
-
-function reembolsosDto(xs: readonly ReembolsoDelDia[]): CierreDiaDto['reembolsos'] {
-  return xs.map((x) => ({
-    id: x.id, en: x.en, hora: x.hora, concepto: x.concepto, titularNombre: x.titularNombre, autorizoPor: x.autorizoPor, metodo: x.metodo, montoCentavos: x.montoCentavos, ticketFolios: x.ticketFolios,
-  }));
 }
