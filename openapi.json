@@ -9191,7 +9191,7 @@
               "SIN_PAGO"
             ]
           },
-          "pagarAntesDe": {
+          "ultimoDiaPago": {
             "type": "string",
             "nullable": true
           },
@@ -9211,7 +9211,7 @@
           "hastaMes",
           "meses",
           "estadoCobranza",
-          "pagarAntesDe",
+          "ultimoDiaPago",
           "precioUnitarioCentavos",
           "importeCentavos"
         ]

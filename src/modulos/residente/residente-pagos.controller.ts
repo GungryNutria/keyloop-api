@@ -6,7 +6,7 @@ import { CobroModule } from '../cobro/cobro.controller';
 import { AdeudoResidenteDto, ConsultaPdfResidenteDto, ConsultaTicketsResidenteDto, PaginaTicketsResidenteDto } from './residente-pagos.dto';
 import { ResidentePagosService } from './residente-pagos.service';
 
-/** Adeudo en pesos, tickets propios y su PDF (spec 020, F1): solo lectura, con `Authorization: Bearer` como el resto de `/residente`. */
+/** Adeudo en pesos, tickets propios y su PDF (spec 020, F1): solo lectura; `Authorization: Bearer` (app) o la cookie del residente (web), como el resto de `/residente`. */
 @Controller('residente')
 @Residente()
 @ApiBearerAuth()
@@ -25,7 +25,7 @@ export class ResidentePagosController {
     return this.pagos.tickets(q);
   }
 
-  /** El PDF de un ticket propio, idéntico al de la caja: `80mm` (por omisión) o `carta`. */
+  /** El PDF de un ticket propio, el de la caja sin el nombre del cajero ni el motivo de la anulación: `80mm` (por omisión) o `carta`. */
   @Get('tickets/:id/pdf')
   @ApiQuery({ name: 'formato', required: false, enum: ['80mm', 'carta'] })
   @ApiProduces('application/pdf')

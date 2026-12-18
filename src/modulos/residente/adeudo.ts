@@ -21,7 +21,7 @@ export function borradorDeAdeudo(p: PropuestaDto, metodo: BorradorDto['metodo'])
 }
 
 /** El estado y la fecha límite de un concepto: por TAG (`tagId`) o de la casa (`null`). */
-export type EstadoDeConcepto = (tagId: string | null) => Pick<ConceptoAdeudoDto, 'estadoCobranza' | 'pagarAntesDe'>;
+export type EstadoDeConcepto = (tagId: string | null) => Pick<ConceptoAdeudoDto, 'estadoCobranza' | 'ultimoDiaPago'>;
 
 /** La respuesta del residente: los conceptos y los totales de la vista previa, sin ids internos de la caja. */
 export function adeudoDeVista(v: VistaPreviaDto | null, estadoDe: EstadoDeConcepto): AdeudoResidenteDto {

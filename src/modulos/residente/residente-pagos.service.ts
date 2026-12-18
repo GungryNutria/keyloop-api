@@ -12,7 +12,7 @@ import { CobroService } from '../cobro/cobro.service';
 import { PdfService } from '../cobro/pdf/pdf.service';
 import type { FormatoTicket } from '../cobro/pdf/ticket-imprimible';
 import { adeudoDeVista, borradorDeAdeudo } from './adeudo';
-import { limitePago } from './limite-pago';
+import { ultimoDiaPago } from './limite-pago';
 import type { AdeudoResidenteDto, ConsultaTicketsResidenteDto, PaginaTicketsResidenteDto, TicketResidenteDto } from './residente-pagos.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -55,7 +55,7 @@ export class ResidentePagosService {
         const tag = tagId ? tags.find((x) => x.id === tagId) : undefined;
         const estado = (tagId ? propuesta.renglones.find((x) => x.tagId === tagId)?.estadoActual : propuesta.cuotaCasa?.estadoActual) as 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
         const fuente = tag ? { pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo } : unidad ? { pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo } : null;
-        return { estadoCobranza: estado, pagarAntesDe: estado === 'MOROSO' && fuente ? limitePago(fuente, reglas) : null };
+        return { estadoCobranza: estado, ultimoDiaPago: estado === 'MOROSO' && fuente ? ultimoDiaPago(fuente, reglas) : null };
       });
     });
   }
@@ -75,10 +75,10 @@ export class ResidentePagosService {
     return { items, cantidad, pagina, tamano };
   }
 
-  /** El mismo PDF que reimprime la caja. Un ticket ajeno (la RLS no lo deja ver), en espera o descartado responde 404. */
+  /** El PDF de la caja en su variante del residente: sin el cajero ni el motivo de la anulación (decisión del Chief). Un ticket ajeno (la RLS no lo deja ver), en espera o descartado responde 404. */
   async pdf(id: string, formato: FormatoTicket): Promise<{ datos: Buffer; folio: number | null }> {
     const t = await this.m.findOneBy(Ticket, { id, titularId: this.titularId });
     if (!t || !VISIBLES.includes(t.estado)) throw NO_ENCONTRADO();
-    return this.contexto.ejecutarSistema(this.m, { empresaId: t.empresaId, privadaId: t.privadaId }, () => this.pdfs.pdf(t.id, formato));
+    return this.contexto.ejecutarSistema(this.m, { empresaId: t.empresaId, privadaId: t.privadaId }, () => this.pdfs.pdf(t.id, formato, 'residente'));
   }
 }

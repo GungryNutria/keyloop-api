@@ -16,10 +16,10 @@ export class ConceptoAdeudoDto {
   /** Estado de cobranza actual del TAG o la casa. MOROSO (la ventana de pago del periodo) se ve "Al corriente"; SUSPENDER, "Moroso". */
   estadoCobranza!: 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
   /**
-   * Solo en MOROSO: el día del corte (AAAA-MM-DD), primer día en SUSPENDER si no paga; el último día para pagar es el anterior. Con
-   * D = 15 y N = 10 es el día 26 (el mismo de `corteDelPeriodo`, spec 017). Nulo en SUSPENDER y SIN_PAGO.
+   * Solo en MOROSO: el último día para pagar (AAAA-MM-DD), **inclusivo**; al día siguiente pasa a SUSPENDER. Con D = 15 y N = 10 es el
+   * 25 (el día anterior al `corteDelPeriodo` de la spec 017). Nulo en SUSPENDER y SIN_PAGO.
    */
-  pagarAntesDe!: string | null;
+  ultimoDiaPago!: string | null;
   precioUnitarioCentavos!: number;
   importeCentavos!: number;
 }

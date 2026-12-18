@@ -52,7 +52,8 @@ export interface TicketImprimible {
   agradecimiento: string;
   emergencia: string | null;
   publicidad: string[];
-  cajero: string;
+  /** Nulo en la variante del residente (spec 020): el pie lleva solo la privada. */
+  cajero: string | null;
 }
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -120,7 +121,7 @@ export interface EntradaTicket {
   ivaCentavos: number;
   totalCentavos: number;
   observaciones: string | null;
-  cajero: string;
+  cajero: string | null;
   agradecimiento: string | null;
   emergencia: string | null;
   publicidad: string | null;
