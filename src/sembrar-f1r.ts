@@ -8,7 +8,7 @@ import { DataSource } from 'typeorm';
 import { cargarConfig } from './comun/config';
 import { ENTIDADES } from './db/entidades';
 import { NombresSnake } from './db/nombres-snake';
-import { CORREOS_F1R, PASSWORD_F1R, sembrarF1R } from './db/semillas-f1r';
+import { CELULARES_F1R, PASSWORD_F1R, sembrarF1R } from './db/semillas-f1r';
 
 export async function sembrar(env: NodeJS.ProcessEnv): Promise<void> {
   if (env.APP_ENV === 'production') throw new Error('sembrar-f1r se niega a correr con APP_ENV=production.');
@@ -32,7 +32,7 @@ export async function sembrar(env: NodeJS.ProcessEnv): Promise<void> {
 
 if (require.main === module) {
   sembrar(process.env)
-    .then(() => console.log(`F1-R sembrado: ${CORREOS_F1R.maria} (contraseña ${PASSWORD_F1R}) y ${CORREOS_F1R.ana} (sin cuenta: se activa con código).`))
+    .then(() => console.log(`F1-R sembrado: celular ${CELULARES_F1R.maria} (contraseña ${PASSWORD_F1R}) y ${CELULARES_F1R.ana} (sin cuenta: se activa con código).`))
     .catch((e: Error) => {
       console.error(e.message);
       process.exit(1);

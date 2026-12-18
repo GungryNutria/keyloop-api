@@ -1,5 +1,5 @@
 import type { Rol } from '../core/matriz';
-import type { TitularResidente } from '../db/acceso-residente';
+import type { Canal, TitularResidente } from '../db/acceso-residente';
 
 /** Sesión ya resuelta de la petición (la pone SesionGuard). */
 export interface SesionActual {
@@ -15,6 +15,8 @@ export interface SesionActual {
 }
 
 export const NOMBRE_COOKIE = '__Host-keyloop';
+/** Cookie de la sesión web del residente (spec 020, T-4). Nunca sirve en el panel, ni la del panel aquí. */
+export const NOMBRE_COOKIE_RESIDENTE = '__Host-keyloop-residente';
 
 export function leerCookie(cabecera: string | undefined, nombre: string): string | undefined {
   for (const par of (cabecera ?? '').split(';')) {
@@ -29,14 +31,27 @@ export interface SesionResidente {
   sesionId: string;
   tokenSha256: string;
   cuentaId: string;
-  correo: string;
+  celular: string;
+  /** Por dónde llegó el token: `app` (Bearer) o `web` (cookie). */
+  canal: Canal;
   /** Todos los titulares que ve la cuenta (REQ-R15). */
   titulares: TitularResidente[];
   /** El titular elegido; nulo mientras no elija (solo en las rutas `@SinTitular()`). */
   titular: TitularResidente | null;
 }
 
-/** El token de `Authorization: Bearer <token>`; las rutas de residente nunca leen la cookie. */
+/** El token de `Authorization: Bearer <token>`. */
 export function leerBearer(cabecera: string | undefined): string | undefined {
   return /^Bearer\s+(\S+)$/i.exec(cabecera ?? '')?.[1];
+}
+
+/**
+ * El token de residente de la petición y su canal: el Bearer (app) o, si no hay, la cookie `__Host-keyloop-residente` (web).
+ * La cookie del panel nunca se lee aquí.
+ */
+export function tokenResidente(cabeceras: { authorization?: string; cookie?: string }): { token: string; canal: Canal } | null {
+  const bearer = leerBearer(cabeceras.authorization);
+  if (bearer) return { token: bearer, canal: 'app' };
+  const cookie = leerCookie(cabeceras.cookie, NOMBRE_COOKIE_RESIDENTE);
+  return cookie ? { token: cookie, canal: 'web' } : null;
 }

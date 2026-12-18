@@ -1,28 +1,49 @@
-import { Body, Controller, Delete, Get, HttpCode, Ip, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Ip, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
+import type { Config } from '../../comun/config';
 import { Publico, Residente, SesionDeResidente, SinTitular } from '../../comun/decoradores';
-import { leerBearer, SesionResidente } from '../../comun/sesion';
+import { NOMBRE_COOKIE_RESIDENTE, SesionResidente, tokenResidente } from '../../comun/sesion';
+import type { Canal } from '../../db/acceso-residente';
+import { CONFIG } from '../../db/db.module';
 import {
-  CodigoEnviadoDto, CorreoDto, CrearContrasenaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
+  CelularDto, CodigoEnviadoDto, CrearContrasenaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
 } from './acceso-residente.dto';
-import { AccesoResidenteService } from './acceso-residente.service';
+import { AccesoResidenteService, SesionConToken } from './acceso-residente.service';
+
+const OPCIONES_COOKIE = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const;
 
 /**
- * Entrada y sesión de la app de residentes (spec 002). Todo `/api/v1/residente/*` responde 404 si
- * RESIDENTES_HABILITADO es falso y usa `Authorization: Bearer`, nunca la cookie del panel.
+ * Entrada y sesión de residentes (spec 002 y 020). Todo `/api/v1/residente/*` responde 404 si RESIDENTES_HABILITADO es
+ * falso. La app (sin `Origin`) recibe el token en el cuerpo y lo manda como `Authorization: Bearer`; la web (con `Origin`
+ * igual a APP_ORIGEN) lo recibe en la cookie HttpOnly `__Host-keyloop-residente`, que vence (T-4). Nunca la cookie del panel.
  */
 @Controller('residente')
 @Residente()
 export class AccesoResidenteController {
-  constructor(private readonly acceso: AccesoResidenteService) {}
+  constructor(
+    private readonly acceso: AccesoResidenteService,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
 
-  @Post('acceso/correo')
+  /** La web es la petición con `Origin` igual a APP_ORIGEN; sin `Origin` (la app) sigue el Bearer de siempre. */
+  private canal(req: Request): Canal {
+    return req.headers.origin === this.config.appOrigen ? 'web' : 'app';
+  }
+
+  /** En la web el token va solo en la cookie (HttpOnly, nunca al JavaScript); en la app, en el cuerpo. */
+  private responder(s: SesionConToken, canal: Canal, res: Response): SesionResidenteDto {
+    if (canal === 'app') return s;
+    res.cookie(NOMBRE_COOKIE_RESIDENTE, s.token, { ...OPCIONES_COOKIE, maxAge: this.config.residenteSesion.vidaMaximaDias * 86_400_000 });
+    return { ...s, token: undefined };
+  }
+
+  @Post('acceso/celular')
   @Publico()
   @HttpCode(200)
   @ApiOkResponse({ type: SiguientePasoDto })
-  correo(@Body() d: CorreoDto, @Ip() ip: string): Promise<SiguientePasoDto> {
-    return this.acceso.consultarCorreo(d.correo, ip);
+  celular(@Body() d: CelularDto, @Ip() ip: string): Promise<SiguientePasoDto> {
+    return this.acceso.consultarCelular(d.celular, ip);
   }
 
   @Post('acceso/codigo')
@@ -30,7 +51,7 @@ export class AccesoResidenteController {
   @HttpCode(200)
   @ApiOkResponse({ type: CodigoEnviadoDto })
   codigo(@Body() d: SolicitarCodigoDto, @Ip() ip: string): Promise<CodigoEnviadoDto> {
-    return this.acceso.solicitarCodigo(d.correo, d.proposito, ip);
+    return this.acceso.solicitarCodigo(d.celular, d.proposito, ip);
   }
 
   @Post('acceso/verificar')
@@ -38,32 +59,35 @@ export class AccesoResidenteController {
   @HttpCode(200)
   @ApiOkResponse({ type: VerificacionDto })
   verificar(@Body() d: VerificarCodigoDto): Promise<VerificacionDto> {
-    return this.acceso.verificar(d.correo, d.proposito, d.codigo);
+    return this.acceso.verificar(d.celular, d.proposito, d.codigo);
   }
 
   @Post('acceso/contrasena')
   @Publico()
   @HttpCode(200)
   @ApiOkResponse({ type: SesionResidenteDto })
-  contrasena(@Body() d: CrearContrasenaDto, @Ip() ip: string): Promise<SesionResidenteDto> {
-    return this.acceso.crearContrasena(d, ip);
+  async contrasena(@Body() d: CrearContrasenaDto, @Ip() ip: string, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<SesionResidenteDto> {
+    const canal = this.canal(req);
+    return this.responder(await this.acceso.crearContrasena(d, ip, canal), canal, res);
   }
 
   @Post('sesion')
   @Publico()
   @HttpCode(200)
   @ApiOkResponse({ type: SesionResidenteDto })
-  entrar(@Body() d: EntrarResidenteDto, @Ip() ip: string): Promise<SesionResidenteDto> {
-    return this.acceso.entrar(d, ip);
+  async entrar(@Body() d: EntrarResidenteDto, @Ip() ip: string, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<SesionResidenteDto> {
+    const canal = this.canal(req);
+    return this.responder(await this.acceso.entrar(d, ip, canal), canal, res);
   }
 
-  /** Salir nunca falla: sin token o con uno inválido también responde 204. */
+  /** Salir nunca falla: sin token o con uno inválido también responde 204. Cierra el Bearer o la cookie y borra la cookie. */
   @Delete('sesion')
   @Publico()
   @HttpCode(204)
   @ApiBearerAuth()
-  async salir(@Req() req: Request): Promise<void> {
-    await this.acceso.salir(leerBearer(req.headers.authorization));
+  async salir(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
+    await this.acceso.salir(tokenResidente(req.headers)?.token);
+    res.clearCookie(NOMBRE_COOKIE_RESIDENTE, OPCIONES_COOKIE);
   }
 
   @Get('yo')

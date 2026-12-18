@@ -52,9 +52,34 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...produccion, CODIGO_MODO: 'registro' })).toThrow(/Configuración inválida: CODIGO_MODO/);
     });
 
-    it('producción con RESIDENTES_HABILITADO=true no arranca mientras no haya proveedor de correo real', () => {
-      expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true' })).toThrow(/RESIDENTES_HABILITADO/);
+    it('producción con RESIDENTES_HABILITADO=true no arranca sin CODIGO_MODO=whatsapp (spec 020, H6, AC-9)', () => {
+      expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true' })).toThrow(/RESIDENTES_HABILITADO: en producción exige CODIGO_MODO=whatsapp/);
       expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' })).toThrow(/CODIGO_MODO.*RESIDENTES_HABILITADO/);
+    });
+
+    const WHATSAPP = { CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'codigo_acceso' };
+
+    it('CODIGO_MODO=whatsapp exige token, número y plantilla, en cualquier entorno (AC-9)', () => {
+      expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp' })).toThrow(/WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID, WHATSAPP_PLANTILLA: CODIGO_MODO=whatsapp las exige/);
+      expect(() => cargarConfig({ ...base, ...WHATSAPP, WHATSAPP_PLANTILLA: undefined })).toThrow(/WHATSAPP_PLANTILLA: CODIGO_MODO=whatsapp/);
+      expect(() => cargarConfig({ ...base, ...WHATSAPP, WHATSAPP_NUMERO_ID: 'abc' })).toThrow(/WHATSAPP_NUMERO_ID/);
+    });
+
+    it('producción arranca con residentes encendido y WhatsApp completo; idioma y versión tienen valor por omisión (AC-9)', () => {
+      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP })).toMatchObject({
+        residentesHabilitado: true,
+        codigoModo: 'whatsapp',
+        whatsapp: { token: 'token-de-prueba', numeroId: '123456789', plantilla: 'codigo_acceso', idioma: 'es_MX', version: 'v21.0' },
+      });
+      expect(cargarConfig({ ...base, ...WHATSAPP, WHATSAPP_IDIOMA: 'es', WHATSAPP_VERSION: 'v22.0' }).whatsapp).toMatchObject({ idioma: 'es', version: 'v22.0' });
+      expect(cargarConfig(base).whatsapp).toBeNull();
+    });
+
+    it('sesión web del residente: 7 días sin uso y 30 de vida máxima por omisión, configurables en días (AC-16)', () => {
+      expect(cargarConfig(base).residenteSesion).toEqual({ inactividadDias: 7, vidaMaximaDias: 30 });
+      expect(cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '3', RESIDENTE_SESION_VIDA_MAXIMA_DIAS: '10' }).residenteSesion).toEqual({ inactividadDias: 3, vidaMaximaDias: 10 });
+      expect(() => cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '0' })).toThrow(/RESIDENTE_SESION_INACTIVIDAD_DIAS/);
+      expect(() => cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '40' })).toThrow(/no puede ser mayor/);
     });
 
     it('en desarrollo se enciende con RESIDENTES_HABILITADO=true, CODIGO_MODO=registro y los saltos de proxy', () => {
@@ -64,6 +89,7 @@ describe('cargarConfig', () => {
     it('rechaza valores que no son los del contrato', () => {
       expect(() => cargarConfig({ ...base, RESIDENTES_HABILITADO: 'si' })).toThrow(/RESIDENTES_HABILITADO/);
       expect(() => cargarConfig({ ...base, CODIGO_MODO: 'correo' })).toThrow(/CODIGO_MODO/);
+      expect(() => cargarConfig({ ...base, CODIGO_MODO: 'sms' })).toThrow(/CODIGO_MODO/);
       expect(() => cargarConfig({ ...base, CONFIAR_PROXIES: 'dos' })).toThrow(/CONFIAR_PROXIES/);
     });
   });

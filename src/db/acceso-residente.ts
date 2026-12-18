@@ -3,6 +3,8 @@ import { DataSource } from 'typeorm';
 import { sha256 } from '../comun/sha256';
 
 export type Proposito = 'activar' | 'recuperar';
+/** `app`: Bearer sin vencimiento; `web`: cookie `__Host-keyloop-residente` con vencimiento (spec 020, T-4). */
+export type Canal = 'app' | 'web';
 
 export interface TitularResidente {
   id: string;
@@ -17,7 +19,8 @@ export interface TitularResidente {
 export interface SesionResidenteResuelta {
   sesionId: string;
   cuentaId: string;
-  correo: string;
+  /** Los 10 dígitos con los que entra la cuenta (spec 020). */
+  celular: string;
   titulares: TitularResidente[];
   titularActivoId: string | null;
 }
@@ -27,8 +30,16 @@ export interface Limite {
   reintentarEn: number;
 }
 
-/** Lo que se guarda del código: nunca el código en claro. El correo y el propósito hacen de sal. */
-export const huellaCodigo = (correo: string, proposito: Proposito, codigo: string): string => sha256(`${correo}:${proposito}:${codigo}`);
+/** Lo que se guarda del código: nunca el código en claro. El celular y el propósito hacen de sal. */
+export const huellaCodigo = (celular: string, proposito: Proposito, codigo: string): string => sha256(`${celular}:${proposito}:${codigo}`);
+
+/** Vencimiento de la sesión web en días (la app no vence). */
+export interface VidaSesion {
+  inactividadDias: number;
+  vidaMaximaDias: number;
+}
+
+const dias = (n: number) => `${n} days`;
 
 /**
  * Funciones SECURITY DEFINER `residente_*` de la migración `residentes`: la app no tiene grants sobre las tablas de
@@ -38,8 +49,8 @@ export const huellaCodigo = (correo: string, proposito: Proposito, codigo: strin
 export class AccesoResidenteDb {
   constructor(@Inject(DataSource) private readonly ds: DataSource) {}
 
-  async estadoCorreo(correo: string): Promise<'contrasena' | 'codigo' | 'no_registrado'> {
-    const [f] = await this.ds.query('SELECT residente_estado_correo($1) AS estado', [correo]);
+  async estadoCelular(celular: string): Promise<'contrasena' | 'codigo' | 'no_registrado'> {
+    const [f] = await this.ds.query('SELECT residente_estado_celular($1) AS estado', [celular]);
     return f.estado;
   }
 
@@ -55,38 +66,41 @@ export class AccesoResidenteDb {
   }
 
   /** ¿Sirve esa verificación (vigente y sin usar)? No la consume. */
-  async verificacionVigente(correo: string, proposito: Proposito, verificacionSha: string): Promise<boolean> {
-    const [f] = await this.ds.query('SELECT residente_verificacion_vigente($1, $2, $3) AS ok', [correo, proposito, verificacionSha]);
+  async verificacionVigente(celular: string, proposito: Proposito, verificacionSha: string): Promise<boolean> {
+    const [f] = await this.ds.query('SELECT residente_verificacion_vigente($1, $2, $3) AS ok', [celular, proposito, verificacionSha]);
     return f.ok;
   }
 
-  async emitirCodigo(id: string, correo: string, proposito: Proposito, codigoSha: string, ip: string | null): Promise<{ estado: 'emitido' | 'espera' | 'limite'; reintentarEn: number }> {
-    const [f] = await this.ds.query('SELECT * FROM residente_emitir_codigo($1, $2, $3, $4, $5)', [id, correo, proposito, codigoSha, ip]);
+  async emitirCodigo(id: string, celular: string, proposito: Proposito, codigoSha: string, ip: string | null): Promise<{ estado: 'emitido' | 'espera' | 'limite'; reintentarEn: number }> {
+    const [f] = await this.ds.query('SELECT * FROM residente_emitir_codigo($1, $2, $3, $4, $5)', [id, celular, proposito, codigoSha, ip]);
     return { estado: f.estado, reintentarEn: f.reintentar_en };
   }
 
-  async verificarCodigo(correo: string, proposito: Proposito, codigoSha: string, verificacionSha: string): Promise<{ resultado: 'ok' | 'incorrecto' | 'vencido' | 'agotado' | 'sin_codigo'; intentosRestantes: number }> {
-    const [f] = await this.ds.query('SELECT * FROM residente_verificar_codigo($1, $2, $3, $4)', [correo, proposito, codigoSha, verificacionSha]);
+  async verificarCodigo(celular: string, proposito: Proposito, codigoSha: string, verificacionSha: string): Promise<{ resultado: 'ok' | 'incorrecto' | 'vencido' | 'agotado' | 'sin_codigo'; intentosRestantes: number }> {
+    const [f] = await this.ds.query('SELECT * FROM residente_verificar_codigo($1, $2, $3, $4)', [celular, proposito, codigoSha, verificacionSha]);
     return { resultado: f.resultado, intentosRestantes: f.intentos_restantes };
   }
 
-  async fijarContrasena(correo: string, proposito: Proposito, verificacionSha: string, hash: string, tokenSha: string): Promise<{ resultado: 'ok' | 'verificacion_invalida' | 'cuenta_ya_existe'; cuentaId: string | null }> {
-    const [f] = await this.ds.query('SELECT * FROM residente_fijar_contrasena($1, $2, $3, $4, $5)', [correo, proposito, verificacionSha, hash, tokenSha]);
+  async fijarContrasena(
+    celular: string, proposito: Proposito, verificacionSha: string, hash: string, tokenSha: string, canal: Canal, vida: VidaSesion,
+  ): Promise<{ resultado: 'ok' | 'verificacion_invalida' | 'cuenta_ya_existe'; cuentaId: string | null }> {
+    const [f] = await this.ds.query('SELECT * FROM residente_fijar_contrasena($1, $2, $3, $4, $5, $6, $7::interval)', [celular, proposito, verificacionSha, hash, tokenSha, canal, dias(vida.vidaMaximaDias)]);
     return { resultado: f.resultado, cuentaId: f.cuenta_id };
   }
 
-  async buscarCuenta(correo: string): Promise<{ id: string; hash: string } | null> {
-    const [f] = await this.ds.query('SELECT * FROM residente_buscar_cuenta($1)', [correo]);
+  async buscarCuenta(celular: string): Promise<{ id: string; hash: string } | null> {
+    const [f] = await this.ds.query('SELECT * FROM residente_buscar_cuenta($1)', [celular]);
     return f ? { id: f.id, hash: f.hash } : null;
   }
 
-  async crearSesion(cuentaId: string, tokenSha: string): Promise<void> {
-    await this.ds.query('SELECT residente_crear_sesion($1, $2)', [cuentaId, tokenSha]);
+  async crearSesion(cuentaId: string, tokenSha: string, canal: Canal, vida: VidaSesion): Promise<void> {
+    await this.ds.query('SELECT residente_crear_sesion($1, $2, $3, $4::interval)', [cuentaId, tokenSha, canal, dias(vida.vidaMaximaDias)]);
   }
 
-  async resolverSesion(tokenSha: string): Promise<SesionResidenteResuelta | null> {
-    const [f] = await this.ds.query('SELECT * FROM residente_resolver_sesion($1)', [tokenSha]);
-    return f ? { sesionId: f.sesion_id, cuentaId: f.cuenta_id, correo: f.correo, titulares: f.titulares, titularActivoId: f.titular_activo_id } : null;
+  /** Solo con el canal por el que llegó el token; una sesión web vencida (sin uso o por vida máxima) se borra y da `null`. */
+  async resolverSesion(tokenSha: string, canal: Canal, vida: VidaSesion): Promise<SesionResidenteResuelta | null> {
+    const [f] = await this.ds.query('SELECT * FROM residente_resolver_sesion($1, $2, $3::interval)', [tokenSha, canal, dias(vida.inactividadDias)]);
+    return f ? { sesionId: f.sesion_id, cuentaId: f.cuenta_id, celular: f.celular, titulares: f.titulares, titularActivoId: f.titular_activo_id } : null;
   }
 
   async fijarTitular(tokenSha: string, titularId: string): Promise<boolean> {

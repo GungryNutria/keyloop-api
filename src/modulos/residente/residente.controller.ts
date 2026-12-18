@@ -8,7 +8,7 @@ import { AccesoResidenteService } from './acceso-residente.service';
 import { CompletarResidenteDto, CompletarVehiculoResidenteDto, EliminarCuentaDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, VehiculoResidenteDto } from './residente.dto';
 import { ResidenteService } from './residente.service';
 
-/** Datos del titular elegido (spec 002). Todo `Authorization: Bearer`; ver `AccesoResidenteController` para la entrada. */
+/** Datos del titular elegido (spec 002). `Authorization: Bearer` (app) o la cookie del residente (web, spec 020); ver `AccesoResidenteController` para la entrada. */
 @Controller('residente')
 @Residente()
 @ApiBearerAuth()

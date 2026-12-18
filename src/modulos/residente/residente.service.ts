@@ -153,7 +153,7 @@ export class ResidenteService {
   async perfil(): Promise<PerfilResidenteDto> {
     const [t, p] = await Promise.all([this.titular(), this.privada()]);
     const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
-    return { nombre: t.nombre, correo: this.sesion.correo, celular: celularVisible(t.celular), unidad: unidad?.clave ?? null, tenencia: t.tenencia as PerfilResidenteDto['tenencia'], privada: { nombre: p.nombre } };
+    return { nombre: t.nombre, correo: t.correo, celular: celularVisible(t.celular), unidad: unidad?.clave ?? null, tenencia: t.tenencia as PerfilResidenteDto['tenencia'], privada: { nombre: p.nombre } };
   }
 
   /** El logo de la privada del titular o, si no tiene, el de la empresa (REQ-118). */
@@ -164,7 +164,7 @@ export class ResidenteService {
     return { archivo: new StreamableFile(logo.logoColor), etag: `"${createHash('sha1').update(logo.logoColor).digest('hex')}"` };
   }
 
-  /** REQ-R26: celular o tenencia vacíos, con la validación y el candado de la caja; deja la bitácora con autor "residente (app)". */
+  /** REQ-R26: la tenencia vacía (el celular ya no: spec 020, H4), con la validación y el candado de la caja; deja la bitácora con autor "residente (app)". */
   async completar(d: CompletarResidenteDto): Promise<PerfilResidenteDto> {
     await this.titulares.completarDatos(this.titularElegido.id, d, this.autor);
     return this.perfil();
