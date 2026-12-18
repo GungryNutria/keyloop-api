@@ -4,7 +4,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import {
-  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, saldoInicialDelDia, validarFechaCierre,
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre,
   type CifrasCierre, type ResumenCierre, type SaldoInicial,
 } from '../../core/cierre';
 import type { Fecha } from '../../core/meses';
@@ -108,7 +108,7 @@ export class CierresService {
     const efectivo = tickets.filter((t) => t.metodo === 'efectivo');
     const efectivoCobradoCentavos = efectivo.reduce((s, t) => s + t.totalCentavos, 0);
     const gastosEfectivoCentavos = gastos.reduce((s, g) => s + g.montoCentavos, 0);
-    const reembolsosEfectivoCentavos = enEfectivo(reembolsos);
+    const reembolsosEfectivoCentavos = reembolsosEnEfectivo(reembolsos);
     const fueraDeOrden = ultimo !== null && ultimo.fecha > dia;
     // Fuera de orden se muestra con el arrastre del cierre anterior a ese día, si lo hay; antes del primer cierre no hay saldo inicial.
     const desde = fueraDeOrden ? await this.ultimoCierre(dia) : ultimo;
@@ -122,7 +122,9 @@ export class CierresService {
       gastosEfectivoCentavos,
       reembolsosEfectivoCentavos,
       reembolsos: reembolsosDto(reembolsos),
-      esperadoCentavos: saldoInicial ? saldoInicial.centavos + efectivoCobradoCentavos - gastosEfectivoCentavos - reembolsosEfectivoCentavos : null,
+      esperadoCentavos: saldoInicial
+        ? esperadoDelDia({ saldoInicial: saldoInicial.centavos, efectivoCobrado: efectivoCobradoCentavos, gastosEfectivo: gastosEfectivoCentavos, reembolsos }).esperado
+        : null,
       ticketsEfectivo: efectivo.length,
       gastosRegistrados: gastos.length,
       gastosCancelados: await gastosCanceladosDelDia(this.m, this.privadaId, tz, dia),
@@ -172,8 +174,7 @@ export class CierresService {
     const reembolsos = await reembolsosDelDia(this.m, this.privadaId, tz, d.fecha);
     const efectivoCobrado = tickets.filter((t) => t.metodo === 'efectivo').reduce((x, t) => x + t.totalCentavos, 0);
     const gastosEfectivo = gastos.reduce((x, g) => x + g.montoCentavos, 0);
-    const reembolsosEfectivo = enEfectivo(reembolsos);
-    const esperado = saldoInicial.centavos + efectivoCobrado - gastosEfectivo - reembolsosEfectivo;
+    const { reembolsosEfectivo, esperado } = esperadoDelDia({ saldoInicial: saldoInicial.centavos, efectivoCobrado, gastosEfectivo, reembolsos });
     if (esperado !== d.esperadoCentavos) {
       throw new ErrorApi(409, 'CIFRAS_CAMBIARON', 'Entraron movimientos mientras revisabas. Revisa las cifras nuevas antes de cerrar.', {
         detalles: { esperadoCentavos: esperado, declaradoCentavos: d.esperadoCentavos },
@@ -272,8 +273,6 @@ export class CierresService {
     };
   }
 }
-
-const enEfectivo = (xs: readonly ReembolsoDelDia[]): number => xs.filter((x) => x.metodo === 'efectivo').reduce((s, x) => s + x.montoCentavos, 0);
 
 function reembolsosDto(xs: readonly ReembolsoDelDia[]): CierreDiaDto['reembolsos'] {
   return xs.map((x) => ({

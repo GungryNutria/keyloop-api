@@ -82,6 +82,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'suspender': return `TAG ${numero}: suspendido${porCasa(despues)}`;
       // Spec 019 (T-0 complementario): la solicitud y, al aprobarla, el reembolso (en la casa, una entrada por TAG cubierto).
       case 'solicitar_suspension': return `TAG ${numero}: suspensión solicitada${porCasa(despues)}`;
+      case 'rechazar_suspension': return `TAG ${numero}: solicitud de suspensión rechazada${porCasa(despues)}`;
       case 'reembolsar': return `TAG ${numero}: reembolso de ${pesos(despues.montoCentavos)} en ${texto(despues.metodo)}${texto(despues.clave) ? ` (casa ${texto(despues.clave)})` : ''}`;
       case 'reanudar': return `TAG ${numero}: reanudado${porCasa(despues)}${texto(despues.pagadoHasta) ? `, pagado hasta ${texto(despues.pagadoHasta)}` : ''}`;
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción

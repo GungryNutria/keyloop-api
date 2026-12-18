@@ -36,6 +36,8 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, unidadId: 'u1' } }), 'TAG 10000001: reanudado (por su casa)'],
     [fila('tag', 'solicitar_suspension', { despues: { solicitudId: 's1' }, motivo: 'Se mudó' }), 'TAG 10000001: suspensión solicitada'],
     [fila('tag', 'solicitar_suspension', { despues: { solicitudId: 's1', unidadId: 'u1', clave: 'NOR-A-101' } }), 'TAG 10000001: suspensión solicitada (casa NOR-A-101)'],
+    [fila('tag', 'rechazar_suspension', { despues: { solicitudId: 's1' }, motivo: 'No procede' }), 'TAG 10000001: solicitud de suspensión rechazada'],
+    [fila('tag', 'rechazar_suspension', { despues: { solicitudId: 's1', unidadId: 'u1', clave: 'NOR-A-101' } }), 'TAG 10000001: solicitud de suspensión rechazada (casa NOR-A-101)'],
     [fila('tag', 'reembolsar', { despues: { montoCentavos: 120_000, metodo: 'efectivo' } }), 'TAG 10000001: reembolso de $1,200.00 en efectivo'],
     [fila('tag', 'reembolsar', { despues: { montoCentavos: 1_234_505, metodo: 'transferencia', unidadId: 'u1', clave: 'NOR-A-101' } }), 'TAG 10000001: reembolso de $12,345.05 en transferencia (casa NOR-A-101)'],
     [fila('tag', 'reembolsar', { despues: { montoCentavos: 'x', metodo: 'efectivo' } }), 'TAG 10000001: reembolso de $0.00 en efectivo'],

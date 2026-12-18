@@ -3,7 +3,8 @@ import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { normalizarMes, periodoDe, type Mes } from '../../core/meses';
-import { type Accion, puede, puedeAutorizar } from '../../core/matriz';
+import { razonNoAutorizable } from '../../core/autorizacion';
+import { puede } from '../../core/matriz';
 import {
   decidirReembolso, RENGLONES_REEMBOLSABLES, sugerirReembolso, type ObjetivoReembolso, type SugeridoReembolso, type TicketReembolsable,
 } from '../../core/reembolso';
@@ -35,8 +36,6 @@ const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e
 const SUSPENSION_PENDIENTE = (casa: boolean) =>
   new ErrorApi(409, 'SOLICITUD_PENDIENTE', `${casa ? 'Esa casa' : 'Ese TAG'} ya tiene una solicitud de suspensión pendiente.`);
 
-/** Tipos cuya autorización exige además su propia acción de la matriz; `cierre_ajuste` → `cierre.modificar`: solo el administrador (spec 011, D-T5). */
-const ACCION_DEL_TIPO: Partial<Record<string, Accion>> = { gasto_cancelacion: 'gasto.cancelar', cierre_ajuste: 'cierre.modificar' };
 
 /** Solicitudes de anulación (y las de activación de reposición que quedaron de antes de la 003), con la regla de dos personas (REQ-51, REQ-72, REQ-86, D-4). */
 @Injectable()
@@ -77,8 +76,11 @@ export class SolicitudesService {
   }
 
   /**
-   * Spec 019: un ticket del que salió un reembolso no se anula (409 `TICKET_CON_REEMBOLSO`): esos meses ya se devolvieron. Al aprobar
-   * la anulación se llama con el ticket FOR UPDATE; un reembolso en curso bloquea el TAG antes de leer sus tickets, así que no se cruzan.
+   * Spec 019: un ticket del que salió un reembolso no se anula (409 `TICKET_CON_REEMBOLSO`): esos meses ya se devolvieron. Se llama al
+   * solicitar la anulación (aviso temprano) y dos veces al aprobarla: antes de los candados (falla rápido) y de nuevo DESPUÉS de bloquear
+   * la casa y los TAGs del ticket. Un reembolso en curso tiene bloqueado su TAG (o su casa) desde antes de leer los tickets hasta su
+   * commit; la anulación espera en ese candado y, en READ COMMITTED, la segunda lectura ya ve el reembolso confirmado. El candado del
+   * ticket no basta: el reembolso no lo toma.
    */
   private async sinReembolso(ticket: Ticket): Promise<void> {
     const [r]: { id: string }[] = await this.m.query('SELECT id FROM reembolsos WHERE privada_id = $1 AND ticket_ids @> ARRAY[$2]::uuid[] LIMIT 1', [this.privadaId, ticket.id]);
@@ -399,17 +401,10 @@ export class SolicitudesService {
     return sol;
   }
 
-  /** Por qué el usuario de la sesión no puede autorizar la solicitud (principio 2, AC-71, AC-72); nulo si puede. */
+  /** Por qué el usuario de la sesión no puede autorizar la solicitud (principio 2, AC-71, AC-72); nulo si puede (`core/autorizacion.ts`). */
   private razonNoAutorizable(sol: Solicitud, rolCobrador: string | undefined): string | null {
     const s = this.contexto.sesion();
-    if (!puede('solicitud.autorizar', s.rol)) return 'No tienes permiso para autorizar.';
-    // Revisión por tipo (spec 010, H-E): la acción de la matriz del tipo también debe dejar autorizar a ese rol.
-    const accion = ACCION_DEL_TIPO[sol.tipo];
-    if (accion && !puedeAutorizar(accion, s.rol)) return 'No tienes permiso para autorizar.';
-    if (s.usuarioId === sol.solicitadaPor) return 'Nadie autoriza lo que solicitó.';
-    if (s.usuarioId === sol.registroDineroPor) return 'Nadie autoriza lo que cobró.';
-    if (rolCobrador === 'supervisor' && s.rol !== 'administrador') return 'Lo cobrado por un supervisor lo autoriza un administrador.';
-    return null;
+    return razonNoAutorizable({ usuarioId: s.usuarioId, rol: s.rol }, sol, rolCobrador);
   }
 
   async aprobar(id: string, dto: AprobarDto): Promise<SolicitudDto> {
@@ -501,7 +496,13 @@ export class SolicitudesService {
     if (!lleno(dto.motivo)) throw MOTIVO_REQUERIDO('Rechazar una solicitud necesita un motivo.');
     const sol = await this.paraResolver(id, dto.credenciales);
     await this.cerrar(sol, 'rechazada', dto.motivo.trim());
-    await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'rechazar', antes: { estado: 'pendiente' }, despues: { estado: 'rechazada' }, motivo: dto.motivo.trim(), usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId });
+    const quien = { usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId };
+    await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'rechazar', antes: { estado: 'pendiente' }, despues: { estado: 'rechazada' }, motivo: dto.motivo.trim(), ...quien });
+    // Spec 019 (review PR #72, N3): el rechazo de una suspensión también queda en el TAG o la casa (y en el historial de cada titular).
+    if (sol.tipo === 'suspension') {
+      const objetivo: ObjetivoReembolso = sol.tagId ? { tagId: sol.tagId } : { unidadId: sol.unidadId as string };
+      await this.registrarEnObjetivo(objetivo, 'rechazar_suspension', { solicitudId: id }, dto.motivo.trim(), quien);
+    }
     return this.una(id);
   }
 
@@ -534,6 +535,8 @@ export class SolicitudesService {
     if (casaId) await bloquearCasa(this.m, this.privadaId, casaId, 'escribir');
     const idsTags = [...new Set([...renglones.map((r) => r.tagId), ...creados.map((t) => t.id), ...creados.map((t) => t.reponeATagId)].filter((x): x is string => !!x))];
     if (idsTags.length) await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids)', { ids: idsTags }).getMany();
+    // Spec 019 (review PR #72, B1): con la casa y los TAGs ya bloqueados; un reembolso que se confirmó mientras esperábamos ya se ve aquí.
+    await this.sinReembolso(ticket);
 
     const mes = (x: string | null): string | null => (x ? normalizarMes(x) : null);
     const motivoTag = `Se anuló el ticket ${ticket.folio}`;

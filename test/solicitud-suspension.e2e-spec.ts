@@ -106,6 +106,11 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
     expect([rechazada.status, rechazada.body.estado, rechazada.body.suspension?.sugerido, rechazada.body.reembolso]).toEqual([200, 'rechazada', null, null]);
     expect(await x.fila('10000001')).toEqual({ p: '2026-11', s: null });
     expect(await x.bitacora(x.tag('10000001'), ['suspender'])).toEqual([]);
+    // Review PR #72 (N3): el rechazo también queda en el TAG, con quien pidió y quien rechazó, y sale en el historial.
+    expect(await x.bitacora(x.tag('10000001'), ['rechazar_suspension'])).toEqual([
+      { accion: 'rechazar_suspension', usuario_id: supervisor, autorizo_id: x.e.ids.usuarios['admin.demo'], despues: { solicitudId: r.body.solicitudId }, motivo: 'No procede' },
+    ]);
+    expect(await x.frases(x.e.ids.titulares.maria)).toContain('TAG 10000001: solicitud de suspensión rechazada');
     // discriminante: ya sin pendiente, se puede volver a pedir
     expect((await x.solicitar('caja.norte', x.tag('10000001'), 'Ahora sí')).status).toBe(201);
   });
@@ -174,6 +179,48 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
     expect(await x.bitacora(x.tag('10000001'), ['reembolsar'])).toEqual([]);
   });
 
+  /**
+   * Review PR #72 (B1): un reembolso que se confirma mientras la anulación espera el candado del TAG. La anulación revisa antes de los
+   * candados (aún no hay reembolso) y vuelve a revisar después de bloquear el TAG: con la segunda revisión responde 409, no anula.
+   */
+  it('AC-8 (carrera): la anulación que esperaba el TAG ve el reembolso que se confirmó mientras tanto y responde 409 TICKET_CON_REEMBOLSO', async () => {
+    const t = await x.mensual(x.e.ids.titulares.maria, '10000002', 6); // 2026-10..2027-03
+    const anulacion = (await x.e.api('caja.norte').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'Cobro duplicado' })).body.solicitudId as string;
+    expect(anulacion).toEqual(expect.any(String));
+    const tx = new Client({ connectionString: x.e.base.urlAdmin });
+    await tx.connect();
+    try {
+      await tx.query('BEGIN');
+      await tx.query('SELECT id FROM tags WHERE id = $1 FOR UPDATE', [x.tag('10000002')]); // lo que toma la aprobación de la suspensión
+      const pendiente = x.aprobar('super.norte', anulacion).then((r) => r);
+      let espero = false;
+      for (let i = 0; i < 200 && !espero; i++) {
+        espero = (await x.db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows[0].n > 0;
+        if (!espero) await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(espero).toBe(true);
+      const empresa = x.e.ids.empresas.innovaccess;
+      const norte = x.e.ids.privadas.norte;
+      const [{ id: sol }] = (await tx.query(
+        "INSERT INTO solicitudes (empresa_id, privada_id, tipo, tag_id, motivo, solicitada_por) VALUES ($1, $2, 'suspension', $3, 'Se va', $4) RETURNING id",
+        [empresa, norte, x.tag('10000002'), caja],
+      )).rows;
+      await tx.query(
+        `INSERT INTO reembolsos (empresa_id, privada_id, solicitud_id, tag_id, monto_centavos, sugerido_centavos, metodo, ticket_ids, desde_mes, hasta_mes, meses, solicitado_por, autorizo_por)
+         VALUES ($1, $2, $3, $4, 27000, 27000, 'efectivo', ARRAY[$5]::uuid[], '2027-01-01', '2027-03-01', 3, $6, $7)`,
+        [empresa, norte, sol, x.tag('10000002'), t.id, caja, x.e.ids.usuarios['admin.demo']],
+      );
+      await tx.query('COMMIT');
+      const r = await pendiente;
+      expect([r.status, r.body.codigo]).toEqual([409, 'TICKET_CON_REEMBOLSO']);
+      expect((await x.db.query('SELECT estado FROM tickets WHERE id = $1', [t.id])).rows[0].estado).toBe('vigente');
+      expect((await x.db.query('SELECT estado FROM solicitudes WHERE id = $1', [anulacion])).rows[0].estado).toBe('pendiente');
+      expect(await x.fila('10000002')).toEqual({ p: '2027-03', s: null });
+    } finally {
+      await tx.end();
+    }
+  });
+
   it('AC-7: con la caja de hoy cerrada, aprobar con reembolso es 409 DIA_CERRADO y no escribe; sin reembolso sí se aprueba', async () => {
     await x.mensual(x.e.ids.titulares.jose, '10000004', 6); // 2026-08..2027-01
     const sol = (await x.solicitar('caja.norte', x.tag('10000004'), 'Viaje')).body;
@@ -189,7 +236,7 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
     const r = await x.aprobar('super.norte', sol.solicitudId, x.reembolso(9_000, 9_000, 'transferencia'));
     expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'DIA_CERRADO', { dia: hoy }]);
     expect(await x.fila('10000004')).toEqual({ p: '2027-01', s: null });
-    expect(await x.reembolsos()).toHaveLength(1);
+    expect(await x.reembolsos()).toHaveLength(2); // el de Ana y el de la carrera; este no se escribió
     const ok = await x.aprobar('super.norte', sol.solicitudId, x.reembolso(0, 9_000));
     expect([ok.status, ok.body.estado]).toEqual([200, 'aprobada']);
     expect(await x.fila('10000004')).toEqual({ p: '2027-01', s: '2026-12' });

@@ -41,6 +41,35 @@ export interface CifrasCierre {
   observaciones: string | null;
 }
 
+/** Un reembolso del día con su método (spec 019): solo el efectivo sale de la caja; la transferencia solo se lista. */
+export interface ReembolsoConMetodo {
+  metodo: string;
+  montoCentavos: Centavos;
+}
+
+/** Suma de los reembolsos en efectivo del día (spec 019); las transferencias no cuentan. */
+export function reembolsosEnEfectivo(reembolsos: readonly ReembolsoConMetodo[]): Centavos {
+  return reembolsos.filter((r) => r.metodo === 'efectivo').reduce((s, r) => s + r.montoCentavos, 0);
+}
+
+/** Esperado en caja = saldo inicial + efectivo cobrado − gastos en efectivo − reembolsos en efectivo (spec 011 D-1, spec 019). */
+const formulaEsperado = (saldoInicial: Centavos, efectivoCobrado: Centavos, gastosEfectivo: Centavos, reembolsosEfectivo: Centavos): Centavos =>
+  saldoInicial + efectivoCobrado - gastosEfectivo - reembolsosEfectivo;
+
+/**
+ * El esperado de un día a partir de sus movimientos: una sola fórmula para la vista del día (`GET /cierres/dia`) y para el cierre
+ * (`POST /cierres`), que compara contra lo que vio quien cierra. Devuelve también la suma de reembolsos en efectivo que restó.
+ */
+export function esperadoDelDia(e: {
+  saldoInicial: Centavos;
+  efectivoCobrado: Centavos;
+  gastosEfectivo: Centavos;
+  reembolsos: readonly ReembolsoConMetodo[];
+}): { reembolsosEfectivo: Centavos; esperado: Centavos } {
+  const reembolsosEfectivo = reembolsosEnEfectivo(e.reembolsos);
+  return { reembolsosEfectivo, esperado: formulaEsperado(e.saldoInicial, e.efectivoCobrado, e.gastosEfectivo, reembolsosEfectivo) };
+}
+
 /**
  * Fórmulas del Excel (CIERRES CAJA): esperado = saldo inicial + efectivo − gastos (− reembolsos en efectivo, spec 019); diferencia = contado − esperado;
  * saldo calculado = esperado − retiro (D-1, F11 = B9−B11, reemplaza contado − retiro de R-2); saldo a continuar = saldo calculado + ajuste.
@@ -62,7 +91,7 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
     });
   }
 
-  const esperado = e.saldoInicial + e.efectivoCobrado - e.gastosEfectivo - reembolsosEfectivo;
+  const esperado = formulaEsperado(e.saldoInicial, e.efectivoCobrado, e.gastosEfectivo, reembolsosEfectivo);
   const diferencia = e.contado - esperado;
   const saldoCalculado = esperado - e.retiroBanco;
   const observaciones = textoONulo(e.observaciones);

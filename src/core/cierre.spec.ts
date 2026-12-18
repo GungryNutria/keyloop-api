@@ -1,4 +1,6 @@
-import { ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, reembolsosDelResumen, saldoInicialDelDia, validarFechaCierre, type CifrasCierre } from './cierre';
+import {
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, reembolsosDelResumen, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre, type CifrasCierre,
+} from './cierre';
 import { ErrorNegocio } from './errores';
 
 const falla = (f: () => unknown): ErrorNegocio => {
@@ -277,5 +279,26 @@ describe('reembolsos en el cierre (spec 019, T-0 complementario)', () => {
     expect(arma({ reembolsos: reembolsos.slice(1) })).toThrow('reembolsos en efectivo');
     expect(arma({ reembolsos: [{ ...reembolsos[0], metodo: 'tarjeta' }] })).toThrow('método de reembolso');
     expect(arma({ reembolsos: [{ ...reembolsos[0], montoCentavos: -1 }] })).toThrow(RangeError);
+  });
+});
+
+describe('esperadoDelDia (spec 019: una sola fórmula para la vista del día y el cierre)', () => {
+  const base = { saldoInicial: 10_000, efectivoCobrado: 63_000, gastosEfectivo: 3_000 };
+
+  it('solo el reembolso en efectivo resta; la transferencia no', () => {
+    const efectivo = { metodo: 'efectivo', montoCentavos: 30_000 };
+    const transferencia = { metodo: 'transferencia', montoCentavos: 18_000 };
+    expect(esperadoDelDia({ ...base, reembolsos: [efectivo, transferencia] })).toEqual({ reembolsosEfectivo: 30_000, esperado: 40_000 });
+    expect(esperadoDelDia({ ...base, reembolsos: [transferencia] })).toEqual({ reembolsosEfectivo: 0, esperado: 70_000 });
+    expect(esperadoDelDia({ ...base, reembolsos: [efectivo, { ...efectivo, montoCentavos: 5_000 }] })).toEqual({ reembolsosEfectivo: 35_000, esperado: 35_000 });
+    expect(reembolsosEnEfectivo([transferencia, transferencia])).toBe(0);
+  });
+
+  it('sin reembolsos es la fórmula de siempre y coincide con calcularCierre', () => {
+    const { esperado } = esperadoDelDia({ ...base, reembolsos: [] });
+    expect(esperado).toBe(70_000);
+    expect(calcularCierre({ ...base, contado: esperado, retiroBanco: 0 }).esperado).toBe(esperado);
+    const con = esperadoDelDia({ ...base, reembolsos: [{ metodo: 'efectivo', montoCentavos: 30_000 }] });
+    expect(calcularCierre({ ...base, reembolsosEfectivo: con.reembolsosEfectivo, contado: con.esperado, retiroBanco: 0 }).esperado).toBe(con.esperado);
   });
 });
