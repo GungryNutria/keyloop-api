@@ -41,7 +41,7 @@ export class TarifasService {
   ) {}
 
   private async hoy(): Promise<string> {
-    const p = await this.contexto.manager().findOneByOrFail(Privada, { id: this.contexto.sesion().privadaActivaId as string });
+    const p = await this.contexto.manager().findOneByOrFail(Privada, { id: this.contexto.privadaActiva() });
     return hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
   }
 
@@ -50,7 +50,7 @@ export class TarifasService {
     const t = await this.contexto
       .manager()
       .createQueryBuilder(Tarifa, 't')
-      .where('t.privadaId = :p AND t.vigenteDesde <= :hoy', { p: this.contexto.sesion().privadaActivaId, hoy: await this.hoy() })
+      .where('t.privadaId = :p AND t.vigenteDesde <= :hoy', { p: this.contexto.privadaActiva(), hoy: await this.hoy() })
       .orderBy('t.vigenteDesde', 'DESC')
       .getOne();
     if (!t) throw NO_ENCONTRADO();

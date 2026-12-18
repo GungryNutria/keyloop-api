@@ -20,7 +20,7 @@ import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, Ticket
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { TitularesService } from '../titulares/titulares.service';
-import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, vistaTagsCubiertos } from '../unidades/casa';
+import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
 import type {
   AvisoPropuestaDto, BorradorDto, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
@@ -72,7 +72,14 @@ export class CobroService {
     return this.contexto.manager();
   }
   private get privadaId(): string {
-    return this.contexto.sesion().privadaActivaId as string;
+    return this.contexto.privadaActiva();
+  }
+  /**
+   * Spec 020: el contexto de sistema (el adeudo del residente) es READ ONLY y Postgres rechaza ahí `FOR SHARE` y `FOR UPDATE`; solo arma
+   * la vista previa, que no escribe, así que lee sin bloquear. El panel bloquea igual que siempre.
+   */
+  private get bloquea(): boolean {
+    return !this.contexto.esSistema();
   }
 
   private async privada(): Promise<Privada> {
@@ -172,8 +179,14 @@ export class CobroService {
 
   /** Bloquea las filas de los TAGs del borrador (REQ-61: dos cajas no cobran el mismo mes). */
   private async bloquear(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || !this.bloquea) return;
     await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids) AND t.privadaId = :p', { ids, p: this.privadaId }).getMany();
+  }
+
+  /** Spec 020: la casa y sus TAGs cubiertos como los deja `bloquearCasa(..., 'escribir')`, pero sin bloquear (contexto de sistema). */
+  private async casaSinBloquear(unidadId: string): Promise<{ unidad: Unidad; tags: TagCubierto[] } | null> {
+    const unidad = await this.m.findOneBy(Unidad, { id: unidadId, privadaId: this.privadaId });
+    return unidad ? { unidad, tags: await tagsCubiertos(this.m, this.privadaId, [unidadId]) } : null;
   }
 
   private async resolver(d: BorradorDto, real: boolean): Promise<Resuelto> {
@@ -209,20 +222,19 @@ export class CobroService {
 
     // 1. Filas que se bloquean, antes de leerlas. Spec 008 (F-3): la privada FOR SHARE va primero; con ella se relee la modalidad y
     // nadie la cambia hasta el fin de la transacción (el cambio de modalidad toma la privada FOR NO KEY UPDATE antes que las casas).
-    if ((await modalidadBloqueada(this.m, this.privadaId)) !== modalidad) {
+    if ((this.bloquea ? await modalidadBloqueada(this.m, this.privadaId) : modalidad) !== modalidad) {
       throw new ErrorApi(409, 'MODALIDAD_CAMBIO', 'La modalidad de cobro de la privada cambió mientras se armaba el ticket; vuelve a armarlo.');
     }
     // Después el titular (FOR SHARE; su tipo decide `sin_cobro` y un cambio de tipo
     // lo bloquea FOR UPDATE antes que a sus TAGs), luego los TAGs del borrador. Mismo orden que la conversión: sin deadlock.
-    const existente = d.titularId
-      ? await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId }).getOne()
-      : null;
+    const consultaTitular = this.m.createQueryBuilder(Titular, 't').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId });
+    const existente = d.titularId ? await (this.bloquea ? consultaTitular.setLock('pessimistic_read') : consultaTitular).getOne() : null;
     if (d.titularId && !existente) throw NO_ENCONTRADO();
     // Spec 008 (R-7): en cobro por casa, la casa del titular (FOR NO KEY UPDATE) y sus TAGs cubiertos (ORDER BY id) van entre el titular y
     // los TAGs del borrador. Dos titulares de la misma casa se serializan en la casa: ninguno espeja sobre un pago que no vio.
     const titularCasa = existente ?? { tipo: d.alta?.titular?.tipo ?? '', estado: 'activo', unidadId: d.alta?.titular?.unidadId ?? null };
     const casaId = modalidad === 'por_unidad' && titularCasa.tipo === 'residente' && titularCasa.estado === 'activo' ? titularCasa.unidadId : null;
-    const casa = casaId ? await bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : null;
+    const casa = casaId ? await (this.bloquea ? bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : this.casaSinBloquear(casaId)) : null;
     await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.

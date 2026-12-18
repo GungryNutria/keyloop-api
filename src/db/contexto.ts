@@ -8,10 +8,36 @@ export interface ContextoDb {
   privadas: readonly string[];
   /** Privada activa (la que filtran las consultas operativas). */
   privadaId?: string | null;
-  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente';
+  /**
+   * `sistema` (spec 020): lectura de toda una privada a nombre de un residente (su adeudo y el PDF de sus tickets), siempre en una
+   * transacción READ ONLY. Los ids que recibe salen de lo que ya verificó la RLS del residente.
+   */
+  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema';
   /** Solo rol `residente`: el titular que eligió (`app.titular_id`) y su cuenta (`app.cuenta_id`). */
   titularId?: string | null;
   cuentaId?: string | null;
+}
+
+/** El contexto de sistema: una empresa y una de sus privadas (spec 020). */
+export interface ContextoSistema {
+  empresaId: string;
+  privadaId: string;
+}
+
+const FIJAR =
+  "SELECT set_config('app.empresa_id', $1, true), set_config('app.privadas', $2, true), set_config('app.privada_id', $3, true), set_config('app.rol', $4, true), set_config('app.titular_id', $5, true), set_config('app.cuenta_id', $6, true)";
+const LEER =
+  "SELECT current_setting('app.empresa_id', true) AS e, current_setting('app.privadas', true) AS ps, current_setting('app.privada_id', true) AS p, current_setting('app.rol', true) AS r, current_setting('app.titular_id', true) AS t, current_setting('app.cuenta_id', true) AS c";
+
+function valores(ctx: ContextoDb): string[] {
+  return [ctx.empresaId ?? '', `{${ctx.privadas.join(',')}}`, ctx.privadaId ?? '', ctx.rol ?? '', ctx.titularId ?? '', ctx.cuentaId ?? ''];
+}
+
+/** Pone el contexto con `set_config(..., true)` (SET LOCAL). El rol `sistema` deja antes la transacción en solo lectura. */
+async function fijarContexto(m: EntityManager, ctx: ContextoDb): Promise<void> {
+  // Pasar de lectura-escritura a solo lectura se permite a mitad de una transacción; el regreso no (Postgres lo rechaza).
+  if (ctx.rol === 'sistema') await m.query('SET TRANSACTION READ ONLY');
+  await m.query(FIJAR, valores(ctx));
 }
 
 /**
@@ -24,10 +50,7 @@ export async function conContexto<T>(ds: DataSource, ctx: ContextoDb, fn: (manag
   await qr.connect();
   try {
     await qr.startTransaction();
-    await qr.query(
-      "SELECT set_config('app.empresa_id', $1, true), set_config('app.privadas', $2, true), set_config('app.privada_id', $3, true), set_config('app.rol', $4, true), set_config('app.titular_id', $5, true), set_config('app.cuenta_id', $6, true)",
-      [ctx.empresaId ?? '', `{${ctx.privadas.join(',')}}`, ctx.privadaId ?? '', ctx.rol ?? '', ctx.titularId ?? '', ctx.cuentaId ?? ''],
-    );
+    await fijarContexto(qr.manager, ctx);
     const resultado = await fn(qr.manager);
     await qr.commitTransaction();
     return resultado;
@@ -37,4 +60,26 @@ export async function conContexto<T>(ds: DataSource, ctx: ContextoDb, fn: (manag
   } finally {
     await qr.release();
   }
+}
+
+/**
+ * Spec 020: cambia la transacción en curso (la de la petición, ya dentro de `conContexto`) al rol `sistema` de esa privada, corre `fn`
+ * y regresa el contexto anterior. La transacción queda READ ONLY hasta su fin, también después de `fn`: el contexto de sistema ve toda la
+ * privada, así que nada de lo que siga en la petición puede escribir. Va en la misma conexión a propósito: abrir otra mientras la
+ * petición retiene la suya puede agotar el pool con varias peticiones a la vez.
+ */
+export async function conContextoSistema<T>(m: EntityManager, ctx: ContextoSistema, fn: () => Promise<T>): Promise<T> {
+  const [previo]: { e: string | null; ps: string | null; p: string | null; r: string | null; t: string | null; c: string | null }[] = await m.query(LEER);
+  const restaurar = () => m.query(FIJAR, [previo.e ?? '', previo.ps ?? '', previo.p ?? '', previo.r ?? '', previo.t ?? '', previo.c ?? '']);
+  await fijarContexto(m, { empresaId: ctx.empresaId, privadas: [ctx.privadaId], privadaId: ctx.privadaId, rol: 'sistema' });
+  let resultado: T;
+  try {
+    resultado = await fn();
+  } catch (error) {
+    // Si el error abortó la transacción, restaurar también falla: se revierte entera y lo que importa es el error original.
+    await restaurar().catch(() => undefined);
+    throw error;
+  }
+  await restaurar();
+  return resultado;
 }
