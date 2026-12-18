@@ -1,4 +1,5 @@
 import type { AdeudoPrevio } from './conversion';
+import type { EstadoCobranza, Suspension } from './tipos';
 import { compararMeses, diferenciaMeses, Fecha, Mes, normalizarMes, periodoDe, siguienteMes, sumarMeses } from './meses';
 
 /*
@@ -15,6 +16,29 @@ import { compararMeses, diferenciaMeses, Fecha, Mes, normalizarMes, periodoDe, s
  */
 export function suspendidoVigente(desde: Mes | Fecha | null, hoy: Fecha, diaInicio: number): boolean {
   return desde !== null && compararMeses(normalizarMes(desde), periodoDe(hoy, diaInicio)) <= 0;
+}
+
+/**
+ * Reanudación vigente (decisión del Chief del 2026-12-18): reanudar es una reactivación, así que el periodo en que se reanudó se
+ * trata como dentro de la ventana de pago aunque ya haya pasado el corte, mientras siga corriendo ese periodo y solo deba ese
+ * periodo (P = R − 1). `reanudado` es la etiqueta del periodo de la reanudación (`tags.reanudado_periodo`,
+ * `unidades.reanudada_periodo`). La función SQL `reanudado_vigente(reanudado, pagado, hoy, dia)` es la misma regla
+ * (`test/suspendido-vigente.e2e-spec.ts` las compara). `estado_cobranza` no cambia: esto es una capa encima.
+ */
+export function reanudadoVigente(reanudado: Mes | Fecha | null, pagadoHasta: Mes | Fecha | null, hoy: Fecha, diaInicio: number): boolean {
+  if (reanudado === null || pagadoHasta === null) return false;
+  const r = normalizarMes(reanudado);
+  return r === periodoDe(hoy, diaInicio) && normalizarMes(pagadoHasta) === sumarMeses(r, -1);
+}
+
+/** El estado de cobranza con la reanudación vigente: SUSPENDER pasa a MOROSO (la ventana de pago, sigue en la carga). */
+export function estadoConReanudacion(estado: EstadoCobranza, reanudado: boolean): EstadoCobranza {
+  return reanudado && estado === 'SUSPENDER' ? 'MOROSO' : estado;
+}
+
+/** La etiqueta de SUSPENDER (spec 017) con la reanudación vigente: nula, porque ya no está en SUSPENDER. */
+export function suspensionConReanudacion(etiqueta: Suspension | null, reanudado: boolean): Suspension | null {
+  return reanudado ? null : etiqueta;
 }
 
 /** Lo que debía al suspenderse (de P+1 a S0−1): se conserva al reanudar. Nulo si nunca pagó o si no debía nada. */
@@ -53,6 +77,8 @@ export interface SolicitudSuspension {
   desdeActual: Mes | Fecha | null;
   /** P: pagado hasta del TAG o de la casa (nulo si nunca pagó). */
   pagadoHasta: Mes | Fecha | null;
+  /** Estado de cobranza de hoy (con `estadoConReanudacion`). */
+  estadoCobranza: EstadoCobranza;
 }
 
 export interface RechazoSuspension {
@@ -62,13 +88,13 @@ export interface RechazoSuspension {
 }
 
 /**
- * Debe meses anteriores al periodo en curso H (regla del Chief del 2026-12-18, "no puedes suspender si debe"): P < H − 1. Deber
- * solo H sí permite suspender. Sin pagado hasta también cuenta como adeudo: es SIN_PAGO en `estadoCobranza` (fuera de la carga),
- * y en Keyloop un TAG con cobro siempre nace pagado por su ticket de alta, así que P nulo es un importado o una casa que nunca
- * pagó; ante la duda se rechaza.
+ * Tiene adeudo para suspender (reglas del Chief del 2026-12-18, "no puedes suspender si debe"): debe meses anteriores al periodo
+ * en curso H (P < H − 1), o ya pasó el corte de H sin pagarlo (`estadoCobranza` SUSPENDER). Deber solo H dentro de la ventana
+ * D + 1 .. D + N sí permite suspender. Sin pagado hasta también cuenta: es SIN_PAGO (fuera de la carga), y en Keyloop un TAG con
+ * cobro siempre nace pagado por su ticket de alta, así que P nulo es un importado o una casa que nunca pagó; ante la duda se rechaza.
  */
-export function tieneAdeudo(pagadoHasta: Mes | Fecha | null, periodoHoy: Mes): boolean {
-  return pagadoHasta === null || compararMeses(normalizarMes(pagadoHasta), sumarMeses(periodoHoy, -1)) < 0;
+export function tieneAdeudo(pagadoHasta: Mes | Fecha | null, periodoHoy: Mes, estado: EstadoCobranza): boolean {
+  return pagadoHasta === null || estado === 'SUSPENDER' || compararMeses(normalizarMes(pagadoHasta), sumarMeses(periodoHoy, -1)) < 0;
 }
 
 /**
@@ -84,8 +110,8 @@ export function rechazoSuspension(s: SolicitudSuspension): RechazoSuspension | n
   }
   if (s.accion === 'suspender' && s.desdeActual !== null) return { estado: 422, codigo: 'TRANSICION_INVALIDA', mensaje: 'Ya está suspendido.' };
   if (s.accion === 'reanudar' && s.desdeActual === null) return { estado: 422, codigo: 'TRANSICION_INVALIDA', mensaje: 'No está suspendido: no hay qué reanudar.' };
-  if (s.accion === 'suspender' && tieneAdeudo(s.pagadoHasta, s.periodoHoy)) {
-    return { estado: 422, codigo: 'TIENE_ADEUDO', mensaje: 'Tiene meses vencidos sin pagar: se suspende cuando esté al corriente.' };
+  if (s.accion === 'suspender' && tieneAdeudo(s.pagadoHasta, s.periodoHoy, s.estadoCobranza)) {
+    return { estado: 422, codigo: 'TIENE_ADEUDO', mensaje: 'Tiene adeudo vencido: se suspende cuando esté al corriente.' };
   }
   return null;
 }

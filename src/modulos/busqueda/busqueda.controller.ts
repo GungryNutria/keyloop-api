@@ -4,7 +4,7 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { Permiso } from '../../comun/decoradores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
-import { suspendidoVigente } from '../../core/suspendido';
+import { estadoConReanudacion, reanudadoVigente, suspendidoVigente } from '../../core/suspendido';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -145,7 +145,9 @@ export class BusquedaService {
     const ce = await contextoEstado(m, p, this.config);
     const vigente = 'suspendido_vigente(g.suspendido_desde, $2::date, pr.dia_inicio_periodo)';
     const etiqueta = sqlSuspension({ pagadoHasta: 'g.pagado_hasta', sinCobro: 'g.sin_cobro', hoy: '$2::date', gracia: 'pr.meses_gracia', aviso: 'pr.dias_aviso', dia: 'pr.dia_inicio_periodo', diasPagar: 'pr.dias_para_pagar' });
-    const condicion = estado === 'suspendido' ? vigente : `NOT ${vigente} AND (${etiqueta}) IN ('SUSPENDIDO', 'MOROSO')`;
+    // Un reanudado en su periodo no es Moroso aunque haya pasado el corte (`reanudado_vigente`, spec 019).
+    const reanudado = 'reanudado_vigente(g.reanudado_periodo, g.pagado_hasta, $2::date, pr.dia_inicio_periodo)';
+    const condicion = estado === 'suspendido' ? vigente : `NOT ${vigente} AND NOT ${reanudado} AND (${etiqueta}) IN ('SUSPENDIDO', 'MOROSO')`;
     const filas: { titular_id: string }[] = await m.query(
       `SELECT DISTINCT g.titular_id FROM tags g JOIN privadas pr ON pr.id = g.privada_id
        WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND ${condicion}`,
@@ -186,8 +188,8 @@ export class BusquedaService {
       const suspendidos = activos.filter((x) => suspendidoVigente(x.suspendidoDesde, ce.hoy, ce.diaInicio));
       const enSuspender = activos
         .filter((x) => !suspendidoVigente(x.suspendidoDesde, ce.hoy, ce.diaInicio))
-        .map((x) => ({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso, diaInicio: ce.diaInicio, diasParaPagar: ce.diasParaPagar }))
-        .filter((e) => estadoCobranza(e) === 'SUSPENDER');
+        .map((x) => ({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: ce.hoy, mesesGracia: ce.mesesGracia, diasAviso: ce.diasAviso, diaInicio: ce.diaInicio, diasParaPagar: ce.diasParaPagar, reanudado: reanudadoVigente(x.reanudadoPeriodo, x.pagadoHasta, ce.hoy, ce.diaInicio) }))
+        .filter((e) => estadoConReanudacion(estadoCobranza(e), e.reanudado) === 'SUSPENDER');
       return {
         tipo: c.tipo,
         id: c.id,

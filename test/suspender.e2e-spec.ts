@@ -10,8 +10,8 @@ import { escenarioHttp } from './arnes';
 const V = '/api/v1';
 type Vista = Record<string, unknown>;
 
-async function preparar() {
-  const e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte']);
+async function preparar(hoy?: string) {
+  const e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte'], hoy ? { hoy } : {});
   const db = new Client({ connectionString: e.base.urlAdmin });
   await db.connect();
   const tag = (n: string) => e.ids.tags[`norte:${n}`];
@@ -244,7 +244,7 @@ describe('suspender y reanudar una casa (spec 019, privada por casa)', () => {
     // Como si se hubiera suspendido en 2026-10 debiendo 2026-09: P = 2026-08 < S0, P' = 2026-08 + 2 = 2026-10 (debe 2026-11 y H).
     await x.db.query("UPDATE unidades SET pagado_hasta = '2026-08-01', suspendida_desde = '2026-10-01' WHERE id = $1", [casa]);
     // 10000002 ya coincide con lo que dejará la casa: no cambia y no deja entrada.
-    await x.db.query("UPDATE tags SET pagado_hasta = '2026-10-01', suspendido_desde = NULL WHERE id = $1", [x.tag('10000002')]);
+    await x.db.query("UPDATE tags SET pagado_hasta = '2026-10-01', suspendido_desde = NULL, reanudado_periodo = '2026-12-01' WHERE id = $1", [x.tag('10000002')]);
     const antes2 = (await x.bitacora(x.tag('10000002'))).length;
     const r = await x.estadoCasa('super.norte', casa, { accion: 'reanudar', motivo: 'Terminó la obra' });
     expect(r.status).toBe(200);
@@ -254,5 +254,50 @@ describe('suspender y reanudar una casa (spec 019, privada por casa)', () => {
     expect(await x.bitacora(x.tag('10000002'))).toHaveLength(antes2);
     const otra = await x.estadoCasa('super.norte', casa, { accion: 'reanudar', motivo: 'x' });
     expect([otra.status, otra.body.codigo]).toEqual([422, 'TRANSICION_INVALIDA']);
+  });
+});
+
+describe('después del corte (spec 019, reglas del Chief del 2026-12-18): hoy 2026-12-26, D = 15, N = 10, gracia 0', () => {
+  let x: Awaited<ReturnType<typeof preparar>>;
+  const configurar = async (cambios: object) => expect((await x.e.api('admin.demo').patch(`${V}/configuracion`, cambios)).status).toBe(200);
+  const entran = async (): Promise<string[]> => (await x.e.api('super.norte').post(`${V}/cargas/vista-previa`)).body.entran.map((y: { numero: string }) => y.numero);
+  beforeAll(async () => {
+    x = await preparar('2026-12-26');
+    await configurar({ mesesGracia: 0, diaInicioPeriodo: 15, diasParaPagar: 10 });
+  });
+  afterAll(async () => {
+    await x.db.end();
+    await x.e.cerrar();
+  });
+
+  it('no se suspende pasado el corte sin pagar H (10000001, P = H − 1, SUSPENDER); dentro de la ventana D+1..D+N sí', async () => {
+    const id = x.tag('10000001');
+    expect(x.por(await x.ficha(x.e.ids.titulares.maria), '10000001')).toMatchObject({ pagadoHasta: '2026-11', estadoCobranza: 'SUSPENDER' });
+    const r = await x.estado('super.norte', id, { accion: 'suspender', motivo: 'x' });
+    expect([r.status, r.body.codigo]).toEqual([422, 'TIENE_ADEUDO']);
+    // Con N = 13 el corte es el 28: el 26 está en la ventana (MOROSO) y se puede suspender.
+    await configurar({ diasParaPagar: 13 });
+    expect((await x.estado('super.norte', id, { accion: 'suspender', motivo: 'Pausa' })).status).toBe(200);
+    await configurar({ diasParaPagar: 10 });
+  });
+
+  it('reanudar pasado el corte no lo deja Moroso: debe H, cuenta como la ventana de pago y entra a la carga', async () => {
+    const id = x.tag('10000001');
+    const r = await x.estado('super.norte', id, { accion: 'reanudar', motivo: 'Regresó' });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ pagadoHasta: '2026-11', estadoCobranza: 'MOROSO', suspension: null, suspendido: null });
+    expect(await entran()).toContain('10000001');
+    const nombres = (await x.buscar('estado=moroso')).map((y) => y.titularNombre);
+    expect(nombres).toContain('María Ejemplo'); // por 10000002 (pagado hasta 2026-09)
+    expect((await x.buscar('q=ejemplo'))[0]).toMatchObject({ tagsEnSuspender: 1, tagsSuspendidos: 0 });
+    // discriminante: sin el periodo de reanudación es SUSPENDER y no entra a la carga
+    await x.db.query('UPDATE tags SET reanudado_periodo = NULL WHERE id = $1', [id]);
+    try {
+      expect(x.por(await x.ficha(x.e.ids.titulares.maria), '10000001')).toMatchObject({ estadoCobranza: 'SUSPENDER', suspension: 'SUSPENDIDO' });
+      expect(await entran()).not.toContain('10000001');
+      expect((await x.buscar('q=ejemplo'))[0]).toMatchObject({ tagsEnSuspender: 2 });
+    } finally {
+      await x.db.query("UPDATE tags SET reanudado_periodo = '2026-12-01' WHERE id = $1", [id]);
+    }
   });
 });

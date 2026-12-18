@@ -9,7 +9,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { altasAnuladas, contextoEstado, vistaTag } from '../titulares/estado-tags';
+import { altasAnuladas, contextoEstado, estadoConReanudado, vistaTag } from '../titulares/estado-tags';
 import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReanudar } from '../../core/conversion';
 import { normalizarMes, periodoDe } from '../../core/meses';
@@ -105,7 +105,9 @@ export class UnidadesService {
     const { unidad } = bloqueada; // sus TAGs cubiertos ya quedaron FOR UPDATE
     const ce = await contextoEstado(this.m, this.privadaId, this.config);
     const h = periodoDe(ce.hoy, ce.diaInicio);
-    const rechazo = rechazoSuspension({ accion: d.accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: unidad.suspendidaDesde, pagadoHasta: unidad.pagadoHasta });
+    const rechazo = rechazoSuspension({ accion: d.accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: unidad.suspendidaDesde, pagadoHasta: unidad.pagadoHasta,
+      estadoCobranza: estadoConReanudado({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo }, ce).estado,
+    });
     if (rechazo?.codigo === 'VALIDACION') {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
     }
@@ -119,6 +121,7 @@ export class UnidadesService {
       : { suspendidaDesde: null, pagadoHasta: pagadoHastaAlReanudar(unidad.pagadoHasta, unidad.suspendidaDesde as string, h) };
     await this.m.update(Unidad, { id }, {
       suspendidaDesde: despues.suspendidaDesde ? `${despues.suspendidaDesde}-01` : null, pagadoHasta: despues.pagadoHasta ? `${despues.pagadoHasta}-01` : null,
+      ...(d.accion === 'reanudar' ? { reanudadaPeriodo: `${h}-01` } : {}),
       actualizadoEn: new Date(), actualizadoPor: s.usuarioId,
     });
     await this.bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId: this.privadaId, accion: d.accion, motivo, antes, despues });

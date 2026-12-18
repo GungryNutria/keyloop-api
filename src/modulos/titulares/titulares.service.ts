@@ -18,7 +18,7 @@ import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, 
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
-import { altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
+import { altasAnuladas, contextoEstado, estadoConReanudado, vistaTag } from './estado-tags';
 import type {
   BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
@@ -715,7 +715,9 @@ export class TitularesService {
     const tag = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
     const ce = await contextoEstado(this.m, this.privadaId, this.config);
     const h = periodoDe(ce.hoy, ce.diaInicio);
-    const rechazo = rechazoSuspension({ accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: tag.suspendidoDesde, pagadoHasta: tag.pagadoHasta });
+    const rechazo = rechazoSuspension({ accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: tag.suspendidoDesde, pagadoHasta: tag.pagadoHasta,
+      estadoCobranza: estadoConReanudado({ pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo }, ce).estado,
+    });
     if (rechazo?.codigo === 'MOTIVO_REQUERIDO') throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje);
     if (rechazo?.codigo === 'VALIDACION') {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
@@ -761,7 +763,7 @@ export class TitularesService {
     const desde = tag.suspendidoDesde as string;
     const h = periodoHoy ?? (await this.periodoHoy());
     const pagadoHasta = pagadoHastaAlReanudar(tag.pagadoHasta, desde, h);
-    await this.m.update(Tag, { id: tag.id }, { pagadoHasta: `${pagadoHasta}-01`, suspendidoDesde: null, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    await this.m.update(Tag, { id: tag.id }, { pagadoHasta: `${pagadoHasta}-01`, suspendidoDesde: null, reanudadoPeriodo: `${h}-01`, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({
       entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'reanudar', motivo,
       antes: { suspendidoDesde: normalizarMes(desde), pagadoHasta: tag.pagadoHasta ? normalizarMes(tag.pagadoHasta) : null }, despues: { suspendidoDesde: null, pagadoHasta },

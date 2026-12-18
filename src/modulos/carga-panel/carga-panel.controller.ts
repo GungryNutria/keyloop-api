@@ -8,7 +8,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { armarCarga, CATEGORIAS_POR_OMISION, CategoriasCarga, TAGS_POR_FILA, TagDeCarga } from '../../core/carga-panel';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
-import { suspendidoVigente } from '../../core/suspendido';
+import { estadoConReanudacion, reanudadoVigente, suspendidoVigente } from '../../core/suspendido';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CargaPanel, CargaPanelTag, PanelPersona, Privada, Tag, Titular, Usuario } from '../../db/entidades';
@@ -46,11 +46,13 @@ export class CargaPanelService {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     // Entran los TAGs activos en OK, AVISAR o MOROSO: la función SQL (7 argumentos, con el día de inicio y los días para pagar; spec 017) es la misma regla que `core/estado-cobranza`.
-    // Spec 019: sin suspensión vigente (`suspendido_vigente` = `core/suspendido#suspendidoVigente`).
+    // Spec 019: sin suspensión vigente (`suspendido_vigente` = `core/suspendido#suspendidoVigente`); un reanudado en su periodo entra
+    // aunque haya pasado el corte (`reanudado_vigente` = `reanudadoVigente`: SUSPENDER cuenta como la ventana de pago).
     const tags: FilaTag[] = await this.m.query(
       `SELECT g.id, g.numero, g.titular_id, t.tipo, t.nombre FROM tags g JOIN titulares t ON t.id = g.titular_id
        WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND t.estado = 'activo'
-         AND estado_cobranza(g.pagado_hasta, g.sin_cobro, $2::date, $3, $4, $5, $6) IN ('OK', 'AVISAR', 'MOROSO')
+         AND (estado_cobranza(g.pagado_hasta, g.sin_cobro, $2::date, $3, $4, $5, $6) IN ('OK', 'AVISAR', 'MOROSO')
+              OR reanudado_vigente(g.reanudado_periodo, g.pagado_hasta, $2::date, $5))
          AND NOT suspendido_vigente(g.suspendido_desde, $2::date, $5)
        ORDER BY CASE t.tipo WHEN 'residente' THEN 1 WHEN 'proveedor' THEN 2 WHEN 'escolar' THEN 3 WHEN 'visita_programada' THEN 4 ELSE 5 END,
                 t.nombre, t.id, g.numero`,
@@ -89,7 +91,7 @@ export class CargaPanelService {
     const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: anterior && t.creadoEn <= anterior.generadaEn ? 'pagó' : 'nuevo', suspension: null, reemplazadoPor: null }));
     const salen: CambioCargaDto[] = datosSalen.map((t) => {
       const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
-      const estado = estadoCobranza(entrada);
+      const estado = estadoConReanudacion(estadoCobranza(entrada), reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo));
       const reemplazo = t.estadoAdmin === 'cancelado' && t.motivoEstado === 'reposición' ? reemplazos.find((x) => x.reponeATagId === t.id) : undefined;
       const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR'
         : suspendidoVigente(t.suspendidoDesde, hoy, p.diaInicioPeriodo) ? 'SUSPENDIDO' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';

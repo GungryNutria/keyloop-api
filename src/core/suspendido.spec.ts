@@ -1,7 +1,8 @@
 import { pagadoHastaAlReanudar } from './conversion';
 import { entraEnCarga } from './estado-cobranza';
 import { diferenciaMeses } from './meses';
-import { adeudoAlSuspender, rechazoSuspension, suspendidoVigente, tieneAdeudo, vistaSuspendido } from './suspendido';
+import { adeudoAlSuspender, estadoConReanudacion, reanudadoVigente, rechazoSuspension, suspendidoVigente, suspensionConReanudacion, tieneAdeudo, vistaSuspendido } from './suspendido';
+import { estadoCobranza } from './estado-cobranza';
 
 describe('suspender y reanudar (spec 019)', () => {
   describe('pagadoHastaAlReanudar(P, S0, H): se cobra desde H, S0..H−1 no se deben y el adeudo previo se conserva', () => {
@@ -68,7 +69,7 @@ describe('suspender y reanudar (spec 019)', () => {
   });
 
   describe('rechazoSuspension', () => {
-    const base = { accion: 'suspender' as const, motivo: 'Lo pidió el residente', desdePedido: undefined, periodoHoy: '2026-12', desdeActual: null, pagadoHasta: '2026-11-01' };
+    const base = { accion: 'suspender' as const, motivo: 'Lo pidió el residente', desdePedido: undefined, periodoHoy: '2026-12', desdeActual: null, pagadoHasta: '2026-11-01', estadoCobranza: 'MOROSO' as const };
     it('procede sin desde o con el periodo en curso', () => {
       expect(rechazoSuspension(base)).toBeNull();
       expect(rechazoSuspension({ ...base, desdePedido: '2026-12' })).toBeNull();
@@ -89,13 +90,38 @@ describe('suspender y reanudar (spec 019)', () => {
       expect(rechazoSuspension({ ...base, pagadoHasta: '2027-04' })).toBeNull();
       // reanudar no revisa el adeudo
       expect(rechazoSuspension({ ...base, accion: 'reanudar', desdeActual: '2026-12-01', pagadoHasta: null })).toBeNull();
-      expect([tieneAdeudo('2026-10-01', '2026-12'), tieneAdeudo('2026-11-01', '2026-12'), tieneAdeudo('2026-12', '2027-01')]).toEqual([true, false, false]);
+      expect([tieneAdeudo('2026-10-01', '2026-12', 'SUSPENDER'), tieneAdeudo('2026-11-01', '2026-12', 'MOROSO'), tieneAdeudo('2026-12', '2027-01', 'AVISAR')]).toEqual([true, false, false]);
+    });
+
+    it('después del corte de H sin pagarlo (SUSPENDER con P = H − 1) tampoco; dentro de la ventana D+1..D+N sí', () => {
+      // D = 15, N = 10, gracia 0, P = 2026-11, H = 2026-12: el 20-dic está en la ventana (MOROSO), el 26-dic ya pasó el corte.
+      const estado = (hoy: string) => estadoCobranza({ pagadoHasta: '2026-11', sinCobro: false, hoy, mesesGracia: 0, diasAviso: 7, diaInicio: 15, diasParaPagar: 10 });
+      expect(estado('2026-12-20')).toBe('MOROSO');
+      expect(estado('2026-12-26')).toBe('SUSPENDER');
+      expect(rechazoSuspension({ ...base, estadoCobranza: estado('2026-12-20') })).toBeNull();
+      expect(rechazoSuspension({ ...base, estadoCobranza: estado('2026-12-26') })?.codigo).toBe('TIENE_ADEUDO');
     });
 
     it('transiciones inválidas', () => {
       expect(rechazoSuspension({ ...base, desdeActual: '2026-12-01' })?.codigo).toBe('TRANSICION_INVALIDA');
       expect(rechazoSuspension({ ...base, accion: 'reanudar' })?.codigo).toBe('TRANSICION_INVALIDA');
     });
+  });
+
+  it('reanudación vigente: en el periodo en que se reanudó y debiendo solo ese periodo, SUSPENDER cuenta como MOROSO (ventana)', () => {
+    // D = 15: el 2026-12-26 corre el periodo 2026-12.
+    expect(reanudadoVigente('2026-12-01', '2026-11-01', '2026-12-26', 15)).toBe(true);
+    expect(reanudadoVigente('2026-12', '2026-10', '2026-12-26', 15)).toBe(false); // debe más que el periodo de la reanudación
+    expect(reanudadoVigente('2026-12', '2026-12', '2026-12-26', 15)).toBe(false); // ya pagó
+    expect(reanudadoVigente('2026-12', '2026-11', '2027-01-15', 15)).toBe(false); // ya corre el periodo siguiente
+    expect(reanudadoVigente('2026-12', '2026-11', '2026-12-10', 15)).toBe(false); // aún corría 2026-11
+    expect(reanudadoVigente(null, '2026-11', '2026-12-26', 15)).toBe(false);
+    expect(reanudadoVigente('2026-12', null, '2026-12-26', 15)).toBe(false);
+    expect(estadoConReanudacion('SUSPENDER', true)).toBe('MOROSO');
+    expect(estadoConReanudacion('SUSPENDER', false)).toBe('SUSPENDER');
+    expect(estadoConReanudacion('AVISAR', true)).toBe('AVISAR');
+    expect(suspensionConReanudacion('SUSPENDIDO', true)).toBeNull();
+    expect(suspensionConReanudacion('SUSPENDIDO', false)).toBe('SUSPENDIDO');
   });
 
   it('entraEnCarga: un suspendido no entra', () => {

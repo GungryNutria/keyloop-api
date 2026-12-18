@@ -1,12 +1,11 @@
 import type { EntityManager } from 'typeorm';
 import { casaDispareja, ModalidadCobro, pagadoInicialCasa } from '../../core/casa';
 import type { EstadoCobranza, Suspension } from '../../core/tipos';
-import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
 import { vistaSuspendido, type VistaSuspendido } from '../../core/suspendido';
 import { In } from 'typeorm';
 import { Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
-import type { ContextoEstado } from '../titulares/estado-tags';
+import { estadoConReanudado, type ContextoEstado } from '../titulares/estado-tags';
 
 /**
  * Cobro por casa (spec 008, R-2, R-7). `unidades.pagado_hasta` es la fuente de verdad y se espeja en `tags.pagado_hasta` de
@@ -86,7 +85,7 @@ export interface CambioEspejo {
 }
 
 /**
- * Copia `unidades.pagado_hasta` y `unidades.suspendida_desde` (spec 019) a los TAGs cubiertos que difieren (único escritor de
+ * Copia `unidades.pagado_hasta`, `unidades.suspendida_desde` y `unidades.reanudada_periodo` (spec 019) a los TAGs cubiertos que difieren (único escritor de
  * `tags.pagado_hasta` y `tags.suspendido_desde` en `por_unidad`).
  * Nunca escribe si la privada no cobra por casa (la condición va en el mismo UPDATE): en `por_tag` cada TAG es su propia fuente.
  * `titularId` lo limita a los TAGs de ese titular (conversión y cambio de casa, que solo bloquean los suyos). Devuelve lo que cambió
@@ -95,10 +94,11 @@ export interface CambioEspejo {
 export async function espejarCasa(m: EntityManager, privadaId: string, unidadIds: string[], usuarioId: string | null, titularId?: string): Promise<CambioEspejo[]> {
   if (unidadIds.length === 0) return [];
   const [filas]: [{ id: string; numero: string; antes: string | null; despues: string | null; susp_antes: string | null; susp_despues: string | null }[], number] = await m.query(
-    `UPDATE tags g SET pagado_hasta = u.pagado_hasta, suspendido_desde = u.suspendida_desde, actualizado_en = now(), actualizado_por = $3
+    `UPDATE tags g SET pagado_hasta = u.pagado_hasta, suspendido_desde = u.suspendida_desde, reanudado_periodo = u.reanudada_periodo, actualizado_en = now(), actualizado_por = $3
      FROM titulares dueno, unidades u, tags viejo
      WHERE ${CUBIERTOS} AND dueno.id = g.titular_id AND u.id = dueno.unidad_id AND u.privada_id = $1 AND viejo.id = g.id
-       AND (g.pagado_hasta IS DISTINCT FROM u.pagado_hasta OR g.suspendido_desde IS DISTINCT FROM u.suspendida_desde)
+       AND (g.pagado_hasta IS DISTINCT FROM u.pagado_hasta OR g.suspendido_desde IS DISTINCT FROM u.suspendida_desde
+            OR g.reanudado_periodo IS DISTINCT FROM u.reanudada_periodo)
        AND EXISTS (SELECT 1 FROM privadas p WHERE p.id = $1 AND p.modalidad_cobro = 'por_unidad')${titularId ? ' AND g.titular_id = $4' : ''}
      RETURNING g.id, g.numero, viejo.pagado_hasta::text AS antes, g.pagado_hasta::text AS despues,
        viejo.suspendido_desde::text AS susp_antes, g.suspendido_desde::text AS susp_despues`,
@@ -122,15 +122,14 @@ export interface CasaVista {
 
 /** Estado de la casa: la regla del núcleo con el mismo día de inicio que un TAG (spec 008; ADR 0005). */
 export function vistaCasa(u: Unidad, c: ContextoEstado): CasaVista {
-  const entrada = { pagadoHasta: u.pagadoHasta, sinCobro: false, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar };
-  const estado = estadoCobranza(entrada);
+  const { estado, suspension: etiqueta } = estadoConReanudado({ pagadoHasta: u.pagadoHasta, sinCobro: false, reanudado: u.reanudadaPeriodo }, c);
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   return {
     unidadId: u.id,
     clave: u.clave,
     pagadoHasta: u.pagadoHasta ? normalizarMes(u.pagadoHasta) : null,
     estadoCobranza: estado,
-    suspension: suspension(entrada),
+    suspension: etiqueta,
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(u.pagadoHasta as string), periodoDe(c.hoy, c.diaInicio)) : 0,
     suspendido: vistaSuspendido(u.suspendidaDesde, u.pagadoHasta, c.hoy, c.diaInicio),
   };
