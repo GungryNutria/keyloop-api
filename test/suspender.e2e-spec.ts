@@ -226,6 +226,16 @@ describe('suspender y reanudar una casa (spec 019, privada por casa)', () => {
     expect(historial.map((h) => h.frase)).toContain('TAG 10000001: suspendido (casa UNO-A-101)');
   });
 
+  it('un titular que se cambia a una casa suspendida: sus TAGs toman la suspensión de la casa (espejarTitular) con su bitácora', async () => {
+    const r = await x.e.api('super.norte').patch(`${V}/titulares/${x.e.ids.titulares.ana}`, { unidadId: casa, celular: '8710000123' });
+    expect([r.status, r.body.codigo]).toEqual([200, undefined]);
+    expect(await x.fila('10000003')).toEqual({ p: '2026-11', s: '2026-12', estado_admin: 'activo' });
+    expect(x.por(await x.ficha(x.e.ids.titulares.ana), '10000003')).toMatchObject({ suspendido: { desde: '2026-12', vigente: true }, cubiertoPorCasa: true });
+    expect((await x.bitacora(x.tag('10000003'))).at(-1)).toMatchObject({ accion: 'suspender', antes: { suspendidoDesde: null }, despues: { suspendidoDesde: '2026-12', unidadId: casa } });
+    const historial = (await x.e.api('super.norte').get(`${V}/titulares/${x.e.ids.titulares.ana}/historial`)).body.items as { frase: string }[];
+    expect(historial.map((h) => h.frase)).toContain('TAG 10000003: suspendido (por su casa)');
+  });
+
   it('proyección por casa (filasPorCasa): la casa suspendida cuenta en excluidos.suspendido', async () => {
     const r = await x.e.api('super.norte').post(`${V}/proyecciones`, {});
     expect(r.status).toBe(201);
@@ -319,6 +329,9 @@ describe('después del corte (spec 019, reglas del Chief del 2026-12-18): hoy 20
     expect(t.status).toBe(201);
     await configurar({ modalidadCobro: 'por_unidad' });
     const casa = await x.unidad('UNO-A-101');
+    // inicializarCasas toma la reanudación más reciente de sus TAGs (10000001 se reanudó en 2026-12): el cambio de modalidad no la borra.
+    expect((await x.db.query("SELECT to_char(reanudada_periodo, 'YYYY-MM') AS r FROM unidades WHERE id = $1", [casa])).rows[0].r).toBe('2026-12');
+    expect((await x.ficha(x.e.ids.titulares.maria)).casa).toMatchObject({ pagadoHasta: '2026-11', estadoCobranza: 'MOROSO', suspension: null });
     // La casa (pagada hasta 2026-11, la del TAG más reciente) como si se hubiera suspendido en 2026-12; se reanuda el 26-dic.
     await x.db.query("UPDATE unidades SET suspendida_desde = '2026-12-01' WHERE id = $1", [casa]);
     const r = await x.estadoCasa('super.norte', casa, { accion: 'reanudar', motivo: 'Regresó' });

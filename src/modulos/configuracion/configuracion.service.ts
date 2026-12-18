@@ -115,8 +115,16 @@ export class ConfiguracionService {
       cambios.modalidadCobro = dto.modalidadCobro;
       await m.update(Privada, { id: actual.id }, { modalidadCobro: dto.modalidadCobro });
       if (dto.modalidadCobro === 'por_unidad') inicializacion = await inicializarCasas(m, actual.id, unidades, s.usuarioId, false);
-      // De regreso a por TAG cada TAG conserva lo que tenía su casa (ya espejado); la casa deja de ser fuente de verdad.
-      else await m.query('UPDATE unidades SET pagado_hasta = NULL, actualizado_en = now(), actualizado_por = $2 WHERE privada_id = $1 AND pagado_hasta IS NOT NULL', [actual.id, s.usuarioId]);
+      // De regreso a por TAG cada TAG conserva lo que tenía su casa (ya espejado: pagado, suspensión y reanudación); la casa deja de
+      // ser fuente de verdad y se limpia. Así una casa nunca queda suspendida en por TAG y el guard de arriba solo cuenta TAGs: un TAG
+      // que heredó la suspensión de su casa sigue suspendido por su cuenta y bloquea volver a por casa hasta reanudarlo.
+      else {
+        await m.query(
+          `UPDATE unidades SET pagado_hasta = NULL, suspendida_desde = NULL, reanudada_periodo = NULL, actualizado_en = now(), actualizado_por = $2
+           WHERE privada_id = $1 AND (pagado_hasta IS NOT NULL OR suspendida_desde IS NOT NULL OR reanudada_periodo IS NOT NULL)`,
+          [actual.id, s.usuarioId],
+        );
+      }
     }
     await this.contexto.manager().update(Privada, { id: actual.id }, { ...cambios, actualizadoEn: new Date(), actualizadoPor: s.usuarioId } as object);
     const nueva = await this.privada();

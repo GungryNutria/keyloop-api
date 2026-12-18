@@ -32,6 +32,8 @@ export interface TagCubierto {
   unidadId: string;
   /** `AAAA-MM-DD` (día 1) o nulo. */
   pagadoHasta: string | null;
+  /** Spec 019: `tags.reanudado_periodo` (`AAAA-MM-DD`, día 1) o nulo. */
+  reanudadoPeriodo: string | null;
 }
 
 export async function modalidadCobro(m: EntityManager, privadaId: string): Promise<ModalidadCobro> {
@@ -56,11 +58,12 @@ export async function bloquearPrivada(m: EntityManager, privadaId: string): Prom
 /** Los TAGs cubiertos por las casas, por id; con `bloquear`, FOR UPDATE (solo las filas de `tags`). */
 export async function tagsCubiertos(m: EntityManager, privadaId: string, unidadIds: string[], bloquear = false): Promise<TagCubierto[]> {
   if (unidadIds.length === 0) return [];
-  const filas: { id: string; numero: string; titular_id: string; unidad_id: string; pagado_hasta: string | null }[] = await m.query(
-    `SELECT g.id, g.numero, g.titular_id, (SELECT d.unidad_id FROM titulares d WHERE d.id = g.titular_id) AS unidad_id, g.pagado_hasta::text AS pagado_hasta FROM tags g WHERE ${CUBIERTOS} ORDER BY g.id${bloquear ? ' FOR UPDATE OF g' : ''}`,
+  const filas: { id: string; numero: string; titular_id: string; unidad_id: string; pagado_hasta: string | null; reanudado: string | null }[] = await m.query(
+    `SELECT g.id, g.numero, g.titular_id, (SELECT d.unidad_id FROM titulares d WHERE d.id = g.titular_id) AS unidad_id, g.pagado_hasta::text AS pagado_hasta,
+       g.reanudado_periodo::text AS reanudado FROM tags g WHERE ${CUBIERTOS} ORDER BY g.id${bloquear ? ' FOR UPDATE OF g' : ''}`,
     [privadaId, unidadIds],
   );
-  return filas.map((f) => ({ id: f.id, numero: f.numero, titularId: f.titular_id, unidadId: f.unidad_id, pagadoHasta: f.pagado_hasta }));
+  return filas.map((f) => ({ id: f.id, numero: f.numero, titularId: f.titular_id, unidadId: f.unidad_id, pagadoHasta: f.pagado_hasta, reanudadoPeriodo: f.reanudado }));
 }
 
 /**
@@ -190,7 +193,8 @@ const agrupar = (tags: TagCubierto[]): Map<string, (string | null)[]> => {
  */
 export async function inicializarCasas(m: EntityManager, privadaId: string, unidadIds: string[], usuarioId: string | null, conservarCobradas: boolean): Promise<{ casas: number; casasDisparejas: number }> {
   if (unidadIds.length === 0) return { casas: 0, casasDisparejas: 0 };
-  const porCasa = agrupar(await tagsCubiertos(m, privadaId, unidadIds, true));
+  const cubiertos = await tagsCubiertos(m, privadaId, unidadIds, true);
+  const porCasa = agrupar(cubiertos);
   const cobradas = new Set<string>(
     conservarCobradas
       ? ((await m.query(
@@ -202,17 +206,22 @@ export async function inicializarCasas(m: EntityManager, privadaId: string, unid
   );
   const ids: string[] = [];
   const pagados: (string | null)[] = [];
+  const reanudadas: (string | null)[] = [];
   for (const [unidadId, ps] of porCasa) {
     if (cobradas.has(unidadId)) continue;
     const p = pagadoInicialCasa(ps);
     ids.push(unidadId);
     pagados.push(p === null ? null : `${p}-01`);
+    // Spec 019: la casa toma también el periodo de reanudación más reciente de sus TAGs, para que el cambio de modalidad no lo borre.
+    const r = pagadoInicialCasa(cubiertos.filter((t) => t.unidadId === unidadId).map((t) => t.reanudadoPeriodo));
+    reanudadas.push(r === null ? null : `${r}-01`);
   }
   if (ids.length > 0) {
     await m.query(
-      `UPDATE unidades u SET pagado_hasta = x.p, actualizado_en = now(), actualizado_por = $3
-       FROM unnest($1::uuid[], $2::date[]) AS x(id, p) WHERE u.id = x.id AND u.privada_id = $4 AND u.pagado_hasta IS DISTINCT FROM x.p`,
-      [ids, pagados, usuarioId, privadaId],
+      `UPDATE unidades u SET pagado_hasta = x.p, reanudada_periodo = x.r, actualizado_en = now(), actualizado_por = $3
+       FROM unnest($1::uuid[], $2::date[], $5::date[]) AS x(id, p, r)
+       WHERE u.id = x.id AND u.privada_id = $4 AND (u.pagado_hasta IS DISTINCT FROM x.p OR u.reanudada_periodo IS DISTINCT FROM x.r)`,
+      [ids, pagados, usuarioId, privadaId, reanudadas],
     );
   }
   await espejarCasa(m, privadaId, unidadIds, usuarioId);

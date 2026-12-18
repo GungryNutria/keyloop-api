@@ -635,9 +635,9 @@ export class TitularesService {
     let tag = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
     if (!tag) throw NO_ENCONTRADO();
     if (!lleno(d.motivo)) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'El cambio de estado necesita un motivo.');
-    // Spec 019 (B2): si va a reanudar antes de cancelar, el TAG se relee FOR UPDATE en el orden global (privada FOR SHARE → titular
-    // FOR SHARE → TAG), como `suspension()`: un cobro o una suspensión en curso termina antes.
-    if (d.accion === 'cancelar' && tag.suspendidoDesde) {
+    // Spec 019 (B2): al cancelar, el TAG se relee FOR UPDATE en el orden global (privada FOR SHARE → titular FOR SHARE → TAG), como
+    // `suspension()`: un cobro, una suspensión o una reanudación en curso termina antes y aquí se ve su resultado.
+    if (d.accion === 'cancelar') {
       await modalidadBloqueada(this.m, this.privadaId);
       await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: tag.titularId, p: this.privadaId }).getOne();
       tag = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
