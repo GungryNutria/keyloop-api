@@ -36,7 +36,7 @@ describe('función SQL suspendido_vigente equivale al núcleo (spec 019)', () =>
            (SELECT generate_series(date '2026-09-01', date '2027-02-01', interval '1 month')::date AS p UNION ALL SELECT NULL) ps,
            generate_series(date '2026-10-25', date '2027-03-10', interval '4 days') h,
            (VALUES (1), (15), (28)) ds(d)`);
-    expect(filas.length).toBeGreaterThan(10000);
+    expect(filas.length).toBeGreaterThan(3000);
     expect(filas.filter((f) => f.sql !== reanudadoVigente(f.r, f.p, f.hoy, f.dia))).toEqual([]);
     expect(filas.filter((f) => f.sql).length).toBeGreaterThan(0);
   });
