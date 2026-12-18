@@ -51,6 +51,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'reporte.sinTelefono': ['get', `${V}/titulares/sin-telefono`],
     'solicitud.autorizar': ['post', `${V}/solicitudes/00000000-0000-4000-8000-000000000001/aprobar`, {}],
     'tag.estadoAdmin': ['get', `${V}/tags/${ids.tags['norte:10000003']}/historial`],
+    // Spec 019 (T-0 complementario): los tres roles solicitan la suspensión; un TAG que no existe ⇒ 404 sin escribir nada.
+    'tag.suspender': ['post', `${V}/tags/00000000-0000-4000-8000-000000000001/solicitar-suspension`, { motivo: 'x' }],
     // Spec 010: sin Idempotency-Key ⇒ 400 sin escribir nada; cancelar un gasto que no existe ⇒ 404
     'gasto.registrar': ['post', `${V}/gastos`, {}],
     'gasto.cancelar': ['post', `${V}/gastos/00000000-0000-4000-8000-000000000001/solicitar-cancelacion`, { motivo: 'x' }],

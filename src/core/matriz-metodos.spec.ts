@@ -3,7 +3,7 @@ import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(38);
+    expect(ACCIONES).toHaveLength(39);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -95,5 +95,13 @@ describe('métodos de pago por privada (REQ-124)', () => {
   it('AC-29: el corte muestra los activos aunque vayan en cero y los desactivados con tickets', () => {
     expect(metodosDelCorte(['efectivo', 'tarjeta'], ['efectivo', 'transferencia'])).toEqual(['efectivo', 'tarjeta', 'transferencia']);
     expect(metodosDelCorte(['efectivo', 'tarjeta'], [])).toEqual(['efectivo', 'tarjeta']);
+  });
+});
+
+describe('spec 019: solicitar una suspensión', () => {
+  it('los tres roles la solicitan y ninguno la autoriza con esta acción (la aprueba otra persona con solicitud.autorizar)', () => {
+    expect(ROLES.map((r) => nivel('tag.suspender', r))).toEqual(['solicita', 'solicita', 'solicita']);
+    expect(ROLES.filter((r) => puedeAutorizar('tag.suspender', r))).toEqual([]);
+    expect(ROLES.filter((r) => puedeSolicitar('tag.suspender', r))).toEqual(['cajero', 'supervisor', 'administrador']);
   });
 });

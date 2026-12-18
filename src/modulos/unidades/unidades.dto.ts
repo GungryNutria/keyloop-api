@@ -42,7 +42,8 @@ export class UnidadFichaDto {
  * Spec 019: suspender o reanudar una casa en una privada por casa (en una por TAG: 422 `SUSPENDER_POR_TAG`). Igual que en el TAG:
  * se suspende en el momento (`desde`, si viene, solo el periodo en curso; otro valor es 400), motivo obligatorio (422
  * `MOTIVO_REQUERIDO`) y al reanudar se cobra desde el periodo en curso conservando el adeudo previo. La suspensión se espeja en los
- * TAGs que cubre la casa.
+ * TAGs que cubre la casa. Desde el T-0 complementario, `suspender` aquí es 422 `SUSPENDER_CON_SOLICITUD`: se pide en
+ * `POST /unidades/{id}/solicitar-suspension` y se aplica al aprobarla.
  */
 export class CambiarEstadoUnidadDto {
   @IsIn(['suspender', 'reanudar']) accion!: 'suspender' | 'reanudar';

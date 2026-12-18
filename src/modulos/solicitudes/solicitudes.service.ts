@@ -1,19 +1,27 @@
-import { Injectable } from '@nestjs/common';
-import { In } from 'typeorm';
+import { Inject, Injectable } from '@nestjs/common';
+import { In, QueryFailedError } from 'typeorm';
+import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
-import { normalizarMes } from '../../core/meses';
+import { normalizarMes, periodoDe, type Mes } from '../../core/meses';
 import { type Accion, puede, puedeAutorizar } from '../../core/matriz';
+import {
+  decidirReembolso, RENGLONES_REEMBOLSABLES, sugerirReembolso, type ObjetivoReembolso, type SugeridoReembolso, type TicketReembolsable,
+} from '../../core/reembolso';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { CierreCaja, Gasto, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { CONFIG } from '../../db/db.module';
+import { CierreCaja, Gasto, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
-import { candadoCierreExclusivo } from '../gastos/cierre-del-dia';
+import { candadoCierreCompartido, candadoCierreExclusivo, diaCerrado } from '../gastos/cierre-del-dia';
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
+import { contextoEstado } from '../titulares/estado-tags';
+import { aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende } from '../titulares/suspension';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import type {
-  AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto,
+  AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto, SugeridoReembolsoDto,
+  SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 
 const ACTIVACION_RETIRADA = () =>
@@ -23,6 +31,10 @@ const MOTIVO_REQUERIDO = (mensaje: string) => new ErrorApi(422, 'MOTIVO_REQUERID
 const lleno = (x: string | undefined): x is string => typeof x === 'string' && x.trim() !== '';
 const LINEAS_DE_TAG = ['mensual', 'anual', 'ciclo'];
 const primerDia = (m: string | null): string | null => (m ? `${m}-01` : null);
+const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505';
+const SUSPENSION_PENDIENTE = (casa: boolean) =>
+  new ErrorApi(409, 'SOLICITUD_PENDIENTE', `${casa ? 'Esa casa' : 'Ese TAG'} ya tiene una solicitud de suspensión pendiente.`);
+
 /** Tipos cuya autorización exige además su propia acción de la matriz; `cierre_ajuste` → `cierre.modificar`: solo el administrador (spec 011, D-T5). */
 const ACCION_DEL_TIPO: Partial<Record<string, Accion>> = { gasto_cancelacion: 'gasto.cancelar', cierre_ajuste: 'cierre.modificar' };
 
@@ -32,6 +44,7 @@ export class SolicitudesService {
   constructor(
     private readonly contexto: ContextoSolicitud,
     private readonly bitacora: BitacoraService,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   private get m() {
@@ -50,6 +63,7 @@ export class SolicitudesService {
     if (!ticket) throw NO_ENCONTRADO();
     if (!lleno(motivo)) throw MOTIVO_REQUERIDO('La anulación necesita un motivo.');
     if (ticket.estado !== 'vigente') throw new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado: ticket.estado } });
+    await this.sinReembolso(ticket);
     if (await this.m.existsBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' })) {
       throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Ese ticket ya tiene una solicitud de anulación pendiente.');
     }
@@ -60,6 +74,84 @@ export class SolicitudesService {
     })).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio }, motivo: motivo.trim() });
     return { solicitudId: id, regresos };
+  }
+
+  /**
+   * Spec 019: un ticket del que salió un reembolso no se anula (409 `TICKET_CON_REEMBOLSO`): esos meses ya se devolvieron. Al aprobar
+   * la anulación se llama con el ticket FOR UPDATE; un reembolso en curso bloquea el TAG antes de leer sus tickets, así que no se cruzan.
+   */
+  private async sinReembolso(ticket: Ticket): Promise<void> {
+    const [r]: { id: string }[] = await this.m.query('SELECT id FROM reembolsos WHERE privada_id = $1 AND ticket_ids @> ARRAY[$2]::uuid[] LIMIT 1', [this.privadaId, ticket.id]);
+    if (r) {
+      throw new ErrorApi(409, 'TICKET_CON_REEMBOLSO', `Del ticket ${ticket.folio} salió un reembolso por suspensión: ya no se puede anular.`, { detalles: { reembolsoId: r.id } });
+    }
+  }
+
+  // --- solicitar la suspensión (spec 019, T-0 complementario: cualquier usuario de caja la pide; la aprueba otra persona) ---
+
+  /**
+   * Con las mismas reglas y candados que el cambio directo de la #71 (`bloquearSuspensionTag` / `bloquearSuspensionCasa`): motivo
+   * (la justificación), sin adeudo, TAG activo con cobro, `SUSPENDER_POR_CASA` / `SUSPENDER_POR_TAG`. A lo más una pendiente por TAG o
+   * casa (409 `SOLICITUD_PENDIENTE`). Sin `registro_dinero_por`: aprueba cualquier supervisor o administrador que no la pidió.
+   */
+  async solicitarSuspension(objetivo: ObjetivoReembolso, motivo: string | undefined): Promise<SuspensionSolicitadaDto> {
+    const s = this.contexto.sesion();
+    const casa = 'unidadId' in objetivo;
+    const b = casa
+      ? await bloquearSuspensionCasa(this.m, this.privadaId, this.config, objetivo.unidadId, 'suspender', { motivo })
+      : await bloquearSuspensionTag(this.m, this.privadaId, this.config, objetivo.tagId, 'suspender', { motivo });
+    const destino = casa ? { unidadId: objetivo.unidadId } : { tagId: objetivo.tagId };
+    if (await this.m.existsBy(Solicitud, { ...destino, tipo: 'suspension', estado: 'pendiente' })) throw SUSPENSION_PENDIENTE(casa);
+    let id: string;
+    try {
+      id = (await this.m.insert(Solicitud, {
+        empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'suspension', estado: 'pendiente', ...destino, motivo: b.motivo,
+        solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
+      })).identifiers[0].id as string;
+    } catch (e) {
+      if (esDuplicado(e)) throw SUSPENSION_PENDIENTE(casa);
+      throw e;
+    }
+    const pagadoHasta = 'unidad' in b ? b.unidad.pagadoHasta : b.tag.pagadoHasta;
+    await this.registrarEnObjetivo(objetivo, 'solicitar_suspension', { solicitudId: id }, b.motivo, {});
+    return { solicitudId: id, sugerido: sugeridoDto(sugerirReembolso(objetivo, pagadoHasta, b.h, await this.ticketsReembolsables(objetivo))) };
+  }
+
+  /**
+   * Los tickets VIGENTES con algún renglón del TAG (mensual, anual, ciclo) o de la casa (cuota), con todos sus renglones de mensualidad:
+   * el descuento del ticket se reparte entre ellos (`core/reembolso.ts`).
+   */
+  private async ticketsReembolsables(objetivo: ObjetivoReembolso): Promise<TicketReembolsable[]> {
+    const [cond, id] = 'tagId' in objetivo ? ["r.tag_id = $2 AND r.tipo IN ('mensual', 'anual', 'ciclo')", objetivo.tagId] : ["r.unidad_id = $2 AND r.tipo = 'cuota_unidad'", objetivo.unidadId];
+    const filas: { id: string }[] = await this.m.query(
+      `SELECT DISTINCT r.ticket_id AS id FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id WHERE r.privada_id = $1 AND ${cond} AND t.estado = 'vigente'`,
+      [this.privadaId, id],
+    );
+    if (filas.length === 0) return [];
+    const ids = filas.map((f) => f.id);
+    const tickets = await this.m.find(Ticket, { where: { id: In(ids) } });
+    const renglones = await this.m.find(TicketRenglon, { where: { ticketId: In(ids), tipo: In([...RENGLONES_REEMBOLSABLES]) } });
+    return tickets.map((t) => ({
+      id: t.id, folio: t.folio, en: t.creadoEn.toISOString(), ajusteCentavos: t.ajusteCentavos, descuentoCentavos: t.descuentoCentavos, descuento: t.descuentoDetalle,
+      ivaBp: t.ivaBp, ivaCentavos: t.ivaCentavos,
+      renglones: renglones
+        .filter((r) => r.ticketId === t.id && r.desdeMes && r.hastaMes)
+        .map((r) => ({ tipo: r.tipo as TicketReembolsable['renglones'][number]['tipo'], tagId: r.tagId, unidadId: r.unidadId, desdeMes: r.desdeMes as string, hastaMes: r.hastaMes as string, mesesCubiertos: r.mesesCubiertos ?? 0, importeCentavos: r.importeCentavos })),
+    }));
+  }
+
+  /** Una entrada de bitácora en el TAG, o en la casa y en cada TAG que cubre (así sale en el historial de cada titular). */
+  private async registrarEnObjetivo(objetivo: ObjetivoReembolso, accion: string, despues: Record<string, unknown>, motivo: string, quien: Partial<QuienSuspende>): Promise<void> {
+    const autor = quien.autorizoId ? { usuarioId: quien.usuarioId, autorizoId: quien.autorizoId } : {};
+    if ('tagId' in objetivo) {
+      await this.bitacora.registrar({ entidad: 'tag', entidadId: objetivo.tagId, privadaId: this.privadaId, accion, despues, motivo, ...autor });
+      return;
+    }
+    const unidad = await this.m.findOneByOrFail(Unidad, { id: objetivo.unidadId });
+    await this.bitacora.registrar({ entidad: 'unidad', entidadId: unidad.id, privadaId: this.privadaId, accion, despues, motivo, ...autor });
+    for (const t of await tagsCubiertos(this.m, this.privadaId, [unidad.id])) {
+      await this.bitacora.registrar({ entidad: 'tag', entidadId: t.id, privadaId: this.privadaId, accion, despues: { ...despues, unidadId: unidad.id, clave: unidad.clave }, motivo, ...autor });
+    }
   }
 
   /**
@@ -253,10 +345,37 @@ export class SolicitudesService {
       const c = cierres.find((x) => x.id === f.cierreId);
       return c ? { cierreId: c.id, cierreFecha: c.fecha, saldoCalculadoCentavos: c.saldoCalculadoCentavos, ajusteCentavos: f.montoCentavos as number } : null;
     };
+    // Spec 019: el TAG o la casa de una `suspension`, su sugerido (solo pendientes, calculado ahora) y su reembolso (aprobadas).
+    const suspensiones = filas.filter((f) => f.tipo === 'suspension');
+    const unidades = suspensiones.some((f) => f.unidadId) ? await this.m.find(Unidad, { where: { id: In(suspensiones.map((f) => f.unidadId).filter((x): x is string => !!x)) } }) : [];
+    const tagsSusp = tags.filter((t) => suspensiones.some((f) => f.tagId === t.id));
+    const titulares = tagsSusp.length ? await this.m.find(Titular, { where: { id: In([...new Set(tagsSusp.map((t) => t.titularId))]) } }) : [];
+    const reembolsos = suspensiones.length ? await this.m.find(Reembolso, { where: { solicitudId: In(suspensiones.map((f) => f.id)) } }) : [];
+    const h = suspensiones.length ? await this.periodoHoy() : '';
+    const suspension = new Map<string, SolicitudDto['suspension']>();
+    for (const f of suspensiones) {
+      const tag = tags.find((t) => t.id === f.tagId);
+      const unidad = unidades.find((u) => u.id === f.unidadId);
+      const titular = tag ? titulares.find((x) => x.id === tag.titularId) : undefined;
+      const pagadoHasta = (tag ? tag.pagadoHasta : unidad?.pagadoHasta) ?? null;
+      const objetivo: ObjetivoReembolso = f.tagId ? { tagId: f.tagId } : { unidadId: f.unidadId as string };
+      suspension.set(f.id, {
+        objetivo: f.tagId ? 'tag' : 'casa', tagId: f.tagId, tagNumero: tag?.numero ?? null, unidadId: f.unidadId, unidadClave: unidad?.clave ?? null,
+        titularId: titular?.id ?? null, titularNombre: titular?.nombre ?? null, pagadoHasta: pagadoHasta ? normalizarMes(pagadoHasta) : null,
+        periodoEnCurso: h, sugerido: f.estado === 'pendiente' ? sugeridoDto(sugerirReembolso(objetivo, pagadoHasta, h, await this.ticketsReembolsables(objetivo))) : null,
+      });
+    }
+    const reembolso = (f: Solicitud): SolicitudDto['reembolso'] => {
+      const r = reembolsos.find((x) => x.solicitudId === f.id);
+      return r
+        ? { id: r.id, montoCentavos: r.montoCentavos, sugeridoCentavos: r.sugeridoCentavos, metodo: r.metodo, ticketIds: r.ticketIds, desde: normalizarMes(r.desdeMes), hasta: normalizarMes(r.hastaMes), meses: r.meses, en: r.creadoEn.toISOString() }
+        : null;
+    };
     return filas.map((f): SolicitudDto => ({
       id: f.id, tipo: f.tipo as SolicitudDto['tipo'], estado: f.estado as SolicitudDto['estado'], ticketId: f.ticketId,
       ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, ticketEstado: tickets.find((t) => t.id === f.ticketId)?.estado ?? null,
       tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null, montoCentavos: f.montoCentavos, descuento: descuento(f), gasto: gasto(f), cierreAjuste: cierreAjuste(f),
+      suspension: suspension.get(f.id) ?? null, reembolso: reembolso(f),
       motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
       resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
       regresos: regresos.get(f.id) ?? [],
@@ -297,12 +416,26 @@ export class SolicitudesService {
     // Spec 011 (D-7): el candado exclusivo `cierre:` va antes de cualquier bloqueo de fila, incluida la solicitud FOR UPDATE de `paraResolver`.
     const previa = await this.m.findOneBy(Solicitud, { id, privadaId: this.privadaId });
     if (previa?.tipo === 'cierre_ajuste') await candadoCierreExclusivo(this.m, this.privadaId);
+    // Spec 019: un reembolso mueve dinero del día; como el alta de un gasto, el candado COMPARTIDO del cierre va antes de todo bloqueo.
+    if (previa?.tipo === 'suspension' && (dto.reembolso?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
     const sol = await this.paraResolver(id, dto.credenciales);
+    if (dto.reembolso && sol.tipo !== 'suspension') {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'reembolso', codigo: 'invalido', mensaje: 'El reembolso solo aplica a una solicitud de suspensión.' }] });
+    }
     if (sol.tipo === 'activacion_reposicion') throw ACTIVACION_RETIRADA();
+    if (sol.tipo === 'suspension') await this.aprobarSuspension(sol, dto.reembolso);
     if (sol.tipo === 'anulacion') await this.anular(sol);
     if (sol.tipo === 'gasto_cancelacion') await cancelarGastoAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
     if (sol.tipo === 'cierre_ajuste') await aplicarAjusteAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
     await this.cerrar(sol, 'aprobada', null);
+    if (sol.tipo === 'suspension') {
+      const r = await this.m.findOneBy(Reembolso, { solicitudId: id });
+      await this.bitacora.registrar({
+        entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'aprobar', antes: { estado: 'pendiente' },
+        despues: { estado: 'aprobada', tagId: sol.tagId, unidadId: sol.unidadId, reembolsoCentavos: r?.montoCentavos ?? 0 }, motivo: sol.motivo,
+        usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId,
+      });
+    }
     if (sol.tipo === 'descuento_libre') {
       // Spec 006 (R-5): el cobro ya se hizo con el descuento; aprobar solo cierra la solicitud y lo deja en la bitácora.
       await this.bitacora.registrar({
@@ -311,6 +444,57 @@ export class SolicitudesService {
       });
     }
     return this.una(id);
+  }
+
+  /**
+   * Spec 019: aprobar una `suspension` la ejecuta en esta transacción (mismas reglas y candados que el cambio directo de la #71) y, si
+   * quien aprueba lo decide, registra el reembolso (P2: se entrega al aprobar). El sugerido se recalcula con el TAG o la casa ya
+   * bloqueados: un cobro o una anulación de esos meses espera o ya terminó, así que el tope es el vigente.
+   */
+  private async aprobarSuspension(sol: Solicitud, decision: ReembolsoAprobarDto | undefined): Promise<void> {
+    const quien: QuienSuspende = { usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId };
+    const datos = { motivo: sol.motivo };
+    if (sol.tagId) {
+      const objetivo = { tagId: sol.tagId };
+      const b = await bloquearSuspensionTag(this.m, this.privadaId, this.config, sol.tagId, 'suspender', datos);
+      await this.reembolsar(sol, objetivo, sugerirReembolso(objetivo, b.tag.pagadoHasta, b.h, await this.ticketsReembolsables(objetivo)), decision, `Suspensión del TAG ${b.tag.numero}`, quien);
+      await suspenderTag(this.m, this.bitacora, this.privadaId, b, quien);
+      return;
+    }
+    const objetivo = { unidadId: sol.unidadId as string };
+    const b = await bloquearSuspensionCasa(this.m, this.privadaId, this.config, objetivo.unidadId, 'suspender', datos);
+    await this.reembolsar(sol, objetivo, sugerirReembolso(objetivo, b.unidad.pagadoHasta, b.h, await this.ticketsReembolsables(objetivo)), decision, `Suspensión de la casa ${b.unidad.clave}`, quien);
+    await aplicarSuspensionCasa(this.m, this.bitacora, this.privadaId, b, 'suspender', quien);
+  }
+
+  /** La decisión contra el sugerido (`decidirReembolso`) y, si hay reembolso, su registro con bitácora; 409 `DIA_CERRADO` si la caja de hoy ya cerró. */
+  private async reembolsar(
+    sol: Solicitud, objetivo: ObjetivoReembolso, sugerido: SugeridoReembolso, decision: ReembolsoAprobarDto | undefined, concepto: string, quien: QuienSuspende,
+  ): Promise<void> {
+    const r = decidirReembolso(sugerido.centavos, decision);
+    if (!r) return;
+    // El día del reembolso es el de `creado_en` = now() en la zona de la privada, como un gasto (spec 010, D-6).
+    const [{ dia }]: { dia: string }[] = await this.m.query('SELECT ((now() AT TIME ZONE zona_horaria)::date)::text AS dia FROM privadas WHERE id = $1', [this.privadaId]);
+    if (await diaCerrado(this.m, this.privadaId, dia)) {
+      throw new ErrorApi(409, 'DIA_CERRADO', 'La caja de este día ya se cerró: no se puede registrar el reembolso.', { detalles: { dia } });
+    }
+    const s = this.contexto.sesion();
+    const id = (await this.m.insert(Reembolso, {
+      empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId, solicitudId: sol.id,
+      tagId: 'tagId' in objetivo ? objetivo.tagId : null, unidadId: 'unidadId' in objetivo ? objetivo.unidadId : null,
+      montoCentavos: r.montoCentavos, sugeridoCentavos: sugerido.centavos, metodo: r.metodo, ticketIds: sugerido.ticketIds,
+      desdeMes: `${sugerido.desde}-01`, hastaMes: `${sugerido.hasta}-01`, meses: sugerido.meses, solicitadoPor: sol.solicitadaPor, autorizoPor: s.usuarioId,
+    })).identifiers[0].id as string;
+    await this.registrarEnObjetivo(objetivo, 'reembolsar', {
+      reembolsoId: id, solicitudId: sol.id, montoCentavos: r.montoCentavos, metodo: r.metodo, sugeridoCentavos: sugerido.centavos,
+      desde: sugerido.desde, hasta: sugerido.hasta, meses: sugerido.meses, ticketIds: sugerido.ticketIds, concepto,
+    }, sol.motivo, quien);
+  }
+
+  /** H: el periodo en curso de la privada activa. */
+  private async periodoHoy(): Promise<Mes> {
+    const ce = await contextoEstado(this.m, this.privadaId, this.config);
+    return periodoDe(ce.hoy, ce.diaInicio);
   }
 
   async rechazar(id: string, dto: RechazarDto): Promise<SolicitudDto> {
@@ -340,6 +524,7 @@ export class SolicitudesService {
     await modalidadBloqueada(this.m, this.privadaId);
     const ticket = await this.m.createQueryBuilder(Ticket, 't').setLock('pessimistic_write').where('t.id = :id', { id: sol.ticketId }).getOneOrFail();
     if (ticket.estado !== 'vigente') throw new ErrorApi(409, 'TICKET_NO_VIGENTE', 'El ticket ya no está vigente.', { detalles: { estado: ticket.estado } });
+    await this.sinReembolso(ticket);
     const renglones = await this.m.find(TicketRenglon, { where: { ticketId: ticket.id } });
     const creados = await this.m.find(Tag, { where: { creadoPorTicketId: ticket.id } });
     // Spec 008 (R-6, R-7): en una privada por casa, la casa del ticket (la de su cuota, o la del titular) se bloquea FOR NO KEY UPDATE con sus
@@ -399,4 +584,9 @@ export class SolicitudesService {
       motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
     });
   }
+}
+
+/** El sugerido del núcleo en la forma del contrato. */
+function sugeridoDto(x: SugeridoReembolso): SugeridoReembolsoDto {
+  return { desde: x.desde, hasta: x.hasta, meses: x.meses, mesesSinTicket: x.mesesSinTicket, centavos: x.centavos, desglose: x.desglose.map((d) => ({ ...d })) };
 }

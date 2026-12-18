@@ -15,6 +15,8 @@ export interface EntradaCierre {
   saldoInicial: Centavos;
   efectivoCobrado: Centavos;
   gastosEfectivo: Centavos;
+  /** Spec 019: reembolsos en efectivo del día (salen de la caja); 0 o ausente si no hubo. */
+  reembolsosEfectivo?: Centavos;
   contado: Centavos;
   retiroBanco: Centavos;
   /** Ajuste de saldo (D-6); 0 al cerrar. */
@@ -27,6 +29,8 @@ export interface CifrasCierre {
   saldoInicial: Centavos;
   efectivoCobrado: Centavos;
   gastosEfectivo: Centavos;
+  /** Spec 019: solo aparece si el día tuvo reembolsos en efectivo (así un día sin reembolsos guarda las cifras de siempre). */
+  reembolsosEfectivo?: Centavos;
   esperado: Centavos;
   contado: Centavos;
   diferencia: Centavos;
@@ -38,13 +42,15 @@ export interface CifrasCierre {
 }
 
 /**
- * Fórmulas del Excel (CIERRES CAJA): esperado = saldo inicial + efectivo − gastos; diferencia = contado − esperado;
+ * Fórmulas del Excel (CIERRES CAJA): esperado = saldo inicial + efectivo − gastos (− reembolsos en efectivo, spec 019); diferencia = contado − esperado;
  * saldo calculado = esperado − retiro (D-1, F11 = B9−B11, reemplaza contado − retiro de R-2); saldo a continuar = saldo calculado + ajuste.
  */
 export function calcularCierre(e: EntradaCierre): CifrasCierre {
   derivadoEntero('saldoInicial', e.saldoInicial);
   derivadoNoNegativo('efectivoCobrado', e.efectivoCobrado);
   derivadoNoNegativo('gastosEfectivo', e.gastosEfectivo);
+  const reembolsosEfectivo = e.reembolsosEfectivo ?? 0;
+  derivadoNoNegativo('reembolsosEfectivo', reembolsosEfectivo);
   noNegativo('contado', e.contado);
   noNegativo('retiroBanco', e.retiroBanco);
   const ajusteSaldo = e.ajusteSaldo ?? 0;
@@ -56,7 +62,7 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
     });
   }
 
-  const esperado = e.saldoInicial + e.efectivoCobrado - e.gastosEfectivo;
+  const esperado = e.saldoInicial + e.efectivoCobrado - e.gastosEfectivo - reembolsosEfectivo;
   const diferencia = e.contado - esperado;
   const saldoCalculado = esperado - e.retiroBanco;
   const observaciones = textoONulo(e.observaciones);
@@ -67,6 +73,7 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
     saldoInicial: e.saldoInicial,
     efectivoCobrado: e.efectivoCobrado,
     gastosEfectivo: e.gastosEfectivo,
+    ...(reembolsosEfectivo > 0 ? { reembolsosEfectivo } : {}),
     esperado,
     contado: e.contado,
     diferencia,
@@ -104,12 +111,17 @@ export interface DiaSinCerrar {
   fecha: Fecha;
   efectivoCobrado: Centavos;
   gastosEfectivo: Centavos;
+  /** Spec 019: reembolsos en efectivo de ese día; 0 o ausente si no hubo. */
+  reembolsosEfectivo?: Centavos;
 }
 
 export interface DiaSinCerrarResumen {
   fecha: Fecha;
   efectivoCentavos: Centavos;
   gastosCentavos: Centavos;
+  /** Spec 019: solo si ese día hubo reembolsos en efectivo. */
+  reembolsosCentavos?: Centavos;
+  /** efectivo − gastos − reembolsos en efectivo. */
   netoCentavos: Centavos;
 }
 
@@ -127,7 +139,7 @@ export interface SaldoInicial {
 }
 
 /**
- * D-2: saldo inicial(D) = saldo a continuar(último cierre) + Σ (efectivo − gastos) de los días sin cerrar entre ambos.
+ * D-2: saldo inicial(D) = saldo a continuar(último cierre) + Σ (efectivo − gastos − reembolsos en efectivo) de los días sin cerrar entre ambos.
  * Caso Excel: 1,354.63 + (6,000 − 2,200) = 5,154.63.
  */
 export function saldoInicialDelDia(fecha: Fecha, origen: OrigenSaldoInicial): SaldoInicial {
@@ -147,7 +159,12 @@ export function saldoInicialDelDia(fecha: Fecha, origen: OrigenSaldoInicial): Sa
     if (i > 0 && dias[i - 1].fecha === d.fecha) throw new RangeError(`día sin cerrar repetido: ${d.fecha}`);
     derivadoNoNegativo('diasSinCerrar.efectivoCobrado', d.efectivoCobrado);
     derivadoNoNegativo('diasSinCerrar.gastosEfectivo', d.gastosEfectivo);
-    return { fecha: d.fecha, efectivoCentavos: d.efectivoCobrado, gastosCentavos: d.gastosEfectivo, netoCentavos: d.efectivoCobrado - d.gastosEfectivo };
+    const reembolsos = d.reembolsosEfectivo ?? 0;
+    derivadoNoNegativo('diasSinCerrar.reembolsosEfectivo', reembolsos);
+    return {
+      fecha: d.fecha, efectivoCentavos: d.efectivoCobrado, gastosCentavos: d.gastosEfectivo, ...(reembolsos > 0 ? { reembolsosCentavos: reembolsos } : {}),
+      netoCentavos: d.efectivoCobrado - d.gastosEfectivo - reembolsos,
+    };
   });
   const centavos = diasSinCerrar.reduce((s, d) => s + d.netoCentavos, ultimoCierre.saldoAContinuar);
   return { centavos, origen: 'arrastre', desdeCierre: ultimoCierre.fecha, diasSinCerrar };
@@ -167,6 +184,16 @@ export interface GastoDelCierre {
   montoCentavos: Centavos;
 }
 
+/** Spec 019: un reembolso del día (registrado al aprobar una solicitud de suspensión). Solo el efectivo sale de la caja. */
+export interface ReembolsoDelCierre {
+  id: string;
+  metodo: 'efectivo' | 'transferencia';
+  montoCentavos: Centavos;
+  /** "Suspensión del TAG 10000001" o "Suspensión de la casa NOR-A-101". */
+  concepto: string;
+  ticketIds: string[];
+}
+
 /** Snapshot `resumen` congelado al cerrar (D-5). `version` permite leer snapshots viejos si la forma cambia. */
 export interface ResumenCierreV1 {
   version: 1;
@@ -178,16 +205,34 @@ export interface ResumenCierreV1 {
   gastos: GastoDelCierre[];
 }
 
-export const VERSION_RESUMEN = 1;
+/** Spec 019: la v1 más los reembolsos del día. Solo se escribe si el día tuvo reembolsos; un día sin ellos sigue siendo v1. */
+export interface ResumenCierreV2 extends Omit<ResumenCierreV1, 'version'> {
+  version: 2;
+  reembolsos: ReembolsoDelCierre[];
+}
 
-/** Arma el snapshot y comprueba que cuadra con las cifras: efectivo = Σ tickets en efectivo y gastos = Σ gastos. */
+export type ResumenCierre = ResumenCierreV1 | ResumenCierreV2;
+
+export const VERSION_RESUMEN = 1;
+export const VERSION_RESUMEN_REEMBOLSOS = 2;
+
+/** Los reembolsos de un snapshot de cualquier versión (la v1 no tiene). */
+export function reembolsosDelResumen(r: ResumenCierre): ReembolsoDelCierre[] {
+  return r.version === VERSION_RESUMEN_REEMBOLSOS ? r.reembolsos : [];
+}
+
+/**
+ * Arma el snapshot y comprueba que cuadra con las cifras: efectivo = Σ tickets en efectivo, gastos = Σ gastos y reembolsos en
+ * efectivo = Σ reembolsos en efectivo. Con reembolsos es v2; sin ellos, v1.
+ */
 export function construirResumen(entrada: {
   fecha: Fecha;
   saldoInicial: SaldoInicial;
   cifras: CifrasCierre;
   tickets: readonly TicketDelCierre[];
   gastos: readonly GastoDelCierre[];
-}): ResumenCierreV1 {
+  reembolsos?: readonly ReembolsoDelCierre[];
+}): ResumenCierre {
   const { fecha, saldoInicial, cifras } = entrada;
   fechaValida('fecha', fecha);
   if (saldoInicial.centavos !== cifras.saldoInicial) throw new RangeError('el saldo inicial no coincide con las cifras');
@@ -205,8 +250,15 @@ export function construirResumen(entrada: {
     gastos += g.montoCentavos;
   }
   if (gastos !== cifras.gastosEfectivo) throw new RangeError('los gastos en efectivo no coinciden con los gastos');
-  return {
-    version: VERSION_RESUMEN,
+  const reembolsos = entrada.reembolsos ?? [];
+  let reembolsosEfectivo = 0;
+  for (const x of reembolsos) {
+    if (x.metodo !== 'efectivo' && x.metodo !== 'transferencia') throw new RangeError(`método de reembolso desconocido: ${String(x.metodo)}`);
+    derivadoNoNegativo('reembolsos.montoCentavos', x.montoCentavos);
+    if (x.metodo === 'efectivo') reembolsosEfectivo += x.montoCentavos;
+  }
+  if (reembolsosEfectivo !== (cifras.reembolsosEfectivo ?? 0)) throw new RangeError('los reembolsos en efectivo no coinciden con los reembolsos');
+  const base = {
     fecha,
     saldoInicial,
     cifras,
@@ -214,6 +266,8 @@ export function construirResumen(entrada: {
     tickets: entrada.tickets.map((t) => ({ ...t })),
     gastos: entrada.gastos.map((g) => ({ ...g })),
   };
+  if (reembolsos.length === 0) return { version: VERSION_RESUMEN, ...base };
+  return { version: VERSION_RESUMEN_REEMBOLSOS, ...base, reembolsos: reembolsos.map((x) => ({ ...x, ticketIds: [...x.ticketIds] })) };
 }
 
 /**

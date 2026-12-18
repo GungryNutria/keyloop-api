@@ -5,8 +5,8 @@ import { ErrorNegocio } from '../core/errores';
 import { MENSAJE_DIAS_PARA_PAGAR } from '../core/estado-cobranza';
 import type { CampoInvalido, CuerpoError } from './error-api';
 
-/** Reglas del núcleo: 422 salvo estos conflictos, que son 409 (los del cierre de caja: spec 011, D-3, D-11, D-13). */
-const CONFLICTOS = new Set(['MES_YA_PAGADO', 'DIA_CERRADO', 'CIERRE_FUERA_DE_ORDEN', 'CIFRAS_CAMBIARON']);
+/** Reglas del núcleo: 422 salvo estos conflictos, que son 409 (los del cierre de caja: spec 011, D-3, D-11, D-13; el sugerido del reembolso: spec 019). */
+const CONFLICTOS = new Set(['MES_YA_PAGADO', 'DIA_CERRADO', 'CIERRE_FUERA_DE_ORDEN', 'CIFRAS_CAMBIARON', 'SUGERIDO_CAMBIO']);
 
 const POR_ESTADO: Record<number, { codigo: string; mensaje: string }> = {
   400: { codigo: 'VALIDACION', mensaje: 'La solicitud no es válida.' },

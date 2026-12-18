@@ -6,6 +6,9 @@ import { escenarioHttp } from './arnes';
  * Chief del 2026-12-18: se suspende en el momento (desde = periodo en curso H), el prepago no se recorre y cancelar un suspendido
  * no cobra los meses suspendidos; no se suspende quien debe meses anteriores a H (422 `TIENE_ADEUDO`). F1 al 2026-12-05 (D = 1, gracia 1, H = 2026-12): María 10000001 pagado hasta 2026-11 y 10000002
  * hasta 2026-09 (casa UNO-A-101); Ana 10000003 hasta 2026-12 y José 10000004 hasta 2026-07 (casa UNO-B-204).
+ * T-0 complementario (solicitud de suspensión): suspender ya no es directo (422 `SUSPENDER_CON_SOLICITUD`); `estado`/`estadoCasa` con
+ * `accion: 'suspender'` lo piden en `solicitar-suspension` y lo aprueba otra persona sin reembolso (aquí ningún TAG tiene ticket: el
+ * sugerido es 0). La regla y los candados son los mismos (`titulares/suspension.ts`): los asserts de la mecánica no cambian.
  */
 const V = '/api/v1';
 type Vista = Record<string, unknown>;
@@ -15,9 +18,27 @@ async function preparar(hoy?: string) {
   const db = new Client({ connectionString: e.base.urlAdmin });
   await db.connect();
   const tag = (n: string) => e.ids.tags[`norte:${n}`];
-  const estado = (u: string, id: string, cuerpo: object) => e.api(u).post(`${V}/tags/${id}/estado`, cuerpo);
-  const estadoCasa = (u: string, id: string, cuerpo: object) => e.api(u).post(`${V}/unidades/${id}/estado`, cuerpo);
   const ficha = async (titular: string) => (await e.api('super.norte').get(`${V}/titulares/${titular}`)).body;
+  type Cuerpo = { accion: string; motivo?: string; desde?: string };
+  /** Suspender = solicitar (u) + aprobar (otra persona, sin reembolso); responde como el cambio directo (status y vista). */
+  const porSolicitud = async (u: string, ruta: 'tags' | 'unidades', id: string, cuerpo: Cuerpo, vista: () => Promise<unknown>) => {
+    const s = await e.api(u).post(`${V}/${ruta}/${id}/solicitar-suspension`, { motivo: cuerpo.motivo });
+    if (s.status !== 201) return s;
+    const decision = s.body.sugerido.centavos > 0 ? { reembolso: { montoCentavos: 0, sugeridoCentavos: s.body.sugerido.centavos } } : {};
+    const a = await e.api(u === 'super.norte' ? 'admin.demo' : 'super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, decision);
+    if (a.status !== 200) return a;
+    return { status: 200, body: (await vista()) as Record<string, unknown> & { casa?: unknown } };
+  };
+  const vistaTag = async (id: string) => {
+    const titular = (await db.query('SELECT titular_id FROM tags WHERE id = $1', [id])).rows[0].titular_id as string;
+    return (await ficha(titular)).tags.find((t: { id: string }) => t.id === id);
+  };
+  const estado = (u: string, id: string, cuerpo: Cuerpo) =>
+    cuerpo.accion === 'suspender' ? porSolicitud(u, 'tags', id, cuerpo, () => vistaTag(id)) : e.api(u).post(`${V}/tags/${id}/estado`, cuerpo);
+  const estadoCasa = (u: string, id: string, cuerpo: Cuerpo) =>
+    cuerpo.accion === 'suspender'
+      ? porSolicitud(u, 'unidades', id, cuerpo, async () => (await e.api('super.norte').get(`${V}/unidades/${id}`)).body)
+      : e.api(u).post(`${V}/unidades/${id}/estado`, cuerpo);
   const por = (f: { tags: { numero: string }[] }, numero: string) => f.tags.find((t) => t.numero === numero) as Vista;
   const fila = async (numero: string) =>
     (await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p, to_char(suspendido_desde, 'YYYY-MM') AS s, estado_admin FROM tags WHERE privada_id = $1 AND numero = $2", [e.ids.privadas.norte, numero])).rows[0] as
@@ -31,6 +52,11 @@ async function preparar(hoy?: string) {
   return { e, db, tag, estado, estadoCasa, ficha, por, fila, unidad, bitacora, buscar, vistaPrevia };
 }
 
+/** El cambio directo (`POST .../estado`), sin pasar por la solicitud. */
+function directo(x: Awaited<ReturnType<typeof preparar>>, u: string, ruta: 'tags' | 'unidades', id: string, cuerpo: object) {
+  return x.e.api(u).post(`${V}/${ruta}/${id}/estado`, cuerpo);
+}
+
 describe('suspender y reanudar un TAG (spec 019, privada por TAG)', () => {
   let x: Awaited<ReturnType<typeof preparar>>;
   beforeAll(async () => {
@@ -41,19 +67,23 @@ describe('suspender y reanudar un TAG (spec 019, privada por TAG)', () => {
     await x.e.cerrar();
   });
 
-  it('permiso, motivo y desde: el cajero no puede (403), sin motivo 422, desde distinto de H 400; no toca nada', async () => {
+  it('permiso y motivo: el cambio directo del cajero es 403 y el del supervisor 422 SUSPENDER_CON_SOLICITUD; sin justificación 422; no toca nada', async () => {
     const id = x.tag('10000001');
-    expect((await x.estado('caja.norte', id, { accion: 'suspender', motivo: 'x' })).status).toBe(403);
-    const sinMotivo = await x.estado('super.norte', id, { accion: 'suspender', motivo: '  ' });
-    expect([sinMotivo.status, sinMotivo.body.codigo]).toEqual([422, 'MOTIVO_REQUERIDO']);
-    for (const desde of ['2027-01', '2026-11']) {
-      const r = await x.estado('super.norte', id, { accion: 'suspender', motivo: 'x', desde });
-      expect([r.status, r.body.codigo, r.body.campos?.[0]?.campo]).toEqual([400, 'VALIDACION', 'desde']);
+    expect((await directo(x, 'caja.norte', 'tags', id, { accion: 'suspender', motivo: 'x' })).status).toBe(403);
+    for (const cuerpo of [{ accion: 'suspender', motivo: 'x' }, { accion: 'suspender', motivo: 'x', desde: '2026-12' }]) {
+      const r = await directo(x, 'super.norte', 'tags', id, cuerpo);
+      expect([r.status, r.body.codigo]).toEqual([422, 'SUSPENDER_CON_SOLICITUD']);
     }
-    expect((await x.estado('super.norte', id, { accion: 'suspender', motivo: 'x', desde: '2026-12-01' })).status).toBe(400);
+    for (const u of ['caja.norte', 'super.norte']) {
+      const sinMotivo = await x.estado(u, id, { accion: 'suspender', motivo: '  ' });
+      expect([sinMotivo.status, sinMotivo.body.codigo]).toEqual([422, 'MOTIVO_REQUERIDO']);
+    }
+    // La solicitud no lleva `desde`: se suspende en el momento de aprobarla.
+    expect((await x.e.api('super.norte').post(`${V}/tags/${id}/solicitar-suspension`, { motivo: 'x', desde: '2026-12' })).status).toBe(400);
     const sinSuspender = await x.estado('super.norte', id, { accion: 'reanudar', motivo: 'x' });
     expect([sinSuspender.status, sinSuspender.body.codigo]).toEqual([422, 'TRANSICION_INVALIDA']);
     expect(await x.fila('10000001')).toEqual({ p: '2026-11', s: null, estado_admin: 'activo' });
+    expect((await x.db.query("SELECT count(*)::int AS n FROM solicitudes WHERE tipo = 'suspension'")).rows[0].n).toBe(0);
   });
 
   it('no se suspende si debe: 10000002 (pagado hasta 2026-09, debe oct y nov) es 422 TIENE_ADEUDO; sin pagos también', async () => {
@@ -214,7 +244,9 @@ describe('suspender y reanudar una casa (spec 019, privada por casa)', () => {
   });
 
   it('suspender la casa: la unidad es la fuente y sus TAGs cubiertos la espejan; bitácora en la casa y en cada TAG', async () => {
-    expect((await x.estadoCasa('caja.norte', casa, { accion: 'suspender', motivo: 'x' })).status).toBe(403);
+    expect((await directo(x, 'caja.norte', 'unidades', casa, { accion: 'suspender', motivo: 'x' })).status).toBe(403);
+    const directa = await directo(x, 'super.norte', 'unidades', casa, { accion: 'suspender', motivo: 'x' });
+    expect([directa.status, directa.body.codigo]).toEqual([422, 'SUSPENDER_CON_SOLICITUD']);
     const r = await x.estadoCasa('super.norte', casa, { accion: 'suspender', motivo: 'Casa en remodelación' });
     expect(r.status).toBe(200);
     expect(r.body.casa).toMatchObject({ clave: 'UNO-A-101', pagadoHasta: '2026-11', suspendido: { desde: '2026-12', vigente: true, adeudoPrevio: null } });

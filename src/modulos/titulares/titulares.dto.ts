@@ -118,7 +118,8 @@ export class CambiarEstadoTagDto {
    * `suspender` / `reanudar` (spec 019): el TAG deja de cobrarse desde el periodo en curso y sale de la carga; al reanudar se cobra
    * desde el periodo en curso, los meses suspendidos no se deben y el adeudo anterior a la suspensión se conserva (un prepago no se
    * recorre). Solo TAGs activos con cobro; un TAG que cubre su casa (privada por casa) se suspende en la casa: 422
-   * `SUSPENDER_POR_CASA`. `cancelar` un suspendido lo reanuda antes, en la misma transacción.
+   * `SUSPENDER_POR_CASA`. `cancelar` un suspendido lo reanuda antes, en la misma transacción. Desde el T-0 complementario de la 019,
+   * `suspender` aquí es 422 `SUSPENDER_CON_SOLICITUD`: se pide en `POST /tags/{id}/solicitar-suspension` y se aplica al aprobarla.
    */
   @IsIn(['cancelar', 'activar', 'reactivar', 'suspender', 'reanudar']) accion!: AccionTag;
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;

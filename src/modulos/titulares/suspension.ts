@@ -1,0 +1,162 @@
+import type { EntityManager } from 'typeorm';
+import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
+import { cubiertoPorCasa } from '../../core/casa';
+import { pagadoHastaAlReanudar } from '../../core/conversion';
+import { normalizarMes, periodoDe, type Mes } from '../../core/meses';
+import { rechazoSuspension } from '../../core/suspendido';
+import type { TipoTitular } from '../../core/tipos';
+import { Tag, Titular, Unidad } from '../../db/entidades';
+import type { BitacoraService } from '../bitacora/bitacora.service';
+import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro } from '../unidades/casa';
+import { contextoEstado, estadoConReanudado } from './estado-tags';
+
+/*
+ * Spec 019: bloquear, validar y escribir una suspensión de TAG o de casa. Extraído tal cual de `TitularesService.suspension()` y
+ * `UnidadesService.cambiarEstado()` (PR #71) para que la solicitud de suspensión (cajero) y su aprobación (supervisor o administrador)
+ * usen las mismas reglas y el mismo orden de candados que el cambio directo.
+ */
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const mes = (x: string | null): Mes | null => (x ? normalizarMes(x) : null);
+
+export type AccionSuspensionApi = 'suspender' | 'reanudar';
+export interface DatosSuspension {
+  motivo?: string | null;
+  desde?: string;
+}
+/** Quién queda en la bitácora: por omisión, el usuario de la sesión. Al aprobar una solicitud: quien la pidió y quien la autorizó. */
+export interface QuienSuspende {
+  usuarioId: string;
+  autorizoId?: string;
+}
+
+/**
+ * Spec 008 (P-15, P-16, R-7): la casa que paga por el titular si queda como residente activo con casa en una privada por casa,
+ * bloqueada FOR SHARE (quien llama ya bloqueó al titular y bloquea sus TAGs después). Nula en los demás casos.
+ */
+export async function casaParaEspejo(m: EntityManager, privadaId: string, tipo: string, estado: string, unidadId: string | null | undefined): Promise<Unidad | null> {
+  if (tipo !== 'residente' || estado !== 'activo' || !unidadId) return null;
+  if ((await modalidadCobro(m, privadaId)) !== 'por_unidad') return null;
+  return (await bloquearCasa(m, privadaId, unidadId, 'leer'))?.unidad ?? null;
+}
+
+export interface SuspensionTagBloqueada {
+  tag: Tag;
+  /** H: el periodo en curso. */
+  h: Mes;
+  motivo: string;
+}
+
+/**
+ * Candados en el orden global, como `reactivar`: privada FOR SHARE → titular FOR SHARE → casa FOR SHARE (si aplica) → TAG FOR UPDATE;
+ * luego las reglas (`rechazoSuspension`, `SUSPENDER_POR_CASA`, titular en baja, TAG no activo o sin cobro). Lanza el `ErrorApi`.
+ */
+export async function bloquearSuspensionTag(
+  m: EntityManager, privadaId: string, config: Config, id: string, accion: AccionSuspensionApi, d: DatosSuspension,
+): Promise<SuspensionTagBloqueada> {
+  await modalidadBloqueada(m, privadaId);
+  const previo = await m.findOneBy(Tag, { id, privadaId });
+  if (!previo) throw NO_ENCONTRADO();
+  const titular = await m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id: previo.titularId, p: privadaId }).getOneOrFail();
+  const casa = await casaParaEspejo(m, privadaId, titular.tipo, titular.estado, titular.unidadId);
+  const tag = await m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
+  const ce = await contextoEstado(m, privadaId, config);
+  const h = periodoDe(ce.hoy, ce.diaInicio);
+  const rechazo = rechazoSuspension({ accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: tag.suspendidoDesde, pagadoHasta: tag.pagadoHasta,
+    estadoCobranza: estadoConReanudado({ pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo }, ce).estado,
+  });
+  if (rechazo?.codigo === 'MOTIVO_REQUERIDO') throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje);
+  if (rechazo?.codigo === 'VALIDACION') {
+    throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
+  }
+  if (casa && cubiertoPorCasa('por_unidad', { tipoTitular: titular.tipo as TipoTitular, titularActivo: true, unidadId: casa.id, sinCobro: tag.sinCobro, estadoAdmin: tag.estadoAdmin as 'activo' })) {
+    throw new ErrorApi(422, 'SUSPENDER_POR_CASA', 'Este TAG lo cubre la cuota de su casa: se suspende o reanuda en la casa.', { detalles: { unidadId: casa.id } });
+  }
+  if (accion === 'suspender') {
+    if (titular.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede suspender su TAG.');
+    if (tag.estadoAdmin !== 'activo' || tag.sinCobro) {
+      const porque = tag.sinCobro ? 'no se cobra' : `está ${tag.estadoAdmin}`;
+      throw new ErrorApi(422, 'TRANSICION_INVALIDA', `No se puede suspender un TAG que ${porque}.`, { detalles: { estadoAdmin: tag.estadoAdmin, accion } });
+    }
+  }
+  if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, { detalles: { estadoAdmin: tag.estadoAdmin, accion } });
+  return { tag, h, motivo: (d.motivo as string).trim() };
+}
+
+/** Suspende el TAG ya bloqueado y validado (`bloquearSuspensionTag`): desde = H, sin tocar `pagado_hasta`. */
+export async function suspenderTag(m: EntityManager, bitacora: BitacoraService, privadaId: string, b: SuspensionTagBloqueada, quien: QuienSuspende): Promise<void> {
+  const { tag, h, motivo } = b;
+  await m.update(Tag, { id: tag.id }, { suspendidoDesde: `${h}-01`, actualizadoEn: new Date(), actualizadoPor: quien.autorizoId ?? quien.usuarioId });
+  await bitacora.registrar({
+    entidad: 'tag', entidadId: tag.id, privadaId, accion: 'suspender', motivo, ...quienBitacora(quien),
+    antes: { suspendidoDesde: null, pagadoHasta: mes(tag.pagadoHasta) }, despues: { suspendidoDesde: h },
+  });
+}
+
+export interface SuspensionCasaBloqueada {
+  unidad: Unidad;
+  h: Mes;
+  motivo: string;
+}
+
+/**
+ * La casa (privada por casa; si no, 422 `SUSPENDER_POR_TAG`): privada FOR SHARE → unidad FOR NO KEY UPDATE → TAGs cubiertos FOR UPDATE
+ * ORDER BY id (`bloquearCasa` 'escribir', como el cobro), y `rechazoSuspension`. Lanza el `ErrorApi`.
+ */
+export async function bloquearSuspensionCasa(
+  m: EntityManager, privadaId: string, config: Config, id: string, accion: AccionSuspensionApi, d: DatosSuspension,
+): Promise<SuspensionCasaBloqueada> {
+  if ((await modalidadBloqueada(m, privadaId)) !== 'por_unidad') {
+    if (!(await m.existsBy(Unidad, { id, privadaId }))) throw NO_ENCONTRADO();
+    throw new ErrorApi(422, 'SUSPENDER_POR_TAG', 'Esta privada cobra por TAG: se suspende cada TAG.');
+  }
+  const bloqueada = await bloquearCasa(m, privadaId, id, 'escribir');
+  if (!bloqueada) throw NO_ENCONTRADO();
+  const { unidad } = bloqueada; // sus TAGs cubiertos ya quedaron FOR UPDATE
+  const ce = await contextoEstado(m, privadaId, config);
+  const h = periodoDe(ce.hoy, ce.diaInicio);
+  const rechazo = rechazoSuspension({ accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: unidad.suspendidaDesde, pagadoHasta: unidad.pagadoHasta,
+    estadoCobranza: estadoConReanudado({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo }, ce).estado,
+  });
+  if (rechazo?.codigo === 'VALIDACION') {
+    throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
+  }
+  if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, rechazo.codigo === 'MOTIVO_REQUERIDO' ? {} : { detalles: { accion } });
+  return { unidad, h, motivo: (d.motivo as string).trim() };
+}
+
+/**
+ * Suspende o reanuda la casa ya bloqueada y validada. La unidad es la fuente (`suspendida_desde`, y `pagado_hasta` al reanudar, con
+ * `pagadoHastaAlReanudar`) y `espejarCasa` lo copia a sus TAGs cubiertos. Bitácora: la unidad y cada TAG que cambió.
+ */
+export async function aplicarSuspensionCasa(
+  m: EntityManager, bitacora: BitacoraService, privadaId: string, b: SuspensionCasaBloqueada, accion: AccionSuspensionApi, quien: QuienSuspende,
+): Promise<void> {
+  const { unidad, h, motivo } = b;
+  const id = unidad.id;
+  const escribe = quien.autorizoId ?? quien.usuarioId;
+  const antes = { suspendidaDesde: mes(unidad.suspendidaDesde), pagadoHasta: mes(unidad.pagadoHasta) };
+  const despues = accion === 'suspender'
+    ? { suspendidaDesde: h, pagadoHasta: antes.pagadoHasta }
+    : { suspendidaDesde: null, pagadoHasta: pagadoHastaAlReanudar(unidad.pagadoHasta, unidad.suspendidaDesde as string, h) };
+  await m.update(Unidad, { id }, {
+    suspendidaDesde: despues.suspendidaDesde ? `${despues.suspendidaDesde}-01` : null, pagadoHasta: despues.pagadoHasta ? `${despues.pagadoHasta}-01` : null,
+    ...(accion === 'reanudar' ? { reanudadaPeriodo: `${h}-01` } : {}),
+    actualizadoEn: new Date(), actualizadoPor: escribe,
+  });
+  await bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId, accion, motivo, antes, despues, ...quienBitacora(quien) });
+  // Solo los TAGs que `espejarCasa` cambió dejan entrada (uno que ya coincidía con la casa no cambió de estado).
+  for (const c of await espejarCasa(m, privadaId, [id], escribe)) {
+    await bitacora.registrar({
+      entidad: 'tag', entidadId: c.tagId, privadaId, accion, motivo, ...quienBitacora(quien),
+      antes: { suspendidoDesde: mes(c.suspendidoAntes), pagadoHasta: mes(c.antes) },
+      despues: { suspendidoDesde: mes(c.suspendidoDespues), pagadoHasta: mes(c.despues), unidadId: id, clave: unidad.clave },
+    });
+  }
+}
+
+/** Sin `autorizoId` la bitácora toma al usuario de la sesión, como el cambio directo de siempre. */
+function quienBitacora(q: QuienSuspende): { usuarioId?: string; autorizoId?: string } {
+  return q.autorizoId ? { usuarioId: q.usuarioId, autorizoId: q.autorizoId } : {};
+}
