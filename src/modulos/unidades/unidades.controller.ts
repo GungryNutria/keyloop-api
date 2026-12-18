@@ -102,14 +102,14 @@ export class UnidadesService {
     }
     const bloqueada = await bloquearCasa(this.m, this.privadaId, id, 'escribir');
     if (!bloqueada) throw NO_ENCONTRADO();
-    const { unidad, tags } = bloqueada;
+    const { unidad } = bloqueada; // sus TAGs cubiertos ya quedaron FOR UPDATE
     const ce = await contextoEstado(this.m, this.privadaId, this.config);
     const h = periodoDe(ce.hoy, ce.diaInicio);
-    const rechazo = rechazoSuspension({ accion: d.accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: unidad.suspendidaDesde });
+    const rechazo = rechazoSuspension({ accion: d.accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: unidad.suspendidaDesde, pagadoHasta: unidad.pagadoHasta });
     if (rechazo?.codigo === 'VALIDACION') {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
     }
-    if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, rechazo.codigo === 'TRANSICION_INVALIDA' ? { detalles: { accion: d.accion } } : {});
+    if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, rechazo.codigo === 'MOTIVO_REQUERIDO' ? {} : { detalles: { accion: d.accion } });
     const motivo = (d.motivo as string).trim();
     const s = this.contexto.sesion();
     const mes = (x: string | null) => (x ? normalizarMes(x) : null);
@@ -122,13 +122,12 @@ export class UnidadesService {
       actualizadoEn: new Date(), actualizadoPor: s.usuarioId,
     });
     await this.bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId: this.privadaId, accion: d.accion, motivo, antes, despues });
-    const cambios = await espejarCasa(this.m, this.privadaId, [id], s.usuarioId);
-    for (const t of tags) {
-      const c = cambios.find((x) => x.tagId === t.id);
+    // Solo los TAGs que `espejarCasa` cambió dejan entrada (uno que ya coincidía con la casa no cambió de estado).
+    for (const c of await espejarCasa(this.m, this.privadaId, [id], s.usuarioId)) {
       await this.bitacora.registrar({
-        entidad: 'tag', entidadId: t.id, privadaId: this.privadaId, accion: d.accion, motivo,
-        antes: c ? { suspendidoDesde: mes(c.suspendidoAntes), pagadoHasta: mes(c.antes) } : { suspendidoDesde: despues.suspendidaDesde, pagadoHasta: mes(t.pagadoHasta) },
-        despues: { suspendidoDesde: despues.suspendidaDesde, pagadoHasta: despues.pagadoHasta, unidadId: id, clave: unidad.clave },
+        entidad: 'tag', entidadId: c.tagId, privadaId: this.privadaId, accion: d.accion, motivo,
+        antes: { suspendidoDesde: mes(c.suspendidoAntes), pagadoHasta: mes(c.antes) },
+        despues: { suspendidoDesde: mes(c.suspendidoDespues), pagadoHasta: mes(c.despues), unidadId: id, clave: unidad.clave },
       });
     }
     return this.ficha(id);

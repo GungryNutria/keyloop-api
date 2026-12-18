@@ -1,7 +1,7 @@
 import { pagadoHastaAlReanudar } from './conversion';
 import { entraEnCarga } from './estado-cobranza';
 import { diferenciaMeses } from './meses';
-import { adeudoAlSuspender, rechazoSuspension, suspendidoVigente, vistaSuspendido } from './suspendido';
+import { adeudoAlSuspender, rechazoSuspension, suspendidoVigente, tieneAdeudo, vistaSuspendido } from './suspendido';
 
 describe('suspender y reanudar (spec 019)', () => {
   describe('pagadoHastaAlReanudar(P, S0, H): se cobra desde H, S0..H−1 no se deben y el adeudo previo se conserva', () => {
@@ -14,6 +14,10 @@ describe('suspender y reanudar (spec 019)', () => {
 
     it('P = S0 − 1 (al corriente al suspender): debe solo H', () => {
       expect(pagadoHastaAlReanudar('2026-08', '2026-09', '2026-12')).toBe('2026-11');
+    });
+
+    it('P > H (prepago más allá de hoy): tampoco se recorre, P\' = H − 1 (regla vigente, pendiente de Aron)', () => {
+      expect(pagadoHastaAlReanudar('2027-06', '2026-12', '2027-01')).toBe('2026-12');
     });
 
     it('P ≥ S0 (prepago): no se recorre, P\' = H − 1 (se pierde lo pagado de más)', () => {
@@ -64,7 +68,7 @@ describe('suspender y reanudar (spec 019)', () => {
   });
 
   describe('rechazoSuspension', () => {
-    const base = { accion: 'suspender' as const, motivo: 'Lo pidió el residente', desdePedido: undefined, periodoHoy: '2026-12', desdeActual: null };
+    const base = { accion: 'suspender' as const, motivo: 'Lo pidió el residente', desdePedido: undefined, periodoHoy: '2026-12', desdeActual: null, pagadoHasta: '2026-11-01' };
     it('procede sin desde o con el periodo en curso', () => {
       expect(rechazoSuspension(base)).toBeNull();
       expect(rechazoSuspension({ ...base, desdePedido: '2026-12' })).toBeNull();
@@ -78,6 +82,16 @@ describe('suspender y reanudar (spec 019)', () => {
       expect(rechazoSuspension({ ...base, desdePedido: '2027-01' })).toMatchObject({ estado: 400, codigo: 'VALIDACION' });
       expect(rechazoSuspension({ ...base, desdePedido: '2026-11' })).toMatchObject({ estado: 400, codigo: 'VALIDACION' });
     });
+    it('no se suspende si debe meses anteriores a H (P < H − 1) o si nunca pagó; deber solo H o ir adelantado sí se permite', () => {
+      expect(rechazoSuspension({ ...base, pagadoHasta: '2026-10' })).toMatchObject({ estado: 422, codigo: 'TIENE_ADEUDO' });
+      expect(rechazoSuspension({ ...base, pagadoHasta: null })?.codigo).toBe('TIENE_ADEUDO');
+      expect(rechazoSuspension({ ...base, pagadoHasta: '2026-11' })).toBeNull();
+      expect(rechazoSuspension({ ...base, pagadoHasta: '2027-04' })).toBeNull();
+      // reanudar no revisa el adeudo
+      expect(rechazoSuspension({ ...base, accion: 'reanudar', desdeActual: '2026-12-01', pagadoHasta: null })).toBeNull();
+      expect([tieneAdeudo('2026-10-01', '2026-12'), tieneAdeudo('2026-11-01', '2026-12'), tieneAdeudo('2026-12', '2027-01')]).toEqual([true, false, false]);
+    });
+
     it('transiciones inválidas', () => {
       expect(rechazoSuspension({ ...base, desdeActual: '2026-12-01' })?.codigo).toBe('TRANSICION_INVALIDA');
       expect(rechazoSuspension({ ...base, accion: 'reanudar' })?.codigo).toBe('TRANSICION_INVALIDA');

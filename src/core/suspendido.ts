@@ -51,18 +51,31 @@ export interface SolicitudSuspension {
   periodoHoy: Mes;
   /** Lo guardado: `suspendido_desde` o `suspendida_desde`. */
   desdeActual: Mes | Fecha | null;
+  /** P: pagado hasta del TAG o de la casa (nulo si nunca pagó). */
+  pagadoHasta: Mes | Fecha | null;
 }
 
 export interface RechazoSuspension {
   estado: 400 | 422;
-  codigo: 'VALIDACION' | 'MOTIVO_REQUERIDO' | 'TRANSICION_INVALIDA';
+  codigo: 'VALIDACION' | 'MOTIVO_REQUERIDO' | 'TRANSICION_INVALIDA' | 'TIENE_ADEUDO';
   mensaje: string;
 }
 
 /**
+ * Debe meses anteriores al periodo en curso H (regla del Chief del 2026-12-18, "no puedes suspender si debe"): P < H − 1. Deber
+ * solo H sí permite suspender. Sin pagado hasta también cuenta como adeudo: es SIN_PAGO en `estadoCobranza` (fuera de la carga),
+ * y en Keyloop un TAG con cobro siempre nace pagado por su ticket de alta, así que P nulo es un importado o una casa que nunca
+ * pagó; ante la duda se rechaza.
+ */
+export function tieneAdeudo(pagadoHasta: Mes | Fecha | null, periodoHoy: Mes): boolean {
+  return pagadoHasta === null || compararMeses(normalizarMes(pagadoHasta), sumarMeses(periodoHoy, -1)) < 0;
+}
+
+/**
  * Reglas comunes de suspender y reanudar, en este orden: motivo, `desde` (decisión del Chief, P2: se suspende en el momento, así
- * que solo se admite el periodo en curso; cualquier otro valor es 400) y la transición (no se suspende dos veces ni se reanuda lo
- * que no está suspendido). Nulo si procede. Las reglas propias del TAG (estado administrativo, cubierto por la casa) van aparte.
+ * que solo se admite el periodo en curso; cualquier otro valor es 400), la transición (no se suspende dos veces ni se reanuda lo
+ * que no está suspendido) y, al suspender, que no deba meses anteriores a H (`tieneAdeudo`, 422 `TIENE_ADEUDO`). Nulo si procede.
+ * Las reglas propias del TAG (estado administrativo, cubierto por la casa) van aparte.
  */
 export function rechazoSuspension(s: SolicitudSuspension): RechazoSuspension | null {
   if (typeof s.motivo !== 'string' || s.motivo.trim() === '') return { estado: 422, codigo: 'MOTIVO_REQUERIDO', mensaje: 'El cambio de estado necesita un motivo.' };
@@ -71,5 +84,8 @@ export function rechazoSuspension(s: SolicitudSuspension): RechazoSuspension | n
   }
   if (s.accion === 'suspender' && s.desdeActual !== null) return { estado: 422, codigo: 'TRANSICION_INVALIDA', mensaje: 'Ya está suspendido.' };
   if (s.accion === 'reanudar' && s.desdeActual === null) return { estado: 422, codigo: 'TRANSICION_INVALIDA', mensaje: 'No está suspendido: no hay qué reanudar.' };
+  if (s.accion === 'suspender' && tieneAdeudo(s.pagadoHasta, s.periodoHoy)) {
+    return { estado: 422, codigo: 'TIENE_ADEUDO', mensaje: 'Tiene meses vencidos sin pagar: se suspende cuando esté al corriente.' };
+  }
   return null;
 }
