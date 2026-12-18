@@ -6,7 +6,7 @@ import {
   PanelPersona,
   TagDeCarga,
 } from './carga-panel';
-import { estadoAdminDesdeEstatus, claveAgrupacionTitular, pagadoHastaDesdeColumnas } from './precalculo-inovaccess';
+import { estadoAdminDesdeEstatus, claveAgrupacionTitular, motivoDesdeEstatus, pagadoHastaDesdeColumnas } from './precalculo-inovaccess';
 import { validarRfc } from './rfc';
 import { claveUnidad, normalizarInterior, normalizarTexto, normalizarUnidad } from './unidad';
 
@@ -125,10 +125,11 @@ describe('precálculo de INOVACCESS', () => {
     expect(pagadoHastaDesdeColumnas({})).toBeNull();
     expect(pagadoHastaDesdeColumnas({ '2026-01': 0, '2026-02': NaN })).toBeNull();
   });
-  it('ESTATUS: SACAR y CANCELAR; lo demás es activo', () => {
-    expect(estadoAdminDesdeEstatus('SACAR')).toBe('sacado');
+  it('ESTATUS (spec 017, D-7): SACAR y CANCELAR → cancelado; solo SACAR lleva motivo sacado; lo demás es activo', () => {
+    expect(estadoAdminDesdeEstatus('SACAR')).toBe('cancelado');
     expect(estadoAdminDesdeEstatus(' Cancelar ')).toBe('cancelado');
     expect(estadoAdminDesdeEstatus('ACTIVO')).toBe('activo');
+    expect([motivoDesdeEstatus(' sacar '), motivoDesdeEstatus('CANCELAR'), motivoDesdeEstatus('OK')]).toEqual(['sacado', null, null]);
   });
   it('agrupa titulares por nombre y teléfono normalizados', () => {
     expect(claveAgrupacionTitular('María  Ejemplo', '871 000-0001')).toBe(claveAgrupacionTitular('maria ejemplo', '8710000001'));

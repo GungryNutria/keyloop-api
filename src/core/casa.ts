@@ -17,7 +17,7 @@ export interface TagEnCasa {
 
 /**
  * Si la cuota de la casa cubre el TAG (spec 008, P-1): solo en `por_unidad`, TAGs no cancelados y con cobro de titulares
- * residentes activos con casa. Los sacados también se cubren (se espejan). Es la misma regla que el SQL de
+ * residentes activos con casa. Es la misma regla que el SQL de
  * `modulos/unidades/casa.ts#tagsCubiertos`: si cambia una, cambia la otra.
  */
 export function cubiertoPorCasa(modalidad: ModalidadCobro, t: TagEnCasa): boolean {

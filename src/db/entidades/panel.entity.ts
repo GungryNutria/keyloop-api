@@ -117,13 +117,17 @@ export class Bitacora {
   @Column({ type: 'timestamptz', default: () => 'now()' })
   en!: Date;
 
-  /** Exactamente uno de `usuarioId` y `cuentaResidenteId` (CHECK `bitacora_autor_ck`). */
+  /** Exactamente uno de `usuarioId`, `cuentaResidenteId` y `autorSistema` (CHECK `bitacora_autor_ck`). */
   @Column({ type: 'uuid', nullable: true })
   usuarioId!: string | null;
 
   /** Autor "residente (app)": la cuenta de residente que completó el dato (spec 002). Sin FK: la cuenta se puede borrar y la bitácora no. */
   @Column({ type: 'uuid', nullable: true })
   cuentaResidenteId!: string | null;
+
+  /** Spec 017 (D-5): autor "sistema" (`migracion`), sin usuario ni cuenta; lo escriben las migraciones, nunca la API. */
+  @Column({ name: 'autor_sistema', type: 'text', nullable: true })
+  autorSistema!: string | null;
 
   @Column({ type: 'uuid', nullable: true })
   autorizoId!: string | null;

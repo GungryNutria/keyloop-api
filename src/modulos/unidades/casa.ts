@@ -1,7 +1,7 @@
 import type { EntityManager } from 'typeorm';
 import { casaDispareja, ModalidadCobro, pagadoInicialCasa } from '../../core/casa';
-import type { EstadoCobranza } from '../../core/tipos';
-import { estadoCobranza } from '../../core/estado-cobranza';
+import type { EstadoCobranza, Suspension } from '../../core/tipos';
+import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
 import { In } from 'typeorm';
 import { Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
@@ -107,18 +107,22 @@ export interface CasaVista {
   /** `AAAA-MM`; nulo si la casa nunca ha pagado. */
   pagadoHasta: string | null;
   estadoCobranza: EstadoCobranza;
+  /** Spec 017 (D-3): etiqueta de SUSPENDER; nulo en otro estado. */
+  suspension: Suspension | null;
   mesesAtraso: number;
 }
 
 /** Estado de la casa: la regla del núcleo con el mismo día de inicio que un TAG (spec 008; ADR 0005). */
 export function vistaCasa(u: Unidad, c: ContextoEstado): CasaVista {
-  const estado = estadoCobranza({ pagadoHasta: u.pagadoHasta, sinCobro: false, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar });
+  const entrada = { pagadoHasta: u.pagadoHasta, sinCobro: false, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar };
+  const estado = estadoCobranza(entrada);
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   return {
     unidadId: u.id,
     clave: u.clave,
     pagadoHasta: u.pagadoHasta ? normalizarMes(u.pagadoHasta) : null,
     estadoCobranza: estado,
+    suspension: suspension(entrada),
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(u.pagadoHasta as string), periodoDe(c.hoy, c.diaInicio)) : 0,
   };
 }

@@ -146,7 +146,7 @@ export class TicketRenglon extends Operativa {
   @Column({ type: 'date', nullable: true })
   pagadoHastaAnterior!: string | null;
 
-  /** Renglón `reposicion`: el estado que tenía el TAG anterior (`activo` o `sacado`), para devolverlo si se anula el ticket. */
+  /** Renglón `reposicion`: el estado que tenía el TAG anterior (`activo` o, antes de la spec 017, `sacado`), para devolverlo si se anula el ticket (`sacado` vuelve a `cancelado`, D-6). */
   @Column({ type: 'text', nullable: true })
   estadoAdminAnterior!: 'activo' | 'sacado' | null;
 }

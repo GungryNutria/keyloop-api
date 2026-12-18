@@ -28,8 +28,10 @@ export class TagResidenteDto {
   id!: string;
   numero!: string;
   estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  /** Spec 017 (D-3): etiqueta de SUSPENDER (`SUSPENDIDO` en el primer corte sin pagar, `MOROSO` desde el segundo); nulo en otro estado. */
+  suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   /** `cancelado` no se devuelve. */
-  estadoAdmin!: 'activo' | 'sacado' | 'pendiente_activar';
+  estadoAdmin!: 'activo' | 'pendiente_activar';
   /** AAAA-MM, o nulo si nunca pagó. */
   pagadoHasta!: string | null;
   /** AVISAR y OK: último día que abre sin problema (AAAA-MM-DD). */

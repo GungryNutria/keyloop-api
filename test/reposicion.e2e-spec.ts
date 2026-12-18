@@ -110,13 +110,14 @@ describe('reposición de un TAG: el nuevo queda activo al confirmar (003, AC-24,
     expect(await solicitudes()).toEqual([]);
   });
 
-  it('un TAG sacado también se repone: el renglón guarda el estado anterior para anular, y los TAGs creados quedan ligados al ticket', async () => {
+  it('el renglón guarda el estado anterior para anular y los TAGs creados quedan ligados al ticket; un TAG ya no puede quedar sacado (spec 017, D-8)', async () => {
     const sacar = await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000010']}/estado`, { accion: 'sacar', motivo: 'Se lo llevó el vehículo' });
-    expect(sacar.status).toBe(200);
+    expect([sacar.status, sacar.body.codigo]).toEqual([400, 'VALIDACION']);
+    await expect(db.query("UPDATE tags SET estado_admin = 'sacado' WHERE id = $1", [e.ids.tags['norte:10000010']])).rejects.toMatchObject({ code: '23514', constraint: 'tags_estado_admin_ck' });
     const r = await cobrar({ titularId: e.ids.titulares.jardines, renglones: [], extras: { reposicion: [repone(e.ids.tags['norte:10000010'], '10000021')] } }, 15000, 'repo-sacado', 'super.norte');
     expect(r.status).toBe(201);
     const renglon = (await db.query("SELECT tag_id, estado_admin_anterior FROM ticket_renglones WHERE ticket_id = $1 AND tipo = 'reposicion'", [r.body.id])).rows;
-    expect(renglon).toEqual([{ tag_id: r.body.tagsCreados[0].tagId, estado_admin_anterior: 'sacado' }]);
+    expect(renglon).toEqual([{ tag_id: r.body.tagsCreados[0].tagId, estado_admin_anterior: 'activo' }]);
     expect((await db.query('SELECT numero FROM tags WHERE creado_por_ticket_id = $1', [r.body.id])).rows).toEqual([{ numero: '10000021' }]);
     expect(por(await ficha(e.ids.titulares.jardines), '10000010')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'reposición' });
   });

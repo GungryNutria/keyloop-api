@@ -97,11 +97,12 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     const { db, tag, ticket } = x;
     await db.query("UPDATE tags SET pagado_hasta = '2026-10-01' WHERE id = $1", [tag('10000002')]);
     await db.query("UPDATE tags SET pagado_hasta = '2026-11-01' WHERE id = $1", [tag('10000003')]);
-    // AC-2: TAGs residentes de Ana que no entran, uno por motivo (los no residentes de F1 no cuentan ni como excluidos).
+    // AC-2: TAGs residentes de Ana que no entran, uno por motivo (los no residentes de F1 no cuentan ni como excluidos). Spec 017
+    // (D-8, AC-7): 10000061 era un sacado; ya es cancelado, así que solo cambia el desglose (`sacado` queda en 0), no las cifras.
     await db.query(
       `INSERT INTO tags (empresa_id, privada_id, numero, titular_id, pagado_hasta, estado_admin, sin_cobro)
        SELECT empresa_id, privada_id, v.numero, titular_id, v.pagado::date, v.estado, v.sin_cobro FROM tags,
-         (VALUES ('10000061', '2026-11-01', 'sacado', false), ('10000062', '2026-11-01', 'cancelado', false), ('10000063', NULL, 'pendiente_activar', false),
+         (VALUES ('10000061', '2026-11-01', 'cancelado', false), ('10000062', '2026-11-01', 'cancelado', false), ('10000063', NULL, 'pendiente_activar', false),
                  ('10000064', '2026-11-01', 'activo', true), ('10000065', NULL, 'activo', false)) v(numero, pagado, estado, sin_cobro)
        WHERE id = $1`,
       [tag('10000003')],
@@ -152,7 +153,7 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect(p).toMatchObject({ nombre: 'Demo Norte', modalidad: 'por_tag', fechaCorrida: '2026-12-05', diaInicioPeriodo: 1, mes: '2026-12', tarifaMensualCentavos: 9000 });
     expect(p.conteos).toMatchObject({
       alCorriente: 2, atraso: 1, outliers: 0,
-      excluidos: { sacado: 1, cancelado: 1, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1 },
+      excluidos: { sacado: 0, cancelado: 2, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1 },
     });
     const [m, m1, m2] = p.meses;
     expect([m.mes, m1.mes, m2.mes]).toEqual(['2026-12', '2027-01', '2027-02']);

@@ -1,8 +1,24 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
+
+export type EstadoBusqueda = 'suspendido' | 'moroso';
 
 export class ConsultaBusquedaDto {
-  @IsString() @MaxLength(100) q!: string;
+  /**
+   * Obligatorio salvo con `estado` (spec 017): sin texto, lista los titulares en ese estado. Un texto de menos de 2
+   * caracteres (sin contar espacios) no busca: sin `estado` devuelve `[]`; con `estado`, lo mismo que sin texto.
+   */
+  @ValidateIf((o: ConsultaBusquedaDto) => o.estado === undefined || o.q !== undefined)
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+  /**
+   * Spec 017 (D-3): solo titulares con al menos un TAG activo `suspendido` (1 corte sin pagar) o `moroso` (2 o más).
+   * Combinable con `q`; se filtra en el servidor antes del límite de 10. Las unidades no salen con este filtro.
+   */
+  @IsOptional()
+  @IsIn(['suspendido', 'moroso'])
+  estado?: EstadoBusqueda;
   /** Incluye titulares dados de baja y TAGs cancelados (REQ-9). */
   @IsOptional()
   @Transform(({ value }) => value === 'true' || value === true)
@@ -17,7 +33,7 @@ export class ResultadoBusquedaDto {
   /** Id de lo encontrado (TAG, vehículo, unidad, ticket, marbete o titular). */
   id!: string;
   titulo!: string;
-  /** Qué coincidió: "TAG", "placas", "celular", "nombre", "unidad", "folio" o "marbete". */
+  /** Qué coincidió: "TAG", "placas", "celular", "nombre", "unidad", "folio", "marbete" o "estado" (solo el filtro, sin texto). */
   coincide!: string;
   /** Coincidencia exacta de TAG o folio (REQ-38). */
   exacta!: boolean;
@@ -27,7 +43,10 @@ export class ResultadoBusquedaDto {
   tipoTitular!: string | null;
   domicilio!: string | null;
   numeroDeTags!: number;
+  /** TAGs activos en SUSPENDER (fuera de la carga): Suspendidos + Morosos. */
   tagsEnSuspender!: number;
+  /** Spec 017 (D-3): de `tagsEnSuspender`, los que llevan 2 cortes o más sin pagar (`suspension` MOROSO). Suspendidos = `tagsEnSuspender − tagsMorosos`. */
+  tagsMorosos!: number;
 }
 
 export class RespuestaBusquedaDto {

@@ -49,26 +49,28 @@ describe('TAGs y estado administrativo (AC-18, REQ-28, REQ-54)', () => {
     expect(ficha.body.tags).toHaveLength(2); // nada quedó registrado
   });
 
-  it('REQ-28: sacar, reintegrar y cancelar con motivo; el historial guarda fecha, estado anterior, nuevo y quién', async () => {
+  it('REQ-28 (spec 017): cancelar y reactivar con motivo, sacar y reintegrar ya no existen (400); el historial guarda fecha, estado anterior, nuevo y quién', async () => {
     const id = e.ids.tags['norte:10000003'];
     const estado = (u: string, accion: string, motivo?: string) => e.api(u).post(`${V}/tags/${id}/estado`, { accion, motivo });
-    expect((await estado('caja.norte', 'sacar', 'x')).status).toBe(403);
-    const sinMotivo = await estado('super.norte', 'sacar');
+    expect((await estado('caja.norte', 'cancelar', 'x')).status).toBe(403);
+    const sinMotivo = await estado('super.norte', 'cancelar');
     expect([sinMotivo.status, sinMotivo.body.codigo]).toEqual([422, 'MOTIVO_REQUERIDO']);
+    for (const accion of ['sacar', 'reintegrar']) {
+      const r = await estado('super.norte', accion, 'x');
+      expect([r.status, r.body.codigo, r.body.campos?.[0]?.campo]).toEqual([400, 'VALIDACION', 'accion']);
+    }
 
-    const sacado = await estado('super.norte', 'sacar', 'Robo del vehículo');
-    expect([sacado.status, sacado.body.estadoAdmin]).toEqual([200, 'sacado']);
-    expect((await estado('super.norte', 'sacar', 'otra vez')).body.codigo).toBe('TRANSICION_INVALIDA');
-    expect((await estado('super.norte', 'reintegrar', 'Apareció')).body.estadoAdmin).toBe('activo');
+    const cancelado = await estado('super.norte', 'cancelar', 'Robo del vehículo');
+    expect([cancelado.status, cancelado.body.estadoAdmin]).toEqual([200, 'cancelado']);
+    expect((await estado('super.norte', 'cancelar', 'otra vez')).body.codigo).toBe('TRANSICION_INVALIDA');
+    expect((await estado('super.norte', 'reactivar', 'Apareció')).body.estadoAdmin).toBe('activo');
     expect((await estado('admin.demo', 'cancelar', 'Baja definitiva')).body.estadoAdmin).toBe('cancelado');
-    const reintegrar = await estado('super.norte', 'reintegrar', 'x');
-    expect([reintegrar.status, reintegrar.body.codigo]).toEqual([422, 'TRANSICION_INVALIDA']);
 
     const h = await e.api('super.norte').get(`${V}/tags/${id}/historial`);
     expect(h.body.map((x: { accion: string; antes: { estadoAdmin: string } | null; despues: { estadoAdmin: string }; motivo: string | null }) => [x.accion, x.antes?.estadoAdmin, x.despues.estadoAdmin, x.motivo])).toEqual([
       ['cancelar', 'activo', 'cancelado', 'Baja definitiva'],
-      ['reintegrar', 'sacado', 'activo', 'Apareció'],
-      ['sacar', 'activo', 'sacado', 'Robo del vehículo'],
+      ['reactivar', 'cancelado', 'activo', 'Apareció'],
+      ['cancelar', 'activo', 'cancelado', 'Robo del vehículo'],
     ]);
     expect(h.body[0].usuarioId).toBe(e.ids.usuarios['admin.demo']);
     expect((await e.api('caja.norte').get(`${V}/tags/${id}/historial`)).status).toBe(403);

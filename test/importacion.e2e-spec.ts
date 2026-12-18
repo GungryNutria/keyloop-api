@@ -169,7 +169,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect(unidad.titulo).toBe('Unidad RT2-A-1');
   });
 
-  it('AC-55 y AC-91: cada TAG con su pagado hasta y vigencia, ESTATUS contra el estado de Keyloop, SACAR y CANCELAR fijan el estado y REVISIÓN se ignora', async () => {
+  it('AC-55 y AC-91: cada TAG con su pagado hasta y vigencia, ESTATUS contra el estado de Keyloop, SACAR y CANCELAR fijan el estado (spec 017: SACAR → cancelado con motivo sacado) y REVISIÓN se ignora', async () => {
     const r = await subir('est.xlsx', await xlsx({
       Titulares: [['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia', 'REVISIÓN'], ['S-1', 'residente', 'Estatus Demo', '8710000301', 'Calle Uno', 'Torre B', '204', 'propietario', 'REVISAR']],
       Tags: [
@@ -189,7 +189,7 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect(por['30000002']).toMatchObject({ pagadoHasta: '2026-10', estadoKeyloop: 'SUSPENDER', diferencia: true });
     expect(por['30000003']).toMatchObject({ estadoKeyloop: 'MOROSO', diferencia: false });
     expect(por['30000004']).toMatchObject({ estadoKeyloop: 'SUSPENDER', diferencia: false });
-    expect(por['30000005']).toMatchObject({ estadoAdmin: 'sacado', diferencia: false });
+    expect(por['30000005']).toMatchObject({ estadoAdmin: 'cancelado', diferencia: false });
     expect(por['30000006']).toMatchObject({ estadoAdmin: 'cancelado' });
     expect(por['30000007']).toMatchObject({ pagadoHasta: null, estadoKeyloop: 'SIN_PAGO', estatusExcel: null });
     expect(r.body.diferenciasEstatus.porTag).toBe(2);
@@ -200,8 +200,8 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     const f = await ficha((await buscarTag('30000001')).titularId);
     const t = Object.fromEntries(f.tags.map((x: { numero: string }) => [x.numero, x]));
     expect(t['30000001']).toMatchObject({ pagadoHasta: '2026-12', estadoCobranza: 'AVISAR', estadoAdmin: 'activo' }); // después de importar, el estado es el calculado
-    expect(t['30000005']).toMatchObject({ estadoAdmin: 'sacado' });
-    expect(t['30000006']).toMatchObject({ estadoAdmin: 'cancelado' });
+    expect(t['30000005']).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'sacado', noReactivable: null });
+    expect(t['30000006']).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: null });
     expect(t['30000007']).toMatchObject({ estadoCobranza: 'SIN_PAGO', pagadoHasta: null });
     expect(f.ultimosTickets).toEqual([]);
   });

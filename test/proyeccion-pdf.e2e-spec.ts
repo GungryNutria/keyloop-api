@@ -26,7 +26,7 @@ function entrada(n: number, semilla: number, extra: Partial<EntradaProyeccion> =
   for (let i = 0; i < n; i++) {
     const id = `TAG-${i}`;
     const u = azar();
-    filas.push({ id, pagadoInicio: u < 0.85 ? '2026-11' : '2026-10', estadoAdmin: u > 0.97 ? 'sacado' : 'activo', sinCobro: false });
+    filas.push({ id, pagadoInicio: u < 0.85 ? '2026-11' : '2026-10', estadoAdmin: u > 0.97 ? 'cancelado' : 'activo', sinCobro: false });
     for (const mes of rangoMeses('2025-01', 24)) {
       const v = azar();
       if (v < 0.7) pagos.push({ tagId: id, mes, meses: 1, origen: 'ticket' });

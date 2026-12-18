@@ -1,5 +1,5 @@
 import { diasEntre, diferenciaMeses, Fecha, Mes, normalizarMes, sumarDias, ultimoDiaDelMes } from './meses';
-import type { EstadoAdmin, EstadoCobranza } from './tipos';
+import type { EstadoAdmin, EstadoCobranza, Suspension } from './tipos';
 
 /**
  * Días que se corre "hoy" hacia atrás para evaluar la regla calendario de vencimiento con día de inicio D (spec 007).
@@ -72,6 +72,37 @@ export function estadoCobranza(e: EntradaEstado): EstadoCobranza {
     return mismoMes || diasEntre(hoy, vence) <= e.diasAviso ? 'AVISAR' : 'OK';
   }
   return atrasoAlCorte({ ...e, pagadoHasta: mesPagado }) <= e.mesesGracia ? 'MOROSO' : 'SUSPENDER';
+}
+
+/**
+ * Etiqueta de un TAG o casa en SUSPENDER (spec 017, D-3; decisión del Chief del 2026-12-17, P1 → A): MOROSO desde el
+ * segundo corte sin pagar (`atrasoAlCorte − mesesGracia ≥ 2`), SUSPENDIDO en el primero; nulo en cualquier otro estado
+ * (incluido SIN_PAGO). Los dos salen de la carga igual: solo cambia la etiqueta, no `estadoCobranza` ni la carga.
+ * Con D = 15, N = 10 y gracia 0, pagado hasta 2026-11 (vence el 15-dic): SUSPENDIDO del 26-dic al 25-ene, MOROSO desde el 26-ene.
+ */
+export function suspension(e: EntradaEstado): Suspension | null {
+  if (estadoCobranza(e) !== 'SUSPENDER') return null;
+  return atrasoAlCorte({ ...e, pagadoHasta: e.pagadoHasta as Mes | Fecha }) - e.mesesGracia >= 2 ? 'MOROSO' : 'SUSPENDIDO';
+}
+
+/**
+ * Estatus del Excel de importación (REQ-101) que equivale a lo que calcula Keyloop (spec 017, D-3). El Excel de la
+ * operación usa MOROSO para la etiqueta "2 cortes o más" y Keyloop usa MOROSO del enum para la ventana D + 1 .. D + N
+ * ("Por pagar"): MOROSO del Excel coincide con cualquiera de los dos. SUSPENDER del Excel sigue coincidiendo con todo
+ * SUSPENDER (así no aparecen diferencias nuevas con los archivos de antes). OK y AVISAR, igual que antes.
+ */
+export function coincideEstatusExcel(estatus: string, estado: EstadoCobranza, etiqueta: Suspension | null): boolean {
+  if (estatus === 'MOROSO') return estado === 'MOROSO' || etiqueta === 'MOROSO';
+  return estatus === estado;
+}
+
+/**
+ * Columna de `diferenciasEstatus.totales.keyloop` en la que cuenta un TAG: la del ESTATUS del Excel si coincide con él
+ * (`coincideEstatusExcel`) y, si no, su `estadoCobranza`. Así los totales cuadran con `porTag`: un Moroso de Keyloop
+ * (SUSPENDER con etiqueta MOROSO) que el Excel marca MOROSO cuenta en MOROSO y no aparece como diferencia en los totales.
+ */
+export function estadoParaTotales(estatus: string | null, estado: EstadoCobranza, etiqueta: Suspension | null): string {
+  return estatus !== null && coincideEstatusExcel(estatus, estado, etiqueta) ? estatus : estado;
 }
 
 /** Entran en la carga al panel los TAGs OK, AVISAR o MOROSO con estado administrativo activo. */

@@ -144,7 +144,9 @@ export class SolicitudesService {
     // El TAG repuesto vuelve al estado que tenía; sus meses (si el ticket también los cobró) regresan con él.
     for (const nuevo of creados.filter((t) => t.reponeATagId)) {
       const anterior = tags.find((t) => t.id === nuevo.reponeATagId) as Tag;
-      const estado = renglones.find((r) => r.tipo === 'reposicion' && r.tagId === nuevo.id)?.estadoAdminAnterior ?? 'activo';
+      // Spec 017 (D-6): SACADO ya no existe; el que estaba sacado al reponerse vuelve a cancelado (con motivo `sacado`, al anular).
+      const anteriorEstado = renglones.find((r) => r.tipo === 'reposicion' && r.tagId === nuevo.id)?.estadoAdminAnterior ?? 'activo';
+      const estado = anteriorEstado === 'sacado' ? 'cancelado' : anteriorEstado;
       regresos.set(anterior.id, {
         tagId: anterior.id, numero: anterior.numero, efecto: 'vuelve_a_estado', estadoAdminNuevo: estado,
         pagadoHasta: regresos.get(anterior.id)?.pagadoHasta ?? (anterior.pagadoHasta ? normalizarMes(anterior.pagadoHasta) : null),
@@ -366,7 +368,8 @@ export class SolicitudesService {
         continue;
       }
       const cambios: Partial<Tag> = { pagadoHasta: primerDia(r.pagadoHasta), ...ahora() };
-      if (r.efecto === 'vuelve_a_estado') Object.assign(cambios, { estadoAdmin: r.estadoAdminNuevo as string, motivoEstado: null });
+      // Solo vuelve a `cancelado` el que estaba sacado al reponerse (D-6): conserva de motivo `sacado`, como los migrados.
+      if (r.efecto === 'vuelve_a_estado') Object.assign(cambios, { estadoAdmin: r.estadoAdminNuevo as string, motivoEstado: r.estadoAdminNuevo === 'cancelado' ? 'sacado' : null });
       await this.m.update(Tag, { id: r.tagId }, cambios as object);
       if (mes(antes.pagadoHasta) !== r.pagadoHasta) {
         await this.bitacora.registrar({

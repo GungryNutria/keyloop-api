@@ -9,7 +9,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { contextoEstado, vistaTag } from '../titulares/estado-tags';
+import { altasAnuladas, contextoEstado, vistaTag } from '../titulares/estado-tags';
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
 import { modalidadCobro, vistaCasa } from './casa';
@@ -96,6 +96,7 @@ export class UnidadesService {
     const tags = await this.m.find(Tag, { where: { unidadId: id }, order: { numero: 'ASC' } });
     const idsVehiculo = tags.map((x) => x.vehiculoId).filter((x): x is string => !!x);
     const vehiculos = idsVehiculo.length ? await this.m.find(Vehiculo, { where: { id: In(idsVehiculo) } }) : [];
+    const anulados = await altasAnuladas(this.m, tags);
     // Spec 008: en cobro por casa, el estado de la casa (también para Cambiar tipo, P-15) y si cada TAG lo cubre la casa.
     const porCasa = (await modalidadCobro(this.m, this.privadaId)) === 'por_unidad';
     const cubre = (t: Titular, x: Tag): boolean | undefined =>
@@ -106,7 +107,7 @@ export class UnidadesService {
       calle: calle.nombre,
       edificio: u.edificio,
       interior: u.interior,
-      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos, tags, cubre(t, x))) })),
+      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos, tags, cubre(t, x), anulados)) })),
       ...(porCasa ? { casa: vistaCasa(u, ce) } : {}),
     };
   }

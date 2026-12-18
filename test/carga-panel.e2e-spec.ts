@@ -104,18 +104,20 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
     expect(filas.every((f) => f.org === 'DEMO/Visitas Programadas')).toBe(true);
   });
 
-  it('AC-49: un TAG sacado sale de la carga aunque esté pagado y vuelve al reintegrarlo; uno cancelado no vuelve', async () => {
+  it('AC-49 (spec 017): un TAG cancelado sale de la carga aunque esté pagado y vuelve al reactivarlo; sacar y reintegrar ya no existen (400)', async () => {
     const enCarga = async () => (await e.api('super.norte').post(`${V}/cargas/vista-previa`)).body;
+    const estado = (n: string, accion: string, motivo: string) => e.api('super.norte').post(`${V}/tags/${e.ids.tags[`norte:${n}`]}/estado`, { accion, motivo });
     const base = await enCarga();
-    await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000003']}/estado`, { accion: 'sacar', motivo: 'Robo' });
+    expect((await estado('10000003', 'sacar', 'Robo')).status).toBe(400);
+    expect((await estado('10000003', 'cancelar', 'Robo')).status).toBe(200);
     const sin = await enCarga();
-    expect(sin.salen.map((x: { numero: string; motivo: string }) => [x.numero, x.motivo])).toEqual([['10000003', 'SACADO']]);
+    expect(sin.salen.map((x: { numero: string; motivo: string }) => [x.numero, x.motivo])).toEqual([['10000003', 'CANCELADO']]);
     expect(sin.tags).toBe(base.tags - 1);
-    await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000003']}/estado`, { accion: 'reintegrar', motivo: 'Apareció' });
+    expect((await estado('10000003', 'reactivar', 'Apareció')).status).toBe(200);
     expect((await enCarga()).tags).toBe(base.tags);
-    await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000001']}/estado`, { accion: 'cancelar', motivo: 'Baja' });
+    await estado('10000001', 'cancelar', 'Baja');
     expect((await enCarga()).salen.map((x: { numero: string; motivo: string }) => [x.numero, x.motivo])).toEqual([['10000001', 'CANCELADO']]);
-    expect((await e.api('super.norte').post(`${V}/tags/${e.ids.tags['norte:10000001']}/estado`, { accion: 'reintegrar', motivo: 'x' })).status).toBe(422);
+    expect((await estado('10000001', 'reintegrar', 'x')).status).toBe(400);
   });
 
   it('AC-51: el resumen previo muestra 10000002 como alta; cada carga se guarda con fecha, usuario, filas y TAGs y se descarga igual que se generó', async () => {
@@ -147,7 +149,7 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
     const previa = (await e.api('super.norte').post(`${V}/cargas/vista-previa`)).body;
     expect(previa.cargaAnteriorId).toBe(anterior.id);
     expect(previa.entran.map((x: { numero: string; motivo: string; reemplazadoPor: unknown }) => [x.numero, x.motivo, x.reemplazadoPor])).toEqual([['10000777', 'nuevo', null]]);
-    expect(previa.salen).toEqual([{ tagId: e.ids.tags['norte:10000002'], numero: '10000002', titular: 'María Ejemplo', motivo: 'REPOSICION', reemplazadoPor: { tagId: r.body.tagsCreados[0].tagId, numero: '10000777' } }]);
+    expect(previa.salen).toEqual([{ tagId: e.ids.tags['norte:10000002'], numero: '10000002', titular: 'María Ejemplo', motivo: 'REPOSICION', suspension: null, reemplazadoPor: { tagId: r.body.tagsCreados[0].tagId, numero: '10000777' } }]);
     expect(previa.tags).toBe(anterior.tags); // entra uno y sale uno
 
     const nueva = await generar();

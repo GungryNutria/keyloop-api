@@ -118,6 +118,10 @@ export class ResumenImportacionDto {
   noNormalizadas!: NoNormalizadaDto[];
   tags!: TagImportadoDto[];
   titularesNuevos!: number;
+  /**
+   * `totales.keyloop` cuenta cada TAG en la columna de su ESTATUS del Excel cuando coincide con él (un Moroso de Keyloop
+   * marcado MOROSO en el Excel cuenta en MOROSO; spec 017) y, si no, en su `estadoCobranza`.
+   */
   diferenciasEstatus!: { porTag: number; totales: { excel: Record<string, number>; keyloop: Record<string, number> } };
   /** Solo si el archivo trae la hoja Historial (spec 015). */
   historial?: HistorialResumenDto;

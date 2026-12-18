@@ -59,30 +59,33 @@ describe('historial y fecha de alta del titular (T-29: REQ-46, REQ-47, REQ-48, A
     let folio: number;
 
     beforeAll(async () => {
-      // AC-24: reposición de 10000002 por 10000777 (activa en el cobro, sin solicitud desde T-20); luego sacar y reintegrar 10000001 con motivo.
+      // AC-24: reposición de 10000002 por 10000777 (activa en el cobro, sin solicitud desde T-20); luego cancelar y reactivar 10000001 con motivo (spec 017: sacar y reintegrar ya no existen).
       const t = await e.api('caja.norte').post(`${V}/tickets`, { titularId: maria(), renglones: [], extras: { reposicion: [{ tagAnteriorId: tag2(), numeroNuevo: '10000777' }] }, metodo: 'efectivo', totalEsperadoCentavos: 15000 }).set('Idempotency-Key', `hist-${++llave}`);
       expect(t.status).toBe(201);
       folio = t.body.folio;
-      expect((await e.api('super.norte').post(`${V}/tags/${tag1()}/estado`, { accion: 'sacar', motivo: 'Deja de pagar' })).status).toBe(200);
-      expect((await e.api('super.norte').post(`${V}/tags/${tag1()}/estado`, { accion: 'reintegrar', motivo: 'Se puso al corriente' })).status).toBe(200);
+      expect((await e.api('super.norte').post(`${V}/tags/${tag1()}/estado`, { accion: 'cancelar', motivo: 'Deja de pagar' })).status).toBe(200);
+      expect((await e.api('super.norte').post(`${V}/tags/${tag1()}/estado`, { accion: 'reactivar', motivo: 'Se puso al corriente' })).status).toBe(200);
     });
 
-    it('super.norte ve, del más reciente al más antiguo, reintegro, SACADO, la reposición y el ticket, cada uno con fecha, quién, motivo y valores', async () => {
+    it('super.norte ve, del más reciente al más antiguo, reactivación, cancelación, la reposición y el ticket, cada uno con fecha, quién, motivo y valores', async () => {
       const r = await historial('super.norte', maria());
       expect(r.status).toBe(200);
       const items = r.body.items as Mov[];
       expect(r.body.cantidad).toBe(items.length);
       expect(items.map((x) => Date.parse(x.en))).toEqual([...items.map((x) => Date.parse(x.en))].sort((a, b) => b - a));
       expect(items.slice(0, 2)).toEqual([
-        expect.objectContaining({ tipo: 'tags', accion: 'reintegrar', frase: 'TAG 10000001: reintegrado', motivo: 'Se puso al corriente', usuario: { id: e.ids.usuarios['super.norte'], nombre: 'super.norte' }, autor: 'usuario', antes: { estadoAdmin: 'sacado' }, despues: { estadoAdmin: 'activo' } }),
-        expect.objectContaining({ tipo: 'tags', accion: 'sacar', frase: 'TAG 10000001: SACADO', motivo: 'Deja de pagar', antes: { estadoAdmin: 'activo' }, despues: { estadoAdmin: 'sacado' } }),
+        expect.objectContaining({
+          tipo: 'tags', accion: 'reactivar', frase: 'TAG 10000001: reactivado', motivo: 'Se puso al corriente', usuario: { id: e.ids.usuarios['super.norte'], nombre: 'super.norte' }, autor: 'usuario',
+          antes: expect.objectContaining({ estadoAdmin: 'cancelado', motivoEstado: 'Deja de pagar' }), despues: { estadoAdmin: 'activo' },
+        }),
+        expect.objectContaining({ tipo: 'tags', accion: 'cancelar', frase: 'TAG 10000001: cancelado', motivo: 'Deja de pagar', antes: { estadoAdmin: 'activo' }, despues: { estadoAdmin: 'cancelado' } }),
       ]);
       const frases = items.map((x) => x.frase);
       expect(frases).toEqual(expect.arrayContaining([
         'Reposición: 10000002 por 10000777', 'TAG 10000002: cancelado por reposición', `Ticket ${folio} emitido`,
       ]));
-      // Orden relativo: reintegro y SACADO después de la activación y del ticket, que son más antiguos.
-      expect(frases.indexOf('TAG 10000001: SACADO')).toBeLessThan(frases.indexOf(`Ticket ${folio} emitido`));
+      // Orden relativo: reactivación y cancelación después del ticket, que es más antiguo.
+      expect(frases.indexOf('TAG 10000001: cancelado')).toBeLessThan(frases.indexOf(`Ticket ${folio} emitido`));
       const ticket = items.find((x) => x.tipo === 'tickets') as Mov;
       expect(ticket).toMatchObject({ accion: 'crear', usuario: { nombre: 'caja.norte' }, despues: expect.objectContaining({ folio, totalCentavos: 15000 }) });
       const repuesto = items.find((x) => x.accion === 'reponer') as Mov; // T-20: la reposición activa no pasa por pendiente_activar

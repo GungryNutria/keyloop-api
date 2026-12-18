@@ -23,6 +23,13 @@ export interface EventoBitacora {
 
 const json = (x: unknown): string | null => (x === undefined ? null : JSON.stringify(x));
 
+/** Quién escribió la entrada: `sistema` (una migración, spec 017 D-5), `residente` (la app) o `usuario` (el panel). */
+export type AutorBitacora = 'usuario' | 'residente' | 'sistema';
+export function autorBitacora(b: { cuentaResidenteId: string | null; autorSistema: string | null }): AutorBitacora {
+  if (b.autorSistema) return 'sistema';
+  return b.cuentaResidenteId ? 'residente' : 'usuario';
+}
+
 /** REQ-46. Se escribe explícitamente, dentro de la misma transacción del cambio. */
 @Injectable()
 export class BitacoraService {
@@ -75,7 +82,7 @@ export class BitacoraService {
         id: b.id,
         en: b.en.toISOString(),
         usuarioId: b.usuarioId,
-        autor: b.cuentaResidenteId ? 'residente' : 'usuario',
+        autor: autorBitacora(b),
         autorizoId: b.autorizoId,
         privadaId: b.privadaId,
         entidad: b.entidad,

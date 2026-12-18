@@ -1954,11 +1954,23 @@
         "parameters": [
           {
             "name": "q",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "maxLength": 100,
               "type": "string"
+            }
+          },
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "suspendido",
+                "moroso"
+              ]
             }
           },
           {
@@ -3468,7 +3480,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario"
+              "usuario",
+              "sistema"
             ]
           },
           "autorizoId": {
@@ -4483,15 +4496,30 @@
             ],
             "type": "string"
           },
+          "suspension": {
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ],
+            "type": "string"
+          },
           "mesesAtraso": {
             "type": "number"
           },
           "estadoAdmin": {
             "enum": [
               "activo",
-              "sacado",
               "cancelado",
               "pendiente_activar"
+            ],
+            "type": "string"
+          },
+          "noReactivable": {
+            "nullable": true,
+            "enum": [
+              "REPUESTO",
+              "ANULADO"
             ],
             "type": "string"
           },
@@ -4551,8 +4579,10 @@
           "numero",
           "pagadoHasta",
           "estadoCobranza",
+          "suspension",
           "mesesAtraso",
           "estadoAdmin",
+          "noReactivable",
           "sinCobro",
           "vehiculo",
           "motivoEstado",
@@ -4615,6 +4645,14 @@
               "SIN_PAGO"
             ]
           },
+          "suspension": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
+          },
           "mesesAtraso": {
             "type": "number"
           }
@@ -4624,6 +4662,7 @@
           "clave",
           "pagadoHasta",
           "estadoCobranza",
+          "suspension",
           "mesesAtraso"
         ]
       },
@@ -5154,7 +5193,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario"
+              "usuario",
+              "sistema"
             ]
           },
           "usuario": {
@@ -5448,10 +5488,9 @@
           "accion": {
             "type": "string",
             "enum": [
-              "sacar",
-              "reintegrar",
               "cancelar",
-              "activar"
+              "activar",
+              "reactivar"
             ]
           },
           "motivo": {
@@ -5477,7 +5516,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario"
+              "usuario",
+              "sistema"
             ]
           },
           "accion": {
@@ -5515,6 +5555,14 @@
           },
           "estadoActual": {
             "type": "string"
+          },
+          "suspensionActual": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
           },
           "esquema": {
             "type": "string",
@@ -5582,6 +5630,7 @@
           "tagId",
           "numero",
           "estadoActual",
+          "suspensionActual",
           "esquema",
           "desdeMes",
           "meses",
@@ -5602,7 +5651,6 @@
           "motivo": {
             "type": "string",
             "enum": [
-              "SACADO",
               "SIN_COBRO",
               "CANCELADO",
               "PENDIENTE_ACTIVAR",
@@ -5685,6 +5733,14 @@
           "estadoActual": {
             "type": "string"
           },
+          "suspensionActual": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
+          },
           "desdeMes": {
             "type": "string"
           },
@@ -5706,6 +5762,7 @@
           "clave",
           "pagadoHasta",
           "estadoActual",
+          "suspensionActual",
           "desdeMes",
           "meses",
           "precioUnitarioCentavos",
@@ -6083,6 +6140,22 @@
           "estadoNuevo": {
             "type": "string"
           },
+          "suspensionActual": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
+          },
+          "suspensionNueva": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
+          },
           "pagadoHastaAnterior": {
             "type": "string",
             "nullable": true
@@ -6097,6 +6170,8 @@
           "sinNumero",
           "estadoActual",
           "estadoNuevo",
+          "suspensionActual",
+          "suspensionNueva",
           "pagadoHastaAnterior",
           "pagadoHastaNuevo"
         ]
@@ -6115,6 +6190,22 @@
           },
           "estadoNuevo": {
             "type": "string"
+          },
+          "suspensionActual": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
+          },
+          "suspensionNueva": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
           },
           "pagadoHastaAnterior": {
             "type": "string",
@@ -6136,6 +6227,8 @@
           "clave",
           "estadoActual",
           "estadoNuevo",
+          "suspensionActual",
+          "suspensionNueva",
           "pagadoHastaAnterior",
           "pagadoHastaNuevo",
           "tagsCubiertos"
@@ -6788,6 +6881,9 @@
           },
           "tagsEnSuspender": {
             "type": "number"
+          },
+          "tagsMorosos": {
+            "type": "number"
           }
         },
         "required": [
@@ -6801,7 +6897,8 @@
           "tipoTitular",
           "domicilio",
           "numeroDeTags",
-          "tagsEnSuspender"
+          "tagsEnSuspender",
+          "tagsMorosos"
         ]
       },
       "RespuestaBusquedaDto": {
@@ -6853,7 +6950,6 @@
             "nullable": true,
             "enum": [
               "activo",
-              "sacado",
               "cancelado"
             ]
           }
@@ -7212,6 +7308,14 @@
           "motivo": {
             "type": "string"
           },
+          "suspension": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
+          },
           "reemplazadoPor": {
             "type": "object",
             "properties": {
@@ -7233,6 +7337,7 @@
           "numero",
           "titular",
           "motivo",
+          "suspension",
           "reemplazadoPor"
         ]
       },
@@ -8112,11 +8217,18 @@
               "SIN_PAGO"
             ]
           },
+          "suspension": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ]
+          },
           "estadoAdmin": {
             "type": "string",
             "enum": [
               "activo",
-              "sacado",
               "pendiente_activar"
             ]
           },
@@ -8149,6 +8261,7 @@
           "id",
           "numero",
           "estadoCobranza",
+          "suspension",
           "estadoAdmin",
           "pagadoHasta",
           "venceEl",
@@ -8236,10 +8349,17 @@
             ],
             "type": "string"
           },
+          "suspension": {
+            "nullable": true,
+            "enum": [
+              "MOROSO",
+              "SUSPENDIDO"
+            ],
+            "type": "string"
+          },
           "estadoAdmin": {
             "enum": [
               "activo",
-              "sacado",
               "pendiente_activar"
             ],
             "type": "string"
@@ -8283,6 +8403,7 @@
           "id",
           "numero",
           "estadoCobranza",
+          "suspension",
           "estadoAdmin",
           "pagadoHasta",
           "venceEl",

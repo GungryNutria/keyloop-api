@@ -163,9 +163,6 @@ function verificarCobrable(tag: TagCobro): void {
   if (tag.cubiertoPorCasa) {
     throw new ErrorNegocio('TAG_CUBIERTO_POR_CASA', 'Ese TAG lo cubre la cuota de su casa: se cobra la cuota de la casa, no el TAG.', id);
   }
-  if (tag.estadoAdmin === 'sacado') {
-    throw new ErrorNegocio('TAG_SACADO', 'El TAG está sacado: un supervisor debe reintegrarlo antes de cobrarlo.', id);
-  }
   if (tag.estadoAdmin !== 'activo') {
     throw new ErrorNegocio('TAG_NO_COBRABLE', 'Un TAG cancelado o pendiente de activar no se cobra por mensualidad.', id);
   }

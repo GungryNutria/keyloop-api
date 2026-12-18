@@ -289,10 +289,9 @@ describe('ticket', () => {
     expect(codigo(() => calcularTicket(base({ renglones: conMensual }), ctx))).toBe('ESQUEMA_INVALIDO');
   });
 
-  it('AC-109: SACADO no se cobra; cancelado o pendiente de activar tampoco', () => {
-    const r = (estadoAdmin: 'sacado' | 'cancelado' | 'pendiente_activar') =>
+  it('AC-109: cancelado o pendiente de activar no se cobra (spec 017: SACADO ya no existe)', () => {
+    const r = (estadoAdmin: 'cancelado' | 'pendiente_activar') =>
       base({ renglones: [{ esquema: 'mensual', tag: { ...ana, estadoAdmin }, desde: '2027-01', meses: 1 }] });
-    expect(codigo(() => calcularTicket(r('sacado'), ctx))).toBe('TAG_SACADO');
     expect(codigo(() => calcularTicket(r('cancelado'), ctx))).toBe('TAG_NO_COBRABLE');
     expect(codigo(() => calcularTicket(r('pendiente_activar'), ctx))).toBe('TAG_NO_COBRABLE');
   });
