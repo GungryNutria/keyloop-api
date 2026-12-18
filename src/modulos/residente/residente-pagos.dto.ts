@@ -13,13 +13,20 @@ export class ConceptoAdeudoDto {
   desdeMes!: string;
   hastaMes!: string;
   meses!: number;
+  /** Estado de cobranza actual del TAG o la casa. MOROSO (la ventana de pago del periodo) se ve "Al corriente"; SUSPENDER, "Moroso". */
+  estadoCobranza!: 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  /**
+   * Solo en MOROSO: el día del corte (AAAA-MM-DD), primer día en SUSPENDER si no paga; el último día para pagar es el anterior. Con
+   * D = 15 y N = 10 es el día 26 (el mismo de `corteDelPeriodo`, spec 017). Nulo en SUSPENDER y SIN_PAGO.
+   */
+  pagarAntesDe!: string | null;
   precioUnitarioCentavos!: number;
   importeCentavos!: number;
 }
 
 /**
  * Lo que debe hoy (spec 020): las mensualidades vencidas o sin pagar (MOROSO, SUSPENDER y SIN_PAGO) hasta el periodo en curso, con los
- * precios vigentes de la privada; nunca anualidad. Los TAGs y la casa con suspensión vigente no deben (spec 019). Sin adeudo: sin conceptos y en 0.
+ * precios vigentes de la privada; nunca anualidad. MOROSO incluye a quien debe solo el periodo en curso dentro de sus días para pagar (D1 del Chief). Los TAGs y la casa con suspensión vigente no deben (spec 019). Sin adeudo: sin conceptos y en 0.
  */
 export class AdeudoResidenteDto {
   conceptos!: ConceptoAdeudoDto[];

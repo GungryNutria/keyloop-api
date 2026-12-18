@@ -9183,6 +9183,18 @@
           "meses": {
             "type": "number"
           },
+          "estadoCobranza": {
+            "type": "string",
+            "enum": [
+              "MOROSO",
+              "SUSPENDER",
+              "SIN_PAGO"
+            ]
+          },
+          "pagarAntesDe": {
+            "type": "string",
+            "nullable": true
+          },
           "precioUnitarioCentavos": {
             "type": "number"
           },
@@ -9198,6 +9210,8 @@
           "desdeMes",
           "hastaMes",
           "meses",
+          "estadoCobranza",
+          "pagarAntesDe",
           "precioUnitarioCentavos",
           "importeCentavos"
         ]

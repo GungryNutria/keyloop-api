@@ -6,8 +6,8 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { celularVisible } from '../../core/contacto';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
-import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
-import { inicioPeriodo, normalizarMes, sumarMeses } from '../../core/meses';
+import { venceEl } from '../../core/fechas-cobranza';
+import { normalizarMes } from '../../core/meses';
 import { estadoConReanudacion, reanudadoVigente, suspensionConReanudacion, vistaSuspendido } from '../../core/suspendido';
 import type { EstadoCobranza } from '../../core/tipos';
 import type { TitularResidente } from '../../db/acceso-residente';
@@ -15,6 +15,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Logo, Marbete, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { AutorResidente, TitularesService } from '../titulares/titulares.service';
+import { limitePago } from './limite-pago';
 import type {
   CompletarResidenteDto, CompletarVehiculoResidenteDto, FaltanteDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, TagResidenteDto, VehiculoResidenteDto,
 } from './residente.dto';
@@ -65,7 +66,6 @@ export class ResidenteService {
     const reanudado = reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo);
     const sinCapa = estadoCobranza(entrada);
     const estado = estadoConReanudacion(sinCapa, reanudado);
-    const finReanudacion = reanudado && sinCapa === 'SUSPENDER' ? inicioPeriodo(sumarMeses(normalizarMes(t.reanudadoPeriodo as string), 1), p.diaInicioPeriodo) : null;
     const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
     const conFecha = !t.sinCobro && t.pagadoHasta !== null;
     // Spec 019 (H2 de la 020): con la suspensión vigente el TAG no se cobra ni se suspende por falta de pago; manda el bloque `suspendido`
@@ -80,7 +80,7 @@ export class ResidenteService {
       estadoAdmin: t.estadoAdmin as TagResidenteDto['estadoAdmin'],
       pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
       venceEl: conFecha && (estado === 'OK' || estado === 'AVISAR') ? venceEl(t.pagadoHasta as string, p.diaInicioPeriodo) : null,
-      suspendeEl: conFecha && !vigente && estado === 'MOROSO' ? (finReanudacion ?? suspendeEl(t.pagadoHasta as string, p.mesesGracia, p.diaInicioPeriodo, p.diasParaPagar)) : null,
+      suspendeEl: vigente ? null : limitePago({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, reanudado: t.reanudadoPeriodo }, entrada),
       suspendido,
       sinCobro: t.sinCobro,
       vehiculo: v ? { id: v.id, marcaModelo: v.marcaModelo, placas: v.placas } : null,

@@ -20,14 +20,17 @@ export function borradorDeAdeudo(p: PropuestaDto, metodo: BorradorDto['metodo'])
   return { titularId: p.titularId, renglones, ...(casa ? { cuotaCasa: casa } : {}), metodo };
 }
 
+/** El estado y la fecha límite de un concepto: por TAG (`tagId`) o de la casa (`null`). */
+export type EstadoDeConcepto = (tagId: string | null) => Pick<ConceptoAdeudoDto, 'estadoCobranza' | 'pagarAntesDe'>;
+
 /** La respuesta del residente: los conceptos y los totales de la vista previa, sin ids internos de la caja. */
-export function adeudoDeVista(v: VistaPreviaDto | null): AdeudoResidenteDto {
+export function adeudoDeVista(v: VistaPreviaDto | null, estadoDe: EstadoDeConcepto): AdeudoResidenteDto {
   if (!v) return { conceptos: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0 };
   const conceptos = v.renglones.flatMap((r): ConceptoAdeudoDto[] =>
     (r.tipo === 'mensual' || r.tipo === 'cuota_unidad') && r.desdeMes && r.hastaMes
       ? [{
           tipo: r.tipo, tagId: r.tagId, numero: r.numero, unidad: r.unidadClave ?? null,
-          desdeMes: r.desdeMes, hastaMes: r.hastaMes, meses: r.mesesCobrados ?? 0, precioUnitarioCentavos: r.precioUnitarioCentavos, importeCentavos: r.importeCentavos,
+          desdeMes: r.desdeMes, hastaMes: r.hastaMes, meses: r.mesesCobrados ?? 0, ...estadoDe(r.tipo === 'mensual' ? r.tagId : null), precioUnitarioCentavos: r.precioUnitarioCentavos, importeCentavos: r.importeCentavos,
         }]
       : [],
   );

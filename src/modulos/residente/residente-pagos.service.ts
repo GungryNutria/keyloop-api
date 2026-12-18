@@ -1,14 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
+import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
+import { hoyEnZona } from '../../comun/hoy';
 import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Privada, Ticket, Titular } from '../../db/entidades';
+import { CONFIG } from '../../db/db.module';
+import { Privada, Tag, Ticket, Titular, Unidad } from '../../db/entidades';
 import type { MetodoDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
 import { PdfService } from '../cobro/pdf/pdf.service';
 import type { FormatoTicket } from '../cobro/pdf/ticket-imprimible';
 import { adeudoDeVista, borradorDeAdeudo } from './adeudo';
+import { limitePago } from './limite-pago';
 import type { AdeudoResidenteDto, ConsultaTicketsResidenteDto, PaginaTicketsResidenteDto, TicketResidenteDto } from './residente-pagos.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -25,6 +29,7 @@ export class ResidentePagosService {
     private readonly contexto: ContextoSolicitud,
     private readonly cobro: CobroService,
     private readonly pdfs: PdfService,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   private get m() {
@@ -39,9 +44,19 @@ export class ResidentePagosService {
     const t = await this.m.findOneBy(Titular, { id: this.titularId });
     if (!t) throw NO_ENCONTRADO();
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
+    // Con su RLS: sus TAGs y su casa, para la fecha límite de pago de cada concepto (D1 del Chief).
+    const [tags, unidad] = await Promise.all([this.m.find(Tag, { where: { titularId: t.id } }), t.unidadId ? this.m.findOneBy(Unidad, { id: t.unidadId }) : null]);
+    const reglas = { hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
     return this.contexto.ejecutarSistema(this.m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
-      const borrador = borradorDeAdeudo(await this.cobro.propuesta(t.id), p.metodoPagoOmision as MetodoDto);
-      return adeudoDeVista(borrador ? await this.cobro.vistaPrevia(borrador) : null);
+      const propuesta = await this.cobro.propuesta(t.id);
+      const borrador = borradorDeAdeudo(propuesta, p.metodoPagoOmision as MetodoDto);
+      return adeudoDeVista(borrador ? await this.cobro.vistaPrevia(borrador) : null, (tagId) => {
+        // El estado es el de la propuesta (con la capa de reanudación); la fecha, la de la vista del residente.
+        const tag = tagId ? tags.find((x) => x.id === tagId) : undefined;
+        const estado = (tagId ? propuesta.renglones.find((x) => x.tagId === tagId)?.estadoActual : propuesta.cuotaCasa?.estadoActual) as 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+        const fuente = tag ? { pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo } : unidad ? { pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo } : null;
+        return { estadoCobranza: estado, pagarAntesDe: estado === 'MOROSO' && fuente ? limitePago(fuente, reglas) : null };
+      });
     });
   }
 

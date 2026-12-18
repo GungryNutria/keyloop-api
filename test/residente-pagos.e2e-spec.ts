@@ -47,12 +47,12 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
     return id;
   };
 
-  it('AC-18: el adeudo es la cuenta de la caja para MOROSO y SUSPENDER (10000006 está pendiente de activar), solo mensual', async () => {
+  it('AC-18 / D1: el adeudo es la cuenta de la caja para MOROSO (con su fecha límite, la misma de `suspendeEl`) y SUSPENDER (10000006 está pendiente de activar), solo mensual', async () => {
     const { status, body } = await e.api(maria).get(`${R}/adeudo`);
     expect(status).toBe(200);
     expect(body.conceptos).toEqual([
-      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000001'), numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1, importeCentavos: 9000 }),
-      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000002'), numero: '10000002', desdeMes: '2026-10', hastaMes: '2026-12', meses: 3, importeCentavos: 27000 }),
+      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000001'), numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1, importeCentavos: 9000, estadoCobranza: 'MOROSO', pagarAntesDe: '2027-01-02' }),
+      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000002'), numero: '10000002', desdeMes: '2026-10', hastaMes: '2026-12', meses: 3, importeCentavos: 27000, estadoCobranza: 'SUSPENDER', pagarAntesDe: null }),
     ]);
     expect(body.totalCentavos).toBe(36000);
     // Discriminante: la misma vista previa en la caja da el mismo total.
