@@ -35,3 +35,22 @@ export function adeudoPrevio(pagadoHasta: Mes | Fecha | null, sinCobroDesde: Fec
 }
 
 const mayor = (a: Mes, b: Mes): Mes => (compararMeses(a, b) >= 0 ? a : b);
+
+/**
+ * Pagado hasta al reanudar un TAG o una casa suspendidos (spec 019; decisión del Chief del 2026-12-18, P2). `desde` es S0 (el
+ * periodo en que se suspendió, una etiqueta "AAAA-MM") y `periodoHoy` es H (el periodo en curso al reanudar). Vuelve a cobrar
+ * desde H y los meses S0..H−1 no se deben:
+ * - P < S0: la deuda previa P+1..S0−1 se conserva (mismo número de meses) y se recorre para que termine en H−1: P' = P + (H − S0).
+ * - P ≥ S0 (pagó meses de la suspensión o adelantados): el prepago no se recorre, P' = H − 1 (un reembolso se trata fuera).
+ * - Sin pagado hasta (nunca pagó): P' = H − 1, debe solo H.
+ * No es `pagadoHastaAlReconvertir` (spec 005): aquella recorre también lo prepagado.
+ */
+export function pagadoHastaAlReanudar(pagadoHasta: Mes | Fecha | null, desde: Mes | Fecha, periodoHoy: Mes | Fecha): Mes {
+  const s0 = normalizarMes(desde);
+  const h = normalizarMes(periodoHoy);
+  const anteriorAHoy = sumarMeses(h, -1);
+  if (pagadoHasta === null) return anteriorAHoy;
+  const p = normalizarMes(pagadoHasta);
+  if (compararMeses(p, s0) >= 0) return anteriorAHoy;
+  return sumarMeses(p, Math.max(0, diferenciaMeses(s0, h)));
+}
