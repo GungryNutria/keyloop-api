@@ -28,10 +28,12 @@ export class TicketsService {
   }
 
   async detalle(id: string): Promise<TicketDetalleDto> {
-    const t = await this.m.findOneBy(Ticket, { id, privadaId: this.contexto.sesion().privadaActivaId as string });
+    const t = await this.m.findOneBy(Ticket, { id, privadaId: this.contexto.privadaActiva() });
     if (!t) throw NO_ENCONTRADO();
-    // Un cajero ve sus propios tickets (matriz: "Reportes: solo su turno"); S y A, los de la privada.
-    if (this.contexto.sesion().rol === 'cajero' && t.cajeroId !== this.contexto.sesion().usuarioId) throw NO_ENCONTRADO();
+    // Un cajero ve sus propios tickets (matriz: "Reportes: solo su turno"); S y A, los de la privada. En el contexto de sistema (spec 020)
+    // no hay sesión: el residente ya verificó con su RLS que el ticket es suyo.
+    const s = this.contexto.sesionOpcional();
+    if (s?.rol === 'cajero' && t.cajeroId !== s.usuarioId) throw NO_ENCONTRADO();
     const [titular, cajero, renglones] = await Promise.all([
       this.m.findOneByOrFail(Titular, { id: t.titularId }),
       this.m.findOneByOrFail(Usuario, { id: t.cajeroId }),

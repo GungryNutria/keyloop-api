@@ -96,6 +96,6 @@ export class ConfiguracionTicketController {
   imports: [CatalogosModule, TitularesModule, ConfiguracionModule],
   controllers: [CobroController, TicketsController, ConfiguracionTicketController],
   providers: [CobroService, TicketsService, PdfService],
-  exports: [TicketsService, CobroService],
+  exports: [TicketsService, CobroService, PdfService],
 })
 export class CobroModule {}
