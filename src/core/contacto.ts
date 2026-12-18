@@ -44,3 +44,20 @@ export function normalizarCorreo(x: string | null | undefined): string | null {
   if (!etiquetas.every((e) => e.length <= 63 && ETIQUETA.test(e))) return null;
   return /^[a-z]{2,}$/.test(etiquetas[etiquetas.length - 1]) ? t : null;
 }
+
+/**
+ * Celular de México como identidad del residente (spec 020): los 10 dígitos de `titulares.celular`. Además de lo que
+ * acepta `normalizarCelular`, admite la lada de país (`52`, `+52`) y el `1` de móvil anterior a 2019 (`521`, `+521`),
+ * porque el residente lo copia de WhatsApp. Devuelve los 10 dígitos o `null`.
+ */
+export function normalizarCelularMx(x: string | null | undefined): string | null {
+  const t = (x ?? '').trim().replace(/[\s\-().]/g, '').replace(/^\+/, '');
+  if (/^\d{10}$/.test(t)) return t;
+  const conLada = /^521?(\d{10})$/.exec(t);
+  return conLada ? conLada[1] : null;
+}
+
+/** El celular de 10 dígitos en formato E.164 (`+52` + 10 dígitos), como lo pide WhatsApp; `null` si no son 10 dígitos. */
+export function aE164(celular: string): string | null {
+  return /^\d{10}$/.test(celular) ? `+52${celular}` : null;
+}

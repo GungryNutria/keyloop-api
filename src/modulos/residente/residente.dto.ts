@@ -1,8 +1,10 @@
 import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
-/** Solo celular y tenencia: el correo nunca lo cambia el residente (REQ-R26). El valor lo valida `TitularesService` como el alta. */
+/**
+ * Solo la tenencia: el residente no cambia su correo (REQ-R26) ni su celular, que es su identidad (spec 020, H4: con una
+ * sesión robada se podría secuestrar la cuenta). El valor lo valida `TitularesService` como el alta.
+ */
 export class CompletarResidenteDto {
-  @IsOptional() @IsString() @MaxLength(40) celular?: string;
   @IsOptional() @IsString() @MaxLength(20) tenencia?: string;
 }
 
@@ -86,7 +88,8 @@ export class VehiculoResidenteDto {
 
 export class PerfilResidenteDto {
   nombre!: string;
-  correo!: string;
+  /** El de la ficha de la caja (ya no identifica la cuenta). */
+  correo!: string | null;
   celular!: string | null;
   unidad!: string | null;
   tenencia!: 'propietario' | 'inquilino' | null;

@@ -1,4 +1,4 @@
-import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from './contacto';
+import { aE164, celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCelularMx, normalizarCorreo, TELEFONO_PROVISIONAL } from './contacto';
 
 describe('normalizarCorreo (P-OPC-8)', () => {
   it('recorta, pasa a minúsculas y acepta correos bien formados', () => {
@@ -44,5 +44,25 @@ describe('teléfono provisional (003/REQ-10 a REQ-13)', () => {
     expect(celularVisible('0000000000')).toBeNull();
     expect(celularVisible(null)).toBeNull();
     expect(celularVisible('8710000001')).toBe('8710000001');
+  });
+});
+
+describe('normalizarCelularMx y aE164 (spec 020, AC-1)', () => {
+  it('acepta 10 dígitos con separadores, con lada 52 / +52 y con el 1 de móvil (521 / +521)', () => {
+    for (const x of ['8711234567', ' 871 123 4567 ', '871-123-45-67', '(871) 123.4567', '528711234567', '+52 871 123 4567', '5218711234567', '+521 (871) 123-4567']) {
+      expect([x, normalizarCelularMx(x)]).toEqual([x, '8711234567']);
+    }
+  });
+
+  it('rechaza lo que no son 10 dígitos de México', () => {
+    for (const x of [null, undefined, '', '871123456', '87112345678', '+18711234567', '538711234567', '52871123456', '871123456a', '+52+8711234567', '++528711234567']) {
+      expect([x, normalizarCelularMx(x)]).toEqual([x, null]);
+    }
+  });
+
+  it('aE164 antepone +52 a 10 dígitos y rechaza lo demás', () => {
+    expect(aE164('8711234567')).toBe('+528711234567');
+    expect(aE164('871123456')).toBeNull();
+    expect(aE164('+528711234567')).toBeNull();
   });
 });

@@ -2544,16 +2544,16 @@
         ]
       }
     },
-    "/api/v1/residente/acceso/correo": {
+    "/api/v1/residente/acceso/celular": {
       "post": {
-        "operationId": "AccesoResidenteController_correo_v1",
+        "operationId": "AccesoResidenteController_celular_v1",
         "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CorreoDto"
+                "$ref": "#/components/schemas/CelularDto"
               }
             }
           }
@@ -8364,16 +8364,16 @@
           "conteos"
         ]
       },
-      "CorreoDto": {
+      "CelularDto": {
         "type": "object",
         "properties": {
-          "correo": {
+          "celular": {
             "type": "string",
-            "maxLength": 254
+            "maxLength": 30
           }
         },
         "required": [
-          "correo"
+          "celular"
         ]
       },
       "SiguientePasoDto": {
@@ -8387,7 +8387,7 @@
               "no_registrado"
             ]
           },
-          "correoEnmascarado": {
+          "celularEnmascarado": {
             "type": "string"
           },
           "reenviarEnSegundos": {
@@ -8404,9 +8404,9 @@
       "SolicitarCodigoDto": {
         "type": "object",
         "properties": {
-          "correo": {
+          "celular": {
             "type": "string",
-            "maxLength": 254
+            "maxLength": 30
           },
           "proposito": {
             "type": "string",
@@ -8417,14 +8417,14 @@
           }
         },
         "required": [
-          "correo",
+          "celular",
           "proposito"
         ]
       },
       "CodigoEnviadoDto": {
         "type": "object",
         "properties": {
-          "correoEnmascarado": {
+          "celularEnmascarado": {
             "type": "string"
           },
           "reenviarEnSegundos": {
@@ -8435,7 +8435,7 @@
           }
         },
         "required": [
-          "correoEnmascarado",
+          "celularEnmascarado",
           "reenviarEnSegundos",
           "venceEnSegundos"
         ]
@@ -8443,9 +8443,9 @@
       "VerificarCodigoDto": {
         "type": "object",
         "properties": {
-          "correo": {
+          "celular": {
             "type": "string",
-            "maxLength": 254
+            "maxLength": 30
           },
           "proposito": {
             "enum": [
@@ -8460,7 +8460,7 @@
           }
         },
         "required": [
-          "correo",
+          "celular",
           "proposito",
           "codigo"
         ]
@@ -8479,9 +8479,9 @@
       "CrearContrasenaDto": {
         "type": "object",
         "properties": {
-          "correo": {
+          "celular": {
             "type": "string",
-            "maxLength": 254
+            "maxLength": 30
           },
           "proposito": {
             "enum": [
@@ -8501,7 +8501,7 @@
           }
         },
         "required": [
-          "correo",
+          "celular",
           "proposito",
           "verificacion",
           "contrasena"
@@ -8552,7 +8552,7 @@
           "requiereElegirTitular": {
             "type": "boolean"
           },
-          "correo": {
+          "celular": {
             "type": "string"
           },
           "titulares": {
@@ -8567,9 +8567,8 @@
           }
         },
         "required": [
-          "token",
           "requiereElegirTitular",
-          "correo",
+          "celular",
           "titulares",
           "titularActivoId"
         ]
@@ -8577,9 +8576,9 @@
       "EntrarResidenteDto": {
         "type": "object",
         "properties": {
-          "correo": {
+          "celular": {
             "type": "string",
-            "maxLength": 254
+            "maxLength": 30
           },
           "contrasena": {
             "type": "string",
@@ -8588,14 +8587,14 @@
           }
         },
         "required": [
-          "correo",
+          "celular",
           "contrasena"
         ]
       },
       "YoDto": {
         "type": "object",
         "properties": {
-          "correo": {
+          "celular": {
             "type": "string"
           },
           "titulares": {
@@ -8610,7 +8609,7 @@
           }
         },
         "required": [
-          "correo",
+          "celular",
           "titulares",
           "titularActivoId"
         ]
@@ -8946,7 +8945,8 @@
             "type": "string"
           },
           "correo": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "celular": {
             "type": "string",
@@ -8988,10 +8988,6 @@
       "CompletarResidenteDto": {
         "type": "object",
         "properties": {
-          "celular": {
-            "type": "string",
-            "maxLength": 40
-          },
           "tenencia": {
             "type": "string",
             "maxLength": 20

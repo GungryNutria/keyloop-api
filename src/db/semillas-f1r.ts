@@ -7,13 +7,14 @@ import { hash } from '@node-rs/argon2';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { sha256 } from '../comun/sha256';
-import { TELEFONO_PROVISIONAL } from '../core/contacto';
 import { AccesoResidenteDb, huellaCodigo } from './acceso-residente';
 import { conContexto } from './contexto';
 import { Privada, Tag, Titular, Vehiculo } from './entidades';
 
 export const PASSWORD_F1R = 'demo-f1r-no-real';
 export const CORREOS_F1R = { maria: 'maria.ejemplo@example.com', ana: 'ana.prueba@example.com' } as const;
+/** Celulares ficticios con los que entran (spec 020: la cuenta se identifica por celular). El de María es el de F1. */
+export const CELULARES_F1R = { maria: '8710000001', ana: '8710000003' } as const;
 
 export async function sembrarF1R(ds: DataSource): Promise<void> {
   // La empresa y las privadas de `admin.demo` salen de la función de acceso (la misma del inicio de sesión): sin operador, nadie ve "todas las empresas".
@@ -32,8 +33,8 @@ export async function sembrarF1R(ds: DataSource): Promise<void> {
     };
     const [maria, ana] = [await titular('María Ejemplo'), await titular('Ana Prueba')];
     await m.update(Titular, { id: maria.id }, { correo: CORREOS_F1R.maria });
-    // Ana: con correo, con el teléfono provisional (cuenta como faltante) y sin tenencia (2 de sus 3 datos faltantes).
-    await m.update(Titular, { id: ana.id }, { correo: CORREOS_F1R.ana, celular: TELEFONO_PROVISIONAL, tenencia: null });
+    // Ana: con correo, con celular (en F1 tiene el provisional y sin celular no podría entrar, spec 020) y sin tenencia (1 de sus 2 datos faltantes).
+    await m.update(Titular, { id: ana.id }, { correo: CORREOS_F1R.ana, celular: CELULARES_F1R.ana, tenencia: null });
 
     let sedan = await m.findOneBy(Vehiculo, { titularId: ana.id, marcaModelo: 'Sedán Demo' });
     if (!sedan) sedan = await m.save(Vehiculo, { ...base, titularId: ana.id, marcaModelo: 'Sedán Demo', placas: null, placasNorm: null });
@@ -51,16 +52,16 @@ export async function sembrarF1R(ds: DataSource): Promise<void> {
 
 /** Por el mismo camino que la app (código, verificación, contraseña), para no escribir en las tablas de cuentas a mano. */
 async function crearCuentaDeMaria(acceso: AccesoResidenteDb): Promise<void> {
-  const correo = CORREOS_F1R.maria;
-  if (await acceso.buscarCuenta(correo)) return;
+  const celular = CELULARES_F1R.maria;
+  if (await acceso.buscarCuenta(celular)) return;
   const codigo = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const verificacion = randomBytes(32).toString('base64url');
   const token = randomBytes(32).toString('base64url');
-  const emitido = await acceso.emitirCodigo(randomUUID(), correo, 'activar', huellaCodigo(correo, 'activar', codigo), null);
+  const emitido = await acceso.emitirCodigo(randomUUID(), celular, 'activar', huellaCodigo(celular, 'activar', codigo), null);
   if (emitido.estado !== 'emitido') throw new Error(`No se pudo crear la cuenta de María: ${emitido.estado}.`);
-  const verificado = await acceso.verificarCodigo(correo, 'activar', huellaCodigo(correo, 'activar', codigo), sha256(verificacion));
+  const verificado = await acceso.verificarCodigo(celular, 'activar', huellaCodigo(celular, 'activar', codigo), sha256(verificacion));
   if (verificado.resultado !== 'ok') throw new Error(`No se pudo crear la cuenta de María: ${verificado.resultado}.`);
-  const fijada = await acceso.fijarContrasena(correo, 'activar', sha256(verificacion), await hash(PASSWORD_F1R), sha256(token));
+  const fijada = await acceso.fijarContrasena(celular, 'activar', sha256(verificacion), await hash(PASSWORD_F1R), sha256(token), 'app', { inactividadDias: 7, vidaMaximaDias: 30 });
   if (fijada.resultado !== 'ok') throw new Error(`No se pudo crear la cuenta de María: ${fijada.resultado}.`);
   await acceso.cerrarSesion(sha256(token)); // la sesión de la siembra no la usa nadie
 }

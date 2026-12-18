@@ -177,22 +177,48 @@ export async function appResidente(urlApp: string, opciones: { habilitado?: bool
     APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05',
     RESIDENTES_HABILITADO: opciones.habilitado === false ? 'false' : 'true', CONFIAR_PROXIES: '1',
   });
-  const enviados: { correo: string; proposito: string; codigo: string }[] = [];
+  const enviados: { celular: string; proposito: string; codigo: string }[] = [];
   const mod = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(ENVIADOR_CODIGO)
-    .useValue(async (correo: string, proposito: string, codigo: string) => void enviados.push({ correo, proposito, codigo }))
+    .useValue(async (celular: string, proposito: string, codigo: string) => void enviados.push({ celular, proposito, codigo }))
     .compile();
   const app = mod.createNestApplication<NestExpressApplication>({ logger: process.env.TEST_LOG ? ['error'] : false });
   app.set('trust proxy', 1);
   configurarApp(app);
   await app.init();
-  /** El último código mandado a ese correo para ese propósito. */
-  const ultimoCodigo = (correo: string, proposito = 'activar'): string => {
-    const e = [...enviados].reverse().find((x) => x.correo === correo && x.proposito === proposito);
-    if (!e) throw new Error(`No se mandó ningún código de ${proposito} a ${correo}`);
+  /** El último código mandado a ese celular para ese propósito. */
+  const ultimoCodigo = (celular: string, proposito = 'activar'): string => {
+    const e = [...enviados].reverse().find((x) => x.celular === celular && x.proposito === proposito);
+    if (!e) throw new Error(`No se mandó ningún código de ${proposito} a ${celular}`);
     return e.codigo;
   };
   return { app, enviados, ultimoCodigo };
+}
+
+/**
+ * Cliente HTTP de la web de residentes (spec 020): `Origin` de la web, la cookie `__Host-keyloop-residente` si se da y una IP de
+ * cliente. `cookieDe` saca el valor de esa cookie de un `Set-Cookie`.
+ */
+export function clienteResidenteWeb(app: INestApplication, cookie?: string, ip = '203.0.113.8', origen: string | null = ORIGEN) {
+  const base = (m: Metodo, url: string) => {
+    let r = request(app.getHttpServer())[m](url).set('X-Forwarded-For', ip);
+    if (origen) r = r.set('Origin', origen);
+    if (cookie) r = r.set('Cookie', `__Host-keyloop-residente=${cookie}`);
+    return r;
+  };
+  return {
+    get: (u: string) => base('get', u),
+    post: (u: string, b?: object) => base('post', u).send(b),
+    put: (u: string, b?: object) => base('put', u).send(b),
+    delete: (u: string) => base('delete', u),
+  };
+}
+
+/** El valor de la cookie del residente en un `Set-Cookie`, o `undefined`. */
+export function cookieResidente(res: { headers: Record<string, unknown> }): string | undefined {
+  const lista = ([] as string[]).concat((res.headers['set-cookie'] as string[] | string | undefined) ?? []);
+  const c = lista.find((x) => x.startsWith('__Host-keyloop-residente='));
+  return c ? decodeURIComponent(c.slice('__Host-keyloop-residente='.length, c.indexOf(';'))) || undefined : undefined;
 }
 
 /** Cliente HTTP de la app de residentes: `Authorization: Bearer` y una IP de cliente (X-Forwarded-For) y nada de cookie ni Origin. */
@@ -224,28 +250,29 @@ export async function escenarioResidente() {
   await admin.connect();
   const { app, enviados, ultimoCodigo } = await appResidente(base.urlApp);
   const ids = idsF1();
-  /** Un residente más con ese correo (copia la unidad de Ana), para probar sin pisar a los demás. */
-  const nuevoResidente = async (correo: string, nombre = `Residente ${correo}`) => {
+  /** Un residente más con ese celular (copia la unidad de Ana), para probar sin pisar a los demás. */
+  const nuevoResidente = async (celular: string, nombre = `Residente ${celular}`) => {
     const r = await admin.query(
-      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, correo)
+      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, celular)
        SELECT empresa_id, privada_id, 'residente', $2, lower($2), unidad_id, $1 FROM titulares WHERE id = $3 RETURNING id`,
-      [correo, nombre, ids.titulares.ana],
+      [celular, nombre, ids.titulares.ana],
     );
     return r.rows[0].id as string;
   };
-  /** Activa una cuenta nueva por el camino completo (correo, código, verificar, contraseña) y devuelve el token. */
-  const activar = async (correo: string, contrasena = 'clave-nueva-123', ip = '203.0.113.50') => {
+  /** Activa una cuenta nueva por el camino completo (celular, código, verificar, contraseña) y devuelve el token (app). */
+  const activar = async (celular: string, contrasena = 'clave-nueva-123', ip = '203.0.113.50') => {
     const c = clienteResidente(app, undefined, ip);
-    await c.post(`${R}/acceso/correo`, { correo });
-    const { body: v } = await c.post(`${R}/acceso/verificar`, { correo, proposito: 'activar', codigo: ultimoCodigo(correo) });
-    const { body: s } = await c.post(`${R}/acceso/contrasena`, { correo, proposito: 'activar', verificacion: v.verificacion, contrasena });
+    await c.post(`${R}/acceso/celular`, { celular });
+    const { body: v } = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'activar', codigo: ultimoCodigo(celular) });
+    const { body: s } = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion: v.verificacion, contrasena });
     return s as { token: string; titulares: { id: string }[]; titularActivoId: string | null };
   };
   return {
     app, base, ids, enviados, ultimoCodigo, admin, nuevoResidente, activar,
     api: (token?: string, ip?: string) => clienteResidente(app, token, ip),
-    /** Hace "viejas" las filas de códigos de un correo (para saltar la espera de 60 s sin esperar). */
-    envejecerCodigos: (correo: string, intervalo: string) => admin.query(`UPDATE codigos_residente SET creado_en = creado_en - $2::interval, expira_en = expira_en - $2::interval WHERE correo = $1`, [correo, intervalo]),
+    web: (cookie?: string, ip?: string, origen?: string | null) => clienteResidenteWeb(app, cookie, ip, origen),
+    /** Hace "viejas" las filas de códigos de un celular (para saltar la espera de 60 s sin esperar). */
+    envejecerCodigos: (celular: string, intervalo: string) => admin.query(`UPDATE codigos_residente SET creado_en = creado_en - $2::interval, expira_en = expira_en - $2::interval WHERE celular = $1`, [celular, intervalo]),
     cerrar: async () => {
       await app.close();
       await admin.end();

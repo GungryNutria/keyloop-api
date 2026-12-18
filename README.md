@@ -29,8 +29,11 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `APP_ORIGEN` | origen permitido de la web, sin ruta |
 | `PORT` | opcional, 3000 por omisión |
 | `KEYLOOP_HOY` | opcional, `AAAA-MM-DD` para pruebas; se ignora con `APP_ENV=production` |
-| `RESIDENTES_HABILITADO` | opcional, `true` enciende `/api/v1/residente/*` (app de residentes, spec 002); apagado por omisión, y con `APP_ENV=production` la API no arranca si es `true` (404 en producción) |
-| `CODIGO_MODO` | opcional, `registro` (único valor del PoC): el código de 6 dígitos va al log de la API con el correo enmascarado. Con `APP_ENV=production` la API no arranca si es `registro` |
+| `RESIDENTES_HABILITADO` | opcional, `true` enciende `/api/v1/residente/*` (residentes, spec 002 y 020); apagado por omisión (404). Con `APP_ENV=production` y `true`, la API no arranca sin `CODIGO_MODO=whatsapp` y las `WHATSAPP_*` |
+| `CODIGO_MODO` | opcional, `registro` (dev: el código de 6 dígitos va al log de la API con el celular enmascarado; con `APP_ENV=production` la API no arranca) o `whatsapp` (Cloud API de Meta con la plantilla de autenticación) |
+| `WHATSAPP_TOKEN`, `WHATSAPP_NUMERO_ID`, `WHATSAPP_PLANTILLA` | obligatorias con `CODIGO_MODO=whatsapp`: token de la Cloud API (secreto, solo en Coolify), id del número que envía y nombre de la plantilla aprobada |
+| `WHATSAPP_IDIOMA`, `WHATSAPP_VERSION` | opcionales: idioma de la plantilla (`es_MX`) y versión de la Graph API (`v21.0`) |
+| `RESIDENTE_SESION_INACTIVIDAD_DIAS`, `RESIDENTE_SESION_VIDA_MAXIMA_DIAS` | opcionales: la sesión web del residente (cookie `__Host-keyloop-residente`) vence tras estos días sin uso (7) o de vida (30). La app (Bearer) no vence |
 | `CONFIAR_PROXIES` | opcional, saltos de proxy de confianza para leer la IP real (límites de residente); 0 por omisión, 2 en dev detrás de Traefik y nginx |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.

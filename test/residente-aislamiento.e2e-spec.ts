@@ -188,7 +188,7 @@ describe('residente: aislamiento por la API (AC-UX-R17, AC-R1, AC-R5)', () => {
 
   beforeAll(async () => {
     e = await escenarioResidente();
-    ana = (await e.activar('ana.prueba@example.com')).token;
+    ana = (await e.activar('8710000003')).token;
   });
   afterAll(() => e.cerrar());
 
@@ -223,12 +223,12 @@ describe('residente: aislamiento por la API (AC-UX-R17, AC-R1, AC-R5)', () => {
   });
 
   it('AC-R5: con dos titulares y ninguno elegido, las rutas de datos piden elegir (409) pero /yo y eliminar la cuenta funcionan', async () => {
-    const correo = 'selector@example.com';
-    const a = await e.nuevoResidente(correo, 'Selector Uno');
-    const b = await e.nuevoResidente(correo, 'Selector Dos');
-    await e.activar(correo, 'clave-selector-1').then(async () => {
+    const celular = '8719200001';
+    const a = await e.nuevoResidente(celular, 'Selector Uno');
+    const b = await e.nuevoResidente(celular, 'Selector Dos');
+    await e.activar(celular, 'clave-selector-1').then(async () => {
       // La sesión de la activación ya tenía 2 titulares: no hay activo
-      const login = (await e.api().post(`${R}/sesion`, { correo, contrasena: 'clave-selector-1' })).body;
+      const login = (await e.api().post(`${R}/sesion`, { celular, contrasena: 'clave-selector-1' })).body;
       expect(login.requiereElegirTitular).toBe(true);
       const t = e.api(login.token);
       for (const ruta of ['inicio', 'vehiculos', 'perfil', `tags/${randomUUID()}`]) {
@@ -242,7 +242,7 @@ describe('residente: aislamiento por la API (AC-UX-R17, AC-R1, AC-R5)', () => {
       await t.put(`${R}/sesion/titular`, { titularId: a });
       expect((await t.get(`${R}/inicio`)).body.nombre).toBe('Selector Uno');
       // Eliminar la cuenta no necesita titular
-      const sinElegir = (await e.api().post(`${R}/sesion`, { correo, contrasena: 'clave-selector-1' })).body.token;
+      const sinElegir = (await e.api().post(`${R}/sesion`, { celular, contrasena: 'clave-selector-1' })).body.token;
       expect((await e.api(sinElegir).post(`${R}/cuenta/eliminar`, { contrasena: 'clave-selector-1' })).status).toBe(204);
     });
   });

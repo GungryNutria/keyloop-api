@@ -8,13 +8,16 @@ import { CONFIG } from '../db/db.module';
 import type { Config } from './config';
 import { ErrorApi } from './error-api';
 import { sha256 } from './sha256';
-import { leerBearer, leerCookie, NOMBRE_COOKIE, SesionActual, SesionResidente } from './sesion';
+import { leerCookie, NOMBRE_COOKIE, NOMBRE_COOKIE_RESIDENTE, SesionActual, SesionResidente, tokenResidente } from './sesion';
 
 export { sha256 };
 
 const ESCRITURA = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-/** CSRF: además de SameSite=Strict, toda escritura debe venir del origen de la web. */
+/**
+ * CSRF: además de SameSite=Strict, toda escritura debe venir del origen de la web. En las rutas de residente solo aplica
+ * cuando viene la cookie del residente (spec 020, T-4): la app manda un Bearer y no manda Origin.
+ */
 @Injectable()
 export class OrigenGuard implements CanActivate {
   constructor(
@@ -23,9 +26,9 @@ export class OrigenGuard implements CanActivate {
   ) {}
 
   canActivate(ctx: ExecutionContext): boolean {
-    // Las rutas de residente no leen cookies y exigen un Authorization que solo pone la app: sin cookie no hay CSRF.
-    if (this.reflector.getAllAndOverride<boolean>('residente', [ctx.getHandler(), ctx.getClass()])) return true;
     const req = ctx.switchToHttp().getRequest<Request>();
+    // Sin la cookie del residente no hay CSRF que cuidar: el Bearer lo pone la app, nunca el navegador por su cuenta.
+    if (this.reflector.getAllAndOverride<boolean>('residente', [ctx.getHandler(), ctx.getClass()]) && !leerCookie(req.headers.cookie, NOMBRE_COOKIE_RESIDENTE)) return true;
     if (ESCRITURA.has(req.method) && req.headers.origin !== this.config.appOrigen) {
       throw new ErrorApi(403, 'ORIGEN_INVALIDO', 'El origen de la solicitud no está permitido.');
     }
@@ -44,7 +47,7 @@ export class SesionGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const destinos = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>('publico', destinos)) return true;
-    if (this.reflector.getAllAndOverride<boolean>('residente', destinos)) return true; // solo lee la cookie del panel
+    if (this.reflector.getAllAndOverride<boolean>('residente', destinos)) return true; // aquí solo vale la cookie del panel, nunca la del residente
 
     const req = ctx.switchToHttp().getRequest<Request & { sesion?: SesionActual }>();
     const token = leerCookie(req.headers.cookie, NOMBRE_COOKIE);
@@ -76,9 +79,10 @@ export class PermisoGuard implements CanActivate {
 }
 
 /**
- * Rutas `@Residente()` (spec 002): apagadas con 404 si RESIDENTES_HABILITADO es falso; las no públicas exigen
- * `Authorization: Bearer` (nunca la cookie) y ponen `req.residente`. Un Bearer de residente no sirve en el panel
- * porque SesionGuard solo busca la cookie, y la cookie del panel no sirve aquí.
+ * Rutas `@Residente()` (spec 002 y 020): apagadas con 404 si RESIDENTES_HABILITADO es falso; las no públicas exigen
+ * `Authorization: Bearer` (app) o la cookie `__Host-keyloop-residente` (web) y ponen `req.residente`. Cada token solo
+ * vale por el canal con el que se creó. Ni el Bearer ni la cookie del residente sirven en el panel (SesionGuard solo
+ * busca `__Host-keyloop`), y la cookie del panel no sirve aquí.
  */
 @Injectable()
 export class ResidenteGuard implements CanActivate {
@@ -95,19 +99,19 @@ export class ResidenteGuard implements CanActivate {
     if (this.reflector.getAllAndOverride<boolean>('publico', destinos)) return true;
 
     const req = ctx.switchToHttp().getRequest<Request & { residente?: SesionResidente }>();
-    const token = leerBearer(req.headers.authorization);
-    const tokenSha256 = token ? sha256(token) : null;
-    const s = tokenSha256 ? await this.acceso.resolverSesion(tokenSha256) : null;
-    if (!s || !tokenSha256) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
+    const t = tokenResidente(req.headers);
+    const tokenSha256 = t ? sha256(t.token) : null;
+    const s = t && tokenSha256 ? await this.acceso.resolverSesion(tokenSha256, t.canal, this.config.residenteSesion) : null;
+    if (!s || !t || !tokenSha256) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
     if (s.titulares.length === 0) {
       await this.acceso.cerrarSesion(tokenSha256); // REQ-R16: sin titulares la sesión se cierra
-      throw new ErrorApi(401, 'SIN_TITULARES', 'Este correo no está registrado. Acércate a la caja para darlo de alta.');
+      throw new ErrorApi(401, 'SIN_TITULARES', 'Este celular no está registrado. Acércate a la caja para darlo de alta.');
     }
     const titular = s.titulares.find((t) => t.id === s.titularActivoId) ?? null;
     if (!titular && !this.reflector.getAllAndOverride<boolean>('sinTitular', destinos)) {
       throw new ErrorApi(409, 'ELEGIR_TITULAR', 'Elige qué titular quieres ver.');
     }
-    req.residente = { sesionId: s.sesionId, tokenSha256, cuentaId: s.cuentaId, correo: s.correo, titulares: s.titulares, titular };
+    req.residente = { sesionId: s.sesionId, tokenSha256, cuentaId: s.cuentaId, celular: s.celular, canal: t.canal, titulares: s.titulares, titular };
     return true;
   }
 }
