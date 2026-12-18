@@ -9,13 +9,11 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { altasAnuladas, contextoEstado, estadoConReanudado, vistaTag } from '../titulares/estado-tags';
+import { altasAnuladas, contextoEstado, vistaTag } from '../titulares/estado-tags';
+import { aplicarSuspensionCasa, bloquearSuspensionCasa } from '../titulares/suspension';
 import { cubiertoPorCasa } from '../../core/casa';
-import { pagadoHastaAlReanudar } from '../../core/conversion';
-import { normalizarMes, periodoDe } from '../../core/meses';
-import { rechazoSuspension } from '../../core/suspendido';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
-import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from './casa';
+import { modalidadCobro, vistaCasa } from './casa';
 import { CambiarEstadoUnidadDto, CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -90,49 +88,17 @@ export class UnidadesService {
   }
 
   /**
-   * Spec 019: suspender o reanudar la casa (privada por casa). La unidad es la fuente (`suspendida_desde`, y `pagado_hasta` al
-   * reanudar, con `pagadoHastaAlReanudar`) y `espejarCasa` lo copia a sus TAGs cubiertos en la misma transacción. Candados: privada
-   * FOR SHARE → unidad FOR NO KEY UPDATE → TAGs cubiertos FOR UPDATE ORDER BY id (`bloquearCasa` 'escribir', como el cobro).
-   * Bitácora: la unidad y cada TAG cubierto (así sale en el historial de cada titular).
+   * Spec 019: reanudar la casa (privada por casa). Suspender ya no es directo: va por solicitud (`POST /unidades/:id/solicitar-suspension`)
+   * y se ejecuta al aprobarla. Bloqueo, reglas y escritura en `titulares/suspension.ts` (la unidad es la fuente y `espejarCasa` la
+   * copia a sus TAGs cubiertos en la misma transacción).
    */
   async cambiarEstado(id: string, d: CambiarEstadoUnidadDto): Promise<UnidadFichaDto> {
-    if ((await modalidadBloqueada(this.m, this.privadaId)) !== 'por_unidad') {
+    if (d.accion === 'suspender') {
       if (!(await this.m.existsBy(Unidad, { id, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
-      throw new ErrorApi(422, 'SUSPENDER_POR_TAG', 'Esta privada cobra por TAG: se suspende cada TAG.');
+      throw new ErrorApi(422, 'SUSPENDER_CON_SOLICITUD', 'La suspensión se solicita y la aprueba un supervisor o administrador (Solicitudes).');
     }
-    const bloqueada = await bloquearCasa(this.m, this.privadaId, id, 'escribir');
-    if (!bloqueada) throw NO_ENCONTRADO();
-    const { unidad } = bloqueada; // sus TAGs cubiertos ya quedaron FOR UPDATE
-    const ce = await contextoEstado(this.m, this.privadaId, this.config);
-    const h = periodoDe(ce.hoy, ce.diaInicio);
-    const rechazo = rechazoSuspension({ accion: d.accion, motivo: d.motivo, desdePedido: d.desde, periodoHoy: h, desdeActual: unidad.suspendidaDesde, pagadoHasta: unidad.pagadoHasta,
-      estadoCobranza: estadoConReanudado({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo }, ce).estado,
-    });
-    if (rechazo?.codigo === 'VALIDACION') {
-      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
-    }
-    if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, rechazo.codigo === 'MOTIVO_REQUERIDO' ? {} : { detalles: { accion: d.accion } });
-    const motivo = (d.motivo as string).trim();
-    const s = this.contexto.sesion();
-    const mes = (x: string | null) => (x ? normalizarMes(x) : null);
-    const antes = { suspendidaDesde: mes(unidad.suspendidaDesde), pagadoHasta: mes(unidad.pagadoHasta) };
-    const despues = d.accion === 'suspender'
-      ? { suspendidaDesde: h, pagadoHasta: antes.pagadoHasta }
-      : { suspendidaDesde: null, pagadoHasta: pagadoHastaAlReanudar(unidad.pagadoHasta, unidad.suspendidaDesde as string, h) };
-    await this.m.update(Unidad, { id }, {
-      suspendidaDesde: despues.suspendidaDesde ? `${despues.suspendidaDesde}-01` : null, pagadoHasta: despues.pagadoHasta ? `${despues.pagadoHasta}-01` : null,
-      ...(d.accion === 'reanudar' ? { reanudadaPeriodo: `${h}-01` } : {}),
-      actualizadoEn: new Date(), actualizadoPor: s.usuarioId,
-    });
-    await this.bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId: this.privadaId, accion: d.accion, motivo, antes, despues });
-    // Solo los TAGs que `espejarCasa` cambió dejan entrada (uno que ya coincidía con la casa no cambió de estado).
-    for (const c of await espejarCasa(this.m, this.privadaId, [id], s.usuarioId)) {
-      await this.bitacora.registrar({
-        entidad: 'tag', entidadId: c.tagId, privadaId: this.privadaId, accion: d.accion, motivo,
-        antes: { suspendidoDesde: mes(c.suspendidoAntes), pagadoHasta: mes(c.antes) },
-        despues: { suspendidoDesde: mes(c.suspendidoDespues), pagadoHasta: mes(c.despues), unidadId: id, clave: unidad.clave },
-      });
-    }
+    const b = await bloquearSuspensionCasa(this.m, this.privadaId, this.config, id, d.accion, d);
+    await aplicarSuspensionCasa(this.m, this.bitacora, this.privadaId, b, d.accion, { usuarioId: this.contexto.sesion().usuarioId });
     return this.ficha(id);
   }
 

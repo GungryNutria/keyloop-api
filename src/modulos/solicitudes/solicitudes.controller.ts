@@ -1,7 +1,9 @@
 import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ApiOkResponse } from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
-import { AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, SolicitarAnulacionDto, SolicitudCreadaDto, SolicitudDto } from './solicitudes.dto';
+import {
+  AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, SolicitarAnulacionDto, SolicitarSuspensionDto, SolicitudCreadaDto, SolicitudDto, SuspensionSolicitadaDto,
+} from './solicitudes.dto';
 import { SolicitudesService } from './solicitudes.service';
 
 @Controller('tickets')
@@ -14,6 +16,35 @@ export class AnulacionController {
   @ApiOkResponse({ type: SolicitudCreadaDto })
   solicitar(@Param('id', ParseUUIDPipe) id: string, @Body() d: SolicitarAnulacionDto): Promise<SolicitudCreadaDto> {
     return this.solicitudes.solicitarAnulacion(id, d.motivo);
+  }
+}
+
+/**
+ * Spec 019 (T-0 complementario): la suspensión se pide con una justificación y la aprueba otra persona (supervisor o administrador),
+ * que decide el reembolso. Mismas reglas que suspender directo (422 `TIENE_ADEUDO`, `SUSPENDER_POR_CASA`, …); 409 `SOLICITUD_PENDIENTE`.
+ */
+@Controller('tags')
+export class SuspensionTagController {
+  constructor(private readonly solicitudes: SolicitudesService) {}
+
+  @Post(':id/solicitar-suspension')
+  @Permiso('tag.suspender')
+  @ApiCreatedResponse({ type: SuspensionSolicitadaDto })
+  solicitar(@Param('id', ParseUUIDPipe) id: string, @Body() d: SolicitarSuspensionDto): Promise<SuspensionSolicitadaDto> {
+    return this.solicitudes.solicitarSuspension({ tagId: id }, d.motivo);
+  }
+}
+
+/** Spec 019: la suspensión de una casa (privada por casa; si no, 422 `SUSPENDER_POR_TAG`). */
+@Controller('unidades')
+export class SuspensionCasaController {
+  constructor(private readonly solicitudes: SolicitudesService) {}
+
+  @Post(':id/solicitar-suspension')
+  @Permiso('tag.suspender')
+  @ApiCreatedResponse({ type: SuspensionSolicitadaDto })
+  solicitar(@Param('id', ParseUUIDPipe) id: string, @Body() d: SolicitarSuspensionDto): Promise<SuspensionSolicitadaDto> {
+    return this.solicitudes.solicitarSuspension({ unidadId: id }, d.motivo);
   }
 }
 
@@ -47,5 +78,5 @@ export class SolicitudesController {
   }
 }
 
-@Module({ controllers: [AnulacionController, SolicitudesController], providers: [SolicitudesService] })
+@Module({ controllers: [AnulacionController, SuspensionTagController, SuspensionCasaController, SolicitudesController], providers: [SolicitudesService] })
 export class SolicitudesModule {}

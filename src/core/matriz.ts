@@ -28,6 +28,9 @@ export const MATRIZ = {
   // Cambiar el tipo cambia lo que se cobra y quién entra: solo el administrador (spec 005, R-1).
   'titular.convertir': ['no', 'no', 'si'],
   'tag.estadoAdmin': ['no', 'si', 'si'],
+  // Spec 019 (T-0 complementario, P1): toda suspensión es una solicitud, también la del supervisor o el administrador; la aprueba
+  // otra persona con `solicitud.autorizar` y decide el reembolso (sale dinero: sin autoaprobación).
+  'tag.suspender': ['solicita', 'solicita', 'solicita'],
   'tag.reponer': ['si', 'si', 'si'],
   // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.
   'solicitud.autorizar': ['no', 'autoriza', 'si'],

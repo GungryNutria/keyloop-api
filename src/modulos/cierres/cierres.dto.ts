@@ -49,6 +49,9 @@ export class DiaSinCerrarDto {
   fecha!: string;
   efectivoCentavos!: number;
   gastosCentavos!: number;
+  /** Spec 019: solo si ese día hubo reembolsos en efectivo. */
+  reembolsosCentavos?: number;
+  /** Efectivo − gastos − reembolsos en efectivo. */
   netoCentavos!: number;
 }
 
@@ -105,6 +108,25 @@ export class MovimientoPosteriorDto {
   efectoCentavos!: number;
 }
 
+/** Spec 019: un reembolso del día, registrado al aprobar una solicitud de suspensión (no se captura en el corte). */
+export class ReembolsoDelDiaDto {
+  id!: string;
+  /** Instante en que se aprobó (ISO 8601). */
+  en!: string;
+  /** Hora local de la privada (HH:mm). */
+  hora!: string;
+  /** "Suspensión del TAG 10000001" o "Suspensión de la casa NOR-A-101". */
+  concepto!: string;
+  /** El titular del TAG; nulo en una casa. */
+  titularNombre!: string | null;
+  autorizoPor!: PersonaDto;
+  /** Solo el efectivo resta del esperado en caja. */
+  metodo!: 'efectivo' | 'transferencia';
+  montoCentavos!: number;
+  /** Folios de los tickets de donde sale el reembolso. */
+  ticketFolios!: number[];
+}
+
 export class AjustePendienteDto {
   solicitudId!: string;
   cierreId!: string;
@@ -129,7 +151,14 @@ export class CierreDiaDto {
   saldoInicial!: SaldoInicialDto | null;
   efectivoCobradoCentavos!: number;
   gastosEfectivoCentavos!: number;
-  /** Saldo inicial + efectivo − gastos; nulo si no hay saldo inicial. Es el que se manda como `esperadoCentavos` al cerrar. */
+  /** Spec 019: reembolsos en efectivo del día (del cierre si está cerrado). */
+  reembolsosEfectivoCentavos!: number;
+  /** Spec 019: todos los reembolsos del día (efectivo y transferencia), por hora. */
+  reembolsos!: ReembolsoDelDiaDto[];
+  /**
+   * Saldo inicial + efectivo − gastos − reembolsos en efectivo; nulo si no hay saldo inicial. Es el que se manda como `esperadoCentavos`
+   * al cerrar.
+   */
   esperadoCentavos!: number | null;
   /** Tickets vigentes en efectivo del día (del snapshot si está cerrado). */
   ticketsEfectivo!: number;

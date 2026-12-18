@@ -30,6 +30,11 @@ const texto = (x: unknown): string => (typeof x === 'string' || typeof x === 'nu
 const TIPOS: Record<string, string> = { residente: 'Residente', proveedor: 'Proveedor', escolar: 'Escolar', visita_programada: 'Visita programada', personal_especial: 'Personal especial' };
 const tipo = (x: unknown): string => TIPOS[texto(x)] ?? texto(x);
 const porCasa = (d: Record<string, unknown>): string => (texto(d.clave) ? ` (casa ${texto(d.clave)})` : d.unidadId ? ' (por su casa)' : '');
+/** "$1,200.00" (centavos no negativos). */
+const pesos = (x: unknown): string => {
+  const c = typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 ? x : 0;
+  return `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
+};
 
 export function tipoDeEntidad(entidad: string): TipoMovimiento | null {
   switch (entidad) {
@@ -75,6 +80,10 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'reactivar': return `TAG ${numero}: reactivado`; // spec 017, S-4
       // Spec 019: por TAG o por su casa (`despues.clave`, o `despues.unidadId` cuando lo espeja un cambio de casa).
       case 'suspender': return `TAG ${numero}: suspendido${porCasa(despues)}`;
+      // Spec 019 (T-0 complementario): la solicitud y, al aprobarla, el reembolso (en la casa, una entrada por TAG cubierto).
+      case 'solicitar_suspension': return `TAG ${numero}: suspensión solicitada${porCasa(despues)}`;
+      case 'rechazar_suspension': return `TAG ${numero}: solicitud de suspensión rechazada${porCasa(despues)}`;
+      case 'reembolsar': return `TAG ${numero}: reembolso de ${pesos(despues.montoCentavos)} en ${texto(despues.metodo)}${texto(despues.clave) ? ` (casa ${texto(despues.clave)})` : ''}`;
       case 'reanudar': return `TAG ${numero}: reanudado${porCasa(despues)}${texto(despues.pagadoHasta) ? `, pagado hasta ${texto(despues.pagadoHasta)}` : ''}`;
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;

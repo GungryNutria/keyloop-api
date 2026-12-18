@@ -1,4 +1,6 @@
-import { ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, saldoInicialDelDia, validarFechaCierre, type CifrasCierre } from './cierre';
+import {
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, reembolsosDelResumen, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre, type CifrasCierre,
+} from './cierre';
 import { ErrorNegocio } from './errores';
 
 const falla = (f: () => unknown): ErrorNegocio => {
@@ -232,5 +234,71 @@ describe('movimientos posteriores al cierre (D-5, D-12, R-7)', () => {
     expect(() => deltaPosterior(0, [mov('ticket_cobrado', 1, null, 1, 'x')])).toThrow('método desconocido');
     expect(() => deltaPosterior(0, [mov('ticket_cobrado', 1, 'cheque' as never, 1, 'x')])).toThrow('método desconocido');
     expect(() => deltaPosterior(0, [mov('otro' as never, 1, 'efectivo', 1, 'x')])).toThrow('movimiento desconocido');
+  });
+});
+
+describe('reembolsos en el cierre (spec 019, T-0 complementario)', () => {
+  const base019 = { saldoInicial: 421_530, efectivoCobrado: 685_000, gastosEfectivo: 232_550, contado: 753_980, retiroBanco: 500_000 };
+
+  it('AC-6: esperado = saldo + efectivo − gastos − reembolsos en efectivo (caso de la maqueta: 7,539.80; saldo a continuar 2,539.80)', () => {
+    const c = calcularCierre({ ...base019, reembolsosEfectivo: 120_000, contado: 753_980 });
+    expect([c.reembolsosEfectivo, c.esperado, c.diferencia, c.saldoCalculado, c.saldoAContinuar]).toEqual([120_000, 753_980, 0, 253_980, 253_980]);
+    // Sin reembolsos (0 o ausente) las cifras no llevan el campo: un día sin reembolsos se guarda igual que antes.
+    expect('reembolsosEfectivo' in calcularCierre({ ...base019, contado: 873_980, reembolsosEfectivo: 0 })).toBe(false);
+    expect(() => calcularCierre({ ...base019, reembolsosEfectivo: -1 })).toThrow(RangeError);
+  });
+
+  it('AC-6: el arrastre de los días sin cerrar resta sus reembolsos en efectivo', () => {
+    const s = saldoInicialDelDia('2026-12-08', {
+      tipo: 'arrastre',
+      ultimoCierre: { fecha: '2026-12-04', saldoAContinuar: 10_000 },
+      diasSinCerrar: [{ fecha: '2026-12-05', efectivoCobrado: 5_000, gastosEfectivo: 1_000, reembolsosEfectivo: 3_000 }, { fecha: '2026-12-06', efectivoCobrado: 1, gastosEfectivo: 0, reembolsosEfectivo: 0 }],
+    });
+    expect(s.diasSinCerrar).toEqual([
+      { fecha: '2026-12-05', efectivoCentavos: 5_000, gastosCentavos: 1_000, reembolsosCentavos: 3_000, netoCentavos: 1_000 },
+      { fecha: '2026-12-06', efectivoCentavos: 1, gastosCentavos: 0, netoCentavos: 1 },
+    ]);
+    expect(s.centavos).toBe(11_001);
+    expect(() => saldoInicialDelDia('2026-12-08', { tipo: 'arrastre', ultimoCierre: { fecha: '2026-12-04', saldoAContinuar: 0 }, diasSinCerrar: [{ fecha: '2026-12-05', efectivoCobrado: 0, gastosEfectivo: 0, reembolsosEfectivo: -1 }] })).toThrow(RangeError);
+  });
+
+  it('AC-6: snapshot v2 con los reembolsos (efectivo y transferencia); sin reembolsos sigue siendo v1', () => {
+    const saldoInicial = saldoInicialDelDia('2026-12-07', { tipo: 'captura', saldoInicial: 10_000 });
+    const cifras = calcularCierre({ saldoInicial: 10_000, efectivoCobrado: 0, gastosEfectivo: 0, reembolsosEfectivo: 4_000, contado: 6_000, retiroBanco: 0 });
+    const reembolsos = [
+      { id: 'r1', metodo: 'efectivo' as const, montoCentavos: 4_000, concepto: 'Suspensión del TAG 10000001', ticketIds: ['k1'] },
+      { id: 'r2', metodo: 'transferencia' as const, montoCentavos: 9_000, concepto: 'Suspensión de la casa UNO-A-101', ticketIds: ['k2', 'k3'] },
+    ];
+    const r = construirResumen({ fecha: '2026-12-07', saldoInicial, cifras, tickets: [], gastos: [], reembolsos });
+    expect(r).toMatchObject({ version: 2, cifras: { reembolsosEfectivo: 4_000, esperado: 6_000 }, reembolsos });
+    expect(reembolsosDelResumen(r)).toEqual(reembolsos);
+    expect(reembolsosDelResumen(r)[0]).not.toBe(reembolsos[0]);
+    const v1 = construirResumen({ fecha: '2026-12-07', saldoInicial, cifras: calcularCierre({ saldoInicial: 10_000, efectivoCobrado: 0, gastosEfectivo: 0, contado: 10_000, retiroBanco: 0 }), tickets: [], gastos: [], reembolsos: [] });
+    expect([v1.version, 'reembolsos' in v1, reembolsosDelResumen(v1)]).toEqual([1, false, []]);
+    const arma = (p: object) => () => construirResumen({ fecha: '2026-12-07', saldoInicial, cifras, tickets: [], gastos: [], reembolsos, ...p });
+    expect(arma({ reembolsos: reembolsos.slice(1) })).toThrow('reembolsos en efectivo');
+    expect(arma({ reembolsos: [{ ...reembolsos[0], metodo: 'tarjeta' }] })).toThrow('método de reembolso');
+    expect(arma({ reembolsos: [{ ...reembolsos[0], montoCentavos: -1 }] })).toThrow(RangeError);
+  });
+});
+
+describe('esperadoDelDia (spec 019: una sola fórmula para la vista del día y el cierre)', () => {
+  const base = { saldoInicial: 10_000, efectivoCobrado: 63_000, gastosEfectivo: 3_000 };
+
+  it('solo el reembolso en efectivo resta; la transferencia no', () => {
+    const efectivo = { metodo: 'efectivo', montoCentavos: 30_000 };
+    const transferencia = { metodo: 'transferencia', montoCentavos: 18_000 };
+    expect(esperadoDelDia({ ...base, reembolsos: [efectivo, transferencia] })).toEqual({ reembolsosEfectivo: 30_000, esperado: 40_000 });
+    expect(esperadoDelDia({ ...base, reembolsos: [transferencia] })).toEqual({ reembolsosEfectivo: 0, esperado: 70_000 });
+    expect(esperadoDelDia({ ...base, reembolsos: [efectivo, { ...efectivo, montoCentavos: 5_000 }] })).toEqual({ reembolsosEfectivo: 35_000, esperado: 35_000 });
+    expect(reembolsosEnEfectivo([transferencia, transferencia])).toBe(0);
+  });
+
+  it('sin reembolsos es la fórmula de siempre y coincide con calcularCierre', () => {
+    const { esperado } = esperadoDelDia({ ...base, reembolsos: [] });
+    expect(esperado).toBe(70_000);
+    expect(calcularCierre({ ...base, contado: esperado, retiroBanco: 0 }).esperado).toBe(esperado);
+    const con = esperadoDelDia({ ...base, reembolsos: [{ metodo: 'efectivo', montoCentavos: 30_000 }] });
+    expect(calcularCierre({ ...base, reembolsosEfectivo: con.reembolsosEfectivo, contado: con.esperado, retiroBanco: 0 }).esperado).toBe(con.esperado);
   });
 });
