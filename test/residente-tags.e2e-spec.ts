@@ -114,4 +114,20 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
       expect([ruta, (await api('inventado').get(`${R}/${ruta}`)).status]).toEqual([ruta, 401]);
     }
   });
+
+  it('spec 019: un TAG reanudado pasado el corte se ve en la ventana de pago (MOROSO, sin etiqueta) y se suspende al iniciar el periodo siguiente', async () => {
+    const id = e.ids.tags['norte:10000002'];
+    // Gracia 0 y pagado hasta 2026-11: el 2026-12-05 ya es SUSPENDER; reanudado en 2026-12 cuenta como MOROSO.
+    await e.admin.query('UPDATE privadas SET meses_gracia = 0 WHERE id = $1', [e.ids.privadas.norte]);
+    await e.admin.query("UPDATE tags SET pagado_hasta = '2026-11-01', reanudado_periodo = '2026-12-01' WHERE id = $1", [id]);
+    const tag = async () => ((await api(maria).get(`${R}/inicio`)).body.tags as { numero: string }[]).find((t) => t.numero === '10000002');
+    try {
+      expect(await tag()).toMatchObject({ estadoCobranza: 'MOROSO', suspension: null, suspendeEl: '2027-01-01' });
+      await e.admin.query('UPDATE tags SET reanudado_periodo = NULL WHERE id = $1', [id]);
+      expect(await tag()).toMatchObject({ estadoCobranza: 'SUSPENDER', suspension: 'SUSPENDIDO' }); // discriminante
+    } finally {
+      await e.admin.query("UPDATE tags SET pagado_hasta = '2026-09-01', reanudado_periodo = NULL WHERE id = $1", [id]);
+      await e.admin.query('UPDATE privadas SET meses_gracia = 1 WHERE id = $1', [e.ids.privadas.norte]);
+    }
+  });
 });

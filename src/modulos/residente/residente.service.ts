@@ -7,7 +7,8 @@ import { hoyEnZona } from '../../comun/hoy';
 import { celularVisible } from '../../core/contacto';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
-import { normalizarMes } from '../../core/meses';
+import { inicioPeriodo, normalizarMes, sumarMeses } from '../../core/meses';
+import { estadoConReanudacion, reanudadoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import type { EstadoCobranza } from '../../core/tipos';
 import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -57,18 +58,23 @@ export class ResidenteService {
   private vistaTag(t: Tag, p: Privada, vehiculos: readonly Vehiculo[]): TagResidenteDto {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
-    const estado = estadoCobranza(entrada);
+    // Spec 019: un TAG recién reanudado pasado el corte cuenta como dentro de la ventana de pago mientras corra el periodo en que se
+    // reanudó; si no paga, pasa a SUSPENDER el día en que inicia el periodo siguiente (ese es su `suspendeEl`).
+    const reanudado = reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo);
+    const sinCapa = estadoCobranza(entrada);
+    const estado = estadoConReanudacion(sinCapa, reanudado);
+    const finReanudacion = reanudado && sinCapa === 'SUSPENDER' ? inicioPeriodo(sumarMeses(normalizarMes(t.reanudadoPeriodo as string), 1), p.diaInicioPeriodo) : null;
     const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
     const conFecha = !t.sinCobro && t.pagadoHasta !== null;
     return {
       id: t.id,
       numero: t.numero,
       estadoCobranza: estado,
-      suspension: suspension(entrada),
+      suspension: suspensionConReanudacion(suspension(entrada), reanudado),
       estadoAdmin: t.estadoAdmin as TagResidenteDto['estadoAdmin'],
       pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
       venceEl: conFecha && (estado === 'OK' || estado === 'AVISAR') ? venceEl(t.pagadoHasta as string, p.diaInicioPeriodo) : null,
-      suspendeEl: conFecha && estado === 'MOROSO' ? suspendeEl(t.pagadoHasta as string, p.mesesGracia, p.diaInicioPeriodo, p.diasParaPagar) : null,
+      suspendeEl: conFecha && estado === 'MOROSO' ? (finReanudacion ?? suspendeEl(t.pagadoHasta as string, p.mesesGracia, p.diaInicioPeriodo, p.diasParaPagar)) : null,
       sinCobro: t.sinCobro,
       vehiculo: v ? { id: v.id, marcaModelo: v.marcaModelo, placas: v.placas } : null,
     };

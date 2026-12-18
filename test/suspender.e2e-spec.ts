@@ -300,4 +300,37 @@ describe('después del corte (spec 019, reglas del Chief del 2026-12-18): hoy 20
       await x.db.query("UPDATE tags SET reanudado_periodo = '2026-12-01' WHERE id = $1", [id]);
     }
   });
+
+  it('cobro: la propuesta y la vista previa muestran el estado actual de un TAG reanudado como MOROSO, sin etiqueta', async () => {
+    const id = x.tag('10000001');
+    const prop = (await x.e.api('caja.norte').get(`${V}/cobro/propuesta?titularId=${x.e.ids.titulares.maria}`)).body;
+    expect(prop.renglones.find((y: { numero: string }) => y.numero === '10000001')).toMatchObject({ estadoActual: 'MOROSO', suspensionActual: null });
+    expect(prop.renglones.find((y: { numero: string }) => y.numero === '10000002')).toMatchObject({ estadoActual: 'SUSPENDER' }); // discriminante
+    const previa = await x.vistaPrevia({ titularId: x.e.ids.titulares.maria, renglones: [{ tagId: id, esquema: 'mensual', meses: 1 }] });
+    expect(previa.status).toBe(200);
+    expect(previa.body.tags[0]).toMatchObject({ numero: '10000001', estadoActual: 'MOROSO', suspensionActual: null, pagadoHastaNuevo: '2026-12' });
+  });
+
+  it('casa reanudada pasado el corte: MOROSO sin etiqueta en la ficha y en el cobro, y sus TAGs entran a la carga', async () => {
+    const t = await x.e.api('admin.demo').post(`${V}/tarifas`, {
+      mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
+      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+    });
+    expect(t.status).toBe(201);
+    await configurar({ modalidadCobro: 'por_unidad' });
+    const casa = await x.unidad('UNO-A-101');
+    // La casa (pagada hasta 2026-11, la del TAG más reciente) como si se hubiera suspendido en 2026-12; se reanuda el 26-dic.
+    await x.db.query("UPDATE unidades SET suspendida_desde = '2026-12-01' WHERE id = $1", [casa]);
+    const r = await x.estadoCasa('super.norte', casa, { accion: 'reanudar', motivo: 'Regresó' });
+    expect(r.status).toBe(200);
+    expect(r.body.casa).toMatchObject({ pagadoHasta: '2026-11', estadoCobranza: 'MOROSO', suspension: null, suspendido: null });
+    expect(await entran()).toEqual(expect.arrayContaining(['10000001', '10000002']));
+    const prop = (await x.e.api('caja.norte').get(`${V}/cobro/propuesta?titularId=${x.e.ids.titulares.maria}`)).body;
+    expect(prop.cuotaCasa).toMatchObject({ estadoActual: 'MOROSO', suspensionActual: null });
+    // discriminante: sin el periodo de reanudación la casa está en SUSPENDER y sus TAGs fuera de la carga
+    await x.db.query('UPDATE unidades SET reanudada_periodo = NULL WHERE id = $1', [casa]);
+    await x.db.query("UPDATE tags SET reanudado_periodo = NULL WHERE id = ANY ($1)", [[x.tag('10000001'), x.tag('10000002')]]);
+    expect((await x.ficha(x.e.ids.titulares.maria)).casa).toMatchObject({ estadoCobranza: 'SUSPENDER', suspension: 'SUSPENDIDO' });
+    expect(await entran()).not.toContain('10000001');
+  });
 });
