@@ -83,7 +83,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     const vacias = [
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
-      'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial',
+      'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
@@ -106,8 +106,20 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
          VALUES ($1, $2, gen_random_uuid(), '2026-12-05', '2026-12-01', 1, 9000, 0, 9000, 8000, 7000, 9000, 500, '{}', '{}', '{"version": 1}')`,
         [innovaccess, norte],
       );
+      // Spec 019 (T-0 complementario): un reembolso de una suspensión del TAG de la propia Ana, que el residente tampoco debe ver.
+      const [{ id: sol }] = await m.query(
+        "INSERT INTO solicitudes (empresa_id, privada_id, tipo, tag_id, motivo, solicitada_por) VALUES ($1, $2, 'suspension', $3, 'Prueba', $4) RETURNING id",
+        [innovaccess, norte, ids.tags['norte:10000003'], ids.usuarios['caja.norte']],
+      );
+      await ticketDe(m, ids.titulares.ana, ids.tags['norte:10000003'], 50101);
+      const [{ id: tk }] = await m.query('SELECT id FROM tickets WHERE privada_id = $1 AND folio = 50101', [norte]);
+      await m.query(
+        `INSERT INTO reembolsos (empresa_id, privada_id, solicitud_id, tag_id, monto_centavos, sugerido_centavos, metodo, ticket_ids, desde_mes, hasta_mes, meses, solicitado_por, autorizo_por)
+         VALUES ($1, $2, $3, $4, 100, 100, 'efectivo', ARRAY[$5]::uuid[], '2027-01-01', '2027-01-01', 1, $6, $7)`,
+        [innovaccess, norte, sol, ids.tags['norte:10000003'], tk, ids.usuarios['caja.norte'], ids.usuarios['super.norte']],
+      );
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });
