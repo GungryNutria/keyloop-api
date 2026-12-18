@@ -149,6 +149,7 @@ export class TagVistaDto {
   /**
    * Spec 017 (D-3): etiqueta de SUSPENDER (los dos fuera de la carga). `SUSPENDIDO` en el primer corte sin pagar, `MOROSO`
    * desde el segundo (periodos de atraso al corte − meses de gracia ≥ 2). Nulo si `estadoCobranza` no es SUSPENDER.
+   * La etiqueta "Moroso" de la web es cualquier SUSPENDER (desde el primer corte); este `MOROSO` es solo 2 cortes o más.
    */
   suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   mesesAtraso!: number;
@@ -237,6 +238,7 @@ export class CasaVistaDto {
   /**
    * Spec 017 (D-3): etiqueta de SUSPENDER (los dos fuera de la carga). `SUSPENDIDO` en el primer corte sin pagar, `MOROSO`
    * desde el segundo (periodos de atraso al corte − meses de gracia ≥ 2). Nulo si `estadoCobranza` no es SUSPENDER.
+   * La etiqueta "Moroso" de la web es cualquier SUSPENDER (desde el primer corte); este `MOROSO` es solo 2 cortes o más.
    */
   suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   mesesAtraso!: number;

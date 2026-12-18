@@ -102,7 +102,8 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     const nombres = (r: Resultado[]) => [...new Set(r.map((x) => x.titularNombre))].sort();
     const moroso = await buscar(e, 'estado=moroso');
     const suspendido = await buscar(e, 'estado=suspendido');
-    expect(moroso.every((x) => x.tipo === 'titular' && x.coincide === 'estado' && x.tagsMorosos > 0)).toBe(true);
+    // moroso = cualquier corte (decisión del Chief, 2026-12-18): basta un TAG en SUSPENDER
+    expect(moroso.every((x) => x.tipo === 'titular' && x.coincide === 'estado' && x.tagsEnSuspender > 0)).toBe(true);
     expect(suspendido.every((x) => x.tagsEnSuspender > x.tagsMorosos)).toBe(true);
     expect(nombres(moroso)).toContain('María Ejemplo');
     expect(nombres(suspendido)).toContain('María Ejemplo');
@@ -117,6 +118,32 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     expect(porUnidad.map((x) => x.titularNombre)).toContain('María Ejemplo');
     expect((await buscar(e, 'q=UNO-A-101')).some((x) => x.tipo === 'unidad')).toBe(true); // discriminante: sin filtro sí sale
     expect((await e.api('caja.norte').get(`${V}/busqueda?estado=otro`)).status).toBe(400);
+  });
+
+  it('búsqueda ?estado=moroso incluye el 1er corte; ?estado=suspendido (deprecado) responde 200 y sigue siendo solo el 1er corte', async () => {
+    // Pasa María a solo su TAG de 1 corte: el de 2 cortes queda cancelado (discriminante contra el filtro viejo).
+    const tag2 = e.ids.tags['norte:10000002'];
+    await db.query(`UPDATE tags SET estado_admin = 'cancelado' WHERE id = $1`, [tag2]);
+    try {
+      expect((await buscar(e, 'q=ejemplo'))[0]).toMatchObject({ titularNombre: 'María Ejemplo', tagsEnSuspender: 1, tagsMorosos: 0 });
+      const moroso = await buscar(e, 'estado=moroso');
+      expect(moroso.map((x) => x.titularNombre)).toContain('María Ejemplo'); // antes (solo 2 cortes) no salía
+      expect(moroso.find((x) => x.titularNombre === 'María Ejemplo')).toMatchObject({ tagsMorosos: 0 });
+      const r = await e.api('caja.norte').get(`${V}/busqueda?estado=suspendido`);
+      expect(r.status).toBe(200);
+      expect((r.body.resultados as Resultado[]).map((x) => x.titularNombre)).toContain('María Ejemplo');
+    } finally {
+      await db.query(`UPDATE tags SET estado_admin = 'activo' WHERE id = $1`, [tag2]);
+    }
+    // con solo el TAG de 2 cortes, el alias deprecado ya no lo lista (su significado no cambió)
+    const tag1 = e.ids.tags['norte:10000001'];
+    await db.query(`UPDATE tags SET estado_admin = 'cancelado' WHERE id = $1`, [tag1]);
+    try {
+      expect((await buscar(e, 'estado=moroso')).map((x) => x.titularNombre)).toContain('María Ejemplo');
+      expect((await buscar(e, 'estado=suspendido')).map((x) => x.titularNombre)).not.toContain('María Ejemplo');
+    } finally {
+      await db.query(`UPDATE tags SET estado_admin = 'activo' WHERE id = $1`, [tag1]);
+    }
     expect((await e.api('caja.norte').get(`${V}/busqueda`)).status).toBe(400);
   });
 
@@ -144,13 +171,13 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     ]);
   });
 
-  it('importación: ESTATUS MOROSO coincide con un Moroso de Keyloop; SUSPENDER coincide con Suspendido y Moroso', async () => {
+  it('importación: ESTATUS MOROSO coincide con cualquier SUSPENDER de Keyloop (cualquier corte); SUSPENDER también', async () => {
     const archivo = await xlsx({
       Titulares: [['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia'], ['S-9', 'residente', 'Etiqueta Demo', '8710000399', 'Calle Uno', 'Torre B', '204', 'propietario']],
       Tags: [
         ['numero', 'titular', 'pagado_hasta', 'estatus'],
         ['30000101', 'S-9', '2026-09', 'MOROSO'], // Keyloop SUSPENDER/MOROSO: coincide (antes era diferencia)
-        ['30000102', 'S-9', '2026-11', 'MOROSO'], // Keyloop SUSPENDER/SUSPENDIDO: diferencia
+        ['30000102', 'S-9', '2026-11', 'MOROSO'], // Keyloop SUSPENDER/SUSPENDIDO: coincide (1er corte = Moroso)
         ['30000103', 'S-9', '2026-11', 'SUSPENDER'],
         ['30000104', 'S-9', '2026-09', 'SUSPENDER'],
       ],
@@ -158,11 +185,11 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     const r = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, archivo, 'etiquetas.xlsx');
     expect(r.body.errores).toEqual([]);
     const por = Object.fromEntries(r.body.tags.map((t: { numero: string; estadoKeyloop: string; diferencia: boolean }) => [t.numero, [t.estadoKeyloop, t.diferencia]]));
-    expect(por).toEqual({ 30000101: ['SUSPENDER', false], 30000102: ['SUSPENDER', true], 30000103: ['SUSPENDER', false], 30000104: ['SUSPENDER', false] });
-    expect(r.body.diferenciasEstatus.porTag).toBe(1);
-    // totales coherentes con porTag: el Moroso que coincide cuenta en MOROSO (antes caía en SUSPENDER: 4)
+    expect(por).toEqual({ 30000101: ['SUSPENDER', false], 30000102: ['SUSPENDER', false], 30000103: ['SUSPENDER', false], 30000104: ['SUSPENDER', false] });
+    expect(r.body.diferenciasEstatus.porTag).toBe(0);
+    // totales coherentes con porTag: los dos MOROSO del Excel coinciden y cuentan en MOROSO
     expect(r.body.diferenciasEstatus.totales.excel).toEqual({ MOROSO: 2, SUSPENDER: 2 });
-    expect(r.body.diferenciasEstatus.totales.keyloop).toMatchObject({ MOROSO: 1, SUSPENDER: 3 });
+    expect(r.body.diferenciasEstatus.totales.keyloop).toMatchObject({ MOROSO: 2, SUSPENDER: 2 });
   });
 
   it('carga: las salidas por SUSPENDER traen su etiqueta (SUSPENDIDO o MOROSO)', async () => {

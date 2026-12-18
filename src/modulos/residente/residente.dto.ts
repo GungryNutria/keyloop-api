@@ -28,7 +28,10 @@ export class TagResidenteDto {
   id!: string;
   numero!: string;
   estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
-  /** Spec 017 (D-3): etiqueta de SUSPENDER (`SUSPENDIDO` en el primer corte sin pagar, `MOROSO` desde el segundo); nulo en otro estado. */
+  /**
+   * Spec 017 (D-3): etiqueta de SUSPENDER (`SUSPENDIDO` en el primer corte sin pagar, `MOROSO` desde el segundo); nulo en otro estado.
+   * La etiqueta "Moroso" de la web es cualquier SUSPENDER (desde el primer corte); este `MOROSO` es solo 2 cortes o más.
+   */
   suspension!: 'SUSPENDIDO' | 'MOROSO' | null;
   /** `cancelado` no se devuelve. */
   estadoAdmin!: 'activo' | 'pendiente_activar';
