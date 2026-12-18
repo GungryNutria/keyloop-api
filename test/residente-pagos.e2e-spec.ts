@@ -1,12 +1,13 @@
 import { DataSource } from 'typeorm';
-import { CONTRASENA_F1R, entrar, escenarioResidente, textoPdf } from './arnes';
+import { CONTRASENA_F1R, cookieResidente, entrar, escenarioResidente, textoPdf } from './arnes';
 import { conContexto } from '../src/db/contexto';
 import { ContextoSolicitud } from '../src/db/contexto-solicitud';
+import { CELULARES_F1R } from '../src/db/semillas-f1r';
 
 const V = '/api/v1';
 const R = `${V}/residente`;
-const MARIA = 'maria.ejemplo@example.com';
-const ANA = 'ana.prueba@example.com';
+/** El motivo interno de la anulación: lo ve la caja, nunca el residente. */
+const MOTIVO = 'Error de captura en caja';
 
 /** Spec 020, F1 (T-5): adeudo en pesos, tickets propios y su PDF, el bloque `suspendido` y el contexto de sistema de solo lectura. */
 describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
@@ -17,8 +18,8 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
 
   beforeAll(async () => {
     e = await escenarioResidente();
-    maria = (await e.api().post(`${R}/sesion`, { correo: MARIA, contrasena: CONTRASENA_F1R })).body.token;
-    ana = (await e.activar(ANA)).token;
+    maria = (await e.api().post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R })).body.token;
+    ana = (await e.activar(CELULARES_F1R.ana)).token;
   });
   afterAll(() => e.cerrar());
 
@@ -34,9 +35,9 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
     const t = await e.admin.query(
       `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key, anulado_en, anulado_por, anulado_motivo, anulado_autorizo_por)
        SELECT $1, $2, $3, $6::text, $4, $5, t.id, 'efectivo', 9000, 0, 9000, 0, 9000, gen_random_uuid()::text,
-              CASE WHEN $6::text = 'anulado' THEN now() END, CASE WHEN $6::text = 'anulado' THEN $5::uuid END, CASE WHEN $6::text = 'anulado' THEN 'prueba' END, CASE WHEN $6::text = 'anulado' THEN $7::uuid END
+              CASE WHEN $6::text = 'anulado' THEN now() END, CASE WHEN $6::text = 'anulado' THEN $5::uuid END, CASE WHEN $6::text = 'anulado' THEN $8 END, CASE WHEN $6::text = 'anulado' THEN $7::uuid END
        FROM tarifas t WHERE t.privada_id = $2 ORDER BY t.vigente_desde DESC LIMIT 1 RETURNING id`,
-      [e.ids.empresas.innovaccess, e.ids.privadas.norte, folio, titularId, e.ids.usuarios['caja.norte'], estado, e.ids.usuarios['super.norte']],
+      [e.ids.empresas.innovaccess, e.ids.privadas.norte, folio, titularId, e.ids.usuarios['caja.norte'], estado, e.ids.usuarios['super.norte'], MOTIVO],
     );
     const id = t.rows[0].id as string;
     await e.admin.query(
@@ -51,8 +52,8 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
     const { status, body } = await e.api(maria).get(`${R}/adeudo`);
     expect(status).toBe(200);
     expect(body.conceptos).toEqual([
-      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000001'), numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1, importeCentavos: 9000, estadoCobranza: 'MOROSO', pagarAntesDe: '2027-01-02' }),
-      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000002'), numero: '10000002', desdeMes: '2026-10', hastaMes: '2026-12', meses: 3, importeCentavos: 27000, estadoCobranza: 'SUSPENDER', pagarAntesDe: null }),
+      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000001'), numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1, importeCentavos: 9000, estadoCobranza: 'MOROSO', ultimoDiaPago: '2027-01-01' }),
+      expect.objectContaining({ tipo: 'mensual', tagId: tag('10000002'), numero: '10000002', desdeMes: '2026-10', hastaMes: '2026-12', meses: 3, importeCentavos: 27000, estadoCobranza: 'SUSPENDER', ultimoDiaPago: null }),
     ]);
     expect(body.totalCentavos).toBe(36000);
     // Discriminante: la misma vista previa en la caja da el mismo total.
@@ -112,26 +113,58 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
     expect((await e.api(ana).get(`${R}/tickets`)).body.items.map((t: { folio: number }) => t.folio)).toEqual([70004]);
   });
 
-  it('AC-20: el PDF de un ticket propio es el mismo que reimprime la caja; uno ajeno, descartado o inexistente responde 404', async () => {
+  const binario = (r: ReturnType<ReturnType<typeof e.api>['get']>) => r.buffer(true).parse((res, cb) => {
+    const trozos: Buffer[] = [];
+    res.on('data', (c: Buffer) => trozos.push(c));
+    res.on('end', () => cb(null, Buffer.concat(trozos)));
+  });
+
+  it('AC-20: el PDF de un ticket propio es el de la caja sin el cajero; uno ajeno, descartado o inexistente responde 404', async () => {
     const propio = await ticket(e.ids.titulares.maria, tag('10000001'), 70101);
     const ajeno = await ticket(e.ids.titulares.ana, tag('10000003'), 70102);
     const descartado = await ticket(e.ids.titulares.maria, tag('10000001'), 70103, 'descartado');
-    const binario = (r: ReturnType<ReturnType<typeof e.api>['get']>) => r.buffer(true).parse((res, cb) => {
-      const trozos: Buffer[] = [];
-      res.on('data', (c: Buffer) => trozos.push(c));
-      res.on('end', () => cb(null, Buffer.concat(trozos)));
-    });
     const suyo = await binario(e.api(maria).get(`${R}/tickets/${propio}/pdf`));
     expect([suyo.status, suyo.headers['content-type']]).toEqual([200, 'application/pdf']);
     const deCaja = await binario((await panel('super.norte')).get(`${V}/tickets/${propio}/pdf`));
     expect(deCaja.status).toBe(200);
     const texto = textoPdf(suyo.body as Buffer);
-    expect(texto).toBe(textoPdf(deCaja.body as Buffer));
+    const textoCaja = textoPdf(deCaja.body as Buffer);
     expect(texto).toContain('70101');
+    // Decisión del Chief: el residente no ve el nombre del cajero; la caja sí. Fuera del pie, es el mismo ticket.
+    expect(textoCaja).toContain('Cajero: caja.norte');
+    expect(texto).not.toMatch(/caja\.norte|Cajero/);
+    expect(texto.replace(/\s+/g, ' ')).toBe(textoCaja.replace('Cajero: caja.norte · ', '').replace(/\s+/g, ' '));
     const carta = await binario(e.api(maria).get(`${R}/tickets/${propio}/pdf?formato=carta`));
     expect(carta.status).toBe(200);
+    expect(textoPdf(carta.body as Buffer)).not.toContain('caja.norte');
     for (const id of [ajeno, descartado, '00000000-0000-4000-8000-000000000000']) expect([id, (await e.api(maria).get(`${R}/tickets/${id}/pdf`)).status]).toEqual([id, 404]);
     expect((await e.api(maria).get(`${R}/tickets/no-es-uuid/pdf`)).status).toBe(400);
+  });
+
+  it('AC-20 / decisión del Chief: un anulado sale ANULADO en el PDF del residente, sin el motivo interno; el de la caja trae el motivo', async () => {
+    const anulado = await ticket(e.ids.titulares.maria, tag('10000001'), 70201, 'anulado');
+    for (const formato of ['80mm', 'carta']) {
+      const suyo = textoPdf((await binario(e.api(maria).get(`${R}/tickets/${anulado}/pdf?formato=${formato}`))).body as Buffer);
+      const deCaja = textoPdf((await binario((await panel('super.norte')).get(`${V}/tickets/${anulado}/pdf?formato=${formato}`))).body as Buffer);
+      expect([formato, deCaja.includes(MOTIVO), deCaja.includes('caja.norte')]).toEqual([formato, true, true]);
+      expect([formato, suyo.includes('ANULADO'), suyo.includes(MOTIVO), /Motivo/.test(suyo), suyo.includes('caja.norte')]).toEqual([formato, true, false, false, false]);
+    }
+  });
+
+  it('canal web: con la cookie del residente `GET /adeudo` y el PDF responden igual que con Bearer', async () => {
+    const login = await e.web(undefined, '203.0.113.140').post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R });
+    const cookie = cookieResidente(login) as string;
+    expect(cookie).toEqual(expect.any(String));
+    const adeudo = await e.web(cookie).get(`${R}/adeudo`);
+    expect(adeudo.status).toBe(200);
+    expect(adeudo.body).toEqual((await e.api(maria).get(`${R}/adeudo`)).body);
+    expect(adeudo.body.conceptos[0]).toMatchObject({ estadoCobranza: 'MOROSO', ultimoDiaPago: '2027-01-01' });
+    const propio = await ticket(e.ids.titulares.maria, tag('10000001'), 70301);
+    const pdf = await binario(e.web(cookie).get(`${R}/tickets/${propio}/pdf`) as unknown as ReturnType<ReturnType<typeof e.api>['get']>);
+    expect([pdf.status, pdf.headers['content-type']]).toEqual([200, 'application/pdf']);
+    const texto = textoPdf(pdf.body as Buffer);
+    expect([texto.includes('70301'), texto.includes('caja.norte')]).toEqual([true, false]);
+    expect((await e.web().get(`${R}/adeudo`)).status).toBe(401);
   });
 
   it('AC-21: con el rol residente `tarifas` da 0 filas; el contexto de sistema las ve, no escribe y al salir regresa al residente en solo lectura', async () => {

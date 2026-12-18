@@ -42,7 +42,7 @@ describe('borradorDeAdeudo (spec 020)', () => {
 
 describe('adeudoDeVista (spec 020)', () => {
   it('sin vista previa: sin conceptos y en 0', () => {
-    expect(adeudoDeVista(null, () => ({ estadoCobranza: 'MOROSO', pagarAntesDe: null }))).toEqual({ conceptos: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0 });
+    expect(adeudoDeVista(null, () => ({ estadoCobranza: 'MOROSO', ultimoDiaPago: null }))).toEqual({ conceptos: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0 });
   });
 
   it('pasa los conceptos mensuales y la cuota de la casa con sus importes y los totales de la vista previa', () => {
@@ -54,11 +54,11 @@ describe('adeudoDeVista (spec 020)', () => {
       ],
       tags: [], subtotalCentavos: 78000, ajusteCentavos: 0, descuentoCentavos: 0, extrasCentavos: 0, totalSinIvaCentavos: 78000, ivaBp: 1600, ivaCentavos: 0, totalCentavos: 78000,
     } as VistaPreviaDto;
-    const estadoDe = (tagId: string | null) => (tagId === 'a' ? { estadoCobranza: 'MOROSO' as const, pagarAntesDe: '2026-12-26' } : { estadoCobranza: 'SUSPENDER' as const, pagarAntesDe: null });
+    const estadoDe = (tagId: string | null) => (tagId === 'a' ? { estadoCobranza: 'MOROSO' as const, ultimoDiaPago: '2026-12-25' } : { estadoCobranza: 'SUSPENDER' as const, ultimoDiaPago: null });
     expect(adeudoDeVista(v, estadoDe)).toEqual({
       conceptos: [
-        { tipo: 'mensual', tagId: 'a', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2, estadoCobranza: 'MOROSO', pagarAntesDe: '2026-12-26', precioUnitarioCentavos: 9000, importeCentavos: 18000 },
-        { tipo: 'cuota_unidad', tagId: null, numero: null, unidad: 'UNO-A-101', desdeMes: '2026-11', hastaMes: '2026-12', meses: 2, estadoCobranza: 'SUSPENDER', pagarAntesDe: null, precioUnitarioCentavos: 30000, importeCentavos: 60000 },
+        { tipo: 'mensual', tagId: 'a', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2, estadoCobranza: 'MOROSO', ultimoDiaPago: '2026-12-25', precioUnitarioCentavos: 9000, importeCentavos: 18000 },
+        { tipo: 'cuota_unidad', tagId: null, numero: null, unidad: 'UNO-A-101', desdeMes: '2026-11', hastaMes: '2026-12', meses: 2, estadoCobranza: 'SUSPENDER', ultimoDiaPago: null, precioUnitarioCentavos: 30000, importeCentavos: 60000 },
       ],
       subtotalCentavos: 78000, ivaCentavos: 0, totalCentavos: 78000,
     });
