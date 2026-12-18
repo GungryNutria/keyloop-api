@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, esperarBloqueo } from './arnes';
 
 /**
  * Spec 019, T-0 complementario: solicitud de suspensión con reembolso (PR-A). F1 al 2026-12-05 (D = 1, gracia 1, H = 2026-12,
@@ -193,12 +193,7 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
       await tx.query('BEGIN');
       await tx.query('SELECT id FROM tags WHERE id = $1 FOR UPDATE', [x.tag('10000002')]); // lo que toma la aprobación de la suspensión
       const pendiente = x.aprobar('super.norte', anulacion).then((r) => r);
-      let espero = false;
-      for (let i = 0; i < 200 && !espero; i++) {
-        espero = (await x.db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows[0].n > 0;
-        if (!espero) await new Promise((r) => setTimeout(r, 25));
-      }
-      expect(espero).toBe(true);
+      await esperarBloqueo(x.db);
       const empresa = x.e.ids.empresas.innovaccess;
       const norte = x.e.ids.privadas.norte;
       const [{ id: sol }] = (await tx.query(

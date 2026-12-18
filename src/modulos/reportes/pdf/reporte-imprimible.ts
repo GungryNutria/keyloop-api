@@ -80,7 +80,13 @@ export interface ReporteImprimible {
   info: { titulo: string };
   encabezado: { titulo: string; subtitulo: string; estado: string; periodos: string };
   pie: string;
-  resultados: { grupos: { nombre: string; periodo: string }[]; filas: { metodo: string; celdas: string[] }[]; total: string[] };
+  resultados: {
+    grupos: { nombre: string; periodo: string }[];
+    filas: { metodo: string; celdas: string[] }[];
+    /** Spec 019: la fila "− Reembolsos" (solo en Neto) y su desglose por método; nula si en el año no hubo reembolsos. */
+    reembolsos: { celdas: string[]; metodos: { metodo: string; celdas: string[] }[] } | null;
+    total: string[];
+  };
   pagos: PastelImprimible[];
   caja: { titulo: string; filas: { etiqueta: string; valor: string; total?: boolean }[] | null; sinCerrar: string | null };
   productividad: { encabezados: string[]; valores: string[]; nota: string };
@@ -104,6 +110,20 @@ function celdasResultado(t: TablaResultadosDto, metodo: Metodo | null): string[]
   const [ing, gas] = f?.valores ?? [0, 0];
   // Todo gasto es en efectivo (UX-D9): en tarjeta y transferencia la columna Gastos no aplica.
   return [dinero(ing), metodo === 'efectivo' ? dinero(gas) : RAYA, dinero(f?.total ?? 0)];
+}
+
+/** Spec 019: la fila "− Reembolsos" de los 3 periodos: rayas en Ingresos y Gastos, el monto en Neto. */
+function filaReembolsos(tablas: readonly TablaResultadosDto[]): ReporteImprimible['resultados']['reembolsos'] {
+  const primera = tablas[0]?.reembolsos;
+  if (!primera) return null;
+  const neto = (centavos: number) => [RAYA, RAYA, dinero(centavos)];
+  return {
+    celdas: tablas.flatMap((t) => neto(t.reembolsos?.totalCentavos ?? 0)),
+    metodos: primera.porMetodo.map(({ metodo }) => ({
+      metodo: ETIQUETA_METODO[metodo],
+      celdas: tablas.flatMap((t) => ['', '', dinero(t.reembolsos?.porMetodo.find((x) => x.metodo === metodo)?.centavos ?? 0)]),
+    })),
+  };
 }
 
 function pastel(etiqueta: string, p: FormaDePagoPeriodoDto): PastelImprimible {
@@ -145,6 +165,7 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
         { nombre: 'YTD', periodo: anio },
       ],
       filas: r.metodos.map((m) => ({ metodo: ETIQUETA_METODO[m], celdas: [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => celdasResultado(t, m)) })),
+      reembolsos: filaReembolsos([r.resultados.dia, r.resultados.mtd, r.resultados.ytd]),
       total: [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => celdasResultado(t, null)),
     },
     pagos: [
@@ -159,6 +180,7 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
             { etiqueta: 'Saldo inicial', valor: dinero(caja.saldoInicialCentavos) },
             { etiqueta: '+ Efectivo cobrado', valor: dinero(caja.efectivoCobradoCentavos) },
             { etiqueta: '– Gastos en efectivo', valor: dinero(caja.gastosEfectivoCentavos) },
+            ...(caja.reembolsosEfectivoCentavos ? [{ etiqueta: '– Reembolsos en efectivo', valor: dinero(caja.reembolsosEfectivoCentavos) }] : []),
             { etiqueta: '– Retiro al banco', valor: dinero(caja.retiroBancoCentavos) },
             ...(caja.ajusteSaldoCentavos !== 0 ? [{ etiqueta: '± Ajuste de saldo', valor: dineroConSigno(caja.ajusteSaldoCentavos) }] : []),
             { etiqueta: 'Saldo a continuar', valor: dinero(caja.saldoAContinuarCentavos), total: true },

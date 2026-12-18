@@ -9638,6 +9638,43 @@
           "total"
         ]
       },
+      "ReembolsoMetodoDto": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "centavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "metodo",
+          "centavos"
+        ]
+      },
+      "ReembolsosResultadoDto": {
+        "type": "object",
+        "properties": {
+          "totalCentavos": {
+            "type": "number"
+          },
+          "porMetodo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReembolsoMetodoDto"
+            }
+          }
+        },
+        "required": [
+          "totalCentavos",
+          "porMetodo"
+        ]
+      },
       "TablaResultadosDto": {
         "type": "object",
         "properties": {
@@ -9646,6 +9683,9 @@
             "items": {
               "$ref": "#/components/schemas/FilaResultadoDto"
             }
+          },
+          "reembolsos": {
+            "$ref": "#/components/schemas/ReembolsosResultadoDto"
           },
           "totalesColumna": {
             "type": "array",
@@ -9763,6 +9803,9 @@
             "type": "number"
           },
           "gastosEfectivoCentavos": {
+            "type": "number"
+          },
+          "reembolsosEfectivoCentavos": {
             "type": "number"
           },
           "retiroBancoCentavos": {
@@ -10114,6 +10157,12 @@
           },
           "gastosDelDia": {
             "$ref": "#/components/schemas/GastosDelDiaDto"
+          },
+          "reembolsosDelDia": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReembolsoDelDiaDto"
+            }
           }
         },
         "required": [
@@ -10133,7 +10182,8 @@
           "productividad",
           "recaudacionDiaria",
           "gastosYtdPorMes",
-          "gastosDelDia"
+          "gastosDelDia",
+          "reembolsosDelDia"
         ]
       },
       "CorrerProyeccionDto": {

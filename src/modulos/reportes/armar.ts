@@ -1,9 +1,11 @@
 import type { Centavos } from '../../core/dinero';
 import { esFecha, rangoMeses, type Fecha } from '../../core/meses';
 import { METODOS, metodosDelCorte } from '../../core/metodos-pago';
+import { METODOS_REEMBOLSO, type MetodoReembolso } from '../../core/reembolso';
 import { formaDePago, gastoYtdPorMes, porcentajeDecimas, productividadPorHora, tablaConTotales } from '../../core/reporte-cierre';
 import type { Metodo } from '../../core/tipos';
 import type { PersonaDto } from '../solicitudes/solicitudes.dto';
+import type { ReembolsoDelDiaDto } from '../cierres/cierres.dto';
 import type { EfectivoEnCajaDto, FormaDePagoPeriodoDto, GastoDelDiaDto, ReporteCierreDto, TablaResultadosDto } from './reportes.dto';
 
 /**
@@ -27,6 +29,10 @@ export interface EntradaReporte {
   clientesAtendidos: number;
   gastosDelDia: readonly GastoDelDiaDto[];
   efectivoEnCaja: EfectivoEnCajaDto | null;
+  /** Spec 019: reembolsos por día local y método, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
+  reembolsosPorDia?: readonly { fecha: Fecha; metodo: MetodoReembolso; centavos: Centavos }[];
+  /** Spec 019: los reembolsos del día, para la sección "Reembolsos del día". */
+  reembolsosDelDia?: readonly ReembolsoDelDiaDto[];
 }
 
 /** % en décimas, nulo si el total es 0 (se pinta "—"). */
@@ -45,6 +51,14 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
     return r;
   };
   const gastos = (desde: Fecha): Centavos => e.gastosPorDia.reduce((s, g) => s + (enRango(g.fecha, desde) ? g.centavos : 0), 0);
+  const porDiaReembolsos = e.reembolsosPorDia ?? [];
+  const reembolsos = (desde: Fecha): Record<MetodoReembolso, Centavos> => {
+    const r: Record<MetodoReembolso, Centavos> = { efectivo: 0, transferencia: 0 };
+    for (const x of porDiaReembolsos) if (enRango(x.fecha, desde)) r[x.metodo] += x.centavos;
+    return r;
+  };
+  // Spec 019: la fila "− Reembolsos" lleva los métodos con algún reembolso en el año, los mismos en los 3 periodos.
+  const metodosReembolso = METODOS_REEMBOLSO.filter((m) => porDiaReembolsos.some((x) => x.metodo === m && enRango(x.fecha, ytdDesde) && x.centavos > 0));
 
   // API-5: métodos del corte en el rango YTD. Los gastos son en efectivo: si los hay, la fila Efectivo va aunque esté inactivo.
   const conMovimientos = METODOS.filter((m) => e.ingresosPorDia.some((i) => i.metodo === m && enRango(i.fecha, ytdDesde) && i.tickets > 0));
@@ -53,7 +67,19 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const periodo = (desde: Fecha): { tabla: TablaResultadosDto; pastel: FormaDePagoPeriodoDto } => {
     const ing = ingresos(desde);
     const g = gastos(desde);
-    const tabla = tablaConTotales(metodos.map((m) => ({ etiqueta: m, valores: [ing[m], m === 'efectivo' ? -g : 0] })));
+    const base = tablaConTotales(metodos.map((m) => ({ etiqueta: m, valores: [ing[m], m === 'efectivo' ? -g : 0] })));
+    let tabla: TablaResultadosDto = base;
+    if (metodosReembolso.length > 0) {
+      // Spec 019: el neto de cada método no cambia; el Total descuenta los reembolsos (efectivo y transferencia).
+      const r = reembolsos(desde);
+      const total = 0 - metodosReembolso.reduce((s, m) => s + r[m], 0); // `0 −`: sin reembolsos da 0, no −0
+      tabla = {
+        filas: base.filas,
+        reembolsos: { totalCentavos: total, porMetodo: metodosReembolso.map((m) => ({ metodo: m, centavos: 0 - r[m] })) },
+        totalesColumna: base.totalesColumna,
+        granTotal: base.granTotal + total,
+      };
+    }
     const fp = formaDePago(Object.fromEntries(metodos.map((m) => [m, ing[m]])));
     return {
       tabla,
@@ -130,5 +156,6 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
       items: [...e.gastosDelDia].sort((a, b) => a.folio - b.folio),
       totalCentavos: e.gastosDelDia.reduce((s, g) => s + (g.estado === 'registrado' ? g.montoCentavos : 0), 0),
     },
+    reembolsosDelDia: [...(e.reembolsosDelDia ?? [])],
   };
 }
