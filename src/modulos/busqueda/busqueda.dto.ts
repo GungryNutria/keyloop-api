@@ -14,8 +14,9 @@ export class ConsultaBusquedaDto {
   q?: string;
   /**
    * Spec 017: solo titulares con al menos un TAG activo en el estado pedido. `moroso`: cualquier TAG en SUSPENDER, desde
-   * el primer corte sin pagar (la etiqueta "Moroso" de la web; no es `suspension` MOROSO, que es 2 cortes o más).
-   * `suspendido`: **deprecado** (se quitará), solo los TAGs en su primer corte (`suspension` SUSPENDIDO).
+   * el primer corte sin pagar (la etiqueta "Moroso" de la web; no es `suspension` MOROSO, que es 2 cortes o más), sin
+   * suspensión vigente. `suspendido` (spec 019; antes era el alias deprecado del primer corte): TAGs con suspensión vigente
+   * (`suspendido.vigente`, los suspendió un supervisor o administrador).
    * Combinable con `q`; se filtra en el servidor antes del límite de 10. Las unidades no salen con este filtro.
    */
   @IsOptional()
@@ -45,13 +46,15 @@ export class ResultadoBusquedaDto {
   tipoTitular!: string | null;
   domicilio!: string | null;
   numeroDeTags!: number;
-  /** TAGs activos en SUSPENDER (fuera de la carga): Suspendidos + Morosos. */
+  /** TAGs activos en SUSPENDER (fuera de la carga), sin contar los suspendidos (spec 019). */
   tagsEnSuspender!: number;
   /**
    * Spec 017 (D-3): de `tagsEnSuspender`, los que llevan 2 cortes o más sin pagar (`suspension` MOROSO). Ojo: la etiqueta
    * "Moroso" de la web es cualquier corte (`tagsEnSuspender`), no este conteo.
    */
   tagsMorosos!: number;
+  /** Spec 019: TAGs activos con suspensión vigente (no entran en `tagsEnSuspender` ni en `tagsMorosos`). */
+  tagsSuspendidos!: number;
 }
 
 export class RespuestaBusquedaDto {

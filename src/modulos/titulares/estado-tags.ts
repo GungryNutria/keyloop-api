@@ -5,6 +5,8 @@ import { adeudoPrevio } from '../../core/conversion';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
 import { noReactivable } from '../../core/reactivar';
+import { estadoConReanudacion, reanudadoVigente, suspensionConReanudacion, vistaSuspendido } from '../../core/suspendido';
+import type { EstadoCobranza, Suspension } from '../../core/tipos';
 import { Privada, Tag, Ticket, Vehiculo } from '../../db/entidades';
 import { In } from 'typeorm';
 import type { TagVistaDto } from './titulares.dto';
@@ -35,6 +37,18 @@ export async function altasAnuladas(m: EntityManager, tags: readonly Tag[]): Pro
 }
 
 /**
+ * Estado de cobranza y etiqueta de un TAG o una casa con la reanudación vigente (spec 019): en el periodo en que se reanudó,
+ * SUSPENDER cuenta como la ventana de pago (MOROSO, sin etiqueta). `estado_cobranza` no cambia; esto es una capa encima.
+ */
+export function estadoConReanudado(
+  x: { pagadoHasta: string | null; sinCobro: boolean; reanudado: string | null }, c: ContextoEstado,
+): { estado: EstadoCobranza; suspension: Suspension | null } {
+  const entrada = { pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar };
+  const reanudado = reanudadoVigente(x.reanudado, x.pagadoHasta, c.hoy, c.diaInicio);
+  return { estado: estadoConReanudacion(estadoCobranza(entrada), reanudado), suspension: suspensionConReanudacion(suspension(entrada), reanudado) };
+}
+
+/**
  * El estado de cobranza se calcula al leer (REQ-99): no hay dónde capturarlo. `relacionados`: los TAGs entre los que se busca la
  * reposición. `anulados`: los ids de `altasAnuladas` (para `noReactivable`).
  */
@@ -42,8 +56,7 @@ export function vistaTag(
   t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = [], cubiertoPorCasa?: boolean, anulados: ReadonlySet<string> = new Set(),
 ): TagVistaDto {
   const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
-  const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar };
-  const estado = estadoCobranza(entrada);
+  const { estado, suspension: etiqueta } = estadoConReanudado({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, reanudado: t.reanudadoPeriodo }, c);
   const rel = (x: Tag | undefined) => (x ? { id: x.id, numero: x.numero } : null);
   const atrasado = estado === 'MOROSO' || estado === 'SUSPENDER';
   const reemplazadoPor = relacionados.find((x) => x.reponeATagId === t.id);
@@ -52,7 +65,7 @@ export function vistaTag(
     numero: t.numero,
     pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
     estadoCobranza: estado,
-    suspension: suspension(entrada),
+    suspension: etiqueta,
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(t.pagadoHasta as string), periodoDe(c.hoy, c.diaInicio)) : 0,
     estadoAdmin: t.estadoAdmin as TagVistaDto['estadoAdmin'],
     noReactivable: noReactivable({ estadoAdmin: t.estadoAdmin, repuesto: reemplazadoPor !== undefined, anulado: anulados.has(t.id) }),
@@ -63,6 +76,7 @@ export function vistaTag(
     reemplazaA: rel(t.reponeATagId ? relacionados.find((x) => x.id === t.reponeATagId) : undefined),
     reemplazadoPor: rel(reemplazadoPor),
     adeudoPrevio: t.sinCobro ? adeudoPrevio(t.pagadoHasta, t.sinCobroDesde, c.diaInicio) : null,
+    suspendido: vistaSuspendido(t.suspendidoDesde, t.pagadoHasta, c.hoy, c.diaInicio),
     // Spec 008: solo se manda en cobro por casa; en por TAG la vista queda igual.
     ...(cubiertoPorCasa === undefined ? {} : { cubiertoPorCasa }),
   };

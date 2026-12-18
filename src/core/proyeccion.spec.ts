@@ -118,7 +118,7 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
         porcentajeAlCorrienteDecimas: 857,
         porcentajeAtrasoDecimas: 143,
         porcentajeOutliersDecimas: 143,
-        excluidos: { sacado: 0, cancelado: 2, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1 },
+        excluidos: { sacado: 0, cancelado: 2, pendiente_activar: 1, sin_cobro: 1, sin_pago: 1, atraso_2_o_mas: 1, suspendido: 0 },
       });
     });
 
@@ -212,6 +212,16 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
       expect(alInicio(pagado)).toBe(estado);
       expect(clasificarCohorte(fila('t', pagado, []), M)).toBe(grupo);
     }
+  });
+
+  it('spec 019: un suspendido sale de la cohorte como `suspendido` (cancelado y pendiente siguen ganando), aunque esté al corriente', () => {
+    const suspendido = { ...fila('S', '2027-03', []), suspendido: true };
+    expect(clasificarCohorte(suspendido, M)).toBe('suspendido');
+    expect(clasificarCohorte({ ...suspendido, estadoAdmin: 'cancelado' }, M)).toBe('cancelado');
+    expect(clasificarCohorte({ ...fila('S', '2027-03', []), suspendido: false }, M)).toBe('al_corriente');
+    const r = proyectar(entrada([suspendido, fila('A', '2026-11', [p('2026-10', 1)])]));
+    expect(r.conteos.excluidos.suspendido).toBe(1);
+    expect(r.conteos.alCorriente).toBe(1);
   });
 
   it('historial corto: menos de 3 orígenes ⇒ e_1 = 0.5 y error e_1·√h (Q3); p inicial por grupo (Q2)', () => {

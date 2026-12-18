@@ -103,12 +103,28 @@ export class ConfiguracionService {
     let inicializacion: InicializacionCasasDto | null = null;
     const m = this.contexto.manager();
     if (dto.modalidadCobro !== undefined && dto.modalidadCobro !== (await bloquearPrivada(m, actual.id))) {
+      // Spec 019: `inicializarCasas`/`espejarCasa` copian la suspensión de la casa (nula) a los TAGs cubiertos y borrarían la de cada
+      // TAG sin aplicar `pagadoHastaAlReanudar`: con TAGs suspendidos no se cambia a por casa (se reanudan antes).
+      if (dto.modalidadCobro === 'por_unidad') {
+        const [{ n }]: { n: number }[] = await m.query('SELECT count(*)::int AS n FROM tags WHERE privada_id = $1 AND suspendido_desde IS NOT NULL', [actual.id]);
+        if (n > 0) {
+          throw new ErrorApi(422, 'HAY_TAGS_SUSPENDIDOS', `Hay ${n} TAG(s) suspendidos: reanúdalos antes de cambiar al cobro por casa.`, { detalles: { tagsSuspendidos: n } });
+        }
+      }
       const unidades = await bloquearUnidades(m, actual.id);
       cambios.modalidadCobro = dto.modalidadCobro;
       await m.update(Privada, { id: actual.id }, { modalidadCobro: dto.modalidadCobro });
       if (dto.modalidadCobro === 'por_unidad') inicializacion = await inicializarCasas(m, actual.id, unidades, s.usuarioId, false);
-      // De regreso a por TAG cada TAG conserva lo que tenía su casa (ya espejado); la casa deja de ser fuente de verdad.
-      else await m.query('UPDATE unidades SET pagado_hasta = NULL, actualizado_en = now(), actualizado_por = $2 WHERE privada_id = $1 AND pagado_hasta IS NOT NULL', [actual.id, s.usuarioId]);
+      // De regreso a por TAG cada TAG conserva lo que tenía su casa (ya espejado: pagado, suspensión y reanudación); la casa deja de
+      // ser fuente de verdad y se limpia. Así una casa nunca queda suspendida en por TAG y el guard de arriba solo cuenta TAGs: un TAG
+      // que heredó la suspensión de su casa sigue suspendido por su cuenta y bloquea volver a por casa hasta reanudarlo.
+      else {
+        await m.query(
+          `UPDATE unidades SET pagado_hasta = NULL, suspendida_desde = NULL, reanudada_periodo = NULL, actualizado_en = now(), actualizado_por = $2
+           WHERE privada_id = $1 AND (pagado_hasta IS NOT NULL OR suspendida_desde IS NOT NULL OR reanudada_periodo IS NOT NULL)`,
+          [actual.id, s.usuarioId],
+        );
+      }
     }
     await this.contexto.manager().update(Privada, { id: actual.id }, { ...cambios, actualizadoEn: new Date(), actualizadoPor: s.usuarioId } as object);
     const nueva = await this.privada();

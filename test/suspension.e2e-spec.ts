@@ -104,14 +104,14 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     const suspendido = await buscar(e, 'estado=suspendido');
     // moroso = cualquier corte (decisión del Chief, 2026-12-18): basta un TAG en SUSPENDER
     expect(moroso.every((x) => x.tipo === 'titular' && x.coincide === 'estado' && x.tagsEnSuspender > 0)).toBe(true);
-    expect(suspendido.every((x) => x.tagsEnSuspender > x.tagsMorosos)).toBe(true);
+    // spec 019: `suspendido` ya es la suspensión de un supervisor o administrador; aquí nadie está suspendido
+    expect(suspendido).toEqual([]);
     expect(nombres(moroso)).toContain('María Ejemplo');
-    expect(nombres(suspendido)).toContain('María Ejemplo');
     expect(nombres(moroso)).not.toContain('Ana Prueba');
     // con texto: el mismo orden de la búsqueda, solo los que cumplen
     expect(nombres(await buscar(e, 'q=ejemplo&estado=moroso'))).toEqual(['María Ejemplo']);
     expect(await buscar(e, 'q=prueba&estado=moroso')).toEqual([]);
-    expect((await buscar(e, 'q=10000001&estado=suspendido'))[0]).toMatchObject({ tipo: 'tag', titularNombre: 'María Ejemplo' });
+    expect((await buscar(e, 'q=10000001&estado=moroso'))[0]).toMatchObject({ tipo: 'tag', titularNombre: 'María Ejemplo' });
     // la unidad no sale con el filtro; sus habitantes sí, si cumplen
     const porUnidad = await buscar(e, 'q=UNO-A-101&estado=moroso');
     expect(porUnidad.some((x) => x.tipo === 'unidad')).toBe(false);
@@ -120,7 +120,7 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
     expect((await e.api('caja.norte').get(`${V}/busqueda?estado=otro`)).status).toBe(400);
   });
 
-  it('búsqueda ?estado=moroso incluye el 1er corte; ?estado=suspendido (deprecado) responde 200 y sigue siendo solo el 1er corte', async () => {
+  it('búsqueda ?estado=moroso incluye el 1er corte; ?estado=suspendido (spec 019) ya no es el 1er corte', async () => {
     // Pasa María a solo su TAG de 1 corte: el de 2 cortes queda cancelado (discriminante contra el filtro viejo).
     const tag2 = e.ids.tags['norte:10000002'];
     await db.query(`UPDATE tags SET estado_admin = 'cancelado' WHERE id = $1`, [tag2]);
@@ -131,11 +131,11 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
       expect(moroso.find((x) => x.titularNombre === 'María Ejemplo')).toMatchObject({ tagsMorosos: 0 });
       const r = await e.api('caja.norte').get(`${V}/busqueda?estado=suspendido`);
       expect(r.status).toBe(200);
-      expect((r.body.resultados as Resultado[]).map((x) => x.titularNombre)).toContain('María Ejemplo');
+      expect((r.body.resultados as Resultado[]).map((x) => x.titularNombre)).not.toContain('María Ejemplo');
     } finally {
       await db.query(`UPDATE tags SET estado_admin = 'activo' WHERE id = $1`, [tag2]);
     }
-    // con solo el TAG de 2 cortes, el alias deprecado ya no lo lista (su significado no cambió)
+    // con solo el TAG de 2 cortes, sigue en moroso y no en suspendido
     const tag1 = e.ids.tags['norte:10000001'];
     await db.query(`UPDATE tags SET estado_admin = 'cancelado' WHERE id = $1`, [tag1]);
     try {

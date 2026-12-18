@@ -107,7 +107,7 @@ export function estadoParaTotales(estatus: string | null, estado: EstadoCobranza
   return estatus !== null && coincideEstatusExcel(estatus, estado, etiqueta) ? estatus : estado;
 }
 
-/** Entran en la carga al panel los TAGs OK, AVISAR o MOROSO con estado administrativo activo. */
-export function entraEnCarga(estado: EstadoCobranza, estadoAdmin: EstadoAdmin): boolean {
-  return estadoAdmin === 'activo' && (estado === 'OK' || estado === 'AVISAR' || estado === 'MOROSO');
+/** Entran en la carga al panel los TAGs OK, AVISAR o MOROSO con estado administrativo activo y sin suspensión vigente (spec 019). */
+export function entraEnCarga(estado: EstadoCobranza, estadoAdmin: EstadoAdmin, suspendido = false): boolean {
+  return estadoAdmin === 'activo' && !suspendido && (estado === 'OK' || estado === 'AVISAR' || estado === 'MOROSO');
 }

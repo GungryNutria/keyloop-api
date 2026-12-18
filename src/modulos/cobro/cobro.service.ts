@@ -9,6 +9,7 @@ import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
+import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
 import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
@@ -51,6 +52,8 @@ interface Resuelto {
   sinNumero: boolean;
   /** Spec 008: la casa del titular en una privada por casa (bloqueada con sus TAGs cubiertos); nula en por TAG. */
   casa: { unidad: Unidad; tags: TagCubierto[] } | null;
+  /** Spec 019: periodo de reanudación de cada TAG existente (`tags.reanudado_periodo`), para el estado actual con la capa de reanudación. */
+  reanudados: Map<string, string | null>;
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -114,18 +117,21 @@ export class CobroService {
     const tipo = titular.tipo as TipoTitular;
     // Spec 008 (R-5): en cobro por casa, los TAGs que cubre la casa no se proponen por TAG; se propone la cuota de la casa.
     const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));
+    // Spec 019: un TAG suspendido (o cubierto por una casa suspendida, que se le espeja) no se propone.
+    const suspendidos = new Set(tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio)).map((t) => t.id));
     const items = proponerCobro(
-      tags.filter((t) => !cubiertos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
+      tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
       { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar },
     );
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
-      const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
+      const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : suspendidos.has(t.id) ? 'SUSPENDIDO'
+        : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
       return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
     });
     const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
       ? await this.m.findOneBy(Unidad, { id: titular.unidadId, privadaId: this.privadaId })
       : null;
-    const cuota = unidad ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
+    const cuota = unidad && !suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio) ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
     return {
       titularId,
       nombre: titular.nombre,
@@ -133,8 +139,12 @@ export class CobroService {
       ...(unidad && cuota
         ? {
             cuotaCasa: {
-              unidadId: unidad.id, clave: unidad.clave, pagadoHasta: unidad.pagadoHasta ? normalizarMes(unidad.pagadoHasta) : null, estadoActual: cuota.estado,
-              suspensionActual: suspension({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+              unidadId: unidad.id, clave: unidad.clave, pagadoHasta: unidad.pagadoHasta ? normalizarMes(unidad.pagadoHasta) : null,
+              estadoActual: estadoConReanudacion(cuota.estado, reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio)),
+              suspensionActual: suspensionConReanudacion(
+                suspension({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+                reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio),
+              ),
               desdeMes: cuota.desde, meses: cuota.meses, precioUnitarioCentavos: ctx.tarifa.mensualUnidad ?? 0,
               tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, unidad.id),
             },
@@ -143,9 +153,14 @@ export class CobroService {
       renglones: items.map((i) => {
         const tag = tags.find((t) => t.id === i.tagId) as Tag;
         const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy, ctx.diaInicio) : null;
+        // Spec 019: un TAG recién reanudado (pasado el corte) no sale como SUSPENDER.
+        const reanudado = reanudadoVigente(tag.reanudadoPeriodo, tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
         return {
-          tagId: i.tagId, numero: i.numero, estadoActual: i.estado,
-          suspensionActual: suspension({ pagadoHasta: tag.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+          tagId: i.tagId, numero: i.numero, estadoActual: estadoConReanudacion(i.estado, reanudado),
+          suspensionActual: suspensionConReanudacion(
+            suspension({ pagadoHasta: tag.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+            reanudado,
+          ),
           esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
           vigenteHastaSugerida: i.vigenteHastaSugerida, rango: i.rango, anualidad: a ? { vencidas: a.vencidas, desde: a.anual.desde, hasta: a.anual.hasta } : null,
         };
@@ -260,6 +275,20 @@ export class CobroService {
       }
     });
 
+    // 3b. Spec 019: un TAG suspendido no se cobra ni se repone hasta reanudarlo (422 `TAG_SUSPENDIDO`; si lo cubre su casa,
+    // `CASA_SUSPENDIDA`). No se reanuda solo.
+    const suspendido = (tagId: string | null | undefined): void => {
+      const t = tagId ? existentes.find((x) => x.id === tagId) : undefined;
+      if (!t || !suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio)) return;
+      if (tags.get(t.id)?.tag.cubiertoPorCasa) throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { tagId: t.id } });
+      throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${t.numero} está suspendido: reanúdalo antes de cobrarlo.`, { detalles: { tagId: t.id } });
+    };
+    for (const r of d.renglones) suspendido(r.tagId);
+    for (const r of reposDto) suspendido(r.tagAnteriorId);
+    if (d.cuotaCasa && casa && suspendidoVigente(casa.unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio)) {
+      throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { unidadId: casa.unidad.id } });
+    }
+
     // 4. Renglones.
     const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
     const renglones: RenglonCobro[] = d.renglones.map((r, i) => {
@@ -311,7 +340,8 @@ export class CobroService {
       ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa };
+    const reanudados = new Map(existentes.map((t) => [t.id, t.reanudadoPeriodo]));
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados };
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
@@ -367,9 +397,9 @@ export class CobroService {
         tagId: t.tagId.startsWith('alta:') ? null : t.tagId,
         numero: numero(t.tagId),
         sinNumero: numero(t.tagId) === null,
-        estadoActual: estadoCobranza(this.entradaEstado(t.pagadoHastaAnterior, r)),
+        estadoActual: estadoConReanudacion(estadoCobranza(this.entradaEstado(t.pagadoHastaAnterior, r)), this.reanudado(r.reanudados.get(t.tagId) ?? null, t.pagadoHastaAnterior, r)),
         estadoNuevo: t.estadoNuevo,
-        suspensionActual: suspension(this.entradaEstado(t.pagadoHastaAnterior, r)),
+        suspensionActual: suspensionConReanudacion(suspension(this.entradaEstado(t.pagadoHastaAnterior, r)), this.reanudado(r.reanudados.get(t.tagId) ?? null, t.pagadoHastaAnterior, r)),
         suspensionNueva: suspension(this.entradaEstado(t.pagadoHastaNuevo, r)),
         pagadoHastaAnterior: t.pagadoHastaAnterior,
         pagadoHastaNuevo: t.pagadoHastaNuevo,
@@ -390,15 +420,21 @@ export class CobroService {
     return { pagadoHasta, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar };
   }
 
+  /** Spec 019: la reanudación vigente con el pagado hasta anterior al ticket (capa encima de `estado_cobranza`). */
+  private reanudado(reanudadoPeriodo: string | null, pagadoHasta: string | null, r: Resuelto): boolean {
+    return reanudadoVigente(reanudadoPeriodo, pagadoHasta, r.ctx.hoy, r.ctx.diaInicio);
+  }
+
   private async casaResultado(calc: TicketCalculado, r: Resuelto): Promise<CasaResultadoDto> {
     const casa = r.casa as NonNullable<Resuelto['casa']>;
     const actual = casa.unidad.pagadoHasta ? normalizarMes(casa.unidad.pagadoHasta) : null;
-    const estadoActual = estadoCobranza(this.entradaEstado(actual, r));
+    const reanudada = this.reanudado(casa.unidad.reanudadaPeriodo, actual, r);
+    const estadoActual = estadoConReanudacion(estadoCobranza(this.entradaEstado(actual, r)), reanudada);
     const nuevo = calc.casa?.pagadoHastaNuevo ?? actual;
     return {
       unidadId: casa.unidad.id, clave: casa.unidad.clave, estadoActual, pagadoHastaAnterior: actual,
       estadoNuevo: calc.casa?.estadoNuevo ?? estadoActual, pagadoHastaNuevo: nuevo,
-      suspensionActual: suspension(this.entradaEstado(actual, r)),
+      suspensionActual: suspensionConReanudacion(suspension(this.entradaEstado(actual, r)), reanudada),
       suspensionNueva: suspension(this.entradaEstado(nuevo, r)),
       tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, casa.unidad.id, casa.tags),
     };

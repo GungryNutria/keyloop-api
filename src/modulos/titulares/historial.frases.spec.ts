@@ -29,6 +29,11 @@ describe('frases del historial (REQ-47)', () => {
     [fila('vehiculo', 'crear', { despues: { marcaModelo: 'Auto', placas: null } }), 'Vehículo agregado: Auto'],
     [fila('vehiculo', 'editar', { entidadId: 'v1' }), 'Cambio de vehículo Auto ABC'],
     [fila('documento', 'abrir'), 'Documento abierto'],
+    [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12' } }), 'TAG 10000001: suspendido'],
+    [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12', unidadId: 'u1', clave: 'NOR-A-101' } }), 'TAG 10000001: suspendido (casa NOR-A-101)'],
+    [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12', unidadId: 'u1' } }), 'TAG 10000001: suspendido (por su casa)'],
+    [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, pagadoHasta: '2026-11' } }), 'TAG 10000001: reanudado, pagado hasta 2026-11'],
+    [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, unidadId: 'u1' } }), 'TAG 10000001: reanudado (por su casa)'],
     [fila('tag', 'cosa_nueva'), 'TAG 10000001: cosa_nueva'],
   ])('%j', (f, esperado) => expect(frase(f, ctx)).toBe(esperado));
 

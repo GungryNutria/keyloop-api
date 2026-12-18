@@ -24,6 +24,14 @@ export class Unidad extends Operativa {
   /** Cobro por casa (spec 008, R-2): periodo pagado por la casa (día 1); fuente de verdad que se espeja en sus TAGs cubiertos. Nulo en por TAG. */
   @Column({ type: 'date', nullable: true })
   pagadoHasta!: string | null;
+
+  /** Spec 019: periodo (día 1) desde el que la casa está suspendida; fuente de verdad que `espejarCasa` copia a sus TAGs cubiertos. */
+  @Column({ type: 'date', nullable: true })
+  suspendidaDesde!: string | null;
+
+  /** Spec 019: periodo (día 1) en que se reanudó la casa; se espeja en sus TAGs cubiertos (`reanudadoVigente`). */
+  @Column({ type: 'date', nullable: true })
+  reanudadaPeriodo!: string | null;
 }
 
 @Entity('titulares')
@@ -176,6 +184,17 @@ export class Tag extends Operativa {
 
   @Column({ type: 'text', default: 'activo' })
   estadoAdmin!: string;
+
+  /**
+   * Spec 019: periodo (día 1, etiqueta "AAAA-MM") desde el que el TAG está suspendido (no cobra ni entra a la carga); nulo si no.
+   * En una privada por casa es el espejo de `unidades.suspendida_desde`. No es `suspension = 'SUSPENDIDO'` (spec 017).
+   */
+  @Column({ type: 'date', nullable: true })
+  suspendidoDesde!: string | null;
+
+  /** Spec 019: periodo (día 1) en que se reanudó; en ese periodo SUSPENDER cuenta como ventana de pago (`reanudadoVigente`). */
+  @Column({ type: 'date', nullable: true })
+  reanudadoPeriodo!: string | null;
 
   @Column({ type: 'text', nullable: true })
   motivoEstado!: string | null;
