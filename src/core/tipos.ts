@@ -1,6 +1,7 @@
 export type TipoTitular = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
 
-export type EstadoAdmin = 'activo' | 'sacado' | 'cancelado' | 'pendiente_activar';
+/** Spec 017 (D-8): `sacado` ya no existe; los sacados pasaron a `cancelado` con `motivo_estado = 'sacado'` (migración 1797275800000). */
+export type EstadoAdmin = 'activo' | 'cancelado' | 'pendiente_activar';
 
 export type EstadoCobranza = 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
 

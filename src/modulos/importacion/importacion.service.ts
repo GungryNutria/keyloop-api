@@ -8,7 +8,7 @@ import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular
 import { coincideEstatusExcel, estadoCobranza, estadoParaTotales, suspension } from '../../core/estado-cobranza';
 import { CONSERVAR, MotivoOmision, PlanHistorial, planearHistorial, rangoHistorial, validarHistorial } from '../../core/historial-pagos';
 import { compararMeses, Mes, normalizarMes, sumarMeses } from '../../core/meses';
-import { estadoAdminDesdeEstatus } from '../../core/precalculo-inovaccess';
+import { estadoAdminDesdeEstatus, motivoDesdeEstatus } from '../../core/precalculo-inovaccess';
 import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -53,10 +53,17 @@ interface PlanTitular {
 }
 /** Lo del archivo; `existenteId` es el vehículo de Keyloop con el que se emparejó (se completa, no se duplica). */
 interface PlanVehiculo { titular: string; marcaModelo: string | null; placas: string | null; existenteId: string | null; accion: Accion }
+/**
+ * `estadoAdmin` `sacado` solo llega en planes de vista previa anteriores a la spec 017; al confirmar se escribe como `cancelado`
+ * con motivo `sacado` (`adminDe`). `motivoEstado` (D-7): `sacado` con SACAR; nulo en lo demás (ausente en planes anteriores).
+ */
 interface PlanTag {
   numero: string; titular: string; placas: string | null; marcaModelo: string | null; pagadoHasta: string | null; estatus: string | null;
-  estadoAdmin: 'activo' | 'sacado' | 'cancelado'; accion: AccionTag;
+  estadoAdmin: 'activo' | 'cancelado' | 'sacado'; motivoEstado?: 'sacado' | null; accion: AccionTag;
 }
+/** Estado administrativo y motivo que escribe la confirmación (spec 017, D-7). */
+const adminDe = (t: PlanTag): { estadoAdmin: 'activo' | 'cancelado'; motivoEstado: 'sacado' | null } =>
+  t.estadoAdmin === 'sacado' ? { estadoAdmin: 'cancelado', motivoEstado: 'sacado' } : { estadoAdmin: t.estadoAdmin, motivoEstado: t.motivoEstado ?? null };
 /** `historial`: plan compacto de la hoja Historial (spec 015, D-8); ausente en las importaciones anteriores a la 015. */
 export interface Plan { calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[]; historial?: PlanHistorial | null }
 
@@ -424,7 +431,7 @@ export class ImportacionService {
       const vehiculoLiga = elegirVehiculo(vehiculosDelTitular, placas, marca) !== undefined;
       if (!placas && marca && !vehiculoLiga) avisa(f, 'marca_modelo', `La marca ${marca} no identifica un solo vehículo sin placas del titular: el TAG se importa sin vehículo.`);
 
-      const estadoAdminArchivo = estatus ? estadoAdminDesdeEstatus(estatus) : (previo?.estadoAdmin as 'activo' | 'sacado' | 'cancelado' | undefined) ?? 'activo';
+      const estadoAdminArchivo = estatus ? estadoAdminDesdeEstatus(estatus) : (previo?.estadoAdmin as 'activo' | 'cancelado' | undefined) ?? 'activo';
       const previoPagado = previo?.pagadoHasta?.slice(0, 7) ?? null;
       const cambiaCobro = previo !== undefined && (previoPagado !== pagadoHasta || previo.estadoAdmin !== estadoAdminArchivo);
       let accion: AccionTag;
@@ -432,10 +439,10 @@ export class ImportacionService {
       else if (cambiaCobro && tagsConCobros.has(previo.id)) accion = 'conservado'; // tiene cobros en Keyloop: manda Keyloop (P-OPC-7)
       else accion = !cambiaCobro && (previo.estatusExcel ?? null) === estatus && !(previo.vehiculoId === null && vehiculoLiga) ? 'sinCambios' : 'actualizada';
       const conservado = accion === 'conservado';
-      const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'sacado' | 'cancelado') : estadoAdminArchivo;
+      const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'cancelado') : estadoAdminArchivo;
       const pagadoFinal = conservado ? previoPagado : pagadoHasta;
       cuenta(f, accion);
-      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, accion });
+      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
       const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       const estadoKeyloop = estadoCobranza(entradaEstado);
@@ -581,7 +588,8 @@ export class ImportacionService {
     }
     const vehiculosPorTitular = new Map<string, Vehiculo[]>();
     for (const v of await this.m.find(Vehiculo, { where: { privadaId: this.privadaId, titularId: In([...idsTitular.values()]) } })) vehiculosPorTitular.set(v.titularId, [...(vehiculosPorTitular.get(v.titularId) ?? []), v]);
-    // 5. TAGs (llave natural: el número); un ESTATUS de SACAR o CANCELAR fija el estado administrativo.
+    // 5. TAGs (llave natural: el número); un ESTATUS de SACAR o CANCELAR fija el estado administrativo (spec 017, D-7: los dos
+    // `cancelado`; SACAR con motivo `sacado`). Con el mismo estado, el TAG conserva su motivo (p. ej. 'reposición') y solo toma el del archivo si no tenía.
     // El vehículo solo se llena si estaba vacío; un TAG con cobros en Keyloop conserva su pagado hasta y su estado.
     const vehiculoDe = (t: PlanTag, titularId: string): string | null =>
       elegirVehiculo(vehiculosPorTitular.get(titularId) ?? [], t.placas, t.marcaModelo)?.id ?? null;
@@ -593,20 +601,22 @@ export class ImportacionService {
     const porNumero = new Map(aActualizar.map((t) => [t.numero, t]));
     const nuevosConservados = cobrados.filter((c) => {
       const t = porNumero.get(c.numero) as PlanTag;
-      return (c.pagado_hasta?.slice(0, 7) ?? null) !== t.pagadoHasta || c.estado_admin !== t.estadoAdmin;
+      return (c.pagado_hasta?.slice(0, 7) ?? null) !== t.pagadoHasta || c.estado_admin !== adminDe(t).estadoAdmin;
     }).length;
     await lotes(plan.tags.filter((t) => t.accion === 'nueva' || t.accion === 'actualizada'), (parte) =>
       upsert(
         'tags',
-        ['empresa_id', 'privada_id', 'numero', 'titular_id', 'vehiculo_id', 'pagado_hasta', 'pagado_hasta_importado', 'estado_admin', 'estatus_excel', 'creado_por'],
+        ['empresa_id', 'privada_id', 'numero', 'titular_id', 'vehiculo_id', 'pagado_hasta', 'pagado_hasta_importado', 'estado_admin', 'motivo_estado', 'estatus_excel', 'creado_por'],
         parte.map((t) => {
           const titularId = idsTitular.get(t.titular) as string;
-          return [base.empresaId, base.privadaId, t.numero, titularId, vehiculoDe(t, titularId), t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.estadoAdmin, t.estatus, s.usuarioId];
+          const a = adminDe(t);
+          return [base.empresaId, base.privadaId, t.numero, titularId, vehiculoDe(t, titularId), t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.pagadoHasta ? `${t.pagadoHasta}-01` : null, a.estadoAdmin, a.motivoEstado, t.estatus, s.usuarioId];
         }),
         'privada_id, numero',
         // Se vuelve a mirar al confirmar: si el TAG ya tiene un ticket vigente (aunque la vista previa fuera anterior al cobro), no cambia su pagado hasta ni su estado (P-OPC-7).
         [
           ...['pagado_hasta', 'pagado_hasta_importado', 'estado_admin'].map((c) => `${c} = CASE WHEN ${CON_COBROS} THEN tags.${c} ELSE EXCLUDED.${c} END`),
+          `motivo_estado = CASE WHEN ${CON_COBROS} THEN tags.motivo_estado WHEN EXCLUDED.estado_admin = tags.estado_admin THEN COALESCE(tags.motivo_estado, EXCLUDED.motivo_estado) ELSE EXCLUDED.motivo_estado END`,
           'estatus_excel = EXCLUDED.estatus_excel', 'vehiculo_id = COALESCE(tags.vehiculo_id, EXCLUDED.vehiculo_id)',
         ],
       ),

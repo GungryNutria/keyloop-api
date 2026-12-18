@@ -119,7 +119,7 @@ export class CobroService {
       { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar },
     );
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
-      const motivo = t.estadoAdmin === 'sacado' ? 'SACADO' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
+      const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
       return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
     });
     const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
@@ -491,7 +491,7 @@ export class CobroService {
           ...base, ticketId: id,
           tagId: n ? n.nuevoId : l.tagId ?? null,
           unidadId: l.unidadId ?? null,
-          estadoAdminAnterior: n ? (n.anterior.estadoAdmin as 'activo' | 'sacado') : null,
+          estadoAdminAnterior: n ? (n.anterior.estadoAdmin as 'activo') : null,
           tipo: l.tipo, desdeMes: l.desdeMes ? primerDia(l.desdeMes) : null, hastaMes: l.hastaMes ? primerDia(l.hastaMes) : null,
           mesesCubiertos: l.mesesCubiertos ?? null, mesesCobrados: l.mesesCobrados ?? null, cicloId: l.cicloId ?? null, vigenteHasta: l.vigenteHasta ?? null,
           cantidad: l.cantidad, precioUnitarioCentavos: l.precioUnitarioCentavos, importeCentavos: l.importeCentavos,

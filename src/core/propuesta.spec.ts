@@ -31,10 +31,9 @@ describe('propuesta de cobro', () => {
     expect(items.map((i) => i.numero)).toEqual(['2']);
   });
 
-  it('excluye sin cobro, sacados, cancelados, pendientes y visitas (REQ-115, REQ-93)', () => {
+  it('excluye sin cobro, cancelados, pendientes y visitas (REQ-115, REQ-93)', () => {
     const items = proponerCobro(
       [
-        t('1', 'm', 'residente', '2026-11', { estadoAdmin: 'sacado' }),
         t('2', 'm', 'residente', '2026-11', { estadoAdmin: 'cancelado' }),
         t('3', 'm', 'residente', null, { estadoAdmin: 'pendiente_activar' }),
         t('4', 'm', 'personal_especial', null, { sinCobro: true }),

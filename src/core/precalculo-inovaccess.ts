@@ -17,12 +17,19 @@ export function pagadoHastaDesdeColumnas(columnas: Readonly<Record<string, numbe
   return sumarMeses(pagos[0][0], total - 1);
 }
 
-/** ESTATUS del Excel: SACAR → sacado, CANCELAR → cancelado; lo demás es activo (se guarda aparte como referencia). */
-export function estadoAdminDesdeEstatus(estatus: string): 'activo' | 'sacado' | 'cancelado' {
+/**
+ * ESTATUS del Excel: SACAR y CANCELAR → cancelado (spec 017, D-7: SACAR ya no es un estado); lo demás es activo (se guarda
+ * aparte como referencia). Lo que distingue a SACAR es el motivo: `motivoDesdeEstatus`.
+ */
+export function estadoAdminDesdeEstatus(estatus: string): 'activo' | 'cancelado' {
   const t = normalizarTexto(estatus);
-  if (t.startsWith('sacar')) return 'sacado';
-  if (t.startsWith('cancelar')) return 'cancelado';
+  if (t.startsWith('sacar') || t.startsWith('cancelar')) return 'cancelado';
   return 'activo';
+}
+
+/** Spec 017 (D-7): `motivo_estado` que fija el ESTATUS del Excel: `sacado` con SACAR; nulo con cualquier otro. */
+export function motivoDesdeEstatus(estatus: string): 'sacado' | null {
+  return normalizarTexto(estatus).startsWith('sacar') ? 'sacado' : null;
 }
 
 /** Clave para agrupar las filas de un mismo titular: nombre y teléfono normalizados [P]. */

@@ -30,9 +30,8 @@ const falla = (f: () => unknown): ErrorNegocio => {
 describe('casa (spec 008)', () => {
   const residente: TagEnCasa = { tipoTitular: 'residente', titularActivo: true, unidadId: 'U', sinCobro: false, estadoAdmin: 'activo' };
 
-  it('P-1: cubre solo TAGs con cobro, no cancelados, de residentes activos con casa y en por_unidad; los sacados también', () => {
+  it('P-1: cubre solo TAGs con cobro, no cancelados, de residentes activos con casa y en por_unidad', () => {
     expect(cubiertoPorCasa('por_unidad', residente)).toBe(true);
-    expect(cubiertoPorCasa('por_unidad', { ...residente, estadoAdmin: 'sacado' })).toBe(true);
     expect(cubiertoPorCasa('por_unidad', { ...residente, estadoAdmin: 'pendiente_activar' })).toBe(true);
     expect(cubiertoPorCasa('por_tag', residente)).toBe(false);
     expect(cubiertoPorCasa('por_unidad', { ...residente, tipoTitular: 'proveedor' })).toBe(false);

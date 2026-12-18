@@ -51,14 +51,14 @@ export async function filasPorTag(m: EntityManager, privadaId: string, inicio: F
 
 /**
  * `por_unidad` (D-8): una fila por casa con TAGs que cubre su cuota (la regla de `CUBIERTOS`/`cubiertoPorCasa`: titular residente
- * activo con casa, TAG no cancelado y con cobro). Entra si alguno está `activo`; si no, se informa como `pendiente_activar` o
- * `sacado`. Pagado al inicio de M: el `pagado_hasta_anterior` del primer renglón `cuota_unidad` vigente en la ventana o el
+ * activo con casa, TAG no cancelado y con cobro). Entra si alguno está `activo`; si no, se informa como `pendiente_activar` (spec
+ * 017: ya no hay `sacado`, así que `excluidos.sacado` queda en 0). Pagado al inicio de M: el `pagado_hasta_anterior` del primer renglón `cuota_unidad` vigente en la ventana o el
  * `unidades.pagado_hasta` actual.
  */
 export async function filasPorCasa(m: EntityManager, privadaId: string, inicio: Fecha, fin: Fecha, tz: string): Promise<FilaLeida[]> {
   const filas: { id: string; clave: string; estado_admin: EstadoAdmin; pagado_inicio: string | null }[] = await m.query(
     `SELECT u.id, u.clave,
-       CASE WHEN bool_or(g.estado_admin = 'activo') THEN 'activo' WHEN bool_or(g.estado_admin = 'pendiente_activar') THEN 'pendiente_activar' ELSE 'sacado' END AS estado_admin,
+       CASE WHEN bool_or(g.estado_admin = 'activo') THEN 'activo' ELSE 'pendiente_activar' END AS estado_admin,
        (CASE WHEN v.unidad_id IS NOT NULL THEN v.anterior ELSE u.pagado_hasta END)::text AS pagado_inicio
      FROM unidades u
      JOIN titulares ti ON ti.unidad_id = u.id AND ti.privada_id = $1 AND ti.tipo = 'residente' AND ti.estado = 'activo'

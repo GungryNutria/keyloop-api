@@ -1,3 +1,4 @@
+import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
 
 describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-72, REQ-86)', () => {
@@ -226,13 +227,22 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
     expect(por(f, '10000781')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'anulación' });
   });
 
-  it('un TAG sacado que se repuso vuelve a SACADO al anular', async () => {
-    expect((await e.api('super.norte').post(`${V}/tags/${tag('10000010')}/estado`, { accion: 'sacar', motivo: 'Lo sacaron' })).status).toBe(200);
+  it('spec 017, D-6: anular la reposición de un TAG que estaba sacado lo devuelve a cancelado con motivo sacado (no a SACADO)', async () => {
     const t = await reponer(e.ids.titulares.jardines, tag('10000010'), '10000021');
+    // Una reposición hecha antes de la 017 sobre un TAG sacado: su renglón guarda 'sacado' (la migración no toca esa historia).
+    const db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+    try {
+      expect((await db.query("UPDATE ticket_renglones SET estado_admin_anterior = 'sacado' WHERE ticket_id = $1 AND tipo = 'reposicion'", [t.id])).rowCount).toBe(1);
+    } finally {
+      await db.end();
+    }
     const s = await solicitar(t.id);
-    expect(s.body.regresos[0]).toMatchObject({ numero: '10000010', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'sacado' });
+    expect(s.body.regresos[0]).toMatchObject({ numero: '10000010', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'cancelado' });
     expect((await aprobar(s.body.solicitudId)).status).toBe(200);
-    expect(por(await ficha(e.ids.titulares.jardines), '10000010')).toMatchObject({ estadoAdmin: 'sacado', bajaEn: null });
+    const f = por(await ficha(e.ids.titulares.jardines), '10000010');
+    expect(f).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'sacado', noReactivable: null });
+    expect(f.bajaEn).toEqual(expect.any(String));
   });
 
   it('REQ-72: no se anula un ticket cuyo TAG creado ya se cobró o se repuso en otro ticket vigente: 409 ANULAR_POSTERIOR_PRIMERO', async () => {

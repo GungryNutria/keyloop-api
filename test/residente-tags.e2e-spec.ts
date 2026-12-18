@@ -58,14 +58,12 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     ]);
   });
 
-  it('un TAG cancelado no sale en la lista ni en el detalle; uno sacado sí', async () => {
+  it('un TAG cancelado no sale en la lista ni en el detalle (spec 017: ya no hay sacados)', async () => {
     const r = await e.admin.query("UPDATE tags SET estado_admin = 'cancelado' WHERE numero = '10000006' RETURNING id");
-    await e.admin.query("UPDATE tags SET estado_admin = 'sacado' WHERE numero = '10000002'");
     const { body } = await api(maria).get(`${R}/inicio`);
     expect(body.tags.map((t: { numero: string }) => t.numero)).toEqual(['10000002', '10000001']);
-    expect(body.tags[0].estadoAdmin).toBe('sacado');
+    expect(body.tags.map((t: { estadoAdmin: string }) => t.estadoAdmin)).toEqual(['activo', 'activo']);
     expect((await api(maria).get(`${R}/tags/${r.rows[0].id}`)).status).toBe(404);
-    await e.admin.query("UPDATE tags SET estado_admin = 'activo' WHERE numero = '10000002'");
   });
 
   it('detalle: unidad, estado y los 3 últimos pagos de tickets vigentes, sin montos', async () => {

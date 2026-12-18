@@ -16,8 +16,11 @@ export class RegresoDto {
    * administrativo que tenía antes de la reposición (y a su pagado hasta).
    */
   efecto!: 'regresa_pagado' | 'se_cancela' | 'vuelve_a_estado';
-  /** El estado administrativo en que queda el TAG (`cancelado` en `se_cancela`; `activo` o `sacado` en `vuelve_a_estado`); nulo en `regresa_pagado`. */
-  estadoAdminNuevo!: 'activo' | 'sacado' | 'cancelado' | null;
+  /**
+   * El estado administrativo en que queda el TAG (`cancelado` en `se_cancela`; en `vuelve_a_estado`, `activo` o, si estaba
+   * sacado al reponerse, `cancelado` con motivo `sacado`: spec 017, D-6); nulo en `regresa_pagado`.
+   */
+  estadoAdminNuevo!: 'activo' | 'cancelado' | null;
 }
 
 export class SolicitudCreadaDto {
