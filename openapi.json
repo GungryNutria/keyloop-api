@@ -3030,6 +3030,118 @@
         ]
       }
     },
+    "/api/v1/residente/adeudo": {
+      "get": {
+        "operationId": "ResidentePagosController_adeudo_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdeudoResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ResidentePagos"
+        ]
+      }
+    },
+    "/api/v1/residente/tickets": {
+      "get": {
+        "operationId": "ResidentePagosController_tickets_v1",
+        "parameters": [
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaTicketsResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ResidentePagos"
+        ]
+      }
+    },
+    "/api/v1/residente/tickets/{id}/pdf": {
+      "get": {
+        "operationId": "ResidentePagosController_pdf_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "formato",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "80mm",
+                "carta"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ResidentePagos"
+        ]
+      }
+    },
     "/api/v1/gastos": {
       "post": {
         "operationId": "GastosController_crear_v1",
@@ -3600,8 +3712,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario",
-              "sistema"
+              "sistema",
+              "usuario"
             ]
           },
           "autorizoId": {
@@ -5381,8 +5493,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario",
-              "sistema"
+              "sistema",
+              "usuario"
             ]
           },
           "usuario": {
@@ -5710,8 +5822,8 @@
             "type": "string",
             "enum": [
               "residente",
-              "usuario",
-              "sistema"
+              "sistema",
+              "usuario"
             ]
           },
           "accion": {
@@ -8716,6 +8828,15 @@
             "type": "string",
             "nullable": true
           },
+          "suspendido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SuspendidoDto"
+              }
+            ]
+          },
           "sinCobro": {
             "type": "boolean"
           },
@@ -8738,6 +8859,7 @@
           "pagadoHasta",
           "venceEl",
           "suspendeEl",
+          "suspendido",
           "sinCobro",
           "vehiculo"
         ]
@@ -8848,6 +8970,15 @@
             "type": "string",
             "nullable": true
           },
+          "suspendido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SuspendidoDto"
+              }
+            ]
+          },
           "sinCobro": {
             "type": "boolean"
           },
@@ -8880,6 +9011,7 @@
           "pagadoHasta",
           "venceEl",
           "suspendeEl",
+          "suspendido",
           "sinCobro",
           "vehiculo",
           "unidad",
@@ -9018,6 +9150,143 @@
         },
         "required": [
           "contrasena"
+        ]
+      },
+      "ConceptoAdeudoDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "mensual",
+              "cuota_unidad"
+            ]
+          },
+          "tagId": {
+            "type": "string",
+            "nullable": true
+          },
+          "numero": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "desdeMes": {
+            "type": "string"
+          },
+          "hastaMes": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          },
+          "precioUnitarioCentavos": {
+            "type": "number"
+          },
+          "importeCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "tagId",
+          "numero",
+          "unidad",
+          "desdeMes",
+          "hastaMes",
+          "meses",
+          "precioUnitarioCentavos",
+          "importeCentavos"
+        ]
+      },
+      "AdeudoResidenteDto": {
+        "type": "object",
+        "properties": {
+          "conceptos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConceptoAdeudoDto"
+            }
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          },
+          "ivaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "conceptos",
+          "subtotalCentavos",
+          "ivaCentavos",
+          "totalCentavos"
+        ]
+      },
+      "TicketResidenteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "vigente",
+              "anulado"
+            ]
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "metodo": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "estado",
+          "fecha",
+          "metodo",
+          "totalCentavos"
+        ]
+      },
+      "PaginaTicketsResidenteDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketResidenteDto"
+            }
+          },
+          "cantidad": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "cantidad",
+          "pagina",
+          "tamano"
         ]
       },
       "CrearGastoDto": {
