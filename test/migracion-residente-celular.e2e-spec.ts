@@ -32,7 +32,8 @@ describe('migraciones residente-celular y residente-sesion-web (spec 020, AC-4)'
   const estructura = async () => {
     const columnas = (await db.query(
       `SELECT table_name || '.' || column_name AS c FROM information_schema.columns
-       WHERE table_name IN ('cuentas_residente', 'codigos_residente', 'sesiones_residente') AND column_name IN ('correo', 'celular', 'canal', 'expira_en') ORDER BY 1`,
+       WHERE (table_name IN ('cuentas_residente', 'codigos_residente') AND column_name IN ('correo', 'celular'))
+          OR (table_name = 'sesiones_residente' AND column_name IN ('canal', 'expira_en')) ORDER BY 1`,
     )).rows.map((f: { c: string }) => f.c);
     const indices = (await db.query("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'titulares_%_residente' ORDER BY 1")).rows.map((f: { indexname: string }) => f.indexname);
     const funciones = (await db.query(
