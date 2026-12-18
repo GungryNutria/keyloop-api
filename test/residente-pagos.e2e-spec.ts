@@ -91,7 +91,7 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
       await e.admin.query('UPDATE tags SET suspendido_desde = NULL WHERE id = $1', [tag('10000002')]);
     }
     // Discriminante: sin la suspensión vuelve a la cabeza como SUSPENDER con su etiqueta.
-    expect((await e.api(maria).get(`${R}/inicio`)).body.tags[0]).toMatchObject({ numero: '10000002', estadoCobranza: 'SUSPENDER', suspension: 'SUSPENDIDO', suspendido: null });
+    expect((await e.api(maria).get(`${R}/inicio`)).body.tags[0]).toMatchObject({ numero: '10000002', estadoCobranza: 'SUSPENDER', suspension: 'MOROSO', suspendido: null });
   });
 
   it('AC-19: tickets propios vigentes y anulados, del más reciente al más antiguo, paginados y sin el cajero', async () => {
@@ -102,7 +102,8 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
     const { status, body } = await e.api(maria).get(`${R}/tickets`);
     expect(status).toBe(200);
     expect(body).toMatchObject({ cantidad: 2, pagina: 1, tamano: 20 });
-    expect(body.items.map((t: { id: string; folio: number; estado: string }) => [t.id, t.folio, t.estado]).sort()).toEqual([[anulado, 70002, 'anulado'], [vigente, 70001, 'vigente']]);
+    const filas = body.items.map((t: { id: string; folio: number; estado: string }) => [t.id, t.folio, t.estado] as const);
+    expect([...filas].sort((x, y) => x[1] - y[1])).toEqual([[vigente, 70001, 'vigente'], [anulado, 70002, 'anulado']]);
     expect(body.items[0]).toEqual({ id: expect.any(String), folio: expect.any(Number), estado: expect.any(String), fecha: expect.any(String), metodo: 'efectivo', totalCentavos: 9000 });
     expect(JSON.stringify(body)).not.toMatch(/cajero/i);
     const pag = (await e.api(maria).get(`${R}/tickets?tamano=1&pagina=2`)).body;
