@@ -86,20 +86,22 @@ export function suspension(e: EntradaEstado): Suspension | null {
 }
 
 /**
- * Estatus del Excel de importación (REQ-101) que equivale a lo que calcula Keyloop (spec 017, D-3). El Excel de la
- * operación usa MOROSO para la etiqueta "2 cortes o más" y Keyloop usa MOROSO del enum para la ventana D + 1 .. D + N
- * ("Por pagar"): MOROSO del Excel coincide con cualquiera de los dos. SUSPENDER del Excel sigue coincidiendo con todo
- * SUSPENDER (así no aparecen diferencias nuevas con los archivos de antes). OK y AVISAR, igual que antes.
+ * Estatus del Excel de importación (REQ-101) que equivale a lo que calcula Keyloop (spec 017). El MOROSO del Excel es la
+ * etiqueta "Moroso" de la operación, que desde la decisión del Chief del 2026-12-18 es cualquier corte sin pagar; Keyloop
+ * usa MOROSO del enum para la ventana D + 1 .. D + N ("Por pagar"): MOROSO del Excel coincide con ese MOROSO o con
+ * cualquier SUSPENDER (Suspendido o Moroso por `suspension`). SUSPENDER del Excel sigue coincidiendo con todo SUSPENDER
+ * (así no aparecen diferencias nuevas con los archivos de antes). OK y AVISAR, igual que antes. La etiqueta ya no decide
+ * (se conserva el parámetro para no cambiar a los llamadores).
  */
-export function coincideEstatusExcel(estatus: string, estado: EstadoCobranza, etiqueta: Suspension | null): boolean {
-  if (estatus === 'MOROSO') return estado === 'MOROSO' || etiqueta === 'MOROSO';
+export function coincideEstatusExcel(estatus: string, estado: EstadoCobranza, _etiqueta: Suspension | null): boolean {
+  if (estatus === 'MOROSO') return estado === 'MOROSO' || estado === 'SUSPENDER';
   return estatus === estado;
 }
 
 /**
  * Columna de `diferenciasEstatus.totales.keyloop` en la que cuenta un TAG: la del ESTATUS del Excel si coincide con él
- * (`coincideEstatusExcel`) y, si no, su `estadoCobranza`. Así los totales cuadran con `porTag`: un Moroso de Keyloop
- * (SUSPENDER con etiqueta MOROSO) que el Excel marca MOROSO cuenta en MOROSO y no aparece como diferencia en los totales.
+ * (`coincideEstatusExcel`) y, si no, su `estadoCobranza`. Así los totales cuadran con `porTag`: un TAG en SUSPENDER
+ * (cualquier corte) que el Excel marca MOROSO cuenta en MOROSO y no aparece como diferencia en los totales.
  */
 export function estadoParaTotales(estatus: string | null, estado: EstadoCobranza, etiqueta: Suspension | null): string {
   return estatus !== null && coincideEstatusExcel(estatus, estado, etiqueta) ? estatus : estado;

@@ -133,7 +133,11 @@ export class BusquedaService {
     return this.completar(elegidos);
   }
 
-  /** Titulares de la privada activa con al menos un TAG activo con esa etiqueta hoy (en la zona de la privada). */
+  /**
+   * Titulares de la privada activa con al menos un TAG activo hoy (en la zona de la privada) en el estado pedido:
+   * `moroso` = cualquier SUSPENDER (desde el primer corte; decisión del Chief del 2026-12-18), `suspendido` (alias
+   * deprecado) = solo la etiqueta SUSPENDIDO (primer corte).
+   */
   private async titularesEnEstado(estado: EstadoBusqueda): Promise<string[]> {
     const m = this.contexto.manager();
     const p = this.contexto.sesion().privadaActivaId as string;
@@ -141,8 +145,8 @@ export class BusquedaService {
     const etiqueta = sqlSuspension({ pagadoHasta: 'g.pagado_hasta', sinCobro: 'g.sin_cobro', hoy: '$2::date', gracia: 'pr.meses_gracia', aviso: 'pr.dias_aviso', dia: 'pr.dia_inicio_periodo', diasPagar: 'pr.dias_para_pagar' });
     const filas: { titular_id: string }[] = await m.query(
       `SELECT DISTINCT g.titular_id FROM tags g JOIN privadas pr ON pr.id = g.privada_id
-       WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND (${etiqueta}) = $3`,
-      [p, ce.hoy, estado === 'moroso' ? 'MOROSO' : 'SUSPENDIDO'],
+       WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND (${etiqueta}) = ANY ($3::text[])`,
+      [p, ce.hoy, estado === 'moroso' ? ['SUSPENDIDO', 'MOROSO'] : ['SUSPENDIDO']],
     );
     return filas.map((f) => f.titular_id);
   }

@@ -85,15 +85,17 @@ describe('spec 017, D-3: suspension (SUSPENDIDO / MOROSO)', () => {
   });
 });
 
-describe('spec 017, D-3: coincideEstatusExcel (diferencias de la importación, REQ-101)', () => {
+describe('spec 017: coincideEstatusExcel (diferencias de la importación, REQ-101; Moroso = cualquier corte)', () => {
   const casos: [string, EstadoCobranza, Suspension | null, boolean][] = [
     ['OK', 'OK', null, true],
     ['OK', 'AVISAR', null, false],
     ['AVISAR', 'AVISAR', null, true],
     ['MOROSO', 'MOROSO', null, true], // Por pagar (ventana D + 1 .. D + N)
     ['MOROSO', 'SUSPENDER', 'MOROSO', true], // 2 cortes o más
-    ['MOROSO', 'SUSPENDER', 'SUSPENDIDO', false],
+    ['MOROSO', 'SUSPENDER', 'SUSPENDIDO', true], // 1er corte: también Moroso (decisión del Chief, 2026-12-18)
     ['MOROSO', 'OK', null, false],
+    ['MOROSO', 'AVISAR', null, false],
+    ['MOROSO', 'SIN_PAGO', null, false],
     ['SUSPENDER', 'SUSPENDER', 'SUSPENDIDO', true],
     ['SUSPENDER', 'SUSPENDER', 'MOROSO', true], // igual que antes del cambio: no aparecen diferencias nuevas
     ['SUSPENDER', 'MOROSO', null, false],
@@ -108,7 +110,8 @@ describe('spec 017, D-3: estadoParaTotales (totales de diferenciasEstatus cohere
   const casos: [string | null, EstadoCobranza, Suspension | null, string][] = [
     ['MOROSO', 'SUSPENDER', 'MOROSO', 'MOROSO'], // coincide: cuenta en la columna del Excel
     ['MOROSO', 'MOROSO', null, 'MOROSO'],
-    ['MOROSO', 'SUSPENDER', 'SUSPENDIDO', 'SUSPENDER'], // diferencia: su estado
+    ['MOROSO', 'SUSPENDER', 'SUSPENDIDO', 'MOROSO'], // 1er corte: también coincide
+    ['MOROSO', 'AVISAR', null, 'AVISAR'], // diferencia: su estado
     ['SUSPENDER', 'SUSPENDER', 'MOROSO', 'SUSPENDER'],
     ['OK', 'AVISAR', null, 'AVISAR'],
     ['SACAR', 'OK', null, 'OK'], // no comparable
@@ -119,7 +122,7 @@ describe('spec 017, D-3: estadoParaTotales (totales de diferenciasEstatus cohere
   });
 
   it('sin diferencias por TAG, los totales de Keyloop de las columnas comparables son los del Excel', () => {
-    const tags: [string, EstadoCobranza, Suspension | null][] = [['MOROSO', 'SUSPENDER', 'MOROSO'], ['MOROSO', 'MOROSO', null], ['SUSPENDER', 'SUSPENDER', 'SUSPENDIDO'], ['OK', 'OK', null]];
+    const tags: [string, EstadoCobranza, Suspension | null][] = [['MOROSO', 'SUSPENDER', 'MOROSO'], ['MOROSO', 'SUSPENDER', 'SUSPENDIDO'], ['MOROSO', 'MOROSO', null], ['SUSPENDER', 'SUSPENDER', 'SUSPENDIDO'], ['OK', 'OK', null]];
     expect(tags.every(([x, e, s]) => coincideEstatusExcel(x, e, s))).toBe(true);
     const contar = (xs: string[]) => xs.reduce<Record<string, number>>((a, x) => ({ ...a, [x]: (a[x] ?? 0) + 1 }), {});
     expect(contar(tags.map(([x, e, s]) => estadoParaTotales(x, e, s)))).toEqual(contar(tags.map(([x]) => x)));
