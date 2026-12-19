@@ -42,7 +42,7 @@ class VariablesEntorno {
   @IsIn(['registro', 'whatsapp'])
   CODIGO_MODO?: 'registro' | 'whatsapp';
 
-  /** Token de la Cloud API de WhatsApp (secreto: solo en Coolify, nunca en el repo). */
+  /** Token de la Cloud API de WhatsApp (secreto: solo en Coolify, nunca en el repo). Con WHATSAPP_NUMERO_ID se carga aunque CODIGO_MODO no sea whatsapp. */
   @IsOptional()
   @Matches(/^\S+$/, { message: 'no debe llevar espacios' })
   WHATSAPP_TOKEN?: string;
@@ -52,7 +52,7 @@ class VariablesEntorno {
   @Matches(/^\d+$/, { message: 'debe ser el id numérico del número de WhatsApp' })
   WHATSAPP_NUMERO_ID?: string;
 
-  /** Nombre de la plantilla de autenticación aprobada por Meta. */
+  /** Nombre de la plantilla de autenticación aprobada por Meta (la del código del residente). */
   @IsOptional()
   @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
   WHATSAPP_PLANTILLA?: string;
@@ -66,6 +66,21 @@ class VariablesEntorno {
   @IsOptional()
   @Matches(/^v\d+\.\d+$/, { message: 'debe ser una versión como v21.0' })
   WHATSAPP_VERSION?: string;
+
+  /** Recordatorios de pago por WhatsApp (spec 021): `apagado` por omisión, `registro` (al log; nunca en producción) o `whatsapp`. */
+  @IsOptional()
+  @IsIn(['apagado', 'registro', 'whatsapp'])
+  RECORDATORIOS_MODO?: 'apagado' | 'registro' | 'whatsapp';
+
+  /** Plantilla de utilidad aprobada por Meta para el aviso "por vencer" (spec 021, aviso 1). */
+  @IsOptional()
+  @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
+  WHATSAPP_PLANTILLA_VENCE?: string;
+
+  /** Plantilla de utilidad aprobada por Meta para el aviso "tienes hasta el día N" (spec 021, aviso 2). */
+  @IsOptional()
+  @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
+  WHATSAPP_PLANTILLA_PLAZO?: string;
 
   /** Sesión web del residente (spec 020, Q3): días sin uso antes de vencer (por omisión 7). */
   @IsOptional()
@@ -99,8 +114,13 @@ export interface Config {
   residentesHabilitado: boolean;
   /** Cómo llega el código de acceso; en producción solo `whatsapp` o nulo (sin proveedor). */
   codigoModo: 'registro' | 'whatsapp' | null;
-  /** Datos de la Cloud API de WhatsApp; nulo si `codigoModo` no es `whatsapp`. */
+  /** Datos de la Cloud API de WhatsApp; no nulo si WHATSAPP_TOKEN y WHATSAPP_NUMERO_ID están definidas (spec 021), sin importar `codigoModo`. */
   whatsapp: ConfigWhatsapp | null;
+  /**
+   * Recordatorios de pago (spec 021). `cargarConfig` siempre lo llena; es opcional solo para que los `Config` armados a
+   * mano en pruebas sigan valiendo (sin él, los recordatorios cuentan como apagados).
+   */
+  recordatorios?: ConfigRecordatorios;
   /** Vencimiento de la sesión web del residente, en días (spec 020, Q3: 7 sin uso y 30 de vida máxima). */
   residenteSesion: { inactividadDias: number; vidaMaximaDias: number };
   /** Saltos de proxy de confianza (`trust proxy`). */
@@ -110,12 +130,21 @@ export interface Config {
 export interface ConfigWhatsapp {
   token: string;
   numeroId: string;
-  plantilla: string;
+  /** Plantilla del código del residente; CODIGO_MODO=whatsapp la exige. */
+  plantilla?: string;
   idioma: string;
   version: string;
 }
 
+export interface ConfigRecordatorios {
+  modo: 'apagado' | 'registro' | 'whatsapp';
+  /** Plantillas de los avisos 1 y 2; RECORDATORIOS_MODO=whatsapp exige las dos. */
+  plantillaVence: string | null;
+  plantillaPlazo: string | null;
+}
+
 const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
+const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
 
 /** Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. */
 export function cargarConfig(env: NodeJS.ProcessEnv): Config {
@@ -133,6 +162,13 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
   if (vars.APP_ENV === 'production' && habilitado && !whatsapp) {
     problemas.push('RESIDENTES_HABILITADO: en producción exige CODIGO_MODO=whatsapp y las variables WHATSAPP_*');
   }
+  // Spec 021 (AC-12): los recordatorios en el log son solo de desarrollo; por WhatsApp no arrancan sin credenciales ni plantillas.
+  const recordatoriosModo = vars.RECORDATORIOS_MODO ?? 'apagado';
+  if (vars.APP_ENV === 'production' && recordatoriosModo === 'registro') {
+    problemas.push('RECORDATORIOS_MODO: el modo "registro" escribe los avisos en el log y no se permite en producción');
+  }
+  const faltanRecordatorios = RECORDATORIOS_REQUERIDAS.filter((v) => !vars[v]);
+  if (recordatoriosModo === 'whatsapp' && faltanRecordatorios.length > 0) problemas.push(`${faltanRecordatorios.join(', ')}: RECORDATORIOS_MODO=whatsapp las exige`);
   const inactividadDias = Number(vars.RESIDENTE_SESION_INACTIVIDAD_DIAS ?? 7);
   const vidaMaximaDias = Number(vars.RESIDENTE_SESION_VIDA_MAXIMA_DIAS ?? 30);
   if (inactividadDias > vidaMaximaDias) problemas.push('RESIDENTE_SESION_INACTIVIDAD_DIAS: no puede ser mayor que RESIDENTE_SESION_VIDA_MAXIMA_DIAS');
@@ -148,15 +184,21 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
     sesionVidaMaximaHoras: Number(vars.SESION_VIDA_MAXIMA_HORAS ?? 14),
     residentesHabilitado: habilitado,
     codigoModo: vars.APP_ENV === 'production' ? (whatsapp ? 'whatsapp' : null) : (vars.CODIGO_MODO ?? 'registro'),
-    whatsapp: whatsapp
-      ? {
-          token: vars.WHATSAPP_TOKEN as string,
-          numeroId: vars.WHATSAPP_NUMERO_ID as string,
-          plantilla: vars.WHATSAPP_PLANTILLA as string,
-          idioma: vars.WHATSAPP_IDIOMA ?? 'es_MX',
-          version: vars.WHATSAPP_VERSION ?? 'v21.0',
-        }
-      : null,
+    whatsapp:
+      vars.WHATSAPP_TOKEN && vars.WHATSAPP_NUMERO_ID
+        ? {
+            token: vars.WHATSAPP_TOKEN,
+            numeroId: vars.WHATSAPP_NUMERO_ID,
+            ...(vars.WHATSAPP_PLANTILLA ? { plantilla: vars.WHATSAPP_PLANTILLA } : {}),
+            idioma: vars.WHATSAPP_IDIOMA ?? 'es_MX',
+            version: vars.WHATSAPP_VERSION ?? 'v21.0',
+          }
+        : null,
+    recordatorios: {
+      modo: recordatoriosModo,
+      plantillaVence: vars.WHATSAPP_PLANTILLA_VENCE ?? null,
+      plantillaPlazo: vars.WHATSAPP_PLANTILLA_PLAZO ?? null,
+    },
     residenteSesion: { inactividadDias, vidaMaximaDias },
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
   };
