@@ -13,7 +13,7 @@ const PRIVADA = {
 function leer(modo: 'apagado' | 'registro' | 'whatsapp') {
   const m = { findOneByOrFail: jest.fn(async () => PRIVADA), existsBy: jest.fn(async () => false) };
   const contexto = { manager: () => m, sesion: () => ({ privadaActivaId: 'priv-1', empresaId: 'emp-1' }) };
-  const config = { keyloopHoy: '2026-12-05', recordatorios: { modo, plantillaVence: null, plantillaPlazo: null } } as unknown as Config;
+  const config = { keyloopHoy: '2026-12-05', recordatorios: { modo, plantillaVence: null, plantillaVenceConAdeudo: null, plantillaPlazo: null } } as unknown as Config;
   return new ConfiguracionService(contexto as unknown as ContextoSolicitud, {} as BitacoraService, config).leer();
 }
 

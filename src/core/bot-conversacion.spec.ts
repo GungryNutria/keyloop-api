@@ -27,10 +27,10 @@ describe('conversar (spec 022, T-1)', () => {
       expect(conversar(p2.conversacion, texto('hola'), [], despues(REAVISO_SIN_REGISTRO_MS)).respuestas).toHaveLength(1);
     });
 
-    it('AC-13: ninguno con el bot encendido: «Por ahora los trámites de <privada>…» una vez cada 24 h, sin efecto (ni BAJA) y sin tocar el estado', () => {
+    it('AC-13: ninguno con el bot encendido: «Por ahora los trámites de <privada>…» una vez cada 24 h, sin efecto (salvo BAJA, N-a) y sin tocar el estado', () => {
       const previa = en({ estado: 'menu', titularId: 'a' });
       const apagados = [t('a', { botActivo: false, privadaNombre: 'Demo Sur' })];
-      const p1 = conversar(previa, texto('BAJA'), apagados, AHORA);
+      const p1 = conversar(previa, texto('hola'), apagados, AHORA);
       expect(p1).toEqual({
         conversacion: { ...previa, apagadoAvisadoEn: AHORA.toISOString() }, efecto: null, apagado: true,
         respuestas: [{ tipo: 'texto', texto: 'Por ahora los trámites de Demo Sur no se hacen por aquí. Acude a la caja de tu privada.' }],
@@ -42,6 +42,20 @@ describe('conversar (spec 022, T-1)', () => {
       expect(conversar(p1.conversacion, texto('hola'), apagados, despues(REAVISO_SIN_REGISTRO_MS)).respuestas).toHaveLength(1);
       const dos = conversar(CONVERSACION_NUEVA, texto('hola'), [t('a', { botActivo: false, privadaNombre: 'Demo Sur' }), t('b', { botActivo: false, privadaNombre: 'Demo Norte' })], AHORA);
       expect(dos.respuestas[0]).toMatchObject({ texto: expect.stringContaining('los trámites de Demo Sur y Demo Norte no') });
+    });
+
+    it('A5/A6: el reaviso de «no registrado» y de «bot apagado» es a las 24 h exactas: 23 h 59 min no reavisa, 24 h sí', () => {
+      expect(REAVISO_SIN_REGISTRO_MS).toBe(24 * 3600_000);
+      const casi = despues(23 * 3600_000 + 59 * 60_000);
+      const dia = despues(24 * 3600_000);
+      const sinRegistro = conversar(CONVERSACION_NUEVA, texto('hola'), [], AHORA).conversacion;
+      expect([conversar(sinRegistro, texto('hola'), [], casi).respuestas.length, conversar(sinRegistro, texto('hola'), [], dia).respuestas.length]).toEqual([0, 1]);
+      const apagados = [t('a', { botActivo: false })];
+      const apagado = conversar(CONVERSACION_NUEVA, texto('hola'), apagados, AHORA).conversacion;
+      expect(apagado.apagadoAvisadoEn).toBe(AHORA.toISOString());
+      const otraVez = conversar(apagado, texto('hola'), apagados, dia);
+      expect([conversar(apagado, texto('hola'), apagados, casi).respuestas.length, otraVez.respuestas.length]).toEqual([0, 1]);
+      expect(otraVez.conversacion.apagadoAvisadoEn).toBe(dia.toISOString());
     });
 
     it('con el bot encendido el paso nunca es "apagado"', () => {
@@ -170,11 +184,11 @@ describe('conversar (spec 022, T-1)', () => {
   });
 
   describe('BAJA (o STOP) y ALTA', () => {
-    it('cambian los avisos de todos los titulares con bot encendido, también con el bot callado', () => {
+    it('BAJA da de baja a TODOS los titulares del celular (N-a); ALTA solo a los del bot encendido; también con el bot callado', () => {
       const tit = [t('a'), t('b'), t('c', { botActivo: false })];
       const callado = en({ estado: 'con_oficina', titularId: 'a', calladoHasta: despues(3600_000).toISOString() });
       const baja = conversar(callado, texto('baja'), tit, AHORA);
-      expect(baja.efecto).toEqual({ tipo: 'avisos', acepta: false, titularIds: ['a', 'b'] });
+      expect(baja.efecto).toEqual({ tipo: 'avisos', acepta: false, titularIds: ['a', 'b', 'c'] });
       expect(baja.respuestas).toEqual([{ tipo: 'botones', texto: TEXTO.baja, botones: [{ id: OPCION.menu, titulo: 'Menú' }] }]);
       expect(baja.conversacion.estado).toBe('con_oficina');
       const alta = conversar(CONVERSACION_NUEVA, texto('ALTA'), tit, AHORA);
@@ -186,6 +200,18 @@ describe('conversar (spec 022, T-1)', () => {
       for (const x of ['STOP', 'Baja.', 'baja!', ' BAJA ', '¡Bája!', 'stop.']) expect([x, conversar(CONVERSACION_NUEVA, texto(x), [t('a')], AHORA).efecto]).toEqual([x, { tipo: 'avisos', acepta: false, titularIds: ['a'] }]);
       for (const x of ['Alta.', 'ALTA!']) expect(conversar(CONVERSACION_NUEVA, texto(x), [t('a')], AHORA).efecto).toMatchObject({ acepta: true });
       for (const x of ['dar de baja', 'bajas', 'stopp']) expect([x, conversar(en({ estado: 'menu', titularId: 'a' }), texto(x), [t('a')], AHORA).efecto]).toEqual([x, null]);
+    });
+
+    it('N-a: con el bot apagado en todas sus privadas, BAJA o STOP se aplican a todos y se confirman (sin menú), sin tocar la conversación', () => {
+      const previa = en({ estado: 'menu', titularId: 'a', apagadoAvisadoEn: AHORA.toISOString() });
+      const apagados = [t('a', { botActivo: false }), t('b', { botActivo: false, privadaNombre: 'Demo Sur' })];
+      for (const x of ['BAJA', 'stop.']) {
+        expect(conversar(previa, texto(x), apagados, despues(60_000))).toEqual({
+          conversacion: previa, respuestas: [{ tipo: 'texto', texto: 'Listo, ya no te mando avisos de pago a este número.' }], efecto: { tipo: 'avisos', acepta: false, titularIds: ['a', 'b'] }, apagado: true,
+        });
+      }
+      // ALTA no: sigue el silencio de AC-13.
+      expect(conversar(previa, texto('ALTA'), apagados, despues(60_000))).toEqual({ conversacion: previa, respuestas: [], efecto: null, apagado: true });
     });
 
     it('ALTA con los avisos de la privada apagados: se guarda igual y se le dice', () => {

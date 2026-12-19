@@ -1,4 +1,6 @@
 import type { PropuestaDto, PropuestaRenglonDto, VistaPreviaDto } from '../cobro/cobro.dto';
+import { proponerCobro } from '../../core/propuesta';
+import { tag } from '../../../test/f1-core';
 import { adeudoDeVista, borradorDeAdeudo } from './adeudo';
 
 const renglon = (x: Partial<PropuestaRenglonDto>): PropuestaRenglonDto => ({
@@ -11,6 +13,14 @@ const casa = (estadoActual: string): NonNullable<PropuestaDto['cuotaCasa']> => (
 });
 
 describe('borradorDeAdeudo (spec 020)', () => {
+  it('spec 022 (T-1b): el TAG en AVISAR que ahora propone la caja junto al moroso no entra al adeudo del residente (GET /residente/adeudo)', () => {
+    const ctx = { hoy: '2026-12-05', mesesGracia: 1, diasAviso: 7, ciclos: [], topeVigenciaEscolarMeses: 12, diaInicio: 1, diasParaPagar: 0 };
+    const items = proponerCobro([{ ...tag('1', 'm', 'residente', '2026-12'), numero: '1' }, { ...tag('2', 'm', 'residente', '2026-11'), numero: '2' }], ctx);
+    expect(items.map((i) => i.estado)).toEqual(['AVISAR', 'MOROSO']); // discriminante: la caja sí trae los dos
+    const p = propuesta(items.map((i) => renglon({ tagId: i.tagId, numero: i.numero, estadoActual: i.estado, desdeMes: i.desde, meses: i.meses })));
+    expect(borradorDeAdeudo(p, 'efectivo')?.renglones).toEqual([{ tagId: items[1].tagId, esquema: 'mensual', desde: '2026-12', meses: 1 }]);
+  });
+
   it('solo MOROSO, SUSPENDER y SIN_PAGO, siempre mensual (nunca anualidad), con el método que recibe', () => {
     const p = propuesta([
       renglon({ tagId: 'a', estadoActual: 'MOROSO' }),

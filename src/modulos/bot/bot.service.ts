@@ -6,7 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { enmascarar } from '../../comun/whatsapp';
 import { hoyEnZona } from '../../comun/hoy';
 import { contarEntrante } from '../../core/bot';
-import { conversar, CONVERSACION_NUEVA, INACTIVIDAD_MS, respuestasAdeudo, TEXTO, type AdeudoBot, type Conversacion, type EstadoBot, type Respuesta, type TitularBot } from '../../core/bot-conversacion';
+import { conversar, CONVERSACION_NUEVA, INACTIVIDAD_MS, respuestasAdeudo, TEXTO, type AdeudoBot, type Conversacion, type Efecto, type EstadoBot, type Respuesta, type TitularBot } from '../../core/bot-conversacion';
 import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
 import { sumarDias, sumarMeses } from '../../core/meses';
 import { BotDb, type TitularDelCelular } from '../../db/bot';
@@ -14,7 +14,7 @@ import { CONFIG } from '../../db/db.module';
 import { Privada } from '../../db/entidades';
 import type { MetodoDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
-import { borradorAPagar, periodoQueVence } from '../recordatorios/monto';
+import { borradorAPagar, enAvisoDeVence, periodoQueVence } from '../recordatorios/monto';
 import { guardarAviso, leerAviso, vistaAviso } from '../titulares/avisos-whatsapp';
 import type { RespuestaEntrantesDto } from './bot.dto';
 import { esTransitorio } from './errores';
@@ -125,7 +125,9 @@ export class BotService {
              silenciado_hasta = $4, actualizado_en = now() WHERE celular = $1`,
           [celular, ...contador, paso.conversacion.apagadoAvisadoEn],
         );
-        this.log.log(`bot-apagado ${quien}${paso.respuestas.length > 0 ? ' aviso=1' : ''}`);
+        this.log.log(`bot-apagado ${quien}${paso.respuestas.length > 0 ? ' aviso=1' : ''}${paso.efecto ? ` efecto=${paso.efecto.tipo}` : ''}`);
+        // N-a: BAJA (o STOP) vale aunque ninguna de sus privadas tenga el bot.
+        await this.aplicarAvisos(m, titulares, paso.efecto);
         return paso.respuestas;
       }
       const c = paso.conversacion;
@@ -138,10 +140,7 @@ export class BotService {
       );
       this.log.log(`bot-entrante ${quien} tipo=${e.entrada.tipo} estado=${f.estado}->${estado}${paso.efecto ? ` efecto=${paso.efecto.tipo}` : ''}`);
 
-      if (paso.efecto?.tipo === 'avisos') {
-        const ids = new Set(paso.efecto.titularIds);
-        for (const t of titulares.filter((x) => ids.has(x.titularId))) await this.cambiarAvisos(m, t, paso.efecto.acepta);
-      }
+      await this.aplicarAvisos(m, titulares, paso.efecto);
       if (paso.efecto?.tipo === 'ver_adeudo') {
         const id = paso.efecto.titularId;
         const t = titulares.find((x) => x.titularId === id) as TitularDelCelular;
@@ -149,6 +148,12 @@ export class BotService {
       }
       return paso.respuestas;
     });
+  }
+
+  private async aplicarAvisos(m: EntityManager, titulares: TitularDelCelular[], efecto: Efecto | null): Promise<void> {
+    if (efecto?.tipo !== 'avisos') return;
+    const ids = new Set(efecto.titularIds);
+    for (const t of titulares.filter((x) => ids.has(x.titularId))) await this.cambiarAvisos(m, t, efecto.acepta);
   }
 
   /** BAJA/ALTA (spec 022): la misma regla que la caja y el portal (solo si cambia lo que vale hoy), con origen `whatsapp` y autor sistema. */
@@ -176,8 +181,11 @@ export class BotService {
       return await this.db.comoSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
         const p = await m.findOneByOrFail(Privada, { id: t.privadaId });
         // El periodo del aviso 1 de hoy: lo por vencer es exactamente ese aviso (mismo total).
-        const periodo = periodoQueVence(hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), p.diaInicioPeriodo);
-        const a = borradorAPagar(await this.cobro.propuesta(t.titularId), periodo, p.metodoPagoOmision as MetodoDto);
+        const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+        const periodo = periodoQueVence(hoy, p.diaInicioPeriodo);
+        // «Por vencer» solo en los días del aviso 1 (N-b); antes, «Estás al corriente» con [Adelantar].
+        const enAviso = enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias);
+        const a = borradorAPagar(await this.cobro.propuesta(t.titularId), periodo, p.metodoPagoOmision as MetodoDto, enAviso);
         if (!a) return 'nada' as const;
         const v = a.borrador ? await this.cobro.vistaPrevia(a.borrador) : null;
         const conceptos = (v?.renglones ?? []).flatMap((r) =>

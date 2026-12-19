@@ -150,6 +150,44 @@ describe('bot de WhatsApp: entrantes (spec 022, T-1)', () => {
     expect((await enviar(webhook([texto('528719999999', 'hola?')]))).body.mensajes).toEqual([]);
   });
 
+  it('N-a: con el bot apagado, BAJA (o STOP) sí da de baja los avisos y lo confirma; la conversación no cambia', async () => {
+    const { privadas, titulares } = ids();
+    const maria = titulares.maria;
+    await admin.query("UPDATE avisos_whatsapp SET acepta = true, origen = 'caja' WHERE titular_id = $1", [maria]);
+    const antes = await conversacion('8710000001');
+    await admin.query('UPDATE privadas SET bot_activo = false WHERE id = $1', [privadas.norte]);
+    try {
+      expect((await enviar(webhook([texto(MARIA, 'STOP')]))).body.mensajes).toEqual([
+        expect.objectContaining({ type: 'text', text: { body: 'Listo, ya no te mando avisos de pago a este número.', preview_url: false } }),
+      ]);
+      expect((await admin.query('SELECT acepta, origen FROM avisos_whatsapp WHERE titular_id = $1', [maria])).rows).toEqual([{ acepta: false, origen: 'whatsapp' }]);
+      const log = (await admin.query("SELECT autor_sistema, despues FROM bitacora WHERE entidad_id = $1 AND accion = 'avisos_whatsapp' ORDER BY en DESC LIMIT 1", [maria])).rows;
+      expect(log).toEqual([{ autor_sistema: 'whatsapp', despues: { acepta: false, origen: 'whatsapp' } }]);
+      const despues = await conversacion('8710000001');
+      expect([despues.estado, despues.version]).toEqual([antes.estado, antes.version]);
+    } finally {
+      await admin.query('UPDATE privadas SET bot_activo = true WHERE id = $1', [privadas.norte]);
+    }
+  });
+
+  it('T8: un entrante que falla sin remedio queda en bot_entrantes con error = true, se contesta «no pude…» una vez y Meta no lo reprocesa', async () => {
+    // Un CHECK que falla (23514, no transitorio) al guardar la conversación de este celular.
+    await admin.query(`CREATE OR REPLACE FUNCTION e2e_falla_bot() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'falla de prueba' USING ERRCODE = '23514'; END $$`);
+    await admin.query("CREATE TRIGGER e2e_falla_bot BEFORE UPDATE ON bot_conversaciones FOR EACH ROW WHEN (NEW.celular = '8719990002') EXECUTE FUNCTION e2e_falla_bot()");
+    try {
+      const m = texto('528719990002', 'hola');
+      expect((await enviar(webhook([m]))).body.mensajes).toEqual([
+        expect.objectContaining({ type: 'text', text: { body: 'No pude procesar tu mensaje. Intenta de nuevo en unos minutos o escribe *MENU*.', preview_url: false } }),
+      ]);
+      expect((await admin.query('SELECT celular, error FROM bot_entrantes WHERE wamid = $1', [m.id])).rows).toEqual([{ celular: '8719990002', error: true }]);
+      expect((await enviar(webhook([m]))).body.mensajes).toEqual([]);
+    } finally {
+      await admin.query('DROP TRIGGER IF EXISTS e2e_falla_bot ON bot_conversaciones');
+      await admin.query('DROP FUNCTION IF EXISTS e2e_falla_bot()');
+    }
+  });
+
   it('estados, ecos y números que no son de México no se guardan ni se contestan', async () => {
     const antes = await entrantes();
     const r = await enviar(webhook([texto('528715550000', 'eco'), texto('15551234567', 'hi')], { statuses: [{ id: 'x', status: 'read' }] }));
@@ -210,6 +248,8 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
   const tags: Record<string, string> = {};
   /** El total de cada aviso 1 que mandó el job: `NNNN Privada` → `$X`. */
   const avisos = new Map<string, string>();
+  /** La plantilla y las variables de cada aviso 1: `NNNN Privada` → { plantilla, parametros }. */
+  const plantillas = new Map<string, { plantilla: string; parametros: string[] }>();
 
   const enviar = (payload: object) => {
     const cuerpo = JSON.stringify(payload);
@@ -296,8 +336,11 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     try {
       await app.get(RecordatoriosJob).correr({ ahora: A_LAS_9, pausaMs: 0 });
       for (const [msg] of log.mock.calls) {
-        const m = /^aviso-recordatorio ••• ••• (\d{4}) vence (.+?) \| .+ \| (\$[\d,]+\.\d{2})$/.exec(String(msg));
-        if (m) avisos.set(`${m[1]} ${m[2]}`, m[3]);
+        const m = /^aviso-recordatorio ••• ••• (\d{4}) (vence|vence_con_adeudo) (.+)$/.exec(String(msg));
+        if (!m) continue;
+        const parametros = m[3].split(' | ');
+        avisos.set(`${m[1]} ${parametros[0]}`, parametros[parametros.length - 1]);
+        plantillas.set(`${m[1]} ${parametros[0]}`, { plantilla: m[2], parametros });
       }
     } finally {
       log.mockRestore();
@@ -310,8 +353,10 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     await base?.destruir();
   });
 
-  it('el job mandó el aviso 1 de ene 2027 por casa y por TAG (a la mixta solo el de su casa: en Sur debe, ver abajo)', () => {
-    expect([...avisos.keys()].sort()).toEqual(['0001 Demo Norte', '0009 Demo Norte', '0010 Demo Sur']);
+  it('el job mandó el aviso 1 de ene 2027 por casa y por TAG; a la mixta también en Sur, aunque ahí debe otro TAG (spec 022, decisión del Chief)', () => {
+    expect([...avisos.keys()].sort()).toEqual(['0001 Demo Norte', '0009 Demo Norte', '0009 Demo Sur', '0010 Demo Sur']);
+    // Sin adeudo, la plantilla de siempre con su «puedes pagar hasta» (1 feb: D = 1, gracia 1, N = 0).
+    expect(plantillas.get('0010 Demo Sur')).toEqual({ plantilla: 'vence', parametros: ['Demo Sur', '1 ene 2027', '1 feb 2027', expect.stringMatching(/^\$[\d,]+\.\d{2}$/)] });
   });
 
   it('por casa (Demo Norte): «Por vencer» con la cuota de la casa UNA vez y ningún TAG, aunque la casa tenga 2; mismo total que el aviso 1', async () => {
@@ -359,12 +404,47 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     expect((await enviar(webhook([boton(MIXTA, 'menu:cambiar')]))).body.mensajes[0].interactive.action.button).toBe('Elegir casa');
     await enviar(webhook([boton(MIXTA, 'titular:1')]));
     const sur = cuerpoDe(await verLoQueDebo(MIXTA));
-    // Con un TAG que debe, la propuesta de la caja (`proponerCobro`) solo trae a los deudores: el TAG al corriente no sale ni en el aviso 1
-    // (total 0, el job no lo manda) ni aquí. El bot dice lo mismo que la caja y que el aviso (H1).
-    expect(sur).toMatch(/^\*Demo Sur · SUR-A-1\*\n\n\*TAG 20000004\*\ndic 2026 · (\$[\d,]+\.\d{2})\n\n\*Total: \1\*\nPor aquí se paga todo lo que debes\.$/);
-    expect(sur).not.toContain('20000003');
-    const debe = await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [{ tagId: tags['20000004'], esquema: 'mensual', desde: '2026-12', meses: 1 }] });
-    expect(PESOS.exec(sur)?.[1]).toBe(pesos(debe));
-    expect(avisos.has('0009 Demo Sur')).toBe(false);
+    // Spec 022 (decisión del Chief): con un TAG que debe (20000004, nov), el que vence en el periodo (20000003, AVISAR de ene) entra junto a
+    // él en la caja (`proponerCobro`), en el aviso 1 y aquí, con el mismo total. Antes solo salía el moroso y el aviso 1 no se mandaba.
+    expect(sur).toMatch(/^\*Demo Sur · SUR-A-1\*\n\n/);
+    expect(sur).toContain('*TAG 20000003*\nene 2027 · $');
+    expect(sur).toContain('*TAG 20000004*\ndic 2026 · $');
+    expect(sur).toMatch(/\n\n\*Total: \$[\d,]+\.\d{2}\*\nPor aquí se paga todo lo que debes\.$/);
+    const total = PESOS.exec(sur)?.[1];
+    expect(total).toBe(avisos.get('0009 Demo Sur'));
+    const ambos = [{ tagId: tags['20000003'], esquema: 'mensual', desde: '2027-01', meses: 1 }, { tagId: tags['20000004'], esquema: 'mensual', desde: '2026-12', meses: 1 }];
+    expect(total).toBe(pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: ambos })));
+    // Discriminante: solo el moroso da otro total.
+    const pendiente = pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [ambos[1]] }));
+    expect(total).not.toBe(pendiente);
+    // El aviso 1 sale con la plantilla con adeudo (T-1b): vence el 1 ene (lo de 20000003), lo pendiente (20000004) y el total. Sin «puedes
+    // pagar hasta»: el último día de 20000003 (1 feb) es falso para 20000004, que ya venció.
+    expect(plantillas.get('0009 Demo Sur')).toEqual({ plantilla: 'vence_con_adeudo', parametros: ['Demo Sur', 'del TAG 20000003', '1 ene 2027', pendiente, total] });
+    expect(plantillas.get('0009 Demo Sur')?.parametros).not.toContain('1 feb 2027');
+    // La caja propone los dos.
+    const propuesta = (await api.get(`${V}/cobro/propuesta?titularId=${mixtaSur}`)).body;
+    expect(propuesta.renglones.map((r: { numero: string; estadoActual: string; desdeMes: string; meses: number }) => [r.numero, r.estadoActual, r.desdeMes, r.meses]))
+      .toEqual([['20000003', 'AVISAR', '2027-01', 1], ['20000004', 'MOROSO', '2026-12', 1]]);
+  });
+
+  it('N-b: «Por vencer» solo en los días de aviso; antes, «Estás al corriente» con [Adelantar $X] (el mismo total); bordes de la ventana', async () => {
+    const sur = idsF1().privadas.sur;
+    const dias = async (n: number) => admin.query('UPDATE privadas SET aviso_vence_dias = $2 WHERE id = $1', [sur, n]);
+    try {
+      // Hoy 30-dic y ene vence el vie 1 ene: con 1 día la ventana empieza el 31 (justo fuera).
+      await dias(1);
+      const m = await verLoQueDebo(SUR);
+      const cuerpo = cuerpoDe(m);
+      expect(cuerpo).toMatch(/^\*Demo Sur · SUR-A-2\*\n\nEstás al corriente\.\n\nTu próximo pago es \*ene 2027: (\$[\d,]+\.\d{2})\*\. Vence el vie 1 ene\. Si quieres, lo puedes adelantar\.$/);
+      expect(cuerpo).not.toMatch(/Por vencer/);
+      const total = /\*ene 2027: (\$[\d,]+\.\d{2})\*/.exec(cuerpo)?.[1];
+      expect(total).toBe(avisos.get('0010 Demo Sur'));
+      expect(m.interactive.action.buttons.map((b: { reply: { id: string; title: string } }) => [b.reply.id, b.reply.title])).toEqual([['menu:pagar', `Adelantar ${total}`], ['menu:menu', 'Menú']]);
+      // Con 2 días empieza el 30 (justo dentro).
+      await dias(2);
+      expect(cuerpoDe(await verLoQueDebo(SUR))).toMatch(/^\*Demo Sur · SUR-A-2\*\n\nPor vencer:\n/);
+    } finally {
+      await dias(3);
+    }
   });
 });

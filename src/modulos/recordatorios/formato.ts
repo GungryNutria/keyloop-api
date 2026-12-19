@@ -8,6 +8,12 @@ export function fechaAviso(f: Fecha): string {
   return `${Number(d)} ${MESES[Number(m) - 1]} ${a}`;
 }
 
+/** Variable {{2}} de `aviso_vencimiento_con_adeudo`: «del TAG 20000003», «de los TAGs 20000001 y 20000002», «de los TAGs a, b y c». */
+export function pagoDeTags(numeros: string[]): string {
+  if (numeros.length === 1) return `del TAG ${numeros[0]}`;
+  return `de los TAGs ${numeros.slice(0, -1).join(', ')} y ${numeros[numeros.length - 1]}`;
+}
+
 /** Centavos → `$1,234.50`. */
 export function pesosAviso(centavos: number): string {
   const c = Math.max(0, Math.round(centavos));
