@@ -125,6 +125,22 @@ DNS: `keyloop.mejsoftware.com` apunta al servidor de Coolify (registro comodín)
 
 Cada despliegue con migración: respaldo manual de `keyloop-db` antes (paso del runbook de respaldos, T-16).
 
+### Recordatorios por WhatsApp: tarea programada (spec 021, T-3)
+
+En Coolify, recurso de la API → **Scheduled Tasks** → nueva tarea en el contenedor de la API:
+
+| Campo | Valor |
+|---|---|
+| Comando | `node dist/recordatorios.js` |
+| Frecuencia (cron) | `0 * * * *` (cada hora, en punto) |
+
+- Usa el entorno de la API: `DATABASE_URL`, `RECORDATORIOS_MODO` y las `WHATSAPP_*`. Con `RECORDATORIOS_MODO=apagado` no hace nada.
+- Cada hora revisa las privadas con recordatorios encendidos y solo envía en las que ya llegó su hora local (`recordatorios_hora`, 9:00 por omisión), hasta las 20:00.
+- Hay una corrida por privada y día. Si ya terminó, la siguiente hora no hace nada ("ya corrió hoy"). Si quedó abierta (un `fallido` por reintentar, hasta 3 intentos, o una pausa por un 429 de Meta), la siguiente hora la retoma.
+- Nunca manda dos veces el mismo aviso (llave titular + periodo + tipo). Un timeout o un error de red queda "sin confirmar" y no se reintenta.
+- Un candado de Postgres evita dos corridas a la vez. Correrla a mano (`node dist/recordatorios.js` en la terminal del contenedor) es seguro.
+- Entre una llamada a Meta y la siguiente pasa 1 s. El resumen del día está en `GET /api/v1/recordatorios/resumen` (supervisor y administrador).
+
 ### Arranque de una instalación nueva (spec 003, T-40)
 
 Solo para una base **vacía y ya migrada** (0 empresas). Dentro del contenedor de la API (terminal de Coolify), con `DATABASE_URL_MIGRACIONES` ya puesta (es el rol que migra):

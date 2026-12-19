@@ -65,6 +65,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'reporte.cierre': ['get', `${V}/reportes/cierre`],
     // Spec 014 (D-11): el histórico de proyecciones (sin escribir nada). El cajero recibe 403.
     'reporte.proyeccion': ['get', `${V}/proyecciones/historial`],
+    // Spec 021: el resumen de avisos por WhatsApp (sin escribir nada). El cajero recibe 403.
+    'recordatorios.ver': ['get', `${V}/recordatorios/resumen`],
   };
 
   it('AC-56: cada ruta existente se permite o se rechaza exactamente como dice la matriz, para los 3 roles', async () => {

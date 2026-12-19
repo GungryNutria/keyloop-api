@@ -3,7 +3,7 @@ import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(40);
+    expect(ACCIONES).toHaveLength(41);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -19,6 +19,10 @@ describe('matriz de permisos', () => {
 
   it('004/R-6: la nota del titular la escriben los tres roles', () => {
     expect(ROLES.filter((r) => puede('titular.nota', r))).toEqual(['cajero', 'supervisor', 'administrador']);
+  });
+
+  it('021: el resumen de avisos por WhatsApp es del supervisor y el administrador', () => {
+    expect(ROLES.filter((r) => puede('recordatorios.ver', r))).toEqual(['supervisor', 'administrador']);
   });
 
   it('021: el consentimiento de avisos por WhatsApp lo marcan los tres roles', () => {

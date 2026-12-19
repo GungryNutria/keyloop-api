@@ -62,7 +62,9 @@ describe('enviarPlantilla no filtra secretos al log (spec 021, T-1)', () => {
     ];
   });
   afterEach(() => espias.forEach((s) => s.mockRestore()));
-  const escrito = () => espias.flatMap((s) => s.mock.calls.flat().map((x: unknown) => (typeof x === 'string' ? x : JSON.stringify(x) ?? ''))).join('\n');
+  // Un Error se serializa como `{}` con JSON.stringify: se mira su mensaje y su pila, que es donde se colaría un secreto.
+  const texto = (x: unknown): string => (typeof x === 'string' ? x : x instanceof Error ? `${x.message}\n${x.stack ?? ''}` : (JSON.stringify(x) ?? ''));
+  const escrito = () => espias.flatMap((s) => s.mock.calls.flat().map(texto)).join('\n');
 
   it.each([
     ['exitoso', () => jest.fn().mockResolvedValue(respuesta(200, { messages: [{ id: 'wamid.abc' }] }))],
