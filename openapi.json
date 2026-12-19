@@ -3632,6 +3632,49 @@
           "Recordatorios"
         ]
       }
+    },
+    "/api/v1/bot/entrantes": {
+      "post": {
+        "operationId": "BotController_entrantes_v1",
+        "parameters": [
+          {
+            "name": "X-Hub-Signature-256",
+            "in": "header",
+            "description": "sha256=<HMAC-SHA256 del cuerpo crudo con el App Secret de Meta>",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "El webhook crudo de WhatsApp Cloud API (`object: whatsapp_business_account`).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaEntrantesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Bot"
+        ]
+      }
     }
   },
   "info": {
@@ -5468,6 +5511,7 @@
             "type": "string",
             "nullable": true,
             "enum": [
+              "whatsapp",
               "caja",
               "portal"
             ]
@@ -9349,6 +9393,7 @@
           "origen": {
             "nullable": true,
             "enum": [
+              "whatsapp",
               "caja",
               "portal"
             ],
@@ -11472,6 +11517,21 @@
           "sinCelular",
           "noAceptan",
           "pendientes"
+        ]
+      },
+      "RespuestaEntrantesDto": {
+        "type": "object",
+        "properties": {
+          "mensajes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "mensajes"
         ]
       }
     }

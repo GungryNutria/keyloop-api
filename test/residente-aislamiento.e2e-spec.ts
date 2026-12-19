@@ -84,7 +84,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
       'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos',
-      'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas',
+      'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'bot_entrantes', 'bot_conversaciones',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
@@ -126,6 +126,14 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
         "INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, corrida_id, tipo, periodo, celular, estado, enviado_en) VALUES ($1, $2, $3, $4, 'vence', '2026-12-01', '8710000003', 'enviado', now())",
         [innovaccess, norte, ids.titulares.ana, corrida],
       );
+      // Spec 022: las tablas del bot solo las ve el rol `bot` (por celular, sin privada): ni el panel ni el residente.
+      const [{ rol }] = await m.query("SELECT current_setting('app.rol') AS rol");
+      await m.query("SELECT set_config('app.rol', 'bot', true)");
+      await m.query("INSERT INTO bot_entrantes (wamid, celular, tipo) VALUES ('wamid.aislamiento', '8710000003', 'texto')");
+      await m.query("INSERT INTO bot_conversaciones (celular) VALUES ('8710000003')");
+      for (const t of ['bot_entrantes', 'bot_conversaciones']) expect([t, await cuantas(m, t)]).toEqual([t, 1]);
+      await m.query("SELECT set_config('app.rol', $1, true)", [rol]);
+      for (const t of ['bot_entrantes', 'bot_conversaciones']) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
       for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);

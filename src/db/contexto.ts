@@ -12,8 +12,9 @@ export interface ContextoDb {
    * `sistema` (spec 020): lectura de toda una privada a nombre de un residente (su adeudo y el PDF de sus tickets), siempre en una
    * transacción READ ONLY. Los ids que recibe salen de lo que ya verificó la RLS del residente.
    * `tarea` (spec 021): la tarea programada de recordatorios escribiendo en una privada (sus envíos, su corrida y la bitácora); sin sesión.
+   * `bot` (spec 022): el bot de WhatsApp; sin privada solo ve sus tablas (`bot_*`), y con privada escribe ahí como `tarea`.
    */
-  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema' | 'tarea';
+  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema' | 'tarea' | 'bot';
   /** Solo rol `residente`: el titular que eligió (`app.titular_id`) y su cuenta (`app.cuenta_id`). */
   titularId?: string | null;
   cuentaId?: string | null;
@@ -42,8 +43,9 @@ async function fijarContexto(m: EntityManager, ctx: ContextoDb): Promise<void> {
 }
 
 /**
- * Spec 021: pasa la transacción en curso al contexto dado, sin regresar el anterior. Un solo uso: `AccesoResidenteDb#fijarContrasena`
- * (al activar la cuenta, el consentimiento con el rol `residente` de cada titular que ve). No usarlo en una transacción que después deba
+ * Pasa la transacción en curso al contexto dado, sin regresar el anterior. Dos usos: `AccesoResidenteDb#fijarContrasena` (spec 021: al
+ * activar la cuenta, el consentimiento con el rol `residente` de cada titular) y `BotDb#enPrivada` (spec 022: el rol `bot` pasa a una
+ * privada para escribir ahí; sus tablas `bot_*` siguen visibles porque solo piden el rol). No usarlo en una transacción que después deba
  * volver al contexto previo: para eso está `conContextoSistema`.
  */
 export function cambiarContexto(m: EntityManager, ctx: ContextoDb): Promise<void> {

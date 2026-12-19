@@ -72,6 +72,10 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'int', default: 2 })
   avisoPlazoDias!: number;
 
+  /** Spec 022 (Q11): el bot de WhatsApp contesta a los residentes de esta privada (apagado por omisión; piloto en una sola). */
+  @Column({ type: 'boolean', default: false })
+  botActivo!: boolean;
+
   @Column({ type: 'text', default: 'carta' })
   formatoTicket!: string;
 

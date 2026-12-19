@@ -60,7 +60,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     // Spec 021: el consentimiento de avisos de pago por WhatsApp (caja o portal; el autor dice quién).
     // Spec 021: cada aviso que mandó la tarea de recordatorios (autor "Sistema"), con cómo terminó.
     case 'titular/recordatorio_whatsapp': return `${despues.tipo === 'plazo' ? 'Aviso de último día' : 'Aviso de vencimiento'} por WhatsApp${RECORDATORIO[texto(despues.estado)] ?? ''}`;
-    case 'titular/avisos_whatsapp': return despues.acepta ? 'Acepta avisos de pago por WhatsApp' : 'Ya no recibe avisos de pago por WhatsApp';
+    case 'titular/avisos_whatsapp': return `${despues.acepta ? 'Acepta avisos de pago por WhatsApp' : 'Ya no recibe avisos de pago por WhatsApp'}${despues.origen === 'whatsapp' ? ' (lo pidió en el chat)' : ''}`;
     case 'titular/convertir': return `Cambio de tipo: ${tipo(antes.tipo)} → ${tipo(despues.tipo)}`;
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();
