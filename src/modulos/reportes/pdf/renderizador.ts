@@ -373,11 +373,12 @@ export function bloqueTabla(doc: Doc, id: string, texto: string, t: LayoutTabla,
 /** B4: recaudación diaria MTD, con la columna DÍA centrada en el encabezado, las celdas y el total (R-6). */
 function medirRecaudacion(doc: Doc, r: ReporteImprimible): BloquePdf {
   const anchoDia = 60;
-  const resto = (ANCHO_UTIL - anchoDia) / 5;
+  const cifras = r.recaudacion.encabezados.length - 1;
+  const resto = (ANCHO_UTIL - anchoDia) / cifras;
   const t = medirTabla(
     doc,
-    [{ ancho: anchoDia, align: 'center' }, ...Array.from({ length: 5 }, () => ({ ancho: resto, align: 'right' as const }))],
-    ['DÍA', 'Efectivo', 'Tarjeta', 'Transferencia', 'Total del día', '% del mes'],
+    [{ ancho: anchoDia, align: 'center' }, ...Array.from({ length: cifras }, () => ({ ancho: resto, align: 'right' as const }))],
+    r.recaudacion.encabezados,
     [...r.recaudacion.filas.map((celdas, i) => ({ celdas, estilo: i === r.recaudacion.resaltada ? ('resaltada' as const) : undefined })), { celdas: r.recaudacion.total, estilo: 'total' as const }],
   );
   return bloqueTabla(doc, 'B4', r.recaudacion.titulo, t, true);

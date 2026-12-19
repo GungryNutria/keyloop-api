@@ -81,6 +81,15 @@ describe('ticket', () => {
     expect(r('tarjeta')).toEqual([108000, 12, 12]);
   });
 
+  it('AC-21 (spec 020 F2, P2 del Chief): la anualidad pagada en línea cobra 12 meses, sin el mes de regalo (REQ-50 como tarjeta)', () => {
+    const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
+    const c11 = { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 11 }, metodosActivos: ['efectivo', 'en_linea'] as ContextoCobro['metodosActivos'] };
+    const enLinea = calcularTicket({ ...anual, metodo: 'en_linea' }, c11);
+    // Discriminante: con la regla vieja (`metodo === 'tarjeta'`) en_linea llevaría el regalo y cobraría $990.00 por 11 meses.
+    expect([enLinea.totalCentavos, enLinea.renglones[0].mesesCobrados, enLinea.renglones[0].mesesCubiertos]).toEqual([108000, 12, 12]);
+    expect(calcularTicket({ ...anual, metodo: 'efectivo' }, c11).totalCentavos).toBe(99000);
+  });
+
   it('AC-49: las mensualidades no cambian con el método aunque la tarifa tenga 11 meses de anualidad', () => {
     const c11 = { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 11 } };
     const mens = base({ renglones: [{ esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 2 }] });

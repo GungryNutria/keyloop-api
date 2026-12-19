@@ -18,8 +18,8 @@ export class ConsultaReporteCierreDto {
 
 export class FilaResultadoDto {
   /** Método de pago de la fila. */
-  etiqueta!: 'efectivo' | 'tarjeta' | 'transferencia';
-  /** `[ingresos, −gastos]` en centavos; los gastos (siempre en efectivo) van en negativo y son 0 en tarjeta y transferencia. */
+  etiqueta!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea';
+  /** `[ingresos, −gastos]` en centavos; los gastos (siempre en efectivo) van en negativo y son 0 en los otros métodos. */
   valores!: number[];
   /** Neto de la fila: ingresos − gastos. */
   total!: number;
@@ -45,7 +45,7 @@ export class ReembolsosResultadoDto {
 
 /** `TablaConTotales` de un periodo (D-10): fila y columna de total. Nunca hay un total entre periodos. */
 export class TablaResultadosDto {
-  /** Una fila por método de `metodos`, en el orden efectivo, tarjeta, transferencia. */
+  /** Una fila por método de `metodos`, en el orden efectivo, tarjeta, transferencia, en línea. */
   filas!: FilaResultadoDto[];
   /**
    * Spec 019: la fila "− Reembolsos". Solo aparece si hubo reembolsos en el año (YTD), y entonces en los 3 periodos (con 0 donde no
@@ -65,7 +65,7 @@ export class ResultadosDto {
 }
 
 export class SegmentoPagoDto {
-  metodo!: 'efectivo' | 'tarjeta' | 'transferencia';
+  metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea';
   centavos!: number;
   /** % sobre el gran total, en décimas; nulo si el gran total es 0. */
   porcentajeDecimas!: number | null;
@@ -145,6 +145,8 @@ export class DiaRecaudacionDto {
   efectivoCentavos!: number;
   tarjetaCentavos!: number;
   transferenciaCentavos!: number;
+  /** Spec 020 F2: los pagos en línea (0 si no hubo); el total del día los incluye. */
+  enLineaCentavos!: number;
   totalCentavos!: number;
   /** % del total del mes, en décimas; nulo si el mes va en 0. */
   porcentajeDecimas!: number | null;
@@ -154,6 +156,8 @@ export class TotalRecaudacionDto {
   efectivoCentavos!: number;
   tarjetaCentavos!: number;
   transferenciaCentavos!: number;
+  /** Spec 020 F2: los pagos en línea (0 si no hubo); el total del día los incluye. */
+  enLineaCentavos!: number;
   totalCentavos!: number;
 }
 
@@ -213,8 +217,11 @@ export class ReporteCierreDto {
   ytdDesde!: string;
   /** Fecha local del primer ticket o gasto de la privada; nula si no hay ninguno. Antes de ella el YTD no tiene datos. */
   datosDesde!: string | null;
-  /** Filas de las 3 tablas y los 3 pasteles: métodos activos más los que tienen tickets en el YTD (y efectivo si hay gastos). */
-  metodos!: ('efectivo' | 'tarjeta' | 'transferencia')[];
+  /**
+   * Filas de las 3 tablas y los 3 pasteles: métodos activos más los que tienen tickets en el YTD (y efectivo si hay gastos). `en_linea`
+   * (spec 020 F2) nunca es activo: aparece solo si hubo pagos en línea en el YTD.
+   */
+  metodos!: ('efectivo' | 'tarjeta' | 'transferencia' | 'en_linea')[];
   resultados!: ResultadosDto;
   formaDePago!: FormaDePagoDto;
   /** Nulo si el día no está cerrado. */

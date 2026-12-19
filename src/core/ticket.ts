@@ -239,8 +239,9 @@ function cobrarAnual(
   encadenada: Mes | null,
 ): RenglonCalculado {
   const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
-  // REQ-50: la tarjeta no tiene el mes de descuento de la anualidad; efectivo y transferencia sí.
-  const cobrados = borrador.metodo === 'tarjeta' ? 12 : tarifa.anualidadMesesCobrados;
+  // REQ-50: la tarjeta no tiene el mes de descuento de la anualidad; efectivo y transferencia sí. El pago en línea es con tarjeta
+  // (spec 020 F2, P2 del Chief): tampoco lo lleva.
+  const cobrados = borrador.metodo === 'tarjeta' || borrador.metodo === 'en_linea' ? 12 : tarifa.anualidadMesesCobrados;
   return {
     tipo: 'anual',
     tagId: r.tag.tagId,

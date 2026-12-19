@@ -97,8 +97,8 @@ export class MovimientoPosteriorDto {
   /** `ticket_anulado`, `ticket_cobrado` (cobrado después del cierre) o `gasto_cancelado`. */
   tipo!: 'ticket_anulado' | 'ticket_cobrado' | 'gasto_cancelado';
   folio!: number | null;
-  /** Método del ticket; nulo en `gasto_cancelado` (todo gasto es en efectivo). */
-  metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | null;
+  /** Método del ticket; nulo en `gasto_cancelado` (todo gasto es en efectivo). `en_linea` (spec 020 F2): un pago en línea, efecto 0. */
+  metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea' | null;
   montoCentavos!: number;
   /** Instante del movimiento (ISO 8601). */
   en!: string;
