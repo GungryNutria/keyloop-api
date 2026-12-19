@@ -56,6 +56,8 @@ export const MATRIZ = {
   'reporte.cierre': ['no', 'si', 'si'],
   // Proyección de ingresos (spec 014, D-11): el cajero no la ve; "Todas" exige además nivel empresa en `privada.elegir` (admin).
   'reporte.proyeccion': ['no', 'si', 'si'],
+  // Spec 021 (mockup 11): el resumen diario de los avisos por WhatsApp; el cajero no lo ve.
+  'recordatorios.ver': ['no', 'si', 'si'],
   'factura.gestionar': ['si', 'si', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
   'config.administrar': ['no', 'no', 'si'],

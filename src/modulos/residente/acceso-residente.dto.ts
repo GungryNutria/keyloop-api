@@ -1,4 +1,4 @@
-import { IsIn, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 
 const PROPOSITOS = ['activar', 'recuperar'] as const;
 
@@ -33,6 +33,15 @@ export class CrearContrasenaDto extends SolicitarCodigoDto {
   @IsString()
   @MaxLength(1000)
   contrasena!: string;
+
+  /**
+   * Spec 021: la casilla "Acepto recibir avisos de pago por WhatsApp" del registro. Con `true` y `proposito: activar`, queda aceptado
+   * (origen `portal`) para el celular de la cuenta en cada titular que ve, en la misma operación. Omitido o `false`: no escribe nada (opt-in
+   * explícito). Con `proposito: recuperar` se ignora (los avisos se cambian en el Perfil).
+   */
+  @IsOptional()
+  @IsBoolean()
+  aceptaAvisos?: boolean;
 }
 
 export class EntrarResidenteDto extends CelularDto {
