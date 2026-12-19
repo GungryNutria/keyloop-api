@@ -1,4 +1,5 @@
 import type { Config } from '../../comun/config';
+import { AVISO_PRIVACIDAD_VIGENTE } from '../../core/aviso-privacidad';
 import type { AccesoResidenteDb, TitularResidente } from '../../db/acceso-residente';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import type { TitularesService } from '../titulares/titulares.service';
@@ -18,6 +19,7 @@ describe('activar con aceptaAvisos (spec 021)', () => {
         if (porTitular) await porTitular({ manager: true }, 'cuenta-1', T);
         return { resultado: 'ok', cuentaId: 'cuenta-1' };
       }),
+      avisoAceptado: jest.fn(async () => true),
       resolverSesion: jest.fn(async () => ({ sesionId: 's', cuentaId: 'cuenta-1', celular: '8710000001', titulares: [T], titularActivoId: T.id })),
     };
     const contexto = { ejecutarResidente: jest.fn((_m: unknown, _r: unknown, fn: () => Promise<unknown>) => fn()) };
@@ -26,7 +28,7 @@ describe('activar con aceptaAvisos (spec 021)', () => {
     const s = new AccesoResidenteService(db as unknown as AccesoResidenteDb, jest.fn(), config, contexto as unknown as ContextoSolicitud, titulares as unknown as TitularesService);
     return { s, db, contexto, titulares };
   }
-  const dto = (extra: Partial<CrearContrasenaDto>): CrearContrasenaDto => ({ celular: '8710000001', proposito: 'activar', verificacion: 'v', contrasena: 'segura123', ...extra });
+  const dto = (extra: Partial<CrearContrasenaDto>): CrearContrasenaDto => ({ celular: '8710000001', proposito: 'activar', verificacion: 'v', contrasena: 'segura123', avisoPrivacidad: { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256: AVISO_PRIVACIDAD_VIGENTE.sha256 }, ...extra });
 
   it('con true al activar: acepta los avisos de cada titular de la cuenta, como el residente desde el Perfil (origen portal, autor la cuenta)', async () => {
     const { s, contexto, titulares } = armar();

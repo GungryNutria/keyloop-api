@@ -6,8 +6,9 @@ import { Client } from 'pg';
 import request from 'supertest';
 import { DataSource, EntityManager } from 'typeorm';
 import { configurarApp } from '../src/app';
+import { AVISO_PRIVACIDAD_VIGENTE } from '../src/core/aviso-privacidad';
 import { AppModule } from '../src/app.module';
-import { sembrarF1R } from '../src/db/semillas-f1r';
+import { CELULARES_F1R, sembrarF1R } from '../src/db/semillas-f1r';
 import { ENVIADOR_CODIGO } from '../src/modulos/residente/codigo';
 import { ContextoDb } from '../src/db/contexto';
 import { ENTIDADES } from '../src/db/entidades';
@@ -238,6 +239,8 @@ export function clienteResidente(app: INestApplication, token?: string, ip = '20
 
 export const CONTRASENA_F1R = 'demo-f1r-no-real';
 const R = '/api/v1/residente';
+/** Lo que manda el cliente al aceptar la versión vigente del aviso de privacidad (spec 023). */
+export const AVISO_VIGENTE = { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256: AVISO_PRIVACIDAD_VIGENTE.sha256 };
 
 /** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
 export async function escenarioResidente() {
@@ -259,16 +262,24 @@ export async function escenarioResidente() {
     );
     return r.rows[0].id as string;
   };
-  /** Activa una cuenta nueva por el camino completo (celular, código, verificar, contraseña) y devuelve el token (app). `extra` va en el cuerpo de la contraseña. */
+  /**
+   * Activa una cuenta nueva por el camino completo (celular, código, verificar, contraseña) y devuelve el token (app). `extra` va en el
+   * cuerpo de la contraseña; por omisión acepta el aviso de privacidad vigente (spec 023).
+   */
   const activar = async (celular: string, contrasena = 'clave-nueva-123', ip = '203.0.113.50', extra: object = {}) => {
     const c = clienteResidente(app, undefined, ip);
     await c.post(`${R}/acceso/celular`, { celular });
     const { body: v } = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'activar', codigo: ultimoCodigo(celular) });
-    const { body: s } = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion: v.verificacion, contrasena, ...extra });
+    const { body: s } = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion: v.verificacion, contrasena, avisoPrivacidad: AVISO_VIGENTE, ...extra });
     return s as { token: string; titulares: { id: string }[]; titularActivoId: string | null };
   };
+  /** Spec 023: deja aceptada (como superusuario, por la función) esa versión del aviso para la cuenta del celular. */
+  const aceptarAviso = (celular: string, version = AVISO_VIGENTE.version, sha = AVISO_VIGENTE.sha256) =>
+    admin.query("SELECT residente_aceptar_aviso((SELECT id FROM cuentas_residente WHERE celular = $1), $2, $3, '192.0.2.1', 'app', 'reaceptacion')", [celular, version, sha]);
+  // La cuenta sembrada de María ya aceptó la vigente: las pruebas de antes de la 023 la usan sin pasar por la compuerta.
+  await aceptarAviso(CELULARES_F1R.maria);
   return {
-    app, base, ids, enviados, ultimoCodigo, admin, nuevoResidente, activar,
+    app, base, ids, enviados, ultimoCodigo, admin, nuevoResidente, activar, aceptarAviso,
     api: (token?: string, ip?: string) => clienteResidente(app, token, ip),
     web: (cookie?: string, ip?: string, origen?: string | null) => clienteResidenteWeb(app, cookie, ip, origen),
     /** Hace "viejas" las filas de códigos de un celular (para saltar la espera de 60 s sin esperar). */

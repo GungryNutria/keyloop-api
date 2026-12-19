@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Res, StreamableFile } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Residente, SesionDeResidente, SinTitular } from '../../comun/decoradores';
+import { Residente, SesionDeResidente, SinAviso, SinTitular } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
 import type { SesionResidente } from '../../comun/sesion';
 import { AccesoResidenteService } from './acceso-residente.service';
@@ -83,9 +83,10 @@ export class ResidenteController {
     return this.residente.completarVehiculo(id, d);
   }
 
-  /** Pide la contraseña y borra la cuenta de la app; el titular y sus datos siguen en la caja (REQ-R24). */
+  /** Pide la contraseña y borra la cuenta de la app; el titular y sus datos siguen en la caja (REQ-R24). También sin haber aceptado el aviso de privacidad (spec 023, B-6). */
   @Post('cuenta/eliminar')
   @SinTitular()
+  @SinAviso()
   @HttpCode(204)
   async eliminar(@SesionDeResidente() s: SesionResidente, @Body() d: EliminarCuentaDto): Promise<void> {
     await this.acceso.eliminarCuenta(s, d.contrasena);
