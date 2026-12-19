@@ -190,7 +190,8 @@ describe('bot de WhatsApp: entrantes (spec 022, T-1)', () => {
  * registro, leído del log) y la vista previa de la caja.
  * - Demo Norte por casa: María (UNO-A-101, con 2 TAGs que cubre la casa) y la casa UNO-C-1 (sin TAGs), pagadas hasta dic.
  * - Demo Sur por TAG: "Sur Residente" con 2 TAGs pagados hasta dic.
- * - Titular mixto: el mismo celular es UNO-C-1 en Norte (cuota por casa) y SUR-A-1 en Sur (un TAG pagado hasta dic y otro hasta nov).
+ * - Titular mixto: el mismo celular es UNO-C-1 en Norte (cuota por casa) y SUR-A-1 en Sur (un TAG pagado hasta dic y otro hasta nov, que
+ *   debe).
  */
 describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)', () => {
   const V = '/api/v1';
@@ -309,8 +310,8 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     await base?.destruir();
   });
 
-  it('el job mandó el aviso 1 de ene 2027 a cada uno (por casa y por TAG)', () => {
-    expect([...avisos.keys()].sort()).toEqual(['0001 Demo Norte', '0009 Demo Norte', '0009 Demo Sur', '0010 Demo Sur']);
+  it('el job mandó el aviso 1 de ene 2027 por casa y por TAG (a la mixta solo el de su casa: en Sur debe, ver abajo)', () => {
+    expect([...avisos.keys()].sort()).toEqual(['0001 Demo Norte', '0009 Demo Norte', '0010 Demo Sur']);
   });
 
   it('por casa (Demo Norte): «Por vencer» con la cuota de la casa UNA vez y ningún TAG, aunque la casa tenga 2; mismo total que el aviso 1', async () => {
@@ -335,7 +336,7 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     expect(total).toBe(pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: surResidente, renglones, metodo: 'tarjeta' })));
   });
 
-  it('titular mixto: «Elegir casa» con «cuota por casa» y «2 TAGs»; en la casa, la cuota del aviso 1; en Sur debe: el adeudo más lo por vencer', async () => {
+  it('titular mixto: «Elegir casa» con «cuota por casa» y «2 TAGs»; en la casa, la cuota del aviso 1; en Sur debe: lo que propone la caja', async () => {
     const hola = (await enviar(webhook([texto(MIXTA, 'hola')]))).body.mensajes[0];
     expect(hola.interactive).toMatchObject({
       type: 'list', body: { text: 'Hola, Mariana. Tu número está en *2 casas*. ¿Con cuál seguimos?' },
@@ -358,17 +359,12 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     expect((await enviar(webhook([boton(MIXTA, 'menu:cambiar')]))).body.mensajes[0].interactive.action.button).toBe('Elegir casa');
     await enviar(webhook([boton(MIXTA, 'titular:1')]));
     const sur = cuerpoDe(await verLoQueDebo(MIXTA));
-    expect(sur).toMatch(/^\*Demo Sur · SUR-A-1\*\n\n(\*TAG 2000000[34]\*\n(dic 2026|ene 2027) · \$[\d,]+\.\d{2}\n\n){2}\*Total: \$[\d,]+\.\d{2}\*\nPor aquí se paga todo lo que debes\.$/);
-    expect(sur).toContain('*TAG 20000004*\ndic 2026');
-    expect(sur).toContain('*TAG 20000003*\nene 2027');
-    const debe = await vistaPrevia(idsF1().privadas.sur, {
-      titularId: mixtaSur, metodo: 'tarjeta',
-      renglones: [{ tagId: tags['20000004'], esquema: 'mensual', desde: '2026-12', meses: 1 }, { tagId: tags['20000003'], esquema: 'mensual', desde: '2027-01', meses: 1 }],
-    });
+    // Con un TAG que debe, la propuesta de la caja (`proponerCobro`) solo trae a los deudores: el TAG al corriente no sale ni en el aviso 1
+    // (total 0, el job no lo manda) ni aquí. El bot dice lo mismo que la caja y que el aviso (H1).
+    expect(sur).toMatch(/^\*Demo Sur · SUR-A-1\*\n\n\*TAG 20000004\*\ndic 2026 · (\$[\d,]+\.\d{2})\n\n\*Total: \1\*\nPor aquí se paga todo lo que debes\.$/);
+    expect(sur).not.toContain('20000003');
+    const debe = await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [{ tagId: tags['20000004'], esquema: 'mensual', desde: '2026-12', meses: 1 }] });
     expect(PESOS.exec(sur)?.[1]).toBe(pesos(debe));
-    // El aviso 1 de Sur solo trae lo que vence (el TAG al corriente); "ver lo que debo" suma además lo que debe.
-    const soloVence = await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [{ tagId: tags['20000003'], esquema: 'mensual', desde: '2027-01', meses: 1 }] });
-    expect(avisos.get('0009 Demo Sur')).toBe(pesos(soloVence));
-    expect(debe).toBeGreaterThan(soloVence);
+    expect(avisos.has('0009 Demo Sur')).toBe(false);
   });
 });
