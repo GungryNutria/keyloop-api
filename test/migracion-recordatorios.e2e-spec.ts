@@ -99,7 +99,7 @@ describe('migración recordatorios (spec 021, T-2)', () => {
   it('recordatorios_envios: uno por titular, periodo y tipo; tipo, periodo día 1, estado, intentos y enviado_en solo si se envió', async () => {
     await expect(envio({ tipo: 'otro' })).rejects.toMatchObject({ constraint: 'recordatorios_envios_tipo_ck' });
     await expect(envio({ periodo: '2026-12-05' })).rejects.toMatchObject({ constraint: 'recordatorios_envios_periodo_ck' });
-    await expect(envio({ estado: 'perdido' })).rejects.toMatchObject({ constraint: 'recordatorios_envios_estado_ck' });
+    await expect(envio({ estado: 'perdido', enviado: null })).rejects.toMatchObject({ constraint: 'recordatorios_envios_estado_ck' });
     await expect(envio({ intentos: 0 })).rejects.toMatchObject({ constraint: 'recordatorios_envios_intentos_ck' });
     await expect(envio({ estado: 'enviado', enviado: null })).rejects.toMatchObject({ constraint: 'recordatorios_envios_enviado_ck' });
     await expect(envio({ estado: 'fallido' })).rejects.toMatchObject({ constraint: 'recordatorios_envios_enviado_ck' });
