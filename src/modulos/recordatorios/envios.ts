@@ -29,10 +29,12 @@ export interface Reserva {
   intentos: number;
 }
 
-/** `true` si alguno de los TAGs del aviso sigue sin cubrir el periodo (si ya pagó todo, no se avisa). */
+/** `true` si la casa del aviso, o alguno de sus TAGs, sigue sin cubrir el periodo (si ya pagó, no se avisa). */
 async function siguePendiente(m: EntityManager, c: Candidato): Promise<boolean> {
-  const tags: { pagado_hasta: string | null }[] = await m.query('SELECT pagado_hasta::text AS pagado_hasta FROM tags WHERE id = ANY($1)', [c.tagIds]);
-  return tags.some((t) => t.pagado_hasta === null || compararMeses(normalizarMes(t.pagado_hasta), c.periodo) < 0);
+  const filas: { pagado_hasta: string | null }[] = c.unidadId
+    ? await m.query('SELECT pagado_hasta::text AS pagado_hasta FROM unidades WHERE id = $1', [c.unidadId])
+    : await m.query('SELECT pagado_hasta::text AS pagado_hasta FROM tags WHERE id = ANY($1)', [c.tagIds]);
+  return filas.some((t) => t.pagado_hasta === null || compararMeses(normalizarMes(t.pagado_hasta), c.periodo) < 0);
 }
 
 /**
@@ -42,16 +44,20 @@ async function siguePendiente(m: EntityManager, c: Candidato): Promise<boolean> 
 export async function reservarEnvio(m: EntityManager, ctx: ContextoSistema, corridaId: string, c: Candidato): Promise<Reserva | null> {
   if (!(await siguePendiente(m, c))) return null;
   const periodo = `${c.periodo}-01`;
+  // T-3b: la llave es la casa (UNIQUE parcial `recordatorios_envios_casa_uq`) o el titular (`recordatorios_envios_uq`, solo sin casa).
+  const conflicto = c.unidadId ? '(unidad_id, periodo, tipo) WHERE unidad_id IS NOT NULL' : '(titular_id, periodo, tipo) WHERE unidad_id IS NULL';
   const [nuevo]: Reserva[] = await m.query(
-    `INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, corrida_id, tipo, periodo, celular, estado, intentos)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'enviando', 1) ON CONFLICT (titular_id, periodo, tipo) DO NOTHING RETURNING id, intentos`,
-    [ctx.empresaId, ctx.privadaId, c.titularId, corridaId, c.tipo, periodo, c.celular],
+    `INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, unidad_id, corrida_id, tipo, periodo, celular, estado, intentos)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'enviando', 1) ON CONFLICT ${conflicto} DO NOTHING RETURNING id, intentos`,
+    [ctx.empresaId, ctx.privadaId, c.titularId, c.unidadId, corridaId, c.tipo, periodo, c.celular],
   );
   if (nuevo) return nuevo;
+  // El reintento de una casa puede ir a otro destinatario (si el primero retiró su consentimiento): es la misma fila, nunca un segundo aviso.
+  const llave = c.unidadId ? 'unidad_id = $1' : 'titular_id = $1 AND unidad_id IS NULL';
   const [reintento]: Reserva[] = await m.query(
-    `UPDATE recordatorios_envios SET estado = 'enviando', intentos = intentos + 1, corrida_id = $4, celular = $5, error = NULL, actualizado_en = now()
-     WHERE titular_id = $1 AND periodo = $2 AND tipo = $3 AND estado = 'fallido' AND intentos < $6 RETURNING id, intentos`,
-    [c.titularId, periodo, c.tipo, corridaId, c.celular, MAX_INTENTOS],
+    `UPDATE recordatorios_envios SET estado = 'enviando', intentos = intentos + 1, corrida_id = $4, celular = $5, titular_id = $7, error = NULL, actualizado_en = now()
+     WHERE ${llave} AND periodo = $2 AND tipo = $3 AND estado = 'fallido' AND intentos < $6 RETURNING id, intentos`,
+    [c.unidadId ?? c.titularId, periodo, c.tipo, corridaId, c.celular, MAX_INTENTOS, c.titularId],
   ).then((r: [Reserva[], number]) => r[0]);
   return reintento ?? null;
 }
@@ -68,7 +74,7 @@ export async function guardarDesenlace(m: EntityManager, ctx: ContextoSistema, r
   await m.query(
     `INSERT INTO bitacora (empresa_id, privada_id, usuario_id, autor_sistema, entidad, entidad_id, accion, despues)
      VALUES ($1, $2, NULL, 'recordatorios', 'titular', $3, 'recordatorio_whatsapp', $4)`,
-    [ctx.empresaId, ctx.privadaId, c.titularId, JSON.stringify({ tipo: c.tipo, periodo: c.periodo, estado: d.estado, intento: intentos, ...(d.error ? { error: d.error } : {}) })],
+    [ctx.empresaId, ctx.privadaId, c.titularId, JSON.stringify({ tipo: c.tipo, periodo: c.periodo, estado: d.estado, intento: intentos, ...(c.unidadId ? { unidadId: c.unidadId } : {}), ...(d.error ? { error: d.error } : {}) })],
   );
 }
 
