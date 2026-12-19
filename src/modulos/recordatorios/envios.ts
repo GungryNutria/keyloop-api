@@ -31,7 +31,7 @@ export interface Reserva {
 
 /** `true` si alguno de los TAGs del aviso sigue sin cubrir el periodo (si ya pagó todo, no se avisa). */
 async function siguePendiente(m: EntityManager, c: Candidato): Promise<boolean> {
-  const tags: { pagado_hasta: string | null }[] = await m.query('SELECT pagado_hasta FROM tags WHERE id = ANY($1)', [c.tagIds]);
+  const tags: { pagado_hasta: string | null }[] = await m.query('SELECT pagado_hasta::text AS pagado_hasta FROM tags WHERE id = ANY($1)', [c.tagIds]);
   return tags.some((t) => t.pagado_hasta === null || compararMeses(normalizarMes(t.pagado_hasta), c.periodo) < 0);
 }
 
