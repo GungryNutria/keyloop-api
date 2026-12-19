@@ -1,5 +1,5 @@
 import { corteDelPeriodo } from '../core/fechas-cobranza';
-import { hoyEnZona } from './hoy';
+import { horaEnZona, hoyEnZona } from './hoy';
 
 /** Spec 017 (D-10): el corte se compara contra el "hoy" de la privada, no contra el del servidor (UTC en el contenedor). */
 describe('hoyEnZona y el corte del periodo', () => {
@@ -25,3 +25,13 @@ describe('hoyEnZona y el corte del periodo', () => {
     expect(hoyEnZona('America/Mexico_City', '2027-02-20')).toBe('2027-02-20');
   });
 });
+
+describe('horaEnZona (spec 021)', () => {
+  it('la hora local de la privada, de 0 a 23', () => {
+    expect(horaEnZona('America/Monterrey', new Date('2026-12-30T15:00:00Z'))).toBe(9);
+    expect(horaEnZona('America/Monterrey', new Date('2026-12-31T05:59:00Z'))).toBe(23);
+    expect(horaEnZona('America/Monterrey', new Date('2026-12-31T06:00:00Z'))).toBe(0);
+    expect(horaEnZona('America/Tijuana', new Date('2026-12-30T15:00:00Z'))).toBe(7);
+  });
+});
+

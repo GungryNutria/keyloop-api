@@ -11,8 +11,9 @@ export interface ContextoDb {
   /**
    * `sistema` (spec 020): lectura de toda una privada a nombre de un residente (su adeudo y el PDF de sus tickets), siempre en una
    * transacción READ ONLY. Los ids que recibe salen de lo que ya verificó la RLS del residente.
+   * `tarea` (spec 021): la tarea programada de recordatorios escribiendo en una privada (sus envíos, su corrida y la bitácora); sin sesión.
    */
-  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema';
+  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema' | 'tarea';
   /** Solo rol `residente`: el titular que eligió (`app.titular_id`) y su cuenta (`app.cuenta_id`). */
   titularId?: string | null;
   cuentaId?: string | null;
@@ -38,6 +39,15 @@ async function fijarContexto(m: EntityManager, ctx: ContextoDb): Promise<void> {
   // Pasar de lectura-escritura a solo lectura se permite a mitad de una transacción; el regreso no (Postgres lo rechaza).
   if (ctx.rol === 'sistema') await m.query('SET TRANSACTION READ ONLY');
   await m.query(FIJAR, valores(ctx));
+}
+
+/**
+ * Spec 021: pasa la transacción en curso al contexto dado, sin regresar el anterior. Un solo uso: `AccesoResidenteDb#fijarContrasena`
+ * (al activar la cuenta, el consentimiento con el rol `residente` de cada titular que ve). No usarlo en una transacción que después deba
+ * volver al contexto previo: para eso está `conContextoSistema`.
+ */
+export function cambiarContexto(m: EntityManager, ctx: ContextoDb): Promise<void> {
+  return fijarContexto(m, ctx);
 }
 
 /**
