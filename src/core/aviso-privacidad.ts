@@ -22,7 +22,7 @@ export const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** Texto definitivo de InnovAccess (spec 023, T-4). La `2026-12-19` (borrador) queda en el historial de la web. */
 export const AVISO_PRIVACIDAD_VIGENTE: AvisoPrivacidad = {
   version: '2026-12-20',
-  sha256: '1808d5eb0ab7069a26bb78fb87ea0b2349829d4107d148dafee72a3eee0592c0',
+  sha256: '8b05a679e9c484a43130d79422af9e58e3f42bc2a24d808f9836e7070b9d6e55',
   borrador: false,
 };
 
