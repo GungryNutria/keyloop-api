@@ -41,9 +41,9 @@ export interface ContextoPropuesta {
  * sus TAGs cobrables en MOROSO, SUSPENDER o SIN PAGO más los que están en AVISAR del periodo que vence (`periodoQueVence`); si ninguno
  * debe, todos los cobrables. Excluye sin cobro, cancelados y pendientes de activar.
  *
- * Spec 022 (decisión del Chief, 2026-12-19): antes REQ-60 solo proponía a los deudores, así que el TAG por vencer de un titular con otro
- * moroso no salía en la caja, ni en el aviso 1 de la 021 (total 0), ni en "Ver lo que debo" del bot, y el día del corte también quedaba
- * moroso. Un TAG al corriente que vence después (OK, o AVISAR de un periodo más adelante) sigue fuera si alguno debe.
+ * Decisión del Chief (2026-12-19): antes REQ-60 solo proponía a los deudores, así que el TAG por vencer de un titular con otro
+ * moroso no salía en la caja, ni en el aviso 1 de la 021 (total 0), ni saldría en el Pagar del portal (020 F2), y el día del corte también
+ * quedaba moroso. Un TAG al corriente que vence después (OK, o AVISAR de un periodo más adelante) sigue fuera si alguno debe.
  */
 export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPropuesta): ItemPropuesta[] {
   const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);

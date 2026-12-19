@@ -12,7 +12,7 @@ const casa = (estadoActual: string, desdeMes = '2027-01', meses = 1): NonNullabl
 });
 const propuesta = (renglones: PropuestaRenglonDto[], cuotaCasa?: PropuestaDto['cuotaCasa']): PropuestaDto => ({ titularId: 'tit', nombre: 'María', renglones, avisos: [], ...(cuotaCasa ? { cuotaCasa } : {}) });
 
-/** Spec 022 (H1): el monto del aviso y el de "ver lo que debo" salen del mismo módulo. */
+/** El monto del aviso 1 y el del Pagar del portal (020 F2) salen del mismo módulo. */
 describe('periodoQueVence', () => {
   it('el siguiente al mes de hoy − D: el día D todavía es del periodo anterior', () => {
     expect([['2026-12-12', 15], ['2026-12-15', 15], ['2026-12-16', 15], ['2026-12-30', 1], ['2027-01-01', 1], ['2027-01-02', 1]].map(([h, d]) => periodoQueVence(h as string, d as number)))
@@ -146,7 +146,7 @@ describe('«Por vencer» solo en los días de aviso (spec 022, N-b; V6/V7)', () 
 
 describe('TAG por vencer junto al moroso (spec 022, decisión del Chief)', () => {
   const P = '2027-01';
-  it('aviso 1 por TAG: lo que vence MÁS lo que deben sus otros TAGs, en el orden de la propuesta; el mismo borrador que "Ver lo que debo"', () => {
+  it('aviso 1 por TAG: lo que vence MÁS lo que deben sus otros TAGs, en el orden de la propuesta; el mismo borrador que el Pagar del portal', () => {
     const p = propuesta([renglon('g1', 'AVISAR', P), renglon('g2', 'MOROSO', '2026-11', 2), renglon('g3', 'OK', '2027-02')]);
     const aviso = borradorDelAviso(p, { tipo: 'vence', periodo: P, unidadId: null }, 'efectivo');
     expect(aviso).toEqual({ titularId: 'tit', renglones: [{ tagId: 'g1', esquema: 'mensual', desde: P, meses: 1 }, { tagId: 'g2', esquema: 'mensual', desde: '2026-11', meses: 2 }], metodo: 'efectivo' });

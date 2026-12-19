@@ -1,5 +1,4 @@
 import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
-import type { AlcanceBot } from '../core/bot';
 import type { Accion } from '../core/matriz';
 import type { SesionActual, SesionResidente } from './sesion';
 
@@ -18,9 +17,3 @@ export const Residente = () => SetMetadata('residente', true);
 export const SinTitular = () => SetMetadata('sinTitular', true);
 
 export const SesionDeResidente = createParamDecorator((_: unknown, ctx: ExecutionContext): SesionResidente => ctx.switchToHttp().getRequest().residente);
-
-/**
- * Ruta (o controlador) del bot de WhatsApp (spec 022): solo con el Bearer del bot (`BotGuard`) y el alcance pedido; sin cookie, sin Origin
- * y sin sesión del panel ni del residente. Apagada (404) con BOT_MODO=apagado.
- */
-export const Bot = (alcance: AlcanceBot) => SetMetadata('bot', alcance);

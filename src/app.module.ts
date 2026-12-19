@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { BotGuard, OrigenGuard, PermisoGuard, ResidenteGuard, SesionGuard } from './comun/guards';
+import { OrigenGuard, PermisoGuard, ResidenteGuard, SesionGuard } from './comun/guards';
 import { TransaccionInterceptor } from './comun/transaccion.interceptor';
 import { DbModule } from './db/db.module';
 import { AuthModule } from './modulos/auth/auth.module';
@@ -24,18 +24,16 @@ import { GastosModule } from './modulos/gastos/gastos.controller';
 import { CierresModule } from './modulos/cierres/cierres.controller';
 import { ReportesModule } from './modulos/reportes/reportes.controller';
 import { ProyeccionesModule } from './modulos/proyecciones/proyecciones.controller';
-import { BotModule } from './modulos/bot/bot.controller';
 import { RecordatoriosModule } from './modulos/recordatorios/recordatorios.controller';
 
 @Module({
-  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule, BotModule],
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule],
   providers: [
     // El orden importa: origen (CSRF), sesión y permiso del panel (las rutas @Residente() se los saltan), guard de residente; después la transacción con el contexto de RLS.
     { provide: APP_GUARD, useClass: OrigenGuard },
     { provide: APP_GUARD, useClass: SesionGuard },
     { provide: APP_GUARD, useClass: PermisoGuard },
     { provide: APP_GUARD, useClass: ResidenteGuard },
-    { provide: APP_GUARD, useClass: BotGuard },
     { provide: APP_INTERCEPTOR, useClass: TransaccionInterceptor },
   ],
 })
