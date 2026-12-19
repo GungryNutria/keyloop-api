@@ -103,10 +103,10 @@ describe('cargarConfig', () => {
 
   describe('recordatorios por WhatsApp (spec 021, AC-12)', () => {
     const produccion = { ...base, APP_ENV: 'production' };
-    const COMPLETO = { WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA_VENCE: 'recordatorio_vence', WHATSAPP_PLANTILLA_PLAZO: 'recordatorio_plazo' };
+    const COMPLETO = { WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA_VENCE: 'recordatorio_vence', WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO: 'recordatorio_vence_con_adeudo', WHATSAPP_PLANTILLA_PLAZO: 'recordatorio_plazo' };
 
     it('están apagados por omisión, también en producción', () => {
-      expect(cargarConfig(base).recordatorios).toEqual({ modo: 'apagado', plantillaVence: null, plantillaPlazo: null });
+      expect(cargarConfig(base).recordatorios).toEqual({ modo: 'apagado', plantillaVence: null, plantillaVenceConAdeudo: null, plantillaPlazo: null });
       expect(cargarConfig(produccion).recordatorios.modo).toBe('apagado');
     });
 
@@ -115,10 +115,11 @@ describe('cargarConfig', () => {
       expect(cargarConfig({ ...base, RECORDATORIOS_MODO: 'registro' }).recordatorios.modo).toBe('registro');
     });
 
-    it('RECORDATORIOS_MODO=whatsapp no arranca sin token, número o cualquiera de las dos plantillas', () => {
+    it('RECORDATORIOS_MODO=whatsapp no arranca sin token, número o cualquiera de las tres plantillas', () => {
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp' })).toThrow(
-        /WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID, WHATSAPP_PLANTILLA_VENCE, WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO=whatsapp las exige/,
+        /WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID, WHATSAPP_PLANTILLA_VENCE, WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO, WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO=whatsapp las exige/,
       );
+      expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO: undefined })).toThrow(/^Configuración inválida: WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO: RECORDATORIOS_MODO/);
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_TOKEN: undefined })).toThrow(/^Configuración inválida: WHATSAPP_TOKEN: RECORDATORIOS_MODO/);
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_PLAZO: undefined })).toThrow(/WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO/);
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_VENCE: undefined })).toThrow(/WHATSAPP_PLANTILLA_VENCE: RECORDATORIOS_MODO/);
@@ -130,7 +131,7 @@ describe('cargarConfig', () => {
         codigoModo: null,
         residentesHabilitado: false,
         whatsapp: { token: 'token-de-prueba', numeroId: '123456789', idioma: 'es_MX', version: 'v21.0' },
-        recordatorios: { modo: 'whatsapp', plantillaVence: 'recordatorio_vence', plantillaPlazo: 'recordatorio_plazo' },
+        recordatorios: { modo: 'whatsapp', plantillaVence: 'recordatorio_vence', plantillaVenceConAdeudo: 'recordatorio_vence_con_adeudo', plantillaPlazo: 'recordatorio_plazo' },
       });
     });
 

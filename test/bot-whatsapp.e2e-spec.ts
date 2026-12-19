@@ -248,6 +248,8 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
   const tags: Record<string, string> = {};
   /** El total de cada aviso 1 que mandó el job: `NNNN Privada` → `$X`. */
   const avisos = new Map<string, string>();
+  /** La plantilla y las variables de cada aviso 1: `NNNN Privada` → { plantilla, parametros }. */
+  const plantillas = new Map<string, { plantilla: string; parametros: string[] }>();
 
   const enviar = (payload: object) => {
     const cuerpo = JSON.stringify(payload);
@@ -334,8 +336,11 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     try {
       await app.get(RecordatoriosJob).correr({ ahora: A_LAS_9, pausaMs: 0 });
       for (const [msg] of log.mock.calls) {
-        const m = /^aviso-recordatorio ••• ••• (\d{4}) vence (.+?) \| .+ \| (\$[\d,]+\.\d{2})$/.exec(String(msg));
-        if (m) avisos.set(`${m[1]} ${m[2]}`, m[3]);
+        const m = /^aviso-recordatorio ••• ••• (\d{4}) (vence|vence_con_adeudo) (.+)$/.exec(String(msg));
+        if (!m) continue;
+        const parametros = m[3].split(' | ');
+        avisos.set(`${m[1]} ${parametros[0]}`, parametros[parametros.length - 1]);
+        plantillas.set(`${m[1]} ${parametros[0]}`, { plantilla: m[2], parametros });
       }
     } finally {
       log.mockRestore();
@@ -350,6 +355,8 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
 
   it('el job mandó el aviso 1 de ene 2027 por casa y por TAG; a la mixta también en Sur, aunque ahí debe otro TAG (spec 022, decisión del Chief)', () => {
     expect([...avisos.keys()].sort()).toEqual(['0001 Demo Norte', '0009 Demo Norte', '0009 Demo Sur', '0010 Demo Sur']);
+    // Sin adeudo, la plantilla de siempre con su «puedes pagar hasta» (1 feb: D = 1, gracia 1, N = 0).
+    expect(plantillas.get('0010 Demo Sur')).toEqual({ plantilla: 'vence', parametros: ['Demo Sur', '1 ene 2027', '1 feb 2027', expect.stringMatching(/^\$[\d,]+\.\d{2}$/)] });
   });
 
   it('por casa (Demo Norte): «Por vencer» con la cuota de la casa UNA vez y ningún TAG, aunque la casa tenga 2; mismo total que el aviso 1', async () => {
@@ -408,7 +415,12 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     const ambos = [{ tagId: tags['20000003'], esquema: 'mensual', desde: '2027-01', meses: 1 }, { tagId: tags['20000004'], esquema: 'mensual', desde: '2026-12', meses: 1 }];
     expect(total).toBe(pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: ambos })));
     // Discriminante: solo el moroso da otro total.
-    expect(total).not.toBe(pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [ambos[1]] })));
+    const vencido = pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [ambos[1]] }));
+    expect(total).not.toBe(vencido);
+    // El aviso 1 sale con la plantilla con adeudo (T-1b): vence el 1 ene (lo de 20000003), lo vencido (20000004) y el total. Sin «puedes
+    // pagar hasta»: el último día de 20000003 (1 feb) es falso para 20000004, que ya venció.
+    expect(plantillas.get('0009 Demo Sur')).toEqual({ plantilla: 'vence_con_adeudo', parametros: ['Demo Sur', 'del TAG 20000003', '1 ene 2027', vencido, total] });
+    expect(plantillas.get('0009 Demo Sur')?.parametros).not.toContain('1 feb 2027');
     // La caja propone los dos.
     const propuesta = (await api.get(`${V}/cobro/propuesta?titularId=${mixtaSur}`)).body;
     expect(propuesta.renglones.map((r: { numero: string; estadoActual: string; desdeMes: string; meses: number }) => [r.numero, r.estadoActual, r.desdeMes, r.meses]))

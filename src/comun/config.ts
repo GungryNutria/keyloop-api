@@ -83,6 +83,14 @@ class VariablesEntorno {
   @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
   WHATSAPP_PLANTILLA_PLAZO?: string;
 
+  /**
+   * Plantilla de utilidad aprobada por Meta para el aviso 1 que además cobra lo vencido de otros TAGs del titular (spec 022, T-1b):
+   * `aviso_vencimiento_con_adeudo`, sin "puedes pagar hasta" (esa fecha solo vale para lo que vence).
+   */
+  @IsOptional()
+  @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
+  WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO?: string;
+
   /** Bot de WhatsApp (spec 022): `apagado` por omisión (las rutas `/bot/*` dan 404) o `activo`. */
   @IsOptional()
   @IsIn(['apagado', 'activo'])
@@ -164,13 +172,14 @@ export interface ConfigWhatsapp {
 
 export interface ConfigRecordatorios {
   modo: 'apagado' | 'registro' | 'whatsapp';
-  /** Plantillas de los avisos 1 y 2; RECORDATORIOS_MODO=whatsapp exige las dos. */
+  /** Plantillas de los avisos 1 (sola y con adeudo) y 2; RECORDATORIOS_MODO=whatsapp exige las tres. */
   plantillaVence: string | null;
+  plantillaVenceConAdeudo: string | null;
   plantillaPlazo: string | null;
 }
 
 const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
-const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
+const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
 
 /** Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. */
 export function cargarConfig(env: NodeJS.ProcessEnv): Config {
@@ -233,6 +242,7 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
     recordatorios: {
       modo: recordatoriosModo,
       plantillaVence: vars.WHATSAPP_PLANTILLA_VENCE ?? null,
+      plantillaVenceConAdeudo: vars.WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO ?? null,
       plantillaPlazo: vars.WHATSAPP_PLANTILLA_PLAZO ?? null,
     },
     residenteSesion: { inactividadDias, vidaMaximaDias },

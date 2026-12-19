@@ -2,7 +2,8 @@ import type { PropuestaDto, PropuestaRenglonDto } from '../cobro/cobro.dto';
 import { estadoCobranza } from '../../core/estado-cobranza';
 import { sumarMeses } from '../../core/meses';
 import { seleccionar } from './seleccion';
-import { borradorAPagar, borradorDelAviso, enAvisoDeVence, periodoQueVence } from './monto';
+import { pagoDeTags } from './formato';
+import { borradorAPagar, borradorDelAviso, enAvisoDeVence, montoDelAviso, periodoQueVence } from './monto';
 
 const renglon = (tagId: string, estadoActual: string, desdeMes: string | null, meses = 1): PropuestaRenglonDto =>
   ({ tagId, numero: tagId, estadoActual, suspensionActual: null, esquema: 'mensual', desdeMes, meses, vigenteHastaSugerida: null, rango: null, anualidad: null }) as unknown as PropuestaRenglonDto;
@@ -153,6 +154,34 @@ describe('TAG por vencer junto al moroso (spec 022, decisión del Chief)', () =>
   });
   it('sin ningún TAG que venza en el periodo no hay aviso 1 (lo que debe va en el aviso 2)', () => {
     expect(borradorDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12'), renglon('g2', 'OK', '2027-02')]), { tipo: 'vence', periodo: P, unidadId: null }, 'efectivo')).toBeNull();
+  });
+});
+
+describe('montoDelAviso: la plantilla del aviso 1 (spec 022, T-1b)', () => {
+  const P = '2027-01';
+  const aviso1 = { tipo: 'vence' as const, periodo: P, unidadId: null };
+  it('titular mixto: lo vencido son solo los TAGs que deben (MOROSO o SUSPENDER) y los números que vencen, en el orden de la propuesta', () => {
+    const p = propuesta([renglon('g1', 'AVISAR', P), renglon('g2', 'MOROSO', '2026-11', 2), renglon('g3', 'SUSPENDER', '2026-09', 4), renglon('g4', 'AVISAR', P)]);
+    const m = montoDelAviso(p, aviso1, 'efectivo');
+    expect(m?.borrador).toEqual(borradorDelAviso(p, aviso1, 'efectivo'));
+    expect(m?.vencido).toEqual({ titularId: 'tit', renglones: [{ tagId: 'g2', esquema: 'mensual', desde: '2026-11', meses: 2 }, { tagId: 'g3', esquema: 'mensual', desde: '2026-09', meses: 4 }], metodo: 'efectivo' });
+    expect(m?.numerosQueVencen).toEqual(['g1', 'g4']);
+  });
+  it('sin adeudo (o aviso de casa, o aviso 2): sin vencido, la plantilla de siempre', () => {
+    expect(montoDelAviso(propuesta([renglon('g1', 'AVISAR', P), renglon('g2', 'OK', '2027-02')]), aviso1, 'efectivo')?.vencido).toBeNull();
+    expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12')], casa('AVISAR', P)), { ...aviso1, unidadId: 'u-1' }, 'efectivo')?.vencido).toBeNull();
+    expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12'), renglon('g2', 'AVISAR', P)]), { tipo: 'plazo', periodo: '2026-12', unidadId: null }, 'efectivo')?.vencido).toBeNull();
+    expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12')]), aviso1, 'efectivo')).toBeNull();
+  });
+  it('pagoDeTags: la variable {{2}} en singular y en plural', () => {
+    expect([pagoDeTags(['20000003']), pagoDeTags(['1', '2']), pagoDeTags(['1', '2', '3'])]).toEqual(['del TAG 20000003', 'de los TAGs 1 y 2', 'de los TAGs 1, 2 y 3']);
+  });
+  it('r8: un renglón no mensual (ciclo escolar) con `desdeMes` del periodo no entra a lo que vence (la propuesta nunca lo arma: el ciclo trae desde null)', () => {
+    const ciclo = { ...renglon('e1', 'AVISAR', P), esquema: 'ciclo' } as PropuestaRenglonDto;
+    const p = propuesta([renglon('g1', 'AVISAR', P), ciclo]);
+    expect(borradorDelAviso(p, aviso1, 'efectivo')?.renglones.map((r) => r.tagId)).toEqual(['g1']);
+    expect(borradorAPagar(p, P, 'efectivo', true)?.borrador?.renglones.map((r) => r.tagId)).toEqual(['g1']);
+    expect(borradorDelAviso(propuesta([ciclo]), aviso1, 'efectivo')).toBeNull();
   });
 });
 
