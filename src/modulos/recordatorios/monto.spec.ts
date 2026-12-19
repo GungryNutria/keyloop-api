@@ -160,17 +160,20 @@ describe('TAG por vencer junto al moroso (spec 022, decisión del Chief)', () =>
 describe('montoDelAviso: la plantilla del aviso 1 (spec 022, T-1b)', () => {
   const P = '2027-01';
   const aviso1 = { tipo: 'vence' as const, periodo: P, unidadId: null };
-  it('titular mixto: lo vencido son solo los TAGs que deben (MOROSO o SUSPENDER) y los números que vencen, en el orden de la propuesta', () => {
-    const p = propuesta([renglon('g1', 'AVISAR', P), renglon('g2', 'MOROSO', '2026-11', 2), renglon('g3', 'SUSPENDER', '2026-09', 4), renglon('g4', 'AVISAR', P)]);
+  it('titular mixto: lo pendiente son solo los TAGs que deben (MOROSO, SUSPENDER o SIN_PAGO) y los números que vencen, en el orden de la propuesta', () => {
+    const p = propuesta([renglon('g1', 'AVISAR', P), renglon('g2', 'MOROSO', '2026-11', 2), renglon('g3', 'SUSPENDER', '2026-09', 4), renglon('g4', 'AVISAR', P), renglon('g5', 'SIN_PAGO', '2026-12')]);
     const m = montoDelAviso(p, aviso1, 'efectivo');
     expect(m?.borrador).toEqual(borradorDelAviso(p, aviso1, 'efectivo'));
-    expect(m?.vencido).toEqual({ titularId: 'tit', renglones: [{ tagId: 'g2', esquema: 'mensual', desde: '2026-11', meses: 2 }, { tagId: 'g3', esquema: 'mensual', desde: '2026-09', meses: 4 }], metodo: 'efectivo' });
+    expect(m?.pendiente).toEqual({
+      titularId: 'tit', metodo: 'efectivo',
+      renglones: [{ tagId: 'g2', esquema: 'mensual', desde: '2026-11', meses: 2 }, { tagId: 'g3', esquema: 'mensual', desde: '2026-09', meses: 4 }, { tagId: 'g5', esquema: 'mensual', desde: '2026-12', meses: 1 }],
+    });
     expect(m?.numerosQueVencen).toEqual(['g1', 'g4']);
   });
-  it('sin adeudo (o aviso de casa, o aviso 2): sin vencido, la plantilla de siempre', () => {
-    expect(montoDelAviso(propuesta([renglon('g1', 'AVISAR', P), renglon('g2', 'OK', '2027-02')]), aviso1, 'efectivo')?.vencido).toBeNull();
-    expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12')], casa('AVISAR', P)), { ...aviso1, unidadId: 'u-1' }, 'efectivo')?.vencido).toBeNull();
-    expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12'), renglon('g2', 'AVISAR', P)]), { tipo: 'plazo', periodo: '2026-12', unidadId: null }, 'efectivo')?.vencido).toBeNull();
+  it('sin adeudo (o aviso de casa, o aviso 2): sin pendiente, la plantilla de siempre', () => {
+    expect(montoDelAviso(propuesta([renglon('g1', 'AVISAR', P), renglon('g2', 'OK', '2027-02')]), aviso1, 'efectivo')?.pendiente).toBeNull();
+    expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12')], casa('AVISAR', P)), { ...aviso1, unidadId: 'u-1' }, 'efectivo')?.pendiente).toBeNull();
+    expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12'), renglon('g2', 'AVISAR', P)]), { tipo: 'plazo', periodo: '2026-12', unidadId: null }, 'efectivo')?.pendiente).toBeNull();
     expect(montoDelAviso(propuesta([renglon('g1', 'MOROSO', '2026-12')]), aviso1, 'efectivo')).toBeNull();
   });
   it('pagoDeTags: la variable {{2}} en singular y en plural', () => {

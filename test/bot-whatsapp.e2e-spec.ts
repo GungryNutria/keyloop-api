@@ -415,11 +415,11 @@ describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)
     const ambos = [{ tagId: tags['20000003'], esquema: 'mensual', desde: '2027-01', meses: 1 }, { tagId: tags['20000004'], esquema: 'mensual', desde: '2026-12', meses: 1 }];
     expect(total).toBe(pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: ambos })));
     // Discriminante: solo el moroso da otro total.
-    const vencido = pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [ambos[1]] }));
-    expect(total).not.toBe(vencido);
-    // El aviso 1 sale con la plantilla con adeudo (T-1b): vence el 1 ene (lo de 20000003), lo vencido (20000004) y el total. Sin «puedes
+    const pendiente = pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [ambos[1]] }));
+    expect(total).not.toBe(pendiente);
+    // El aviso 1 sale con la plantilla con adeudo (T-1b): vence el 1 ene (lo de 20000003), lo pendiente (20000004) y el total. Sin «puedes
     // pagar hasta»: el último día de 20000003 (1 feb) es falso para 20000004, que ya venció.
-    expect(plantillas.get('0009 Demo Sur')).toEqual({ plantilla: 'vence_con_adeudo', parametros: ['Demo Sur', 'del TAG 20000003', '1 ene 2027', vencido, total] });
+    expect(plantillas.get('0009 Demo Sur')).toEqual({ plantilla: 'vence_con_adeudo', parametros: ['Demo Sur', 'del TAG 20000003', '1 ene 2027', pendiente, total] });
     expect(plantillas.get('0009 Demo Sur')?.parametros).not.toContain('1 feb 2027');
     // La caja propone los dos.
     const propuesta = (await api.get(`${V}/cobro/propuesta?titularId=${mixtaSur}`)).body;

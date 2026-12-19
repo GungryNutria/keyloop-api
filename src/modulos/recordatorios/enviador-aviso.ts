@@ -9,16 +9,11 @@ export type TipoAviso = 'vence' | 'plazo';
 /**
  * La plantilla que sale. El aviso 1 usa una de dos (spec 022, T-1b, decisión del Chief):
  * - `vence` (`aviso_vencimiento`): el total es solo lo que vence. Variables: privada, vence, último día para pagar, total.
- * - `vence_con_adeudo` (`aviso_vencimiento_con_adeudo`): el aviso 1 también cobra lo vencido de otros TAGs del titular (MOROSO o
- *   SUSPENDER), así que no dice "puedes pagar hasta" (esa fecha es de lo que vence, no de lo vencido). Variables, en orden:
- *   {{1}} privada, {{2}} de qué TAGs es el pago ("del TAG 20000003", "de los TAGs 20000001 y 20000002"), {{3}} vence, {{4}} lo vencido,
- *   {{5}} total. Cuerpo propuesto para Meta (no empieza ni termina con variable; mismos botones que `aviso_vencimiento`):
- *   "Aviso de pago de *{{1}}*.
-
-Tu pago {{2}} vence el *{{3}}*. Además tienes *{{4}}* vencido. Total a pagar: *{{5}}*.
-
-Paga en caja
- *   o por transferencia aquí."
+ * - `vence_con_adeudo` (`aviso_vencimiento_con_adeudo`): el aviso 1 también cobra lo pendiente de otros TAGs del titular (MOROSO,
+ *   SUSPENDER o SIN_PAGO), así que no dice "puedes pagar hasta" (esa fecha es de lo que vence, no de lo pendiente). Variables, en orden:
+ *   {{1}} privada, {{2}} de qué TAGs es el pago ("del TAG 20000003", "de los TAGs 20000001 y 20000002"), {{3}} vence, {{4}} lo pendiente
+ *   de otros TAGs, {{5}} total. El texto canónico de la plantilla (cuerpo y botones) es el del guion de keyloop-web,
+ *   `docs/diseno/022/spec/022-guion.md`, plantilla b01 ("Además tienes {{4}} pendiente.").
  * - `plazo` (aviso 2): privada, vence, último día, total.
  */
 export type PlantillaAviso = TipoAviso | 'vence_con_adeudo';

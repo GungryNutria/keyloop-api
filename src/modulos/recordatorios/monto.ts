@@ -60,8 +60,8 @@ export function borradorDelAviso(propuesta: PropuestaDto, a: AvisoMonto, metodo:
 /** El borrador de un aviso y, en el aviso 1 por TAG con adeudo, sus partes para la plantilla `vence_con_adeudo`. */
 export interface MontoDelAviso {
   borrador: BorradorDto;
-  /** Aviso 1 por TAG: lo que deben sus otros TAGs (MOROSO, SUSPENDER o SIN PAGO); nulo si el total es solo lo que vence. */
-  vencido: BorradorDto | null;
+  /** Aviso 1 por TAG: lo pendiente de sus otros TAGs (MOROSO, SUSPENDER o SIN_PAGO); nulo si el total es solo lo que vence. */
+  pendiente: BorradorDto | null;
   /** Aviso 1 por TAG: los números de los TAGs que vencen en el periodo, en el orden de la propuesta. */
   numerosQueVencen: string[];
 }
@@ -69,22 +69,22 @@ export interface MontoDelAviso {
 /**
  * El borrador del aviso (`borradorDelAviso`) más lo que el job necesita para elegir la plantilla (spec 022, T-1b, decisión del Chief).
  * En el titular mixto (TAG A MOROSO o SUSPENDER y TAG B que vence) conviven dos avisos, cada uno con fechas veraces:
- * - aviso 1 (`vence_con_adeudo`): B vence el `venceEl` de B, "además tienes <A> vencido" y el total A + B; sin "puedes pagar hasta",
+ * - aviso 1 (`vence_con_adeudo`): B vence el `venceEl` de B, "además tienes <A> pendiente" y el total A + B; sin "puedes pagar hasta",
  *   porque el último día de B no es el de A;
  * - aviso 2 (`plazo`, solo con `avisoPlazoActivo`, y solo si A está en MOROSO y en su ventana): A, con las fechas de A, como siempre.
- *   Si A ya está en SUSPENDER no hay aviso 2; "vencido" sigue siendo cierto en el aviso 1.
+ *   Si A ya está en SUSPENDER no hay aviso 2; "pendiente" sigue siendo cierto en el aviso 1 (también si A nunca pagó, SIN_PAGO).
  * Las llaves de idempotencia son distintas (tipo `vence` y `plazo`), así que el mismo día pueden salir los dos.
  */
 export function montoDelAviso(propuesta: PropuestaDto, a: AvisoMonto, metodo: MetodoDto): MontoDelAviso | null {
   const borrador = borradorDelAviso(propuesta, a, metodo);
   if (!borrador) return null;
-  if (a.unidadId || a.tipo !== 'vence') return { borrador, vencido: null, numerosQueVencen: [] };
+  if (a.unidadId || a.tipo !== 'vence') return { borrador, pendiente: null, numerosQueVencen: [] };
   const adeudo = borradorDeAdeudo(propuesta, metodo)?.renglones ?? [];
   const deben = new Set(adeudo.map((r) => r.tagId));
   const vencen = new Set(borrador.renglones.filter((r) => !deben.has(r.tagId)).map((r) => r.tagId));
   return {
     borrador,
-    vencido: adeudo.length > 0 ? { titularId: propuesta.titularId, renglones: adeudo, metodo } : null,
+    pendiente: adeudo.length > 0 ? { titularId: propuesta.titularId, renglones: adeudo, metodo } : null,
     numerosQueVencen: propuesta.renglones.filter((r) => vencen.has(r.tagId)).map((r) => r.numero),
   };
 }

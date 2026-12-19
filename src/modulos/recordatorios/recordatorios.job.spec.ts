@@ -65,7 +65,7 @@ describe('RecordatoriosJob (spec 021, T-3)', () => {
     expect(soltar).toHaveBeenCalled();
   });
 
-  it('titular mixto (spec 022, T-1b): el aviso 1 con adeudo sale con `vence_con_adeudo`, lo vencido y el total, sin «puedes pagar hasta»', async () => {
+  it('titular mixto (spec 022, T-1b): el aviso 1 con adeudo sale con `vence_con_adeudo`, lo pendiente y el total, sin «puedes pagar hasta»', async () => {
     const { job, enviar, cobro } = armar([]);
     // t-1: g-1 vence ene (AVISAR) y g-9 debe nov-dic (MOROSO, otro TAG). Los demás, solo lo que vence.
     cobro.propuesta.mockImplementation(async (titularId: string) => ({
