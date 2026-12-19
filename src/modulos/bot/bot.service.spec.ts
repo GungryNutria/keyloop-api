@@ -32,14 +32,18 @@ function escenario(o: { titulares?: TitularDelCelular[]; ventana?: number; falla
       return [];
     },
   };
-  const db = { transaccion: (fn: (x: typeof m) => Promise<unknown>) => fn(m), titulares: async () => o.titulares ?? [TITULAR] } as unknown as BotDb;
+  const privadas: string[] = [];
+  const db = {
+    transaccion: (fn: (x: typeof m) => Promise<unknown>) => fn(m), titulares: async () => o.titulares ?? [TITULAR],
+    enPrivada: async (_m: unknown, ctx: { privadaId: string }) => void privadas.push(ctx.privadaId),
+  } as unknown as BotDb;
   const config = { bot: { appSecret: SECRETO } } as unknown as Config;
   const servicio = new BotService(db, {} as CobroService, config);
   const enviar = (mensajes: object[]) => {
     const cuerpo = Buffer.from(JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { metadata: { display_phone_number: '528715550000' }, messages: mensajes } }] }] }));
     return servicio.entrantes(cuerpo, firmar(cuerpo, SECRETO));
   };
-  return { enviar, sql };
+  return { enviar, sql, privadas };
 }
 const texto = (id: string, body: string, from = MARIA) => ({ from, id, type: 'text', text: { body } });
 const cuerpos = (r: { mensajes: Record<string, unknown>[] }) => r.mensajes.map((x) => (x.text as { body: string } | undefined)?.body ?? (x.interactive as { body: { text: string } }).body.text);
@@ -86,6 +90,20 @@ describe('BotService (spec 022, T-1)', () => {
     expect(update).toHaveLength(1);
     expect(update[0].sql).toContain('actualizado_en = now()');
     expect(update[0].sql).not.toMatch(/estado =|ultimo_entrante_en|version/);
+    // A7: cuándo se le avisó queda guardado (el reaviso es a las 24 h).
+    expect(update[0].sql).toContain("jsonb_build_object('apagadoAvisadoEn', $5::text)");
+    expect(new Date(update[0].params[4] as string).getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it('N-a: BAJA con el bot apagado cambia los avisos de cada titular del celular en su privada y lo confirma', async () => {
+    const e = escenario({ titulares: [{ ...TITULAR, botActivo: false }, { ...TITULAR, titularId: 't-2', privadaId: 'p-2', botActivo: false }] });
+    expect(cuerpos(await e.enviar([texto('w1', 'BAJA')]))).toEqual([TEXTO.bajaApagado]);
+    expect(e.privadas).toEqual(['p', 'p-2']);
+    expect(e.sql.filter((x) => x.sql.startsWith('SELECT celular FROM titulares')).map((x) => x.params[0])).toEqual(['t-1', 't-2']);
+    // ALTA no hace nada con el bot apagado.
+    const alta = escenario({ titulares: [{ ...TITULAR, botActivo: false }] });
+    await alta.enviar([texto('w2', 'ALTA')]);
+    expect(alta.privadas).toEqual([]);
   });
 
   it('N1: un error que no es transitorio guarda el wamid con error, contesta «no pude…» y sigue con el siguiente mensaje', async () => {
@@ -94,7 +112,10 @@ describe('BotService (spec 022, T-1)', () => {
     const r = await e.enviar([texto('w1', 'hola'), texto('w2', 'hola')]);
     expect(cuerpos(r)[0]).toBe(TEXTO.error);
     expect(r.mensajes).toHaveLength(2);
-    expect(e.sql.filter((x) => x.sql.includes(', error) VALUES')).map((x) => x.params[0])).toEqual(['w1']);
+    const conError = e.sql.filter((x) => x.sql.includes(', error) VALUES'));
+    expect(conError.map((x) => x.params[0])).toEqual(['w1']);
+    // T8: queda marcado con error = true.
+    expect(conError[0].sql).toContain('VALUES ($1, $2, $3, $4, true)');
     // Meta lo reintenta: ya está guardado, no se contesta otra vez.
     expect((await e.enviar([texto('w1', 'hola')])).mensajes).toEqual([]);
   });

@@ -26,9 +26,18 @@ describe('propuesta de cobro', () => {
     expect([i.estado, i.desde, i.meses]).toEqual(['SIN_PAGO', '2026-12', 1]);
   });
 
-  it('si algunos deben, los que están al corriente no entran (D-2)', () => {
+  it('si algunos deben, entran con ellos solo los que vencen en el periodo que vence (spec 022; antes REQ-60/D-2 dejaba fuera a todos los al corriente)', () => {
+    // Hoy 5-dic, D = 1: vence ene 2027. '1' (pagado dic, AVISAR) vence ese periodo y entra con el moroso '2'.
     const items = proponerCobro([t('1', 'm', 'residente', '2026-12'), t('2', 'm', 'residente', '2026-11')], ctx);
-    expect(items.map((i) => i.numero)).toEqual(['2']);
+    expect(items.map((i) => [i.numero, i.estado, i.desde, i.meses])).toEqual([['1', 'AVISAR', '2027-01', 1], ['2', 'MOROSO', '2026-12', 1]]);
+    // Los al corriente que vencen después no entran: OK (pagado ene) ni AVISAR de otro periodo (pagado ene con 40 días de aviso, vence feb).
+    const c28 = { ...ctx, hoy: '2026-12-28' };
+    const tags = [t('1', 'm', 'residente', '2026-12'), t('2', 'm', 'residente', '2026-11'), t('3', 'm', 'residente', '2027-01')];
+    expect(proponerCobro(tags, c28).map((i) => [i.numero, i.estado])).toEqual([['1', 'AVISAR'], ['2', 'MOROSO']]);
+    expect(proponerCobro(tags, { ...c28, diasAviso: 40 }).map((i) => [i.numero, i.estado])).toEqual([['1', 'AVISAR'], ['2', 'MOROSO']]);
+    expect(proponerCobro([tags[2]], { ...c28, diasAviso: 40 })[0].estado).toBe('AVISAR'); // discriminante: '3' sí está en AVISAR
+    // Sin deudores, todos los cobrables (como antes).
+    expect(proponerCobro([tags[0], tags[2]], c28).map((i) => i.numero)).toEqual(['1', '3']);
   });
 
   it('excluye sin cobro, cancelados, pendientes y visitas (REQ-115, REQ-93)', () => {
@@ -75,7 +84,8 @@ describe('propuesta de cobro', () => {
   it('spec 007: con día 15 la propuesta usa el periodo en curso (2026-11 al 2026-12-05)', () => {
     const c15 = { ...ctx, diaInicio: 15 };
     const items = proponerCobro([t('10000002', 'maria', 'residente', '2026-09'), t('10000001', 'maria', 'residente', '2026-11')], c15);
-    expect(items.map((i) => [i.numero, i.estado, i.desde, i.meses])).toEqual([['10000002', 'SUSPENDER', '2026-10', 2]]);
+    // 10000001 (pagado nov) vence el 15-dic: AVISAR del periodo que vence, entra junto al que debe (spec 022).
+    expect(items.map((i) => [i.numero, i.estado, i.desde, i.meses])).toEqual([['10000001', 'AVISAR', '2026-12', 1], ['10000002', 'SUSPENDER', '2026-10', 2]]);
     expect(proponerCobro([t('5', 'm', 'residente', null)], c15)[0]).toMatchObject({ desde: '2026-11', meses: 1 });
     expect(proponerAnualidad(tag('6', 'm', 'residente', '2026-08'), HOY, 15)).toEqual({ vencidas: { desde: '2026-09', meses: 2 }, anual: { desde: '2026-11', hasta: '2027-10' } });
     const [escolar] = proponerCobro([t('20', 'l', 'escolar', '2027-07')], { ...c15, hoy: '2027-06-10' });

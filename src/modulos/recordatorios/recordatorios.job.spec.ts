@@ -150,10 +150,18 @@ describe('RecordatoriosJob (spec 021, T-3)', () => {
     expect(ocupado.db.privadas).not.toHaveBeenCalled();
   });
 
-  it('sin nada que cobrar (total 0) no hay aviso', async () => {
+  it('sin nada que cobrar (total 0) no hay aviso, pero no en silencio: cada candidato queda en el log (spec 022)', async () => {
     const { job, enviar, cobro } = armar([]);
     cobro.vistaPrevia.mockResolvedValue({ totalCentavos: 0 });
     await correr(job);
     expect(enviar).not.toHaveBeenCalled();
+    const avisos = jest.mocked(Logger.prototype.warn).mock.calls.map(([m]) => String(m)).filter((m) => m.startsWith('recordatorios-sin-monto'));
+    expect(avisos).toEqual(['t-1', 't-2', 't-3'].map((t) => `recordatorios-sin-monto privada=priv-1 titular=${t} tipo=vence periodo=2027-01`));
+  });
+
+  it('con total no avisa «sin monto»', async () => {
+    const { job } = armar([]);
+    await correr(job);
+    expect(jest.mocked(Logger.prototype.warn).mock.calls.some(([m]) => String(m).startsWith('recordatorios-sin-monto'))).toBe(false);
   });
 });

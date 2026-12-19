@@ -84,7 +84,7 @@ export interface Paso {
   efecto: Efecto | null;
   /**
    * Ninguno de sus titulares está en una privada con el bot encendido (AC-13): el servicio no toca el estado de la conversación (ni la
-   * actividad); solo guarda `apagadoAvisadoEn` si se le contestó.
+   * actividad); solo guarda `apagadoAvisadoEn` y, con BAJA (N-a), aplica el efecto.
    */
   apagado: boolean;
 }
@@ -110,6 +110,8 @@ export const TEXTO = {
   oficina: 'Listo, le avisé a la oficina. Te escriben por este mismo chat.\n\nMientras, yo no contesto para no interrumpir. Para volver al menú, escribe *MENU*.',
   pagarPronto: 'Muy pronto podrás pagar por transferencia aquí mismo. Por ahora paga en la caja de tu privada.',
   baja: 'Listo, ya no te mando avisos de pago a este número.\n\nPuedes seguir escribiéndome para ver lo que debes o pagar. Si cambias de opinión, escribe *ALTA*.',
+  /** BAJA con el bot apagado en todas sus privadas (N-a): sin menú ni "puedes seguir escribiéndome". */
+  bajaApagado: 'Listo, ya no te mando avisos de pago a este número.',
   alta: 'Listo, otra vez te mando un aviso antes de que venza tu pago, a este número.',
   altaSinAvisos: 'Tu privada por ahora no manda avisos.',
   limite: 'Recibí muchos mensajes seguidos. Espera *10 minutos* y escribe *MENU* para seguir.',
@@ -187,8 +189,10 @@ function privadas(ts: TitularBot[]): string {
  * Un paso de la conversación. `ahora` es la hora del servidor al procesar el entrante.
  * - Sin titulares: "no registrado" una vez cada 24 h; si no, silencio.
  * - Con titulares pero ninguno en una privada con el bot encendido (AC-13, Q11): «Por ahora los trámites de <privada> no se hacen por aquí»
- *   una vez cada 24 h; nada más (ni BAJA ni ALTA) y sin tocar el estado.
- * - BAJA (o STOP) y ALTA valen siempre (también con el bot callado): cambian los avisos de TODOS sus titulares con el bot encendido.
+ *   una vez cada 24 h; nada más (ni ALTA ni botones) y sin tocar el estado. BAJA y STOP sí valen (N-a): el aviso de la 021 dice "escribe
+ *   BAJA" aunque la privada no tenga el bot.
+ * - BAJA (o STOP) vale siempre (también con el bot callado o apagado) y da de baja los avisos de TODOS los titulares del celular (el
+ *   consentimiento es del número, guion b09). ALTA solo cambia los de sus titulares con el bot encendido.
  * - Con la oficina (24 h) solo contesta a MENU, BAJA y ALTA.
  * - 30 min sin escribir: vuelve a empezar (saludo y menú).
  */
@@ -204,17 +208,21 @@ export function conversar(previa: Conversacion, e: Entrada, titulares: TitularBo
     return paso({ ...c, sinRegistroAvisadoEn: iso }, [{ tipo: 'texto', texto: TEXTO.sinRegistro }]);
   }
   const activos = titulares.filter((t) => t.botActivo);
+  const cmd = e.tipo === 'texto' ? comando(e.texto) : null;
+  const baja = cmd === 'baja' || cmd === 'stop';
+  const bajaDeTodos: Efecto = { tipo: 'avisos', acepta: false, titularIds: titulares.map((t) => t.id) };
   if (activos.length === 0) {
+    // N-a: BAJA se aplica y se confirma siempre; la conversación sigue sin cambiar (AC-13).
+    if (baja) return { conversacion: previa, respuestas: [{ tipo: 'texto', texto: TEXTO.bajaApagado }], efecto: bajaDeTodos, apagado: true };
     // AC-13: el bot no existe para esta privada; no se registra la actividad ni cambia el estado.
     if (yaAvisado(previa.apagadoAvisadoEn)) return { conversacion: previa, respuestas: [], efecto: null, apagado: true };
     return { conversacion: { ...previa, apagadoAvisadoEn: iso }, respuestas: [{ tipo: 'texto', texto: TEXTO.apagado(privadas(titulares)) }], efecto: null, apagado: true };
   }
 
-  const cmd = e.tipo === 'texto' ? comando(e.texto) : null;
-  if (cmd === 'baja' || cmd === 'stop' || cmd === 'alta') {
-    const acepta = cmd === 'alta';
-    const texto = !acepta ? TEXTO.baja : activos.some((t) => t.avisosActivos) ? TEXTO.alta : `${TEXTO.alta}\n\n${TEXTO.altaSinAvisos}`;
-    return paso(base, [{ tipo: 'botones', texto, botones: [botonMenu] }], { tipo: 'avisos', acepta, titularIds: activos.map((t) => t.id) });
+  if (baja) return paso(base, [{ tipo: 'botones', texto: TEXTO.baja, botones: [botonMenu] }], bajaDeTodos);
+  if (cmd === 'alta') {
+    const texto = activos.some((t) => t.avisosActivos) ? TEXTO.alta : `${TEXTO.alta}\n\n${TEXTO.altaSinAvisos}`;
+    return paso(base, [{ tipo: 'botones', texto, botones: [botonMenu] }], { tipo: 'avisos', acepta: true, titularIds: activos.map((t) => t.id) });
   }
   const pideMenu = cmd === 'menu' || (e.tipo === 'opcion' && e.id === OPCION.menu);
 

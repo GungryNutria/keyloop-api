@@ -143,8 +143,10 @@ export class RecordatoriosJob {
     for (const c of sel.candidatos) {
       try {
         const total = await this.total(await this.cobro.propuesta(c.titularId), c, p.metodoPagoOmision as MetodoDto);
-        // Sin nada que cobrar (escolares por ciclo, sin tarifa mensual) no hay aviso de pago.
+        // Sin nada que cobrar (escolares por ciclo, sin tarifa mensual) no hay aviso de pago, pero no en silencio (spec 022): si a alguien
+        // le tocaba un aviso y la caja no le propone nada, queda en el log para revisarlo.
         if (total > 0) avisos.push({ candidato: c, parametros: [p.nombre, fechaAviso(c.venceEl), fechaAviso(c.ultimoDia), pesosAviso(total)] });
+        else this.log.warn(`recordatorios-sin-monto privada=${privadaId} titular=${c.titularId} tipo=${c.tipo} periodo=${c.periodo}${c.unidadId ? ` casa=${c.unidadId}` : ''}`);
       } catch (e) {
         this.log.warn(`recordatorios-total titular=${c.titularId} ${(e as Error).message}`);
       }
