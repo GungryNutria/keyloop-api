@@ -182,7 +182,7 @@ describe('aviso de privacidad (spec 023)', () => {
     await e.envejecerCodigos(celular, '2 minutes');
     const c = e.api(undefined, '203.0.113.210');
     expect((await c.post(`${R}/acceso/codigo`, { celular, proposito: 'recuperar' })).status).toBe(200);
-    const v = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'recuperar', codigo: e.ultimoCodigo(celular) });
+    const v = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'recuperar', codigo: e.ultimoCodigo(celular, 'recuperar') });
     const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'recuperar', verificacion: v.body.verificacion, contrasena: 'clave-aviso-9b' });
     expect([r.status, r.body.avisoPrivacidad]).toEqual([200, { vigente: AVISO_VIGENTE.version, aceptado: true }]);
     expect(await evidencia(celular)).toHaveLength(1);
