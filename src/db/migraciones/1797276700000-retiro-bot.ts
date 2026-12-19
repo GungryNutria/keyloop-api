@@ -19,14 +19,14 @@ export class RetiroBot1797276700000 implements MigrationInterface {
   public async up(q: QueryRunner): Promise<void> {
     // Con FORCE el dueño no ve filas: se quita para comprobar, en el mismo DO (si falla, se revierte con él).
     await q.query(`DO $$ BEGIN
-      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'avisos_whatsapp_origen_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname = 'avisos_whatsapp_origen_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
         EXECUTE 'ALTER TABLE avisos_whatsapp NO FORCE ROW LEVEL SECURITY';
         IF EXISTS (SELECT 1 FROM avisos_whatsapp WHERE origen = 'whatsapp') THEN
           RAISE EXCEPTION 'Hay consentimientos registrados desde el chat del bot: no se retira el bot' USING ERRCODE = '55000';
         END IF;
         EXECUTE 'ALTER TABLE avisos_whatsapp FORCE ROW LEVEL SECURITY';
       END IF;
-      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'bitacora_autor_sistema_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname = 'bitacora_autor_sistema_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
         EXECUTE 'ALTER TABLE bitacora NO FORCE ROW LEVEL SECURITY';
         IF EXISTS (SELECT 1 FROM bitacora WHERE autor_sistema = 'whatsapp') THEN
           RAISE EXCEPTION 'Hay bitácora escrita desde el chat del bot: no se retira el bot' USING ERRCODE = '55000';
@@ -39,18 +39,18 @@ export class RetiroBot1797276700000 implements MigrationInterface {
     if (funcion) await comoAcceso(q, async () => {
       await q.query('DROP FUNCTION IF EXISTS bot_titulares(text)');
     });
-    const politica: unknown[] = await q.query("SELECT 1 FROM pg_policies WHERE tablename = 'tags' AND policyname = 'acceso_bot'");
+    const politica: unknown[] = await q.query("SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tags' AND policyname = 'acceso_bot'");
     if (politica.length > 0) {
       await q.query('DROP POLICY IF EXISTS acceso_bot ON tags');
       await q.query('REVOKE SELECT ON tags FROM keyloop_acceso');
     }
 
     await q.query(`DO $$ BEGIN
-      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'avisos_whatsapp_origen_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname = 'avisos_whatsapp_origen_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
         ALTER TABLE avisos_whatsapp DROP CONSTRAINT avisos_whatsapp_origen_ck;
         ALTER TABLE avisos_whatsapp ADD CONSTRAINT avisos_whatsapp_origen_ck CHECK (origen IN ('caja', 'portal'));
       END IF;
-      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'bitacora_autor_sistema_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname = 'bitacora_autor_sistema_ck' AND pg_get_constraintdef(oid) LIKE '%whatsapp%') THEN
         ALTER TABLE bitacora DROP CONSTRAINT bitacora_autor_sistema_ck;
         ALTER TABLE bitacora ADD CONSTRAINT bitacora_autor_sistema_ck CHECK (autor_sistema IS NULL OR autor_sistema IN ('migracion', 'recordatorios'));
       END IF;
@@ -59,7 +59,12 @@ export class RetiroBot1797276700000 implements MigrationInterface {
     await q.query('DROP TABLE IF EXISTS bot_conversaciones');
     await q.query('DROP TABLE IF EXISTS bot_entrantes');
     await q.query('DROP FUNCTION IF EXISTS app_es_bot()');
-    await q.query('ALTER TABLE privadas DROP COLUMN IF EXISTS bot_activo');
+    // Solo si existe: aun con IF EXISTS, el ALTER TABLE toma ACCESS EXCLUSIVE sobre privadas (en producción no debe tocarla).
+    await q.query(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'privadas' AND column_name = 'bot_activo') THEN
+        ALTER TABLE privadas DROP COLUMN bot_activo;
+      END IF;
+    END $$`);
     await q.query("DELETE FROM migrations WHERE name = 'BotWhatsapp1797276600000'");
   }
 

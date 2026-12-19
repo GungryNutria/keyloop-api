@@ -25,14 +25,15 @@ describe('migración retiro del bot (spec 022 cancelada)', () => {
     }
   };
   const uno = async (sql: string, params?: unknown[]) => (await db.query(sql, params)).rows[0];
-  const checks = async () => (await db.query("SELECT conname AS c, pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname IN ('avisos_whatsapp_origen_ck', 'bitacora_autor_sistema_ck') ORDER BY 1")).rows;
+  const checks = async () => (await db.query("SELECT conname AS c, pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname IN ('avisos_whatsapp_origen_ck', 'bitacora_autor_sistema_ck') ORDER BY 1")).rows;
   const estado = async () => ({
     tablas: await uno("SELECT to_regclass('bot_entrantes')::text AS a, to_regclass('bot_conversaciones')::text AS b"),
     funciones: await uno("SELECT to_regprocedure('app_es_bot()')::text AS e, to_regprocedure('bot_titulares(text)')::text AS t"),
     columna: (await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'privadas' AND column_name = 'bot_activo'")).rowCount,
-    politica: (await db.query("SELECT 1 FROM pg_policies WHERE tablename = 'tags' AND policyname = 'acceso_bot'")).rowCount,
+    politica: (await db.query("SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tags' AND policyname = 'acceso_bot'")).rowCount,
     accesoLeeTags: (await uno("SELECT has_table_privilege('keyloop_acceso', 'tags', 'SELECT') AS x")).x as boolean,
     checks: await checks(),
+    politicasTags: (await db.query("SELECT policyname AS p FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tags' ORDER BY 1")).rows.map((r) => r.p as string),
     migracion: (await db.query("SELECT 1 FROM migrations WHERE name = 'BotWhatsapp1797276600000'")).rowCount,
   });
   let antesDeLa022: Awaited<ReturnType<typeof estado>>;
@@ -87,8 +88,11 @@ describe('migración retiro del bot (spec 022 cancelada)', () => {
         { c: 'avisos_whatsapp_origen_ck', d: "CHECK ((origen = ANY (ARRAY['caja'::text, 'portal'::text])))" },
         { c: 'bitacora_autor_sistema_ck', d: "CHECK (((autor_sistema IS NULL) OR (autor_sistema = ANY (ARRAY['migracion'::text, 'recordatorios'::text]))))" },
       ],
+      // Las residente_* de tags siguen ahí; el retiro solo quita acceso_bot (los demás casos comparan la lista completa).
+      politicasTags: expect.arrayContaining(['residente_delete', 'residente_insert', 'residente_select', 'residente_update']),
       migracion: 0,
     });
+    expect(antesDeLa022.politicasTags).not.toContain('acceso_bot');
     await enTransaccion(() => migracion.up(qr()));
     expect(await estado()).toEqual(antesDeLa022);
   });
