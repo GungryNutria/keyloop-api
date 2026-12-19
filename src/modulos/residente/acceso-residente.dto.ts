@@ -2,14 +2,17 @@ import { IsIn, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-val
 
 const PROPOSITOS = ['activar', 'recuperar'] as const;
 
-export class CorreoDto {
-  /** El formato se valida en el servicio (REQ-R4) para responder con `campos`. */
+export class CelularDto {
+  /**
+   * Celular de México con el que se identifica la cuenta (spec 020): 10 dígitos; admite espacios, guiones, paréntesis
+   * y la lada `52`/`+52`/`521`. El formato se valida en el servicio para responder con `campos`.
+   */
   @IsString()
-  @MaxLength(254)
-  correo!: string;
+  @MaxLength(30)
+  celular!: string;
 }
 
-export class SolicitarCodigoDto extends CorreoDto {
+export class SolicitarCodigoDto extends CelularDto {
   @IsIn(PROPOSITOS)
   proposito!: 'activar' | 'recuperar';
 }
@@ -32,7 +35,7 @@ export class CrearContrasenaDto extends SolicitarCodigoDto {
   contrasena!: string;
 }
 
-export class EntrarResidenteDto extends CorreoDto {
+export class EntrarResidenteDto extends CelularDto {
   @IsString()
   @MinLength(1)
   @MaxLength(1000)
@@ -46,14 +49,15 @@ export class ElegirTitularDto {
 
 export class SiguientePasoDto {
   siguiente!: 'contrasena' | 'codigo' | 'no_registrado';
-  /** Solo con `codigo`. */
-  correoEnmascarado?: string;
+  /** Solo con `codigo`: a dónde se mandó el código por WhatsApp (`••• ••• 4567`). */
+  celularEnmascarado?: string;
   reenviarEnSegundos?: number;
   venceEnSegundos?: number;
 }
 
 export class CodigoEnviadoDto {
-  correoEnmascarado!: string;
+  /** `••• ••• 4567`. */
+  celularEnmascarado!: string;
   reenviarEnSegundos!: number;
   venceEnSegundos!: number;
 }
@@ -71,13 +75,18 @@ export class TitularBreveDto {
 }
 
 export class YoDto {
-  correo!: string;
+  /** Los 10 dígitos con los que entra la cuenta. */
+  celular!: string;
   titulares!: TitularBreveDto[];
   titularActivoId!: string | null;
 }
 
 export class SesionResidenteDto extends YoDto {
-  /** Token opaco: va en `Authorization: Bearer <token>`. La app lo guarda en el almacén seguro del sistema. */
-  token!: string;
+  /**
+   * Token opaco de la app: va en `Authorization: Bearer <token>` y la app lo guarda en el almacén seguro del sistema.
+   * No viene cuando la petición trae `Origin` igual al de la web: entonces la sesión va en la cookie HttpOnly
+   * `__Host-keyloop-residente` (spec 020).
+   */
+  token?: string;
   requiereElegirTitular!: boolean;
 }

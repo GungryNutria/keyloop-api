@@ -11,7 +11,7 @@ export const Permiso = (accion: Accion) => SetMetadata('permiso', accion);
 
 export const Sesion = createParamDecorator((_: unknown, ctx: ExecutionContext): SesionActual => ctx.switchToHttp().getRequest().sesion);
 
-/** Ruta (o controlador) de la app de residentes: solo Bearer, nunca cookie; apagada si RESIDENTES_HABILITADO es falso. */
+/** Ruta (o controlador) de residentes: Bearer (app) o cookie `__Host-keyloop-residente` (web), nunca la del panel; apagada si RESIDENTES_HABILITADO es falso. */
 export const Residente = () => SetMetadata('residente', true);
 /** Ruta de residente que se puede usar sin haber elegido titular (si no, responde 409 ELEGIR_TITULAR). */
 export const SinTitular = () => SetMetadata('sinTitular', true);

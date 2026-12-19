@@ -2,8 +2,8 @@ import request from 'supertest';
 import { CONTRASENA_F1R, escenarioResidente } from './arnes';
 
 const R = '/api/v1/residente';
-const MARIA = 'maria.ejemplo@example.com';
-const ANA = 'ana.prueba@example.com';
+const MARIA = '8710000001';
+const ANA = '8710000003';
 
 describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, AC-R8)', () => {
   let e: Awaited<ReturnType<typeof escenarioResidente>>;
@@ -13,7 +13,7 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
 
   beforeAll(async () => {
     e = await escenarioResidente();
-    maria = (await e.api().post(`${R}/sesion`, { correo: MARIA, contrasena: CONTRASENA_F1R })).body.token;
+    maria = (await e.api().post(`${R}/sesion`, { celular: MARIA, contrasena: CONTRASENA_F1R })).body.token;
     ana = (await e.activar(ANA)).token;
   });
   afterAll(() => e.cerrar());
@@ -47,14 +47,14 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     expect(sinPago).toMatchObject({ pagadoHasta: null, estadoAdmin: 'pendiente_activar', venceEl: null, suspendeEl: null });
   });
 
-  it('AC-R8: Ana ve Por vencer (vence el 2027-01-01, spec 007 D-8) y Al corriente, y 3 datos faltantes', async () => {
+  it('AC-R8: Ana ve Por vencer (vence el 2027-01-01, spec 007 D-8) y Al corriente, y 2 datos faltantes (su celular es su identidad, spec 020)', async () => {
     const { body } = await api(ana).get(`${R}/inicio`);
     expect(body.tags).toEqual([
       expect.objectContaining({ numero: '10000003', estadoCobranza: 'AVISAR', pagadoHasta: '2026-12', venceEl: '2027-01-01', suspendeEl: null, vehiculo: null }),
       expect.objectContaining({ numero: '10000005', estadoCobranza: 'OK', pagadoHasta: '2027-03', venceEl: '2027-04-01', suspendeEl: null, vehiculo: expect.objectContaining({ marcaModelo: 'Sedán Demo', placas: null }) }),
     ]);
     expect(body.faltantes).toEqual([
-      { campo: 'celular' }, { campo: 'tenencia' }, { campo: 'placas', vehiculoId: expect.any(String), vehiculo: 'Sedán Demo' },
+      { campo: 'tenencia' }, { campo: 'placas', vehiculoId: expect.any(String), vehiculo: 'Sedán Demo' },
     ]);
   });
 
@@ -96,9 +96,9 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     ]);
   });
 
-  it('perfil y logo: nombre, correo de solo lectura, unidad, tenencia, privada; el logo es el de la privada o el de la empresa', async () => {
-    expect((await api(ana).get(`${R}/perfil`)).body).toEqual({ nombre: 'Ana Prueba', correo: ANA, celular: null, unidad: 'UNO-B-204', tenencia: null, privada: { nombre: 'Demo Norte' } });
-    expect((await api(maria).get(`${R}/perfil`)).body).toMatchObject({ celular: '8710000001', tenencia: 'propietario', unidad: 'UNO-A-101' });
+  it('perfil y logo: nombre, correo y celular de solo lectura, unidad, tenencia, privada; el logo es el de la privada o el de la empresa', async () => {
+    expect((await api(ana).get(`${R}/perfil`)).body).toEqual({ nombre: 'Ana Prueba', correo: 'ana.prueba@example.com', celular: ANA, unidad: 'UNO-B-204', tenencia: null, privada: { nombre: 'Demo Norte' } });
+    expect((await api(maria).get(`${R}/perfil`)).body).toMatchObject({ correo: 'maria.ejemplo@example.com', celular: MARIA, tenencia: 'propietario', unidad: 'UNO-A-101' });
     expect((await api(maria).get(`${R}/logo`)).status).toBe(404);
     await e.admin.query("INSERT INTO logos (empresa_id, privada_id, logo_color, logo_mono, tipo_original) VALUES ($1, NULL, 'color'::bytea, 'mono'::bytea, 'png')", [e.ids.empresas.innovaccess]);
     const logo = await api(maria).get(`${R}/logo`);

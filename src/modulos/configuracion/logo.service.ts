@@ -84,9 +84,10 @@ export class LogoService {
   /** El de la privada activa o, si no tiene, el de la empresa; nulo si no hay ninguno. */
   async resolver(variante: 'color' | 'mono'): Promise<LogoResuelto | null> {
     const m = this.contexto.manager();
-    const s = this.contexto.sesion();
-    const propio = await m.findOneBy(Logo, { empresaId: s.empresaId as string, privadaId: s.privadaActivaId as string });
-    const logo = propio ?? (await m.findOneBy(Logo, { empresaId: s.empresaId as string, privadaId: IsNull() }));
+    // Spec 020: también en el contexto de sistema (el PDF del ticket de un residente).
+    const empresaId = this.contexto.empresaActiva();
+    const propio = await m.findOneBy(Logo, { empresaId, privadaId: this.contexto.privadaActiva() });
+    const logo = propio ?? (await m.findOneBy(Logo, { empresaId, privadaId: IsNull() }));
     if (!logo) return null;
     const datos = variante === 'color' ? logo.logoColor : logo.logoMono;
     return { datos, etag: `"${createHash('sha1').update(datos).digest('hex')}"` };

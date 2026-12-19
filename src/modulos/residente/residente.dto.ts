@@ -1,8 +1,11 @@
 import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { SuspendidoDto } from '../titulares/titulares.dto';
 
-/** Solo celular y tenencia: el correo nunca lo cambia el residente (REQ-R26). El valor lo valida `TitularesService` como el alta. */
+/**
+ * Solo la tenencia: el residente no cambia su correo (REQ-R26) ni su celular, que es su identidad (spec 020, H4: con una
+ * sesión robada se podría secuestrar la cuenta). El valor lo valida `TitularesService` como el alta.
+ */
 export class CompletarResidenteDto {
-  @IsOptional() @IsString() @MaxLength(40) celular?: string;
   @IsOptional() @IsString() @MaxLength(20) tenencia?: string;
 }
 
@@ -41,6 +44,11 @@ export class TagResidenteDto {
   venceEl!: string | null;
   /** MOROSO: primer día en SUSPENDER (AAAA-MM-DD): el día 1 del mes pagado + gracia + 1, corrido D + N días (el corte; spec 007 y 017). */
   suspendeEl!: string | null;
+  /**
+   * Spec 019: la suspensión que pidió un supervisor; nulo si no está suspendido. Con `vigente`, el TAG no se cobra: la etiqueta es
+   * "Suspendido" (manda sobre `estadoCobranza`), `suspension` y `suspendeEl` van nulos y el TAG va al final de la lista.
+   */
+  suspendido!: SuspendidoDto | null;
   sinCobro!: boolean;
   vehiculo!: VehiculoDeTagResidenteDto | null;
 }
@@ -57,7 +65,7 @@ export class InicioDto {
   nombre!: string;
   privada!: { nombre: string; tieneLogo: boolean };
   faltantes!: FaltanteDto[];
-  /** Ordenados por urgencia: SUSPENDER, MOROSO, SIN_PAGO, AVISAR, OK; empate por número. */
+  /** Ordenados por urgencia: SUSPENDER, MOROSO, SIN_PAGO, AVISAR, OK y al final los suspendidos vigentes (spec 019); empate por número. */
   tags!: TagResidenteDto[];
 }
 
@@ -86,7 +94,8 @@ export class VehiculoResidenteDto {
 
 export class PerfilResidenteDto {
   nombre!: string;
-  correo!: string;
+  /** El de la ficha de la caja (ya no identifica la cuenta). */
+  correo!: string | null;
   celular!: string | null;
   unidad!: string | null;
   tenencia!: 'propietario' | 'inquilino' | null;

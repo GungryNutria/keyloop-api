@@ -37,10 +37,45 @@ class VariablesEntorno {
   @IsIn(['true', 'false'])
   RESIDENTES_HABILITADO?: 'true' | 'false';
 
-  /** Cómo llega el código por correo. Único valor del PoC: `registro` (va al log de la API; nunca en producción). */
+  /** Cómo llega el código de acceso (spec 020): `registro` (al log de la API; nunca en producción) o `whatsapp` (Cloud API de Meta). */
   @IsOptional()
-  @IsIn(['registro'])
-  CODIGO_MODO?: 'registro';
+  @IsIn(['registro', 'whatsapp'])
+  CODIGO_MODO?: 'registro' | 'whatsapp';
+
+  /** Token de la Cloud API de WhatsApp (secreto: solo en Coolify, nunca en el repo). */
+  @IsOptional()
+  @Matches(/^\S+$/, { message: 'no debe llevar espacios' })
+  WHATSAPP_TOKEN?: string;
+
+  /** Id del número de teléfono de WhatsApp Business que envía (Phone Number ID de Meta). */
+  @IsOptional()
+  @Matches(/^\d+$/, { message: 'debe ser el id numérico del número de WhatsApp' })
+  WHATSAPP_NUMERO_ID?: string;
+
+  /** Nombre de la plantilla de autenticación aprobada por Meta. */
+  @IsOptional()
+  @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
+  WHATSAPP_PLANTILLA?: string;
+
+  /** Idioma de la plantilla (por omisión `es_MX`). */
+  @IsOptional()
+  @Matches(/^[a-z]{2}(_[A-Z]{2})?$/, { message: 'debe ser un código de idioma como es_MX' })
+  WHATSAPP_IDIOMA?: string;
+
+  /** Versión de la Graph API (por omisión `v21.0`). */
+  @IsOptional()
+  @Matches(/^v\d+\.\d+$/, { message: 'debe ser una versión como v21.0' })
+  WHATSAPP_VERSION?: string;
+
+  /** Sesión web del residente (spec 020, Q3): días sin uso antes de vencer (por omisión 7). */
+  @IsOptional()
+  @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
+  RESIDENTE_SESION_INACTIVIDAD_DIAS?: string;
+
+  /** Sesión web del residente: vida máxima en días (por omisión 30). La app no vence. */
+  @IsOptional()
+  @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
+  RESIDENTE_SESION_VIDA_MAXIMA_DIAS?: string;
 
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
@@ -60,13 +95,27 @@ export interface Config {
   sesionInactividadHoras: number;
   /** Vida máxima de una sesión en horas (P2-7: 14, cubre un turno de 11 a 21 h). */
   sesionVidaMaximaHoras: number;
-  /** Rutas `/residente/*` encendidas (REQ-R27). Siempre falso en producción. */
+  /** Rutas `/residente/*` encendidas (REQ-R27). En producción exigen WhatsApp (spec 020, H6). */
   residentesHabilitado: boolean;
-  /** Modo del código por correo; nulo en producción (todavía no hay proveedor real). */
-  codigoModo: 'registro' | null;
+  /** Cómo llega el código de acceso; en producción solo `whatsapp` o nulo (sin proveedor). */
+  codigoModo: 'registro' | 'whatsapp' | null;
+  /** Datos de la Cloud API de WhatsApp; nulo si `codigoModo` no es `whatsapp`. */
+  whatsapp: ConfigWhatsapp | null;
+  /** Vencimiento de la sesión web del residente, en días (spec 020, Q3: 7 sin uso y 30 de vida máxima). */
+  residenteSesion: { inactividadDias: number; vidaMaximaDias: number };
   /** Saltos de proxy de confianza (`trust proxy`). */
   confiarProxies: number;
 }
+
+export interface ConfigWhatsapp {
+  token: string;
+  numeroId: string;
+  plantilla: string;
+  idioma: string;
+  version: string;
+}
+
+const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
 
 /** Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. */
 export function cargarConfig(env: NodeJS.ProcessEnv): Config {
@@ -77,9 +126,16 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
   if (vars.APP_ENV === 'production' && vars.CODIGO_MODO === 'registro') {
     problemas.push('CODIGO_MODO: el modo "registro" escribe el código en el log y no se permite en producción');
   }
-  if (vars.APP_ENV === 'production' && habilitado) {
-    problemas.push('RESIDENTES_HABILITADO: no se puede encender en producción mientras no exista un proveedor de correo real');
+  const whatsapp = vars.CODIGO_MODO === 'whatsapp';
+  const faltan = WHATSAPP_REQUERIDAS.filter((v) => !vars[v]);
+  if (whatsapp && faltan.length > 0) problemas.push(`${faltan.join(', ')}: CODIGO_MODO=whatsapp las exige`);
+  // H6 (spec 020): en producción las rutas de residente solo se encienden con el código por WhatsApp.
+  if (vars.APP_ENV === 'production' && habilitado && !whatsapp) {
+    problemas.push('RESIDENTES_HABILITADO: en producción exige CODIGO_MODO=whatsapp y las variables WHATSAPP_*');
   }
+  const inactividadDias = Number(vars.RESIDENTE_SESION_INACTIVIDAD_DIAS ?? 7);
+  const vidaMaximaDias = Number(vars.RESIDENTE_SESION_VIDA_MAXIMA_DIAS ?? 30);
+  if (inactividadDias > vidaMaximaDias) problemas.push('RESIDENTE_SESION_INACTIVIDAD_DIAS: no puede ser mayor que RESIDENTE_SESION_VIDA_MAXIMA_DIAS');
   if (problemas.length > 0) throw new Error(`Configuración inválida: ${problemas.join('; ')}`);
   return {
     appEnv: vars.APP_ENV,
@@ -91,7 +147,17 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
     sesionInactividadHoras: Number(vars.SESION_INACTIVIDAD_HORAS ?? 4),
     sesionVidaMaximaHoras: Number(vars.SESION_VIDA_MAXIMA_HORAS ?? 14),
     residentesHabilitado: habilitado,
-    codigoModo: vars.APP_ENV === 'production' ? null : (vars.CODIGO_MODO ?? 'registro'),
+    codigoModo: vars.APP_ENV === 'production' ? (whatsapp ? 'whatsapp' : null) : (vars.CODIGO_MODO ?? 'registro'),
+    whatsapp: whatsapp
+      ? {
+          token: vars.WHATSAPP_TOKEN as string,
+          numeroId: vars.WHATSAPP_NUMERO_ID as string,
+          plantilla: vars.WHATSAPP_PLANTILLA as string,
+          idioma: vars.WHATSAPP_IDIOMA ?? 'es_MX',
+          version: vars.WHATSAPP_VERSION ?? 'v21.0',
+        }
+      : null,
+    residenteSesion: { inactividadDias, vidaMaximaDias },
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
   };
 }

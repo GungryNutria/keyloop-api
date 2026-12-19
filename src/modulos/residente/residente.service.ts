@@ -6,15 +6,16 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { celularVisible } from '../../core/contacto';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
-import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
-import { inicioPeriodo, normalizarMes, sumarMeses } from '../../core/meses';
-import { estadoConReanudacion, reanudadoVigente, suspensionConReanudacion } from '../../core/suspendido';
+import { venceEl } from '../../core/fechas-cobranza';
+import { normalizarMes } from '../../core/meses';
+import { estadoConReanudacion, reanudadoVigente, suspensionConReanudacion, vistaSuspendido } from '../../core/suspendido';
 import type { EstadoCobranza } from '../../core/tipos';
 import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Logo, Marbete, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { AutorResidente, TitularesService } from '../titulares/titulares.service';
+import { limitePago } from './limite-pago';
 import type {
   CompletarResidenteDto, CompletarVehiculoResidenteDto, FaltanteDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, TagResidenteDto, VehiculoResidenteDto,
 } from './residente.dto';
@@ -22,6 +23,8 @@ import type {
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 /** Orden de las tarjetas (FX-R6): lo más urgente primero. */
 const URGENCIA: EstadoCobranza[] = ['SUSPENDER', 'MOROSO', 'SIN_PAGO', 'AVISAR', 'OK'];
+/** Un TAG con suspensión vigente no genera cobro: va al final, después de los al corriente. */
+const urgencia = (t: TagResidenteDto): number => (t.suspendido?.vigente ? URGENCIA.length : URGENCIA.indexOf(t.estadoCobranza));
 const lleno = (x: string | null | undefined): boolean => typeof x === 'string' && x.trim() !== '';
 
 /**
@@ -63,18 +66,22 @@ export class ResidenteService {
     const reanudado = reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo);
     const sinCapa = estadoCobranza(entrada);
     const estado = estadoConReanudacion(sinCapa, reanudado);
-    const finReanudacion = reanudado && sinCapa === 'SUSPENDER' ? inicioPeriodo(sumarMeses(normalizarMes(t.reanudadoPeriodo as string), 1), p.diaInicioPeriodo) : null;
     const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
     const conFecha = !t.sinCobro && t.pagadoHasta !== null;
+    // Spec 019 (H2 de la 020): con la suspensión vigente el TAG no se cobra ni se suspende por falta de pago; manda el bloque `suspendido`
+    // y no sale la etiqueta de SUSPENDER ni la fecha de corte (como en el panel). En `por_unidad`, `espejarCasa` le copia la de su casa.
+    const suspendido = vistaSuspendido(t.suspendidoDesde, t.pagadoHasta, hoy, p.diaInicioPeriodo);
+    const vigente = suspendido?.vigente === true;
     return {
       id: t.id,
       numero: t.numero,
       estadoCobranza: estado,
-      suspension: suspensionConReanudacion(suspension(entrada), reanudado),
+      suspension: vigente ? null : suspensionConReanudacion(suspension(entrada), reanudado),
       estadoAdmin: t.estadoAdmin as TagResidenteDto['estadoAdmin'],
       pagadoHasta: t.pagadoHasta ? normalizarMes(t.pagadoHasta) : null,
       venceEl: conFecha && (estado === 'OK' || estado === 'AVISAR') ? venceEl(t.pagadoHasta as string, p.diaInicioPeriodo) : null,
-      suspendeEl: conFecha && estado === 'MOROSO' ? (finReanudacion ?? suspendeEl(t.pagadoHasta as string, p.mesesGracia, p.diaInicioPeriodo, p.diasParaPagar)) : null,
+      suspendeEl: vigente ? null : limitePago({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, reanudado: t.reanudadoPeriodo }, entrada),
+      suspendido,
       sinCobro: t.sinCobro,
       vehiculo: v ? { id: v.id, marcaModelo: v.marcaModelo, placas: v.placas } : null,
     };
@@ -86,7 +93,7 @@ export class ResidenteService {
     return filas
       .filter((t) => t.estadoAdmin !== 'cancelado')
       .map((t) => this.vistaTag(t, p, vehiculos))
-      .sort((a, b) => URGENCIA.indexOf(a.estadoCobranza) - URGENCIA.indexOf(b.estadoCobranza) || a.numero.localeCompare(b.numero));
+      .sort((a, b) => urgencia(a) - urgencia(b) || a.numero.localeCompare(b.numero));
   }
 
   private vehiculosDelTitular(): Promise<Vehiculo[]> {
@@ -153,7 +160,7 @@ export class ResidenteService {
   async perfil(): Promise<PerfilResidenteDto> {
     const [t, p] = await Promise.all([this.titular(), this.privada()]);
     const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
-    return { nombre: t.nombre, correo: this.sesion.correo, celular: celularVisible(t.celular), unidad: unidad?.clave ?? null, tenencia: t.tenencia as PerfilResidenteDto['tenencia'], privada: { nombre: p.nombre } };
+    return { nombre: t.nombre, correo: t.correo, celular: celularVisible(t.celular), unidad: unidad?.clave ?? null, tenencia: t.tenencia as PerfilResidenteDto['tenencia'], privada: { nombre: p.nombre } };
   }
 
   /** El logo de la privada del titular o, si no tiene, el de la empresa (REQ-118). */
@@ -164,7 +171,7 @@ export class ResidenteService {
     return { archivo: new StreamableFile(logo.logoColor), etag: `"${createHash('sha1').update(logo.logoColor).digest('hex')}"` };
   }
 
-  /** REQ-R26: celular o tenencia vacíos, con la validación y el candado de la caja; deja la bitácora con autor "residente (app)". */
+  /** REQ-R26: la tenencia vacía (el celular ya no: spec 020, H4), con la validación y el candado de la caja; deja la bitácora con autor "residente (app)". */
   async completar(d: CompletarResidenteDto): Promise<PerfilResidenteDto> {
     await this.titulares.completarDatos(this.titularElegido.id, d, this.autor);
     return this.perfil();

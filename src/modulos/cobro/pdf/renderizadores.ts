@@ -209,7 +209,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   }
 
   // 11. Pie
-  texto(`Cajero: ${t.cajero} · ${t.privada}`, p.texto, false, { align: 'center' });
+  texto(t.cajero ? `Cajero: ${t.cajero} · ${t.privada}` : t.privada, p.texto, false, { align: 'center' });
   return y;
 }
 

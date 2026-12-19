@@ -28,6 +28,12 @@ export interface CuerpoVistaPrevia {
   telefonoEmergencia?: string | null;
 }
 
+/**
+ * Variante del PDF. `residente` (spec 020, decisión del Chief): sin el nombre del cajero ni el motivo interno de la anulación; un anulado
+ * sigue marcado ANULADO. La caja usa `caja` (por omisión), sin cambios.
+ */
+export type VariantePdf = 'caja' | 'residente';
+
 /** El PDF no se guarda: se genera cada vez desde los datos guardados, así que la reimpresión sale idéntica (REQ-35). */
 @Injectable()
 export class PdfService {
@@ -37,7 +43,8 @@ export class PdfService {
     private readonly logo: LogoService,
   ) {}
 
-  async imprimible(id: string, formato: FormatoTicket): Promise<TicketImprimible> {
+  async imprimible(id: string, formato: FormatoTicket, variante: VariantePdf = 'caja'): Promise<TicketImprimible> {
+    const caja = variante === 'caja';
     const m = this.contexto.manager();
     const t = await this.tickets.detalle(id);
     const ticket = await m.findOneByOrFail(Ticket, { id });
@@ -79,7 +86,7 @@ export class PdfService {
       folio: t.folio,
       fecha: fechaHora(ticket.creadoEn, privada.zonaHoraria),
       creadoEn: ticket.creadoEn,
-      anulado: t.estado === 'anulado' ? { fecha: ticket.anuladoEn ? fecha(ticket.anuladoEn, privada.zonaHoraria) : '', motivo: t.anuladoMotivo } : null,
+      anulado: t.estado === 'anulado' ? { fecha: ticket.anuladoEn ? fecha(ticket.anuladoEn, privada.zonaHoraria) : '', motivo: caja ? t.anuladoMotivo : null } : null,
       titular: { tipo: titular.tipo, nombre: titular.nombre, razonSocial: titular.razonSocial, escuela: titular.escuela, alumno: titular.alumno, celular: celularVisible(titular.celular) },
       domicilio: unidad && calle ? { calle: calle.nombre, edificio: unidad.edificio, interior: unidad.interior } : null,
       fiscal: fiscal ? { rfc: fiscal.rfc, razonSocial: fiscal.razonSocial } : null,
@@ -97,7 +104,7 @@ export class PdfService {
       ivaCentavos: t.ivaCentavos,
       totalCentavos: t.totalCentavos,
       observaciones: t.observaciones,
-      cajero: t.cajero.nombre,
+      cajero: caja ? t.cajero.nombre : null,
       agradecimiento: privada.textoAgradecimiento,
       emergencia: privada.telefonoEmergencia,
       publicidad: privada.textoPublicitario,
@@ -107,8 +114,8 @@ export class PdfService {
     return armarTicket(entrada);
   }
 
-  async pdf(id: string, formato: FormatoTicket = '80mm'): Promise<{ datos: Buffer; folio: number | null }> {
-    const imp = await this.imprimible(id, formato);
+  async pdf(id: string, formato: FormatoTicket = '80mm', variante: VariantePdf = 'caja'): Promise<{ datos: Buffer; folio: number | null }> {
+    const imp = await this.imprimible(id, formato, variante);
     return { datos: await renderizar(imp), folio: imp.folio };
   }
 
