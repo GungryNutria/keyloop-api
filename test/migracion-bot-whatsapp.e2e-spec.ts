@@ -21,12 +21,14 @@ describe('migración bot de WhatsApp (spec 022, T-1)', () => {
     await base?.destruir();
   });
 
-  it('up: RLS ENABLE + FORCE, una política solo para el rol bot, GRANT sin DELETE; up otra vez no falla', async () => {
+  it('up: RLS ENABLE + FORCE, una política solo para el rol bot y las 4 residente_* cerradas, GRANT sin DELETE; up otra vez no falla', async () => {
     await migracion.up(qr());
     const rls = (await db.query('SELECT relname AS t, relrowsecurity AS e, relforcerowsecurity AS f FROM pg_class WHERE relname = ANY($1) ORDER BY 1', [TABLAS])).rows;
     expect(rls).toEqual(TABLAS.map((t) => ({ t, e: true, f: true })));
-    const politicas = (await db.query('SELECT tablename AS t, policyname AS p, qual, with_check AS w FROM pg_policies WHERE tablename = ANY($1) ORDER BY 1', [TABLAS])).rows;
+    const politicas = (await db.query("SELECT tablename AS t, policyname AS p, qual, with_check AS w FROM pg_policies WHERE tablename = ANY($1) AND permissive = 'PERMISSIVE' ORDER BY 1", [TABLAS])).rows;
     expect(politicas).toEqual(TABLAS.map((t) => ({ t, p: 'bot', qual: 'app_es_bot()', w: 'app_es_bot()' })));
+    const restrictivas = (await db.query("SELECT tablename AS t, string_agg(policyname, ',' ORDER BY policyname) AS p FROM pg_policies WHERE tablename = ANY($1) AND permissive = 'RESTRICTIVE' GROUP BY 1 ORDER BY 1", [TABLAS])).rows;
+    expect(restrictivas).toEqual(TABLAS.map((t) => ({ t, p: 'residente_delete,residente_insert,residente_select,residente_update' })));
     const permisos = (await db.query(
       "SELECT table_name AS t, string_agg(privilege_type, ',' ORDER BY privilege_type) AS p FROM information_schema.role_table_grants WHERE grantee = 'keyloop_app' AND table_name = ANY($1) GROUP BY 1 ORDER BY 1",
       [TABLAS],

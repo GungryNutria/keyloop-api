@@ -6,7 +6,8 @@ import { comoAcceso, definer } from '../sql-residente';
  * - `privadas.bot_activo` (apagado por omisión; piloto en una privada, Q11). `copiar_configuracion` no se toca: una privada nueva
  *   arranca sin bot.
  * - `app_es_bot()`: el rol de contexto `bot` (`BotDb`). Las dos tablas del bot son por celular, no por privada (un celular puede ser
- *   titular en varias): su única política deja pasar solo al rol `bot`; ni el panel ni el residente ven nada.
+ *   titular en varias): su política `bot` deja pasar solo al rol `bot` (más las 4
+ *   restrictivas `residente_*` cerradas, RK-R2); ni el panel ni el residente ven nada.
  * - `bot_entrantes`: un renglón por mensaje recibido de Meta (UNIQUE `wamid`: un reenvío de n8n o de Meta no se procesa dos veces).
  *   Sin el cuerpo del mensaje: solo el tipo y, si fue un botón o una lista, el id de la opción.
  * - `bot_conversaciones`: el estado de la conversación por celular (`FOR UPDATE` al procesar), con `version`, `expira_en`, el último
@@ -18,6 +19,7 @@ import { comoAcceso, definer } from '../sql-residente';
 const TABLAS = ['bot_entrantes', 'bot_conversaciones'];
 const ESTADOS = ['inicio', 'elegir_titular', 'menu', 'con_oficina'];
 const FIRMA = 'bot_titulares(text)';
+const NADA = 'NOT app_es_residente()';
 const lista = (xs: string[]) => xs.map((x) => `'${x}'`).join(', ');
 
 export class BotWhatsapp1797276600000 implements MigrationInterface {
@@ -53,6 +55,12 @@ export class BotWhatsapp1797276600000 implements MigrationInterface {
       await q.query(`ALTER TABLE ${t} FORCE ROW LEVEL SECURITY`);
       await q.query(`DROP POLICY IF EXISTS bot ON ${t}`);
       await q.query(`CREATE POLICY bot ON ${t} TO keyloop_app USING (app_es_bot()) WITH CHECK (app_es_bot())`);
+      // RK-R2: toda tabla con RLS lleva las 4 restrictivas `residente_*`; aquí el residente no lee ni escribe nada.
+      for (const p of ['select', 'insert', 'update', 'delete']) await q.query(`DROP POLICY IF EXISTS residente_${p} ON ${t}`);
+      await q.query(`CREATE POLICY residente_select ON ${t} AS RESTRICTIVE FOR SELECT TO keyloop_app USING (${NADA})`);
+      await q.query(`CREATE POLICY residente_insert ON ${t} AS RESTRICTIVE FOR INSERT TO keyloop_app WITH CHECK (${NADA})`);
+      await q.query(`CREATE POLICY residente_update ON ${t} AS RESTRICTIVE FOR UPDATE TO keyloop_app USING (${NADA}) WITH CHECK (${NADA})`);
+      await q.query(`CREATE POLICY residente_delete ON ${t} AS RESTRICTIVE FOR DELETE TO keyloop_app USING (${NADA})`);
       await q.query(`GRANT SELECT, INSERT, UPDATE ON ${t} TO keyloop_app`);
     }
 
