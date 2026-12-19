@@ -24,9 +24,10 @@ import { GastosModule } from './modulos/gastos/gastos.controller';
 import { CierresModule } from './modulos/cierres/cierres.controller';
 import { ReportesModule } from './modulos/reportes/reportes.controller';
 import { ProyeccionesModule } from './modulos/proyecciones/proyecciones.controller';
+import { RecordatoriosModule } from './modulos/recordatorios/recordatorios.controller';
 
 @Module({
-  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule],
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule],
   providers: [
     // El orden importa: origen (CSRF), sesión y permiso del panel (las rutas @Residente() se los saltan), guard de residente; después la transacción con el contexto de RLS.
     { provide: APP_GUARD, useClass: OrigenGuard },

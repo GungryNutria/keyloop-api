@@ -1361,6 +1361,46 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/avisos-whatsapp": {
+      "put": {
+        "operationId": "TitularesController_avisosWhatsapp_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvisosWhatsappDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/baja": {
       "post": {
         "operationId": "TitularesController_baja_v1",
@@ -2894,6 +2934,66 @@
         ]
       }
     },
+    "/api/v1/residente/avisos": {
+      "get": {
+        "operationId": "ResidenteController_avisos_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvisosResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      },
+      "put": {
+        "operationId": "ResidenteController_cambiarAvisos_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarAvisosResidenteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvisosResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
     "/api/v1/residente/logo": {
       "get": {
         "operationId": "ResidenteController_logo_v1",
@@ -3499,6 +3599,37 @@
         },
         "tags": [
           "Proyecciones"
+        ]
+      }
+    },
+    "/api/v1/recordatorios/resumen": {
+      "get": {
+        "operationId": "RecordatoriosController_resumen_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumenRecordatoriosDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Recordatorios"
         ]
       }
     }
@@ -4380,6 +4511,24 @@
           },
           "corteDelPeriodo": {
             "type": "string"
+          },
+          "recordatoriosActivos": {
+            "type": "boolean"
+          },
+          "recordatoriosHora": {
+            "type": "number"
+          },
+          "avisoVenceDias": {
+            "type": "number"
+          },
+          "avisoPlazoActivo": {
+            "type": "boolean"
+          },
+          "avisoPlazoDias": {
+            "type": "number"
+          },
+          "recordatoriosDisponibles": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4401,7 +4550,13 @@
           "hoy",
           "modalidadCobro",
           "periodoEnCurso",
-          "corteDelPeriodo"
+          "corteDelPeriodo",
+          "recordatoriosActivos",
+          "recordatoriosHora",
+          "avisoVenceDias",
+          "avisoPlazoActivo",
+          "avisoPlazoDias",
+          "recordatoriosDisponibles"
         ]
       },
       "CategoriasCargaDto": {
@@ -4481,6 +4636,27 @@
               "por_tag",
               "por_unidad"
             ]
+          },
+          "recordatoriosActivos": {
+            "type": "boolean"
+          },
+          "recordatoriosHora": {
+            "type": "number",
+            "minimum": 6,
+            "maximum": 20
+          },
+          "avisoVenceDias": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 15
+          },
+          "avisoPlazoActivo": {
+            "type": "boolean"
+          },
+          "avisoPlazoDias": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 15
           }
         }
       },
@@ -5278,6 +5454,31 @@
           "importacion"
         ]
       },
+      "AvisosWhatsappVistaDto": {
+        "type": "object",
+        "properties": {
+          "acepta": {
+            "type": "boolean"
+          },
+          "actualizadoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "origen": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "caja",
+              "portal"
+            ]
+          }
+        },
+        "required": [
+          "acepta",
+          "actualizadoEn",
+          "origen"
+        ]
+      },
       "TitularFichaDto": {
         "type": "object",
         "properties": {
@@ -5394,6 +5595,9 @@
           "alta": {
             "$ref": "#/components/schemas/AltaTitularDto"
           },
+          "avisosWhatsapp": {
+            "$ref": "#/components/schemas/AvisosWhatsappVistaDto"
+          },
           "casa": {
             "$ref": "#/components/schemas/CasaVistaDto"
           }
@@ -5422,7 +5626,8 @@
           "tags",
           "ultimosTickets",
           "datosFiscales",
-          "alta"
+          "alta",
+          "avisosWhatsapp"
         ]
       },
       "TitularSinTelefonoDto": {
@@ -5669,6 +5874,17 @@
             "maxLength": 300
           }
         }
+      },
+      "AvisosWhatsappDto": {
+        "type": "object",
+        "properties": {
+          "acepta": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "acepta"
+        ]
       },
       "BajaDto": {
         "type": "object",
@@ -8610,6 +8826,9 @@
           "contrasena": {
             "type": "string",
             "maxLength": 1000
+          },
+          "aceptaAvisos": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -9115,6 +9334,47 @@
           "unidad",
           "tenencia",
           "privada"
+        ]
+      },
+      "AvisosResidenteDto": {
+        "type": "object",
+        "properties": {
+          "acepta": {
+            "type": "boolean"
+          },
+          "actualizadoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "origen": {
+            "nullable": true,
+            "enum": [
+              "caja",
+              "portal"
+            ],
+            "type": "string"
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "acepta",
+          "actualizadoEn",
+          "origen",
+          "celular"
+        ]
+      },
+      "CambiarAvisosResidenteDto": {
+        "type": "object",
+        "properties": {
+          "acepta": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "acepta"
         ]
       },
       "CompletarResidenteDto": {
@@ -11091,6 +11351,127 @@
           "desde",
           "hasta",
           "filas"
+        ]
+      },
+      "CorridaRecordatoriosDto": {
+        "type": "object",
+        "properties": {
+          "iniciadaEn": {
+            "type": "string"
+          },
+          "terminadaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "actualizadaEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "iniciadaEn",
+          "terminadaEn",
+          "actualizadaEn"
+        ]
+      },
+      "PendienteRecordatorioDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "plazo",
+              "vence"
+            ]
+          },
+          "casa": {
+            "type": "string",
+            "nullable": true
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "fallido",
+              "incierto"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "intentos": {
+            "type": "number"
+          },
+          "seReintenta": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "titularId",
+          "nombre",
+          "celular",
+          "tipo",
+          "casa",
+          "estado",
+          "error",
+          "intentos",
+          "seReintenta"
+        ]
+      },
+      "ResumenRecordatoriosDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "corrida": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CorridaRecordatoriosDto"
+              }
+            ]
+          },
+          "enviados": {
+            "type": "number"
+          },
+          "fallidos": {
+            "type": "number"
+          },
+          "inciertos": {
+            "type": "number"
+          },
+          "sinCelular": {
+            "type": "number"
+          },
+          "noAceptan": {
+            "type": "number"
+          },
+          "pendientes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendienteRecordatorioDto"
+            }
+          }
+        },
+        "required": [
+          "fecha",
+          "corrida",
+          "enviados",
+          "fallidos",
+          "inciertos",
+          "sinCelular",
+          "noAceptan",
+          "pendientes"
         ]
       }
     }

@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
 import { MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
 
 export type MetodoPago = 'efectivo' | 'tarjeta' | 'transferencia';
@@ -33,6 +33,8 @@ export const TextoPublicitario = () =>
 
 const DIA_FUERA_DE_RANGO = { context: { mensaje: 'El día de inicio del periodo va del 1 al 28.' } };
 const DIAS_PARA_PAGAR_FUERA_DE_RANGO = { context: { mensaje: MENSAJE_DIAS_PARA_PAGAR } };
+const HORA_FUERA_DE_RANGO = { context: { mensaje: 'La hora de los recordatorios va de las 6 a las 20.' } };
+const DIAS_AVISO_FUERA_DE_RANGO = { context: { mensaje: 'Los días de aviso van de 0 a 15.' } };
 
 export class EditarConfiguracionDto {
   @IsOptional() @IsInt() @Min(0) @Max(12) mesesGracia?: number;
@@ -60,6 +62,16 @@ export class EditarConfiguracionDto {
    * más reciente de sus TAGs residentes (la respuesta trae `inicializacionCasas`); al regresar a `por_tag` cada TAG conserva lo que tenía.
    */
   @IsOptional() @IsIn(['por_tag', 'por_unidad']) modalidadCobro?: 'por_tag' | 'por_unidad';
+  /** Spec 021: recordatorios de pago por WhatsApp en esta privada. Se guardan aunque el servidor no tenga WhatsApp (`recordatoriosDisponibles`). */
+  @IsOptional() @IsBoolean() recordatoriosActivos?: boolean;
+  /** Hora local (6 a 20) de la corrida diaria. */
+  @IsOptional() @IsInt(HORA_FUERA_DE_RANGO) @Min(6, HORA_FUERA_DE_RANGO) @Max(20, HORA_FUERA_DE_RANGO) recordatoriosHora?: number;
+  /** Aviso 1: días antes del vencimiento (0 a 15). */
+  @IsOptional() @IsInt(DIAS_AVISO_FUERA_DE_RANGO) @Min(0, DIAS_AVISO_FUERA_DE_RANGO) @Max(15, DIAS_AVISO_FUERA_DE_RANGO) avisoVenceDias?: number;
+  /** Aviso 2 (moroso dentro del plazo). */
+  @IsOptional() @IsBoolean() avisoPlazoActivo?: boolean;
+  /** Aviso 2: días antes del último día para pagar (0 a 15). */
+  @IsOptional() @IsInt(DIAS_AVISO_FUERA_DE_RANGO) @Min(0, DIAS_AVISO_FUERA_DE_RANGO) @Max(15, DIAS_AVISO_FUERA_DE_RANGO) avisoPlazoDias?: number;
 }
 
 /** Lo que dejó la inicialización de las casas al activar el cobro por casa (P-13). */
@@ -112,6 +124,18 @@ export class ConfiguracionDto {
    * pagó el periodo ya no entra en la carga al panel; la web avisa que ya se puede descargar la carga del periodo.
    */
   corteDelPeriodo!: string;
+  /** Spec 021: recordatorios de pago por WhatsApp encendidos en la privada (apagados por omisión). */
+  recordatoriosActivos!: boolean;
+  /** Hora local (6 a 20) de la corrida diaria; 9 por omisión. */
+  recordatoriosHora!: number;
+  /** Aviso 1: días antes del vencimiento; 3 por omisión. */
+  avisoVenceDias!: number;
+  /** Aviso 2 (moroso dentro del plazo); apagado por omisión. */
+  avisoPlazoActivo!: boolean;
+  /** Aviso 2: días antes del último día para pagar; 2 por omisión. */
+  avisoPlazoDias!: number;
+  /** `false` si el servidor no tiene con qué enviar (RECORDATORIOS_MODO apagado): la configuración se guarda pero nada sale. */
+  recordatoriosDisponibles!: boolean;
 }
 
 export class ConsultaLogoDto {

@@ -15,9 +15,10 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Logo, Marbete, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { AutorResidente, TitularesService } from '../titulares/titulares.service';
+import { leerAviso, vistaAviso } from '../titulares/avisos-whatsapp';
 import { limitePago } from './limite-pago';
 import type {
-  CompletarResidenteDto, CompletarVehiculoResidenteDto, FaltanteDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, TagResidenteDto, VehiculoResidenteDto,
+  AvisosResidenteDto, CompletarResidenteDto, CompletarVehiculoResidenteDto, FaltanteDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, TagResidenteDto, VehiculoResidenteDto,
 } from './residente.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -175,6 +176,18 @@ export class ResidenteService {
   async completar(d: CompletarResidenteDto): Promise<PerfilResidenteDto> {
     await this.titulares.completarDatos(this.titularElegido.id, d, this.autor);
     return this.perfil();
+  }
+
+  /** Spec 021 (AC-15): sus avisos por WhatsApp (la RLS solo deja ver los suyos). */
+  async avisos(): Promise<AvisosResidenteDto> {
+    const t = await this.titular();
+    return { ...vistaAviso(await leerAviso(this.m, t.id), t.celular), celular: celularVisible(t.celular) };
+  }
+
+  /** Spec 021 (AC-15): acepta o retira los avisos con la misma regla que la caja; la bitácora lleva la cuenta como autor. */
+  async cambiarAvisos(acepta: boolean): Promise<AvisosResidenteDto> {
+    await this.titulares.avisosWhatsapp(this.titularElegido.id, acepta, this.autor);
+    return this.avisos();
   }
 
   async completarVehiculo(id: string, d: CompletarVehiculoResidenteDto): Promise<VehiculoResidenteDto> {

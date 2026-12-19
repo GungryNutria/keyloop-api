@@ -3,7 +3,7 @@ import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
-  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  AvisosWhatsappDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { HistorialService } from './historial.service';
@@ -66,6 +66,15 @@ export class TitularesController {
   @ApiOkResponse({ type: TitularFichaDto })
   nota(@Param('id', ParseUUIDPipe) id: string, @Body() d: NotaTitularDto): Promise<TitularFichaDto> {
     return this.titulares.nota(id, d);
+  }
+
+  /** Spec 021 (AC-13): consentimiento de avisos de pago por WhatsApp; vale para el celular de hoy. 422 `SIN_CELULAR`, 409 `TITULAR_EN_BAJA`. */
+  @Put(':id/avisos-whatsapp')
+  @Permiso('titular.avisos')
+  @ApiOkResponse({ type: TitularFichaDto })
+  async avisosWhatsapp(@Param('id', ParseUUIDPipe) id: string, @Body() d: AvisosWhatsappDto): Promise<TitularFichaDto> {
+    await this.titulares.avisosWhatsapp(id, d.acepta);
+    return this.titulares.ficha(id);
   }
 
   @Post(':id/baja')

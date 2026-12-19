@@ -77,6 +77,21 @@ export class NotaTitularDto {
   @IsOptional() @IsString() @MaxLength(300) nota?: string | null;
 }
 
+/** Spec 021: el titular acepta (o ya no) recibir avisos de pago por WhatsApp en su celular. */
+export class AvisosWhatsappDto {
+  @IsBoolean() acepta!: boolean;
+}
+
+/** Spec 021: el consentimiento de avisos por WhatsApp tal como vale hoy. */
+export class AvisosWhatsappVistaDto {
+  /** Vigente: aceptó con el celular que el titular tiene hoy (AC-14); si después cambió de celular, `false`. */
+  acepta!: boolean;
+  /** Cuándo se registró la última decisión; nulo si nunca se registró o si fue con otro celular. */
+  actualizadoEn!: string | null;
+  /** Dónde se registró: en la caja o en el portal del residente; nulo como `actualizadoEn`. */
+  origen!: 'caja' | 'portal' | null;
+}
+
 /**
  * Cambio de tipo del titular (spec 005, R-2). `unidadId` la exige el residente (si no tiene una); el teléfono, el tipo destino
  * que lo pide (si no tiene uno real). `motivo` es obligatorio: sin él, 422 `MOTIVO_REQUERIDO`.
@@ -293,6 +308,8 @@ export class TitularFichaDto {
   ultimosTickets!: TicketResumenDto[];
   datosFiscales!: DatosFiscalesVistaDto[];
   alta!: AltaTitularDto;
+  /** Spec 021: consentimiento de avisos de pago por WhatsApp. */
+  avisosWhatsapp!: AvisosWhatsappVistaDto;
   /** Solo en una privada por casa y si la casa cubre a este titular (residente activo con casa; spec 008). */
   casa?: CasaVistaDto;
 }

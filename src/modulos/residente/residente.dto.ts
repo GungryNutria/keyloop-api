@@ -1,5 +1,5 @@
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
-import { SuspendidoDto } from '../titulares/titulares.dto';
+import { IsBoolean, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { AvisosWhatsappVistaDto, SuspendidoDto } from '../titulares/titulares.dto';
 
 /**
  * Solo la tenencia: el residente no cambia su correo (REQ-R26) ni su celular, que es su identidad (spec 020, H4: con una
@@ -100,4 +100,15 @@ export class PerfilResidenteDto {
   unidad!: string | null;
   tenencia!: 'propietario' | 'inquilino' | null;
   privada!: { nombre: string };
+}
+
+/** Spec 021 (AC-15): el residente acepta o retira los avisos de pago por WhatsApp desde su portal. */
+export class CambiarAvisosResidenteDto {
+  @IsBoolean() acepta!: boolean;
+}
+
+/** Spec 021 (AC-15): sus avisos por WhatsApp, como valen hoy (solo con el celular que tiene registrado). */
+export class AvisosResidenteDto extends AvisosWhatsappVistaDto {
+  /** El celular al que llegarían; nulo si no hay uno real (entonces no puede aceptar: lo captura la caja). */
+  celular!: string | null;
 }

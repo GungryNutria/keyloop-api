@@ -31,7 +31,9 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `KEYLOOP_HOY` | opcional, `AAAA-MM-DD` para pruebas; se ignora con `APP_ENV=production` |
 | `RESIDENTES_HABILITADO` | opcional, `true` enciende `/api/v1/residente/*` (residentes, spec 002 y 020); apagado por omisión (404). Con `APP_ENV=production` y `true`, la API no arranca sin `CODIGO_MODO=whatsapp` y las `WHATSAPP_*` |
 | `CODIGO_MODO` | opcional, `registro` (dev: el código de 6 dígitos va al log de la API con el celular enmascarado; con `APP_ENV=production` la API no arranca) o `whatsapp` (Cloud API de Meta con la plantilla de autenticación) |
-| `WHATSAPP_TOKEN`, `WHATSAPP_NUMERO_ID`, `WHATSAPP_PLANTILLA` | obligatorias con `CODIGO_MODO=whatsapp`: token de la Cloud API (secreto, solo en Coolify), id del número que envía y nombre de la plantilla aprobada |
+| `WHATSAPP_TOKEN`, `WHATSAPP_NUMERO_ID`, `WHATSAPP_PLANTILLA` | obligatorias con `CODIGO_MODO=whatsapp`: token de la Cloud API (secreto, solo en Coolify), id del número que envía y nombre de la plantilla aprobada. Token y número se cargan si están definidos, sin depender de `CODIGO_MODO` (spec 021) |
+| `RECORDATORIOS_MODO` | opcional, recordatorios de pago (spec 021): `apagado` (por omisión), `registro` (dev: el aviso va al log con el celular enmascarado; con `APP_ENV=production` la API no arranca) o `whatsapp` (exige `WHATSAPP_TOKEN`, `WHATSAPP_NUMERO_ID` y las dos plantillas) |
+| `WHATSAPP_PLANTILLA_VENCE`, `WHATSAPP_PLANTILLA_PLAZO` | obligatorias con `RECORDATORIOS_MODO=whatsapp`: plantillas de utilidad aprobadas para el aviso de por vencer y el de plazo |
 | `WHATSAPP_IDIOMA`, `WHATSAPP_VERSION` | opcionales: idioma de la plantilla (`es_MX`) y versión de la Graph API (`v21.0`) |
 | `RESIDENTE_SESION_INACTIVIDAD_DIAS`, `RESIDENTE_SESION_VIDA_MAXIMA_DIAS` | opcionales: la sesión web del residente (cookie `__Host-keyloop-residente`) vence tras estos días sin uso (7) o de vida (30). La app (Bearer) no vence |
 | `CONFIAR_PROXIES` | opcional, saltos de proxy de confianza para leer la IP real (límites de residente); 0 por omisión, 2 en dev detrás de Traefik y nginx |
@@ -122,6 +124,22 @@ DNS: `keyloop.mejsoftware.com` apunta al servidor de Coolify (registro comodín)
 6. **Red interna [T-14 (3)].** TODO: Verify en Coolify 4.7.6 que la web llega a `http://keyloop-api:3000`. Si no, plan B: `api.keyloop.mejsoftware.com` con CORS cerrado al origen web y cookie con `Domain=keyloop.mejsoftware.com` (cambia la cookie `__Host-`; requiere cambio de código).
 
 Cada despliegue con migración: respaldo manual de `keyloop-db` antes (paso del runbook de respaldos, T-16).
+
+### Recordatorios por WhatsApp: tarea programada (spec 021, T-3)
+
+En Coolify, recurso de la API → **Scheduled Tasks** → nueva tarea en el contenedor de la API:
+
+| Campo | Valor |
+|---|---|
+| Comando | `node dist/recordatorios.js` |
+| Frecuencia (cron) | `0 * * * *` (cada hora, en punto) |
+
+- Usa el entorno de la API: `DATABASE_URL`, `RECORDATORIOS_MODO` y las `WHATSAPP_*`. Con `RECORDATORIOS_MODO=apagado` no hace nada.
+- Cada hora revisa las privadas con recordatorios encendidos y solo envía en las que ya llegó su hora local (`recordatorios_hora`, 9:00 por omisión), hasta las 20:00.
+- Hay una corrida por privada y día. Si ya terminó, la siguiente hora no hace nada ("ya corrió hoy"). Si quedó abierta (un `fallido` por reintentar, hasta 3 intentos, o una pausa por un 429 de Meta), la siguiente hora la retoma.
+- Nunca manda dos veces el mismo aviso (llave titular + periodo + tipo). Un timeout o un error de red queda "sin confirmar" y no se reintenta.
+- Un candado de Postgres evita dos corridas a la vez. Correrla a mano (`node dist/recordatorios.js` en la terminal del contenedor) es seguro.
+- Entre una llamada a Meta y la siguiente pasa 1 s. El resumen del día está en `GET /api/v1/recordatorios/resumen` (supervisor y administrador).
 
 ### Arranque de una instalación nueva (spec 003, T-40)
 

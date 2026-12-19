@@ -1,0 +1,61 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`código del residente: contrato con Meta y con la web (spec 021, AC-11) el 502 ENVIO_FALLIDO y la línea de log no cambian 1`] = `
+{
+  "cuerpo": {
+    "codigo": "ENVIO_FALLIDO",
+    "mensaje": "No pudimos mandar el código por WhatsApp. Intenta de nuevo en unos minutos.",
+  },
+  "estado": 502,
+  "log": [
+    [
+      "whatsapp-fallo ••• ••• 4567 recuperar 400 (meta 131026)",
+    ],
+  ],
+}
+`;
+
+exports[`código del residente: contrato con Meta y con la web (spec 021, AC-11) el cuerpo, la URL y las cabeceras hacia Graph no cambian 1`] = `
+{
+  "cuerpo": {
+    "messaging_product": "whatsapp",
+    "recipient_type": "individual",
+    "template": {
+      "components": [
+        {
+          "parameters": [
+            {
+              "text": "042137",
+              "type": "text",
+            },
+          ],
+          "type": "body",
+        },
+        {
+          "index": "0",
+          "parameters": [
+            {
+              "text": "042137",
+              "type": "text",
+            },
+          ],
+          "sub_type": "url",
+          "type": "button",
+        },
+      ],
+      "language": {
+        "code": "es_MX",
+      },
+      "name": "codigo_acceso",
+    },
+    "to": "+528711234567",
+    "type": "template",
+  },
+  "headers": {
+    "Authorization": "Bearer token-de-prueba",
+    "Content-Type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://graph.facebook.com/v21.0/1234567890/messages",
+}
+`;

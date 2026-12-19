@@ -1,11 +1,11 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Res, StreamableFile } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Residente, SesionDeResidente, SinTitular } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
 import type { SesionResidente } from '../../comun/sesion';
 import { AccesoResidenteService } from './acceso-residente.service';
-import { CompletarResidenteDto, CompletarVehiculoResidenteDto, EliminarCuentaDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, VehiculoResidenteDto } from './residente.dto';
+import { AvisosResidenteDto, CambiarAvisosResidenteDto, CompletarResidenteDto, CompletarVehiculoResidenteDto, EliminarCuentaDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, VehiculoResidenteDto } from './residente.dto';
 import { ResidenteService } from './residente.service';
 
 /** Datos del titular elegido (spec 002). `Authorization: Bearer` (app) o la cookie del residente (web, spec 020); ver `AccesoResidenteController` para la entrada. */
@@ -40,6 +40,20 @@ export class ResidenteController {
   @ApiOkResponse({ type: PerfilResidenteDto })
   perfil(): Promise<PerfilResidenteDto> {
     return this.residente.perfil();
+  }
+
+  /** Spec 021 (AC-15): avisos de pago por WhatsApp. */
+  @Get('avisos')
+  @ApiOkResponse({ type: AvisosResidenteDto })
+  avisos(): Promise<AvisosResidenteDto> {
+    return this.residente.avisos();
+  }
+
+  /** Spec 021 (AC-15): acepta o retira los avisos; 422 `SIN_CELULAR` si no tiene un celular real. */
+  @Put('avisos')
+  @ApiOkResponse({ type: AvisosResidenteDto })
+  cambiarAvisos(@Body() d: CambiarAvisosResidenteDto): Promise<AvisosResidenteDto> {
+    return this.residente.cambiarAvisos(d.acepta);
   }
 
   /** El logo de la privada (PNG); 404 si no hay. */

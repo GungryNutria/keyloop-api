@@ -75,6 +75,13 @@ describe('cargarConfig', () => {
       expect(cargarConfig(base).whatsapp).toBeNull();
     });
 
+    it('WHATSAPP_TOKEN y WHATSAPP_NUMERO_ID se cargan sin CODIGO_MODO=whatsapp (spec 021); la plantilla del código es opcional ahí', () => {
+      const c = cargarConfig({ ...produccion, WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789' });
+      expect(c.codigoModo).toBeNull();
+      expect(c.whatsapp).toEqual({ token: 'token-de-prueba', numeroId: '123456789', idioma: 'es_MX', version: 'v21.0' });
+      expect(cargarConfig({ ...base, WHATSAPP_TOKEN: 'token-de-prueba' }).whatsapp).toBeNull();
+    });
+
     it('sesión web del residente: 7 días sin uso y 30 de vida máxima por omisión, configurables en días (AC-16)', () => {
       expect(cargarConfig(base).residenteSesion).toEqual({ inactividadDias: 7, vidaMaximaDias: 30 });
       expect(cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '3', RESIDENTE_SESION_VIDA_MAXIMA_DIAS: '10' }).residenteSesion).toEqual({ inactividadDias: 3, vidaMaximaDias: 10 });
@@ -91,6 +98,45 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...base, CODIGO_MODO: 'correo' })).toThrow(/CODIGO_MODO/);
       expect(() => cargarConfig({ ...base, CODIGO_MODO: 'sms' })).toThrow(/CODIGO_MODO/);
       expect(() => cargarConfig({ ...base, CONFIAR_PROXIES: 'dos' })).toThrow(/CONFIAR_PROXIES/);
+    });
+  });
+
+  describe('recordatorios por WhatsApp (spec 021, AC-12)', () => {
+    const produccion = { ...base, APP_ENV: 'production' };
+    const COMPLETO = { WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA_VENCE: 'recordatorio_vence', WHATSAPP_PLANTILLA_PLAZO: 'recordatorio_plazo' };
+
+    it('están apagados por omisión, también en producción', () => {
+      expect(cargarConfig(base).recordatorios).toEqual({ modo: 'apagado', plantillaVence: null, plantillaPlazo: null });
+      expect(cargarConfig(produccion).recordatorios.modo).toBe('apagado');
+    });
+
+    it('producción con el modo "registro" no arranca; en desarrollo sí', () => {
+      expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'registro' })).toThrow(/Configuración inválida: RECORDATORIOS_MODO: el modo "registro"/);
+      expect(cargarConfig({ ...base, RECORDATORIOS_MODO: 'registro' }).recordatorios.modo).toBe('registro');
+    });
+
+    it('RECORDATORIOS_MODO=whatsapp no arranca sin token, número o cualquiera de las dos plantillas', () => {
+      expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp' })).toThrow(
+        /WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID, WHATSAPP_PLANTILLA_VENCE, WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO=whatsapp las exige/,
+      );
+      expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_TOKEN: undefined })).toThrow(/^Configuración inválida: WHATSAPP_TOKEN: RECORDATORIOS_MODO/);
+      expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_PLAZO: undefined })).toThrow(/WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO/);
+      expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_VENCE: undefined })).toThrow(/WHATSAPP_PLANTILLA_VENCE: RECORDATORIOS_MODO/);
+    });
+
+    it('producción arranca con WhatsApp completo, sin depender de CODIGO_MODO ni de los residentes', () => {
+      const c = cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO });
+      expect(c).toMatchObject({
+        codigoModo: null,
+        residentesHabilitado: false,
+        whatsapp: { token: 'token-de-prueba', numeroId: '123456789', idioma: 'es_MX', version: 'v21.0' },
+        recordatorios: { modo: 'whatsapp', plantillaVence: 'recordatorio_vence', plantillaPlazo: 'recordatorio_plazo' },
+      });
+    });
+
+    it('rechaza modos y nombres de plantilla fuera del contrato', () => {
+      expect(() => cargarConfig({ ...base, RECORDATORIOS_MODO: 'sms' })).toThrow(/RECORDATORIOS_MODO/);
+      expect(() => cargarConfig({ ...base, WHATSAPP_PLANTILLA_VENCE: 'Recordatorio Vence' })).toThrow(/WHATSAPP_PLANTILLA_VENCE/);
     });
   });
 });

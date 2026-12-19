@@ -1,13 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import type { EntityManager } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
 import { sha256 } from '../../comun/guards';
 import type { Config } from '../../comun/config';
 import type { SesionResidente } from '../../comun/sesion';
 import { normalizarCelularMx } from '../../core/contacto';
 import { AccesoResidenteDb, Canal, huellaCodigo, Proposito, SesionResidenteResuelta, TitularResidente } from '../../db/acceso-residente';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
+import { TitularesService } from '../titulares/titulares.service';
 import type { CodigoEnviadoDto, CrearContrasenaDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, TitularBreveDto, VerificacionDto, YoDto } from './acceso-residente.dto';
 import { ENVIADOR_CODIGO, EnviadorCodigo, enmascarar } from './codigo';
 
@@ -41,6 +44,8 @@ export class AccesoResidenteService {
     private readonly db: AccesoResidenteDb,
     @Inject(ENVIADOR_CODIGO) private readonly enviar: EnviadorCodigo,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly contexto: ContextoSolicitud,
+    private readonly titulares: TitularesService,
   ) {}
 
   /** Spec 020: los 10 dígitos del celular de México (acepta separadores y la lada 52). */
@@ -131,10 +136,21 @@ export class AccesoResidenteService {
     // Una verificación inventada o vencida se rechaza sin calcular argon2; `fijarContrasena` la vuelve a comprobar y la consume.
     if (!(await this.db.verificacionVigente(celular, d.proposito, sha256(d.verificacion)))) throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
     const token = randomBytes(32).toString('base64url');
-    const r = await this.db.fijarContrasena(celular, d.proposito, sha256(d.verificacion), await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion);
+    // Spec 021: la casilla del registro. Con la misma regla y bitácora que `PUT /residente/avisos`, en la transacción que crea la cuenta.
+    const aceptar = d.aceptaAvisos === true && d.proposito === 'activar' ? this.aceptarAvisos(celular, canal) : undefined;
+    const r = await this.db.fijarContrasena(celular, d.proposito, sha256(d.verificacion), await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aceptar);
     if (r.resultado === 'verificacion_invalida') throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
     if (r.resultado === 'cuenta_ya_existe') throw new ErrorApi(409, 'CUENTA_YA_EXISTE', 'Este celular ya tiene cuenta. Entra con tu contraseña.');
     return this.sesionNueva(token, canal);
+  }
+
+  /** Acepta los avisos de un titular como lo haría él desde el Perfil: origen `portal`, autor la cuenta (spec 021). */
+  private aceptarAvisos(celular: string, canal: Canal) {
+    return (m: EntityManager, cuentaId: string, t: TitularResidente): Promise<void> => {
+      const residente: SesionResidente = { sesionId: '', tokenSha256: '', cuentaId, celular, canal, titulares: [t], titular: t };
+      const autor = { cuentaResidenteId: cuentaId, empresaId: t.empresaId, privadaId: t.privadaId, titularId: t.id };
+      return this.contexto.ejecutarResidente(m, residente, async () => void (await this.titulares.avisosWhatsapp(t.id, true, autor)));
+    };
   }
 
   /** REQ-R22: 5 contraseñas incorrectas por celular en 15 minutos bloquean ese celular. */

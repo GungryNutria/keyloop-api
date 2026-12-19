@@ -259,12 +259,12 @@ export async function escenarioResidente() {
     );
     return r.rows[0].id as string;
   };
-  /** Activa una cuenta nueva por el camino completo (celular, código, verificar, contraseña) y devuelve el token (app). */
-  const activar = async (celular: string, contrasena = 'clave-nueva-123', ip = '203.0.113.50') => {
+  /** Activa una cuenta nueva por el camino completo (celular, código, verificar, contraseña) y devuelve el token (app). `extra` va en el cuerpo de la contraseña. */
+  const activar = async (celular: string, contrasena = 'clave-nueva-123', ip = '203.0.113.50', extra: object = {}) => {
     const c = clienteResidente(app, undefined, ip);
     await c.post(`${R}/acceso/celular`, { celular });
     const { body: v } = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'activar', codigo: ultimoCodigo(celular) });
-    const { body: s } = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion: v.verificacion, contrasena });
+    const { body: s } = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion: v.verificacion, contrasena, ...extra });
     return s as { token: string; titulares: { id: string }[]; titularActivoId: string | null };
   };
   return {

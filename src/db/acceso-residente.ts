@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
+import { cambiarContexto } from './contexto';
 import { sha256 } from '../comun/sha256';
 
 export type Proposito = 'activar' | 'recuperar';
@@ -81,11 +82,26 @@ export class AccesoResidenteDb {
     return { resultado: f.resultado, intentosRestantes: f.intentos_restantes };
   }
 
+  /**
+   * Crea la cuenta o cambia su contraseña y abre la sesión. Con `porTitular` (spec 021: aceptar avisos al activar), en la MISMA transacción
+   * corre `porTitular` una vez por cada titular que ve la cuenta, con el contexto de RLS del rol `residente` de ese titular: si falla,
+   * tampoco queda la cuenta.
+   */
   async fijarContrasena(
     celular: string, proposito: Proposito, verificacionSha: string, hash: string, tokenSha: string, canal: Canal, vida: VidaSesion,
+    porTitular?: (m: EntityManager, cuentaId: string, t: TitularResidente) => Promise<void>,
   ): Promise<{ resultado: 'ok' | 'verificacion_invalida' | 'cuenta_ya_existe'; cuentaId: string | null }> {
-    const [f] = await this.ds.query('SELECT * FROM residente_fijar_contrasena($1, $2, $3, $4, $5, $6, $7::interval)', [celular, proposito, verificacionSha, hash, tokenSha, canal, dias(vida.vidaMaximaDias)]);
-    return { resultado: f.resultado, cuentaId: f.cuenta_id };
+    return this.ds.transaction(async (m) => {
+      const [f] = await m.query('SELECT * FROM residente_fijar_contrasena($1, $2, $3, $4, $5, $6, $7::interval)', [celular, proposito, verificacionSha, hash, tokenSha, canal, dias(vida.vidaMaximaDias)]);
+      if (f.resultado === 'ok' && porTitular) {
+        const [s] = await m.query('SELECT * FROM residente_resolver_sesion($1, $2, $3::interval)', [tokenSha, canal, dias(vida.inactividadDias)]);
+        for (const t of (s?.titulares ?? []) as TitularResidente[]) {
+          await cambiarContexto(m, { empresaId: t.empresaId, privadas: [t.privadaId], privadaId: t.privadaId, rol: 'residente', titularId: t.id, cuentaId: f.cuenta_id });
+          await porTitular(m, f.cuenta_id, t);
+        }
+      }
+      return { resultado: f.resultado, cuentaId: f.cuenta_id };
+    });
   }
 
   async buscarCuenta(celular: string): Promise<{ id: string; hash: string } | null> {
