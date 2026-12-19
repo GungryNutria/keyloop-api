@@ -1,3 +1,4 @@
+import { AVISO_PRIVACIDAD_VIGENTE } from '../core/aviso-privacidad';
 import { cargarConfig } from './config';
 
 const base = {
@@ -57,6 +58,21 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' })).toThrow(/CODIGO_MODO.*RESIDENTES_HABILITADO/);
     });
 
+    const AVISO_DEFINITIVO = { version: '2027-01-01', sha256: 'a'.repeat(64), borrador: false };
+
+    it('spec 023 (AC-11): producción con residentes encendido no arranca si el aviso de privacidad vigente es borrador; en dev sí', () => {
+      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
+      const borrador = { ...AVISO_DEFINITIVO, borrador: true };
+      expect(() => cargarConfig(encendida, borrador)).toThrow(/RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo \(la versión vigente 2027-01-01 es borrador\)/);
+      expect(cargarConfig(encendida, AVISO_DEFINITIVO).residentesHabilitado).toBe(true);
+      // La constante real de hoy es borrador: producción con el portal encendido no arranca con ella.
+      expect(AVISO_PRIVACIDAD_VIGENTE.borrador).toBe(true);
+      expect(() => cargarConfig(encendida)).toThrow(/aviso de privacidad definitivo/);
+      // Con el portal apagado, o fuera de producción, el borrador no estorba.
+      expect(cargarConfig({ ...produccion }, borrador).residentesHabilitado).toBe(false);
+      expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' }, borrador).residentesHabilitado).toBe(true);
+    });
+
     const WHATSAPP = { CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'codigo_acceso' };
 
     it('CODIGO_MODO=whatsapp exige token, número y plantilla, en cualquier entorno (AC-9)', () => {
@@ -66,7 +82,7 @@ describe('cargarConfig', () => {
     });
 
     it('producción arranca con residentes encendido y WhatsApp completo; idioma y versión tienen valor por omisión (AC-9)', () => {
-      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP })).toMatchObject({
+      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP }, AVISO_DEFINITIVO)).toMatchObject({
         residentesHabilitado: true,
         codigoModo: 'whatsapp',
         whatsapp: { token: 'token-de-prueba', numeroId: '123456789', plantilla: 'codigo_acceso', idioma: 'es_MX', version: 'v21.0' },

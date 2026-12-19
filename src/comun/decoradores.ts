@@ -15,5 +15,7 @@ export const Sesion = createParamDecorator((_: unknown, ctx: ExecutionContext): 
 export const Residente = () => SetMetadata('residente', true);
 /** Ruta de residente que se puede usar sin haber elegido titular (si no, responde 409 ELEGIR_TITULAR). */
 export const SinTitular = () => SetMetadata('sinTitular', true);
+/** Ruta de residente que se puede usar sin haber aceptado el aviso de privacidad vigente (si no, responde 409 ACEPTAR_AVISO; spec 023). */
+export const SinAviso = () => SetMetadata('sinAviso', true);
 
 export const SesionDeResidente = createParamDecorator((_: unknown, ctx: ExecutionContext): SesionResidente => ctx.switchToHttp().getRequest().residente);

@@ -1,4 +1,5 @@
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 
 const PROPOSITOS = ['activar', 'recuperar'] as const;
 
@@ -22,6 +23,17 @@ export class VerificarCodigoDto extends SolicitarCodigoDto {
   codigo!: string;
 }
 
+/** La versión del aviso de privacidad que el cliente mostró y el `sha256` de su archivo (spec 023). */
+export class AvisoPrivacidadDto {
+  /** `AAAA-MM-DD`, con sufijo `-n` opcional. */
+  @Matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/)
+  version!: string;
+
+  /** `sha256` en hexadecimal (minúsculas) del archivo Markdown de esa versión en keyloop-web. */
+  @Matches(/^[0-9a-f]{64}$/)
+  sha256!: string;
+}
+
 export class CrearContrasenaDto extends SolicitarCodigoDto {
   /** La que devolvió `POST /residente/acceso/verificar`: vale 15 minutos y una sola vez. */
   @IsString()
@@ -42,6 +54,16 @@ export class CrearContrasenaDto extends SolicitarCodigoDto {
   @IsOptional()
   @IsBoolean()
   aceptaAvisos?: boolean;
+
+  /**
+   * Spec 023: la casilla obligatoria "He leído y acepto el aviso de privacidad". Con `proposito: activar` es **obligatorio**:
+   * si falta, 400 `VALIDACION` (campo `avisoPrivacidad`, código `requerido`); si no es la versión vigente, 409 `AVISO_DESACTUALIZADO`.
+   * En los dos casos la verificación no se consume. Con `proposito: recuperar` se ignora.
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AvisoPrivacidadDto)
+  avisoPrivacidad?: AvisoPrivacidadDto;
 }
 
 export class EntrarResidenteDto extends CelularDto {
@@ -83,11 +105,20 @@ export class TitularBreveDto {
   unidad!: string | null;
 }
 
+export class EstadoAvisoPrivacidadDto {
+  /** La versión vigente del aviso de privacidad. */
+  vigente!: string;
+  /** ¿La cuenta ya la aceptó? Con `false`, toda ruta del residente salvo `yo`, `aviso-privacidad` y `cuenta/eliminar` responde 409 `ACEPTAR_AVISO`. */
+  aceptado!: boolean;
+}
+
 export class YoDto {
   /** Los 10 dígitos con los que entra la cuenta. */
   celular!: string;
   titulares!: TitularBreveDto[];
   titularActivoId!: string | null;
+  /** Spec 023. */
+  avisoPrivacidad!: EstadoAvisoPrivacidadDto;
 }
 
 export class SesionResidenteDto extends YoDto {

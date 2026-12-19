@@ -1,5 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
+import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
 
@@ -152,8 +153,11 @@ export interface ConfigRecordatorios {
 const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
 const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
 
-/** Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. */
-export function cargarConfig(env: NodeJS.ProcessEnv): Config {
+/**
+ * Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. `aviso` es la versión
+ * vigente del aviso de privacidad (spec 023); solo las pruebas pasan otra.
+ */
+export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE): Config {
   const vars = plainToInstance(VariablesEntorno, env);
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
   const habilitado = vars.RESIDENTES_HABILITADO === 'true';
@@ -167,6 +171,10 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
   // H6 (spec 020): en producción las rutas de residente solo se encienden con el código por WhatsApp.
   if (vars.APP_ENV === 'production' && habilitado && !whatsapp) {
     problemas.push('RESIDENTES_HABILITADO: en producción exige CODIGO_MODO=whatsapp y las variables WHATSAPP_*');
+  }
+  // Spec 023 (AC-11): el portal no se enciende en producción con un aviso de privacidad provisional.
+  if (vars.APP_ENV === 'production' && habilitado && aviso.borrador) {
+    problemas.push(`RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo (la versión vigente ${aviso.version} es borrador)`);
   }
   // Spec 021 (AC-12): los recordatorios en el log son solo de desarrollo; por WhatsApp no arrancan sin credenciales ni plantillas.
   const recordatoriosModo = vars.RECORDATORIOS_MODO ?? 'apagado';

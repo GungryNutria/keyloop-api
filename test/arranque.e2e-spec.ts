@@ -44,6 +44,7 @@ import { RecordatoriosTarea1797276400000 } from '../src/db/migraciones/179727640
 import { RecordatoriosCasa1797276500000 } from '../src/db/migraciones/1797276500000-recordatorios-casa';
 import { RetiroBot1797276700000 } from '../src/db/migraciones/1797276700000-retiro-bot';
 import { TicketAutorSistema1797276800000 } from '../src/db/migraciones/1797276800000-ticket-autor-sistema';
+import { AvisoPrivacidad1797277000000 } from '../src/db/migraciones/1797277000000-aviso-privacidad';
 
 const SECRETA = 'contrasena-de-arranque-1';
 
@@ -62,7 +63,7 @@ describe('arranque de una instalación nueva (T-40)', () => {
     urlApp = url('keyloop_app:app');
     urlOwner = url('keyloop_owner:owner');
     const owner = crearDs(urlOwner, 1);
-    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000, CallesBaja1797274600000, TitularNota1797274700000, DescuentoLibre1797274800000, ConversionTipo1797274900000, DiaInicioPeriodo1797275000000, CobroPorUnidad1797275100000, Gastos1797275300000, CierresCaja1797275400000, HistorialPagosImportado1797275500000, ProyeccionesHistorial1797275600000, DiasParaPagar1797275700000, PanelNumeroNombreDefault1797275750000, FinSacado1797275800000, Suspender1797275900000, SolicitudSuspension1797276000000, ResidenteCelular1797276100000, ResidenteSesionWeb1797276200000, Recordatorios1797276300000, RecordatoriosTarea1797276400000, RecordatoriosCasa1797276500000, RetiroBot1797276700000, TicketAutorSistema1797276800000] });
+    Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000, CallesBaja1797274600000, TitularNota1797274700000, DescuentoLibre1797274800000, ConversionTipo1797274900000, DiaInicioPeriodo1797275000000, CobroPorUnidad1797275100000, Gastos1797275300000, CierresCaja1797275400000, HistorialPagosImportado1797275500000, ProyeccionesHistorial1797275600000, DiasParaPagar1797275700000, PanelNumeroNombreDefault1797275750000, FinSacado1797275800000, Suspender1797275900000, SolicitudSuspension1797276000000, ResidenteCelular1797276100000, ResidenteSesionWeb1797276200000, Recordatorios1797276300000, RecordatoriosTarea1797276400000, RecordatoriosCasa1797276500000, RetiroBot1797276700000, TicketAutorSistema1797276800000, AvisoPrivacidad1797277000000] });
     await owner.initialize();
     await owner.runMigrations({ transaction: 'each' });
     await owner.destroy();

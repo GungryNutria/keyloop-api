@@ -198,7 +198,8 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
   });
 
   it('las tablas de cuentas no tienen grants para la app: solo se tocan por funciones', async () => {
-    for (const t of ['cuentas_residente', 'sesiones_residente', 'codigos_residente', 'limites_residente']) {
+    // Spec 023: la evidencia del aviso de privacidad tampoco (AC-5); por eso no está en `vacias`.
+    for (const t of ['cuentas_residente', 'sesiones_residente', 'codigos_residente', 'limites_residente', 'avisos_privacidad_aceptaciones', 'avisos_privacidad_bajas']) {
       await expect(probar(ds, admin, (m) => m.query(`SELECT * FROM ${t}`))).rejects.toThrow(/permission denied/);
     }
   });

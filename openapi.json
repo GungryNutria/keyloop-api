@@ -2782,6 +2782,42 @@
         ]
       }
     },
+    "/api/v1/residente/aviso-privacidad": {
+      "post": {
+        "operationId": "AccesoResidenteController_aceptarAviso_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvisoPrivacidadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YoDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
     "/api/v1/residente/sesion/titular": {
       "put": {
         "operationId": "AccesoResidenteController_elegirTitular_v1",
@@ -8815,6 +8851,23 @@
           "verificacion"
         ]
       },
+      "AvisoPrivacidadDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "version",
+          "sha256"
+        ]
+      },
       "CrearContrasenaDto": {
         "type": "object",
         "properties": {
@@ -8840,6 +8893,9 @@
           },
           "aceptaAvisos": {
             "type": "boolean"
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/AvisoPrivacidadDto"
           }
         },
         "required": [
@@ -8885,6 +8941,21 @@
           "unidad"
         ]
       },
+      "EstadoAvisoPrivacidadDto": {
+        "type": "object",
+        "properties": {
+          "vigente": {
+            "type": "string"
+          },
+          "aceptado": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "vigente",
+          "aceptado"
+        ]
+      },
       "SesionResidenteDto": {
         "type": "object",
         "properties": {
@@ -8906,13 +8977,17 @@
           "titularActivoId": {
             "type": "string",
             "nullable": true
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/EstadoAvisoPrivacidadDto"
           }
         },
         "required": [
           "requiereElegirTitular",
           "celular",
           "titulares",
-          "titularActivoId"
+          "titularActivoId",
+          "avisoPrivacidad"
         ]
       },
       "EntrarResidenteDto": {
@@ -8948,12 +9023,16 @@
           "titularActivoId": {
             "type": "string",
             "nullable": true
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/EstadoAvisoPrivacidadDto"
           }
         },
         "required": [
           "celular",
           "titulares",
-          "titularActivoId"
+          "titularActivoId",
+          "avisoPrivacidad"
         ]
       },
       "ElegirTitularDto": {

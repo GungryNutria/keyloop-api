@@ -38,6 +38,8 @@ export interface SesionResidente {
   titulares: TitularResidente[];
   /** El titular elegido; nulo mientras no elija (solo en las rutas `@SinTitular()`). */
   titular: TitularResidente | null;
+  /** ¿La cuenta aceptó la versión vigente del aviso de privacidad? Falso solo en las rutas `@SinAviso()` (spec 023). */
+  avisoAceptado: boolean;
 }
 
 /** El token de `Authorization: Bearer <token>`. */
