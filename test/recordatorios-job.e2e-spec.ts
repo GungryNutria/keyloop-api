@@ -27,6 +27,8 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
   const ids = () => idsF1();
   /** Lo que contesta el Graph falso, en orden; sin respuesta preparada, 200. */
   const respuestas: ResultadoAviso[] = [];
+  /** Respuesta de un solo uso para un celular (el orden de envío sigue al id del titular, que es aleatorio). */
+  const paraCelular = new Map<string, ResultadoAviso>();
   const llamadas: Aviso[] = [];
   const correr = (hora: number) => job.correr({ ahora: a(hora), pausaMs: 0 });
 
@@ -38,7 +40,9 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
       .overrideProvider(ENVIADOR_AVISO)
       .useValue(async (x: Aviso): Promise<ResultadoAviso> => {
         llamadas.push(x);
-        return respuestas.shift() ?? { ok: true, wamid: `wamid.${llamadas.length}` };
+        const propia = paraCelular.get(x.celular);
+        paraCelular.delete(x.celular);
+        return propia ?? respuestas.shift() ?? { ok: true, wamid: `wamid.${llamadas.length}` };
       })
       .compile();
     app = mod.createNestApplication({ logger: process.env.TEST_LOG ? ['error'] : false });
@@ -67,6 +71,7 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
   beforeEach(() => {
     llamadas.length = 0;
     respuestas.length = 0;
+    paraCelular.clear();
   });
 
   const reiniciar = async () => {
@@ -96,7 +101,7 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
   });
 
   it('9:00: aviso 1 a Ana y aviso 2 a María con la plantilla; un fallido deja la corrida abierta; el resumen lo muestra', async () => {
-    respuestas.push({ ok: false, motivo: 'http', estado: 400, metaCodigo: 131026 }); // el primero en orden de titular
+    paraCelular.set('8710000001', { ok: false, motivo: 'http', estado: 400, metaCodigo: 131026 }); // María
     const [r] = (await correr(9)) as Exclude<Awaited<ReturnType<typeof correr>>, string>;
     expect(r).toMatchObject({ resultado: 'pendiente', enviados: 1, fallidos: 1, inciertos: 0, sinCelular: 1, noAceptan: 1 });
     const porCelular = Object.fromEntries(llamadas.map((x) => [x.celular, x]));
@@ -104,7 +109,7 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
     expect(porCelular['8710000001']).toMatchObject({ tipo: 'plazo', parametros: ['Demo Norte', '1 dic 2026', '1 ene 2027', expect.stringMatching(/^\$[\d,]+\.\d{2}$/)] });
     const filas = await envios();
     expect(filas.map((f) => [f.tipo, f.periodo, f.intentos])).toEqual([['plazo', '2026-12-01', 1], ['vence', '2027-01-01', 1]]);
-    expect(filas.filter((f) => f.estado === 'fallido')).toEqual([expect.objectContaining({ error: '400 (meta 131026)', wamid: null })]);
+    expect(filas.filter((f) => f.estado === 'fallido')).toEqual([expect.objectContaining({ titular_id: ids().titulares.maria, tipo: 'plazo', error: '400 (meta 131026)', wamid: null })]);
 
     const sup = await entrar(app, 'super.norte');
     await sup.api.put(`${V}/sesion/privada`, { privadaId: ids().privadas.norte });
@@ -123,7 +128,7 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
   it('10:00: retoma la corrida y reintenta solo el fallido (intento 2); al salir, la corrida termina', async () => {
     const [r] = (await correr(10)) as Exclude<Awaited<ReturnType<typeof correr>>, string>;
     expect(r).toMatchObject({ resultado: 'terminada', enviados: 1, fallidos: 0 });
-    expect(llamadas).toHaveLength(1);
+    expect(llamadas.map((x) => x.celular)).toEqual(['8710000001']);
     expect((await envios()).map((f) => [f.estado, f.intentos])).toEqual(expect.arrayContaining([['enviado', 2], ['enviado', 1]]));
     const c = (await admin.query('SELECT enviados, fallidos, terminada_en FROM recordatorios_corridas')).rows[0];
     expect([c.enviados, c.fallidos, c.terminada_en !== null]).toEqual([2, 0, true]);
