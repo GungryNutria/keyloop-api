@@ -27,8 +27,11 @@ export function tokensDeBot(valor: string): TokenBot[] {
   return tokens;
 }
 
-/** Límite de entrantes por celular: 30 en una ventana de 10 min; quien se pasa queda silenciado 1 h (no se le contesta). */
-export const LIMITE_ENTRANTES = { max: 30, ventanaMs: 10 * 60_000, silencioMs: 60 * 60_000 };
+/**
+ * Límite de entrantes por celular (spec 022, P-6): 20 en una ventana de 10 min. El 21 deja al celular en pausa 10 min: se le contesta UNA
+ * vez ("Recibí muchos mensajes seguidos…") y lo demás se guarda sin contestar. Al terminar la pausa vuelve a contar desde cero.
+ */
+export const LIMITE_ENTRANTES = { max: 20, ventanaMs: 10 * 60_000, pausaMs: 10 * 60_000 };
 
 export interface ContadorEntrantes {
   ventanaInicio: Date | null;
@@ -36,13 +39,17 @@ export interface ContadorEntrantes {
   silenciadoHasta: Date | null;
 }
 
-/** Cuenta un entrante nuevo. `permitido` falso: no se contesta (silenciado de antes o recién silenciado por pasarse). */
-export function contarEntrante(c: ContadorEntrantes, ahora: Date): { permitido: boolean; contador: ContadorEntrantes } {
-  if (c.silenciadoHasta && c.silenciadoHasta > ahora) return { permitido: false, contador: c };
+/**
+ * Cuenta un entrante nuevo. `permitido` falso: no se procesa (en pausa de antes o recién pausado por pasarse). `avisar`: es el que acaba de
+ * pasarse del límite; se le contesta el único mensaje de la pausa.
+ */
+export function contarEntrante(c: ContadorEntrantes, ahora: Date): { permitido: boolean; avisar: boolean; contador: ContadorEntrantes } {
+  if (c.silenciadoHasta && c.silenciadoHasta > ahora) return { permitido: false, avisar: false, contador: c };
   const vigente = c.ventanaInicio !== null && ahora.getTime() - c.ventanaInicio.getTime() < LIMITE_ENTRANTES.ventanaMs;
   const contador = { ventanaInicio: vigente ? c.ventanaInicio : ahora, entrantesVentana: (vigente ? c.entrantesVentana : 0) + 1, silenciadoHasta: null };
   if (contador.entrantesVentana > LIMITE_ENTRANTES.max) {
-    return { permitido: false, contador: { ...contador, silenciadoHasta: new Date(ahora.getTime() + LIMITE_ENTRANTES.silencioMs) } };
+    // La pausa reinicia la ventana: al terminar, el siguiente entrante cuenta como el primero.
+    return { permitido: false, avisar: true, contador: { ventanaInicio: null, entrantesVentana: 0, silenciadoHasta: new Date(ahora.getTime() + LIMITE_ENTRANTES.pausaMs) } };
   }
-  return { permitido: true, contador };
+  return { permitido: true, avisar: false, contador };
 }

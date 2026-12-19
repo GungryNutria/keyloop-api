@@ -41,6 +41,7 @@ describe('migración bot de WhatsApp (spec 022, T-1)', () => {
     await db.query("SET app.rol = 'bot'");
     try {
       await db.query("INSERT INTO bot_entrantes (wamid, celular, tipo) VALUES ('w-mig', '8710000001', 'texto')");
+      expect((await db.query("SELECT error FROM bot_entrantes WHERE wamid = 'w-mig'")).rows).toEqual([{ error: false }]);
       await expect(db.query("INSERT INTO bot_entrantes (wamid, celular, tipo) VALUES ('w-mig', '8710000001', 'texto')")).rejects.toMatchObject({ code: '23505', constraint: 'bot_entrantes_wamid_uq' });
       await expect(db.query("INSERT INTO bot_entrantes (wamid, celular, tipo) VALUES ('w2', '52871000000', 'texto')")).rejects.toMatchObject({ code: '23514' });
       await expect(db.query("INSERT INTO bot_entrantes (wamid, celular, tipo) VALUES ('w3', '8710000001', 'audio')")).rejects.toMatchObject({ code: '23514' });
@@ -53,13 +54,29 @@ describe('migración bot de WhatsApp (spec 022, T-1)', () => {
     expect(await def('bitacora_autor_sistema_ck')).toContain("'whatsapp'");
   });
 
-  it('bot_titulares: los titulares residentes del celular con bot_activo de su privada; keyloop_app la ejecuta, PUBLIC no', async () => {
+  it('bot_titulares: solo para el rol bot; los titulares residentes del celular con bot_activo, modalidad, TAGs y avisos de su privada; keyloop_app la ejecuta, PUBLIC no', async () => {
     const { titulares, privadas } = idsF1();
     await db.query('UPDATE privadas SET bot_activo = true WHERE id = $1', [privadas.norte]);
-    expect((await db.query("SELECT titular_id, privada_id, bot_activo FROM bot_titulares('8710000001')")).rows).toEqual([{ titular_id: titulares.maria, privada_id: privadas.norte, bot_activo: true }]);
-    await db.query('UPDATE privadas SET bot_activo = false WHERE id = $1', [privadas.norte]);
-    expect((await db.query("SELECT bot_activo FROM bot_titulares('8710000001')")).rows).toEqual([{ bot_activo: false }]);
-    expect((await db.query("SELECT count(*)::int AS n FROM bot_titulares('8719999999')")).rows[0].n).toBe(0);
+    // N2: sin el rol bot no devuelve nada.
+    expect((await db.query("SELECT count(*)::int AS n FROM bot_titulares('8710000001')")).rows[0].n).toBe(0);
+    await db.query("SET app.rol = 'bot'");
+    try {
+      // Los TAGs cancelados no cuentan (la modalidad por casa la prueba bot-whatsapp.e2e-spec).
+      const noCancelados = (await db.query("SELECT count(*)::int AS n FROM tags WHERE titular_id = $1 AND estado_admin <> 'cancelado'", [titulares.maria])).rows[0].n;
+      expect((await db.query("SELECT titular_id, privada_id, bot_activo, modalidad_cobro, n_tags, avisos_activos FROM bot_titulares('8710000001')")).rows).toEqual([
+        { titular_id: titulares.maria, privada_id: privadas.norte, bot_activo: true, modalidad_cobro: 'por_tag', n_tags: noCancelados, avisos_activos: false },
+      ]);
+      expect(noCancelados).toBeGreaterThan(0);
+      await db.query("UPDATE tags SET estado_admin = 'cancelado' WHERE titular_id = $1 AND numero = '10000001'", [titulares.maria]);
+      await db.query('UPDATE privadas SET bot_activo = false, recordatorios_activos = true WHERE id = $1', [privadas.norte]);
+      expect((await db.query("SELECT bot_activo, n_tags, avisos_activos FROM bot_titulares('8710000001')")).rows).toEqual([{ bot_activo: false, n_tags: noCancelados - 1, avisos_activos: true }]);
+      expect((await db.query("SELECT count(*)::int AS n FROM bot_titulares('8719999999')")).rows[0].n).toBe(0);
+    } finally {
+      await db.query('RESET app.rol');
+    }
+    // keyloop_acceso (dueño de la función) solo lee tags.
+    expect((await db.query("SELECT string_agg(privilege_type, ',') AS p FROM information_schema.role_table_grants WHERE grantee = 'keyloop_acceso' AND table_name = 'tags'")).rows[0].p).toBe('SELECT');
+    expect((await db.query("SELECT cmd, qual FROM pg_policies WHERE tablename = 'tags' AND policyname = 'acceso_bot'")).rows).toEqual([{ cmd: 'SELECT', qual: 'true' }]);
     expect((await db.query("SELECT has_function_privilege('keyloop_app', 'bot_titulares(text)', 'EXECUTE') AS x")).rows[0].x).toBe(true);
     expect((await db.query("SELECT count(*)::int AS n FROM pg_proc p, aclexplode(p.proacl) a WHERE p.oid = 'bot_titulares(text)'::regprocedure AND a.grantee = 0")).rows[0].n).toBe(0);
   });
@@ -74,6 +91,8 @@ describe('migración bot de WhatsApp (spec 022, T-1)', () => {
     await migracion.down(qr());
     expect((await db.query("SELECT to_regclass('bot_entrantes') AS a, to_regclass('bot_conversaciones') AS b, to_regprocedure('bot_titulares(text)') AS f")).rows).toEqual([{ a: null, b: null, f: null }]);
     expect((await db.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'privadas' AND column_name = 'bot_activo'")).rowCount).toBe(0);
+    expect((await db.query("SELECT count(*)::int AS n FROM information_schema.role_table_grants WHERE grantee = 'keyloop_acceso' AND table_name = 'tags'")).rows[0].n).toBe(0);
+    expect((await db.query("SELECT count(*)::int AS n FROM pg_policies WHERE tablename = 'tags' AND policyname = 'acceso_bot'")).rows[0].n).toBe(0);
     await migracion.up(qr());
     expect((await db.query("SELECT to_regprocedure('bot_titulares(text)') AS f")).rows[0].f).toBe('bot_titulares(text)');
   });

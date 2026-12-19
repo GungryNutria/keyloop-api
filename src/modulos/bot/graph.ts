@@ -18,8 +18,8 @@ export function mensajeGraph(to: string, r: Respuesta): Record<string, unknown> 
       return {
         ...base, type: 'interactive',
         interactive: {
-          type: 'list', body: { text: r.texto },
-          action: { button: r.boton, sections: [{ title: 'Opciones', rows: r.filas.map((f) => ({ id: f.id, title: f.titulo, ...(f.descripcion ? { description: f.descripcion } : {}) })) }] },
+          type: 'list', body: { text: r.texto }, ...(r.pie ? { footer: { text: r.pie } } : {}),
+          action: { button: r.boton, sections: [{ title: r.seccion, rows: r.filas.map((f) => ({ id: f.id, title: f.titulo, ...(f.descripcion ? { description: f.descripcion } : {}) })) }] },
         },
       };
     case 'documento':

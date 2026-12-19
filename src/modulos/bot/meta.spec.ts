@@ -44,7 +44,8 @@ describe('mensajeGraph', () => {
     const r: Respuesta[] = [
       { tipo: 'texto', texto: 'hola' },
       { tipo: 'botones', texto: 'menú', botones: [{ id: 'a', titulo: 'A' }] },
-      { tipo: 'lista', texto: 'elige', boton: 'Elegir', filas: [{ id: 'f', titulo: 'F', descripcion: 'd' }, { id: 'g', titulo: 'G' }] },
+      { tipo: 'lista', texto: 'elige', boton: 'Elegir', seccion: 'Tus casas', filas: [{ id: 'f', titulo: 'F', descripcion: 'd' }, { id: 'g', titulo: 'G' }] },
+      { tipo: 'lista', texto: 'menú', boton: 'Ver opciones', seccion: 'Opciones', pie: 'Escribe MENU', filas: [{ id: 'f', titulo: 'F' }] },
       { tipo: 'documento', nombre: 'ticket.pdf', url: 'https://x/t.pdf', texto: 'Tu ticket' },
       { tipo: 'documento', nombre: 'ticket.pdf', url: 'https://x/t.pdf' },
     ];
@@ -52,7 +53,8 @@ describe('mensajeGraph', () => {
     expect(r.map((x) => mensajeGraph(to, x))).toEqual([
       { ...base, type: 'text', text: { body: 'hola', preview_url: false } },
       { ...base, type: 'interactive', interactive: { type: 'button', body: { text: 'menú' }, action: { buttons: [{ type: 'reply', reply: { id: 'a', title: 'A' } }] } } },
-      { ...base, type: 'interactive', interactive: { type: 'list', body: { text: 'elige' }, action: { button: 'Elegir', sections: [{ title: 'Opciones', rows: [{ id: 'f', title: 'F', description: 'd' }, { id: 'g', title: 'G' }] }] } } },
+      { ...base, type: 'interactive', interactive: { type: 'list', body: { text: 'elige' }, action: { button: 'Elegir', sections: [{ title: 'Tus casas', rows: [{ id: 'f', title: 'F', description: 'd' }, { id: 'g', title: 'G' }] }] } } },
+      { ...base, type: 'interactive', interactive: { type: 'list', body: { text: 'menú' }, footer: { text: 'Escribe MENU' }, action: { button: 'Ver opciones', sections: [{ title: 'Opciones', rows: [{ id: 'f', title: 'F' }] }] } } },
       { ...base, type: 'document', document: { link: 'https://x/t.pdf', filename: 'ticket.pdf', caption: 'Tu ticket' } },
       { ...base, type: 'document', document: { link: 'https://x/t.pdf', filename: 'ticket.pdf' } },
     ]);

@@ -4,16 +4,20 @@ import { firmaValida } from '../../comun/bot-firma';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { enmascarar } from '../../comun/whatsapp';
+import { hoyEnZona } from '../../comun/hoy';
 import { contarEntrante } from '../../core/bot';
-import { conversar, CONVERSACION_NUEVA, INACTIVIDAD_MS, respuestasAdeudo, type AdeudoBot, type Conversacion, type EstadoBot, type Respuesta, type TitularBot } from '../../core/bot-conversacion';
+import { conversar, CONVERSACION_NUEVA, INACTIVIDAD_MS, respuestasAdeudo, TEXTO, type AdeudoBot, type Conversacion, type EstadoBot, type Respuesta, type TitularBot } from '../../core/bot-conversacion';
+import { suspendeEl, venceEl } from '../../core/fechas-cobranza';
+import { sumarDias, sumarMeses } from '../../core/meses';
 import { BotDb, type TitularDelCelular } from '../../db/bot';
 import { CONFIG } from '../../db/db.module';
 import { Privada } from '../../db/entidades';
 import type { MetodoDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
-import { borradorAPagar } from '../recordatorios/monto';
+import { borradorAPagar, periodoQueVence } from '../recordatorios/monto';
 import { guardarAviso, leerAviso, vistaAviso } from '../titulares/avisos-whatsapp';
 import type { RespuestaEntrantesDto } from './bot.dto';
+import { esTransitorio } from './errores';
 import { mensajeGraph } from './graph';
 import { entrantesDe, type Entrante } from './meta';
 
@@ -30,10 +34,12 @@ interface FilaConversacion {
  * Entrantes del bot de WhatsApp (spec 022, T-1). Por cada mensaje, UNA transacción con el rol `bot`:
  * 1. la conversación del celular `FOR UPDATE` (dos mensajes del mismo celular se procesan en orden);
  * 2. el `wamid` en `bot_entrantes` (UNIQUE): un reenvío no se procesa dos veces (AC-2);
- * 3. el límite de 30 mensajes en 10 min (si se pasa, silencio 1 h);
+ * 3. el límite de P-6 (20 mensajes en 10 min; el 21 recibe UN aviso y el celular queda en pausa 10 min);
  * 4. `conversar` (pura) con los titulares del celular (`bot_titulares`), y se guarda el estado;
  * 5. el efecto: BAJA/ALTA en la privada de cada titular (rol `bot`) o "ver lo que debo" (solo lectura, al final).
- * Si algo falla, se revierte todo y n8n reintenta (el `wamid` aún no quedó guardado).
+ * Si algo falla (N1): un error transitorio (`esTransitorio`) revierte y n8n reintenta (el `wamid` aún no quedó guardado); cualquier otro
+ * se repetiría en cada reintento, así que el `wamid` se guarda marcado con `error` y se le contesta "no pude…" (los demás mensajes del
+ * mismo webhook siguen).
  */
 @Injectable()
 export class BotService {
@@ -63,10 +69,26 @@ export class BotService {
         this.log.warn(`bot-celular-no-mx wa=${enmascarar(e.waId)}`);
         continue;
       }
-      const respuestas = await this.procesar(e, e.celular, ahora);
-      mensajes.push(...respuestas.map((r) => mensajeGraph(e.waId, r)));
+      let respuestas: Respuesta[];
+      try {
+        respuestas = await this.procesar(e, e.celular, ahora);
+      } catch (err) {
+        if (esTransitorio(err)) throw err;
+        respuestas = await this.marcarError(e, e.celular, err);
+      }
+      for (const r of respuestas) mensajes.push(mensajeGraph(e.waId, r));
     }
     return { mensajes };
+  }
+
+  /** N1: el entrante que falló sin remedio queda guardado (Meta no lo reintenta sin fin) y se le contesta una vez. */
+  private async marcarError(e: Entrante, celular: string, err: unknown): Promise<Respuesta[]> {
+    const codigo = err !== null && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string' ? (err as { code: string }).code : (err as Error)?.name ?? 'desconocido';
+    this.log.error(`bot-error celular=${enmascarar(celular)} codigo=${codigo}`);
+    const [nuevo]: { id: string }[] = await this.db.transaccion((m) =>
+      m.query('INSERT INTO bot_entrantes (wamid, celular, tipo, opcion, error) VALUES ($1, $2, $3, $4, true) ON CONFLICT (wamid) DO NOTHING RETURNING id', [e.wamid, celular, e.entrada.tipo, e.opcion]),
+    );
+    return nuevo ? [{ tipo: 'texto', texto: TEXTO.error }] : [];
   }
 
   private procesar(e: Entrante, celular: string, ahora: Date): Promise<Respuesta[]> {
@@ -89,18 +111,22 @@ export class BotService {
       const contador = [limite.contador.ventanaInicio, limite.contador.entrantesVentana, limite.contador.silenciadoHasta];
       if (!limite.permitido) {
         await m.query('UPDATE bot_conversaciones SET ventana_inicio = $2, entrantes_ventana = $3, silenciado_hasta = $4, actualizado_en = now() WHERE celular = $1', [celular, ...contador]);
-        this.log.warn(`bot-silenciado ${quien}`);
-        return [];
+        this.log.warn(`bot-silenciado ${quien}${limite.avisar ? ' aviso=1' : ''}`);
+        return limite.avisar ? [{ tipo: 'texto', texto: TEXTO.limite }] : [];
       }
 
       const titulares = await this.db.titulares(m, celular);
       const previa: Conversacion = { ...CONVERSACION_NUEVA, ...f.contexto, estado: f.estado, ultimoEntranteEn: f.ultimo_entrante_en?.toISOString() ?? null };
       const paso = conversar(previa, e.entrada, titulares.map(aBot), ahora);
-      if (paso.conversacion === previa) {
-        // AC-13: privada con el bot apagado; la conversación no cambia (solo cuenta para el límite).
-        await m.query('UPDATE bot_conversaciones SET ventana_inicio = $2, entrantes_ventana = $3, silenciado_hasta = $4 WHERE celular = $1', [celular, ...contador]);
-        this.log.log(`bot-apagado ${quien}`);
-        return [];
+      if (paso.apagado) {
+        // AC-13: privada con el bot apagado; ni el estado ni la actividad cambian: solo el límite y cuándo se le avisó (una vez cada 24 h).
+        await m.query(
+          `UPDATE bot_conversaciones SET contexto = contexto || jsonb_build_object('apagadoAvisadoEn', $5::text), ventana_inicio = $2, entrantes_ventana = $3,
+             silenciado_hasta = $4, actualizado_en = now() WHERE celular = $1`,
+          [celular, ...contador, paso.conversacion.apagadoAvisadoEn],
+        );
+        this.log.log(`bot-apagado ${quien}${paso.respuestas.length > 0 ? ' aviso=1' : ''}`);
+        return paso.respuestas;
       }
       const c = paso.conversacion;
       const expira = c.estado === 'con_oficina' && c.calladoHasta ? c.calladoHasta : c.ultimoEntranteEn ? new Date(new Date(c.ultimoEntranteEn).getTime() + INACTIVIDAD_MS).toISOString() : null;
@@ -149,24 +175,31 @@ export class BotService {
     try {
       return await this.db.comoSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
         const p = await m.findOneByOrFail(Privada, { id: t.privadaId });
-        const a = borradorAPagar(await this.cobro.propuesta(t.titularId), p.metodoPagoOmision as MetodoDto);
+        // El periodo del aviso 1 de hoy: lo por vencer es exactamente ese aviso (mismo total).
+        const periodo = periodoQueVence(hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), p.diaInicioPeriodo);
+        const a = borradorAPagar(await this.cobro.propuesta(t.titularId), periodo, p.metodoPagoOmision as MetodoDto);
         if (!a) return 'nada' as const;
-        const v = await this.cobro.vistaPrevia(a.borrador);
-        const conceptos = v.renglones.flatMap((r) =>
+        const v = a.borrador ? await this.cobro.vistaPrevia(a.borrador) : null;
+        const conceptos = (v?.renglones ?? []).flatMap((r) =>
           (r.tipo === 'mensual' || r.tipo === 'cuota_unidad') && r.desdeMes && r.hastaMes
-            ? [{ etiqueta: r.tipo === 'mensual' ? `TAG ${r.numero ?? ''}`.trim() : `Casa ${r.unidadClave ?? ''}`.trim(), desdeMes: r.desdeMes, hastaMes: r.hastaMes, importeCentavos: r.importeCentavos }]
+            ? [{ tag: r.tipo === 'mensual' ? `TAG ${r.numero ?? ''}`.trim() : null, desdeMes: r.desdeMes, hastaMes: r.hastaMes, importeCentavos: r.importeCentavos }]
             : [],
         );
-        return { debe: a.debe, totalCentavos: v.totalCentavos, conceptos };
+        // Las fechas del aviso 1 (`seleccion.ts#avisosDe`) para el periodo que vence.
+        const pagado = sumarMeses(periodo, -1);
+        return {
+          variante: a.variante, totalCentavos: v?.totalCentavos ?? 0, conceptos, siguiente: a.siguiente,
+          venceEl: venceEl(pagado, p.diaInicioPeriodo), ultimoDia: sumarDias(suspendeEl(pagado, p.mesesGracia, p.diaInicioPeriodo, p.diasParaPagar), -1),
+        };
       });
     } catch (e) {
       if (!(e instanceof ErrorApi)) throw e;
-      this.log.warn(`bot-adeudo-error celular-titular=${t.titularId} ${e.message}`);
+      this.log.warn(`bot-adeudo-error titular=${t.titularId} ${(e.getResponse() as { codigo?: string }).codigo ?? e.getStatus()}`);
       return null;
     }
   }
 }
 
 function aBot(t: TitularDelCelular): TitularBot {
-  return { id: t.titularId, nombre: t.nombre, privadaNombre: t.privadaNombre, unidad: t.unidad, botActivo: t.botActivo };
+  return { id: t.titularId, nombre: t.nombre, privadaNombre: t.privadaNombre, unidad: t.unidad, botActivo: t.botActivo, modalidad: t.modalidad, tags: t.tags, avisosActivos: t.avisosActivos };
 }

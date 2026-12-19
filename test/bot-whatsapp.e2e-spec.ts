@@ -1,9 +1,10 @@
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Client } from 'pg';
 import request from 'supertest';
 import { firmar } from '../src/comun/bot-firma';
-import { appHttp, baseAislada, idsF1 } from './arnes';
+import { RecordatoriosJob } from '../src/modulos/recordatorios/recordatorios.job';
+import { appHttp, baseAislada, entrar, idsF1 } from './arnes';
 
 const RUTA = '/api/v1/bot/entrantes';
 const TOKEN = 'token-del-bot-e2e';
@@ -73,7 +74,13 @@ describe('bot de WhatsApp: entrantes (spec 022, T-1)', () => {
     expect(r.body.mensajes).toEqual([
       expect.objectContaining({
         messaging_product: 'whatsapp', to: MARIA, type: 'interactive',
-        interactive: expect.objectContaining({ type: 'button', action: { buttons: [{ type: 'reply', reply: { id: 'menu:adeudo', title: 'Ver lo que debo' } }, { type: 'reply', reply: { id: 'menu:oficina', title: 'Hablar con oficina' } }] } }),
+        interactive: {
+          type: 'list', body: { text: 'Hola, María. Soy el asistente de pagos de tu privada.\n\n*Demo Norte · UNO-A-101*\n¿Qué quieres hacer?' }, footer: { text: 'Escribe MENU para volver aquí.' },
+          action: {
+            button: 'Ver opciones',
+            sections: [{ title: 'Opciones', rows: [{ id: 'menu:adeudo', title: 'Ver lo que debo', description: 'Tus TAGs, montos y fechas' }, { id: 'menu:oficina', title: 'Hablar con la oficina', description: 'Te contesta una persona' }] }],
+          },
+        },
       }),
     ]);
     const filas = (await admin.query("SELECT * FROM bot_entrantes WHERE celular = '8710000001'")).rows;
@@ -92,20 +99,21 @@ describe('bot de WhatsApp: entrantes (spec 022, T-1)', () => {
     expect((await conversacion('8710000001')).version).toBe(antes.version);
   });
 
-  it('ver lo que debo: el adeudo con la cuenta de la caja y el menú', async () => {
+  it('ver lo que debo: María debe (5-dic-2026): un bloque por TAG, el total de la caja y [Pagar $X] [Menú]', async () => {
     const r = await enviar(webhook([boton(MARIA, 'menu:adeudo')]));
-    expect(r.body.mensajes).toHaveLength(2);
-    expect(r.body.mensajes[0]).toMatchObject({ type: 'text', text: { body: expect.stringMatching(/^(Debes|Estás al corriente\. Tu próxima mensualidad es de) \$[\d,]+\.\d{2}:\n• TAG \d+: /) } });
-    expect(r.body.mensajes[0].text.body).toContain('Paga en la caja de tu privada.');
-    expect(r.body.mensajes[1]).toMatchObject({ type: 'interactive' });
+    expect(r.body.mensajes).toHaveLength(1);
+    const cuerpo = r.body.mensajes[0].interactive.body.text as string;
+    expect(cuerpo).toMatch(/^\*Demo Norte · UNO-A-101\*\n\n(\*TAG 1000000[12]\*\n[a-z]{3} 2026( a [a-z]{3} 2026)? · \$[\d,]+\.\d{2}\n\n){2}\*Total: \$[\d,]+\.\d{2}\*\nPor aquí se paga todo lo que debes\.$/);
+    const total = /\*Total: (\$[\d,]+\.\d{2})\*/.exec(cuerpo)?.[1];
+    expect(r.body.mensajes[0].interactive.action.buttons).toEqual([{ type: 'reply', reply: { id: 'menu:pagar', title: `Pagar ${total}` } }, { type: 'reply', reply: { id: 'menu:menu', title: 'Menú' } }]);
   });
 
   it('ALTA y BAJA: consentimiento con origen whatsapp y bitácora con autor del sistema; la ficha de caja lo ve', async () => {
     const maria = ids().titulares.maria;
-    expect((await enviar(webhook([texto(MARIA, 'ALTA')]))).body.mensajes[0].text.body).toContain('te mandaremos avisos');
+    expect((await enviar(webhook([texto(MARIA, 'ALTA')]))).body.mensajes[0].interactive.body.text).toMatch(/^Listo, otra vez te mando un aviso antes de que venza tu pago/);
     expect((await admin.query('SELECT acepta, origen, celular FROM avisos_whatsapp WHERE titular_id = $1', [maria])).rows).toEqual([{ acepta: true, origen: 'whatsapp', celular: '8710000001' }]);
-    await enviar(webhook([texto(MARIA, 'baja')]));
-    await enviar(webhook([texto(MARIA, 'Baja')])); // ya estaba de baja: no escribe otra vez
+    expect((await enviar(webhook([texto(MARIA, 'Baja.')]))).body.mensajes[0].interactive.body.text).toMatch(/^Listo, ya no te mando avisos de pago/);
+    await enviar(webhook([texto(MARIA, 'STOP')])); // ya estaba de baja: no escribe otra vez
     expect((await admin.query('SELECT acepta, origen FROM avisos_whatsapp WHERE titular_id = $1', [maria])).rows).toEqual([{ acepta: false, origen: 'whatsapp' }]);
     const log = (await admin.query("SELECT autor_sistema, usuario_id, antes, despues FROM bitacora WHERE entidad_id = $1 AND accion = 'avisos_whatsapp' ORDER BY en", [maria])).rows;
     expect(log).toEqual([
@@ -120,18 +128,25 @@ describe('bot de WhatsApp: entrantes (spec 022, T-1)', () => {
     expect((await enviar(webhook([texto(MARIA, 'menu')]))).body.mensajes).toEqual([expect.objectContaining({ type: 'interactive' })]);
   });
 
-  it('AC-13: un residente de una privada con el bot apagado no recibe nada; un celular desconocido, "no registrado" una vez', async () => {
+  it('AC-13: con el bot apagado en su privada, «Por ahora los trámites de…» una vez (ni ALTA ni botones); un celular desconocido, "no registrado" una vez', async () => {
     const norte = ids().privadas.norte;
     const antes = await conversacion('8710000001');
+    const avisos = async () => (await admin.query('SELECT acepta FROM avisos_whatsapp WHERE titular_id = $1', [ids().titulares.maria])).rows;
+    const consentimiento = await avisos();
     await admin.query('UPDATE privadas SET bot_activo = false WHERE id = $1', [norte]);
     try {
-      for (const m of [texto(MARIA, 'hola'), texto(MARIA, 'ALTA'), boton(MARIA, 'menu:adeudo')]) expect((await enviar(webhook([m]))).body.mensajes).toEqual([]);
-      expect(await conversacion('8710000001')).toEqual(antes);
+      expect((await enviar(webhook([texto(MARIA, 'hola')]))).body.mensajes).toEqual([
+        expect.objectContaining({ type: 'text', text: { body: 'Por ahora los trámites de Demo Norte no se hacen por aquí. Acude a la caja de tu privada.', preview_url: false } }),
+      ]);
+      for (const m of [texto(MARIA, 'ALTA'), boton(MARIA, 'menu:adeudo')]) expect((await enviar(webhook([m]))).body.mensajes).toEqual([]);
+      const despues = await conversacion('8710000001');
+      expect(despues).toEqual({ ...antes, contexto: { ...antes.contexto, apagadoAvisadoEn: expect.any(String) } });
+      expect(await avisos()).toEqual(consentimiento);
     } finally {
       await admin.query('UPDATE privadas SET bot_activo = true WHERE id = $1', [norte]);
     }
     const desconocido = await enviar(webhook([texto('528719999999', 'hola')]));
-    expect(desconocido.body.mensajes[0].text.body).toContain('no está registrado');
+    expect(desconocido.body.mensajes[0].text.body).toContain('No encuentro este número en ninguna privada');
     expect((await enviar(webhook([texto('528719999999', 'hola?')]))).body.mensajes).toEqual([]);
   });
 
@@ -143,20 +158,217 @@ describe('bot de WhatsApp: entrantes (spec 022, T-1)', () => {
     expect(await entrantes()).toBe(antes);
   });
 
-  it('más de 30 mensajes en 10 minutos: el 31 ya no se contesta y queda silenciado 1 h', async () => {
+  it('P-6: 20 mensajes en 10 minutos pasan; el 21 recibe UN aviso y queda en pausa 10 min; al terminar la pausa vuelve a contestar', async () => {
     const { titulares } = ids();
     await admin.query(
       `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular)
        SELECT empresa_id, privada_id, 'residente', 'Insistente', 'insistente', unidad_id, 'inquilino', '8719990001' FROM titulares WHERE id = $1`,
       [titulares.maria],
     );
-    for (let i = 0; i < 30; i++) expect((await enviar(webhook([texto('528719990001', `hola ${i}`)]))).body.mensajes).toHaveLength(1);
-    expect((await enviar(webhook([texto('528719990001', 'hola 31')]))).body.mensajes).toEqual([]);
-    expect((await conversacion('8719990001')).silenciado_hasta).not.toBeNull();
-    expect((await enviar(webhook([texto('528719990001', 'MENU')]))).body.mensajes).toEqual([]);
+    for (let i = 1; i <= 20; i++) expect([i, (await enviar(webhook([texto('528719990001', `hola ${i}`)]))).body.mensajes.length]).toEqual([i, 1]);
+    const antes = Date.now();
+    expect((await enviar(webhook([texto('528719990001', 'hola 21')]))).body.mensajes).toEqual([
+      expect.objectContaining({ type: 'text', text: { body: 'Recibí muchos mensajes seguidos. Espera *10 minutos* y escribe *MENU* para seguir.', preview_url: false } }),
+    ]);
+    const pausa = new Date((await conversacion('8719990001')).silenciado_hasta).getTime() - antes;
+    expect(pausa).toBeGreaterThan(9.5 * 60_000);
+    expect(pausa).toBeLessThan(11 * 60_000);
+    expect((await enviar(webhook([texto('528719990001', 'MENU')]))).body.mensajes).toEqual([]); // un solo aviso
+    // Termina la pausa: vuelve a contestar.
+    await admin.query("UPDATE bot_conversaciones SET silenciado_hasta = now() - interval '1 second' WHERE celular = '8719990001'");
+    expect((await enviar(webhook([texto('528719990001', 'MENU')]))).body.mensajes).toEqual([expect.objectContaining({ type: 'interactive' })]);
   });
 
   it('cuerpo que no es JSON (bien firmado): 400', async () => {
     expect((await enviar('no-json')).status).toBe(400);
+  });
+});
+
+/**
+ * Spec 022 (Q3, H1) con las dos modalidades de cobro (precedente: `recordatorios-casa.e2e-spec.ts`). Hoy 30-dic-2026, D = 1, gracia 1:
+ * el periodo que vence es ene 2027. "Ver lo que debo" por vencer = EXACTAMENTE el aviso 1 que manda el job de la 021 (RECORDATORIOS_MODO
+ * registro, leído del log) y la vista previa de la caja.
+ * - Demo Norte por casa: María (UNO-A-101, con 2 TAGs que cubre la casa) y la casa UNO-C-1 (sin TAGs), pagadas hasta dic.
+ * - Demo Sur por TAG: "Sur Residente" con 2 TAGs pagados hasta dic.
+ * - Titular mixto: el mismo celular es UNO-C-1 en Norte (cuota por casa) y SUR-A-1 en Sur (un TAG pagado hasta dic y otro hasta nov).
+ */
+describe('bot de WhatsApp: ver lo que debo en las dos modalidades (spec 022, Q3)', () => {
+  const V = '/api/v1';
+  const CUOTA = 25000;
+  const A_LAS_9 = new Date(Date.UTC(2026, 11, 30, 15));
+  const MIXTA = '5218710000009';
+  const SUR = '5218710000010';
+  const PESOS = /\*Total: (\$[\d,]+\.\d{2})\*/;
+  let base: Awaited<ReturnType<typeof baseAislada>>;
+  let app: INestApplication;
+  let admin: Client;
+  let api: Awaited<ReturnType<typeof entrar>>['api'];
+  let mixtaNorte = '';
+  let mixtaSur = '';
+  let surResidente = '';
+  const tags: Record<string, string> = {};
+  /** El total de cada aviso 1 que mandó el job: `NNNN Privada` → `$X`. */
+  const avisos = new Map<string, string>();
+
+  const enviar = (payload: object) => {
+    const cuerpo = JSON.stringify(payload);
+    return request(app.getHttpServer()).post(RUTA).set('Content-Type', 'application/json').set('X-Hub-Signature-256', firmar(cuerpo, SECRETO)).set('Authorization', `Bearer ${TOKEN}`).send(cuerpo);
+  };
+  const cuerpoDe = (m: { type: string; text?: { body: string }; interactive?: { body: { text: string } } }) => (m.type === 'text' ? m.text?.body : m.interactive?.body.text) as string;
+  const verLoQueDebo = async (from: string) => {
+    const r = await enviar(webhook([boton(from, 'menu:adeudo')]));
+    expect(r.body.mensajes).toHaveLength(1);
+    return r.body.mensajes[0];
+  };
+  const vistaPrevia = async (privadaId: string, borrador: object) => {
+    await api.put(`${V}/sesion/privada`, { privadaId });
+    const r = await api.post(`${V}/cobro/vista-previa`, borrador);
+    expect(r.status).toBe(200);
+    return r.body.totalCentavos as number;
+  };
+  const pesos = (c: number) => `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
+
+  beforeAll(async () => {
+    base = await baseAislada();
+    Object.assign(process.env, { BOT_MODO: 'activo', BOT_TOKENS_SHA256: createHash('sha256').update(TOKEN).digest('hex'), WHATSAPP_APP_SECRET: SECRETO, RECORDATORIOS_MODO: 'registro' });
+    app = await appHttp(base.urlApp, '2026-12-30');
+    admin = new Client({ connectionString: base.urlAdmin });
+    await admin.connect();
+    const { privadas, titulares } = idsF1();
+    api = (await entrar(app, 'admin.demo')).api;
+    await api.put(`${V}/sesion/privada`, { privadaId: privadas.norte });
+    const tarifa = await api.post(`${V}/tarifas`, {
+      mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
+      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: CUOTA,
+    });
+    expect(tarifa.status).toBe(201);
+    expect((await api.patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
+    await admin.query(
+      `UPDATE privadas SET bot_activo = true, recordatorios_activos = true, aviso_plazo_activo = false, dia_inicio_periodo = 1, dias_para_pagar = 0, meses_gracia = 1, dias_aviso = 7
+       WHERE id = ANY($1)`,
+      [[privadas.norte, privadas.sur]],
+    );
+    // Norte: la casa de María y sus TAGs (su espejo) pagados hasta dic; UNO-C-1 sin TAGs, de la titular mixta.
+    const casaA = (await admin.query("SELECT id FROM unidades WHERE clave = 'UNO-A-101'")).rows[0].id;
+    await admin.query("UPDATE unidades SET pagado_hasta = '2026-12-01' WHERE id = $1", [casaA]);
+    await admin.query("UPDATE tags SET pagado_hasta = '2026-12-01' WHERE titular_id = $1", [titulares.maria]);
+    const casaC = (await admin.query(
+      `INSERT INTO unidades (empresa_id, privada_id, calle_id, edificio, interior, clave, pagado_hasta)
+       SELECT empresa_id, privada_id, calle_id, 'C', '1', 'UNO-C-1', '2026-12-01' FROM unidades WHERE id = $1 RETURNING id`,
+      [casaA],
+    )).rows[0].id;
+    const residente = async (unidad: string, nombre: string, celular: string) => (await admin.query(
+      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular)
+       SELECT empresa_id, privada_id, 'residente', $2, lower($2), id, 'propietario', $3 FROM unidades WHERE id = $1 RETURNING id`,
+      [unidad, nombre, celular],
+    )).rows[0].id as string;
+    mixtaNorte = await residente(casaC, 'Mariana Mixta', '8710000009');
+    // Sur (por TAG): una calle, dos casas y sus TAGs.
+    const calle = (await admin.query(
+      "INSERT INTO calles (empresa_id, privada_id, nombre, nombre_norm, clave_corta) SELECT empresa_id, id, 'Calle Sur', 'calle sur', 'SUR' FROM privadas WHERE id = $1 RETURNING id",
+      [privadas.sur],
+    )).rows[0].id;
+    const casaSur = async (interior: string) => (await admin.query(
+      "INSERT INTO unidades (empresa_id, privada_id, calle_id, edificio, interior, clave) SELECT empresa_id, privada_id, id, 'A', $2::text, 'SUR-A-' || $2::text FROM calles WHERE id = $1 RETURNING id",
+      [calle, interior],
+    )).rows[0].id as string;
+    mixtaSur = await residente(await casaSur('1'), 'Mariana Mixta', '8710000009');
+    surResidente = await residente(await casaSur('2'), 'Sur Residente', '8710000010');
+    const tag = async (numero: string, titular: string, pagado: string) => {
+      tags[numero] = (await admin.query(
+        'INSERT INTO tags (empresa_id, privada_id, numero, titular_id, unidad_id, pagado_hasta) SELECT empresa_id, privada_id, $1, id, unidad_id, $3 FROM titulares WHERE id = $2 RETURNING id',
+        [numero, titular, pagado],
+      )).rows[0].id;
+    };
+    await tag('20000001', surResidente, '2026-12-01');
+    await tag('20000002', surResidente, '2026-12-01');
+    await tag('20000003', mixtaSur, '2026-12-01');
+    await tag('20000004', mixtaSur, '2026-11-01');
+    for (const t of [titulares.maria, mixtaNorte, mixtaSur, surResidente]) {
+      await admin.query(
+        "INSERT INTO avisos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen) SELECT empresa_id, privada_id, id, celular, true, 'caja' FROM titulares WHERE id = $1",
+        [t],
+      );
+    }
+    // El aviso 1 de hoy con el job de la 021 (modo registro: el aviso va al log con el celular enmascarado).
+    const log = jest.spyOn(Logger.prototype, 'log');
+    try {
+      await app.get(RecordatoriosJob).correr({ ahora: A_LAS_9, pausaMs: 0 });
+      for (const [msg] of log.mock.calls) {
+        const m = /^aviso-recordatorio ••• ••• (\d{4}) vence (.+?) \| .+ \| (\$[\d,]+\.\d{2})$/.exec(String(msg));
+        if (m) avisos.set(`${m[1]} ${m[2]}`, m[3]);
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
+  afterAll(async () => {
+    for (const v of ['BOT_MODO', 'BOT_TOKENS_SHA256', 'WHATSAPP_APP_SECRET', 'RECORDATORIOS_MODO']) delete process.env[v];
+    await admin?.end();
+    await app?.close();
+    await base?.destruir();
+  });
+
+  it('el job mandó el aviso 1 de ene 2027 a cada uno (por casa y por TAG)', () => {
+    expect([...avisos.keys()].sort()).toEqual(['0001 Demo Norte', '0009 Demo Norte', '0009 Demo Sur', '0010 Demo Sur']);
+  });
+
+  it('por casa (Demo Norte): «Por vencer» con la cuota de la casa UNA vez y ningún TAG, aunque la casa tenga 2; mismo total que el aviso 1', async () => {
+    const m = await verLoQueDebo(MARIA);
+    const cuerpo = cuerpoDe(m);
+    expect(cuerpo).toMatch(/^\*Demo Norte · UNO-A-101\*\n\nPor vencer:\nCuota de la casa\nene 2027 · (\$[\d,]+\.\d{2})\n\n\*Total: \1\*\nVence el \*vie 1 ene\*\. Puedes pagar hasta el [a-záé]{3} \d{1,2} [a-z]{3}\.$/);
+    expect(cuerpo).not.toMatch(/TAG|al corriente/i);
+    const total = PESOS.exec(cuerpo)?.[1];
+    expect(total).toBe(avisos.get('0001 Demo Norte'));
+    const { privadas, titulares } = idsF1();
+    expect(total).toBe(pesos(await vistaPrevia(privadas.norte, { titularId: titulares.maria, renglones: [], cuotaCasa: { desde: '2027-01', meses: 1 }, metodo: 'efectivo' })));
+    expect(m.interactive.action.buttons.map((b: { reply: { title: string } }) => b.reply.title)).toEqual([`Pagar ${total}`, 'Menú']);
+  });
+
+  it('por TAG (Demo Sur): «Por vencer» con un bloque por TAG; mismo total que el aviso 1 y que la caja', async () => {
+    const cuerpo = cuerpoDe(await verLoQueDebo(SUR));
+    expect(cuerpo).toMatch(/^\*Demo Sur · SUR-A-2\*\n\nPor vencer:\n\*TAG 20000001\*\nene 2027 · \$[\d,]+\.\d{2}\n\n\*TAG 20000002\*\nene 2027 · \$[\d,]+\.\d{2}\n\n\*Total: \$[\d,]+\.\d{2}\*\nVence el /);
+    expect(cuerpo).not.toMatch(/Cuota de la casa|al corriente/i);
+    const total = PESOS.exec(cuerpo)?.[1];
+    expect(total).toBe(avisos.get('0010 Demo Sur'));
+    const renglones = ['20000001', '20000002'].map((n) => ({ tagId: tags[n], esquema: 'mensual', desde: '2027-01', meses: 1 }));
+    expect(total).toBe(pesos(await vistaPrevia(idsF1().privadas.sur, { titularId: surResidente, renglones, metodo: 'tarjeta' })));
+  });
+
+  it('titular mixto: «Elegir casa» con «cuota por casa» y «2 TAGs»; en la casa, la cuota del aviso 1; en Sur debe: el adeudo más lo por vencer', async () => {
+    const hola = (await enviar(webhook([texto(MIXTA, 'hola')]))).body.mensajes[0];
+    expect(hola.interactive).toMatchObject({
+      type: 'list', body: { text: 'Hola, Mariana. Tu número está en *2 casas*. ¿Con cuál seguimos?' },
+      action: {
+        button: 'Elegir casa',
+        sections: [{ title: 'Tus casas', rows: [
+          { id: 'titular:0', title: 'Demo Norte · UNO-C-1', description: 'Mariana Mixta · cuota por casa' },
+          { id: 'titular:1', title: 'Demo Sur · SUR-A-1', description: 'Mariana Mixta · 2 TAGs' },
+        ] }],
+      },
+    });
+    const elegido = (await enviar(webhook([boton(MIXTA, 'titular:0')]))).body.mensajes[0];
+    expect(elegido.interactive.body.text).toBe('Listo: *Demo Norte · UNO-C-1*.\n¿Qué quieres hacer?');
+    expect(elegido.interactive.action.sections[0].rows.map((r: { title: string }) => r.title)).toEqual(['Ver lo que debo', 'Hablar con la oficina', 'Cambiar de casa']);
+    const casa = cuerpoDe(await verLoQueDebo(MIXTA));
+    expect(casa).toMatch(/^\*Demo Norte · UNO-C-1\*\n\nPor vencer:\nCuota de la casa\nene 2027 · (\$[\d,]+\.\d{2})\n\n\*Total: \1\*/);
+    expect(PESOS.exec(casa)?.[1]).toBe(avisos.get('0009 Demo Norte'));
+    expect(PESOS.exec(casa)?.[1]).toBe(pesos(await vistaPrevia(idsF1().privadas.norte, { titularId: mixtaNorte, renglones: [], cuotaCasa: { desde: '2027-01', meses: 1 }, metodo: 'efectivo' })));
+
+    expect((await enviar(webhook([boton(MIXTA, 'menu:cambiar')]))).body.mensajes[0].interactive.action.button).toBe('Elegir casa');
+    await enviar(webhook([boton(MIXTA, 'titular:1')]));
+    const sur = cuerpoDe(await verLoQueDebo(MIXTA));
+    expect(sur).toMatch(/^\*Demo Sur · SUR-A-1\*\n\n(\*TAG 2000000[34]\*\n(dic 2026|ene 2027) · \$[\d,]+\.\d{2}\n\n){2}\*Total: \$[\d,]+\.\d{2}\*\nPor aquí se paga todo lo que debes\.$/);
+    expect(sur).toContain('*TAG 20000004*\ndic 2026');
+    expect(sur).toContain('*TAG 20000003*\nene 2027');
+    const debe = await vistaPrevia(idsF1().privadas.sur, {
+      titularId: mixtaSur, metodo: 'tarjeta',
+      renglones: [{ tagId: tags['20000004'], esquema: 'mensual', desde: '2026-12', meses: 1 }, { tagId: tags['20000003'], esquema: 'mensual', desde: '2027-01', meses: 1 }],
+    });
+    expect(PESOS.exec(sur)?.[1]).toBe(pesos(debe));
+    // El aviso 1 de Sur solo trae lo que vence (el TAG al corriente); "ver lo que debo" suma además lo que debe.
+    const soloVence = await vistaPrevia(idsF1().privadas.sur, { titularId: mixtaSur, metodo: 'tarjeta', renglones: [{ tagId: tags['20000003'], esquema: 'mensual', desde: '2027-01', meses: 1 }] });
+    expect(avisos.get('0009 Demo Sur')).toBe(pesos(soloVence));
+    expect(debe).toBeGreaterThan(soloVence);
   });
 });

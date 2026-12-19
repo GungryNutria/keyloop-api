@@ -12,7 +12,10 @@ import { comoAcceso, definer } from '../sql-residente';
  *   Sin el cuerpo del mensaje: solo el tipo y, si fue un botón o una lista, el id de la opción.
  * - `bot_conversaciones`: el estado de la conversación por celular (`FOR UPDATE` al procesar), con `version`, `expira_en`, el último
  *   entrante y el límite de mensajes (ventana de 10 min y silencio).
- * - `bot_titulares(celular)`: SECURITY DEFINER de `keyloop_acceso` sobre `residente_titulares` con `bot_activo` de cada privada.
+ * - `bot_entrantes.error`: el mensaje falló sin remedio (no transitorio): se guarda marcado para que Meta no lo reintente sin fin.
+ * - `bot_titulares(celular)`: SECURITY DEFINER de `keyloop_acceso` sobre `residente_titulares`; solo contesta al rol `bot`. Por titular:
+ *   `bot_activo`, `modalidad_cobro` y `recordatorios_activos` de su privada y cuántos TAGs no cancelados tiene ("Elegir casa", guion b02).
+ *   Para contarlos, `keyloop_acceso` lee `tags` (SELECT y su política `acceso_bot`, solo lectura).
  * - `avisos_whatsapp.origen` y `bitacora.autor_sistema` admiten `'whatsapp'` (BAJA y ALTA desde el chat).
  * - Las dos tablas: RLS `ENABLE` + `FORCE` y `GRANT SELECT, INSERT, UPDATE` (sin DELETE).
  */
@@ -31,7 +34,7 @@ export class BotWhatsapp1797276600000 implements MigrationInterface {
 
     await q.query(`CREATE TABLE IF NOT EXISTS bot_entrantes (
       id uuid NOT NULL DEFAULT gen_random_uuid(), wamid text NOT NULL, celular text NOT NULL, tipo text NOT NULL, opcion text,
-      recibido_en timestamptz NOT NULL DEFAULT now(),
+      recibido_en timestamptz NOT NULL DEFAULT now(), error boolean NOT NULL DEFAULT false,
       CONSTRAINT bot_entrantes_pk PRIMARY KEY (id),
       CONSTRAINT bot_entrantes_wamid_uq UNIQUE (wamid),
       CONSTRAINT bot_entrantes_celular_ck CHECK (celular ~ '^[0-9]{10}$'),
@@ -69,13 +72,19 @@ export class BotWhatsapp1797276600000 implements MigrationInterface {
     await q.query('ALTER TABLE bitacora DROP CONSTRAINT IF EXISTS bitacora_autor_sistema_ck');
     await q.query("ALTER TABLE bitacora ADD CONSTRAINT bitacora_autor_sistema_ck CHECK (autor_sistema IS NULL OR autor_sistema IN ('migracion', 'recordatorios', 'whatsapp'))");
 
+    await q.query('GRANT SELECT ON tags TO keyloop_acceso');
+    await q.query('DROP POLICY IF EXISTS acceso_bot ON tags');
+    await q.query('CREATE POLICY acceso_bot ON tags FOR SELECT TO keyloop_acceso USING (true)');
     await comoAcceso(q, async () => {
       await q.query(`DROP FUNCTION IF EXISTS ${FIRMA}`);
       await q.query(`CREATE FUNCTION bot_titulares(p_celular text)
-        RETURNS TABLE (titular_id uuid, empresa_id uuid, privada_id uuid, privada_nombre text, unidad_clave text, nombre text, bot_activo boolean)
+        RETURNS TABLE (titular_id uuid, empresa_id uuid, privada_id uuid, privada_nombre text, unidad_clave text, nombre text, bot_activo boolean,
+          modalidad_cobro text, n_tags integer, avisos_activos boolean)
         STABLE ${definer} AS $$
         BEGIN
-          RETURN QUERY SELECT r.titular_id, r.empresa_id, r.privada_id, r.privada_nombre, r.unidad_clave, r.nombre, p.bot_activo
+          IF NOT app_es_bot() THEN RETURN; END IF;
+          RETURN QUERY SELECT r.titular_id, r.empresa_id, r.privada_id, r.privada_nombre, r.unidad_clave, r.nombre, p.bot_activo,
+              p.modalidad_cobro, (SELECT count(*)::int FROM tags g WHERE g.titular_id = r.titular_id AND g.estado_admin <> 'cancelado'), p.recordatorios_activos
             FROM residente_titulares(p_celular) r JOIN privadas p ON p.id = r.privada_id;
         END $$`);
     });
@@ -103,6 +112,8 @@ export class BotWhatsapp1797276600000 implements MigrationInterface {
     await comoAcceso(q, async () => {
       await q.query(`DROP FUNCTION IF EXISTS ${FIRMA}`);
     });
+    await q.query('DROP POLICY IF EXISTS acceso_bot ON tags');
+    await q.query('REVOKE SELECT ON tags FROM keyloop_acceso');
     await q.query('ALTER TABLE bitacora DROP CONSTRAINT IF EXISTS bitacora_autor_sistema_ck');
     await q.query("ALTER TABLE bitacora ADD CONSTRAINT bitacora_autor_sistema_ck CHECK (autor_sistema IS NULL OR autor_sistema IN ('migracion', 'recordatorios'))");
     await q.query('ALTER TABLE avisos_whatsapp DROP CONSTRAINT IF EXISTS avisos_whatsapp_origen_ck');
