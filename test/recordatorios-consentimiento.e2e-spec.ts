@@ -129,6 +129,35 @@ describe('recordatorios: consentimiento en el portal del residente (spec 021, AC
     expect((await e.api(maria).put(`${R}/avisos`, {})).status).toBe(400);
   });
 
+  it('al activar la cuenta con aceptaAvisos: true queda aceptado (portal, autor la cuenta) en la misma operación, con su bitácora', async () => {
+    const celular = '8719021001';
+    const titularId = await e.nuevoResidente(celular, 'Persona Acepta');
+    const s = await e.activar(celular, 'clave-avisos-1', '203.0.113.61', { aceptaAvisos: true });
+    expect(typeof s.token).toBe('string');
+    expect((await e.api(s.token).get(`${R}/avisos`)).body).toMatchObject({ acepta: true, origen: 'portal', celular });
+    const fila = await e.admin.query('SELECT acepta, celular, origen, cuenta_residente_id IS NOT NULL AS con_cuenta FROM avisos_whatsapp WHERE titular_id = $1', [titularId]);
+    expect(fila.rows).toEqual([{ acepta: true, celular, origen: 'portal', con_cuenta: true }]);
+    const log = await e.admin.query("SELECT cuenta_residente_id IS NOT NULL AS residente, despues FROM bitacora WHERE entidad = 'titular' AND entidad_id = $1 AND accion = 'avisos_whatsapp'", [titularId]);
+    expect(log.rows).toEqual([{ residente: true, despues: { acepta: true, origen: 'portal' } }]);
+  });
+
+  it('al activar sin aceptaAvisos o con false no escribe nada; un valor que no es booleano es 400 y no crea la cuenta', async () => {
+    for (const [i, extra] of [{}, { aceptaAvisos: false }].entries()) {
+      const celular = `871902101${i + 2}`;
+      const titularId = await e.nuevoResidente(celular);
+      expect(typeof (await e.activar(celular, 'clave-avisos-1', `203.0.113.7${i}`, extra)).token).toBe('string');
+      expect((await e.admin.query('SELECT count(*)::int AS n FROM avisos_whatsapp WHERE titular_id = $1', [titularId])).rows[0].n).toBe(0);
+    }
+    const celular = '8719021009';
+    await e.nuevoResidente(celular);
+    const c = e.api(undefined, '203.0.113.79');
+    await c.post(`${R}/acceso/celular`, { celular });
+    const { body: v } = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'activar', codigo: e.ultimoCodigo(celular) });
+    const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion: v.verificacion, contrasena: 'clave-avisos-1', aceptaAvisos: 'si' });
+    expect(r.status).toBe(400);
+    expect((await e.admin.query('SELECT count(*)::int AS n FROM cuentas_residente WHERE celular = $1', [celular])).rows[0].n).toBe(0);
+  });
+
   it('AC-15: sin sesión es 401', async () => {
     expect((await e.api().get(`${R}/avisos`)).status).toBe(401);
   });

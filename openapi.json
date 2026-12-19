@@ -3601,6 +3601,37 @@
           "Proyecciones"
         ]
       }
+    },
+    "/api/v1/recordatorios/resumen": {
+      "get": {
+        "operationId": "RecordatoriosController_resumen_v1",
+        "parameters": [
+          {
+            "name": "fecha",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumenRecordatoriosDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Recordatorios"
+        ]
+      }
     }
   },
   "info": {
@@ -8795,6 +8826,9 @@
           "contrasena": {
             "type": "string",
             "maxLength": 1000
+          },
+          "aceptaAvisos": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -11317,6 +11351,122 @@
           "desde",
           "hasta",
           "filas"
+        ]
+      },
+      "CorridaRecordatoriosDto": {
+        "type": "object",
+        "properties": {
+          "iniciadaEn": {
+            "type": "string"
+          },
+          "terminadaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "actualizadaEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "iniciadaEn",
+          "terminadaEn",
+          "actualizadaEn"
+        ]
+      },
+      "PendienteRecordatorioDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "plazo",
+              "vence"
+            ]
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "fallido",
+              "incierto"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "intentos": {
+            "type": "number"
+          },
+          "seReintenta": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "titularId",
+          "nombre",
+          "celular",
+          "tipo",
+          "estado",
+          "error",
+          "intentos",
+          "seReintenta"
+        ]
+      },
+      "ResumenRecordatoriosDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "corrida": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CorridaRecordatoriosDto"
+              }
+            ]
+          },
+          "enviados": {
+            "type": "number"
+          },
+          "fallidos": {
+            "type": "number"
+          },
+          "inciertos": {
+            "type": "number"
+          },
+          "sinCelular": {
+            "type": "number"
+          },
+          "noAceptan": {
+            "type": "number"
+          },
+          "pendientes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendienteRecordatorioDto"
+            }
+          }
+        },
+        "required": [
+          "fecha",
+          "corrida",
+          "enviados",
+          "fallidos",
+          "inciertos",
+          "sinCelular",
+          "noAceptan",
+          "pendientes"
         ]
       }
     }
