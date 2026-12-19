@@ -61,3 +61,11 @@ export function normalizarCelularMx(x: string | null | undefined): string | null
 export function aE164(celular: string): string | null {
   return /^\d{10}$/.test(celular) ? `+52${celular}` : null;
 }
+
+/**
+ * Spec 021 (AC-14): el consentimiento de avisos por WhatsApp solo vale para el celular con el que se dio. Si el titular cambia de
+ * celular (o vuelve al provisional), el consentimiento queda sin efecto hasta que se vuelva a dar.
+ */
+export function consentimientoVigente(aviso: { acepta: boolean; celular: string } | null | undefined, celularTitular: string | null): boolean {
+  return !!aviso && aviso.acepta && celularVisible(celularTitular) !== null && aviso.celular === celularTitular;
+}

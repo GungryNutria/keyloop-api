@@ -55,6 +55,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'titular/completar': return `Dato completado: ${campos(f.despues)}`;
     case 'titular/baja': return 'Baja del titular';
     case 'titular/nota': return 'Nota actualizada';
+    // Spec 021: el consentimiento de avisos de pago por WhatsApp (caja o portal; el autor dice quién).
+    case 'titular/avisos_whatsapp': return despues.acepta ? 'Acepta avisos de pago por WhatsApp' : 'Ya no recibe avisos de pago por WhatsApp';
     case 'titular/convertir': return `Cambio de tipo: ${tipo(antes.tipo)} → ${tipo(despues.tipo)}`;
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();

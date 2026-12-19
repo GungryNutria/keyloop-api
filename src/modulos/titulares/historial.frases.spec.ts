@@ -22,6 +22,8 @@ describe('frases del historial (REQ-47)', () => {
     [fila('titular', 'editar', { despues: { nombre: 'x', razonSocial: 'y' } }), 'Cambio de datos: nombre, razón social'],
     [fila('titular', 'completar', { despues: { celular: '8710000001' } }), 'Dato completado: celular'],
     [fila('titular', 'nota', { antes: { nota: null }, despues: { nota: 'Paga con transferencia' } }), 'Nota actualizada'],
+    [fila('titular', 'avisos_whatsapp', { antes: { acepta: false }, despues: { acepta: true, origen: 'caja' } }), 'Acepta avisos de pago por WhatsApp'],
+    [fila('titular', 'avisos_whatsapp', { antes: { acepta: true }, despues: { acepta: false, origen: 'portal' } }), 'Ya no recibe avisos de pago por WhatsApp'],
     [fila('titular', 'convertir', { antes: { tipo: 'residente' }, despues: { tipo: 'personal_especial' }, motivo: 'x' }), 'Cambio de tipo: Residente → Personal especial'],
     [fila('titular', 'convertir', { antes: { tipo: 'otro' }, despues: { tipo: 'visita_programada' } }), 'Cambio de tipo: otro → Visita programada'],
     [fila('tag', 'convertir', { despues: { sinCobro: true } }), 'TAG 10000001: deja de cobrarse por cambio de tipo'],

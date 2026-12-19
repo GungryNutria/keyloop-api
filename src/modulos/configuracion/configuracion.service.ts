@@ -17,7 +17,7 @@ import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, Ini
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 
-type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'inicializacionCasas'>;
+type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'inicializacionCasas' | 'recordatoriosDisponibles'>;
 const vista = (p: Privada): Base => ({
   privadaId: p.id,
   nombre: p.nombre,
@@ -33,6 +33,11 @@ const vista = (p: Privada): Base => ({
   categoriasCarga: p.categoriasCarga,
   topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
   metodosPago: { activos: p.metodosPagoActivos as MetodoPago[], porOmision: p.metodoPagoOmision as MetodoPago },
+  recordatoriosActivos: p.recordatoriosActivos,
+  recordatoriosHora: p.recordatoriosHora,
+  avisoVenceDias: p.avisoVenceDias,
+  avisoPlazoActivo: p.avisoPlazoActivo,
+  avisoPlazoDias: p.avisoPlazoDias,
 });
 
 /** Configuración de la privada activa: lee todos; cambia el administrador (REQ-89, REQ-100, REQ-124). */
@@ -63,6 +68,7 @@ export class ConfiguracionService {
       hoy,
       periodoEnCurso: periodoDe(hoy, p.diaInicioPeriodo),
       corteDelPeriodo: corteDelPeriodo(hoy, p.diaInicioPeriodo, p.diasParaPagar),
+      recordatoriosDisponibles: (this.config.recordatorios?.modo ?? 'apagado') !== 'apagado',
     };
   }
 
@@ -89,6 +95,9 @@ export class ConfiguracionService {
     if (dto.textoPublicitario !== undefined) cambios.textoPublicitario = dto.textoPublicitario;
     if (dto.telefonoEmergencia !== undefined) cambios.telefonoEmergencia = dto.telefonoEmergencia || null;
     if (dto.topeVigenciaEscolarMeses !== undefined) cambios.topeVigenciaEscolarMeses = dto.topeVigenciaEscolarMeses;
+    for (const k of ['recordatoriosActivos', 'recordatoriosHora', 'avisoVenceDias', 'avisoPlazoActivo', 'avisoPlazoDias'] as const) {
+      if (dto[k] !== undefined && dto[k] !== null) (cambios as Record<string, unknown>)[k] = dto[k];
+    }
     if (dto.categoriasCarga) cambios.categoriasCarga = this.categorias(actual.categoriasCarga, dto.categoriasCarga);
     if (dto.metodosPago) {
       const error = validarConfigMetodos({ activos: dto.metodosPago.activos as Metodo[], omision: dto.metodosPago.porOmision as Metodo });
