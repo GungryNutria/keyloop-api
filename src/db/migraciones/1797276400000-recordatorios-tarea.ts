@@ -16,7 +16,7 @@ export class RecordatoriosTarea1797276400000 implements MigrationInterface {
     await comoAcceso(q, async () => {
       await q.query(`DROP FUNCTION IF EXISTS ${FIRMA}`);
       await q.query(`CREATE FUNCTION ${FIRMA}
-        RETURNS TABLE (empresa_id uuid, privada_id uuid, zona_horaria text, recordatorios_hora integer) ${definer} AS $$
+        RETURNS TABLE (empresa_id uuid, privada_id uuid, zona_horaria text, recordatorios_hora integer) STABLE ${definer} AS $$
         BEGIN
           RETURN QUERY SELECT p.empresa_id, p.id, p.zona_horaria, p.recordatorios_hora FROM privadas p
             WHERE p.estado = 'activa' AND p.recordatorios_activos ORDER BY p.id;

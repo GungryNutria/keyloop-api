@@ -42,8 +42,9 @@ async function fijarContexto(m: EntityManager, ctx: ContextoDb): Promise<void> {
 }
 
 /**
- * Spec 021: pasa la transacción en curso al contexto dado, sin regresar el anterior. Solo para tramos que ya no vuelven al contexto previo
- * (al activar la cuenta de un residente, escribir su consentimiento con el rol `residente` de cada titular que ve).
+ * Spec 021: pasa la transacción en curso al contexto dado, sin regresar el anterior. Un solo uso: `AccesoResidenteDb#fijarContrasena`
+ * (al activar la cuenta, el consentimiento con el rol `residente` de cada titular que ve). No usarlo en una transacción que después deba
+ * volver al contexto previo: para eso está `conContextoSistema`.
  */
 export function cambiarContexto(m: EntityManager, ctx: ContextoDb): Promise<void> {
   return fijarContexto(m, ctx);

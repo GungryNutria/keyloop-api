@@ -29,6 +29,8 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
   const respuestas: ResultadoAviso[] = [];
   /** Respuesta de un solo uso para un celular (el orden de envío sigue al id del titular, que es aleatorio). */
   const paraCelular = new Map<string, ResultadoAviso>();
+  /** Gancho que corre después de cada llamada al Graph falso (p. ej. alguien paga en caja a mitad de la corrida). */
+  let trasEnviar: ((x: Aviso) => Promise<void>) | null = null;
   const llamadas: Aviso[] = [];
   const correr = (hora: number) => job.correr({ ahora: a(hora), pausaMs: 0 });
 
@@ -40,6 +42,7 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
       .overrideProvider(ENVIADOR_AVISO)
       .useValue(async (x: Aviso): Promise<ResultadoAviso> => {
         llamadas.push(x);
+        if (trasEnviar) await trasEnviar(x);
         const propia = paraCelular.get(x.celular);
         paraCelular.delete(x.celular);
         return propia ?? respuestas.shift() ?? { ok: true, wamid: `wamid.${llamadas.length}` };
@@ -72,6 +75,7 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
     llamadas.length = 0;
     respuestas.length = 0;
     paraCelular.clear();
+    trasEnviar = null;
   });
 
   const reiniciar = async () => {
@@ -166,6 +170,32 @@ describe('tarea de recordatorios (spec 021, T-3)', () => {
       expect(r).toMatchObject({ enviados: 1 });
     } finally {
       await admin.query("UPDATE tags SET pagado_hasta = '2026-12-01' WHERE id = $1", [ids().tags['norte:10000003']]);
+    }
+  });
+
+  it('M3: si paga en caja entre la selección y su envío, se relee antes de reservar y no se llama a Meta para ese titular', async () => {
+    await reiniciar();
+    const { tags, titulares } = ids();
+    // Ana (aviso 1, periodo ene) y María (aviso 2, periodo dic): el orden de envío sigue al id del titular, así que paga el que no salió primero.
+    const pagos: Record<string, { titular: string; tag: string; hasta: string; antes: string }> = {
+      '8710000003': { titular: titulares.maria, tag: tags['norte:10000001'], hasta: '2026-12-01', antes: '2026-11-01' },
+      '8710000001': { titular: titulares.ana, tag: tags['norte:10000003'], hasta: '2027-01-01', antes: '2026-12-01' },
+    };
+    let pagado: (typeof pagos)[string] | null = null;
+    trasEnviar = async (x) => {
+      if (pagado) return;
+      pagado = pagos[x.celular];
+      await admin.query('UPDATE tags SET pagado_hasta = $2 WHERE id = $1', [pagado.tag, pagado.hasta]);
+    };
+    try {
+      const [r] = (await correr(9)) as Exclude<Awaited<ReturnType<typeof correr>>, string>;
+      expect(llamadas).toHaveLength(1);
+      expect(r).toMatchObject({ resultado: 'terminada', enviados: 1 });
+      const p = pagado as unknown as (typeof pagos)[string];
+      expect((await envios()).map((f) => f.titular_id)).not.toContain(p.titular);
+    } finally {
+      const p = pagado as unknown as (typeof pagos)[string] | null;
+      if (p) await admin.query('UPDATE tags SET pagado_hasta = $2 WHERE id = $1', [p.tag, p.antes]);
     }
   });
 });

@@ -58,9 +58,14 @@ export class RecordatoriosJob {
     if (!candado) return 'ocupado';
     try {
       const resultados: ResultadoPrivada[] = [];
+      // Con `ahora` (pruebas) el reloj queda fijo; si no, es la hora real en cada consulta (la corrida puede durar varios minutos).
+      const reloj = o.ahora ? () => o.ahora as Date : () => new Date();
       for (const p of await this.db.privadas()) {
         try {
-          resultados.push(await this.privada(p, o.ahora ?? new Date(), o.pausaMs ?? PAUSA_MS));
+          const r = await this.privada(p, reloj, o.pausaMs ?? PAUSA_MS);
+          resultados.push(r);
+          // El límite de Meta es del número, no de la privada: un 429 detiene toda la corrida; las privadas que falten van en la siguiente hora.
+          if (r.resultado === 'pausada') break;
         } catch (e) {
           // Una privada con problemas no detiene a las demás; su corrida queda sin terminar y se retoma en la siguiente hora.
           this.log.error(`recordatorios-error privada=${p.privadaId} ${(e as Error).message}`);
@@ -72,8 +77,8 @@ export class RecordatoriosJob {
     }
   }
 
-  private async privada(p: PrivadaTarea, ahora: Date, pausaMs: number): Promise<ResultadoPrivada> {
-    const hora = horaEnZona(p.zonaHoraria, ahora);
+  private async privada(p: PrivadaTarea, reloj: () => Date, pausaMs: number): Promise<ResultadoPrivada> {
+    const hora = horaEnZona(p.zonaHoraria, reloj());
     if (hora < p.recordatoriosHora || hora > HORA_MAXIMA) return { privadaId: p.privadaId, resultado: 'fuera_de_hora' };
     const ctx: ContextoSistema = { empresaId: p.empresaId, privadaId: p.privadaId };
     const fecha = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
@@ -84,10 +89,17 @@ export class RecordatoriosJob {
     let pausada = false;
     let pendiente = false;
     const conteo = { enviados: 0, fallidos: 0, inciertos: 0 };
-    for (const [i, a] of avisos.entries()) {
-      if (i > 0 && pausaMs > 0) await esperar(pausaMs);
+    let llamadas = 0;
+    for (const a of avisos) {
+      // Pasadas las 20:00 locales ya no se manda nada: la corrida queda abierta (sin `terminada_en`) y lo que falte no sale hoy.
+      if (horaEnZona(p.zonaHoraria, reloj()) > HORA_MAXIMA) {
+        pendiente = true;
+        break;
+      }
       const reserva = await this.db.escribir(ctx, (m) => reservarEnvio(m, ctx, corrida.id, a.candidato));
       if (!reserva) continue;
+      // El ritmo moderado es entre llamadas reales a Meta: un aviso que no se reserva (ya pagó, ya salió) no espera.
+      if (llamadas++ > 0 && pausaMs > 0) await esperar(pausaMs);
       let d: Desenlace;
       try {
         d = desenlace(await this.enviar({ celular: a.candidato.celular, tipo: a.candidato.tipo, parametros: a.parametros }));

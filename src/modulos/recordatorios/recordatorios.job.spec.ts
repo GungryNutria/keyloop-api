@@ -21,7 +21,7 @@ const A_LAS_9 = new Date('2026-12-30T15:00:00Z');
 const titulares = ['t-1', 't-2', 't-3'].map((id, i) => ({ id, estado: 'activo', celular: `871000000${i + 1}` }));
 const tags = titulares.map((t, i) => ({ id: `g-${i + 1}`, titularId: t.id, pagadoHasta: '2026-12-01', sinCobro: false, estadoAdmin: 'activo', suspendidoDesde: null, reanudadoPeriodo: null }));
 
-function armar(resultados: ResultadoAviso[], o: { terminada?: boolean; modo?: 'apagado' | 'registro'; candado?: boolean } = {}) {
+function armar(resultados: ResultadoAviso[], o: { terminada?: boolean; modo?: 'apagado' | 'registro'; candado?: boolean; dosPrivadas?: boolean } = {}) {
   const soltar = jest.fn(async () => undefined);
   const m = {
     findOneByOrFail: jest.fn(async () => FILA_PRIVADA),
@@ -30,7 +30,7 @@ function armar(resultados: ResultadoAviso[], o: { terminada?: boolean; modo?: 'a
   };
   const db = {
     candado: jest.fn(async () => (o.candado === false ? null : { soltar })),
-    privadas: jest.fn(async () => [PRIVADA]),
+    privadas: jest.fn(async () => (o.dosPrivadas ? [PRIVADA, { ...PRIVADA, privadaId: 'priv-2' }] : [PRIVADA])),
     leer: jest.fn((_ctx: unknown, fn: (x: unknown) => Promise<unknown>) => fn(m)),
     escribir: jest.fn((_ctx: unknown, fn: (x: unknown) => Promise<unknown>) => fn(m)),
   };
@@ -88,6 +88,32 @@ describe('RecordatoriosJob (spec 021, T-3)', () => {
     expect(await correr(job)).toEqual([expect.objectContaining({ resultado: 'pausada', enviados: 1, fallidos: 1 })]);
     expect(enviar).toHaveBeenCalledTimes(2);
     expect(sql.cerrarCorrida).toHaveBeenCalledWith(expect.anything(), 'cor-1', expect.anything(), false);
+  });
+
+  it('un 429 detiene toda la corrida: la segunda privada no llama a Meta (va en la siguiente hora)', async () => {
+    const { job, enviar } = armar([{ ok: false, motivo: 'http', estado: 429, metaCodigo: null }], { dosPrivadas: true });
+    expect(await correr(job)).toEqual([expect.objectContaining({ privadaId: 'priv-1', resultado: 'pausada' })]);
+    expect(enviar).toHaveBeenCalledTimes(1);
+    expect(sql.reservarCorrida).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin 429, las dos privadas corren', async () => {
+    const { job } = armar([], { dosPrivadas: true });
+    expect((await correr(job)) as unknown[]).toHaveLength(2);
+  });
+
+  it('la pausa entre envíos va solo entre llamadas reales a Meta: sin reserva no espera', async () => {
+    const espera = jest.spyOn(global, 'setTimeout');
+    const pausas = () => espera.mock.calls.filter((c) => c[1] === 7).length;
+    const conReserva = armar([]);
+    await conReserva.job.correr({ ahora: A_LAS_9, pausaMs: 7 });
+    expect(pausas()).toBe(2); // 3 llamadas, 2 pausas
+    espera.mockClear();
+    const sinReserva = armar([]);
+    sql.reservarEnvio.mockResolvedValue(null);
+    await sinReserva.job.correr({ ahora: A_LAS_9, pausaMs: 7 });
+    expect(pausas()).toBe(0);
+    expect(sinReserva.enviar).not.toHaveBeenCalled();
   });
 
   it('sin reserva (ya pagó, ya se envió o quedó incierto) no llama a Meta', async () => {
