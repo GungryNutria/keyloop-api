@@ -139,4 +139,37 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...base, WHATSAPP_PLANTILLA_VENCE: 'Recordatorio Vence' })).toThrow(/WHATSAPP_PLANTILLA_VENCE/);
     });
   });
+
+  describe('bot de WhatsApp (spec 022, T-1)', () => {
+    const H1 = 'a'.repeat(64);
+    const H2 = 'b'.repeat(64);
+
+    it('apagado por omisión, sin tokens ni secreto', () => {
+      expect(cargarConfig(base).bot).toEqual({ modo: 'apagado', tokens: [], appSecret: null });
+    });
+
+    it('activo exige BOT_TOKENS_SHA256; en producción también WHATSAPP_APP_SECRET', () => {
+      expect(() => cargarConfig({ ...base, BOT_MODO: 'activo' })).toThrow(/BOT_TOKENS_SHA256: BOT_MODO=activo la exige/);
+      expect(cargarConfig({ ...base, BOT_MODO: 'activo', BOT_TOKENS_SHA256: H1 }).bot).toMatchObject({ modo: 'activo', appSecret: null });
+      const prod = { ...base, APP_ENV: 'production', BOT_MODO: 'activo', BOT_TOKENS_SHA256: H1 };
+      expect(() => cargarConfig(prod)).toThrow(/WHATSAPP_APP_SECRET: en producción BOT_MODO=activo la exige/);
+      expect(cargarConfig({ ...prod, WHATSAPP_APP_SECRET: 'secreto-de-prueba' }).bot.appSecret).toBe('secreto-de-prueba');
+    });
+
+    it('dos tokens para rotar, cada uno con todos los alcances o solo los que diga', () => {
+      expect(cargarConfig({ ...base, BOT_TOKENS_SHA256: `${H1},${H2}@entrantes+avisos` }).bot.tokens).toEqual([
+        { sha256: H1, alcances: ['entrantes', 'avisos', 'notificaciones', 'medios'] },
+        { sha256: H2, alcances: ['entrantes', 'avisos'] },
+      ]);
+    });
+
+    it('rechaza hashes mal formados, tres tokens, alcances desconocidos y modos raros', () => {
+      expect(() => cargarConfig({ ...base, BOT_TOKENS_SHA256: 'abc' })).toThrow(/BOT_TOKENS_SHA256/);
+      expect(() => cargarConfig({ ...base, BOT_TOKENS_SHA256: `${H1},${H2},${'c'.repeat(64)}` })).toThrow(/BOT_TOKENS_SHA256/);
+      expect(() => cargarConfig({ ...base, BOT_TOKENS_SHA256: `${H1}@pagos` })).toThrow(/alcance desconocido: pagos/);
+      expect(() => cargarConfig({ ...base, BOT_TOKENS_SHA256: `${H1},${H1}` })).toThrow(/el mismo/);
+      expect(() => cargarConfig({ ...base, BOT_MODO: 'si' })).toThrow(/BOT_MODO/);
+    });
+  });
 });
+

@@ -1,5 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
+import { tokensDeBot, type TokenBot } from '../core/bot';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
 
@@ -82,6 +83,24 @@ class VariablesEntorno {
   @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
   WHATSAPP_PLANTILLA_PLAZO?: string;
 
+  /** Bot de WhatsApp (spec 022): `apagado` por omisión (las rutas `/bot/*` dan 404) o `activo`. */
+  @IsOptional()
+  @IsIn(['apagado', 'activo'])
+  BOT_MODO?: 'apagado' | 'activo';
+
+  /**
+   * SHA-256 (hex) de los tokens Bearer del bot (n8n), separados por coma; dos a la vez para rotar. Cada uno puede limitarse a unos
+   * alcances con `@alcance+alcance` (`core/bot.ts`); sin `@`, todos. El token en claro solo vive en n8n.
+   */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{64}(@[a-z]+(\+[a-z]+)*)?(,[0-9a-f]{64}(@[a-z]+(\+[a-z]+)*)?)?$/, { message: 'debe ser uno o dos SHA-256 en hex (64 caracteres), separados por coma, con @alcances opcionales' })
+  BOT_TOKENS_SHA256?: string;
+
+  /** App Secret de la app de Meta: firma `X-Hub-Signature-256` de los entrantes (secreto: solo en Coolify). */
+  @IsOptional()
+  @Matches(/^\S{8,}$/, { message: 'debe tener al menos 8 caracteres y sin espacios' })
+  WHATSAPP_APP_SECRET?: string;
+
   /** Sesión web del residente (spec 020, Q3): días sin uso antes de vencer (por omisión 7). */
   @IsOptional()
   @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
@@ -122,6 +141,16 @@ export interface Config {
   residenteSesion: { inactividadDias: number; vidaMaximaDias: number };
   /** Saltos de proxy de confianza (`trust proxy`). */
   confiarProxies: number;
+  /** Bot de WhatsApp (spec 022). */
+  bot: ConfigBot;
+}
+
+export interface ConfigBot {
+  modo: 'apagado' | 'activo';
+  /** Los tokens válidos: su SHA-256 y sus alcances. */
+  tokens: TokenBot[];
+  /** Para verificar `X-Hub-Signature-256`; sin él (solo fuera de producción) todo entrante se rechaza con 401. */
+  appSecret: string | null;
 }
 
 export interface ConfigWhatsapp {
@@ -166,6 +195,16 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
   }
   const faltanRecordatorios = RECORDATORIOS_REQUERIDAS.filter((v) => !vars[v]);
   if (recordatoriosModo === 'whatsapp' && faltanRecordatorios.length > 0) problemas.push(`${faltanRecordatorios.join(', ')}: RECORDATORIOS_MODO=whatsapp las exige`);
+  // Spec 022 (T-1): el bot activo exige sus tokens; en producción, también el App Secret para verificar las firmas de Meta.
+  const botModo = vars.BOT_MODO ?? 'apagado';
+  let tokensBot: TokenBot[] = [];
+  try {
+    tokensBot = vars.BOT_TOKENS_SHA256 ? tokensDeBot(vars.BOT_TOKENS_SHA256) : [];
+  } catch (e) {
+    problemas.push(`BOT_TOKENS_SHA256: ${(e as Error).message}`);
+  }
+  if (botModo === 'activo' && !vars.BOT_TOKENS_SHA256) problemas.push('BOT_TOKENS_SHA256: BOT_MODO=activo la exige');
+  if (vars.APP_ENV === 'production' && botModo === 'activo' && !vars.WHATSAPP_APP_SECRET) problemas.push('WHATSAPP_APP_SECRET: en producción BOT_MODO=activo la exige');
   const inactividadDias = Number(vars.RESIDENTE_SESION_INACTIVIDAD_DIAS ?? 7);
   const vidaMaximaDias = Number(vars.RESIDENTE_SESION_VIDA_MAXIMA_DIAS ?? 30);
   if (inactividadDias > vidaMaximaDias) problemas.push('RESIDENTE_SESION_INACTIVIDAD_DIAS: no puede ser mayor que RESIDENTE_SESION_VIDA_MAXIMA_DIAS');
@@ -198,5 +237,6 @@ export function cargarConfig(env: NodeJS.ProcessEnv): Config {
     },
     residenteSesion: { inactividadDias, vidaMaximaDias },
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
+    bot: { modo: botModo, tokens: tokensBot, appSecret: vars.WHATSAPP_APP_SECRET ?? null },
   };
 }

@@ -1,12 +1,14 @@
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import type { AlcanceBot } from '../core/bot';
 import { Accion, puede, ROLES } from '../core/matriz';
 import { AccesoDb } from '../db/acceso';
 import { AccesoResidenteDb } from '../db/acceso-residente';
 import { CONFIG } from '../db/db.module';
 import type { Config } from './config';
 import { ErrorApi } from './error-api';
+import { tokenDeBot } from './bot-firma';
 import { sha256 } from './sha256';
 import { leerCookie, NOMBRE_COOKIE, NOMBRE_COOKIE_RESIDENTE, SesionActual, SesionResidente, tokenResidente } from './sesion';
 
@@ -27,6 +29,8 @@ export class OrigenGuard implements CanActivate {
 
   canActivate(ctx: ExecutionContext): boolean {
     const req = ctx.switchToHttp().getRequest<Request>();
+    // Spec 022: el bot (n8n) no es un navegador; lo cuida `BotGuard` (Bearer propio, sin X-Forwarded-For).
+    if (this.reflector.getAllAndOverride<string>('bot', [ctx.getHandler(), ctx.getClass()])) return true;
     // Sin la cookie del residente no hay CSRF que cuidar: el Bearer lo pone la app, nunca el navegador por su cuenta.
     if (this.reflector.getAllAndOverride<boolean>('residente', [ctx.getHandler(), ctx.getClass()]) && !leerCookie(req.headers.cookie, NOMBRE_COOKIE_RESIDENTE)) return true;
     if (ESCRITURA.has(req.method) && req.headers.origin !== this.config.appOrigen) {
@@ -48,6 +52,7 @@ export class SesionGuard implements CanActivate {
     const destinos = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>('publico', destinos)) return true;
     if (this.reflector.getAllAndOverride<boolean>('residente', destinos)) return true; // aquí solo vale la cookie del panel, nunca la del residente
+    if (this.reflector.getAllAndOverride<string>('bot', destinos)) return true; // spec 022: lo autentica `BotGuard`
 
     const req = ctx.switchToHttp().getRequest<Request & { sesion?: SesionActual }>();
     const token = leerCookie(req.headers.cookie, NOMBRE_COOKIE);
@@ -112,6 +117,32 @@ export class ResidenteGuard implements CanActivate {
       throw new ErrorApi(409, 'ELEGIR_TITULAR', 'Elige qué titular quieres ver.');
     }
     req.residente = { sesionId: s.sesionId, tokenSha256, cuentaId: s.cuentaId, celular: s.celular, canal: t.canal, titulares: s.titulares, titular };
+    return true;
+  }
+}
+
+/**
+ * Rutas `@Bot(alcance)` (spec 022, T-1): apagadas con 404 si BOT_MODO=apagado. Exigen `Authorization: Bearer` cuyo SHA-256 sea uno de
+ * BOT_TOKENS_SHA256 (comparación en tiempo constante) y con el alcance de la ruta. n8n llama por la red interna, así que una petición con
+ * `X-Forwarded-For` vino por el proxy público y se rechaza aunque traiga el token.
+ */
+@Injectable()
+export class BotGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  canActivate(ctx: ExecutionContext): boolean {
+    const alcance = this.reflector.getAllAndOverride<AlcanceBot | undefined>('bot', [ctx.getHandler(), ctx.getClass()]);
+    if (!alcance) return true;
+    if (this.config.bot.modo !== 'activo') throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+    const req = ctx.switchToHttp().getRequest<Request>();
+    if (req.headers['x-forwarded-for'] !== undefined) throw new ErrorApi(403, 'BOT_SOLO_RED_INTERNA', 'Esta ruta solo se usa desde la red interna.');
+    const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    const i = token ? tokenDeBot(token, this.config.bot.tokens.map((t) => t.sha256)) : -1;
+    if (i < 0) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Token del bot inválido.');
+    if (!this.config.bot.tokens[i].alcances.includes(alcance)) throw new ErrorApi(403, 'SIN_PERMISO', 'El token del bot no tiene ese alcance.', { detalles: { alcance } });
     return true;
   }
 }

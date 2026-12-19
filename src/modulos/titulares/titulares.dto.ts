@@ -88,8 +88,8 @@ export class AvisosWhatsappVistaDto {
   acepta!: boolean;
   /** Cuándo se registró la última decisión; nulo si nunca se registró o si fue con otro celular. */
   actualizadoEn!: string | null;
-  /** Dónde se registró: en la caja o en el portal del residente; nulo como `actualizadoEn`. */
-  origen!: 'caja' | 'portal' | null;
+  /** Dónde se registró: en la caja, en el portal del residente o en el chat del bot (BAJA/ALTA, spec 022); nulo como `actualizadoEn`. */
+  origen!: 'caja' | 'portal' | 'whatsapp' | null;
 }
 
 /**

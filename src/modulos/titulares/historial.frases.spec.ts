@@ -22,6 +22,7 @@ describe('frases del historial (REQ-47)', () => {
     [fila('titular', 'editar', { despues: { nombre: 'x', razonSocial: 'y' } }), 'Cambio de datos: nombre, razón social'],
     [fila('titular', 'completar', { despues: { celular: '8710000001' } }), 'Dato completado: celular'],
     [fila('titular', 'nota', { antes: { nota: null }, despues: { nota: 'Paga con transferencia' } }), 'Nota actualizada'],
+    [fila('titular', 'avisos_whatsapp', { antes: { acepta: true }, despues: { acepta: false, origen: 'whatsapp' } }), 'Ya no recibe avisos de pago por WhatsApp (lo pidió en el chat)'],
     [fila('titular', 'recordatorio_whatsapp', { despues: { tipo: 'vence', periodo: '2027-01', estado: 'enviado', intento: 1 } }), 'Aviso de vencimiento por WhatsApp enviado'],
     [fila('titular', 'recordatorio_whatsapp', { despues: { tipo: 'plazo', periodo: '2027-01', estado: 'fallido', intento: 2 } }), 'Aviso de último día por WhatsApp: no se pudo enviar'],
     [fila('titular', 'recordatorio_whatsapp', { despues: { tipo: 'vence', periodo: '2027-01', estado: 'incierto', intento: 1 } }), 'Aviso de vencimiento por WhatsApp: sin confirmar'],
