@@ -52,6 +52,26 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'int', default: 0 })
   diasParaPagar!: number;
 
+  /** Spec 021: recordatorios de pago por WhatsApp encendidos en esta privada (apagados por omisión). */
+  @Column({ type: 'boolean', default: false })
+  recordatoriosActivos!: boolean;
+
+  /** Hora local de la privada (6 a 20) a la que sale la corrida diaria de recordatorios. */
+  @Column({ type: 'int', default: 9 })
+  recordatoriosHora!: number;
+
+  /** Aviso 1: días antes del vencimiento (0 a 15; 3 por omisión, Q2). */
+  @Column({ type: 'int', default: 3 })
+  avisoVenceDias!: number;
+
+  /** Aviso 2 (moroso dentro del plazo) encendido; apagado por omisión (Q3). */
+  @Column({ type: 'boolean', default: false })
+  avisoPlazoActivo!: boolean;
+
+  /** Aviso 2: días antes del último día para pagar (0 a 15; 2 por omisión, Q3). */
+  @Column({ type: 'int', default: 2 })
+  avisoPlazoDias!: number;
+
   @Column({ type: 'text', default: 'carta' })
   formatoTicket!: string;
 
