@@ -11,7 +11,7 @@ export interface EventoBitacora {
   despues?: unknown;
   motivo?: string | null;
   autorizoId?: string | null;
-  /** Quien hizo la acción; por omisión, el usuario de la sesión (en una autorización, quien la solicitó). */
+  /** Quien hizo la acción; por omisión, el autor del contexto (`ContextoSolicitud.autor()`; en una autorización, quien la solicitó). */
   usuarioId?: string;
   /** Por omisión, la empresa de la sesión (obligatoria con `cuentaResidenteId`). */
   empresaId?: string;
@@ -23,7 +23,7 @@ export interface EventoBitacora {
 
 const json = (x: unknown): string | null => (x === undefined ? null : JSON.stringify(x));
 
-/** Quién escribió la entrada: `sistema` (una migración, spec 017 D-5), `residente` (la app) o `usuario` (el panel). */
+/** Quién escribió la entrada: `sistema` (una migración, spec 017 D-5; los recordatorios, 021; la pasarela, 020 F2), `residente` (la app) o `usuario` (el panel). */
 export type AutorBitacora = 'usuario' | 'residente' | 'sistema';
 export function autorBitacora(b: { cuentaResidenteId: string | null; autorSistema: string | null }): AutorBitacora {
   if (b.autorSistema) return 'sistema';
@@ -44,11 +44,14 @@ export class BitacoraService {
       );
       return;
     }
-    const sesion = this.contexto.sesion();
+    // Spec 020 F2: el autor es el usuario del panel o, en el contexto de escritura del sistema (la pasarela), `autor_sistema`.
+    const autor = this.contexto.autor();
+    const usuarioId = e.usuarioId ?? autor.usuarioId;
     await this.contexto.manager().insert(Bitacora, {
-      empresaId: e.empresaId ?? (sesion.empresaId as string),
+      empresaId: e.empresaId ?? this.contexto.empresaActiva(),
       privadaId: e.privadaId ?? null,
-      usuarioId: e.usuarioId ?? sesion.usuarioId,
+      usuarioId,
+      autorSistema: usuarioId === null ? autor.autorSistema : null,
       autorizoId: e.autorizoId ?? null,
       entidad: e.entidad,
       entidadId: e.entidadId,

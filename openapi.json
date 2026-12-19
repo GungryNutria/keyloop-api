@@ -7070,10 +7070,18 @@
             "type": "string"
           },
           "cajeroId": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "cajeroNombre": {
             "type": "string"
+          },
+          "autor": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "usuario"
+            ]
           },
           "metodo": {
             "type": "string"
@@ -7105,6 +7113,7 @@
           "titular",
           "cajeroId",
           "cajeroNombre",
+          "autor",
           "metodo",
           "totalCentavos",
           "privada"
@@ -7169,6 +7178,21 @@
           "tamano",
           "totalCentavos",
           "totalesPorPrivada"
+        ]
+      },
+      "PersonaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
         ]
       },
       "TicketDetalleDto": {
@@ -7242,18 +7266,19 @@
             ]
           },
           "cajero": {
+            "nullable": true,
             "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "nombre": {
-                "type": "string"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDto"
               }
-            },
-            "required": [
-              "id",
-              "nombre"
+            ]
+          },
+          "autor": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "usuario"
             ]
           },
           "metodo": {
@@ -7332,6 +7357,7 @@
           "fecha",
           "titular",
           "cajero",
+          "autor",
           "metodo",
           "referencia",
           "observaciones",
@@ -7826,21 +7852,6 @@
           "en"
         ]
       },
-      "PersonaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre"
-        ]
-      },
       "SolicitudDto": {
         "type": "object",
         "properties": {
@@ -7851,8 +7862,8 @@
             "enum": [
               "suspension",
               "activacion_reposicion",
-              "descuento_libre",
               "anulacion",
+              "descuento_libre",
               "gasto_cancelacion",
               "cierre_ajuste"
             ],
@@ -9922,7 +9933,8 @@
             "enum": [
               "efectivo",
               "transferencia",
-              "tarjeta"
+              "tarjeta",
+              "en_linea"
             ]
           },
           "montoCentavos": {
@@ -10158,7 +10170,8 @@
             "enum": [
               "efectivo",
               "transferencia",
-              "tarjeta"
+              "tarjeta",
+              "en_linea"
             ]
           },
           "valores": {
@@ -10269,7 +10282,8 @@
             "enum": [
               "efectivo",
               "transferencia",
-              "tarjeta"
+              "tarjeta",
+              "en_linea"
             ]
           },
           "centavos": {
@@ -10468,6 +10482,9 @@
           "transferenciaCentavos": {
             "type": "number"
           },
+          "enLineaCentavos": {
+            "type": "number"
+          },
           "totalCentavos": {
             "type": "number"
           },
@@ -10482,6 +10499,7 @@
           "efectivoCentavos",
           "tarjetaCentavos",
           "transferenciaCentavos",
+          "enLineaCentavos",
           "totalCentavos",
           "porcentajeDecimas"
         ]
@@ -10498,6 +10516,9 @@
           "transferenciaCentavos": {
             "type": "number"
           },
+          "enLineaCentavos": {
+            "type": "number"
+          },
           "totalCentavos": {
             "type": "number"
           }
@@ -10506,6 +10527,7 @@
           "efectivoCentavos",
           "tarjetaCentavos",
           "transferenciaCentavos",
+          "enLineaCentavos",
           "totalCentavos"
         ]
       },
@@ -10666,7 +10688,8 @@
               "enum": [
                 "efectivo",
                 "transferencia",
-                "tarjeta"
+                "tarjeta",
+                "en_linea"
               ]
             }
           },

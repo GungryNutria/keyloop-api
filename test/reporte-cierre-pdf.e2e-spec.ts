@@ -32,10 +32,12 @@ const CASOS: [string, EntradaReporte][] = [
   ['día F1 del diseño', entradaF1()],
   ['31 días y 31 gastos', { ...entradaF1({ fecha: '2026-12-31' }), hoy: '2026-12-31', gastosDelDia: gastos(31, false) }],
   ['500 gastos con conceptos de 2 líneas', { ...entradaF1(), gastosDelDia: gastos(500, true) }],
+  // Spec 020 F2 (AC-20): con pagos en línea la recaudación diaria lleva una columna más y las tablas y los pasteles una fila más.
+  ['31 días con pagos en línea', { ...entradaF1({ fecha: '2026-12-31' }), hoy: '2026-12-31', ingresosPorDia: [...entradaF1({ fecha: '2026-12-31' }).ingresosPorDia, { fecha: '2026-12-31', metodo: 'en_linea', centavos: 18_000, tickets: 1 }, { fecha: '2026-12-02', metodo: 'en_linea', centavos: 9_000, tickets: 1 }] }],
 ];
 
 const TITULOS = /^(Resultados: ingresos, gastos y neto|Forma de pago|Efectivo en caja.*|Productividad del día|Recaudación diaria MTD · .*|Gastos YTD por mes · .*|Gastos del día)( \(continúa\))?$/;
-const ENCABEZADOS = new Set(['Método', 'Ingresos', 'Gastos', 'Neto', 'DÍA', 'MTD', 'YTD', 'Efectivo', 'Tarjeta', 'Transferencia', 'Total del día', '% del mes', 'Mes', 'Gasto', '% del año', 'Folio', 'Hora', 'Concepto', 'Autorizó', 'Registró', 'Estado', 'Monto', 'Monto', '%']);
+const ENCABEZADOS = new Set(['Método', 'Ingresos', 'Gastos', 'Neto', 'DÍA', 'MTD', 'YTD', 'Efectivo', 'Tarjeta', 'Transferencia', 'En línea', 'Total del día', '% del mes', 'Mes', 'Gasto', '% del año', 'Folio', 'Hora', 'Concepto', 'Autorizó', 'Registró', 'Estado', 'Monto', 'Monto', '%']);
 const esPie = (texto: string) => texto.startsWith('Reporte de cierre · ') || /^Página \d+ de \d+$/.test(texto);
 const contenido = (p: PaginaPdf) => p.lineas.filter((l) => !esPie(l.texto));
 
@@ -144,6 +146,14 @@ describe('renderizador del reporte de cierre: invariantes de paginación (AC-7, 
     };
     const columnaDia = MARGEN.izquierda + 30;
     for (const [t, negrita] of [['DÍA', true], ['1', false], ['14', true], ['Total MTD', true]] as const) expect(Math.abs(centro(t, negrita) - columnaDia)).toBeLessThan(0.5);
+  });
+
+  it('spec 020 F2 (AC-20): «En línea» en resultados, pastel y recaudación diaria con su total; sin pagos en línea no aparece', async () => {
+    const lineas = paginasPdf(await renderizarReporte(imprimible(CASOS[4][1]))).flatMap((p) => p.lineas);
+    expect(lineas.filter((l) => l.texto === 'En línea').length).toBeGreaterThanOrEqual(3); // fila de resultados, leyenda y encabezado
+    expect(lineas.some((l) => l.texto === '$270.00')).toBe(true); // total MTD de la columna En línea
+    const sin = paginasPdf(await renderizarReporte(imprimible(CASOS[1][1]))).map((p) => p.texto).join('\n');
+    expect(sin).not.toContain('En línea');
   });
 
   it('D-12: si un bloque no cabe ni en una página vacía, el renderizador falla en lugar de dibujar encima del pie', () => {

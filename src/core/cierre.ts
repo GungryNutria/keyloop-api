@@ -2,7 +2,7 @@ import type { Centavos } from './dinero';
 import { ErrorNegocio } from './errores';
 import { esFecha, type Fecha } from './meses';
 import { METODOS } from './metodos-pago';
-import type { Metodo } from './tipos';
+import type { Metodo, MetodoCaja } from './tipos';
 
 /**
  * Cierre de caja del día y privada (spec 011, R-2, D-1, D-2, D-3, D-4, D-5, D-8). Núcleo puro: todo en centavos enteros.
@@ -230,7 +230,11 @@ export interface ResumenCierreV1 {
   fecha: Fecha;
   saldoInicial: SaldoInicial;
   cifras: CifrasCierre;
-  porMetodo: Record<Metodo, { tickets: number; centavos: Centavos }>;
+  /**
+   * Spec 020 F2: `en_linea` solo aparece si el día tuvo pagos en línea (así un día sin ellos se guarda igual que antes, como los
+   * reembolsos de la 019); léelo con `?? { tickets: 0, centavos: 0 }`.
+   */
+  porMetodo: Record<MetodoCaja, { tickets: number; centavos: Centavos }> & Partial<Record<'en_linea', { tickets: number; centavos: Centavos }>>;
   tickets: TicketDelCierre[];
   gastos: GastoDelCierre[];
 }
@@ -266,13 +270,15 @@ export function construirResumen(entrada: {
   const { fecha, saldoInicial, cifras } = entrada;
   fechaValida('fecha', fecha);
   if (saldoInicial.centavos !== cifras.saldoInicial) throw new RangeError('el saldo inicial no coincide con las cifras');
-  const porMetodo = Object.fromEntries(METODOS.map((m) => [m, { tickets: 0, centavos: 0 }])) as ResumenCierreV1['porMetodo'];
+  const porMetodo = Object.fromEntries(METODOS.map((m) => [m, { tickets: 0, centavos: 0 }])) as Record<Metodo, { tickets: number; centavos: Centavos }>;
   for (const t of entrada.tickets) {
     if (!METODOS.includes(t.metodo)) throw new RangeError(`método desconocido: ${t.metodo}`);
     derivadoNoNegativo('tickets.totalCentavos', t.totalCentavos);
     porMetodo[t.metodo].tickets += 1;
     porMetodo[t.metodo].centavos += t.totalCentavos;
   }
+  const { en_linea: enLinea, ...deCaja } = porMetodo;
+  const desglose: ResumenCierreV1['porMetodo'] = enLinea.tickets > 0 ? porMetodo : deCaja;
   if (porMetodo.efectivo.centavos !== cifras.efectivoCobrado) throw new RangeError('el efectivo cobrado no coincide con los tickets en efectivo');
   let gastos = 0;
   for (const g of entrada.gastos) {
@@ -292,7 +298,7 @@ export function construirResumen(entrada: {
     fecha,
     saldoInicial,
     cifras,
-    porMetodo,
+    porMetodo: desglose,
     tickets: entrada.tickets.map((t) => ({ ...t })),
     gastos: entrada.gastos.map((g) => ({ ...g })),
   };

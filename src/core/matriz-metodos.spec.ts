@@ -1,5 +1,5 @@
 import { ACCIONES, MATRIZ, nivel, puede, puedeAutorizar, puedeSolicitar, ROLES } from './matriz';
-import { metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './metodos-pago';
+import { esMetodoCaja, METODOS, METODOS_CAJA, metodosDelCorte, validarConfigMetodos, verificarMetodoActivo } from './metodos-pago';
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
@@ -103,6 +103,22 @@ describe('métodos de pago por privada (REQ-124)', () => {
   it('AC-29: el corte muestra los activos aunque vayan en cero y los desactivados con tickets', () => {
     expect(metodosDelCorte(['efectivo', 'tarjeta'], ['efectivo', 'transferencia'])).toEqual(['efectivo', 'tarjeta', 'transferencia']);
     expect(metodosDelCorte(['efectivo', 'tarjeta'], [])).toEqual(['efectivo', 'tarjeta']);
+  });
+
+  it('spec 020 F2 (AC-22): en_linea es método de ticket pero no de la caja; la privada no puede configurarlo', () => {
+    expect(METODOS).toEqual(['efectivo', 'tarjeta', 'transferencia', 'en_linea']);
+    expect(METODOS_CAJA).toEqual(['efectivo', 'tarjeta', 'transferencia']);
+    expect(esMetodoCaja('en_linea')).toBe(false);
+    expect(esMetodoCaja('tarjeta')).toBe(true);
+    // Discriminante: con la validación contra METODOS (que ya trae en_linea) estas dos pasarían.
+    expect(validarConfigMetodos({ activos: ['efectivo', 'en_linea'], omision: 'efectivo' })?.codigo).toBe('METODOS_INVALIDOS');
+    expect(validarConfigMetodos({ activos: ['en_linea'], omision: 'en_linea' })?.codigo).toBe('METODOS_INVALIDOS');
+    expect(() => verificarMetodoActivo('en_linea', ['efectivo', 'tarjeta', 'transferencia'])).toThrow(/no está activo/);
+  });
+
+  it('spec 020 F2: el corte muestra en_linea solo si hubo tickets (nunca está activo), al final del orden fijo', () => {
+    expect(metodosDelCorte(['efectivo', 'tarjeta', 'transferencia'], [])).toEqual(['efectivo', 'tarjeta', 'transferencia']);
+    expect(metodosDelCorte(['tarjeta', 'efectivo'], ['en_linea', 'efectivo'])).toEqual(['efectivo', 'tarjeta', 'en_linea']);
   });
 });
 
