@@ -87,7 +87,7 @@ export interface FormaDePago {
   granTotalCentavos: Centavos;
 }
 
-/** R-2/R-3: monto y % por método, en el orden fijo efectivo, tarjeta, transferencia (faltantes en cero). */
+/** R-2/R-3: monto y % por método, en el orden fijo efectivo, tarjeta, transferencia, en línea (faltantes en cero). */
 export function formaDePago(montos: Partial<Record<Metodo, Centavos>>): FormaDePago {
   const valores = METODOS.map((metodo) => {
     const centavos = montos[metodo] ?? 0;

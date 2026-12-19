@@ -72,6 +72,7 @@ describe('forma de pago y PIE (R-2, R-3, AC-2)', () => {
         { metodo: 'efectivo', centavos: 20_000, porcentajeDecimas: 667 },
         { metodo: 'tarjeta', centavos: 0, porcentajeDecimas: 0 },
         { metodo: 'transferencia', centavos: 10_000, porcentajeDecimas: 333 },
+        { metodo: 'en_linea', centavos: 0, porcentajeDecimas: 0 },
       ],
       granTotalCentavos: 30_000,
     });
@@ -79,8 +80,18 @@ describe('forma de pago y PIE (R-2, R-3, AC-2)', () => {
   });
 
   it('periodo sin cobros: todo en cero', () => {
-    expect(formaDePago({}).segmentos.map((s) => [s.centavos, s.porcentajeDecimas])).toEqual([[0, 0], [0, 0], [0, 0]]);
+    expect(formaDePago({}).segmentos.map((s) => [s.centavos, s.porcentajeDecimas])).toEqual([[0, 0], [0, 0], [0, 0], [0, 0]]);
     expect(() => formaDePago({ tarjeta: -1 })).toThrow(RangeError);
+  });
+});
+
+describe('forma de pago con pagos en línea (spec 020 F2, AC-20)', () => {
+  it('en_linea es un segmento más, al final, y cuenta en el gran total', () => {
+    const f = formaDePago({ efectivo: 30_000, en_linea: 10_000 });
+    expect(f.segmentos.map((s) => [s.metodo, s.centavos, s.porcentajeDecimas])).toEqual([
+      ['efectivo', 30_000, 750], ['tarjeta', 0, 0], ['transferencia', 0, 0], ['en_linea', 10_000, 250],
+    ]);
+    expect(f.granTotalCentavos).toBe(40_000);
   });
 });
 

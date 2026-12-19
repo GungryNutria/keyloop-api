@@ -2,10 +2,14 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
+import { METODOS_CAJA } from '../../core/metodos-pago';
+import type { MetodoCaja } from '../../core/tipos';
+import { PersonaDto } from '../solicitudes/solicitudes.dto';
 import { CrearTitularDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
 
 export type EsquemaDto = 'mensual' | 'anual' | 'ciclo';
-export type MetodoDto = 'efectivo' | 'tarjeta' | 'transferencia';
+/** La caja cobra con `METODOS_CAJA`: `en_linea` es solo de la pasarela (spec 020 F2), así que aquí es 400. */
+export type MetodoDto = MetodoCaja;
 
 export class AltaDto {
   /** Titular nuevo (si no, el borrador trae `titularId`). Sus TAGs van en `tags`. */
@@ -89,7 +93,7 @@ export class BorradorDto {
   @IsOptional() @ValidateNested() @Type(() => ExtrasDto) extras?: ExtrasDto;
   @IsOptional() @ValidateNested() @Type(() => DescuentoBorradorDto) descuento?: DescuentoBorradorDto;
   @IsOptional() @ValidateNested() @Type(() => AjusteDto) ajuste?: AjusteDto;
-  @IsIn(['efectivo', 'tarjeta', 'transferencia']) metodo!: MetodoDto;
+  @IsIn([...METODOS_CAJA]) metodo!: MetodoDto;
   @IsOptional() @IsString() @MaxLength(100) referencia?: string;
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
   /** Factura: es de la fase E2; con `true` se rechaza. */
@@ -307,8 +311,13 @@ export class TicketFilaDto {
   estado!: string;
   fecha!: string;
   titular!: string;
-  cajeroId!: string;
+  /** Nulo en un ticket cobrado en línea (spec 020 F2). */
+  cajeroId!: string | null;
+  /** El nombre del cajero, o `En línea` si el ticket lo cobró la pasarela de pago (`autor = 'sistema'`). */
   cajeroNombre!: string;
+  /** `usuario`: lo cobró un cajero en la caja; `sistema`: la pasarela de pago en línea (spec 020 F2). */
+  autor!: 'usuario' | 'sistema';
+  /** `efectivo`, `tarjeta`, `transferencia` o `en_linea` (spec 020 F2). */
   metodo!: string;
   totalCentavos!: number;
   privada!: { id: string; nombre: string };
@@ -337,7 +346,11 @@ export class TicketDetalleDto extends VistaPreviaDto {
   estado!: string;
   fecha!: string;
   titular!: { id: string; nombre: string };
-  cajero!: { id: string; nombre: string };
+  /** Nulo en un ticket cobrado en línea (spec 020 F2): no tiene cajero. */
+  cajero!: PersonaDto | null;
+  /** `usuario`: lo cobró un cajero en la caja; `sistema`: la pasarela de pago en línea (spec 020 F2). */
+  autor!: 'usuario' | 'sistema';
+  /** `efectivo`, `tarjeta`, `transferencia` o `en_linea` (spec 020 F2). */
   metodo!: string;
   referencia!: string | null;
   observaciones!: string | null;

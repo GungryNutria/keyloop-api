@@ -15,8 +15,13 @@ export class Ticket extends Operativa {
   @Column('uuid')
   titularId!: string;
 
-  @Column('uuid')
-  cajeroId!: string;
+  /** Exactamente uno de `cajeroId` y `autorSistema` (CHECK `tickets_autor_ck`, spec 020 F2). Nulo en un ticket cobrado en línea. */
+  @Column({ type: 'uuid', nullable: true })
+  cajeroId!: string | null;
+
+  /** `'pasarela'`: el ticket lo escribió la confirmación de un pago en línea (spec 020 F2); siempre con método `en_linea`. */
+  @Column({ name: 'autor_sistema', type: 'text', nullable: true })
+  autorSistema!: string | null;
 
   @Column({ type: 'uuid', nullable: true })
   turnoId!: string | null;

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { EntityManager } from 'typeorm';
 import type { SesionActual, SesionResidente } from '../comun/sesion';
-import { conContextoSistema, type ContextoSistema } from './contexto';
+import { conContextoAutorSistema, conContextoSistema, type AutorSistema, type ContextoAutorSistema, type ContextoSistema } from './contexto';
 
 interface Almacen {
   manager: EntityManager;
@@ -12,7 +12,12 @@ interface Almacen {
   residente?: SesionResidente;
   /** Spec 020: tramo de solo lectura a nombre de un residente (`ejecutarSistema`); sin sesión del panel ni del residente. */
   sistema?: ContextoSistema;
+  /** Spec 020 F2: tramo de escritura del sistema (`ejecutarAutorSistema`), p. ej. el ticket de un pago en línea; sin sesión. */
+  autorSistema?: ContextoAutorSistema;
 }
+
+/** Quién firma una escritura: el usuario del panel o el sistema (spec 020 F2). Exactamente uno de los dos no es nulo. */
+export type Autor = { usuarioId: string; autorSistema: null } | { usuarioId: null; autorSistema: AutorSistema };
 
 const almacen = new AsyncLocalStorage<Almacen>();
 
@@ -39,6 +44,16 @@ export class ContextoSolicitud {
     return conContextoSistema(manager, ctx, () => almacen.run({ manager, sistema: { ...ctx } }, fn));
   }
 
+  /**
+   * Spec 020 F2: corre `fn` en la transacción de `manager` con el rol `pasarela` de esa privada, en lectura y escritura, y regresa el
+   * contexto anterior. Lo que escriba lo firma `ctx.autor` (`autor()`): el ticket sin cajero y la bitácora con `autor_sistema`. A
+   * diferencia de `ejecutarSistema`, no es READ ONLY y sí bloquea filas (`esSistema()` sigue en falso). Los ids de `ctx` salen de
+   * nuestra base (el pago en línea), nunca del cuerpo de una petición.
+   */
+  ejecutarAutorSistema<T>(manager: EntityManager, ctx: ContextoAutorSistema, fn: () => Promise<T>): Promise<T> {
+    return conContextoAutorSistema(manager, ctx, () => almacen.run({ manager, autorSistema: { ...ctx } }, fn));
+  }
+
   manager(): EntityManager {
     const a = almacen.getStore();
     if (!a) throw new Error('No hay contexto de base de datos: la ruta no es autenticada.');
@@ -56,24 +71,37 @@ export class ContextoSolicitud {
     return almacen.getStore()?.sesion;
   }
 
+  /**
+   * Spec 020 F2: quién firma lo que se escribe: el usuario de la sesión del panel o el autor del contexto de escritura del sistema.
+   * Truena en cualquier otro contexto (el de solo lectura no escribe; el residente firma con su cuenta).
+   */
+  autor(): Autor {
+    const a = almacen.getStore();
+    if (a?.sesion) return { usuarioId: a.sesion.usuarioId, autorSistema: null };
+    if (a?.autorSistema) return { usuarioId: null, autorSistema: a.autorSistema.autor };
+    throw new Error('No hay sesión del panel ni contexto de escritura del sistema.');
+  }
+
   /** Spec 020: si corre en el contexto de sistema (READ ONLY: sin `FOR SHARE` ni `FOR UPDATE`). */
   esSistema(): boolean {
     return almacen.getStore()?.sistema !== undefined;
   }
 
-  /** La privada activa del panel (igual que `sesion().privadaActivaId as string`, que reemplaza) o la del contexto de sistema. */
+  /** La privada activa del panel (igual que `sesion().privadaActivaId as string`, que reemplaza) o la del contexto de sistema (lectura o escritura). */
   privadaActiva(): string {
     const a = almacen.getStore();
     if (a?.sesion) return a.sesion.privadaActivaId as string;
     if (a?.sistema) return a.sistema.privadaId;
+    if (a?.autorSistema) return a.autorSistema.privadaId;
     throw new Error('No hay sesión del panel ni contexto de sistema.');
   }
 
-  /** La empresa de la sesión del panel o la del contexto de sistema. */
+  /** La empresa de la sesión del panel o la del contexto de sistema (lectura o escritura). */
   empresaActiva(): string {
     const a = almacen.getStore();
     if (a?.sesion) return a.sesion.empresaId;
     if (a?.sistema) return a.sistema.empresaId;
+    if (a?.autorSistema) return a.autorSistema.empresaId;
     throw new Error('No hay sesión del panel ni contexto de sistema.');
   }
 

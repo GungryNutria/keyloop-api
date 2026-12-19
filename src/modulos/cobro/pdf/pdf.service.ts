@@ -104,7 +104,7 @@ export class PdfService {
       ivaCentavos: t.ivaCentavos,
       totalCentavos: t.totalCentavos,
       observaciones: t.observaciones,
-      cajero: caja ? t.cajero.nombre : null,
+      cajero: caja ? (t.cajero?.nombre ?? null) : null,
       agradecimiento: privada.textoAgradecimiento,
       emergencia: privada.telefonoEmergencia,
       publicidad: privada.textoPublicitario,

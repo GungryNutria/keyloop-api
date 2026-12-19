@@ -190,6 +190,15 @@ describe('snapshot resumen versionado (D-5)', () => {
     expect(JSON.parse(JSON.stringify(r))).toEqual(r);
   });
 
+  it('AC-13 (spec 020 F2): un ticket en línea entra al desglose sin tocar el efectivo; antes tronaba con método desconocido', () => {
+    const r = construirResumen({ fecha: '2026-12-07', saldoInicial, cifras, tickets: [...tickets, { id: 't4', folio: 4, metodo: 'en_linea', totalCentavos: 9_000 }], gastos });
+    expect(r.porMetodo.en_linea).toEqual({ tickets: 1, centavos: 9_000 });
+    expect(r.porMetodo.efectivo).toEqual({ tickets: 2, centavos: 30_000 });
+    expect(r.cifras).toBe(cifras);
+    // Sin pagos en línea el snapshot es el de siempre: sin la llave.
+    expect('en_linea' in construirResumen({ fecha: '2026-12-07', saldoInicial, cifras, tickets, gastos }).porMetodo).toBe(false);
+  });
+
   it('rechaza un snapshot que no cuadra con las cifras', () => {
     const arma = (p: Partial<Parameters<typeof construirResumen>[0]>) => () => construirResumen({ fecha: '2026-12-07', saldoInicial, cifras, tickets, gastos, ...p });
     expect(arma({ tickets: tickets.slice(1) })).toThrow('efectivo cobrado');
@@ -222,6 +231,15 @@ describe('movimientos posteriores al cierre (D-5, D-12, R-7)', () => {
       ['ticket_anulado', 1280, 0, '03:30'],
     ]);
     expect([d.efectoCentavos, d.saldoConMovimientosCentavos]).toEqual([7_000, 122_463]);
+  });
+
+  it('AC-13 (spec 020 F2): un pago en línea cobrado o anulado después del cierre sale con efecto 0 (antes, RangeError)', () => {
+    const d = deltaPosterior(1_000, [
+      { tipo: 'ticket_cobrado', folio: 7, metodo: 'en_linea', montoCentavos: 18_000, en: '2026-12-08T03:20:00.000Z' },
+      { tipo: 'ticket_anulado', folio: 3, metodo: 'en_linea', montoCentavos: 9_000, en: '2026-12-08T03:25:00.000Z' },
+    ]);
+    expect(d.movimientos.map((x) => x.efectoCentavos)).toEqual([0, 0]);
+    expect([d.efectoCentavos, d.saldoConMovimientosCentavos]).toEqual([0, 1_000]);
   });
 
   it('sin movimientos: efecto 0 y el saldo calculado tal cual (no el saldo a continuar con ajuste)', () => {

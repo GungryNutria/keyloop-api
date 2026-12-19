@@ -14,6 +14,11 @@ import type { ConsultaTicketsDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDt
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
+/** Lo que la lista muestra en la columna del cajero de un ticket cobrado en línea (spec 020 F2). */
+export const CAJERO_EN_LINEA = 'En línea';
+
+/** Quién cobró: un usuario del panel (`cajero_id`) o el sistema (`autor_sistema`, la pasarela de pago en línea; spec 020 F2). */
+export const autorTicket = (t: Pick<Ticket, 'autorSistema'>): 'usuario' | 'sistema' => (t.autorSistema ? 'sistema' : 'usuario');
 
 /** Lectura de tickets guardados: detalle, lista y el armado de la respuesta de `POST /tickets`. */
 @Injectable()
@@ -34,9 +39,10 @@ export class TicketsService {
     // no hay sesión: el residente ya verificó con su RLS que el ticket es suyo.
     const s = this.contexto.sesionOpcional();
     if (s?.rol === 'cajero' && t.cajeroId !== s.usuarioId) throw NO_ENCONTRADO();
+    // Spec 020 F2: un ticket cobrado en línea no tiene cajero (`autor_sistema = 'pasarela'`).
     const [titular, cajero, renglones] = await Promise.all([
       this.m.findOneByOrFail(Titular, { id: t.titularId }),
-      this.m.findOneByOrFail(Usuario, { id: t.cajeroId }),
+      t.cajeroId ? this.m.findOneByOrFail(Usuario, { id: t.cajeroId }) : null,
       this.m.find(TicketRenglon, { where: { ticketId: id } }),
     ]);
     const idsAnulacion = [t.anuladoPor, t.anuladoAutorizoPor].filter((x): x is string => !!x);
@@ -101,7 +107,8 @@ export class TicketsService {
       estado: t.estado,
       fecha: t.creadoEn.toISOString(),
       titular: { id: titular.id, nombre: titular.nombre },
-      cajero: { id: cajero.id, nombre: cajero.nombre },
+      cajero: cajero ? { id: cajero.id, nombre: cajero.nombre } : null,
+      autor: autorTicket(t),
       metodo: t.metodo,
       referencia: t.referencia,
       observaciones: t.observaciones,
@@ -184,12 +191,14 @@ export class TicketsService {
 
     const privadas = await this.m.find(Privada, { where: { id: In(todas ? s.privadas : [s.privadaActivaId as string]) } });
     const titulares = filas.length ? await this.m.find(Titular, { where: { id: In(filas.map((f) => f.titularId)) } }) : [];
-    const cajeros = filas.length ? await this.m.find(Usuario, { where: { id: In([...new Set(filas.map((f) => f.cajeroId))]) }, select: { id: true, nombre: true } }) : [];
+    const idsCajeros = [...new Set(filas.map((f) => f.cajeroId).filter((x): x is string => x !== null))];
+    const cajeros = idsCajeros.length ? await this.m.find(Usuario, { where: { id: In(idsCajeros) }, select: { id: true, nombre: true } }) : [];
+    const nombreCajero = (t: Ticket) => (t.cajeroId ? cajeros.find((c) => c.id === t.cajeroId)?.nombre ?? '' : CAJERO_EN_LINEA);
     const nombrePrivada = (id: string) => privadas.find((p) => p.id === id)?.nombre ?? '';
     return {
       items: filas.map((t) => ({
         id: t.id, folio: t.folio, estado: t.estado, fecha: t.creadoEn.toISOString(), titular: titulares.find((x) => x.id === t.titularId)?.nombre ?? '',
-        cajeroId: t.cajeroId, cajeroNombre: cajeros.find((c) => c.id === t.cajeroId)?.nombre ?? '', metodo: t.metodo, totalCentavos: t.totalCentavos, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
+        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
       })),
       cantidad,
       pagina,
