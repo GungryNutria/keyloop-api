@@ -35,8 +35,9 @@ export class RecordatoriosCasa1797276500000 implements MigrationInterface {
       END IF;
     END $$`);
     await q.query('DROP INDEX IF EXISTS recordatorios_envios_casa_uq');
-    await q.query('DROP INDEX IF EXISTS recordatorios_envios_uq');
+    // Primero la restricción (si un down anterior ya la puso, su índice no se puede tirar con DROP INDEX), luego el índice parcial.
     await q.query('ALTER TABLE recordatorios_envios DROP CONSTRAINT IF EXISTS recordatorios_envios_uq');
+    await q.query('DROP INDEX IF EXISTS recordatorios_envios_uq');
     await q.query('ALTER TABLE recordatorios_envios ADD CONSTRAINT recordatorios_envios_uq UNIQUE (titular_id, periodo, tipo)');
     await q.query('ALTER TABLE recordatorios_envios DROP CONSTRAINT IF EXISTS recordatorios_envios_unidad_id_fk');
     await q.query('ALTER TABLE recordatorios_envios DROP COLUMN IF EXISTS unidad_id');

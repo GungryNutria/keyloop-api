@@ -64,7 +64,7 @@ describe('migración recordatorios por casa (spec 021, T-3b)', () => {
     const sur = (await db.query('SELECT id FROM privadas WHERE id <> $1 LIMIT 1', [norte])).rows[0].id;
     await expect(
       db.query(`INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, unidad_id, tipo, periodo, celular, estado, intentos)
-        SELECT $1, $2, id, $3, 'vence', '2027-01-01', '8710000001', 'incierto', 1 FROM titulares WHERE privada_id = $2 LIMIT 1`, [empresa, sur, casa]),
+        SELECT $1, $2, id, $3, 'vence', '2027-02-01', '8710000001', 'incierto', 1 FROM titulares WHERE privada_id = $2 LIMIT 1`, [empresa, sur, casa]),
     ).rejects.toMatchObject({ code: '23503' });
   });
 
