@@ -43,6 +43,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.completar': ['post', `${V}/titulares/${ids.titulares.ana}/completar`, { correo: 'ana@demo.test' }],
     // Spec 004: la nota la escriben los tres roles
     'titular.nota': ['put', `${V}/titulares/${ids.titulares.ana}/nota`, { nota: 'Prueba de permisos' }],
+    // Spec 021: sin `acepta` quien puede recibe 400 (no escribe) y quien no, 403.
+    'titular.avisos': ['put', `${V}/titulares/${ids.titulares.ana}/avisos-whatsapp`, {}],
     // Spec 005: solo el administrador cambia el tipo; cuerpo vacío ⇒ 400 sin escribir nada
     'titular.convertir': ['post', `${V}/titulares/${ids.titulares.ana}/tipo`, {}],
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],

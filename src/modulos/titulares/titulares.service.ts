@@ -17,10 +17,11 @@ import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, 
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
+import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
-  BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
@@ -315,7 +316,7 @@ export class TitularesService {
     const cubre = (x: Tag): boolean | undefined =>
       porCasa ? cubiertoPorCasa('por_unidad', { tipoTitular: t.tipo as TipoTitularDto, titularActivo: t.estado === 'activo', unidadId: t.unidadId, sinCobro: x.sinCobro, estadoAdmin: x.estadoAdmin as TagVistaDto['estadoAdmin'] }) : undefined;
     const casa = porCasa && unidad && t.tipo === 'residente' && t.estado === 'activo' ? vistaCasa(unidad, ce) : null;
-    const anulados = await altasAnuladas(this.m, tags);
+    const [anulados, aviso] = await Promise.all([altasAnuladas(this.m, tags), leerAviso(this.m, id)]);
     return {
       id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
@@ -330,6 +331,7 @@ export class TitularesService {
         por: autor ? { id: autor.id, nombre: autor.nombre } : null,
         importacion: importacion ? { id: importacion.id, en: (importacion.confirmadaEn ?? importacion.creadoEn).toISOString() } : null,
       },
+      avisosWhatsapp: vistaAviso(aviso, t.celular),
       ...(casa ? { casa } : {}),
     };
   }
@@ -424,6 +426,33 @@ export class TitularesService {
     await this.m.update(Titular, { id }, { nota, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'nota', antes: { nota: t.nota }, despues: { nota } });
     return this.ficha(id);
+  }
+
+  /**
+   * Spec 021 (AC-13, AC-14): el titular acepta o retira los avisos de pago por WhatsApp, desde la caja o (con `autor`) desde su portal.
+   * Se acepta para el celular que tiene hoy: sin celular real, 422 `SIN_CELULAR`. Si lo que vale hoy no cambia, no escribe nada.
+   * El titular va FOR SHARE: un cambio de celular en curso termina antes y aquí se lee ya cambiado.
+   */
+  async avisosWhatsapp(id: string, acepta: boolean, autor?: AutorResidente): Promise<AvisosWhatsappVistaDto> {
+    const a = this.autoria(autor);
+    if (autor && id !== autor.titularId) throw NO_ENCONTRADO();
+    const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_read').where('t.id = :id AND t.privadaId = :p', { id, p: a.privadaId }).getOne();
+    if (!t) throw NO_ENCONTRADO();
+    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus avisos.');
+    const fila = await leerAviso(this.m, id);
+    const antes = vistaAviso(fila, t.celular);
+    const celular = celularVisible(t.celular);
+    if (acepta && celular === null) throw new ErrorApi(422, 'SIN_CELULAR', 'El titular no tiene celular: captúralo antes de activar los avisos por WhatsApp.');
+    if (antes.acepta === acepta) return antes;
+    await guardarAviso(this.m, {
+      empresaId: t.empresaId, privadaId: t.privadaId, titularId: id, celular: celular as string, acepta,
+      origen: autor ? 'portal' : 'caja', usuarioId: a.actualizadoPor, cuentaResidenteId: autor?.cuentaResidenteId ?? null,
+    });
+    await this.bitacora.registrar({
+      entidad: 'titular', entidadId: id, privadaId: a.privadaId, accion: 'avisos_whatsapp',
+      antes: { acepta: antes.acepta }, despues: { acepta, origen: autor ? 'portal' : 'caja' }, ...a.bitacora,
+    });
+    return vistaAviso(await leerAviso(this.m, id), t.celular);
   }
 
   /**

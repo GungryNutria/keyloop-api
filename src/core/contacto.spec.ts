@@ -1,4 +1,4 @@
-import { aE164, celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCelularMx, normalizarCorreo, TELEFONO_PROVISIONAL } from './contacto';
+import { aE164, celularVisible, consentimientoVigente, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCelularMx, normalizarCorreo, TELEFONO_PROVISIONAL } from './contacto';
 
 describe('normalizarCorreo (P-OPC-8)', () => {
   it('recorta, pasa a minúsculas y acepta correos bien formados', () => {
@@ -64,5 +64,20 @@ describe('normalizarCelularMx y aE164 (spec 020, AC-1)', () => {
     expect(aE164('8711234567')).toBe('+528711234567');
     expect(aE164('871123456')).toBeNull();
     expect(aE164('+528711234567')).toBeNull();
+  });
+});
+
+describe('consentimientoVigente (spec 021, AC-14)', () => {
+  it('vale solo si aceptó y el celular es el mismo que tiene hoy el titular', () => {
+    expect(consentimientoVigente({ acepta: true, celular: '8711234567' }, '8711234567')).toBe(true);
+    expect(consentimientoVigente({ acepta: true, celular: '8711234567' }, '8719999999')).toBe(false);
+    expect(consentimientoVigente({ acepta: false, celular: '8711234567' }, '8711234567')).toBe(false);
+  });
+
+  it('sin registro, sin celular o con el provisional no hay consentimiento', () => {
+    expect(consentimientoVigente(null, '8711234567')).toBe(false);
+    expect(consentimientoVigente(undefined, '8711234567')).toBe(false);
+    expect(consentimientoVigente({ acepta: true, celular: '8711234567' }, null)).toBe(false);
+    expect(consentimientoVigente({ acepta: true, celular: TELEFONO_PROVISIONAL }, TELEFONO_PROVISIONAL)).toBe(false);
   });
 });
