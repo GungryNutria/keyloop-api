@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { describirFallo, enmascarar, enviarPlantilla, TIMEOUT_WHATSAPP_MS } from './whatsapp';
 
 const W = { token: 'token-de-prueba', numeroId: '1234567890', version: 'v21.0' };
@@ -46,5 +47,31 @@ describe('enviarPlantilla (spec 021, T-1)', () => {
 
   it('enmascarar deja solo los últimos 4 dígitos', () => {
     expect(enmascarar('8711234567')).toBe('••• ••• 4567');
+  });
+});
+
+describe('enviarPlantilla no filtra secretos al log (spec 021, T-1)', () => {
+  const METODOS_CONSOLA = ['log', 'info', 'warn', 'error', 'debug'] as const;
+  const METODOS_LOGGER = ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const;
+  let espias: jest.SpyInstance[] = [];
+  beforeEach(() => {
+    espias = [
+      ...METODOS_CONSOLA.map((k) => jest.spyOn(console, k).mockImplementation()),
+      ...METODOS_LOGGER.map((k) => jest.spyOn(Logger.prototype, k).mockImplementation()),
+      ...METODOS_LOGGER.map((k) => jest.spyOn(Logger, k).mockImplementation()),
+    ];
+  });
+  afterEach(() => espias.forEach((s) => s.mockRestore()));
+  const escrito = () => espias.flatMap((s) => s.mock.calls.flat().map((x: unknown) => (typeof x === 'string' ? x : JSON.stringify(x) ?? ''))).join('\n');
+
+  it.each([
+    ['exitoso', () => jest.fn().mockResolvedValue(respuesta(200, { messages: [{ id: 'wamid.abc' }] }))],
+    ['fallido por Meta', () => jest.fn().mockResolvedValue(respuesta(400, { error: { code: 131026, message: 'token-de-prueba +528711234567' } }))],
+    ['fallido por red', () => jest.fn().mockRejectedValue(new TypeError('fetch failed token-de-prueba'))],
+  ])('envío %s: ni el token ni un celular completo llegan a console ni al Logger', async (_caso, pedir) => {
+    await enviarPlantilla(W, MENSAJE, pedir());
+    const texto = escrito();
+    expect(texto).not.toContain('token-de-prueba');
+    expect(texto).not.toMatch(/\d{10}/);
   });
 });

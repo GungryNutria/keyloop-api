@@ -116,11 +116,8 @@ export interface Config {
   codigoModo: 'registro' | 'whatsapp' | null;
   /** Datos de la Cloud API de WhatsApp; no nulo si WHATSAPP_TOKEN y WHATSAPP_NUMERO_ID están definidas (spec 021), sin importar `codigoModo`. */
   whatsapp: ConfigWhatsapp | null;
-  /**
-   * Recordatorios de pago (spec 021). `cargarConfig` siempre lo llena; es opcional solo para que los `Config` armados a
-   * mano en pruebas sigan valiendo (sin él, los recordatorios cuentan como apagados).
-   */
-  recordatorios?: ConfigRecordatorios;
+  /** Recordatorios de pago (spec 021): modo y plantillas de los avisos. */
+  recordatorios: ConfigRecordatorios;
   /** Vencimiento de la sesión web del residente, en días (spec 020, Q3: 7 sin uso y 30 de vida máxima). */
   residenteSesion: { inactividadDias: number; vidaMaximaDias: number };
   /** Saltos de proxy de confianza (`trust proxy`). */

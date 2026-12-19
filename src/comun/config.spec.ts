@@ -107,12 +107,12 @@ describe('cargarConfig', () => {
 
     it('están apagados por omisión, también en producción', () => {
       expect(cargarConfig(base).recordatorios).toEqual({ modo: 'apagado', plantillaVence: null, plantillaPlazo: null });
-      expect(cargarConfig(produccion).recordatorios?.modo).toBe('apagado');
+      expect(cargarConfig(produccion).recordatorios.modo).toBe('apagado');
     });
 
     it('producción con el modo "registro" no arranca; en desarrollo sí', () => {
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'registro' })).toThrow(/Configuración inválida: RECORDATORIOS_MODO: el modo "registro"/);
-      expect(cargarConfig({ ...base, RECORDATORIOS_MODO: 'registro' }).recordatorios?.modo).toBe('registro');
+      expect(cargarConfig({ ...base, RECORDATORIOS_MODO: 'registro' }).recordatorios.modo).toBe('registro');
     });
 
     it('RECORDATORIOS_MODO=whatsapp no arranca sin token, número o cualquiera de las dos plantillas', () => {

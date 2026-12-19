@@ -53,8 +53,8 @@ export function avisoWhatsapp(
 /** Elige el enviador por RECORDATORIOS_MODO. Con el modo `apagado` no hay a quién mandar: llamarlo es un error de programación. */
 export function enviadorAvisoPara(c: Config): EnviadorAviso {
   const r = c.recordatorios;
-  if (r?.modo === 'registro') return avisoRegistro;
-  if (r?.modo === 'whatsapp') {
+  if (r.modo === 'registro') return avisoRegistro;
+  if (r.modo === 'whatsapp') {
     if (!c.whatsapp || !r.plantillaVence || !r.plantillaPlazo) throw new Error('RECORDATORIOS_MODO=whatsapp exige WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID y las plantillas de aviso.');
     return avisoWhatsapp(c.whatsapp, { vence: r.plantillaVence, plazo: r.plantillaPlazo });
   }
