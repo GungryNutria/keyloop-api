@@ -65,9 +65,9 @@ describe('cargarConfig', () => {
       const borrador = { ...AVISO_DEFINITIVO, borrador: true };
       expect(() => cargarConfig(encendida, borrador)).toThrow(/RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo \(la versión vigente 2027-01-01 es borrador\)/);
       expect(cargarConfig(encendida, AVISO_DEFINITIVO).residentesHabilitado).toBe(true);
-      // La constante real de hoy es borrador: producción con el portal encendido no arranca con ella.
-      expect(AVISO_PRIVACIDAD_VIGENTE.borrador).toBe(true);
-      expect(() => cargarConfig(encendida)).toThrow(/aviso de privacidad definitivo/);
+      // La constante real ya es definitiva (T-4): producción con el portal encendido arranca con ella.
+      expect(AVISO_PRIVACIDAD_VIGENTE.borrador).toBe(false);
+      expect(cargarConfig(encendida).residentesHabilitado).toBe(true);
       // Con el portal apagado, o fuera de producción, el borrador no estorba.
       expect(cargarConfig({ ...produccion }, borrador).residentesHabilitado).toBe(false);
       expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' }, borrador).residentesHabilitado).toBe(true);

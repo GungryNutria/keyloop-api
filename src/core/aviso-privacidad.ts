@@ -19,11 +19,11 @@ export interface AvisoPrivacidad {
 export const VERSION_AVISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/;
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-/** Texto provisional (encabezados del art. 15 LFPDPPP y la marca BORRADOR); el real llega en la T-4. */
+/** Texto definitivo de InnovAccess (spec 023, T-4). La `2026-12-19` (borrador) queda en el historial de la web. */
 export const AVISO_PRIVACIDAD_VIGENTE: AvisoPrivacidad = {
-  version: '2026-12-19',
-  sha256: '0223e965f309704b6189262c7e7ea3817690d1f49016d57be285951c637e8324',
-  borrador: true,
+  version: '2026-12-20',
+  sha256: '1808d5eb0ab7069a26bb78fb87ea0b2349829d4107d148dafee72a3eee0592c0',
+  borrador: false,
 };
 
 /** ¿Lo que mostró el cliente es exactamente la versión vigente (versión y hash)? */
