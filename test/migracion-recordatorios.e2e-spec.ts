@@ -96,6 +96,15 @@ describe('migración recordatorios (spec 021, T-2)', () => {
     await expect(aviso('8710000001', 'caja', null)).rejects.toMatchObject({ code: '23505', constraint: 'avisos_whatsapp_pk' });
   });
 
+  it('recordatorios_corridas: una por privada y día local; conteos no negativos', async () => {
+    const corrida = (fecha: string, enviados = 0) => db.query('INSERT INTO recordatorios_corridas (empresa_id, privada_id, fecha, enviados) VALUES ($1, $2, $3, $4)', [empresa, norte, fecha, enviados]);
+    await corrida('2026-12-05');
+    await expect(corrida('2026-12-05')).rejects.toMatchObject({ code: '23505', constraint: 'recordatorios_corridas_privada_fecha_uq' });
+    await corrida('2026-12-06');
+    await db.query('INSERT INTO recordatorios_corridas (empresa_id, privada_id, fecha) VALUES ($1, $2, $3)', [empresa, e.ids.privadas.sur, '2026-12-05']);
+    await expect(corrida('2026-12-07', -1)).rejects.toMatchObject({ constraint: 'recordatorios_corridas_conteos_ck' });
+  });
+
   it('recordatorios_envios: uno por titular, periodo y tipo; tipo, periodo día 1, estado, intentos y enviado_en solo si se envió', async () => {
     await expect(envio({ tipo: 'otro' })).rejects.toMatchObject({ constraint: 'recordatorios_envios_tipo_ck' });
     await expect(envio({ periodo: '2026-12-05' })).rejects.toMatchObject({ constraint: 'recordatorios_envios_periodo_ck' });

@@ -11,8 +11,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *   el del titular (AC-14): cambiar el celular lo deja sin efecto sin tocar esta fila. El residente lee y escribe solo el suyo.
  * - `recordatorios_envios`: un aviso por titular, periodo y tipo (UNIQUE, idempotencia del job). Estados `enviando` (reservado),
  *   `enviado`, `fallido` (se reintenta) e `incierto` (timeout: nunca se reintenta).
- * - `recordatorios_corridas`: el resumen de cada corrida del job por privada (enviados, fallidos, inciertos, sin celular, sin
- *   consentimiento).
+ * - `recordatorios_corridas`: una corrida por privada y día local (UNIQUE privada + fecha), con su resumen (enviados, fallidos,
+ *   inciertos, sin celular, sin consentimiento). Mientras `terminada_en` sea nulo, la corrida de ese día se retoma en lugar de
+ *   crear otra (el job corre cada hora).
  * - Las tres tablas: RLS `ENABLE` + `FORCE`, política `aislamiento` para `keyloop_app` y las 4 `residente_*` AS RESTRICTIVE.
  * - `bitacora_autor_sistema_ck` admite `'recordatorios'` (el autor de las entradas que escribe el job).
  */
@@ -80,9 +81,9 @@ export class Recordatorios1797276300000 implements MigrationInterface {
       sin_celular integer NOT NULL DEFAULT 0, sin_consentimiento integer NOT NULL DEFAULT 0,
       CONSTRAINT recordatorios_corridas_pk PRIMARY KEY (id),
       CONSTRAINT recordatorios_corridas_privada_id_uq UNIQUE (privada_id, id),
+      CONSTRAINT recordatorios_corridas_privada_fecha_uq UNIQUE (privada_id, fecha),
       CONSTRAINT recordatorios_corridas_privada_fk FOREIGN KEY (empresa_id, privada_id) REFERENCES privadas (empresa_id, id),
       CONSTRAINT recordatorios_corridas_conteos_ck CHECK (enviados >= 0 AND fallidos >= 0 AND inciertos >= 0 AND sin_celular >= 0 AND sin_consentimiento >= 0))`);
-    await q.query('CREATE INDEX IF NOT EXISTS recordatorios_corridas_fecha ON recordatorios_corridas (privada_id, fecha)');
     await q.query('GRANT SELECT, INSERT, UPDATE ON recordatorios_corridas TO keyloop_app');
     await politicas(q, 'recordatorios_corridas', NADA, NADA);
 

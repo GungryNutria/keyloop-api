@@ -68,7 +68,7 @@ export class ConfiguracionService {
       hoy,
       periodoEnCurso: periodoDe(hoy, p.diaInicioPeriodo),
       corteDelPeriodo: corteDelPeriodo(hoy, p.diaInicioPeriodo, p.diasParaPagar),
-      recordatoriosDisponibles: (this.config.recordatorios?.modo ?? 'apagado') !== 'apagado',
+      recordatoriosDisponibles: this.config.recordatorios.modo !== 'apagado',
     };
   }
 
