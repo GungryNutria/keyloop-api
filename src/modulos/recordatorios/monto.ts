@@ -5,8 +5,8 @@ import { borradorDeAdeudo } from '../residente/adeudo';
 import type { TipoAviso } from './enviador-aviso';
 
 /**
- * El monto de un aviso y el monto a pagar por WhatsApp salen de aquí (spec 022, H1): el borrador que la caja cobraría, para pasarlo por
- * `CobroService.vistaPrevia`. Así el aviso, "ver lo que debo" del bot y (T-3a) el pago por transferencia dicen la misma cantidad.
+ * El monto de un aviso y el monto a pagar en línea salen de aquí: el borrador que la caja cobraría, para pasarlo por
+ * `CobroService.vistaPrevia`. Así el aviso 1, la propuesta de la caja y (020 F2) el Pagar del portal dicen la misma cantidad.
  */
 
 const alCorriente = (estado: string) => estado === 'OK' || estado === 'AVISAR';
@@ -20,7 +20,7 @@ export interface AvisoMonto {
 
 /**
  * Los renglones por TAG que la caja cobraría para el periodo que vence, en el orden de la propuesta: lo que deben (como
- * `GET /residente/adeudo`) y una mensualidad de cada TAG al corriente que vence en `periodo`. Spec 022 (decisión del Chief): el TAG por
+ * `GET /residente/adeudo`) y una mensualidad de cada TAG al corriente que vence en `periodo`. Decisión del Chief (2026-12-19): el TAG por
  * vencer va junto al moroso, igual que en la propuesta de la caja (`core/propuesta.ts#proponerCobro`).
  */
 function renglonesDelPeriodo(propuesta: PropuestaDto, periodo: Mes, metodo: MetodoDto): BorradorDto['renglones'] {
@@ -35,8 +35,8 @@ function renglonesDelPeriodo(propuesta: PropuestaDto, periodo: Mes, metodo: Meto
 /**
  * El borrador del aviso (spec 021, era `RecordatoriosJob.total()`).
  * - Aviso de casa (T-3b): solo la cuota de la casa, una vez. Aviso 1: la mensualidad del periodo que vence; aviso 2: los meses que debe.
- * - Aviso por TAG: aviso 1, una mensualidad de cada TAG que vence ese periodo MÁS lo que deben sus otros TAGs (spec 022, decisión del
- *   Chief: el mismo total que la caja y que "Ver lo que debo"); aviso 2, todo lo que deben sus TAGs (como `GET /residente/adeudo`). Los
+ * - Aviso por TAG: aviso 1, una mensualidad de cada TAG que vence ese periodo MÁS lo que deben sus otros TAGs (decisión del
+ *   Chief: el mismo total que la caja y que el Pagar del portal); aviso 2, todo lo que deben sus TAGs (como `GET /residente/adeudo`). Los
  *   dos sin la cuota de una casa, que tiene su propio aviso.
  * Nulo si no hay nada que cobrar (en el aviso 1, si ningún TAG vence en el periodo).
  */
@@ -67,7 +67,7 @@ export interface MontoDelAviso {
 }
 
 /**
- * El borrador del aviso (`borradorDelAviso`) más lo que el job necesita para elegir la plantilla (spec 022, T-1b, decisión del Chief).
+ * El borrador del aviso (`borradorDelAviso`) más lo que el job necesita para elegir la plantilla (decisión del Chief, 2026-12-19).
  * En el titular mixto (TAG A MOROSO o SUSPENDER y TAG B que vence) conviven dos avisos, cada uno con fechas veraces:
  * - aviso 1 (`vence_con_adeudo`): B vence el `venceEl` de B, "además tienes <A> pendiente" y el total A + B; sin "puedes pagar hasta",
  *   porque el último día de B no es el de A;
@@ -93,15 +93,15 @@ export function montoDelAviso(propuesta: PropuestaDto, a: AvisoMonto, metodo: Me
 export { periodoQueVence };
 
 /**
- * Spec 022 (decisión del Chief, N-b): hoy está dentro de los días de aviso del periodo que vence, la misma ventana del aviso 1
- * (`seleccion.ts#avisosDe`): de `venceEl` − `avisoVenceDias` a `venceEl`, inclusive. Fuera de ella "Ver lo que debo" no dice «Por vencer»
- * sino «Estás al corriente» con [Adelantar]. `periodoQueVence` garantiza que hoy nunca pasa de `venceEl`.
+ * Para el Pagar del portal (020 F2; decisión del Chief N-b): hoy está dentro de los días de aviso del periodo que vence, la misma ventana
+ * del aviso 1 (`seleccion.ts#avisosDe`): de `venceEl` − `avisoVenceDias` a `venceEl`, inclusive. Fuera de ella no dice «Por vencer» sino
+ * «Estás al corriente» con [Adelantar]. `periodoQueVence` garantiza que hoy nunca pasa de `venceEl`.
  */
 export function enAvisoDeVence(hoy: Fecha, diaInicio: number, avisoVenceDias: number): boolean {
   return hoy >= sumarDias(venceEl(sumarMeses(periodoQueVence(hoy, diaInicio), -1), diaInicio), -avisoVenceDias);
 }
 
-/** Cómo se ve "Ver lo que debo" (spec 022, guion b03). */
+/** Cómo se ve lo que el titular puede pagar en línea (020 F2, Pagar del portal). */
 export type VarianteAPagar = 'debe' | 'por_vencer' | 'al_corriente';
 
 export interface APagar {
@@ -113,7 +113,7 @@ export interface APagar {
 }
 
 /**
- * Lo que el titular paga por WhatsApp (spec 022, Q3), anclado a `periodo` (`periodoQueVence` de hoy):
+ * Lo que el titular paga en línea (020 F2: el Pagar del portal, «lo mismo que el aviso»; la F2 T-2 lo mueve a `modulos/pagos`), anclado a `periodo` (`periodoQueVence` de hoy):
  * - lo por vencer es EXACTAMENTE el aviso 1 de ese periodo (`borradorDelAviso` de tipo `vence`, el de sus TAGs más el de su casa): el
  *   mismo total que el aviso;
  * - `debe`: el adeudo (como `GET /residente/adeudo`, TAGs y casa) más lo por vencer;

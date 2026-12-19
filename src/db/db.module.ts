@@ -5,7 +5,6 @@ import { AccesoDb } from './acceso';
 import { AccesoResidenteDb } from './acceso-residente';
 import { ContextoSolicitud } from './contexto-solicitud';
 import { crearDataSourceApp } from './data-source';
-import { BotDb } from './bot';
 import { TareaDb } from './tarea';
 
 export const CONFIG = 'CONFIG';
@@ -23,9 +22,8 @@ export const CONFIG = 'CONFIG';
     AccesoResidenteDb,
     ContextoSolicitud,
     TareaDb,
-    BotDb,
   ],
-  exports: [CONFIG, DataSource, AccesoDb, AccesoResidenteDb, ContextoSolicitud, TareaDb, BotDb],
+  exports: [CONFIG, DataSource, AccesoDb, AccesoResidenteDb, ContextoSolicitud, TareaDb],
 })
 export class DbModule implements OnApplicationShutdown {
   constructor(@Inject(DataSource) private readonly ds: DataSource) {}
