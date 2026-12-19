@@ -14,7 +14,8 @@ import { ResidenteService } from './residente.service';
  */
 export function enviadorPara(c: Config): EnviadorCodigo {
   if (c.codigoModo === 'registro') return enviadorRegistro;
-  if (c.codigoModo === 'whatsapp' && c.whatsapp) return enviadorWhatsapp(c.whatsapp);
+  const plantilla = c.whatsapp?.plantilla;
+  if (c.codigoModo === 'whatsapp' && c.whatsapp && plantilla) return enviadorWhatsapp({ ...c.whatsapp, plantilla });
   if (c.residentesHabilitado) throw new Error('RESIDENTES_HABILITADO exige un CODIGO_MODO con proveedor real y no hay ninguno configurado.');
   return async () => {
     throw new Error('No hay proveedor del código configurado (CODIGO_MODO).');
