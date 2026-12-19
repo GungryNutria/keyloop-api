@@ -11392,6 +11392,10 @@
               "vence"
             ]
           },
+          "casa": {
+            "type": "string",
+            "nullable": true
+          },
           "estado": {
             "type": "string",
             "enum": [
@@ -11415,6 +11419,7 @@
           "nombre",
           "celular",
           "tipo",
+          "casa",
           "estado",
           "error",
           "intentos",

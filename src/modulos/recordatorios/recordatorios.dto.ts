@@ -20,6 +20,8 @@ export class PendienteRecordatorioDto {
   /** Solo los últimos 4 dígitos: `••• ••• 4410`. */
   celular!: string;
   tipo!: 'vence' | 'plazo';
+  /** T-3b: la clave de la casa (`UNO-B-204`) si es el aviso de una casa (cobro por casa); nula en un aviso por TAG. */
+  casa!: string | null;
   estado!: 'fallido' | 'incierto';
   /** `400 (meta 131026)`, `429`, `timeout`, `red`, `celular`… nulo si no hubo respuesta registrada. */
   error!: string | null;
