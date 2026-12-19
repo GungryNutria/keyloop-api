@@ -23,30 +23,34 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
     tickets: (await db.query("SELECT count(*)::int AS n FROM tickets WHERE metodo = 'en_linea'")).rows[0].n as number,
     bitacora: (await db.query("SELECT count(*)::int AS n FROM bitacora WHERE autor_sistema = 'pasarela'")).rows[0].n as number,
   });
-  /** Con FORCE el dueño no ve ni escribe filas (no tiene política): se quita solo para sembrar, dentro de la transacción. */
-  const sinForce = async (tabla: string, fn: () => Promise<unknown>) => {
-    await db.query(`ALTER TABLE ${tabla} NO FORCE ROW LEVEL SECURITY`);
-    await fn();
-    await db.query(`ALTER TABLE ${tabla} FORCE ROW LEVEL SECURITY`);
+  /**
+   * Con FORCE el dueño no ve ni escribe filas (no tiene política): para sembrar y contar se quita dentro de la transacción (que siempre se
+   * revierte), y se regresa antes del `down`, que debe quitarlo él mismo para ver los datos.
+   */
+  const force = async (on: boolean) => {
+    for (const t of ['tickets', 'bitacora', 'tarifas']) await db.query(`ALTER TABLE ${t} ${on ? '' : 'NO '}FORCE ROW LEVEL SECURITY`);
   };
-  const ticketEnLinea = () => sinForce('tickets', () => db.query(
+  const ticketEnLinea = () => db.query(
     `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, autor_sistema, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key)
      SELECT $1, $2, 990001, 'vigente', $3, NULL, 'pasarela', t.id, 'en_linea', 9000, 0, 9000, 0, 9000, 'en_linea:prueba' FROM tarifas t WHERE t.privada_id = $2 LIMIT 1`,
     [empresas.innovaccess, privadas.norte, titulares.ana],
-  ));
-  const bitacoraPasarela = () => sinForce('bitacora', () => db.query(
+  );
+  const bitacoraPasarela = () => db.query(
     "INSERT INTO bitacora (empresa_id, privada_id, usuario_id, autor_sistema, entidad, entidad_id, accion) VALUES ($1, $2, NULL, 'pasarela', 'ticket', 'x', 'crear')",
     [empresas.innovaccess, privadas.norte],
-  ));
+  );
   /** Siembra, intenta `down` en un savepoint y devuelve el error y el estado después de revertir solo el `down`. */
   const downCon = async (sembrar: () => Promise<unknown>) => {
     await db.query('BEGIN');
     try {
+      await force(false);
       await sembrar();
       const antes = await estado();
+      await force(true);
       await db.query('SAVEPOINT down');
       const error = await migracion.down(qr()).then(() => null, (x: { code?: string }) => x);
       await db.query('ROLLBACK TO SAVEPOINT down');
+      await force(false);
       return { error, antes, despues: await estado() };
     } finally {
       await db.query('ROLLBACK');
