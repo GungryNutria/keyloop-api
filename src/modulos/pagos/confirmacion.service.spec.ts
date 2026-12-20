@@ -5,7 +5,7 @@ import type { CargoConsultado, PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
 import { transicion, type EstadoPago, type EventoPago } from '../../core/pago-en-linea';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
-import type { PagosDb } from '../../db/pagos';
+import type { DevolucionADevolver, PagosDb } from '../../db/pagos';
 import type { CobroService } from '../cobro/cobro.service';
 import { openpayFalso } from '../../../test/openpay-falso';
 import { BarridoPagos } from './barrido';
@@ -146,11 +146,11 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
   const cargoRemoto = (cambios: Partial<CargoConsultado> = {}): CargoConsultado => ({
     id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, ...cambios,
   });
-  const armar = (pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean }, c: Config = config) => {
+  const armar = (pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean; devueltoCentavos?: number }, c: Config = config) => {
     const f = openpayFalso();
     const fila = {
       id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, totalCentavos: 36000, cargoId: 'tr1' as string | null, urlPago: null, ticketId: null,
-      expiraEn: new Date(ahora.getTime() + 600_000), creadoEn: ahora, borrador: { meses: 1 }, consultadoEn: null, reembolsoIntentos: 0, actualizadoEn: ahora, ahora, ...pago,
+      expiraEn: new Date(ahora.getTime() + 600_000), creadoEn: ahora, borrador: { meses: 1 }, consultadoEn: null, reembolsoIntentos: 0, actualizadoEn: ahora, ahora, devueltoCentavos: 0, ...pago,
     };
     const eventos: [EventoPago, object][] = [];
     const orden: string[] = [];
@@ -317,6 +317,17 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
       expect(u.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'REEMBOLSADO_FUERA' });
     });
 
+    it('T-0 019 (R5/R6): un charge.refunded por lo que keyloop ya devolvió (devueltoCentavos) no alerta; por más, sí (mutante: no contar lo propio)', async () => {
+      const t = armar({ ...aplicado, devueltoCentavos: 9000 });
+      t.f.remotos.set('tr1', cargoRemoto({ reembolsado: true, reembolsadoCentavos: 9000 }));
+      expect(await t.s.confirmar(ctxPago, 'webhook', 'charge.refunded')).toBe('sin_cambio');
+      expect(t.db.alertar).not.toHaveBeenCalled();
+      const u = armar({ ...aplicado, devueltoCentavos: 9000 });
+      u.f.remotos.set('tr1', cargoRemoto({ reembolsado: true, reembolsadoCentavos: 12000 }));
+      expect(await u.s.confirmar(ctxPago, 'webhook', 'charge.refunded')).toBe('alerta');
+      expect(u.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'REEMBOLSADO_FUERA', variante: '', detalle: { devueltoCentavos: 9000, reembolsadoCentavos: 12000 } });
+    });
+
     it('S25: el regreso, el barrido y un reenvío de charge.succeeded no consultan un aplicado (T-3, AC-9); un aplicado sin novedad no lleva alerta', async () => {
       for (const evento of ['charge.succeeded', null, 'charge.created']) {
         const t = armar(aplicado);
@@ -413,7 +424,7 @@ describe('barrido del pago en línea (T-3)', () => {
   it('T-2b: con el Pagar apagado (`pagar = false`) no devuelve apagado: toma el candado, lista y concilia cada pago', async () => {
     const soltar = jest.fn();
     const pendientes = [{ pagoId: PAGO, empresaId: 'e', privadaId: 'p', estado: 'pendiente', reembolsoIntentos: 0, actualizadoEn: new Date() }];
-    const db = { candadoBarrido: jest.fn().mockResolvedValue({ soltar }), porConciliar: jest.fn().mockResolvedValue(pendientes), sinConciliar: jest.fn().mockResolvedValue([]), latir: jest.fn() };
+    const db = { candadoBarrido: jest.fn().mockResolvedValue({ soltar }), porConciliar: jest.fn().mockResolvedValue(pendientes), devolucionesPorHacer: jest.fn().mockResolvedValue([]), sinConciliar: jest.fn().mockResolvedValue([]), latir: jest.fn() };
     const confirmacion = { confirmar: jest.fn().mockResolvedValue('aplicado') };
     expect(await new BarridoPagos(db as unknown as PagosDb, confirmacion as unknown as ConfirmacionPagos, SIN_PAGAR).correr()).toEqual({ aplicado: 1 });
     expect(confirmacion.confirmar).toHaveBeenCalledWith(pendientes[0], 'barrido');
@@ -436,6 +447,7 @@ describe('barrido del pago en línea (T-3)', () => {
       const db = {
         candadoBarrido: jest.fn().mockResolvedValue(o.candado === false ? null : { soltar }),
         porConciliar: jest.fn(o.porConciliar ?? (async () => [{ pagoId: PAGO, empresaId: 'e', privadaId: 'p', estado: 'pendiente' }])),
+        devolucionesPorHacer: jest.fn(async () => (orden.push('devolucionesPorHacer'), [])),
         sinConciliar: jest.fn(async () => (orden.push('sinConciliar'), o.sinConciliar ?? [])),
         comoPasarela: jest.fn((_c: unknown, fn: (m: unknown) => unknown) => fn({})),
         alertarSinConciliar: jest.fn().mockResolvedValue(o.alerta ?? true),
@@ -451,7 +463,7 @@ describe('barrido del pago en línea (T-3)', () => {
     it('una corrida completa late al final, con su resumen, y suelta el candado', async () => {
       const t = armarBarrido();
       expect(await t.b.correr()).toEqual({ sin_cambio: 1 });
-      expect(t.orden).toEqual(['confirmar', 'sinConciliar', 'latir']);
+      expect(t.orden).toEqual(['confirmar', 'devolucionesPorHacer', 'sinConciliar', 'latir']);
       expect(t.db.latir).toHaveBeenCalledWith({ sin_cambio: 1 });
       expect(t.soltar).toHaveBeenCalledTimes(1);
     });
@@ -479,5 +491,111 @@ describe('barrido del pago en línea (T-3)', () => {
       expect(t.db.alertarSinConciliar.mock.calls.map((c) => c.slice(1))).toEqual([[viejos[0], 48, ['creando', 'pendiente', 'por_reembolsar']], [viejos[1], 48, ['creando', 'pendiente', 'por_reembolsar']]]);
       expect(t.db.latir).toHaveBeenCalledWith({ sin_conciliar: 1 });
     });
+  });
+});
+
+describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', () => {
+  const ahora = new Date('2026-12-20T12:00:00Z');
+  const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
+  const u = { devolucionId: 'dev-1', pagoId: PAGO, empresaId: 'e', privadaId: 'p' };
+  const FALLA = () => ({ ok: false as const, motivo: 'http' as const, estado: 402, codigo: 4001 });
+  const armar = (d: Partial<DevolucionADevolver> = {}, cargo: Partial<CargoConsultado> = {}) => {
+    const f = openpayFalso();
+    f.remotos.set('tr1', { id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: null, ...cargo });
+    const fila: DevolucionADevolver = {
+      id: 'dev-1', pagoId: PAGO, ticketId: 'ticket-1', solicitudId: 'sol-1', cargoId: 'tr1', totalCentavos: 36000, montoCentavos: 9000, estado: 'pendiente', intentos: 0,
+      estadoDesde: ahora, actualizadoEn: ahora, ahora, hechasCentavos: 0, otrasPendientes: false, ...d,
+    };
+    const orden: string[] = [];
+    f.durante = async (op, id) => void orden.push(`${op}:${id}`);
+    const db = {
+      comoPasarela: (_c: unknown, fn: (m: unknown) => unknown) => fn({}),
+      paraDevolver: jest.fn(async () => ({ ...fila })),
+      marcarDevolucion: jest.fn(async (_m: unknown, _id: string, c: { estado?: 'hecha' | 'retenida'; error?: string }) => {
+        if (c.estado) fila.estado = c.estado;
+        if (c.error) fila.intentos++;
+      }),
+      alertar: jest.fn(async (_m: unknown, _a: object) => true),
+      bitacoraSistema: jest.fn(),
+    };
+    const s = new ConfirmacionPagos(db as unknown as PagosDb, {} as ContextoSolicitud, {} as CobroService, f.pasarela, config);
+    return { s, db, f, orden, fila };
+  };
+  let silencio: jest.SpyInstance[];
+  beforeEach(() => (silencio = (['log', 'warn', 'error'] as const).map((n) => jest.spyOn(Logger.prototype, n).mockImplementation())));
+  afterEach(() => silencio.forEach((x) => x.mockRestore()));
+
+  it('GET antes del POST; el /refund lleva el monto (parcial) y la devolución queda hecha con el id de Openpay', async () => {
+    const t = armar();
+    expect(await t.s.devolver(u)).toBe('hecha');
+    expect(t.orden).toEqual(['consultar:tr1', 'reembolsar:tr1']);
+    expect(t.f.reembolsos).toEqual([{ cargoId: 'tr1', descripcion: 'Devolucion por suspension Keyloop', importeCentavos: 9000 }]);
+    expect(t.db.marcarDevolucion.mock.calls.map((c) => c[2])).toEqual([{ estado: 'hecha', reembolsoId: 'trrtr1-1' }]);
+    expect(t.db.bitacoraSistema.mock.calls[0][1]).toMatchObject({ pagoId: PAGO, accion: 'devolucion_hecha', despues: { devolucionId: 'dev-1', montoCentavos: 9000, reembolsoId: 'trrtr1-1' } });
+    expect(t.db.alertar).not.toHaveBeenCalled();
+  });
+
+  it('con contracargo nunca /refund: retenida con alerta CONTRACARGO (mutante: quitar el chequeo de contracargo)', async () => {
+    const t = armar({}, { estado: 'chargeback_pending' });
+    expect(await t.s.devolver(u)).toBe('retenida');
+    expect([t.orden, t.f.reembolsos.length]).toEqual([['consultar:tr1'], 0]);
+    expect(t.db.marcarDevolucion.mock.calls.map((c) => c[2])).toEqual([{ estado: 'retenida', motivo: 'CONTRACARGO' }]);
+    expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([{
+      empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'CONTRACARGO', variante: 'chargeback_pending',
+      detalle: { devolucionId: 'dev-1', solicitudId: 'sol-1', ticketId: 'ticket-1', montoCentavos: 9000, cargoId: 'tr1', estadoCargo: 'chargeback_pending' },
+    }]);
+  });
+
+  it('si el GET ya refleja la devolución, hecha sin POST; si algo no cuadra (reembolso de fuera), retenida con REEMBOLSADO_FUERA/devolucion', async () => {
+    const t = armar({ hechasCentavos: 5000 }, { reembolsado: true, reembolsadoCentavos: 14000 });
+    expect(await t.s.devolver(u)).toBe('hecha');
+    expect([t.orden, t.db.marcarDevolucion.mock.calls[0][2]]).toEqual([['consultar:tr1'], { estado: 'hecha', reembolsoId: null }]);
+    const v = armar({ hechasCentavos: 5000 }, { reembolsado: true, reembolsadoCentavos: 20000 });
+    expect(await v.s.devolver(u)).toBe('retenida');
+    expect([v.orden, v.db.alertar.mock.calls[0][1]]).toEqual([['consultar:tr1'], expect.objectContaining({ tipo: 'REEMBOLSADO_FUERA', variante: 'devolucion:dev-1' })]);
+  });
+
+  it('un /refund fallido suma un intento y se reintenta con espera; al 3.º, alerta REEMBOLSO_FALLIDO con la variante = id de la devolución', async () => {
+    const t = armar({ intentos: 2, actualizadoEn: new Date(ahora.getTime() - 5 * 3_600_000) });
+    t.f.responderReembolso = FALLA;
+    expect(await t.s.devolver(u)).toBe('pendiente');
+    expect(t.db.marcarDevolucion.mock.calls.map((c) => c[2])).toEqual([{ error: '402 (openpay 4001)' }]);
+    expect(t.db.alertar.mock.calls.map((c) => [(c[1] as { tipo: string }).tipo, (c[1] as { variante: string }).variante])).toEqual([['REEMBOLSO_FALLIDO', 'dev-1']]);
+    const dos = armar({ intentos: 0 });
+    dos.f.responderReembolso = FALLA;
+    expect(await dos.s.devolver(u)).toBe('pendiente');
+    expect(dos.db.alertar).not.toHaveBeenCalled();
+    // Dentro de la espera (1 intento: 4 min), ni GET ni POST.
+    const espera = armar({ intentos: 1, actualizadoEn: new Date(ahora.getTime() - 60_000) });
+    expect(await espera.s.devolver(u)).toBe('en_espera');
+    expect(espera.orden).toEqual([]);
+  });
+
+  it('RC-1 (review #96): con devoluciones hechas y un /refund anterior fallido, retenida con REEMBOLSO_FALLIDO y sin otro POST (aunque el GET cuadre)', async () => {
+    const t = armar({ hechasCentavos: 5000, intentos: 1, actualizadoEn: new Date(ahora.getTime() - 5 * 3_600_000) }, { reembolsado: true, reembolsadoCentavos: 5000 });
+    expect(await t.s.devolver(u)).toBe('retenida');
+    expect([t.orden, t.f.reembolsos.length]).toEqual([['consultar:tr1'], 0]);
+    expect(t.db.marcarDevolucion.mock.calls.map((c) => c[2])).toEqual([{ estado: 'retenida', motivo: 'REEMBOLSO_FALLIDO' }]);
+    expect(t.db.alertar.mock.calls.map((c) => [(c[1] as { tipo: string }).tipo, (c[1] as { variante: string }).variante])).toEqual([['REEMBOLSO_FALLIDO', 'dev-1']]);
+  });
+
+  it('pendiente más de 48 h: alerta SIN_CONCILIAR (variante devolucion:<id>) y sigue; ya no pendiente, nada; modo apagado, nada', async () => {
+    const t = armar({ estadoDesde: new Date(ahora.getTime() - 49 * 3_600_000) });
+    t.f.responderReembolso = FALLA;
+    expect(await t.s.devolver(u)).toBe('pendiente');
+    expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'SIN_CONCILIAR', variante: 'devolucion:dev-1', detalle: { devolucionId: 'dev-1' } });
+    const hecha = armar({ estado: 'hecha' });
+    expect([await hecha.s.devolver(u), hecha.orden]).toEqual(['sin_cambio', []]);
+    const apagado = new ConfirmacionPagos({} as PagosDb, {} as ContextoSolicitud, {} as CobroService, openpayFalso().pasarela, { pagosEnLinea: { modo: 'apagado', openpay: null } } as unknown as Config);
+    expect(await apagado.devolver(u)).toBe('apagado');
+  });
+
+  it('el barrido corre las devoluciones pendientes y las cuenta como devolucion_<resultado>; el error de una no corta las demás', async () => {
+    const db = {
+      candadoBarrido: jest.fn().mockResolvedValue({ soltar: jest.fn() }), porConciliar: jest.fn().mockResolvedValue([]), sinConciliar: jest.fn().mockResolvedValue([]), latir: jest.fn(),
+      devolucionesPorHacer: jest.fn().mockResolvedValue([u, { ...u, devolucionId: 'dev-2' }, { ...u, devolucionId: 'dev-3' }]),
+    };
+    const confirmacion = { devolver: jest.fn().mockResolvedValueOnce('hecha').mockRejectedValueOnce(new Error('sin base')).mockResolvedValueOnce('retenida') };
+    expect(await new BarridoPagos(db as unknown as PagosDb, confirmacion as unknown as ConfirmacionPagos, config).correr()).toEqual({ devolucion_hecha: 1, devolucion_error: 1, devolucion_retenida: 1 });
   });
 });

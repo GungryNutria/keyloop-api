@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsDefined, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
-import { ESTADOS_PAGO, TIPOS_ALERTA_PAGO, type EstadoPago, type TipoAlertaPago } from '../../core/pago-en-linea';
+import { ESTADOS_DEVOLUCION, ESTADOS_PAGO, TIPOS_ALERTA_PAGO, type EstadoDevolucion, type EstadoPago, type TipoAlertaPago } from '../../core/pago-en-linea';
 
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -102,6 +102,26 @@ export class ReembolsoPagoPanelDto {
   reembolsadoEn!: string | null;
 }
 
+/** T-0 019: una devolución parcial a la tarjeta por suspensión, sobre este pago. */
+export class DevolucionPagoPanelDto {
+  id!: string;
+  /** La solicitud de suspensión que la aprobó. */
+  solicitudId!: string;
+  montoCentavos!: number;
+  /** `pendiente` (el barrido aún no hace el `/refund`), `hecha` o `retenida` (contracargo o algo que no cuadra: se resuelve fuera). */
+  @ApiProperty({ enum: ESTADOS_DEVOLUCION })
+  estado!: EstadoDevolucion;
+  /** En `retenida`: `CONTRACARGO`, `REEMBOLSADO_FUERA` o `REEMBOLSO_FALLIDO` (un 2.º parcial fallido); nulo en los demás. */
+  motivo!: string | null;
+  /** Intentos fallidos del `/refund` y el último error de Openpay (`402 (openpay 4001)`, `timeout`…). */
+  intentos!: number;
+  error!: string | null;
+  /** ISO 8601: cuándo se aprobó. */
+  creadaEn!: string;
+  /** ISO 8601; nulo si no está hecha. */
+  hechaEn!: string | null;
+}
+
 /** Un pago en línea en el panel. Sin datos de la tarjeta, sin IP, sin correo ni la URL del formulario. */
 export class PagoPanelDto {
   id!: string;
@@ -130,6 +150,8 @@ export class PagoPanelDto {
   actualizadoEn!: string;
   /** Todas las alertas del pago (abiertas y resueltas), de la más reciente a la más vieja. */
   alertas!: AlertaPagoDto[];
+  /** T-0 019: sus devoluciones a la tarjeta por suspensión, de la más vieja a la más reciente; `[]` si no tiene. */
+  devoluciones!: DevolucionPagoPanelDto[];
 }
 
 /** El latido del barrido (S19). */

@@ -1,5 +1,5 @@
 import { ErrorNegocio } from './errores';
-import { decidirReembolso, pagadoPorMes, sugerirReembolso, type RenglonReembolsable, type TicketReembolsable } from './reembolso';
+import { decidirReembolso, pagadoPorMes, partirSugerido, repartirEnLinea, sugerirReembolso, type CargoEnLinea, type RenglonReembolsable, type TicketReembolsable } from './reembolso';
 
 const falla = (f: () => unknown): ErrorNegocio => {
   try {
@@ -15,8 +15,10 @@ const renglon = (r: Partial<RenglonReembolsable> & Pick<RenglonReembolsable, 'de
   tipo: 'mensual', tagId: 'tag1', unidadId: null, ...r,
 });
 const ticket = (t: Partial<TicketReembolsable> & Pick<TicketReembolsable, 'id' | 'renglones'>): TicketReembolsable => ({
-  folio: null, en: '2026-10-15T17:00:00.000Z', ajusteCentavos: 0, descuentoCentavos: 0, descuento: null, ivaBp: 1600, ivaCentavos: 0, ...t,
+  folio: null, en: '2026-10-15T17:00:00.000Z', ajusteCentavos: 0, descuentoCentavos: 0, descuento: null, ivaBp: 1600, ivaCentavos: 0, metodo: 'efectivo', ...t,
 });
+/** Un sugerido solo de caja (sin parte en línea). */
+const caja = (centavos: number) => ({ centavos, cajaCentavos: centavos, enLineaCentavos: 0 });
 
 describe('reembolso sugerido (spec 019, T-0 complementario, AC-1)', () => {
   // El caso de la maqueta: pagado hasta abr 2027, H = dic 2026 ⇒ ene–abr 2027 (4 meses) a $300.00: ticket 1301 (oct) cubre hasta mar y el 1342 (dic) abr.
@@ -142,32 +144,122 @@ describe('lo pagado por mes de un renglón (TODO del T-0: anual con bonificació
 
 describe('decisión de quien aprueba (REEMBOLSO_REQUERIDO, SUGERIDO_CAMBIO, REEMBOLSO_EXCEDE)', () => {
   it('sin decisión: con sugerido 0 se aprueba sin reembolso; con sugerido > 0 es 422 REEMBOLSO_REQUERIDO', () => {
-    expect(decidirReembolso(0, undefined)).toBeNull();
-    expect(decidirReembolso(0, null)).toBeNull();
-    const e = falla(() => decidirReembolso(120_000, undefined));
-    expect([e.codigo, e.detalles]).toEqual(['REEMBOLSO_REQUERIDO', { sugeridoCentavos: 120_000 }]);
+    expect(decidirReembolso(caja(0), undefined)).toBeNull();
+    expect(decidirReembolso(caja(0), null)).toBeNull();
+    const e = falla(() => decidirReembolso(caja(120_000), undefined));
+    expect([e.codigo, e.detalles]).toEqual(['REEMBOLSO_REQUERIDO', { sugeridoCentavos: 120_000, cajaCentavos: 120_000, enLineaCentavos: 0 }]);
   });
 
   it('monto 0 = negar el reembolso (sin método); monto ≤ sugerido con método', () => {
-    expect(decidirReembolso(120_000, { montoCentavos: 0, sugeridoCentavos: 120_000 })).toBeNull();
-    expect(decidirReembolso(120_000, { montoCentavos: 120_000, metodo: 'efectivo', sugeridoCentavos: 120_000 })).toEqual({ montoCentavos: 120_000, metodo: 'efectivo' });
-    expect(decidirReembolso(120_000, { montoCentavos: 50_000, metodo: 'transferencia', sugeridoCentavos: 120_000 })).toEqual({ montoCentavos: 50_000, metodo: 'transferencia' });
+    expect(decidirReembolso(caja(120_000), { montoCentavos: 0, sugeridoCentavos: 120_000 })).toBeNull();
+    expect(decidirReembolso(caja(120_000), { montoCentavos: 120_000, metodo: 'efectivo', sugeridoCentavos: 120_000 })).toEqual({ caja: { montoCentavos: 120_000, metodo: 'efectivo' }, enLineaCentavos: 0 });
+    expect(decidirReembolso(caja(120_000), { montoCentavos: 50_000, metodo: 'transferencia', sugeridoCentavos: 120_000 })).toEqual({ caja: { montoCentavos: 50_000, metodo: 'transferencia' }, enLineaCentavos: 0 });
   });
 
   it('el sugerido cambió: 409 SUGERIDO_CAMBIO (antes que el tope); más que el sugerido: REEMBOLSO_EXCEDE', () => {
-    const cambio = falla(() => decidirReembolso(90_000, { montoCentavos: 120_000, metodo: 'efectivo', sugeridoCentavos: 120_000 }));
+    const cambio = falla(() => decidirReembolso(caja(90_000), { montoCentavos: 120_000, metodo: 'efectivo', sugeridoCentavos: 120_000 }));
     expect([cambio.codigo, cambio.detalles]).toEqual(['SUGERIDO_CAMBIO', { sugeridoCentavos: 90_000, declaradoCentavos: 120_000 }]);
-    const excede = falla(() => decidirReembolso(120_000, { montoCentavos: 120_001, metodo: 'efectivo', sugeridoCentavos: 120_000 }));
+    const excede = falla(() => decidirReembolso(caja(120_000), { montoCentavos: 120_001, metodo: 'efectivo', sugeridoCentavos: 120_000 }));
     expect([excede.codigo, excede.detalles]).toEqual(['REEMBOLSO_EXCEDE', { maximoCentavos: 120_000 }]);
     // Con sugerido 0 cualquier monto > 0 excede.
-    expect(falla(() => decidirReembolso(0, { montoCentavos: 1, metodo: 'efectivo', sugeridoCentavos: 0 })).codigo).toBe('REEMBOLSO_EXCEDE');
+    expect(falla(() => decidirReembolso(caja(0), { montoCentavos: 1, metodo: 'efectivo', sugeridoCentavos: 0 })).codigo).toBe('REEMBOLSO_EXCEDE');
   });
 
   it('monto > 0 sin método válido: METODO_REQUERIDO; montos no enteros o negativos: MONTO_INVALIDO', () => {
-    expect(falla(() => decidirReembolso(100, { montoCentavos: 100, sugeridoCentavos: 100 })).codigo).toBe('METODO_REQUERIDO');
-    expect(falla(() => decidirReembolso(100, { montoCentavos: 100, metodo: 'tarjeta' as never, sugeridoCentavos: 100 })).codigo).toBe('METODO_REQUERIDO');
-    expect(falla(() => decidirReembolso(100, { montoCentavos: -1, sugeridoCentavos: 100 })).codigo).toBe('MONTO_INVALIDO');
-    expect(falla(() => decidirReembolso(100, { montoCentavos: 1.5, sugeridoCentavos: 100 })).codigo).toBe('MONTO_INVALIDO');
-    expect(falla(() => decidirReembolso(100, { montoCentavos: 1, sugeridoCentavos: -1 })).codigo).toBe('MONTO_INVALIDO');
+    expect(falla(() => decidirReembolso(caja(100), { montoCentavos: 100, sugeridoCentavos: 100 })).codigo).toBe('METODO_REQUERIDO');
+    expect(falla(() => decidirReembolso(caja(100), { montoCentavos: 100, metodo: 'tarjeta' as never, sugeridoCentavos: 100 })).codigo).toBe('METODO_REQUERIDO');
+    expect(falla(() => decidirReembolso(caja(100), { montoCentavos: -1, sugeridoCentavos: 100 })).codigo).toBe('MONTO_INVALIDO');
+    expect(falla(() => decidirReembolso(caja(100), { montoCentavos: 1.5, sugeridoCentavos: 100 })).codigo).toBe('MONTO_INVALIDO');
+    expect(falla(() => decidirReembolso(caja(100), { montoCentavos: 1, sugeridoCentavos: -1 })).codigo).toBe('MONTO_INVALIDO');
+  });
+});
+
+describe('devoluciones en línea: sugerido partido, tope por cargo y reparto LIFO (T-0 019)', () => {
+  // TAG con P = may 2027 y H = dic 2026 ⇒ ene–may 2027. Ene–feb pagados en línea (pago A, ticket kA), mar en efectivo (kE) y abr–may en
+  // línea (pago B, ticket kB), todo a $90.00.
+  const kA = ticket({ id: 'kA', folio: 1, en: '2026-10-01T10:00:00.000Z', metodo: 'en_linea', renglones: [renglon({ desdeMes: '2027-01', hastaMes: '2027-02', mesesCubiertos: 2, importeCentavos: 18_000 })] });
+  const kE = ticket({ id: 'kE', folio: 2, en: '2026-10-02T10:00:00.000Z', metodo: 'efectivo', renglones: [renglon({ desdeMes: '2027-03', hastaMes: '2027-03', mesesCubiertos: 1, importeCentavos: 9_000 })] });
+  const kB = ticket({ id: 'kB', folio: 3, en: '2026-10-03T10:00:00.000Z', metodo: 'en_linea', renglones: [renglon({ desdeMes: '2027-04', hastaMes: '2027-05', mesesCubiertos: 2, importeCentavos: 18_000 })] });
+  const tickets = [kA, kE, kB];
+  const cargo = (c: Partial<CargoEnLinea> & Pick<CargoEnLinea, 'ticketId' | 'pagoId'>): CargoEnLinea => ({ totalCentavos: 18_000, devueltoCentavos: 0, retenido: false, ...c });
+  const pA = cargo({ ticketId: 'kA', pagoId: 'pA' });
+  const pB = cargo({ ticketId: 'kB', pagoId: 'pB' });
+  const base = () => sugerirReembolso({ tagId: 'tag1' }, '2027-05', '2026-12', tickets);
+
+  it('parte el sugerido: caja (efectivo) y en línea; centavos = caja + en línea; el desglose lleva método y retenido', () => {
+    const p = partirSugerido(base(), tickets, [pA, pB]);
+    expect([p.centavos, p.cajaCentavos, p.enLineaCentavos, p.ticketIdsCaja]).toEqual([45_000, 9_000, 36_000, ['kE']]);
+    expect(p.desglose.map((d) => [d.ticketId, d.metodo, d.retenido, d.subtotalCentavos])).toEqual([['kA', 'en_linea', false, 18_000], ['kE', 'efectivo', false, 9_000], ['kB', 'en_linea', false, 18_000]]);
+    expect(p.porCargo).toEqual([{ pagoId: 'pA', ticketId: 'kA', sugeridoCentavos: 18_000 }, { pagoId: 'pB', ticketId: 'kB', sugeridoCentavos: 18_000 }]);
+  });
+
+  it('tope por cargo: min(desglose, total del pago − lo ya devuelto); nunca negativo (mutante: quitar el tope)', () => {
+    const p = partirSugerido(base(), tickets, [cargo({ ticketId: 'kA', pagoId: 'pA', devueltoCentavos: 12_000 }), cargo({ ticketId: 'kB', pagoId: 'pB', totalCentavos: 10_000, devueltoCentavos: 20_000 })]);
+    expect([p.enLineaCentavos, p.centavos, p.porCargo]).toEqual([6_000, 15_000, [{ pagoId: 'pA', ticketId: 'kA', sugeridoCentavos: 6_000 }]]);
+  });
+
+  it('Q3/Q4: un cargo retenido (o sin pago) vale 0 y se marca en el desglose; la caja no cambia', () => {
+    const p = partirSugerido(base(), tickets, [cargo({ ticketId: 'kA', pagoId: 'pA', retenido: true })]);
+    expect([p.cajaCentavos, p.enLineaCentavos, p.centavos]).toEqual([9_000, 0, 9_000]);
+    expect(p.desglose.map((d) => [d.ticketId, d.retenido])).toEqual([['kA', true], ['kE', false], ['kB', true]]);
+    expect(() => partirSugerido(base(), [kA, kE], [])).toThrow(RangeError);
+  });
+
+  it('reparto LIFO por mes: primero el último mes (pago B), luego hacia atrás; cada cargo hasta su tope', () => {
+    const p = partirSugerido(base(), tickets, [pA, pB]);
+    expect(repartirEnLinea(p, 36_000).map((d) => [d.pagoId, d.montoCentavos, d.sugeridoCentavos])).toEqual([['pA', 18_000, 18_000], ['pB', 18_000, 18_000]]);
+    expect(repartirEnLinea(p, 20_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pA', 2_000], ['pB', 18_000]]);
+    expect(repartirEnLinea(p, 5_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pB', 5_000]]);
+    expect(repartirEnLinea(p, 0)).toEqual([]);
+    expect(() => repartirEnLinea(p, 36_001)).toThrow(RangeError);
+    const topado = partirSugerido(base(), tickets, [pA, cargo({ ticketId: 'kB', pagoId: 'pB', devueltoCentavos: 13_000 })]);
+    expect(repartirEnLinea(topado, 10_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pA', 5_000], ['pB', 5_000]]);
+  });
+
+  describe('un cargo con meses partidos por otro ticket (review #96: T2 y L3)', () => {
+    // kL (pago L, $450.00) cubre ene–may 2027; kM (más nuevo, pago M) cubre solo abr ⇒ desglose kL ene–mar, kM abr, kL may.
+    const kL = ticket({ id: 'kL', folio: 10, en: '2026-10-01T10:00:00.000Z', metodo: 'en_linea', renglones: [renglon({ desdeMes: '2027-01', hastaMes: '2027-05', mesesCubiertos: 5, importeCentavos: 45_000 })] });
+    const kM = ticket({ id: 'kM', folio: 11, en: '2026-10-05T10:00:00.000Z', metodo: 'en_linea', renglones: [renglon({ desdeMes: '2027-04', hastaMes: '2027-04', mesesCubiertos: 1, importeCentavos: 9_000 })] });
+    const partido = () => partirSugerido(sugerirReembolso({ tagId: 'tag1' }, '2027-05', '2026-12', [kL, kM]), [kL, kM], [
+      cargo({ ticketId: 'kL', pagoId: 'pL', totalCentavos: 45_000 }), cargo({ ticketId: 'kM', pagoId: 'pM', totalCentavos: 9_000 }),
+    ]);
+
+    it('T2: el tope es min(desglose del ticket, total − devuelto): con el pago mayor que sus meses no usados, manda el desglose', () => {
+      const p = partido();
+      expect(p.desglose.map((d) => [d.ticketId, d.desde, d.hasta])).toEqual([['kL', '2027-01', '2027-03'], ['kM', '2027-04', '2027-04'], ['kL', '2027-05', '2027-05']]);
+      expect([p.enLineaCentavos, p.porCargo]).toEqual([45_000, [{ pagoId: 'pL', ticketId: 'kL', sugeridoCentavos: 36_000 }, { pagoId: 'pM', ticketId: 'kM', sugeridoCentavos: 9_000 }]]);
+    });
+
+    it('L3: LIFO por renglón, no por cargo: may (kL), luego abr (kM), y cada renglón hasta su subtotal', () => {
+      expect(repartirEnLinea(partido(), 15_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pL', 9_000], ['pM', 6_000]]);
+      expect(repartirEnLinea(partido(), 9_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pL', 9_000]]);
+      expect(repartirEnLinea(partido(), 20_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pL', 11_000], ['pM', 9_000]]);
+    });
+  });
+
+  it('R6 (review #96): sugerido solo en línea sin decisión ⇒ REEMBOLSO_REQUERIDO con las partes; sin la parte en línea, también', () => {
+    const partes = { centavos: 9_000, cajaCentavos: 0, enLineaCentavos: 9_000 };
+    for (const d of [null, undefined]) {
+      const e = falla(() => decidirReembolso(partes, d));
+      expect([e.codigo, e.detalles]).toEqual(['REEMBOLSO_REQUERIDO', { sugeridoCentavos: 9_000, cajaCentavos: 0, enLineaCentavos: 9_000 }]);
+    }
+    expect(falla(() => decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 9_000 })).codigo).toBe('REEMBOLSO_REQUERIDO');
+    expect(decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 9_000, enLineaCentavos: 9_000 })).toEqual({ caja: null, enLineaCentavos: 9_000 });
+  });
+
+  it('la decisión: parte en línea obligatoria si hay; topes por parte; solo en línea no pide método', () => {
+    const partes = { centavos: 45_000, cajaCentavos: 9_000, enLineaCentavos: 36_000 };
+    const requerido = falla(() => decidirReembolso(partes, { montoCentavos: 9_000, metodo: 'efectivo', sugeridoCentavos: 45_000 }));
+    expect([requerido.codigo, requerido.detalles]).toEqual(['REEMBOLSO_REQUERIDO', { sugeridoCentavos: 45_000, cajaCentavos: 9_000, enLineaCentavos: 36_000 }]);
+    const excede = falla(() => decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 45_000, enLineaCentavos: 36_001 }));
+    expect([excede.codigo, excede.detalles]).toEqual(['REEMBOLSO_EXCEDE', { parte: 'en_linea', maximoCentavos: 36_000 }]);
+    const cajaExcede = falla(() => decidirReembolso(partes, { montoCentavos: 9_001, metodo: 'efectivo', sugeridoCentavos: 45_000, enLineaCentavos: 0 }));
+    expect([cajaExcede.codigo, cajaExcede.detalles]).toEqual(['REEMBOLSO_EXCEDE', { maximoCentavos: 9_000 }]);
+    expect(decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 45_000, enLineaCentavos: 20_000 })).toEqual({ caja: null, enLineaCentavos: 20_000 });
+    expect(decidirReembolso(partes, { montoCentavos: 9_000, metodo: 'transferencia', sugeridoCentavos: 45_000, enLineaCentavos: 36_000 })).toEqual({ caja: { montoCentavos: 9_000, metodo: 'transferencia' }, enLineaCentavos: 36_000 });
+    expect(decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 45_000, enLineaCentavos: 0 })).toBeNull();
+    expect(falla(() => decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 45_000, enLineaCentavos: 1.5 })).codigo).toBe('MONTO_INVALIDO');
+    // Sin parte en línea, `enLineaCentavos` puede faltar (el contrato de antes sigue igual).
+    expect(decidirReembolso(caja(9_000), { montoCentavos: 9_000, metodo: 'efectivo', sugeridoCentavos: 9_000 })).toEqual({ caja: { montoCentavos: 9_000, metodo: 'efectivo' }, enLineaCentavos: 0 });
   });
 });

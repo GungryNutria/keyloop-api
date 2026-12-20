@@ -5,6 +5,7 @@ import { TicketAutorSistema1797276800000 } from '../src/db/migraciones/179727680
 import { PagosEnLinea1797276900000 } from '../src/db/migraciones/1797276900000-pagos-en-linea';
 import { PagosTerminos1797277200000 } from '../src/db/migraciones/1797277200000-pagos-terminos';
 import { PagosAlertas1797277300000 } from '../src/db/migraciones/1797277300000-pagos-alertas';
+import { DevolucionesEnLinea1797277400000 } from '../src/db/migraciones/1797277400000-devoluciones-en-linea';
 import { comoAcceso } from '../src/db/sql-residente';
 import { baseAislada, idsF1 } from './arnes';
 
@@ -79,6 +80,8 @@ describe('migración retiro del bot (spec 022 cancelada)', () => {
     // dev y producción corre antes que ellas).
     // T-2b: la política de `pagos_terminos_aceptaciones` usa `app_es_pasarela()`, que borra el `down` de la T-2: se revierte antes.
     // T-4: su trigger usa `tickets.autor_sistema` y sus alertas apuntan a `pagos_en_linea`: se revierte antes que todas.
+    // T-0 019: las devoluciones a la tarjeta apuntan a `pagos_en_linea` y usan `app_es_pasarela()`: antes todavía.
+    await enTransaccion(() => new DevolucionesEnLinea1797277400000().down(qr()));
     await enTransaccion(() => new PagosAlertas1797277300000().down(qr()));
     await enTransaccion(() => new PagosTerminos1797277200000().down(qr()));
     await enTransaccion(() => new PagosEnLinea1797276900000().down(qr()));

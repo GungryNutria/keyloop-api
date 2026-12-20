@@ -265,11 +265,12 @@ export function varianteContracargo(estadoOEvento: string): string {
 }
 
 /**
- * R5: ¿el reembolso completado del cargo es menor que el total congelado del pago? Un reembolso sin monto (`refunded` sin `refund.amount`)
- * se toma como total. Sin reembolso completado, no.
+ * R5 y R6: ¿el reembolso completado del cargo es menor que lo cobrado? Se compara contra min(total congelado, importe cobrado): con un
+ * `MONTO_DISTINTO` lo cobrado puede ser menos que el total, y devolverlo todo no es parcial. Un reembolso sin monto (`refunded` sin
+ * `refund.amount`) se toma como total. Sin reembolso completado, no.
  */
-export function reembolsoParcial(c: Pick<CargoVisto, 'reembolsado' | 'reembolsadoCentavos'>, totalCentavos: number): boolean {
-  return c.reembolsado && typeof c.reembolsadoCentavos === 'number' && c.reembolsadoCentavos < totalCentavos;
+export function reembolsoParcial(c: Pick<CargoVisto, 'reembolsado' | 'reembolsadoCentavos'> & Partial<Pick<CargoVisto, 'importeCentavos'>>, totalCentavos: number): boolean {
+  return c.reembolsado && typeof c.reembolsadoCentavos === 'number' && c.reembolsadoCentavos < Math.min(totalCentavos, c.importeCentavos ?? totalCentavos);
 }
 
 /**
@@ -281,16 +282,89 @@ export function tocaRetenido(consultadoEn: Date | null, ahora: Date): boolean {
 }
 
 /**
+ * Lo devuelto por keyloop a la tarjeta de un pago (T-0 019): las devoluciones por suspensión `pendiente` (su `/refund` puede ir en vuelo)
+ * y `hecha`, más el total congelado del pago. Un reembolso propio dispara `charge.refunded`: no es una alerta.
+ */
+export interface DevueltoPropio {
+  centavos: number;
+  totalCentavos: number;
+}
+
+/**
+ * ¿El cargo tiene un reembolso que no es de keyloop? Lo reembolsado en Openpay (`refund.amount`; sin él, min(total, cobrado)) menos lo
+ * devuelto propio (R5/R6 del T-0 019). Sin devoluciones propias, cualquier reembolso es externo (S25).
+ */
+export function reembolsoExterno(c: Pick<CargoVisto, 'estado' | 'reembolsado'> & Partial<Pick<CargoVisto, 'reembolsadoCentavos' | 'importeCentavos'>>, propias: DevueltoPropio): boolean {
+  if (!c.reembolsado && c.estado !== 'refunded') return false;
+  if (propias.centavos <= 0) return true;
+  const tope = Math.min(propias.totalCentavos, c.importeCentavos ?? propias.totalCentavos);
+  const reembolsado = typeof c.reembolsadoCentavos === 'number' ? c.reembolsadoCentavos : tope;
+  return reembolsado > propias.centavos;
+}
+
+/**
  * S25 y Q5: qué alerta lleva un pago `aplicado` según su cargo (el GET a Openpay). Nunca mueve el pago ni anula el ticket: la oficina decide.
- * - reembolsado (`refunded` o con reembolso completado) ⇒ `REEMBOLSADO_FUERA`;
+ * - reembolsado (`refunded` o con reembolso completado) por más de lo que devolvió keyloop (`propias`, T-0 019) ⇒ `REEMBOLSADO_FUERA`;
  * - un estado de contracargo (`chargeback_*`) ⇒ `CONTRACARGO` con ese estado de variante;
  * - un webhook `chargeback.*` cuyo GET todavía no lo refleja ⇒ `CONTRACARGO` con el tipo del webhook de variante (solo es una alerta:
  *   perder un contracargo cuesta más que una alerta de más; el webhook exige el Basic de Openpay);
  * - cualquier otro ⇒ nada.
  */
-export function alertaDeAplicado(c: Pick<CargoVisto, 'estado' | 'reembolsado'>, evento: string | null): { tipo: 'REEMBOLSADO_FUERA' | 'CONTRACARGO'; variante: string } | null {
-  if (c.reembolsado || c.estado === 'refunded') return { tipo: 'REEMBOLSADO_FUERA', variante: '' };
+export function alertaDeAplicado(
+  c: Pick<CargoVisto, 'estado' | 'reembolsado'> & Partial<Pick<CargoVisto, 'reembolsadoCentavos' | 'importeCentavos'>>,
+  evento: string | null,
+  propias: DevueltoPropio = { centavos: 0, totalCentavos: 0 },
+): { tipo: 'REEMBOLSADO_FUERA' | 'CONTRACARGO'; variante: string } | null {
+  if (reembolsoExterno(c, propias)) return { tipo: 'REEMBOLSADO_FUERA', variante: '' };
   if (enContracargo(c)) return { tipo: 'CONTRACARGO', variante: varianteContracargo(c.estado) };
   if (evento?.startsWith('chargeback.')) return { tipo: 'CONTRACARGO', variante: varianteContracargo(evento) };
   return null;
+}
+
+/**
+ * Devoluciones a la tarjeta por suspensión (T-0 019; tabla `pagos_en_linea_devoluciones`): `pendiente` hasta que el barrido hace el
+ * `/refund` parcial (`hecha`) o la retiene (`retenida`: contracargo o algo en Openpay que no cuadra; se resuelve fuera del sistema).
+ */
+export type EstadoDevolucion = 'pendiente' | 'hecha' | 'retenida';
+export const ESTADOS_DEVOLUCION: readonly EstadoDevolucion[] = ['pendiente', 'hecha', 'retenida'];
+
+/**
+ * La variante de las alertas `REEMBOLSADO_FUERA` y `SIN_CONCILIAR` que vienen de una devolución: `devolucion:<id>` (47 caracteres, ≤ 60).
+ * Review #96 (RC-2): `alertar` deduplica por (pago, tipo, variante) aunque la alerta ya esté resuelta; con una variante fija, la 2.ª
+ * devolución retenida o atorada del mismo pago quedaría en silencio. Las de `REEMBOLSO_FALLIDO` llevan el id solo (como antes). La de
+ * `CONTRACARGO` sigue a nivel pago (su estado o evento): un contracargo es del cargo, no de la devolución, y una alerta por cargo basta.
+ */
+export function varianteDevolucion(id: string): string {
+  return `devolucion:${id}`;
+}
+
+/**
+ * Qué hace el barrido con una devolución `pendiente`, según el GET del cargo (antes de cualquier POST):
+ * - contracargo (`chargeback_*`): se retiene con alerta `CONTRACARGO`; nunca `/refund` (B1: el banco ya movió el dinero);
+ * - review #96 (RC-1, Q3): si ya hay devoluciones hechas sobre el cargo y un `/refund` anterior de esta falló (o dio timeout), se retiene
+ *   con alerta `REEMBOLSO_FALLIDO` (variante = id): `refund.amount` puede ser solo el último parcial y no distingue si ese POST se aplicó;
+ *   otro POST podría devolver dos veces. Un 2.º parcial rechazado también se resuelve fuera, no se reintenta;
+ * - lo reembolsado en Openpay = lo ya hecho por keyloop: no se ha devuelto, `/refund` con `amount`;
+ * - = lo hecho + esta devolución (y no hay otra pendiente del mismo pago): ya se reflejó (un `/refund` anterior respondió tarde), `hecha`;
+ * - cualquier otra cosa (un reembolso de fuera, un monto que no cuadra, sin `refund.amount`, un cargo que no está `completed`): se retiene
+ *   con alerta `REEMBOLSADO_FUERA` (variante `devolucion:<id>`); la oficina lo resuelve fuera.
+ */
+export type DecisionDevolucion =
+  | { tipo: 'reembolsar' }
+  | { tipo: 'hecha' }
+  | { tipo: 'retener'; alerta: 'CONTRACARGO' | 'REEMBOLSADO_FUERA' | 'REEMBOLSO_FALLIDO'; variante: string };
+
+export function decidirDevolucion(
+  d: { id: string; montoCentavos: number; hechasCentavos: number; otrasPendientes: boolean; intentos: number },
+  c: Pick<CargoVisto, 'estado' | 'reembolsado'> & Partial<Pick<CargoVisto, 'reembolsadoCentavos'>>,
+): DecisionDevolucion {
+  if (enContracargo(c)) return { tipo: 'retener', alerta: 'CONTRACARGO', variante: varianteContracargo(c.estado) };
+  if (d.hechasCentavos > 0 && d.intentos > 0) return { tipo: 'retener', alerta: 'REEMBOLSO_FALLIDO', variante: d.id };
+  const reembolsado = c.reembolsado || c.estado === 'refunded';
+  const visto = !reembolsado ? 0 : typeof c.reembolsadoCentavos === 'number' ? c.reembolsadoCentavos : null;
+  const fuera = { tipo: 'retener', alerta: 'REEMBOLSADO_FUERA', variante: varianteDevolucion(d.id) } as const;
+  if (!reembolsado && c.estado !== 'completed') return fuera;
+  if (visto === d.hechasCentavos) return { tipo: 'reembolsar' };
+  if (visto === d.hechasCentavos + d.montoCentavos && !d.otrasPendientes) return { tipo: 'hecha' };
+  return fuera;
 }

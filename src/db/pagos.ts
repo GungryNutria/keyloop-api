@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import type { SesionResidente } from '../comun/sesion';
-import { transicion, type EstadoPago, type EventoPago, type TipoAlertaPago } from '../core/pago-en-linea';
+import { transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type TipoAlertaPago } from '../core/pago-en-linea';
+import type { CargoEnLinea } from '../core/reembolso';
 import { conContexto } from './contexto';
 import { ContextoSolicitud } from './contexto-solicitud';
 import { candadoDeSesion } from './tarea';
@@ -114,6 +115,60 @@ export interface PagoAConfirmar extends PagoEnLinea {
    * `/refund` y el barrido lo consulta a lo más una vez al día (`tocaRetenido`).
    */
   retenido: boolean;
+  /**
+   * T-0 019 (R5/R6): lo que keyloop ya devolvió o está devolviendo a la tarjeta por suspensión (devoluciones `pendiente` + `hecha`). Un
+   * `charge.refunded` por eso no es un reembolso de fuera.
+   */
+  devueltoCentavos: number;
+}
+
+/** T-0 019: una devolución a la tarjeta por suspensión, para registrarla al aprobar (rol `pasarela`). */
+export interface NuevaDevolucion {
+  empresaId: string;
+  privadaId: string;
+  solicitudId: string;
+  pagoId: string;
+  ticketId: string;
+  montoCentavos: number;
+  sugeridoCentavos: number;
+  solicitadoPor: string;
+  autorizoPor: string;
+}
+
+/** T-0 019: una devolución pendiente que ve el barrido (`pagos_devoluciones_por_hacer`). */
+export interface DevolucionPorHacer {
+  devolucionId: string;
+  pagoId: string;
+  empresaId: string;
+  privadaId: string;
+}
+
+/** T-0 019: la devolución bajo FOR UPDATE (después del de su pago), con lo que decide el barrido. */
+export interface DevolucionADevolver {
+  id: string;
+  pagoId: string;
+  ticketId: string;
+  solicitudId: string;
+  cargoId: string | null;
+  totalCentavos: number;
+  montoCentavos: number;
+  estado: EstadoDevolucion;
+  intentos: number;
+  estadoDesde: Date;
+  actualizadoEn: Date;
+  ahora: Date;
+  /** Σ de las otras devoluciones `hecha` del mismo pago (lo que Openpay ya debería reflejar). */
+  hechasCentavos: number;
+  /** Hay otra devolución `pendiente` del mismo pago: un reembolso en Openpay que no cuadra con lo hecho ya no es atribuible. */
+  otrasPendientes: boolean;
+}
+
+/** Lo que cambia el barrido en una devolución (el estado, o un intento fallido que suma uno). */
+export interface CambiosDevolucion {
+  estado?: 'hecha' | 'retenida';
+  motivo?: string;
+  reembolsoId?: string | null;
+  error?: string;
 }
 
 const COLUMNAS = `id, empresa_id, privada_id, titular_id, unidad_id, estado, total_centavos::text AS total_centavos, cargo_id, url_pago, ticket_id, expira_en, creado_en`;
@@ -193,14 +248,20 @@ export class PagosDb {
    * toma la privada FOR SHARE, el titular, la casa y los TAGs (orden global de candados en `AGENTS.md`).
    */
   async paraConfirmar(m: EntityManager, id: string): Promise<PagoAConfirmar | null> {
-    const [f]: (Fila & { borrador: unknown; consultado_en: Date | null; reembolso_intentos: number; actualizado_en: Date; ahora: Date; retenido: boolean })[] = await m.query(
+    const [f]: (Fila & { borrador: unknown; consultado_en: Date | null; reembolso_intentos: number; actualizado_en: Date; ahora: Date; retenido: boolean; devuelto: string })[] = await m.query(
       `SELECT ${COLUMNAS}, borrador, consultado_en, reembolso_intentos, actualizado_en, now() AS ahora,
               EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id
-                        AND (a.tipo = 'CONTRACARGO' OR (a.tipo = 'REEMBOLSADO_FUERA' AND a.variante = 'parcial'))) AS retenido
+                        AND (a.tipo = 'CONTRACARGO' OR (a.tipo = 'REEMBOLSADO_FUERA' AND a.variante = 'parcial'))) AS retenido,
+              (SELECT coalesce(sum(d.monto_centavos), 0) FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado IN ('pendiente', 'hecha'))::text AS devuelto
          FROM pagos_en_linea p WHERE p.id = $1 FOR UPDATE OF p`,
       [id],
     );
-    return f ? { ...aPago(f), borrador: f.borrador, consultadoEn: f.consultado_en, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en, ahora: f.ahora, retenido: f.retenido === true } : null;
+    return f
+      ? {
+        ...aPago(f), borrador: f.borrador, consultadoEn: f.consultado_en, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en, ahora: f.ahora,
+        retenido: f.retenido === true, devueltoCentavos: Number(f.devuelto),
+      }
+      : null;
   }
 
   /** S9: marca la consulta a la pasarela (el freno) sin cambiar el estado. */
@@ -399,6 +460,93 @@ export class PagosDb {
       [ticketId],
     );
     return f ? { id: f.id, estado: f.estado, totalCentavos: Number(f.total_centavos), cargoId: f.cargo_id } : null;
+  }
+
+  /**
+   * T-0 019: los pagos en línea de esos tickets, FOR UPDATE por `creado_en` (con el rol `pasarela`). La aprobación de una suspensión los
+   * toma antes que la privada (orden de candados del pago en línea en `AGENTS.md`): dos devoluciones al mismo cargo, una anulación o el
+   * barrido sobre ese pago se serializan aquí. Devuelve sus ids.
+   */
+  async bloquearPagosDeTickets(m: EntityManager, privadaId: string, ticketIds: readonly string[]): Promise<string[]> {
+    if (ticketIds.length === 0) return [];
+    const filas: { id: string }[] = await m.query(
+      'SELECT id FROM pagos_en_linea WHERE privada_id = $1 AND ticket_id = ANY($2::uuid[]) ORDER BY creado_en, id FOR UPDATE',
+      [privadaId, ticketIds],
+    );
+    return filas.map((f) => f.id);
+  }
+
+  /**
+   * T-0 019: el pago en línea de cada ticket, con su total, lo ya devuelto (devoluciones `pendiente` + `hecha`) y si está retenido: con
+   * alerta `CONTRACARGO` o `REEMBOLSADO_FUERA`, con una devolución previa `retenida`, o el pago ya no está `aplicado`. Sin bloqueos (al
+   * aprobar, los pagos ya están bloqueados).
+   */
+  async cargosEnLinea(m: EntityManager, privadaId: string, ticketIds: readonly string[]): Promise<CargoEnLinea[]> {
+    if (ticketIds.length === 0) return [];
+    const filas: { id: string; ticket_id: string; estado: EstadoPago; total: string; devuelto: string; alerta: boolean; retenida: boolean }[] = await m.query(
+      `SELECT p.id, p.ticket_id, p.estado, p.total_centavos::text AS total,
+              (SELECT coalesce(sum(d.monto_centavos), 0) FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado IN ('pendiente', 'hecha'))::text AS devuelto,
+              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id AND a.tipo IN ('CONTRACARGO', 'REEMBOLSADO_FUERA')) AS alerta,
+              EXISTS (SELECT 1 FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado = 'retenida') AS retenida
+         FROM pagos_en_linea p WHERE p.privada_id = $1 AND p.ticket_id = ANY($2::uuid[]) ORDER BY p.creado_en, p.id`,
+      [privadaId, ticketIds],
+    );
+    return filas.map((f) => ({
+      ticketId: f.ticket_id, pagoId: f.id, totalCentavos: Number(f.total), devueltoCentavos: Number(f.devuelto),
+      retenido: f.alerta === true || f.retenida === true || f.estado !== 'aplicado',
+    }));
+  }
+
+  /** T-0 019: registra la devolución `pendiente` (solo el rol `pasarela`; el `/refund` lo hace el barrido). Devuelve su id. */
+  async insertarDevolucion(m: EntityManager, d: NuevaDevolucion): Promise<string> {
+    const [f]: { id: string }[] = await m.query(
+      `INSERT INTO pagos_en_linea_devoluciones (empresa_id, privada_id, solicitud_id, pago_id, ticket_id, monto_centavos, sugerido_centavos, solicitado_por, autorizo_por)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [d.empresaId, d.privadaId, d.solicitudId, d.pagoId, d.ticketId, d.montoCentavos, d.sugeridoCentavos, d.solicitadoPor, d.autorizoPor],
+    );
+    return f.id;
+  }
+
+  /** T-0 019: las devoluciones pendientes de todas las privadas (el barrido no tiene privada). */
+  async devolucionesPorHacer(): Promise<DevolucionPorHacer[]> {
+    const filas: { devolucion_id: string; pago_id: string; empresa_id: string; privada_id: string }[] = await this.ds.query('SELECT * FROM pagos_devoluciones_por_hacer()');
+    return filas.map((f) => ({ devolucionId: f.devolucion_id, pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id }));
+  }
+
+  /** T-0 019: el pago FOR UPDATE y luego la devolución FOR UPDATE (el mismo orden que la aprobación), con lo que decide el barrido. */
+  async paraDevolver(m: EntityManager, id: string): Promise<DevolucionADevolver | null> {
+    const [pago]: { id: string; cargo_id: string | null; total: string }[] = await m.query(
+      'SELECT p.id, p.cargo_id, p.total_centavos::text AS total FROM pagos_en_linea p WHERE p.id = (SELECT pago_id FROM pagos_en_linea_devoluciones WHERE id = $1) FOR UPDATE OF p',
+      [id],
+    );
+    if (!pago) return null;
+    const [f]: {
+      id: string; ticket_id: string; solicitud_id: string; monto: string; estado: EstadoDevolucion; intentos: number; estado_desde: Date; actualizado_en: Date; ahora: Date;
+      hechas: string; otras: boolean;
+    }[] = await m.query(
+      `SELECT d.id, d.ticket_id, d.solicitud_id, d.monto_centavos::text AS monto, d.estado, d.intentos, d.estado_desde, d.actualizado_en, now() AS ahora,
+              (SELECT coalesce(sum(o.monto_centavos), 0) FROM pagos_en_linea_devoluciones o WHERE o.pago_id = d.pago_id AND o.id <> d.id AND o.estado = 'hecha')::text AS hechas,
+              EXISTS (SELECT 1 FROM pagos_en_linea_devoluciones o WHERE o.pago_id = d.pago_id AND o.id <> d.id AND o.estado = 'pendiente') AS otras
+         FROM pagos_en_linea_devoluciones d WHERE d.id = $1 FOR UPDATE OF d`,
+      [id],
+    );
+    return {
+      id: f.id, pagoId: pago.id, ticketId: f.ticket_id, solicitudId: f.solicitud_id, cargoId: pago.cargo_id, totalCentavos: Number(pago.total), montoCentavos: Number(f.monto),
+      estado: f.estado, intentos: f.intentos, estadoDesde: f.estado_desde, actualizadoEn: f.actualizado_en, ahora: f.ahora, hechasCentavos: Number(f.hechas), otrasPendientes: f.otras === true,
+    };
+  }
+
+  /** T-0 019: mueve la devolución (bajo su FOR UPDATE): `hecha` o `retenida`, o un intento fallido (`error`, suma un intento). */
+  async marcarDevolucion(m: EntityManager, id: string, c: CambiosDevolucion): Promise<void> {
+    await m.query(
+      `UPDATE pagos_en_linea_devoluciones SET estado = COALESCE($2, estado), motivo = COALESCE($3, motivo),
+         reembolso_id = CASE WHEN $4 THEN $5 ELSE reembolso_id END, error = CASE WHEN $6::text IS NOT NULL THEN $6 WHEN $2::text = 'hecha' THEN NULL ELSE error END,
+         intentos = intentos + CASE WHEN $6::text IS NOT NULL THEN 1 ELSE 0 END,
+         hecha_en = CASE WHEN $2::text = 'hecha' THEN now() ELSE hecha_en END,
+         estado_desde = CASE WHEN $2::text IS NOT NULL AND $2::text IS DISTINCT FROM estado THEN now() ELSE estado_desde END, actualizado_en = now()
+       WHERE id = $1`,
+      [id, c.estado ?? null, c.motivo ?? null, 'reembolsoId' in c, c.reembolsoId ?? null, c.error ?? null],
+    );
   }
 
   /** La bitácora del intento, firmada por la cuenta del residente (`bitacora_autor_ck`). */

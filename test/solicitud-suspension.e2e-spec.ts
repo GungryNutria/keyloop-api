@@ -62,8 +62,8 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
     expect(r.status).toBe(201);
     solAna = r.body.solicitudId;
     expect(r.body.sugerido).toEqual({
-      desde: '2027-01', hasta: '2027-04', meses: 4, mesesSinTicket: 0, centavos: 36_000,
-      desglose: [{ ticketId: t1.id, folio: t1.folio, en: expect.any(String), tipo: 'mensual', desde: '2027-01', hasta: '2027-04', meses: 4, porMesCentavos: 9_000, subtotalCentavos: 36_000 }],
+      desde: '2027-01', hasta: '2027-04', meses: 4, mesesSinTicket: 0, centavos: 36_000, cajaCentavos: 36_000, enLineaCentavos: 0,
+      desglose: [{ ticketId: t1.id, folio: t1.folio, en: expect.any(String), tipo: 'mensual', metodo: 'efectivo', retenido: false, desde: '2027-01', hasta: '2027-04', meses: 4, porMesCentavos: 9_000, subtotalCentavos: 36_000 }],
     });
     const otra = await x.solicitar('super.norte', x.tag('10000003'), 'otra');
     expect([otra.status, otra.body.codigo]).toEqual([409, 'SOLICITUD_PENDIENTE']);
@@ -117,7 +117,7 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
 
   it('AC-5: con sugerido > 0 hay que decidir (REEMBOLSO_REQUERIDO); tope en el sugerido (REEMBOLSO_EXCEDE); método obligatorio; no escribe nada', async () => {
     const sin = await x.aprobar('super.norte', solAna);
-    expect([sin.status, sin.body.codigo, sin.body.detalles]).toEqual([422, 'REEMBOLSO_REQUERIDO', { sugeridoCentavos: 36_000 }]);
+    expect([sin.status, sin.body.codigo, sin.body.detalles]).toEqual([422, 'REEMBOLSO_REQUERIDO', { sugeridoCentavos: 36_000, cajaCentavos: 36_000, enLineaCentavos: 0 }]);
     const excede = await x.aprobar('super.norte', solAna, x.reembolso(36_001, 36_000, 'efectivo'));
     expect([excede.status, excede.body.codigo, excede.body.detalles]).toEqual([422, 'REEMBOLSO_EXCEDE', { maximoCentavos: 36_000 }]);
     const sinMetodo = await x.aprobar('super.norte', solAna, x.reembolso(1_000, 36_000));
