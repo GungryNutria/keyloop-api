@@ -88,17 +88,17 @@ export class PagosPanelService {
     const porPago = new Map<string, AlertaPagoDto[]>();
     for (const a of alertas) porPago.set(a.pago_id, [...(porPago.get(a.pago_id) ?? []), aAlerta(a)]);
     // T-0 019: las devoluciones a la tarjeta por suspensión de cada pago.
-    const devoluciones: { id: string; pago_id: string; solicitud_id: string; monto: string; estado: EstadoDevolucion; motivo: string | null; intentos: number; error: string | null; creado_en: Date; hecha_en: Date | null }[] =
+    const devoluciones: { id: string; pago_id: string; solicitud_id: string; ticket_id: string; folio: string | null; monto: string; estado: EstadoDevolucion; motivo: string | null; intentos: number; error: string | null; creado_en: Date; hecha_en: Date | null }[] =
       ids.length > 0
         ? await m.query(
-          `SELECT id, pago_id, solicitud_id, monto_centavos::text AS monto, estado, motivo, intentos, error, creado_en, hecha_en
-             FROM pagos_en_linea_devoluciones WHERE pago_id = ANY($1::uuid[]) ORDER BY creado_en, id`,
+          `SELECT d.id, d.pago_id, d.solicitud_id, d.ticket_id, k.folio::text AS folio, d.monto_centavos::text AS monto, d.estado, d.motivo, d.intentos, d.error, d.creado_en, d.hecha_en
+             FROM pagos_en_linea_devoluciones d JOIN tickets k ON k.id = d.ticket_id WHERE d.pago_id = ANY($1::uuid[]) ORDER BY d.creado_en, d.id`,
           [ids],
         )
         : [];
     const devolucionesDe = (pagoId: string): DevolucionPagoPanelDto[] =>
       devoluciones.filter((d) => d.pago_id === pagoId).map((d) => ({
-        id: d.id, solicitudId: d.solicitud_id, montoCentavos: Number(d.monto), estado: d.estado, motivo: d.motivo, intentos: d.intentos, error: d.error,
+        id: d.id, solicitudId: d.solicitud_id, ticketId: d.ticket_id, ticketFolio: d.folio === null ? null : Number(d.folio), montoCentavos: Number(d.monto), estado: d.estado, motivo: d.motivo, intentos: d.intentos, error: d.error,
         creadaEn: d.creado_en.toISOString(), hechaEn: d.hecha_en?.toISOString() ?? null,
       }));
 

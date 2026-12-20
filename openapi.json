@@ -7880,6 +7880,16 @@
       "DesgloseReembolsoDto": {
         "type": "object",
         "properties": {
+          "motivoRetenido": {
+            "nullable": true,
+            "enum": [
+              "contracargo",
+              "reembolsado_fuera",
+              "devolucion_retenida",
+              "pago_no_aplicado"
+            ],
+            "type": "string"
+          },
           "ticketId": {
             "type": "string"
           },
@@ -7928,6 +7938,7 @@
           }
         },
         "required": [
+          "motivoRetenido",
           "ticketId",
           "folio",
           "en",
@@ -8221,6 +8232,10 @@
           "ticketId": {
             "type": "string"
           },
+          "ticketFolio": {
+            "type": "number",
+            "nullable": true
+          },
           "montoCentavos": {
             "type": "number"
           },
@@ -8251,6 +8266,7 @@
           "id",
           "pagoId",
           "ticketId",
+          "ticketFolio",
           "montoCentavos",
           "sugeridoCentavos",
           "estado",
@@ -12429,6 +12445,13 @@
           "solicitudId": {
             "type": "string"
           },
+          "ticketId": {
+            "type": "string"
+          },
+          "ticketFolio": {
+            "type": "number",
+            "nullable": true
+          },
           "montoCentavos": {
             "type": "number"
           },
@@ -12455,6 +12478,8 @@
           "estado",
           "id",
           "solicitudId",
+          "ticketId",
+          "ticketFolio",
           "montoCentavos",
           "motivo",
           "intentos",

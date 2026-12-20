@@ -399,17 +399,18 @@ export class SolicitudesService {
       });
     }
     // T-0 019: las devoluciones a la tarjeta de las suspensiones aprobadas.
-    const devoluciones: { id: string; solicitud_id: string; pago_id: string; ticket_id: string; monto: string; sugerido: string; estado: DevolucionEnLineaSolicitudDto['estado']; motivo: string | null; creado_en: Date; hecha_en: Date | null }[] =
+    const devoluciones: { id: string; solicitud_id: string; pago_id: string; ticket_id: string; folio: string | null; monto: string; sugerido: string; estado: DevolucionEnLineaSolicitudDto['estado']; motivo: string | null; creado_en: Date; hecha_en: Date | null }[] =
       suspensiones.some((f) => f.estado === 'aprobada')
         ? await this.m.query(
-          `SELECT id, solicitud_id, pago_id, ticket_id, monto_centavos::text AS monto, sugerido_centavos::text AS sugerido, estado, motivo, creado_en, hecha_en
-             FROM pagos_en_linea_devoluciones WHERE privada_id = $1 AND solicitud_id = ANY($2::uuid[]) ORDER BY creado_en, id`,
+          `SELECT d.id, d.solicitud_id, d.pago_id, d.ticket_id, k.folio::text AS folio, d.monto_centavos::text AS monto, d.sugerido_centavos::text AS sugerido, d.estado, d.motivo,
+                  d.creado_en, d.hecha_en
+             FROM pagos_en_linea_devoluciones d JOIN tickets k ON k.id = d.ticket_id WHERE d.privada_id = $1 AND d.solicitud_id = ANY($2::uuid[]) ORDER BY d.creado_en, d.id`,
           [this.privadaId, suspensiones.map((f) => f.id)],
         )
         : [];
     const devolucionesDe = (f: Solicitud): DevolucionEnLineaSolicitudDto[] =>
       devoluciones.filter((d) => d.solicitud_id === f.id).map((d) => ({
-        id: d.id, pagoId: d.pago_id, ticketId: d.ticket_id, montoCentavos: Number(d.monto), sugeridoCentavos: Number(d.sugerido), estado: d.estado, motivo: d.motivo,
+        id: d.id, pagoId: d.pago_id, ticketId: d.ticket_id, ticketFolio: d.folio === null ? null : Number(d.folio), montoCentavos: Number(d.monto), sugeridoCentavos: Number(d.sugerido), estado: d.estado, motivo: d.motivo,
         en: d.creado_en.toISOString(), hechaEn: d.hecha_en?.toISOString() ?? null,
       }));
     const reembolso = (f: Solicitud): SolicitudDto['reembolso'] => {

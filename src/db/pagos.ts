@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import type { SesionResidente } from '../comun/sesion';
 import { transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type TipoAlertaPago } from '../core/pago-en-linea';
-import type { CargoEnLinea } from '../core/reembolso';
+import { motivoRetenido, type CargoEnLinea } from '../core/reembolso';
 import { conContexto } from './contexto';
 import { ContextoSolicitud } from './contexto-solicitud';
 import { candadoDeSesion } from './tarea';
@@ -483,18 +483,19 @@ export class PagosDb {
    */
   async cargosEnLinea(m: EntityManager, privadaId: string, ticketIds: readonly string[]): Promise<CargoEnLinea[]> {
     if (ticketIds.length === 0) return [];
-    const filas: { id: string; ticket_id: string; estado: EstadoPago; total: string; devuelto: string; alerta: boolean; retenida: boolean }[] = await m.query(
+    const filas: { id: string; ticket_id: string; estado: EstadoPago; total: string; devuelto: string; contracargo: boolean; fuera: boolean; retenida: boolean }[] = await m.query(
       `SELECT p.id, p.ticket_id, p.estado, p.total_centavos::text AS total,
               (SELECT coalesce(sum(d.monto_centavos), 0) FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado IN ('pendiente', 'hecha'))::text AS devuelto,
-              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id AND a.tipo IN ('CONTRACARGO', 'REEMBOLSADO_FUERA')) AS alerta,
+              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id AND a.tipo = 'CONTRACARGO') AS contracargo,
+              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id AND a.tipo = 'REEMBOLSADO_FUERA') AS fuera,
               EXISTS (SELECT 1 FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado = 'retenida') AS retenida
          FROM pagos_en_linea p WHERE p.privada_id = $1 AND p.ticket_id = ANY($2::uuid[]) ORDER BY p.creado_en, p.id`,
       [privadaId, ticketIds],
     );
-    return filas.map((f) => ({
-      ticketId: f.ticket_id, pagoId: f.id, totalCentavos: Number(f.total), devueltoCentavos: Number(f.devuelto),
-      retenido: f.alerta === true || f.retenida === true || f.estado !== 'aplicado',
-    }));
+    return filas.map((f) => {
+      const motivo = motivoRetenido(f);
+      return { ticketId: f.ticket_id, pagoId: f.id, totalCentavos: Number(f.total), devueltoCentavos: Number(f.devuelto), retenido: motivo !== null, motivoRetenido: motivo };
+    });
   }
 
   /** T-0 019: registra la devolución `pendiente` (solo el rol `pasarela`; el `/refund` lo hace el barrido). Devuelve su id. */

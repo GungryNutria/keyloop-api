@@ -1,5 +1,5 @@
 import { ErrorNegocio } from './errores';
-import { decidirReembolso, pagadoPorMes, partirSugerido, repartirEnLinea, sugerirReembolso, type CargoEnLinea, type RenglonReembolsable, type TicketReembolsable } from './reembolso';
+import { decidirReembolso, motivoRetenido, pagadoPorMes, partirSugerido, repartirEnLinea, sugerirReembolso, type CargoEnLinea, type RenglonReembolsable, type TicketReembolsable } from './reembolso';
 
 const falla = (f: () => unknown): ErrorNegocio => {
   try {
@@ -203,6 +203,32 @@ describe('devoluciones en línea: sugerido partido, tope por cargo y reparto LIF
     expect([p.cajaCentavos, p.enLineaCentavos, p.centavos]).toEqual([9_000, 0, 9_000]);
     expect(p.desglose.map((d) => [d.ticketId, d.retenido])).toEqual([['kA', true], ['kE', false], ['kB', true]]);
     expect(() => partirSugerido(base(), [kA, kE], [])).toThrow(RangeError);
+  });
+
+  it('motivoRetenido(banderas): prioridad contracargo > reembolsado_fuera > devolucion_retenida > pago_no_aplicado; aplicado sin nada, null', () => {
+    const f = (contracargo: boolean, fuera: boolean, retenida: boolean, estado = 'aplicado') => ({ contracargo, fuera, retenida, estado });
+    const casos: [ReturnType<typeof f>, ReturnType<typeof motivoRetenido>][] = [
+      [f(false, false, false), null],
+      [f(true, false, false), 'contracargo'],
+      [f(false, true, false), 'reembolsado_fuera'],
+      [f(false, false, true), 'devolucion_retenida'],
+      [f(false, false, false, 'por_reembolsar'), 'pago_no_aplicado'],
+      [f(false, false, false, 'reembolsado'), 'pago_no_aplicado'],
+      [f(true, true, false), 'contracargo'],
+      [f(true, false, true), 'contracargo'],
+      [f(true, true, true, 'reembolsado'), 'contracargo'],
+      [f(false, true, true), 'reembolsado_fuera'],
+      [f(false, true, false, 'por_reembolsar'), 'reembolsado_fuera'],
+      [f(false, false, true, 'por_reembolsar'), 'devolucion_retenida'],
+    ];
+    for (const [banderas, esperado] of casos) expect([banderas, motivoRetenido(banderas)]).toEqual([banderas, esperado]);
+  });
+
+  it('motivoRetenido: el del cargo; sin cargo o sin motivo, pago_no_aplicado; nulo si no está retenido (y en caja)', () => {
+    const p = partirSugerido(base(), tickets, [cargo({ ticketId: 'kA', pagoId: 'pA', retenido: true, motivoRetenido: 'contracargo' })]);
+    expect(p.desglose.map((d) => [d.ticketId, d.retenido, d.motivoRetenido])).toEqual([['kA', true, 'contracargo'], ['kE', false, null], ['kB', true, 'pago_no_aplicado']]);
+    const q = partirSugerido(base(), tickets, [cargo({ ticketId: 'kA', pagoId: 'pA', retenido: true }), pB]);
+    expect(q.desglose.map((d) => d.motivoRetenido)).toEqual(['pago_no_aplicado', null, null]);
   });
 
   it('reparto LIFO por mes: primero el último mes (pago B), luego hacia atrás; cada cargo hasta su tope', () => {

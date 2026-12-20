@@ -184,12 +184,36 @@ export interface CargoEnLinea {
   devueltoCentavos: Centavos;
   /** Contracargo, reembolso fuera de keyloop, una devolución previa retenida o el pago ya no está aplicado: esa parte va en 0. */
   retenido: boolean;
+  /** Por qué está retenido (el primero que aplique, en ese orden); nulo si no lo está. Sin él, un retenido cuenta como `pago_no_aplicado`. */
+  motivoRetenido?: MotivoRetenido | null;
+}
+
+/**
+ * Por qué la parte en línea de un ticket no se devuelve por el sistema: el cargo tiene un contracargo, un reembolso fuera de keyloop, una
+ * devolución previa retenida, o el pago no está `aplicado` (o no se encontró).
+ */
+export type MotivoRetenido = 'contracargo' | 'reembolsado_fuera' | 'devolucion_retenida' | 'pago_no_aplicado';
+export const MOTIVOS_RETENIDO: readonly MotivoRetenido[] = ['contracargo', 'reembolsado_fuera', 'devolucion_retenida', 'pago_no_aplicado'];
+
+/**
+ * Por qué un cargo en línea está retenido, a partir de sus banderas (`PagosDb.cargosEnLinea`): gana el primero que aplique en el orden de
+ * `MOTIVOS_RETENIDO` (una alerta `CONTRACARGO`, una `REEMBOLSADO_FUERA`, una devolución previa retenida, el pago no `aplicado`); nulo si
+ * ninguno.
+ */
+export function motivoRetenido(f: { contracargo: boolean; fuera: boolean; retenida: boolean; estado: string }): MotivoRetenido | null {
+  if (f.contracargo) return 'contracargo';
+  if (f.fuera) return 'reembolsado_fuera';
+  if (f.retenida) return 'devolucion_retenida';
+  if (f.estado !== 'aplicado') return 'pago_no_aplicado';
+  return null;
 }
 
 export interface DesglosePartido extends DesgloseReembolso {
   metodo: Metodo;
   /** Solo en `en_linea`: la parte no se devuelve por el sistema (vale 0 en `enLineaCentavos`). */
   retenido: boolean;
+  /** Por qué está retenido; nulo si no lo está. */
+  motivoRetenido: MotivoRetenido | null;
 }
 
 /** El tope de lo que se puede devolver a un cargo: min(Σ de sus renglones no retenidos, total del pago − lo ya devuelto). */
@@ -216,7 +240,8 @@ export function partirSugerido(s: SugeridoReembolso, tickets: readonly TicketRee
     const metodo = tickets.find((t) => t.id === d.ticketId)?.metodo;
     if (!metodo) throw new RangeError(`El ticket ${d.ticketId} del desglose no está entre los tickets.`);
     const cargo = metodo === 'en_linea' ? cargos.find((c) => c.ticketId === d.ticketId) : undefined;
-    return { ...d, metodo, retenido: metodo === 'en_linea' && (!cargo || cargo.retenido) };
+    const retenido = metodo === 'en_linea' && (!cargo || cargo.retenido);
+    return { ...d, metodo, retenido, motivoRetenido: retenido ? (cargo?.motivoRetenido ?? 'pago_no_aplicado') : null };
   });
   const caja = desglose.filter((d) => d.metodo !== 'en_linea').reduce((x, d) => x + d.subtotalCentavos, 0);
   const porCargo: TopeEnLinea[] = [];
