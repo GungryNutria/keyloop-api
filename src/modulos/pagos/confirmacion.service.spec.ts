@@ -12,6 +12,13 @@ import { BarridoPagos } from './barrido';
 import { conflictoDeCobro, ConfirmacionPagos } from './confirmacion.service';
 
 const PAGO = '6f1c1a2e-0000-4000-8000-000000000001';
+/**
+ * Spec 020 F2, T-2b (review #93): producción con las llaves pero el Pagar apagado (`pagar = false`, términos en borrador). `pagar` solo
+ * corta ofrecer y crear pagos: confirmar, aplicar, reembolsar y el barrido siguen con el modo (S1: nunca se cortan las confirmaciones).
+ */
+const SIN_PAGAR = {
+  pagosEnLinea: { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: ['a'.repeat(64)] }, pagar: false },
+} as unknown as Config;
 
 describe('confirmación del pago en línea: conflictos del cobro (T-3)', () => {
   it('las reglas de negocio y los 404/409/422 del cobro son conflicto (se reembolsa); lo demás se propaga', () => {
@@ -30,7 +37,7 @@ describe('confirmación del pago en línea: el webhook solo usa el tipo y los id
   const ubicar = jest.fn();
   const comoPasarela = jest.fn();
   const pasarela = { consultarCargo: jest.fn(), buscarCargoPorOrden: jest.fn(), reembolsar: jest.fn(), crearCargo: jest.fn() };
-  const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null } } as unknown as Config;
+  const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
   const servicio = (c = config) => new ConfirmacionPagos({ ubicarPorCargo: ubicar, comoPasarela } as unknown as PagosDb, {} as ContextoSolicitud, {} as CobroService, pasarela as unknown as PasarelaPagos, c);
   let log: jest.SpyInstance;
 
@@ -63,7 +70,7 @@ describe('confirmación del pago en línea: el webhook solo usa el tipo y los id
   });
 
   it('con el modo apagado confirmar no hace nada (no hay llaves)', async () => {
-    const apagado = { pagosEnLinea: { modo: 'apagado', openpay: null, webhook: null } } as unknown as Config;
+    const apagado = { pagosEnLinea: { modo: 'apagado', openpay: null, webhook: null, pagar: false } } as unknown as Config;
     expect(await servicio(apagado).confirmar({ pagoId: PAGO, empresaId: 'e', privadaId: 'p' }, 'barrido')).toBe('apagado');
     expect(comoPasarela).not.toHaveBeenCalled();
   });
@@ -75,7 +82,7 @@ describe('confirmación del pago en línea: decisiones bajo el FOR UPDATE (revie
     id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, totalCentavos: 36000, cargoId: 'tr1', urlPago: null, ticketId: null,
     expiraEn: ahora, creadoEn: ahora, borrador: {}, consultadoEn: null, reembolsoIntentos: 0, actualizadoEn: ahora, ahora,
   };
-  const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null } } as unknown as Config;
+  const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
   const armar = (pago: object) => {
     const db = { comoPasarela: (_c: unknown, fn: (m: unknown) => unknown) => fn({}), paraConfirmar: jest.fn().mockResolvedValue(pago), marcarConsultado: jest.fn(), pasar: jest.fn() };
     const pasarela = { consultarCargo: jest.fn(), buscarCargoPorOrden: jest.fn(), reembolsar: jest.fn(), crearCargo: jest.fn() };
@@ -133,11 +140,11 @@ describe('confirmación del pago en línea: decisiones bajo el FOR UPDATE (revie
 describe('confirmación del pago en línea con el falso de la pasarela (T-3)', () => {
   const ahora = new Date();
   const ctxPago = { pagoId: PAGO, empresaId: 'e', privadaId: 'p' };
-  const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null } } as unknown as Config;
+  const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
   const cargoRemoto = (cambios: Partial<CargoConsultado> = {}): CargoConsultado => ({
     id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, ...cambios,
   });
-  const armar = (pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date }) => {
+  const armar = (pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date }, c: Config = config) => {
     const f = openpayFalso();
     const fila = {
       id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, totalCentavos: 36000, cargoId: 'tr1' as string | null, urlPago: null, ticketId: null,
@@ -162,7 +169,7 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     const cobro = { crear: jest.fn().mockResolvedValue({ id: 'ticket-1', folio: 7 }) };
     const contexto = { ejecutarAutorSistema: jest.fn((_m: unknown, _c: unknown, fn: () => unknown) => fn()) };
     f.durante = async (op, id) => void orden.push(`${op}:${id}`);
-    const s = new ConfirmacionPagos(db as unknown as PagosDb, contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, f.pasarela, config);
+    const s = new ConfirmacionPagos(db as unknown as PagosDb, contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, f.pasarela, c);
     return { s, f, db, fila, eventos, orden, cobro, contexto };
   };
   let silencio: jest.SpyInstance[];
@@ -199,6 +206,24 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     expect([u.cobro.crear.mock.calls.length, u.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'MONTO_DISTINTO' }]]);
   });
 
+  it('T-2b: con el Pagar apagado (`pagar = false`, producción con términos en borrador) se consulta y se aplica igual, y un conflicto se reembolsa', async () => {
+    const t = armar({ estado: 'pendiente' }, SIN_PAGAR);
+    t.f.remotos.set('tr1', cargoRemoto());
+    expect(await t.s.confirmar(ctxPago, 'webhook')).toBe('aplicado');
+    expect([t.orden, t.fila.estado, t.cobro.crear.mock.calls.length]).toEqual([['consultar:tr1'], 'aplicado', 1]);
+    // El webhook también: lo ubica, consulta y aplica.
+    const w = armar({ estado: 'pendiente' }, SIN_PAGAR);
+    w.f.remotos.set('tr1', cargoRemoto());
+    await w.s.notificacion({ type: 'charge.succeeded', transaction: { id: 'tr1', order_id: PAGO } });
+    expect([w.orden, w.fila.estado]).toEqual([['consultar:tr1'], 'aplicado']);
+    // Conflicto con la caja: por_reembolsar y el /refund sale.
+    const u = armar({ estado: 'pendiente' }, SIN_PAGAR);
+    u.f.remotos.set('tr1', cargoRemoto());
+    u.cobro.crear.mockRejectedValue(new ErrorNegocio('MES_YA_PAGADO', 'ya pagado en caja'));
+    expect(await u.s.confirmar(ctxPago, 'webhook')).toBe('reembolsado');
+    expect([u.orden, u.eventos.map(([e]) => e)]).toEqual([['consultar:tr1', 'reembolsar:tr1'], ['no_aplica', 'reembolsado']]);
+  });
+
   it('M3 (el barrido repite el POST sin GET): un por_reembolsar vencido primero consulta; si Openpay ya lo reembolsó, no hay otro /refund', async () => {
     const viejo = new Date(Date.now() - 3_600_000);
     const t = armar({ estado: 'por_reembolsar', actualizadoEn: viejo });
@@ -214,10 +239,20 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
 });
 
 describe('barrido del pago en línea (T-3)', () => {
+  it('T-2b: con el Pagar apagado (`pagar = false`) no devuelve apagado: toma el candado, lista y concilia cada pago', async () => {
+    const soltar = jest.fn();
+    const pendientes = [{ pagoId: PAGO, empresaId: 'e', privadaId: 'p', estado: 'pendiente', reembolsoIntentos: 0, actualizadoEn: new Date() }];
+    const db = { candadoBarrido: jest.fn().mockResolvedValue({ soltar }), porConciliar: jest.fn().mockResolvedValue(pendientes) };
+    const confirmacion = { confirmar: jest.fn().mockResolvedValue('aplicado') };
+    expect(await new BarridoPagos(db as unknown as PagosDb, confirmacion as unknown as ConfirmacionPagos, SIN_PAGAR).correr()).toEqual({ aplicado: 1 });
+    expect(confirmacion.confirmar).toHaveBeenCalledWith(pendientes[0], 'barrido');
+    expect(soltar).toHaveBeenCalledTimes(1);
+  });
+
   it('con el modo apagado no toma el candado ni lista pagos', async () => {
     const db = { candadoBarrido: jest.fn(), porConciliar: jest.fn() };
     const confirmacion = { confirmar: jest.fn() };
-    const apagado = { pagosEnLinea: { modo: 'apagado', openpay: null, webhook: null } } as unknown as Config;
+    const apagado = { pagosEnLinea: { modo: 'apagado', openpay: null, webhook: null, pagar: false } } as unknown as Config;
     expect(await new BarridoPagos(db as unknown as PagosDb, confirmacion as unknown as ConfirmacionPagos, apagado).correr()).toBe('apagado');
     expect([db.candadoBarrido.mock.calls.length, db.porConciliar.mock.calls.length, confirmacion.confirmar.mock.calls.length]).toEqual([0, 0, 0]);
   });
