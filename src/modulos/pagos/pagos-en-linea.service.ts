@@ -131,10 +131,11 @@ export class PagosEnLineaService {
     const pago = creado.pago;
 
     // (d): el cargo en Openpay, sin ninguna transacción abierta. La URL de regreso sale de APP_ORIGEN, nunca de `Host` (S5).
-    const r = await this.pasarela.crearCargo({
+    // MUTANTE (no mergear): el HTTP dentro de un tramo.
+    const r = await this.db.comoPasarela(ctx, async () => this.pasarela.crearCargo({
       ordenId: pago.id, importe: importePasarela(pago.totalCentavos), descripcion: DESCRIPCION, cliente: { nombre: c.nombre, correo: c.correo },
       urlRegreso: `${this.config.appOrigen}/residente/pagos/${pago.id}`, ipCliente: ip,
-    });
+    }));
 
     // (e): el resultado. Solo un rechazo claro de Openpay (4xx que no sea el 409 de un `order_id` repetido) cierra el intento; lo incierto
     // (timeout, red, 5xx, 409) lo deja en `creando` para que el barrido (T-3) busque el cargo por `order_id`.
