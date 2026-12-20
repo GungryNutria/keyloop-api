@@ -207,7 +207,8 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     expect(await comoApp(residente, insertar, params)).toBe('42501');
     expect(await comoApp(residente, "UPDATE pagos_en_linea SET estado = 'expirado' WHERE id = $1", [pagoId])).toBe(0);
     expect(await comoApp(residente, 'DELETE FROM pagos_en_linea WHERE id = $1', [pagoId])).toBe('42501');
-    expect(await comoApp({ rol: 'pasarela' }, insertar, params)).toBe(1);
+    // La pasarela sí (para Ana, que no tiene un pago abierto: María ya tiene uno y el índice parcial lo impediría con 23505).
+    expect(await comoApp({ rol: 'pasarela' }, insertar, [empresa(), norte(), e.ids.titulares.ana])).toBe(1);
   });
 
   it('R2: un ticket o una bitácora firmados por la pasarela solo los inserta el rol pasarela', async () => {
