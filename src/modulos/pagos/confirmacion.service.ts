@@ -3,7 +3,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsultado, type PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
-import { alertaDeAplicado, decidirConfirmacion, eventoRevisaAplicado, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, urlDePagoValida } from '../../core/pago-en-linea';
+import { alertaDeAplicado, decidirConfirmacion, enContracargo, eventoRevisaAplicado, frenoLibre, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, tocaRetenido, urlDePagoValida, varianteContracargo } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb, type NuevaAlerta, type PagoAConfirmar, type UbicacionPago } from '../../db/pagos';
@@ -106,6 +106,8 @@ export class ConfirmacionPagos {
       // B2 (review #92): el reintento de un reembolso se decide aquí, bajo el FOR UPDATE y con la hora de la base, nunca con la foto del
       // listado del barrido: quien pasó el pago a `por_reembolsar` puede tener su /refund en vuelo, y la espera lo cubre.
       if (p.estado === 'por_reembolsar' && !tocaReembolso(p.reembolsoIntentos, p.actualizadoEn, p.ahora)) return 'en_espera';
+      // B1 (review #95): retenido por un contracargo o un reembolso parcial, se consulta a lo más una vez al día (nunca manda /refund solo).
+      if (p.estado === 'por_reembolsar' && p.retenido && !tocaRetenido(p.consultadoEn, p.ahora)) return 'en_espera';
       // N1: con el freno, un webhook responde 200 sin consultar; el pago lo confirma la consulta en curso, el regreso o el barrido.
       if (origen !== 'barrido' && !frenoLibre(p.consultadoEn, p.ahora)) return 'sin_cambio';
       await this.db.marcarConsultado(m, p.id);
@@ -252,8 +254,19 @@ export class ConfirmacionPagos {
     return this.db.comoPasarela(ctx, async (m) => {
       const p = await this.db.paraConfirmar(m, id);
       if (p?.estado !== 'aplicado') return 'sin_cambio';
-      const nueva = await this.db.alertar(m, { ...ctx, pagoId: id, ...alerta, detalle: { cargoId: cargo.id, estadoCargo: cargo.estado, ticketId: p.ticketId, totalCentavos: p.totalCentavos, ...(evento ? { evento } : {}) } });
+      const nueva = await this.db.alertar(m, { ...ctx, pagoId: id, ...alerta, detalle: { cargoId: cargo.id, estadoCargo: cargo.estado, ticketId: p.ticketId, totalCentavos: p.totalCentavos, ...(evento ? { evento: evento.slice(0, 60) } : {}) } });
       if (nueva) this.log.error(`ALERTA pago ${id}: ${alerta.tipo} ${alerta.variante} sobre un pago aplicado; el ticket no se toca.`);
+      return 'alerta';
+    });
+  }
+
+  /** B1 / R5: la alerta de un `por_reembolsar` retenido, bajo su FOR UPDATE; el pago no cambia de estado ni se manda `/refund`. */
+  private async retener(ctx: { empresaId: string; privadaId: string }, id: string, tipo: 'CONTRACARGO' | 'REEMBOLSADO_FUERA', variante: string, cargo: CargoConsultado): Promise<ResultadoConfirmacion> {
+    return this.db.comoPasarela(ctx, async (m) => {
+      const p = await this.db.paraConfirmar(m, id);
+      if (p?.estado !== 'por_reembolsar') return 'sin_cambio';
+      const detalle = { cargoId: cargo.id, estadoCargo: cargo.estado, ticketId: p.ticketId, totalCentavos: p.totalCentavos, ...(cargo.reembolsadoCentavos != null ? { reembolsadoCentavos: cargo.reembolsadoCentavos } : {}) };
+      if (await this.db.alertar(m, { ...ctx, pagoId: id, tipo, variante, detalle })) this.log.error(`ALERTA pago ${id}: ${tipo} ${variante} con el pago por reembolsar; no se manda /refund.`);
       return 'alerta';
     });
   }
@@ -267,9 +280,18 @@ export class ConfirmacionPagos {
     }
   }
 
-  /** El barrido con un `por_reembolsar`: si el GET ya dice reembolsado, se cierra sin otro POST (AC-14); si no, se reintenta. */
+  /**
+   * El barrido con un `por_reembolsar`, antes de cualquier POST:
+   * - B1 (review #95): el cargo en contracargo (`chargeback_*`) nunca lleva `/refund` (se devolvería dos veces): alerta `CONTRACARGO` y el
+   *   pago se queda en `por_reembolsar`, retenido (una consulta al día);
+   * - si el GET ya dice reembolsado por el total, se cierra sin otro POST (AC-14); R5: si fue parcial (menor que el total congelado), alerta
+   *   `REEMBOLSADO_FUERA`/`parcial`, ni se cierra ni se manda otro `/refund` (la oficina decide);
+   * - si no, se reintenta.
+   */
   private async reintentarReembolso(ctx: { empresaId: string; privadaId: string }, a: PagoAConfirmar, cargo: CargoConsultado): Promise<ResultadoConfirmacion> {
+    if (enContracargo(cargo)) return this.retener(ctx, a.id, 'CONTRACARGO', varianteContracargo(cargo.estado), cargo);
     if (!cargo.reembolsado) return this.reembolsar(ctx, a.id, a.cargoId ?? cargo.id);
+    if (reembolsoParcial(cargo, a.totalCentavos)) return this.retener(ctx, a.id, 'REEMBOLSADO_FUERA', 'parcial', cargo);
     return this.db.comoPasarela(ctx, async (m) => {
       const p = await this.db.paraConfirmar(m, a.id);
       if (p?.estado !== 'por_reembolsar') return 'sin_cambio';

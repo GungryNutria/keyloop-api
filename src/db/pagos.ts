@@ -109,6 +109,11 @@ export interface PagoAConfirmar extends PagoEnLinea {
   actualizadoEn: Date;
   /** `now()` de la base (inicio de la transacción): el freno y la espera del reembolso se miden con él, nunca con la hora de Node. */
   ahora: Date;
+  /**
+   * B1 (review #95): tiene una alerta `CONTRACARGO` o `REEMBOLSADO_FUERA`/`parcial` (abierta o resuelta). Un `por_reembolsar` así no manda
+   * `/refund` y el barrido lo consulta a lo más una vez al día (`tocaRetenido`).
+   */
+  retenido: boolean;
 }
 
 const COLUMNAS = `id, empresa_id, privada_id, titular_id, unidad_id, estado, total_centavos::text AS total_centavos, cargo_id, url_pago, ticket_id, expira_en, creado_en`;
@@ -188,11 +193,14 @@ export class PagosDb {
    * toma la privada FOR SHARE, el titular, la casa y los TAGs (orden global de candados en `AGENTS.md`).
    */
   async paraConfirmar(m: EntityManager, id: string): Promise<PagoAConfirmar | null> {
-    const [f]: (Fila & { borrador: unknown; consultado_en: Date | null; reembolso_intentos: number; actualizado_en: Date; ahora: Date })[] = await m.query(
-      `SELECT ${COLUMNAS}, borrador, consultado_en, reembolso_intentos, actualizado_en, now() AS ahora FROM pagos_en_linea WHERE id = $1 FOR UPDATE`,
+    const [f]: (Fila & { borrador: unknown; consultado_en: Date | null; reembolso_intentos: number; actualizado_en: Date; ahora: Date; retenido: boolean })[] = await m.query(
+      `SELECT ${COLUMNAS}, borrador, consultado_en, reembolso_intentos, actualizado_en, now() AS ahora,
+              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id
+                        AND (a.tipo = 'CONTRACARGO' OR (a.tipo = 'REEMBOLSADO_FUERA' AND a.variante = 'parcial'))) AS retenido
+         FROM pagos_en_linea p WHERE p.id = $1 FOR UPDATE OF p`,
       [id],
     );
-    return f ? { ...aPago(f), borrador: f.borrador, consultadoEn: f.consultado_en, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en, ahora: f.ahora } : null;
+    return f ? { ...aPago(f), borrador: f.borrador, consultadoEn: f.consultado_en, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en, ahora: f.ahora, retenido: f.retenido === true } : null;
   }
 
   /** S9: marca la consulta a la pasarela (el freno) sin cambiar el estado. */

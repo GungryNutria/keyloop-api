@@ -121,8 +121,9 @@ export class PagosPanelService {
     const s = this.contexto.sesion();
     const m = this.contexto.manager();
     const [a]: { id: string; pago_id: string; privada_id: string; tipo: TipoAlertaPago; variante: string; resuelta_en: Date | null }[] = await m.query(
-      'SELECT id, pago_id, privada_id, tipo, variante, resuelta_en FROM pagos_en_linea_alertas WHERE id = $1 FOR UPDATE',
-      [id],
+      // R3: solo de las privadas de la sesión (además de la RLS): la de otra privada es 404, como si no existiera.
+      'SELECT id, pago_id, privada_id, tipo, variante, resuelta_en FROM pagos_en_linea_alertas WHERE id = $1 AND privada_id = ANY($2::uuid[]) FOR UPDATE',
+      [id, s.privadas],
     );
     if (!a) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró la alerta.');
     if (a.resuelta_en) throw new ErrorApi(409, 'ALERTA_RESUELTA', 'La alerta ya se resolvió.');

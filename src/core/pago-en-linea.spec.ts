@@ -1,6 +1,6 @@
 import {
   BARRIDO, centavosDeImporte, decidirConfirmacion, esperaReembolsoMin, FRENO_CONSULTA_S, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, type CargoVisto,
-  ALERTAS_PAGO, alertaDeAplicado, barridoAtrasado, eventoRevisaAplicado, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+  ALERTAS_PAGO, alertaDeAplicado, barridoAtrasado, enContracargo, eventoRevisaAplicado, reembolsoParcial, tocaRetenido, varianteContracargo, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
 /** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
@@ -208,7 +208,7 @@ describe('motivoLegible (T-2b)', () => {
 describe('pago en línea: alertas (T-4, S19, S25, Q5)', () => {
   it('8 tipos; umbrales de 48 h y 45 min; los estados quietos que alertan', () => {
     expect(TIPOS_ALERTA_PAGO).toEqual(['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSO_FALLIDO', 'REEMBOLSADO_FUERA', 'CONTRACARGO', 'SIN_CONCILIAR', 'ATORADO', 'TICKET_ANULADO']);
-    expect(ALERTAS_PAGO).toEqual({ sinConciliarHoras: 48, latidoMaxMin: 45 });
+    expect(ALERTAS_PAGO).toEqual({ sinConciliarHoras: 48, latidoMaxMin: 45, retenidoHoras: 24 });
     expect(ESTADOS_SIN_CONCILIAR).toEqual(['creando', 'pendiente', 'por_reembolsar']);
   });
 
@@ -237,6 +237,32 @@ describe('pago en línea: alertas (T-4, S19, S25, Q5)', () => {
       [c('cancelled'), null, null],
     ];
     for (const [cargo, evento, esperado] of casos) expect([cargo, evento, alertaDeAplicado(cargo, evento)]).toEqual([cargo, evento, esperado]);
+  });
+
+  it('R2: la variante de CONTRACARGO sale de una lista blanca; lo desconocido, a un valor fijo', () => {
+    const casos: [string, string][] = [
+      ['chargeback.created', 'chargeback.created'], ['chargeback.accepted', 'chargeback.accepted'], ['chargeback.rejected', 'chargeback.rejected'],
+      ['chargeback_pending', 'chargeback_pending'], ['chargeback_accepted', 'chargeback_accepted'], ['chargeback_adjustment', 'chargeback_adjustment'],
+      ['chargeback.nuevo', 'chargeback.otro'], ['chargeback.' + 'x'.repeat(100), 'chargeback.otro'], ['chargeback_raro', 'chargeback_otro'], ['chargeback', 'chargeback_otro'],
+    ];
+    for (const [entrada, esperado] of casos) expect([entrada, varianteContracargo(entrada)]).toEqual([entrada, esperado]);
+    expect(alertaDeAplicado({ estado: 'completed', reembolsado: false }, 'chargeback.x' + 'y'.repeat(70))).toEqual({ tipo: 'CONTRACARGO', variante: 'chargeback.otro' });
+    expect(alertaDeAplicado({ estado: 'chargeback_nuevo', reembolsado: false }, null)).toEqual({ tipo: 'CONTRACARGO', variante: 'chargeback_otro' });
+    expect([enContracargo({ estado: 'chargeback_accepted' }), enContracargo({ estado: 'completed' }), enContracargo({ estado: 'refunded' })]).toEqual([true, false, false]);
+  });
+
+  it('R5: reembolso parcial solo con un reembolso completado por menos del total; sin monto, total', () => {
+    const casos: [{ reembolsado: boolean; reembolsadoCentavos?: number | null }, boolean][] = [
+      [{ reembolsado: true, reembolsadoCentavos: 35999 }, true], [{ reembolsado: true, reembolsadoCentavos: 36000 }, false], [{ reembolsado: true, reembolsadoCentavos: 40000 }, false],
+      [{ reembolsado: true }, false], [{ reembolsado: true, reembolsadoCentavos: null }, false], [{ reembolsado: false, reembolsadoCentavos: 100 }, false],
+    ];
+    for (const [c, esperado] of casos) expect([c, reembolsoParcial(c, 36000)]).toEqual([c, esperado]);
+  });
+
+  it('B1: un retenido se vuelve a consultar a las 24 h (justo a las 24, sí); sin consulta previa, de inmediato', () => {
+    const ahora = new Date('2026-12-20T12:00:00Z');
+    const hace = (ms: number) => new Date(ahora.getTime() - ms);
+    expect([tocaRetenido(null, ahora), tocaRetenido(hace(24 * 3_600_000 - 1), ahora), tocaRetenido(hace(24 * 3_600_000), ahora)]).toEqual([true, false, true]);
   });
 
   it('solo un webhook de reembolso o de contracargo revisa un aplicado; los reenvíos de charge.succeeded no (T-3, AC-9)', () => {

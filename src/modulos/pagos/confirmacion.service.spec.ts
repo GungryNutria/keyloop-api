@@ -146,7 +146,7 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
   const cargoRemoto = (cambios: Partial<CargoConsultado> = {}): CargoConsultado => ({
     id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, ...cambios,
   });
-  const armar = (pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date }, c: Config = config) => {
+  const armar = (pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean }, c: Config = config) => {
     const f = openpayFalso();
     const fila = {
       id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, totalCentavos: 36000, cargoId: 'tr1' as string | null, urlPago: null, ticketId: null,
@@ -242,6 +242,62 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
 
   describe('T-4: alertas (S19, S25, Q5, N3)', () => {
     const aplicado = { estado: 'aplicado' as EstadoPago, ticketId: 'ticket-1' };
+    const viejo = () => new Date(Date.now() - 3_600_000);
+
+    it('B1 (review #95, discriminante): un por_reembolsar con el cargo en chargeback_* nunca manda /refund: alerta CONTRACARGO y sigue por_reembolsar', async () => {
+      for (const estado of ['chargeback_accepted', 'chargeback_pending', 'chargeback_raro_' + 'x'.repeat(80)]) {
+        const t = armar({ estado: 'por_reembolsar', actualizadoEn: viejo() });
+        t.f.remotos.set('tr1', cargoRemoto({ estado }));
+        expect([estado, await t.s.confirmar(ctxPago, 'barrido')]).toEqual([estado, 'alerta']);
+        expect([estado, t.orden, t.f.reembolsos.length, t.eventos.length, t.fila.estado]).toEqual([estado, ['consultar:tr1'], 0, 0, 'por_reembolsar']);
+        expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([{
+          empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'CONTRACARGO', variante: estado.length > 30 ? 'chargeback_otro' : estado,
+          detalle: { cargoId: 'tr1', estadoCargo: estado, ticketId: null, totalCentavos: 36000 },
+        }]);
+      }
+    });
+
+    it('B1: retenido por una alerta (contracargo o parcial), el barrido lo consulta a lo más una vez al día; sin alerta, con su espera normal', async () => {
+      const hace = (h: number) => new Date(Date.now() - h * 3_600_000);
+      const t = armar({ estado: 'por_reembolsar', actualizadoEn: viejo(), retenido: true, consultadoEn: hace(23) });
+      t.f.remotos.set('tr1', cargoRemoto({ estado: 'chargeback_accepted' }));
+      expect(await t.s.confirmar(ctxPago, 'barrido')).toBe('en_espera');
+      expect([t.orden, t.db.marcarConsultado.mock.calls.length, t.f.reembolsos.length]).toEqual([[], 0, 0]);
+      const u = armar({ estado: 'por_reembolsar', actualizadoEn: viejo(), retenido: true, consultadoEn: hace(25) });
+      u.f.remotos.set('tr1', cargoRemoto({ estado: 'chargeback_accepted' }));
+      expect(await u.s.confirmar(ctxPago, 'barrido')).toBe('alerta');
+      expect([u.orden, u.f.reembolsos.length]).toEqual([['consultar:tr1'], 0]);
+      // Sin alerta, consultado hace 1 h y pasada su espera: sí reintenta el /refund.
+      const v = armar({ estado: 'por_reembolsar', actualizadoEn: viejo(), consultadoEn: hace(1) });
+      v.f.remotos.set('tr1', cargoRemoto());
+      expect(await v.s.confirmar(ctxPago, 'barrido')).toBe('reembolsado');
+    });
+
+    it('R5 (discriminante): un reembolso parcial desde el dashboard no cierra el por_reembolsar ni manda otro /refund: alerta REEMBOLSADO_FUERA/parcial', async () => {
+      const t = armar({ estado: 'por_reembolsar', actualizadoEn: viejo() });
+      t.f.remotos.set('tr1', cargoRemoto({ reembolsado: true, reembolsadoCentavos: 10000 }));
+      expect(await t.s.confirmar(ctxPago, 'barrido')).toBe('alerta');
+      expect([t.orden, t.f.reembolsos.length, t.eventos.length, t.fila.estado]).toEqual([['consultar:tr1'], 0, 0, 'por_reembolsar']);
+      expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([{
+        empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'REEMBOLSADO_FUERA', variante: 'parcial',
+        detalle: { cargoId: 'tr1', estadoCargo: 'completed', ticketId: null, totalCentavos: 36000, reembolsadoCentavos: 10000 },
+      }]);
+      // Por el total (o sin monto: `refunded`), se cierra como antes (AC-14), sin POST.
+      for (const cambios of [{ reembolsado: true, reembolsadoCentavos: 36000 }, { estado: 'refunded', reembolsado: true }]) {
+        const u = armar({ estado: 'por_reembolsar', actualizadoEn: viejo() });
+        u.f.remotos.set('tr1', cargoRemoto(cambios));
+        expect(await u.s.confirmar(ctxPago, 'barrido')).toBe('reembolsado');
+        expect([u.f.reembolsos.length, u.db.alertar.mock.calls.length]).toEqual([0, 0]);
+      }
+    });
+
+    it('R2: la variante de CONTRACARGO de un webhook desconocido es un valor fijo (sin 5xx por el CHECK de la variante)', async () => {
+      const t = armar(aplicado);
+      t.f.remotos.set('tr1', cargoRemoto());
+      const raro = 'chargeback.' + 'z'.repeat(200);
+      expect(await t.s.confirmar(ctxPago, 'webhook', raro)).toBe('alerta');
+      expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'CONTRACARGO', variante: 'chargeback.otro', detalle: { evento: raro.slice(0, 60) } });
+    });
 
     it('S25: un aplicado que Openpay da por reembolsado (webhook) lleva alerta REEMBOLSADO_FUERA y no se toca: ni el pago, ni el ticket, ni /refund', async () => {
       const t = armar(aplicado);

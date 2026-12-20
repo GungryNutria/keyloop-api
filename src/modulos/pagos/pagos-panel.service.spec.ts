@@ -40,6 +40,12 @@ describe('lista «Pagos en línea» del panel (T-4)', () => {
     const u = armar(ACTIVO);
     await u.s.listar({ privadaId: 'p2' });
     expect(u.consultas.every((c) => JSON.stringify(c.params[0]) === '["p2"]' || !c.sql.includes('ANY'))).toBe(true);
+    // Mutante 3 del tester: el conteo y la lista filtran por la privada como condición obligatoria (unida con AND, sin un OR que la anule).
+    for (const sql of [u.consultas[0].sql, u.consultas[1].sql]) {
+      const donde = sql.slice(sql.indexOf('WHERE'));
+      expect(donde.startsWith('WHERE p.privada_id = ANY($1::uuid[])')).toBe(true);
+      expect(/\bOR\b/i.test(donde)).toBe(false);
+    }
   });
 
   it('filtros: estado, días con la zona de cada privada y «con alerta» (abiertas) o sin ellas', async () => {
@@ -71,6 +77,9 @@ describe('lista «Pagos en línea» del panel (T-4)', () => {
     await expect(armar(ACTIVO, { alerta: { id: 'a1', pago_id: 'pg', privada_id: 'p1', tipo: 'CONTRACARGO', variante: '', resuelta_en: AHORA } }).s.resolver('a1', 'x')).rejects.toMatchObject({ status: 409 });
     const t = armar(ACTIVO, { alerta: { id: 'a1', pago_id: 'pg', privada_id: 'p1', tipo: 'CONTRACARGO', variante: 'chargeback_pending', resuelta_en: null } });
     const r = await t.s.resolver('a1', 'Se revisó');
+    // R3: la alerta se busca solo entre las privadas de la sesión (además de la RLS).
+    const buscar = t.consultas.find((c) => c.sql.includes('FOR UPDATE'));
+    expect([buscar?.sql.includes('privada_id = ANY($2::uuid[])'), buscar?.params]).toEqual([true, ['a1', ['p1', 'p2']]]);
     expect(t.consultas.find((c) => c.sql.startsWith('UPDATE pagos_en_linea_alertas'))?.params).toEqual(['a1', 'u-super', 'Se revisó']);
     expect(t.bitacora.registrar).toHaveBeenCalledWith({
       entidad: 'pago', entidadId: 'pg', privadaId: 'p1', accion: 'resolver_alerta', despues: { alertaId: 'a1', tipo: 'CONTRACARGO', variante: 'chargeback_pending' }, motivo: 'Se revisó',

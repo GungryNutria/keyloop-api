@@ -114,6 +114,11 @@ export interface CargoVisto {
   metodo: string;
   /** El cargo ya tiene un reembolso completado (`status = refunded` o `refund.status = completed`). */
   reembolsado: boolean;
+  /**
+   * T-4 (R5): `refund.amount` en centavos, si el reembolso completado lo trae. Ausente o nulo: se toma como reembolso total (un `refunded`
+   * sin monto). Con él menor que el total congelado, el reembolso fue parcial (`reembolsoParcial`).
+   */
+  reembolsadoCentavos?: number | null;
 }
 
 /**
@@ -222,7 +227,7 @@ export type TipoAlertaPago = 'MONTO_DISTINTO' | 'CARGO_DISTINTO' | 'REEMBOLSO_FA
 export const TIPOS_ALERTA_PAGO: readonly TipoAlertaPago[] = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSO_FALLIDO', 'REEMBOLSADO_FUERA', 'CONTRACARGO', 'SIN_CONCILIAR', 'ATORADO', 'TICKET_ANULADO'];
 
 /** Umbrales de las alertas (S19, T-4): el barrido corre cada 15 min, así que 45 sin corrida son tres corridas perdidas. */
-export const ALERTAS_PAGO = { sinConciliarHoras: 48, latidoMaxMin: 45 } as const;
+export const ALERTAS_PAGO = { sinConciliarHoras: 48, latidoMaxMin: 45, retenidoHoras: 24 } as const;
 
 /** Los estados que, quietos más de `sinConciliarHoras`, llevan la alerta `SIN_CONCILIAR`. */
 export const ESTADOS_SIN_CONCILIAR: readonly EstadoPago[] = ['creando', 'pendiente', 'por_reembolsar'];
@@ -233,14 +238,6 @@ export function barridoAtrasado(ultimaCorrida: Date | null, ahora: Date): boolea
 }
 
 /**
- * S25 y Q5: qué alerta lleva un pago `aplicado` según su cargo (el GET a Openpay). Nunca mueve el pago ni anula el ticket: la oficina decide.
- * - reembolsado (`refunded` o con reembolso completado) ⇒ `REEMBOLSADO_FUERA`;
- * - un estado de contracargo (`chargeback_*`) ⇒ `CONTRACARGO` con ese estado de variante;
- * - un webhook `chargeback.*` cuyo GET todavía no lo refleja ⇒ `CONTRACARGO` con el tipo del webhook de variante (solo es una alerta:
- *   perder un contracargo cuesta más que una alerta de más; el webhook exige el Basic de Openpay);
- * - cualquier otro ⇒ nada.
- */
-/**
  * ¿Este webhook amerita revisar un pago ya `aplicado` (T-4, S25 y Q5)? Solo un reembolso (`charge.refunded`) o un contracargo
  * (`chargeback.*`): los reenvíos de `charge.succeeded` y cualquier otro tipo siguen sin consultar a Openpay (T-3, AC-9).
  */
@@ -248,9 +245,52 @@ export function eventoRevisaAplicado(evento: string | null): boolean {
   return evento === 'charge.refunded' || !!evento?.startsWith('chargeback.');
 }
 
+/** ¿El cargo está en contracargo (`chargeback_*`)? Entonces nunca se manda un `/refund` por él (B1): el banco ya movió el dinero. */
+export function enContracargo(c: Pick<CargoVisto, 'estado'>): boolean {
+  return c.estado.startsWith('chargeback');
+}
+
+/** Los estados y los webhooks de contracargo que se guardan tal cual como variante de la alerta; cualquier otro, con un valor fijo (R2). */
+export const ESTADOS_CONTRACARGO = ['chargeback_pending', 'chargeback_accepted', 'chargeback_adjustment'] as const;
+export const EVENTOS_CONTRACARGO = ['chargeback.created', 'chargeback.accepted', 'chargeback.rejected'] as const;
+
+/**
+ * R2: la variante de una alerta `CONTRACARGO` a partir del estado del cargo o del tipo del webhook, solo de una lista blanca: lo que manda
+ * Openpay nunca llega crudo a la base (la variante tiene un CHECK de 60 caracteres y forma la llave de la alerta). Un estado desconocido da
+ * `chargeback_otro`; un webhook desconocido, `chargeback.otro`.
+ */
+export function varianteContracargo(estadoOEvento: string): string {
+  if ((ESTADOS_CONTRACARGO as readonly string[]).includes(estadoOEvento) || (EVENTOS_CONTRACARGO as readonly string[]).includes(estadoOEvento)) return estadoOEvento;
+  return estadoOEvento.startsWith('chargeback.') ? 'chargeback.otro' : 'chargeback_otro';
+}
+
+/**
+ * R5: ¿el reembolso completado del cargo es menor que el total congelado del pago? Un reembolso sin monto (`refunded` sin `refund.amount`)
+ * se toma como total. Sin reembolso completado, no.
+ */
+export function reembolsoParcial(c: Pick<CargoVisto, 'reembolsado' | 'reembolsadoCentavos'>, totalCentavos: number): boolean {
+  return c.reembolsado && typeof c.reembolsadoCentavos === 'number' && c.reembolsadoCentavos < totalCentavos;
+}
+
+/**
+ * B1 (review #95): un `por_reembolsar` retenido por una alerta (contracargo o reembolso parcial; abierta o resuelta) no se reintenta solo;
+ * el barrido lo consulta a lo más una vez cada `ALERTAS_PAGO.retenidoHoras` (mide con `consultado_en`). Sin consulta previa, sí toca.
+ */
+export function tocaRetenido(consultadoEn: Date | null, ahora: Date): boolean {
+  return consultadoEn === null || ahora.getTime() - consultadoEn.getTime() >= ALERTAS_PAGO.retenidoHoras * 3_600_000;
+}
+
+/**
+ * S25 y Q5: qué alerta lleva un pago `aplicado` según su cargo (el GET a Openpay). Nunca mueve el pago ni anula el ticket: la oficina decide.
+ * - reembolsado (`refunded` o con reembolso completado) ⇒ `REEMBOLSADO_FUERA`;
+ * - un estado de contracargo (`chargeback_*`) ⇒ `CONTRACARGO` con ese estado de variante;
+ * - un webhook `chargeback.*` cuyo GET todavía no lo refleja ⇒ `CONTRACARGO` con el tipo del webhook de variante (solo es una alerta:
+ *   perder un contracargo cuesta más que una alerta de más; el webhook exige el Basic de Openpay);
+ * - cualquier otro ⇒ nada.
+ */
 export function alertaDeAplicado(c: Pick<CargoVisto, 'estado' | 'reembolsado'>, evento: string | null): { tipo: 'REEMBOLSADO_FUERA' | 'CONTRACARGO'; variante: string } | null {
   if (c.reembolsado || c.estado === 'refunded') return { tipo: 'REEMBOLSADO_FUERA', variante: '' };
-  if (c.estado.startsWith('chargeback')) return { tipo: 'CONTRACARGO', variante: c.estado };
-  if (evento?.startsWith('chargeback.')) return { tipo: 'CONTRACARGO', variante: evento };
+  if (enContracargo(c)) return { tipo: 'CONTRACARGO', variante: varianteContracargo(c.estado) };
+  if (evento?.startsWith('chargeback.')) return { tipo: 'CONTRACARGO', variante: varianteContracargo(evento) };
   return null;
 }

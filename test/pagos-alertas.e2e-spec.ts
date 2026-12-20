@@ -43,6 +43,13 @@ function armar() {
       expect([(await p.pago(id)).estado, !!ticket]).toEqual(['aplicado', true]);
       return { id, cargo, ticket };
     },
+    /** Q4: caja.norte solicita la anulación del ticket y super.norte la aprueba. */
+    async anular(ticketId: string, motivo = 'Pagó dos veces') {
+      const s = await sesiones['caja.norte'].post(`${V}/tickets/${ticketId}/solicitar-anulacion`, { motivo });
+      expect(s.status).toBe(201);
+      const ok = await sesiones['super.norte'].post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {});
+      expect([ok.status, ok.body.estado]).toEqual([200, 'aprobada']);
+    },
     /** Pasa la espera del reembolso (2, 4, 8… min) moviendo `actualizado_en` atrás. */
     envejecer: (id: string) => p.e.admin.query("UPDATE pagos_en_linea SET actualizado_en = now() - interval '5 hours' WHERE id = $1", [id]),
   };
@@ -84,6 +91,49 @@ describe('pago en línea: anulación de un ticket en línea y alertas de dinero 
     // El residente ve el desenlace con su motivo, nunca las alertas.
     const r = await t.p.web().get(`${R}/pagos/${id}`);
     expect([r.status, r.body.estado, r.body.motivo, 'alertas' in r.body]).toEqual([200, 'reembolsado', 'TICKET_ANULADO', false]);
+  });
+
+  it('B1 (review #95, discriminante): anular un ticket cuyo cargo está en contracargo no manda /refund: alerta CONTRACARGO, sigue por_reembolsar y se consulta a lo más una vez al día', async () => {
+    const { id, cargo, ticket } = await t.aplicado('b1-1');
+    // El banco ya devolvió el dinero al tarjetahabiente (sin webhook todavía); la oficina anula el ticket.
+    Object.assign(cargo, { estado: 'chargeback_accepted' });
+    await t.anular(ticket.id);
+    expect((await t.p.pago(id)).estado).toBe('por_reembolsar');
+    await t.envejecer(id);
+    await t.barrido().correr();
+    const refunds = () => t.f.reembolsos.filter((r) => r.cargoId === cargo.id).length;
+    expect(refunds()).toBe(0);
+    expect((await t.p.pago(id)).estado).toBe('por_reembolsar');
+    const alertas = async () => (await t.alertasDe(id)).map((a) => `${a.tipo}/${a.variante}`).sort();
+    expect(await alertas()).toEqual(['CONTRACARGO/chargeback_accepted', 'TICKET_ANULADO/']);
+    // Retenido: la siguiente corrida (pasada la espera del reembolso) ni siquiera consulta; a las 25 h, una consulta y sigue sin /refund.
+    const consultas = t.p.consultasDe(cargo.id);
+    await t.envejecer(id);
+    await t.barrido().correr();
+    expect([t.p.consultasDe(cargo.id), refunds()]).toEqual([consultas, 0]);
+    await t.p.e.admin.query("UPDATE pagos_en_linea SET consultado_en = now() - interval '25 hours', actualizado_en = now() - interval '25 hours' WHERE id = $1", [id]);
+    await t.barrido().correr();
+    expect([t.p.consultasDe(cargo.id), refunds(), await alertas()]).toEqual([consultas + 1, 0, ['CONTRACARGO/chargeback_accepted', 'TICKET_ANULADO/']]);
+  });
+
+  it('R4 / R5 (review #95): S25 y luego la anulación: reembolsado en el dashboard por el total se cierra sin /refund; uno parcial alerta y no se cierra', async () => {
+    const total = await t.aplicado('r4-1');
+    Object.assign(total.cargo, { estado: 'refunded', reembolsado: true });
+    await t.p.soltarFreno(total.id);
+    expect((await t.p.webhook(t.p.evento(total.cargo.id, total.id, 'charge.refunded'))).status).toBe(200);
+    await t.anular(total.ticket.id);
+    await t.envejecer(total.id);
+    await t.barrido().correr();
+    expect([(await t.p.pago(total.id)).estado, t.f.reembolsos.filter((r) => r.cargoId === total.cargo.id).length]).toEqual(['reembolsado', 0]);
+
+    const parcial = await t.aplicado('r4-2');
+    Object.assign(parcial.cargo, { reembolsado: true, reembolsadoCentavos: 10000 });
+    await t.anular(parcial.ticket.id);
+    await t.envejecer(parcial.id);
+    await t.barrido().correr();
+    expect([(await t.p.pago(parcial.id)).estado, t.f.reembolsos.filter((r) => r.cargoId === parcial.cargo.id).length]).toEqual(['por_reembolsar', 0]);
+    const alerta = (await t.alertasDe(parcial.id)).find((a) => a.tipo === 'REEMBOLSADO_FUERA');
+    expect([alerta?.variante, alerta?.detalle.reembolsadoCentavos, alerta?.detalle.totalCentavos]).toEqual(['parcial', 10000, 36000]);
   });
 
   it('S19 / S22: monto distinto lleva alerta MONTO_DISTINTO; si el reembolso falla, la alerta REEMBOLSO_FALLIDO sale al 3.er intento y una sola vez', async () => {
@@ -208,6 +258,13 @@ describe('pago en línea: S25, contracargo, 48 h, latido y panel (spec 020 F2, T
     // S16: nada de la tarjeta (el webhook del falso trae card_number y holder_name), ni la IP del residente, ni la URL del formulario.
     const texto = JSON.stringify(todo.body);
     for (const prohibido of ['411111', 'card_number', 'holder_name', '198.51.100.60', 'card_capture', 'ipCliente', 'urlPago', 'borrador']) expect([prohibido, texto.includes(prohibido)]).toEqual([prohibido, false]);
+    // Tampoco la IP ni el correo bajo cualquier clave (mutante 4 del tester), ni el correo sembrado de María (su titular y su cuenta).
+    const { rows: [{ titular, cuenta }] } = await t.p.e.admin.query(
+      'SELECT t.correo AS titular, c.correo AS cuenta FROM pagos_en_linea p JOIN titulares t ON t.id = p.titular_id LEFT JOIN cuentas_residente c ON c.id = p.creado_por_cuenta WHERE p.id = $1',
+      [s25],
+    );
+    expect(typeof cuenta === 'string' && cuenta.includes('@')).toBe(true);
+    for (const prohibido of ['"ip"', '"ip_cliente"', '"correo"', '"email"', cuenta, ...(titular ? [titular] : [])]) expect([prohibido, texto.toLowerCase().includes(String(prohibido).toLowerCase())]).toEqual([prohibido, false]);
 
     const conAlerta = (await t.panel('super.norte').get(`${V}/pagos-en-linea?conAlerta=true`)).body;
     expect(conAlerta.items.length).toBe(2);
@@ -243,6 +300,30 @@ describe('pago en línea: S25, contracargo, 48 h, latido y panel (spec 020 F2, T
     // Resuelta, no se reabre ni se cambia, ni siquiera el dueño; tampoco se borra.
     await expect(t.p.e.admin.query("UPDATE pagos_en_linea_alertas SET resolucion = 'x' WHERE id = $1", [alerta.id])).rejects.toMatchObject({ code: '42501' });
     await expect(t.p.e.admin.query('DELETE FROM pagos_en_linea_alertas WHERE id = $1', [alerta.id])).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('R3 (review #95): un pago y su alerta de sur no los ve super.norte (solo tiene norte) y al resolver recibe 404; el administrador sí los ve', async () => {
+    const { privadas, titulares } = t.p.e.ids;
+    const { rows: [{ id: pagoSur }] } = await t.p.e.admin.query(
+      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, creado_por_cuenta, llave, estado, borrador, total_centavos, periodo, expira_en)
+       SELECT empresa_id, $2, $3, creado_por_cuenta, 'r3-sur', 'rechazado', borrador, total_centavos, periodo, expira_en FROM pagos_en_linea WHERE id = $1 RETURNING id`,
+      [s25, privadas.sur, titulares.sur],
+    );
+    const { rows: [{ id: alertaSur }] } = await t.p.e.admin.query(
+      "INSERT INTO pagos_en_linea_alertas (empresa_id, privada_id, pago_id, tipo, variante) SELECT empresa_id, privada_id, id, 'ATORADO', 'r3' FROM pagos_en_linea WHERE id = $1 RETURNING id",
+      [pagoSur],
+    );
+    const norte = (await t.panel('super.norte').get(`${V}/pagos-en-linea?tamano=100`)).body;
+    expect([norte.items.some((x: { id: string }) => x.id === pagoSur), JSON.stringify(norte).includes(alertaSur)]).toEqual([false, false]);
+    const r = await t.panel('super.norte').post(`${V}/pagos-en-linea/alertas/${alertaSur}/resolver`, { motivo: 'No es mía' });
+    expect([r.status, r.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
+    expect((await t.p.e.admin.query('SELECT resuelta_en FROM pagos_en_linea_alertas WHERE id = $1', [alertaSur])).rows[0].resuelta_en).toBeNull();
+    const sur = (await t.panel('admin.demo').get(`${V}/pagos-en-linea?privadaId=${privadas.sur}`)).body;
+    expect([sur.total, sur.items[0]?.id, sur.alertasAbiertas]).toEqual([1, pagoSur, 1]);
+    // Mutante 3 del tester: la RLS del administrador sí deja ver sur, así que solo el filtro por privada del SQL saca a sur de la lista de norte.
+    const soloNorte = (await t.panel('admin.demo').get(`${V}/pagos-en-linea?privadaId=${privadas.norte}&tamano=100`)).body;
+    expect([soloNorte.items.some((x: { id: string }) => x.id === pagoSur), soloNorte.items.every((x: { privadaId: string }) => x.privadaId === privadas.norte)]).toEqual([false, true]);
+    expect(soloNorte.alertasAbiertas).toBe(norte.alertasAbiertas);
   });
 
   it('solo la pasarela crea alertas; el panel solo resuelve (GRANT por columnas); el residente no las ve', async () => {
