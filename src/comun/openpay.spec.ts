@@ -122,6 +122,11 @@ describe('cliente de Openpay: confirmación y reembolso (spec 020 F2, T-3)', () 
     expect(cargoConsultado({ ...COBRADO, status: 'refunded' })?.reembolsado).toBe(true);
     expect(cargoConsultado({ ...COBRADO, refund: { id: 'trr1', status: 'completed', amount: 360 } })?.reembolsado).toBe(true);
     expect(cargoConsultado({ ...COBRADO, refund: { status: 'in_progress' } })?.reembolsado).toBe(false);
+    // R5: el monto del reembolso completado (un parcial desde el dashboard); sin él, o sin reembolso completado, no viene.
+    expect(cargoConsultado({ ...COBRADO, refund: { status: 'completed', amount: 100.5 } })).toMatchObject({ reembolsado: true, reembolsadoCentavos: 10050 });
+    expect(cargoConsultado({ ...COBRADO, status: 'refunded' })).not.toHaveProperty('reembolsadoCentavos');
+    expect(cargoConsultado({ ...COBRADO, refund: { status: 'in_progress', amount: 100 } })).not.toHaveProperty('reembolsadoCentavos');
+    expect(cargoConsultado({ ...COBRADO, refund: { status: 'completed', amount: 'x' } })).not.toHaveProperty('reembolsadoCentavos');
     expect(cargoConsultado({ ...COBRADO, amount: '360.001', operation_date: 'no', payment_method: { url: 'https://x' } })).toMatchObject({ importeCentavos: null, pagadoEn: null, url: 'https://x' });
     for (const malo of [null, 'x', 42, {}, { id: '' }]) expect(cargoConsultado(malo)).toBeNull();
   });

@@ -141,9 +141,12 @@ export function cargoConsultado(v: unknown): CargoConsultado | null {
   const fecha = texto(t.operation_date);
   const pagadoEn = fecha && !Number.isNaN(new Date(fecha).getTime()) ? new Date(fecha) : null;
   const metodoDePago = (typeof t.payment_method === 'object' && t.payment_method !== null ? t.payment_method : {}) as Record<string, unknown>;
+  const reembolsado = estado === 'refunded' || (texto(refund.status) ?? '').toLowerCase() === 'completed';
+  // R5: el monto del reembolso completado, si viene (un reembolso parcial desde el dashboard); sin él, se toma como total.
+  const reembolsadoCentavos = reembolsado && refund.amount !== undefined ? centavosDeImporte(refund.amount) : null;
   return {
     id, estado, importeCentavos: centavosDeImporte(t.amount), moneda: (texto(t.currency) ?? '').toUpperCase(), ordenId: texto(t.order_id), metodo: texto(t.method) ?? '',
-    reembolsado: estado === 'refunded' || (texto(refund.status) ?? '').toLowerCase() === 'completed',
+    reembolsado, ...(reembolsadoCentavos !== null ? { reembolsadoCentavos } : {}),
     autorizacion: texto(t.authorization), pagadoEn, url: texto(metodoDePago.url),
   };
 }

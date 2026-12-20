@@ -10,6 +10,7 @@ import {
 } from '../../core/reembolso';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
+import { PagosDb } from '../../db/pagos';
 import { CierreCaja, Gasto, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
@@ -44,6 +45,7 @@ export class SolicitudesService {
     private readonly contexto: ContextoSolicitud,
     private readonly bitacora: BitacoraService,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly pagos: PagosDb,
   ) {}
 
   private get m() {
@@ -521,6 +523,10 @@ export class SolicitudesService {
 
   private async anular(sol: Solicitud): Promise<void> {
     const s = this.contexto.sesion();
+    // Spec 020 F2, T-4 (Q4): el pago en línea del ticket (si lo tiene), FOR UPDATE antes que la privada (orden de candados del pago en
+    // línea): una confirmación o un reembolso del barrido en curso terminan primero. Con el rol `pasarela`, el único que lo escribe.
+    const pasarela = { empresaId: s.empresaId, privadaId: this.privadaId, autor: 'pasarela' as const };
+    const pago = await this.contexto.ejecutarAutorSistema(this.m, pasarela, () => this.pagos.paraAnular(this.m, sol.ticketId as string));
     // Spec 008 (F-3): la privada FOR SHARE primero; la modalidad no cambia hasta que termine la anulación.
     await modalidadBloqueada(this.m, this.privadaId);
     const ticket = await this.m.createQueryBuilder(Ticket, 't').setLock('pessimistic_write').where('t.id = :id', { id: sol.ticketId }).getOneOrFail();
@@ -585,6 +591,28 @@ export class SolicitudesService {
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio },
       motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
+    });
+    if (pago?.estado === 'aplicado') await this.reembolsarPagoEnLinea(sol, ticket, pago, pasarela);
+  }
+
+  /**
+   * Spec 020 F2, T-4 (Q4): anular el ticket de un pago en línea devuelve el dinero a la tarjeta. El pago pasa a `por_reembolsar`
+   * (`aplicado --no_aplica-->`, motivo `TICKET_ANULADO`) en esta misma transacción, con su alerta; el `/refund` lo hace el barrido (cada
+   * 15 min, pasada la espera de 2 min) con su GET previo, así que nunca se duplica ni queda una transacción abierta durante el HTTP (H6).
+   * La bitácora del pago la firman quien solicitó y quien autorizó.
+   */
+  private async reembolsarPagoEnLinea(sol: Solicitud, ticket: Ticket, pago: { id: string; totalCentavos: number; cargoId: string | null }, pasarela: { empresaId: string; privadaId: string; autor: 'pasarela' }): Promise<void> {
+    await this.contexto.ejecutarAutorSistema(this.m, pasarela, async () => {
+      await this.pagos.pasar(this.m, pago.id, 'no_aplica', { motivo: 'TICKET_ANULADO' });
+      await this.pagos.alertar(this.m, {
+        empresaId: pasarela.empresaId, privadaId: pasarela.privadaId, pagoId: pago.id, tipo: 'TICKET_ANULADO',
+        detalle: { ticketId: ticket.id, folio: Number(ticket.folio), solicitudId: sol.id, totalCentavos: pago.totalCentavos },
+      });
+    });
+    await this.bitacora.registrar({
+      entidad: 'pago', entidadId: pago.id, privadaId: this.privadaId, accion: 'no_aplica', antes: { estado: 'aplicado' },
+      despues: { estado: 'por_reembolsar', motivo: 'TICKET_ANULADO', ticketId: ticket.id, folio: Number(ticket.folio), totalCentavos: pago.totalCentavos, cargoId: pago.cargoId },
+      motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId,
     });
   }
 }

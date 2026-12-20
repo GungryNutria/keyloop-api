@@ -71,6 +71,7 @@ export class PagoEnLineaDto {
    *   `TAG_SUSPENDIDO`, `CASA_SUSPENDIDA`, `TITULAR_EN_BAJA`, `MODALIDAD_CAMBIO`…;
    * - `MONTO_DISTINTO` o `CARGO_DISTINTO`: lo que cobró la pasarela no corresponde al pago;
    * - `REEMBOLSADO_FUERA`: el cargo ya se había devuelto en Openpay;
+   * - `TICKET_ANULADO`: la oficina anuló el ticket de este pago y se devuelve a la tarjeta (T-4);
    * - `PAGO_RECHAZADO`: Openpay o el banco no cobraron; `SIN_CARGO`: el pago nunca llegó a Openpay;
    * - `OTRO`.
    */

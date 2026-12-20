@@ -3,10 +3,10 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsultado, type PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
-import { decidirConfirmacion, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, urlDePagoValida } from '../../core/pago-en-linea';
+import { alertaDeAplicado, decidirConfirmacion, enContracargo, eventoRevisaAplicado, frenoLibre, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, tocaRetenido, urlDePagoValida, varianteContracargo } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { PagosDb, type PagoAConfirmar, type UbicacionPago } from '../../db/pagos';
+import { PagosDb, type NuevaAlerta, type PagoAConfirmar, type UbicacionPago } from '../../db/pagos';
 import type { BorradorCon } from '../cobro/cobro.dto';
 import { CobroService, type TicketACrear } from '../cobro/cobro.service';
 
@@ -18,9 +18,10 @@ export type OrigenConfirmacion = 'webhook' | 'regreso' | 'barrido';
  * - `sin_cambio`: no había nada que hacer (estado final, freno, o el cargo sigue sin pagarse);
  * - `en_espera`: un `por_reembolsar` cuya espera (`tocaReembolso`) no ha pasado: su reembolso puede seguir en vuelo;
  * - `pasarela_fallo`: Openpay no respondió el GET (el webhook responde 503 para que Openpay reintente; el barrido lo vuelve a intentar);
+ * - `alerta` (T-4): un pago `aplicado` cuyo cargo se reembolsó fuera de keyloop o tiene contracargo; el pago y el ticket no cambian;
  * - los demás, el estado al que pasó el pago.
  */
-export type ResultadoConfirmacion = 'sin_cambio' | 'en_espera' | 'pasarela_fallo' | 'apagado' | 'pendiente' | 'aplicado' | 'por_reembolsar' | 'reembolsado' | 'rechazado' | 'expirado';
+export type ResultadoConfirmacion = 'sin_cambio' | 'en_espera' | 'pasarela_fallo' | 'apagado' | 'alerta' | 'pendiente' | 'aplicado' | 'por_reembolsar' | 'reembolsado' | 'rechazado' | 'expirado';
 
 /** Sin datos personales: Openpay la muestra en su dashboard. */
 const DESCRIPCION_REEMBOLSO = 'Reembolso de pago Keyloop';
@@ -85,13 +86,15 @@ export class ConfirmacionPagos {
     if (!cargoId) return;
     const u = await this.db.ubicarPorCargo(cargoId, ordenId);
     if (!u) return;
-    const r = await this.confirmar(u, 'webhook');
+    const r = await this.confirmar(u, 'webhook', tipo);
     this.log.log(`Webhook ${tipo} del pago ${u.pagoId}: ${r}.`);
     if (r === 'pasarela_fallo') throw new ErrorApi(503, 'PASARELA_NO_RESPONDE', 'No se pudo confirmar con la pasarela; reintenta más tarde.');
   }
 
-  /** Confirma el pago contra Openpay. Ver la clase. */
-  async confirmar(u: UbicacionPago, origen: OrigenConfirmacion): Promise<ResultadoConfirmacion> {
+  /**
+   * Confirma el pago contra Openpay. Ver la clase. `evento`: el tipo del webhook (solo para la alerta de contracargo de un `aplicado`; T-4).
+   */
+  async confirmar(u: UbicacionPago, origen: OrigenConfirmacion, evento: string | null = null): Promise<ResultadoConfirmacion> {
     // Con el modo apagado no hay llaves: nada se confirma (por eso el modo no se apaga con pagos abiertos ni por reembolsar).
     if (!this.config.pagosEnLinea.openpay) return 'apagado';
     const ctx = { empresaId: u.empresaId, privadaId: u.privadaId };
@@ -99,10 +102,12 @@ export class ConfirmacionPagos {
     // (A)
     const a = await this.db.comoPasarela(ctx, async (m): Promise<PagoAConfirmar | 'sin_cambio' | 'en_espera'> => {
       const p = await this.db.paraConfirmar(m, u.pagoId);
-      if (!p || !porConfirmar(p, origen)) return 'sin_cambio';
+      if (!p || !porConfirmar(p, origen, evento)) return 'sin_cambio';
       // B2 (review #92): el reintento de un reembolso se decide aquí, bajo el FOR UPDATE y con la hora de la base, nunca con la foto del
       // listado del barrido: quien pasó el pago a `por_reembolsar` puede tener su /refund en vuelo, y la espera lo cubre.
       if (p.estado === 'por_reembolsar' && !tocaReembolso(p.reembolsoIntentos, p.actualizadoEn, p.ahora)) return 'en_espera';
+      // B1 (review #95): retenido por un contracargo o un reembolso parcial, se consulta a lo más una vez al día (nunca manda /refund solo).
+      if (p.estado === 'por_reembolsar' && p.retenido && !tocaRetenido(p.consultadoEn, p.ahora)) return 'en_espera';
       // N1: con el freno, un webhook responde 200 sin consultar; el pago lo confirma la consulta en curso, el regreso o el barrido.
       if (origen !== 'barrido' && !frenoLibre(p.consultadoEn, p.ahora)) return 'sin_cambio';
       await this.db.marcarConsultado(m, p.id);
@@ -120,6 +125,7 @@ export class ConfirmacionPagos {
     // N2 (review #92): el cargo consultado debe ser el que guardamos; si no, no se aplica ni se reembolsa nada (lo revisa una persona).
     if (cargo && a.cargoId && cargo.id !== a.cargoId) {
       this.log.error(`ALERTA pago ${a.id}: Openpay devolvió el cargo ${cargo.id} al consultar ${a.cargoId}; no se toca.`);
+      await this.alertarEnTramo(ctx, { ...ctx, pagoId: a.id, tipo: 'CARGO_DISTINTO', variante: 'id', detalle: { cargoId: a.cargoId, cargoDevuelto: cargo.id } });
       return 'pasarela_fallo';
     }
     if (!cargo) {
@@ -133,6 +139,7 @@ export class ConfirmacionPagos {
     }
 
     if (a.estado === 'por_reembolsar') return this.reintentarReembolso(ctx, a, cargo);
+    if (a.estado === 'aplicado') return this.revisarAplicado(ctx, a.id, cargo, evento);
 
     // (C)
     let d: Desenlace;
@@ -140,7 +147,11 @@ export class ConfirmacionPagos {
       d = await this.tramoC(ctx, a.id, cargo, null);
     } catch (e) {
       const codigo = conflictoDeCobro(e);
-      if (!codigo) throw e;
+      if (!codigo) {
+        // N3: el barrido es el último reintento; si tampoco puede, el dinero puede quedar cobrado sin ticket ni reembolso: alerta.
+        if (origen === 'barrido') await this.alertarEnTramo(ctx, { ...ctx, pagoId: a.id, tipo: 'ATORADO', detalle: { error: codigoDeError(e), estadoCargo: cargo.estado } });
+        throw e;
+      }
       d = await this.tramoC(ctx, a.id, cargo, `PAGO_YA_NO_APLICA:${codigo}`);
     }
     // (D)
@@ -181,8 +192,13 @@ export class ConfirmacionPagos {
         case 'no_aplica': {
           await this.db.pasar(m, id, 'no_aplica', { motivo: d.motivo });
           await bitacora('no_aplica', { motivo: d.motivo, totalCentavos: p.totalCentavos, cargoId: cargo.id, ...(cargo.importeCentavos !== p.totalCentavos ? { cobradoCentavos: cargo.importeCentavos } : {}) });
-          // S19 (§5.3): un monto, moneda, orden o método distintos llevan alerta (la lista «Con alerta» es de la T-4).
-          if (!conflicto) this.log.error(`ALERTA pago ${id}: el cargo ${cargo.id} no corresponde (${d.motivo}); se reembolsa.`);
+          // S19 (§5.3): un monto, moneda, orden o método distintos llevan alerta (lista «Pagos en línea» del panel, T-4).
+          if (!conflicto) {
+            this.log.error(`ALERTA pago ${id}: el cargo ${cargo.id} no corresponde (${d.motivo}); se reembolsa.`);
+            await this.db.alertar(m, {
+              ...ctx, pagoId: id, tipo: d.motivo as 'MONTO_DISTINTO' | 'CARGO_DISTINTO', detalle: { cargoId: cargo.id, totalCentavos: p.totalCentavos, cobradoCentavos: cargo.importeCentavos, moneda: cargo.moneda, metodo: cargo.metodo },
+            });
+          }
           // N2: se reembolsa el cargo guardado en el pago (ya adjunto en este mismo tramo si no lo tenía).
           return { estado: 'por_reembolsar', reembolsar: p.cargoId ?? cargo.id };
         }
@@ -219,16 +235,63 @@ export class ConfirmacionPagos {
       const error = describirFalloOpenpay(r);
       await this.db.pasar(m, id, 'reembolso_fallido', { reembolsoError: error });
       const intentos = p.reembolsoIntentos + 1;
-      // R1 / S19: sin saldo en Openpay (4001) o sin respuesta; el barrido reintenta con espera creciente y alerta a los 3.
-      if (intentos >= REEMBOLSO_ALERTA_INTENTOS) this.log.error(`ALERTA pago ${id}: el reembolso del cargo ${cargoId} falló ${intentos} veces (${error}).`);
-      else this.log.warn(`Pago ${id}: el reembolso del cargo ${cargoId} falló (${error}); lo reintenta el barrido.`);
+      // R1 / S19: sin saldo en Openpay (4001) o sin respuesta; el barrido reintenta con espera creciente y alerta a los 3 (una vez).
+      if (intentos >= REEMBOLSO_ALERTA_INTENTOS) {
+        this.log.error(`ALERTA pago ${id}: el reembolso del cargo ${cargoId} falló ${intentos} veces (${error}).`);
+        await this.db.alertar(m, { ...ctx, pagoId: id, tipo: 'REEMBOLSO_FALLIDO', detalle: { cargoId, intentos, error, totalCentavos: p.totalCentavos } });
+      } else this.log.warn(`Pago ${id}: el reembolso del cargo ${cargoId} falló (${error}); lo reintenta el barrido.`);
       return 'por_reembolsar';
     });
   }
 
-  /** El barrido con un `por_reembolsar`: si el GET ya dice reembolsado, se cierra sin otro POST (AC-14); si no, se reintenta. */
+  /**
+   * T-4 (S25, Q5): un pago `aplicado` cuyo cargo se reembolsó en el dashboard de Openpay o tiene contracargo lleva alerta; el pago sigue
+   * `aplicado` y el ticket vigente (nunca se anula ni se reembolsa solo: la oficina decide, y si anula, la anulación reembolsa).
+   */
+  private async revisarAplicado(ctx: { empresaId: string; privadaId: string }, id: string, cargo: CargoConsultado, evento: string | null): Promise<ResultadoConfirmacion> {
+    const alerta = alertaDeAplicado(cargo, evento);
+    if (!alerta) return 'sin_cambio';
+    return this.db.comoPasarela(ctx, async (m) => {
+      const p = await this.db.paraConfirmar(m, id);
+      if (p?.estado !== 'aplicado') return 'sin_cambio';
+      const nueva = await this.db.alertar(m, { ...ctx, pagoId: id, ...alerta, detalle: { cargoId: cargo.id, estadoCargo: cargo.estado, ticketId: p.ticketId, totalCentavos: p.totalCentavos, ...(evento ? { evento: evento.slice(0, 60) } : {}) } });
+      if (nueva) this.log.error(`ALERTA pago ${id}: ${alerta.tipo} ${alerta.variante} sobre un pago aplicado; el ticket no se toca.`);
+      return 'alerta';
+    });
+  }
+
+  /** B1 / R5: la alerta de un `por_reembolsar` retenido, bajo su FOR UPDATE; el pago no cambia de estado ni se manda `/refund`. */
+  private async retener(ctx: { empresaId: string; privadaId: string }, id: string, tipo: 'CONTRACARGO' | 'REEMBOLSADO_FUERA', variante: string, cargo: CargoConsultado): Promise<ResultadoConfirmacion> {
+    return this.db.comoPasarela(ctx, async (m) => {
+      const p = await this.db.paraConfirmar(m, id);
+      if (p?.estado !== 'por_reembolsar') return 'sin_cambio';
+      const detalle = { cargoId: cargo.id, estadoCargo: cargo.estado, ticketId: p.ticketId, totalCentavos: p.totalCentavos, ...(cargo.reembolsadoCentavos != null ? { reembolsadoCentavos: cargo.reembolsadoCentavos } : {}) };
+      if (await this.db.alertar(m, { ...ctx, pagoId: id, tipo, variante, detalle })) this.log.error(`ALERTA pago ${id}: ${tipo} ${variante} con el pago por reembolsar; no se manda /refund.`);
+      return 'alerta';
+    });
+  }
+
+  /** Una alerta en su propio tramo, sin cortar el flujo si la base falla (se queda en el log). */
+  private async alertarEnTramo(ctx: { empresaId: string; privadaId: string }, a: NuevaAlerta): Promise<void> {
+    try {
+      await this.db.comoPasarela(ctx, (m) => this.db.alertar(m, a));
+    } catch (e) {
+      this.log.error(`ALERTA pago ${a.pagoId}: no se pudo guardar la alerta ${a.tipo} (${codigoDeError(e)}).`);
+    }
+  }
+
+  /**
+   * El barrido con un `por_reembolsar`, antes de cualquier POST:
+   * - B1 (review #95): el cargo en contracargo (`chargeback_*`) nunca lleva `/refund` (se devolvería dos veces): alerta `CONTRACARGO` y el
+   *   pago se queda en `por_reembolsar`, retenido (una consulta al día);
+   * - si el GET ya dice reembolsado por el total, se cierra sin otro POST (AC-14); R5: si fue parcial (menor que el total congelado), alerta
+   *   `REEMBOLSADO_FUERA`/`parcial`, ni se cierra ni se manda otro `/refund` (la oficina decide);
+   * - si no, se reintenta.
+   */
   private async reintentarReembolso(ctx: { empresaId: string; privadaId: string }, a: PagoAConfirmar, cargo: CargoConsultado): Promise<ResultadoConfirmacion> {
+    if (enContracargo(cargo)) return this.retener(ctx, a.id, 'CONTRACARGO', varianteContracargo(cargo.estado), cargo);
     if (!cargo.reembolsado) return this.reembolsar(ctx, a.id, a.cargoId ?? cargo.id);
+    if (reembolsoParcial(cargo, a.totalCentavos)) return this.retener(ctx, a.id, 'REEMBOLSADO_FUERA', 'parcial', cargo);
     return this.db.comoPasarela(ctx, async (m) => {
       const p = await this.db.paraConfirmar(m, a.id);
       if (p?.estado !== 'por_reembolsar') return 'sin_cambio';
@@ -242,9 +305,18 @@ export class ConfirmacionPagos {
 /**
  * ¿La confirmación tiene algo que hacer con este pago? `pendiente` y `expirado` siempre (el regreso y el webhook también). `creando`
  * (buscar el cargo por `order_id`) y `por_reembolsar` (reintentar) solo el barrido: un `creando` puede tener su POST todavía en curso, y el
- * reembolso recién marcado ya lo hizo quien lo marcó.
+ * reembolso recién marcado ya lo hizo quien lo marcó. `aplicado` solo un webhook `charge.refunded` o `chargeback.*` (T-4, S25 y Q5: un
+ * reembolso desde el dashboard o un contracargo); el regreso, el barrido y los reenvíos de `charge.succeeded` no consultan los aplicados.
  */
-function porConfirmar(p: PagoAConfirmar, origen: OrigenConfirmacion): boolean {
+function porConfirmar(p: PagoAConfirmar, origen: OrigenConfirmacion, evento: string | null): boolean {
   if (p.estado === 'pendiente' || p.estado === 'expirado') return true;
+  if (p.estado === 'aplicado') return origen === 'webhook' && eventoRevisaAplicado(evento);
   return origen === 'barrido' && (p.estado === 'creando' || p.estado === 'por_reembolsar');
+}
+
+/** N3: el código de un error no clasificado para la alerta (el SQLSTATE de la base o el nombre del error), sin su mensaje (puede traer datos). */
+export function codigoDeError(e: unknown): string {
+  const codigo = (e as { code?: unknown } | null)?.code;
+  if (typeof codigo === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(codigo)) return codigo;
+  return e instanceof Error && /^[A-Za-z0-9_]{1,60}$/.test(e.name) ? e.name : 'desconocido';
 }
