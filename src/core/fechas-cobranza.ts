@@ -1,11 +1,19 @@
 import { desfaseCorte, desfaseVencimiento } from './estado-cobranza';
-import { Fecha, Mes, normalizarMes, periodoDe, sumarDias, sumarMeses, ultimoDiaDelMes } from './meses';
+import { Fecha, Mes, normalizarMes, periodoDe, siguienteMes, sumarDias, sumarMeses, ultimoDiaDelMes } from './meses';
 
 /**
  * Último día en que el TAG sigue al corriente: el día D del mes siguiente al pagado, inclusive (REQ-R25; spec 007, D-8).
  */
 export function venceEl(pagadoHasta: Mes | Fecha, diaInicio: number): Fecha {
   return sumarDias(ultimoDiaDelMes(normalizarMes(pagadoHasta)), desfaseVencimiento(diaInicio));
+}
+
+/**
+ * El periodo que vence (el del aviso 1 de la spec 021): el siguiente al que hay que tener pagado hoy para estar al corriente. Es la misma
+ * cuenta de `estadoCobranza` (hoy − D): quien lo tiene pagado hasta el anterior está en AVISAR y su `venceEl` es hoy o después.
+ */
+export function periodoQueVence(hoy: Fecha, diaInicio: number): Mes {
+  return siguienteMes(normalizarMes(sumarDias(hoy, -desfaseVencimiento(diaInicio))));
 }
 
 /**

@@ -2,12 +2,12 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Ip, Post, Put, Req, Re
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import type { Config } from '../../comun/config';
-import { Publico, Residente, SesionDeResidente, SinTitular } from '../../comun/decoradores';
+import { Publico, Residente, SesionDeResidente, SinAviso, SinTitular } from '../../comun/decoradores';
 import { NOMBRE_COOKIE_RESIDENTE, SesionResidente, tokenResidente } from '../../comun/sesion';
 import type { Canal } from '../../db/acceso-residente';
 import { CONFIG } from '../../db/db.module';
 import {
-  CelularDto, CodigoEnviadoDto, CrearContrasenaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
+  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
 } from './acceso-residente.dto';
 import { AccesoResidenteService, SesionConToken } from './acceso-residente.service';
 
@@ -92,10 +92,22 @@ export class AccesoResidenteController {
 
   @Get('yo')
   @SinTitular()
+  @SinAviso()
   @ApiBearerAuth()
   @ApiOkResponse({ type: YoDto })
   yo(@SesionDeResidente() s: SesionResidente): YoDto {
     return this.acceso.yo(s);
+  }
+
+  /** Spec 023 (R-4): acepta la versión vigente del aviso de privacidad. Idempotente; 409 `AVISO_DESACTUALIZADO` si no es la vigente. */
+  @Post('aviso-privacidad')
+  @SinTitular()
+  @SinAviso()
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @ApiOkResponse({ type: YoDto })
+  aceptarAviso(@SesionDeResidente() s: SesionResidente, @Body() d: AvisoPrivacidadDto, @Ip() ip: string): Promise<YoDto> {
+    return this.acceso.aceptarAvisoPrivacidad(s, d, ip);
   }
 
   @Put('sesion/titular')

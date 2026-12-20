@@ -359,6 +359,13 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
       ]);
     });
 
+    it('spec 020 F2: en la mezcla, en_linea cuenta como tarjeta (el reparto no tiene segmento en_linea)', () => {
+      // YTD 30/50/20 con la mitad de la tarjeta en línea: el mismo reparto que MEZCLA_30_50_20. Sin sumarlo, esos 10_000 caerían en la
+      // transferencia (residuo) y la tarjeta bajaría a 50 décimas.
+      const conEnLinea = { ytd: { transferencia: 30_000, efectivo: 50_000, tarjeta: 10_000, en_linea: 10_000 }, anioAnterior: {} };
+      expect(pct(repartoPorMetodo(100_000, conEnLinea))).toEqual(pct(repartoPorMetodo(100_000, MEZCLA_30_50_20)));
+    });
+
     it('sin YTD usa el año anterior; sin ninguno, 50 % transferencia y 50 % sin método', () => {
       const anterior = repartoPorMetodo(1_001, { ytd: { efectivo: 0 }, anioAnterior: { efectivo: 1, tarjeta: 1, transferencia: 1 } });
       expect(anterior.fuente).toBe('anio_anterior');

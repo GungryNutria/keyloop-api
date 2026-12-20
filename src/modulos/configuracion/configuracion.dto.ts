@@ -1,16 +1,19 @@
 import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
 import { MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
+import { METODOS_CAJA } from '../../core/metodos-pago';
+import type { MetodoCaja } from '../../core/tipos';
 
-export type MetodoPago = 'efectivo' | 'tarjeta' | 'transferencia';
+/** Los de la caja (`METODOS_CAJA`): la privada nunca configura `en_linea` (spec 020 F2). */
+export type MetodoPago = MetodoCaja;
 
 export class MetodosPagoDto {
   @IsArray()
   @ArrayMinSize(0)
-  @IsIn(['efectivo', 'tarjeta', 'transferencia'], { each: true })
+  @IsIn([...METODOS_CAJA], { each: true })
   activos!: MetodoPago[];
 
-  @IsIn(['efectivo', 'tarjeta', 'transferencia'])
+  @IsIn([...METODOS_CAJA])
   porOmision!: MetodoPago;
 }
 

@@ -52,8 +52,11 @@ export interface TicketImprimible {
   agradecimiento: string;
   emergencia: string | null;
   publicidad: string[];
-  /** Nulo en la variante del residente (spec 020): el pie lleva solo la privada. */
-  cajero: string | null;
+  /**
+   * Bloque 11: `Cajero: <nombre> · <privada>`; solo la privada en la variante del residente (spec 020), y `Pago en línea · <privada>` en
+   * un ticket sin cajero (spec 020 F2, método `en_linea`).
+   */
+  pie: string;
 }
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -86,7 +89,7 @@ export function telefonoLegible(t: string): string {
   return ['55', '33', '81'].includes(d.slice(0, 2)) ? `${d.slice(0, 2)} ${d.slice(2, 6)} ${d.slice(6)}` : `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
 }
 
-const NOMBRE_METODO: Record<string, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
+const NOMBRE_METODO: Record<string, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia', en_linea: 'En línea' };
 export const nombreMetodo = (m: string): string => NOMBRE_METODO[m] ?? m;
 
 const indice = (mes: string): number => Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 1;
@@ -279,6 +282,6 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     agradecimiento: e.agradecimiento?.trim() || '¡Muchas gracias por tu pago!',
     emergencia: e.emergencia ? telefonoLegible(e.emergencia) : null,
     publicidad: renglonesPublicidad(e.publicidad),
-    cajero: e.cajero,
+    pie: e.metodo === 'en_linea' ? `Pago en línea · ${e.privada}` : e.cajero ? `Cajero: ${e.cajero} · ${e.privada}` : e.privada,
   };
 }

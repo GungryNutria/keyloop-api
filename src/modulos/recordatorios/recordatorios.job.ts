@@ -7,13 +7,13 @@ import type { ContextoSistema } from '../../db/contexto';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Tag, Titular, Unidad } from '../../db/entidades';
 import { TareaDb, type PrivadaTarea } from '../../db/tarea';
-import type { BorradorDto, MetodoDto, PropuestaDto } from '../cobro/cobro.dto';
+import type { MetodoDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
-import { borradorDeAdeudo } from '../residente/adeudo';
-import { ENVIADOR_AVISO, type EnviadorAviso } from './enviador-aviso';
+import { ENVIADOR_AVISO, type EnviadorAviso, type PlantillaAviso } from './enviador-aviso';
 import { cerrarCorrida, guardarDesenlace, reservarCorrida, reservarEnvio } from './envios';
 import { desenlace, MAX_INTENTOS, type Desenlace } from './estados';
-import { fechaAviso, pesosAviso } from './formato';
+import { fechaAviso, pagoDeTags, pesosAviso } from './formato';
+import { montoDelAviso } from './monto';
 import { seleccionar, type Candidato } from './seleccion';
 
 /** Después de esta hora local ya no se manda nada aunque la corrida no haya salido (nadie quiere un aviso de cobro de noche). */
@@ -28,6 +28,8 @@ export type ResultadoPrivada = { privadaId: string } & (
 
 interface Aviso {
   candidato: Candidato;
+  /** `vence_con_adeudo` si el aviso 1 también cobra lo pendiente de otros TAGs (`montoDelAviso`). */
+  plantilla: PlantillaAviso;
   parametros: string[];
 }
 
@@ -103,7 +105,7 @@ export class RecordatoriosJob {
       if (llamadas++ > 0 && pausaMs > 0) await esperar(pausaMs);
       let d: Desenlace;
       try {
-        d = desenlace(await this.enviar({ celular: a.candidato.celular, tipo: a.candidato.tipo, parametros: a.parametros }));
+        d = desenlace(await this.enviar({ celular: a.candidato.celular, tipo: a.plantilla, parametros: a.parametros }));
       } catch {
         // El enviador no debería lanzar; si lo hace no sabemos si salió: incierto, como un timeout.
         d = { estado: 'incierto', wamid: null, error: 'excepcion', pausar: false, agotado: true };
@@ -142,41 +144,20 @@ export class RecordatoriosJob {
     const avisos: Aviso[] = [];
     for (const c of sel.candidatos) {
       try {
-        const total = await this.total(await this.cobro.propuesta(c.titularId), c, p.metodoPagoOmision as MetodoDto);
-        // Sin nada que cobrar (escolares por ciclo, sin tarifa mensual) no hay aviso de pago.
-        if (total > 0) avisos.push({ candidato: c, parametros: [p.nombre, fechaAviso(c.venceEl), fechaAviso(c.ultimoDia), pesosAviso(total)] });
+        const monto = montoDelAviso(await this.cobro.propuesta(c.titularId), c, p.metodoPagoOmision as MetodoDto);
+        const total = monto ? (await this.cobro.vistaPrevia(monto.borrador)).totalCentavos : 0;
+        // Sin nada que cobrar (escolares por ciclo, sin tarifa mensual) no hay aviso de pago, pero no en silencio (spec 022): si a alguien
+        // le tocaba un aviso y la caja no le propone nada, queda en el log para revisarlo.
+        if (total > 0 && monto?.pendiente) {
+          // Spec 022 (T-1b): con lo pendiente de otros TAGs, sin "puedes pagar hasta" (la fecha de lo que vence no vale para lo pendiente).
+          const pendiente = (await this.cobro.vistaPrevia(monto.pendiente)).totalCentavos;
+          avisos.push({ candidato: c, plantilla: 'vence_con_adeudo', parametros: [p.nombre, pagoDeTags(monto.numerosQueVencen), fechaAviso(c.venceEl), pesosAviso(pendiente), pesosAviso(total)] });
+        } else if (total > 0) avisos.push({ candidato: c, plantilla: c.tipo, parametros: [p.nombre, fechaAviso(c.venceEl), fechaAviso(c.ultimoDia), pesosAviso(total)] });
+        else this.log.warn(`recordatorios-sin-monto privada=${privadaId} titular=${c.titularId} tipo=${c.tipo} periodo=${c.periodo}${c.unidadId ? ` casa=${c.unidadId}` : ''}`);
       } catch (e) {
         this.log.warn(`recordatorios-total titular=${c.titularId} ${(e as Error).message}`);
       }
     }
     return { avisos, sinCelular: sel.sinCelular, noAceptan: sel.noAceptan };
-  }
-
-  /**
-   * Con la misma cuenta que la caja (propuesta + vista previa).
-   * - Aviso de casa (T-3b): solo la cuota de la casa, una vez (sin los TAGs propios del destinatario). Aviso 1: la mensualidad del periodo
-   *   que vence; aviso 2: los meses que la casa debe.
-   * - Aviso por TAG: aviso 1, una mensualidad de cada TAG que vence ese periodo; aviso 2, todo lo que deben sus TAGs (como
-   *   `GET /residente/adeudo`, sin la cuota de una casa, que tiene su propio aviso).
-   */
-  private async total(propuesta: PropuestaDto, c: Candidato, metodo: MetodoDto): Promise<number> {
-    const alCorriente = (estado: string, desde: string | null) => (estado === 'OK' || estado === 'AVISAR') && desde === c.periodo;
-    let borrador: BorradorDto | null;
-    if (c.unidadId) {
-      const cuota = propuesta.cuotaCasa?.unidadId === c.unidadId ? propuesta.cuotaCasa : undefined;
-      const casa = !cuota ? undefined
-        : c.tipo === 'vence' ? (alCorriente(cuota.estadoActual, cuota.desdeMes) ? { desde: c.periodo, meses: 1 } : undefined)
-        : cuota.estadoActual === 'MOROSO' ? { desde: cuota.desdeMes, meses: cuota.meses } : undefined;
-      borrador = casa ? { titularId: propuesta.titularId, renglones: [], cuotaCasa: casa, metodo } : null;
-    } else if (c.tipo === 'plazo') {
-      const adeudo = borradorDeAdeudo(propuesta, metodo);
-      borrador = adeudo && adeudo.renglones.length > 0 ? { titularId: adeudo.titularId, renglones: adeudo.renglones, metodo } : null;
-    } else {
-      const renglones = propuesta.renglones
-        .filter((r) => r.esquema === 'mensual' && alCorriente(r.estadoActual, r.desdeMes))
-        .map((r) => ({ tagId: r.tagId, esquema: 'mensual' as const, desde: c.periodo, meses: 1 }));
-      borrador = renglones.length > 0 ? { titularId: propuesta.titularId, renglones, metodo } : null;
-    }
-    return borrador ? (await this.cobro.vistaPrevia(borrador)).totalCentavos : 0;
   }
 }

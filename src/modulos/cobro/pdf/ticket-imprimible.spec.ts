@@ -137,3 +137,15 @@ describe('spec 007 (R-8, D-3, AC-11): línea "Cubre del…" con día de inicio d
     }
   });
 });
+
+describe('armarTicket: el pie con o sin cajero (spec 020)', () => {
+  it('la caja lleva el cajero y la privada; el residente, solo la privada', () => {
+    expect(armarTicket(base).pie).toBe('Cajero: caja.norte · Demo Norte');
+    expect(armarTicket({ ...base, cajero: null }).pie).toBe('Demo Norte');
+  });
+
+  it('F2: un ticket cobrado en línea (sin cajero) dice «Pago en línea» en el pie y «En línea» como método, en las dos variantes', () => {
+    const t = armarTicket({ ...base, metodo: 'en_linea', referencia: null, cajero: null });
+    expect([t.pie, t.metodo]).toEqual(['Pago en línea · Demo Norte', 'En línea']);
+  });
+});

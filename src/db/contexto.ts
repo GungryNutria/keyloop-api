@@ -12,8 +12,9 @@ export interface ContextoDb {
    * `sistema` (spec 020): lectura de toda una privada a nombre de un residente (su adeudo y el PDF de sus tickets), siempre en una
    * transacción READ ONLY. Los ids que recibe salen de lo que ya verificó la RLS del residente.
    * `tarea` (spec 021): la tarea programada de recordatorios escribiendo en una privada (sus envíos, su corrida y la bitácora); sin sesión.
+   * `pasarela` (spec 020 F2): la confirmación de un pago en línea escribiendo en una privada (el ticket y su bitácora); sin sesión.
    */
-  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema' | 'tarea';
+  rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema' | 'tarea' | 'pasarela';
   /** Solo rol `residente`: el titular que eligió (`app.titular_id`) y su cuenta (`app.cuenta_id`). */
   titularId?: string | null;
   cuentaId?: string | null;
@@ -23,6 +24,14 @@ export interface ContextoDb {
 export interface ContextoSistema {
   empresaId: string;
   privadaId: string;
+}
+
+/** Quién firma lo que escribe el sistema sin usuario (`tickets.autor_sistema`, `bitacora.autor_sistema`; spec 020 F2). */
+export type AutorSistema = 'pasarela';
+
+/** El contexto de escritura del sistema: una privada y el autor de lo que escribe (spec 020 F2). */
+export interface ContextoAutorSistema extends ContextoSistema {
+  autor: AutorSistema;
 }
 
 const FIJAR =
@@ -78,10 +87,23 @@ export async function conContexto<T>(ds: DataSource, ctx: ContextoDb, fn: (manag
  * privada, así que nada de lo que siga en la petición puede escribir. Va en la misma conexión a propósito: abrir otra mientras la
  * petición retiene la suya puede agotar el pool con varias peticiones a la vez.
  */
-export async function conContextoSistema<T>(m: EntityManager, ctx: ContextoSistema, fn: () => Promise<T>): Promise<T> {
+export function conContextoSistema<T>(m: EntityManager, ctx: ContextoSistema, fn: () => Promise<T>): Promise<T> {
+  return conContextoTemporal(m, { empresaId: ctx.empresaId, privadas: [ctx.privadaId], privadaId: ctx.privadaId, rol: 'sistema' }, fn);
+}
+
+/**
+ * Spec 020 F2: como `conContextoSistema`, pero con el rol `pasarela` de esa privada y en lectura y escritura (la RLS OPERATIVA, como
+ * `tarea`): la confirmación de un pago en línea crea ahí el ticket. No es READ ONLY y sí bloquea filas.
+ */
+export function conContextoAutorSistema<T>(m: EntityManager, ctx: ContextoAutorSistema, fn: () => Promise<T>): Promise<T> {
+  return conContextoTemporal(m, { empresaId: ctx.empresaId, privadas: [ctx.privadaId], privadaId: ctx.privadaId, rol: ctx.autor }, fn);
+}
+
+/** Cambia la transacción en curso a `ctx`, corre `fn` y regresa el contexto anterior (el READ ONLY de `sistema` no se regresa). */
+async function conContextoTemporal<T>(m: EntityManager, ctx: ContextoDb, fn: () => Promise<T>): Promise<T> {
   const [previo]: { e: string | null; ps: string | null; p: string | null; r: string | null; t: string | null; c: string | null }[] = await m.query(LEER);
   const restaurar = () => m.query(FIJAR, [previo.e ?? '', previo.ps ?? '', previo.p ?? '', previo.r ?? '', previo.t ?? '', previo.c ?? '']);
-  await fijarContexto(m, { empresaId: ctx.empresaId, privadas: [ctx.privadaId], privadaId: ctx.privadaId, rol: 'sistema' });
+  await fijarContexto(m, ctx);
   let resultado: T;
   try {
     resultado = await fn();

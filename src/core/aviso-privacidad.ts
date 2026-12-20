@@ -1,0 +1,32 @@
+/**
+ * Aviso de privacidad vigente del portal del residente (spec 023, R-5, Q1 ⭐ A).
+ *
+ * El texto vive en keyloop-web, un archivo inmutable por versión: `src/residente/aviso-privacidad/versiones/<version>.md`,
+ * con su manifiesto `versiones.ts`. Aquí solo va la versión vigente y el `sha256` de ese archivo (LF, tal cual está en git):
+ * el cliente manda la versión y el hash que mostró y la API los compara con estos (409 `AVISO_DESACTUALIZADO` si no coinciden).
+ * Una versión nueva es un archivo nuevo en la web, su línea en el manifiesto y este cambio, en el mismo release (la api primero).
+ *
+ * `borrador`: el texto es provisional. Producción con el portal encendido no arranca con un borrador (`comun/config.ts`).
+ */
+export interface AvisoPrivacidad {
+  /** `AAAA-MM-DD`, con sufijo `-n` si sale más de una el mismo día. */
+  version: string;
+  /** `sha256` en hexadecimal (minúsculas) del archivo Markdown de esa versión. */
+  sha256: string;
+  borrador: boolean;
+}
+
+export const VERSION_AVISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/;
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Texto definitivo de InnovAccess (spec 023, T-4). La `2026-12-19` (borrador) queda en el historial de la web. */
+export const AVISO_PRIVACIDAD_VIGENTE: AvisoPrivacidad = {
+  version: '2026-12-20',
+  sha256: '8b05a679e9c484a43130d79422af9e58e3f42bc2a24d808f9836e7070b9d6e55',
+  borrador: false,
+};
+
+/** ¿Lo que mostró el cliente es exactamente la versión vigente (versión y hash)? */
+export function esAvisoVigente(mostrado: { version: string; sha256: string }, vigente: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE): boolean {
+  return mostrado.version === vigente.version && mostrado.sha256 === vigente.sha256;
+}

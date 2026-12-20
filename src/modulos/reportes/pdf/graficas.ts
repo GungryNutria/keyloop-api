@@ -9,7 +9,8 @@ export const TINTA = '#161C26';
 export const GRIS = '#4A5361';
 /** Los métodos más "sin método asignado" (reparto de la proyección sin mezcla, spec 014 Q4): blanco con contorno. */
 export type MetodoGrafica = Metodo | 'sin_metodo';
-export const COLOR_METODO: Record<MetodoGrafica, string> = { efectivo: '#203860', tarjeta: '#6E86AC', transferencia: '#CBD3DE', sin_metodo: '#FFFFFF' };
+// Spec 020 F2: `en_linea` va entre la tarjeta y la transferencia en tono (en gris se distingue además por la leyenda).
+export const COLOR_METODO: Record<MetodoGrafica, string> = { efectivo: '#203860', tarjeta: '#6E86AC', transferencia: '#CBD3DE', en_linea: '#9AAAC4', sin_metodo: '#FFFFFF' };
 const BARRA = '#385890';
 const SIN_COBROS = '#ECECEC';
 

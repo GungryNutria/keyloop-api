@@ -3,7 +3,7 @@ import type { Centavos } from './dinero';
 import type { HistorialPagos } from './historial-pagos';
 import { diasEntre, diferenciaMeses, esFecha, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, rangoMeses, sumarMeses } from './meses';
 import { dividirRedondeando, enteroNoNegativo, formaDePago, porcentajeDecimas } from './reporte-cierre';
-import type { EstadoAdmin, Metodo } from './tipos';
+import type { EstadoAdmin, Metodo, MetodoCaja } from './tipos';
 
 /**
  * Proyección de ingresos de residentes (spec 014). Núcleo puro: port del modelo VBA `Module4` (`R9_ProjectionRun`) del
@@ -33,7 +33,8 @@ const HORIZONTES = [1, 2, 3] as const;
 
 export type GrupoCohorte = 'al_corriente' | 'atraso';
 export type MotivoExclusion = 'sacado' | 'cancelado' | 'pendiente_activar' | 'sin_cobro' | 'sin_pago' | 'atraso_2_o_mas' | 'suspendido';
-export type MetodoReparto = Metodo | 'sin_metodo';
+/** El reparto no lleva `en_linea`: en la mezcla cuenta como tarjeta (spec 020 F2). */
+export type MetodoReparto = MetodoCaja | 'sin_metodo';
 export type FuenteMezcla = 'ytd' | 'anio_anterior' | 'sin_historial';
 export type EtiquetaConfianza = 'alta' | 'media' | 'baja';
 
@@ -173,7 +174,8 @@ function elegirMezcla(mezcla: EntradaProyeccion['mezcla']): Mezcla {
   const anterior = formaDePago(mezcla.anioAnterior).granTotalCentavos;
   const [fuente, m, total]: [FuenteMezcla, MontosPorMetodo, number] =
     ytd > 0 ? ['ytd', mezcla.ytd, ytd] : anterior > 0 ? ['anio_anterior', mezcla.anioAnterior, anterior] : ['sin_historial', {}, 0];
-  return { fuente, efectivo: m.efectivo ?? 0, tarjeta: m.tarjeta ?? 0, total };
+  // Spec 020 F2: el pago en línea es con tarjeta; sin sumarlo aquí caería en el residuo de la transferencia.
+  return { fuente, efectivo: m.efectivo ?? 0, tarjeta: (m.tarjeta ?? 0) + (m.en_linea ?? 0), total };
 }
 
 /**

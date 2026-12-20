@@ -1,3 +1,4 @@
+import { AVISO_PRIVACIDAD_VIGENTE } from '../core/aviso-privacidad';
 import { cargarConfig } from './config';
 
 const base = {
@@ -57,6 +58,21 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' })).toThrow(/CODIGO_MODO.*RESIDENTES_HABILITADO/);
     });
 
+    const AVISO_DEFINITIVO = { version: '2027-01-01', sha256: 'a'.repeat(64), borrador: false };
+
+    it('spec 023 (AC-11): producción con residentes encendido no arranca si el aviso de privacidad vigente es borrador; en dev sí', () => {
+      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
+      const borrador = { ...AVISO_DEFINITIVO, borrador: true };
+      expect(() => cargarConfig(encendida, borrador)).toThrow(/RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo \(la versión vigente 2027-01-01 es borrador\)/);
+      expect(cargarConfig(encendida, AVISO_DEFINITIVO).residentesHabilitado).toBe(true);
+      // La constante real ya es definitiva (T-4): producción con el portal encendido arranca con ella.
+      expect(AVISO_PRIVACIDAD_VIGENTE.borrador).toBe(false);
+      expect(cargarConfig(encendida).residentesHabilitado).toBe(true);
+      // Con el portal apagado, o fuera de producción, el borrador no estorba.
+      expect(cargarConfig({ ...produccion }, borrador).residentesHabilitado).toBe(false);
+      expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' }, borrador).residentesHabilitado).toBe(true);
+    });
+
     const WHATSAPP = { CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'codigo_acceso' };
 
     it('CODIGO_MODO=whatsapp exige token, número y plantilla, en cualquier entorno (AC-9)', () => {
@@ -66,7 +82,7 @@ describe('cargarConfig', () => {
     });
 
     it('producción arranca con residentes encendido y WhatsApp completo; idioma y versión tienen valor por omisión (AC-9)', () => {
-      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP })).toMatchObject({
+      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP }, AVISO_DEFINITIVO)).toMatchObject({
         residentesHabilitado: true,
         codigoModo: 'whatsapp',
         whatsapp: { token: 'token-de-prueba', numeroId: '123456789', plantilla: 'codigo_acceso', idioma: 'es_MX', version: 'v21.0' },
@@ -103,10 +119,10 @@ describe('cargarConfig', () => {
 
   describe('recordatorios por WhatsApp (spec 021, AC-12)', () => {
     const produccion = { ...base, APP_ENV: 'production' };
-    const COMPLETO = { WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA_VENCE: 'recordatorio_vence', WHATSAPP_PLANTILLA_PLAZO: 'recordatorio_plazo' };
+    const COMPLETO = { WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA_VENCE: 'recordatorio_vence', WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO: 'recordatorio_vence_con_adeudo', WHATSAPP_PLANTILLA_PLAZO: 'recordatorio_plazo' };
 
     it('están apagados por omisión, también en producción', () => {
-      expect(cargarConfig(base).recordatorios).toEqual({ modo: 'apagado', plantillaVence: null, plantillaPlazo: null });
+      expect(cargarConfig(base).recordatorios).toEqual({ modo: 'apagado', plantillaVence: null, plantillaVenceConAdeudo: null, plantillaPlazo: null });
       expect(cargarConfig(produccion).recordatorios.modo).toBe('apagado');
     });
 
@@ -115,10 +131,11 @@ describe('cargarConfig', () => {
       expect(cargarConfig({ ...base, RECORDATORIOS_MODO: 'registro' }).recordatorios.modo).toBe('registro');
     });
 
-    it('RECORDATORIOS_MODO=whatsapp no arranca sin token, número o cualquiera de las dos plantillas', () => {
+    it('RECORDATORIOS_MODO=whatsapp no arranca sin token, número o cualquiera de las tres plantillas', () => {
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp' })).toThrow(
-        /WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID, WHATSAPP_PLANTILLA_VENCE, WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO=whatsapp las exige/,
+        /WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID, WHATSAPP_PLANTILLA_VENCE, WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO, WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO=whatsapp las exige/,
       );
+      expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO: undefined })).toThrow(/^Configuración inválida: WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO: RECORDATORIOS_MODO/);
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_TOKEN: undefined })).toThrow(/^Configuración inválida: WHATSAPP_TOKEN: RECORDATORIOS_MODO/);
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_PLAZO: undefined })).toThrow(/WHATSAPP_PLANTILLA_PLAZO: RECORDATORIOS_MODO/);
       expect(() => cargarConfig({ ...produccion, RECORDATORIOS_MODO: 'whatsapp', ...COMPLETO, WHATSAPP_PLANTILLA_VENCE: undefined })).toThrow(/WHATSAPP_PLANTILLA_VENCE: RECORDATORIOS_MODO/);
@@ -130,7 +147,7 @@ describe('cargarConfig', () => {
         codigoModo: null,
         residentesHabilitado: false,
         whatsapp: { token: 'token-de-prueba', numeroId: '123456789', idioma: 'es_MX', version: 'v21.0' },
-        recordatorios: { modo: 'whatsapp', plantillaVence: 'recordatorio_vence', plantillaPlazo: 'recordatorio_plazo' },
+        recordatorios: { modo: 'whatsapp', plantillaVence: 'recordatorio_vence', plantillaVenceConAdeudo: 'recordatorio_vence_con_adeudo', plantillaPlazo: 'recordatorio_plazo' },
       });
     });
 
@@ -139,4 +156,5 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...base, WHATSAPP_PLANTILLA_VENCE: 'Recordatorio Vence' })).toThrow(/WHATSAPP_PLANTILLA_VENCE/);
     });
   });
+
 });

@@ -1,4 +1,5 @@
 import { estadoCobranza } from './estado-cobranza';
+import { periodoQueVence } from './fechas-cobranza';
 import { diferenciaMeses, Fecha, Mes, normalizarMes, periodoDe, siguienteMes, sumarMeses } from './meses';
 import { Ciclo, cicloQueContiene, rangoVigenciaEscolar } from './precios';
 import { inicioAnualidad, mesesVencidos, TagCobro } from './ticket';
@@ -37,8 +38,12 @@ export interface ContextoPropuesta {
 
 /**
  * Propuesta de cobro de un titular (REQ-60, D-2, D-8, REQ-96, REQ-115):
- * sus TAGs cobrables en MOROSO, SUSPENDER o SIN PAGO; si ninguno debe, todos los cobrables.
- * Excluye sin cobro, cancelados y pendientes de activar.
+ * sus TAGs cobrables en MOROSO, SUSPENDER o SIN PAGO más los que están en AVISAR del periodo que vence (`periodoQueVence`); si ninguno
+ * debe, todos los cobrables. Excluye sin cobro, cancelados y pendientes de activar.
+ *
+ * Decisión del Chief (2026-12-19): antes REQ-60 solo proponía a los deudores, así que el TAG por vencer de un titular con otro
+ * moroso no salía en la caja, ni en el aviso 1 de la 021 (total 0), ni saldría en el Pagar del portal (020 F2), y el día del corte también
+ * quedaba moroso. Un TAG al corriente que vence después (OK, o AVISAR de un periodo más adelante) sigue fuera si alguno debe.
  */
 export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPropuesta): ItemPropuesta[] {
   const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
@@ -58,8 +63,10 @@ export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPr
     }))
     .sort((a, b) => a.t.numero.localeCompare(b.t.numero));
 
-  const deudores = cobrables.filter((c) => c.estado === 'MOROSO' || c.estado === 'SUSPENDER' || c.estado === 'SIN_PAGO');
-  return (deudores.length > 0 ? deudores : cobrables).map(({ t, estado }): ItemPropuesta => {
+  const debe = (c: (typeof cobrables)[number]) => c.estado === 'MOROSO' || c.estado === 'SUSPENDER' || c.estado === 'SIN_PAGO';
+  const periodo = periodoQueVence(ctx.hoy, ctx.diaInicio);
+  const vence = (c: (typeof cobrables)[number]) => c.estado === 'AVISAR' && c.t.pagadoHasta !== null && siguienteMes(normalizarMes(c.t.pagadoHasta)) === periodo;
+  return (cobrables.some(debe) ? cobrables.filter((c) => debe(c) || vence(c)) : cobrables).map(({ t, estado }): ItemPropuesta => {
     const base = { tagId: t.tagId, numero: t.numero, estado };
     if (t.tipoTitular === 'escolar') {
       const { inicio, min, max } = rangoVigenciaEscolar(t.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses, ctx.diaInicio);

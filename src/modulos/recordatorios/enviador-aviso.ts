@@ -6,9 +6,21 @@ import { aE164 } from '../../core/contacto';
 /** Aviso 1 (`vence`: TAG o casa por vencer) y aviso 2 (`plazo`: moroso dentro del plazo), spec 021. */
 export type TipoAviso = 'vence' | 'plazo';
 
+/**
+ * La plantilla que sale. El aviso 1 usa una de dos (decisión del Chief, 2026-12-19):
+ * - `vence` (`aviso_vencimiento`): el total es solo lo que vence. Variables: privada, vence, último día para pagar, total.
+ * - `vence_con_adeudo` (`aviso_vencimiento_con_adeudo`): el aviso 1 también cobra lo pendiente de otros TAGs del titular (MOROSO,
+ *   SUSPENDER o SIN_PAGO), así que no dice "puedes pagar hasta" (esa fecha es de lo que vence, no de lo pendiente). Variables, en orden:
+ *   {{1}} privada, {{2}} de qué TAGs es el pago ("del TAG 20000003", "de los TAGs 20000001 y 20000002"), {{3}} vence, {{4}} lo pendiente
+ *   de otros TAGs, {{5}} total. El texto canónico de las tres plantillas (cuerpo, pie y botón
+ *   «Pagar en línea») vive en keyloop-web, `docs/diseno/021/`.
+ * - `plazo` (aviso 2): privada, vence, último día, total.
+ */
+export type PlantillaAviso = TipoAviso | 'vence_con_adeudo';
+
 export interface Aviso {
   celular: string;
-  tipo: TipoAviso;
+  tipo: PlantillaAviso;
   /** Variables del cuerpo de la plantilla, en orden. */
   parametros: string[];
 }
@@ -31,7 +43,7 @@ export const avisoRegistro: EnviadorAviso = async ({ celular, tipo, parametros }
 /** RECORDATORIOS_MODO=whatsapp: la plantilla de utilidad del tipo, con los parámetros en el cuerpo. */
 export function avisoWhatsapp(
   w: NonNullable<Config['whatsapp']>,
-  plantillas: Record<TipoAviso, string>,
+  plantillas: Record<PlantillaAviso, string>,
   pedir: typeof fetch = fetch,
 ): EnviadorAviso {
   return async ({ celular, tipo, parametros }) => {
@@ -55,8 +67,8 @@ export function enviadorAvisoPara(c: Config): EnviadorAviso {
   const r = c.recordatorios;
   if (r.modo === 'registro') return avisoRegistro;
   if (r.modo === 'whatsapp') {
-    if (!c.whatsapp || !r.plantillaVence || !r.plantillaPlazo) throw new Error('RECORDATORIOS_MODO=whatsapp exige WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID y las plantillas de aviso.');
-    return avisoWhatsapp(c.whatsapp, { vence: r.plantillaVence, plazo: r.plantillaPlazo });
+    if (!c.whatsapp || !r.plantillaVence || !r.plantillaVenceConAdeudo || !r.plantillaPlazo) throw new Error('RECORDATORIOS_MODO=whatsapp exige WHATSAPP_TOKEN, WHATSAPP_NUMERO_ID y las plantillas de aviso.');
+    return avisoWhatsapp(c.whatsapp, { vence: r.plantillaVence, vence_con_adeudo: r.plantillaVenceConAdeudo, plazo: r.plantillaPlazo });
   }
   return async () => {
     throw new Error('Los recordatorios están apagados (RECORDATORIOS_MODO).');

@@ -9,7 +9,7 @@ import type { FormaDePagoPeriodoDto, ReporteCierreDto, TablaResultadosDto } from
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const MESES_LARGOS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-export const ETIQUETA_METODO: Record<Metodo, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
+export const ETIQUETA_METODO: Record<Metodo, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia', en_linea: 'En línea' };
 export const RAYA = '—';
 export const NOTA_REDONDEO = 'Los porcentajes se redondean por separado; su suma puede dar 99.9 % o 100.1 %.';
 
@@ -90,7 +90,8 @@ export interface ReporteImprimible {
   pagos: PastelImprimible[];
   caja: { titulo: string; filas: { etiqueta: string; valor: string; total?: boolean }[] | null; sinCerrar: string | null };
   productividad: { encabezados: string[]; valores: string[]; nota: string };
-  recaudacion: { titulo: string; filas: string[][]; resaltada: number; total: string[] };
+  /** `encabezados` lleva la columna En línea solo si `metodos` la trae (spec 020 F2): sin pagos en línea, la tabla de siempre. */
+  recaudacion: { titulo: string; encabezados: string[]; filas: string[][]; resaltada: number; total: string[] };
   gastosYtd: { titulo: string; filas: { mes: string; gasto: string; porcentaje: string; sinDatos: boolean }[]; total: string[]; barras: BarraImprimible[] };
   gastosDia: { filas: GastoImprimible[]; total: string };
 }
@@ -148,6 +149,8 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
     ...(r.datosDesde && r.datosDesde > r.ytdDesde ? [`datos desde ${fechaCorta(r.datosDesde)}`] : []),
   ].join(' · ');
   const totalMes = r.recaudacionDiaria.total;
+  const conEnLinea = r.metodos.includes('en_linea');
+  const enLinea = (centavos: number): string[] => (conEnLinea ? [dinero(centavos)] : []);
 
   return {
     info: { titulo: `Reporte de cierre ${r.privada.nombre} ${r.fecha}` },
@@ -203,9 +206,15 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
     },
     recaudacion: {
       titulo: `Recaudación diaria MTD · ${mesCorto(mes)}`,
-      filas: r.recaudacionDiaria.dias.map((d) => [String(d.dia), dinero(d.efectivoCentavos), dinero(d.tarjetaCentavos), dinero(d.transferenciaCentavos), dinero(d.totalCentavos), porcentaje(d.porcentajeDecimas)]),
+      encabezados: ['DÍA', 'Efectivo', 'Tarjeta', 'Transferencia', ...(conEnLinea ? [ETIQUETA_METODO.en_linea] : []), 'Total del día', '% del mes'],
+      filas: r.recaudacionDiaria.dias.map((d) => [
+        String(d.dia), dinero(d.efectivoCentavos), dinero(d.tarjetaCentavos), dinero(d.transferenciaCentavos), ...enLinea(d.enLineaCentavos), dinero(d.totalCentavos), porcentaje(d.porcentajeDecimas),
+      ]),
       resaltada: r.recaudacionDiaria.dias.length - 1,
-      total: ['Total MTD', dinero(totalMes.efectivoCentavos), dinero(totalMes.tarjetaCentavos), dinero(totalMes.transferenciaCentavos), dinero(totalMes.totalCentavos), totalMes.totalCentavos === 0 ? RAYA : '100.0 %'],
+      total: [
+        'Total MTD', dinero(totalMes.efectivoCentavos), dinero(totalMes.tarjetaCentavos), dinero(totalMes.transferenciaCentavos), ...enLinea(totalMes.enLineaCentavos),
+        dinero(totalMes.totalCentavos), totalMes.totalCentavos === 0 ? RAYA : '100.0 %',
+      ],
     },
     gastosYtd: {
       titulo: `Gastos YTD por mes · ${anio}`,

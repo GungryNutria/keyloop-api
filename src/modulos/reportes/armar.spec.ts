@@ -199,3 +199,39 @@ describe('spec 019: fila "− Reembolsos" y reembolsos en efectivo en caja', () 
     expect(reporteImprimible(armarReporte(base), meta).caja.filas?.map((f) => f.etiqueta)).not.toContain('– Reembolsos en efectivo');
   });
 });
+
+describe('pagos en línea (spec 020 F2, AC-20)', () => {
+  const meta = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
+  const base = entradaF1();
+  const enLinea = { fecha: FECHA, metodo: 'en_linea' as const, centavos: 18_000, tickets: 1 };
+  const v = armarReporte({ ...base, ingresosPorDia: [...base.ingresosPorDia, enLinea] });
+  const sin = armarReporte(base);
+
+  it('aparece solo con tickets (nunca está activo): fila al final, sin gastos, en el pastel y en el total del día', () => {
+    expect(sin.metodos).not.toContain('en_linea');
+    expect(v.metodos).toEqual([...sin.metodos, 'en_linea']);
+    for (const p of ['dia', 'mtd', 'ytd'] as const) {
+      expect(v.resultados[p].filas.at(-1)).toEqual({ etiqueta: 'en_linea', valores: [18_000, 0], total: 18_000 });
+      expect(v.resultados[p].granTotal).toBe(sin.resultados[p].granTotal + 18_000);
+      expect(v.formaDePago[p].segmentos.at(-1)).toMatchObject({ metodo: 'en_linea', centavos: 18_000 });
+      expect(v.formaDePago[p].granTotalCentavos).toBe(v.formaDePago[p].segmentos.reduce((s, x) => s + x.centavos, 0));
+    }
+    const d14 = v.recaudacionDiaria.dias[13];
+    expect([d14.enLineaCentavos, d14.totalCentavos]).toEqual([18_000, sin.recaudacionDiaria.dias[13].totalCentavos + 18_000]);
+    expect(v.recaudacionDiaria.total.enLineaCentavos).toBe(18_000);
+    expect(sin.recaudacionDiaria.total.enLineaCentavos).toBe(0);
+  });
+
+  it('PDF: «En línea» en resultados, pastel y una columna más en la recaudación; sin pagos en línea, la tabla de siempre', () => {
+    const imp = reporteImprimible(v, meta);
+    expect(imp.resultados.filas.at(-1)).toEqual({ metodo: 'En línea', celdas: ['$180.00', '—', '$180.00', '$180.00', '—', '$180.00', '$180.00', '—', '$180.00'] });
+    expect(imp.pagos[0].segmentos.at(-1)).toMatchObject({ metodo: 'en_linea', etiqueta: 'En línea', monto: '$180.00' });
+    expect(imp.recaudacion.encabezados).toEqual(['DÍA', 'Efectivo', 'Tarjeta', 'Transferencia', 'En línea', 'Total del día', '% del mes']);
+    expect(imp.recaudacion.filas[13]).toEqual(['14', '$6,250.00', '$3,600.00', '$4,800.00', '$180.00', '$14,830.00', expect.any(String)]);
+    expect(imp.recaudacion.total.slice(0, 6)).toEqual(['Total MTD', '$70,640.00', '$48,390.00', '$62,800.00', '$180.00', '$182,010.00']);
+    expect(imp.recaudacion.filas.every((f) => f.length === imp.recaudacion.encabezados.length)).toBe(true);
+    const imprimibleSin = reporteImprimible(sin, meta);
+    expect(imprimibleSin.recaudacion.encabezados).toEqual(['DÍA', 'Efectivo', 'Tarjeta', 'Transferencia', 'Total del día', '% del mes']);
+    expect(imprimibleSin.recaudacion.filas[13]).toHaveLength(6);
+  });
+});

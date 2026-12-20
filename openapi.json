@@ -2782,6 +2782,42 @@
         ]
       }
     },
+    "/api/v1/residente/aviso-privacidad": {
+      "post": {
+        "operationId": "AccesoResidenteController_aceptarAviso_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvisoPrivacidadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YoDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
     "/api/v1/residente/sesion/titular": {
       "put": {
         "operationId": "AccesoResidenteController_elegirTitular_v1",
@@ -7070,10 +7106,18 @@
             "type": "string"
           },
           "cajeroId": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "cajeroNombre": {
             "type": "string"
+          },
+          "autor": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "usuario"
+            ]
           },
           "metodo": {
             "type": "string"
@@ -7105,6 +7149,7 @@
           "titular",
           "cajeroId",
           "cajeroNombre",
+          "autor",
           "metodo",
           "totalCentavos",
           "privada"
@@ -7169,6 +7214,21 @@
           "tamano",
           "totalCentavos",
           "totalesPorPrivada"
+        ]
+      },
+      "PersonaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
         ]
       },
       "TicketDetalleDto": {
@@ -7242,18 +7302,19 @@
             ]
           },
           "cajero": {
+            "nullable": true,
             "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "nombre": {
-                "type": "string"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDto"
               }
-            },
-            "required": [
-              "id",
-              "nombre"
+            ]
+          },
+          "autor": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "usuario"
             ]
           },
           "metodo": {
@@ -7332,6 +7393,7 @@
           "fecha",
           "titular",
           "cajero",
+          "autor",
           "metodo",
           "referencia",
           "observaciones",
@@ -7826,21 +7888,6 @@
           "en"
         ]
       },
-      "PersonaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre"
-        ]
-      },
       "SolicitudDto": {
         "type": "object",
         "properties": {
@@ -7851,8 +7898,8 @@
             "enum": [
               "suspension",
               "activacion_reposicion",
-              "descuento_libre",
               "anulacion",
+              "descuento_libre",
               "gasto_cancelacion",
               "cierre_ajuste"
             ],
@@ -8804,6 +8851,23 @@
           "verificacion"
         ]
       },
+      "AvisoPrivacidadDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "version",
+          "sha256"
+        ]
+      },
       "CrearContrasenaDto": {
         "type": "object",
         "properties": {
@@ -8829,6 +8893,9 @@
           },
           "aceptaAvisos": {
             "type": "boolean"
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/AvisoPrivacidadDto"
           }
         },
         "required": [
@@ -8874,6 +8941,21 @@
           "unidad"
         ]
       },
+      "EstadoAvisoPrivacidadDto": {
+        "type": "object",
+        "properties": {
+          "vigente": {
+            "type": "string"
+          },
+          "aceptado": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "vigente",
+          "aceptado"
+        ]
+      },
       "SesionResidenteDto": {
         "type": "object",
         "properties": {
@@ -8895,13 +8977,17 @@
           "titularActivoId": {
             "type": "string",
             "nullable": true
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/EstadoAvisoPrivacidadDto"
           }
         },
         "required": [
           "requiereElegirTitular",
           "celular",
           "titulares",
-          "titularActivoId"
+          "titularActivoId",
+          "avisoPrivacidad"
         ]
       },
       "EntrarResidenteDto": {
@@ -8937,12 +9023,16 @@
           "titularActivoId": {
             "type": "string",
             "nullable": true
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/EstadoAvisoPrivacidadDto"
           }
         },
         "required": [
           "celular",
           "titulares",
-          "titularActivoId"
+          "titularActivoId",
+          "avisoPrivacidad"
         ]
       },
       "ElegirTitularDto": {
@@ -9922,7 +10012,8 @@
             "enum": [
               "efectivo",
               "transferencia",
-              "tarjeta"
+              "tarjeta",
+              "en_linea"
             ]
           },
           "montoCentavos": {
@@ -10158,7 +10249,8 @@
             "enum": [
               "efectivo",
               "transferencia",
-              "tarjeta"
+              "tarjeta",
+              "en_linea"
             ]
           },
           "valores": {
@@ -10269,7 +10361,8 @@
             "enum": [
               "efectivo",
               "transferencia",
-              "tarjeta"
+              "tarjeta",
+              "en_linea"
             ]
           },
           "centavos": {
@@ -10468,6 +10561,9 @@
           "transferenciaCentavos": {
             "type": "number"
           },
+          "enLineaCentavos": {
+            "type": "number"
+          },
           "totalCentavos": {
             "type": "number"
           },
@@ -10482,6 +10578,7 @@
           "efectivoCentavos",
           "tarjetaCentavos",
           "transferenciaCentavos",
+          "enLineaCentavos",
           "totalCentavos",
           "porcentajeDecimas"
         ]
@@ -10498,6 +10595,9 @@
           "transferenciaCentavos": {
             "type": "number"
           },
+          "enLineaCentavos": {
+            "type": "number"
+          },
           "totalCentavos": {
             "type": "number"
           }
@@ -10506,6 +10606,7 @@
           "efectivoCentavos",
           "tarjetaCentavos",
           "transferenciaCentavos",
+          "enLineaCentavos",
           "totalCentavos"
         ]
       },
@@ -10666,7 +10767,8 @@
               "enum": [
                 "efectivo",
                 "transferencia",
-                "tarjeta"
+                "tarjeta",
+                "en_linea"
               ]
             }
           },

@@ -14,7 +14,7 @@ import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/
 import { puedeSolicitar } from '../../core/matriz';
 import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
 import type { Metodo, TipoTitular } from '../../core/tipos';
-import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { type Autor, ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
@@ -31,6 +31,29 @@ const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró 
 const invalido = (campo: string, mensaje: string) =>
   new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo, codigo: 'invalido', mensaje }] });
 const primerDia = (m: Mes): string => `${m}-01`;
+
+/**
+ * Lo que se cobra: el DTO de la caja (3 métodos) o, desde la pasarela (spec 020 F2), el borrador congelado de un pago en línea con
+ * método `en_linea`.
+ */
+export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo };
+type BorradorACobrar = Omit<BorradorDto, 'metodo'> & { metodo: Metodo };
+
+/**
+ * Spec 020 F2: `en_linea` es del sistema y solo del sistema (también lo exige `tickets_en_linea_ck`). El sistema cobra solo el borrador
+ * congelado: sin alta, extras, descuento ni ajuste, que son decisiones de una persona en la caja (el descuento además pide quien lo
+ * solicite).
+ */
+function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
+  if (autor.usuarioId !== null) {
+    if (d.metodo === 'en_linea') throw invalido('metodo', 'La caja no puede cobrar en línea.');
+    return;
+  }
+  if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste) {
+    throw new Error('El sistema solo cobra en línea el borrador congelado, sin alta, extras, descuento ni ajuste.');
+  }
+}
+
 const NUMERO_TAG = /^\d{8}$/;
 const conNumero = (n: string | undefined): boolean => NUMERO_TAG.test(n ?? '');
 
@@ -96,7 +119,9 @@ export class CobroService {
         hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy),
         mesesGracia: p.mesesGracia,
         diasAviso: p.diasAviso,
-        metodosActivos: p.metodosPagoActivos as Metodo[],
+        // Spec 020 F2: `en_linea` nunca está en la configuración de la privada (`METODOS_CAJA`); fuera del panel (la pasarela y la
+        // vista previa de su borrador) se admite además de los activos. En el panel, el DTO y `crear` ya lo rechazan.
+        metodosActivos: this.contexto.sesionOpcional() ? (p.metodosPagoActivos as Metodo[]) : [...(p.metodosPagoActivos as Metodo[]), 'en_linea'],
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
         diaInicio: p.diaInicioPeriodo,
         diasParaPagar: p.diasParaPagar,
@@ -189,7 +214,7 @@ export class CobroService {
     return unidad ? { unidad, tags: await tagsCubiertos(this.m, this.privadaId, [unidadId]) } : null;
   }
 
-  private async resolver(d: BorradorDto, real: boolean): Promise<Resuelto> {
+  private async resolver(d: BorradorACobrar, real: boolean): Promise<Resuelto> {
     if (d.requiereFactura) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Las facturas llegan en una fase posterior.');
     if (d.descuento && !puedeSolicitar('descuento.libre', this.contexto.sesion().rol)) {
       throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
@@ -357,7 +382,7 @@ export class CobroService {
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
-  private descuentoLibre(d: BorradorDto, refAlta: (i: number) => string, cuantosAlta: number): DescuentoLibre | undefined {
+  private descuentoLibre(d: BorradorACobrar, refAlta: (i: number) => string, cuantosAlta: number): DescuentoLibre | undefined {
     const x = d.descuento;
     if (!x) return undefined;
     if (x.alcance === 'total') {
@@ -478,9 +503,14 @@ export class CobroService {
 
   // --- ticket ---
 
-  async crear(d: CrearTicketDto, llave: string | undefined): Promise<TicketCreadoDto> {
+  /**
+   * Crea el ticket. Lo firma `ContextoSolicitud.autor()`: el cajero de la sesión del panel o, en el contexto de escritura del sistema
+   * (spec 020 F2), la pasarela, sin cajero y con método `en_linea`.
+   */
+  async crear(d: TicketACrear, llave: string | undefined): Promise<TicketCreadoDto> {
     if (!llave || llave.length > 100) throw invalido('Idempotency-Key', 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).');
-    const s = this.contexto.sesion();
+    const autor = this.contexto.autor();
+    verificarAutorDelMetodo(d, autor);
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7)
 
@@ -497,13 +527,13 @@ export class CobroService {
     );
     const folio = Number(fila.folio);
     const id = randomUUID();
-    const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
+    const base = { empresaId: this.contexto.empresaActiva(), privadaId: this.privadaId, creadoPor: autor.usuarioId };
 
     const nuevos = r.reposiciones.map((x) => ({ ...x, nuevoId: randomUUID() }));
 
     try {
       await this.m.insert(Ticket, {
-        ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: s.usuarioId, metodo: d.metodo,
+        ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: autor.usuarioId, autorSistema: autor.autorSistema, metodo: d.metodo,
         referencia: d.metodo === 'efectivo' ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
         ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null,
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
@@ -549,11 +579,11 @@ export class CobroService {
     );
     // REQ-63 y REQ-98: el pagado hasta (y con él el estado) cambia en el mismo momento.
     for (const t of calc.tags) {
-      await this.m.update(Tag, { id: t.tagId }, { pagadoHasta: primerDia(t.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+      await this.m.update(Tag, { id: t.tagId }, { pagadoHasta: primerDia(t.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
     }
     // El anterior queda CANCELADO por reposición (la fecha de baja la pone la base).
     for (const n of nuevos) {
-      await this.m.update(Tag, { id: n.anterior.id }, { estadoAdmin: 'cancelado', motivoEstado: 'reposición', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+      await this.m.update(Tag, { id: n.anterior.id }, { estadoAdmin: 'cancelado', motivoEstado: 'reposición', actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
       await this.bitacora.registrar({ entidad: 'tag', entidadId: n.nuevoId, privadaId: this.privadaId, accion: 'crear', despues: { numero: n.numeroNuevo, estadoAdmin: 'activo', reponeA: n.anterior.numero } });
       await this.bitacora.registrar({
         entidad: 'tag', entidadId: n.anterior.id, privadaId: this.privadaId, accion: 'reponer',
@@ -563,16 +593,16 @@ export class CobroService {
     // Spec 008 (R-2): la casa paga y su pagado hasta se espeja en todos sus TAGs cubiertos (también los que este ticket dio de alta o
     // repuso: nacen con lo pagado por la casa, P-7), en esta misma transacción.
     if (r.casa) {
-      if (calc.casa) await this.m.update(Unidad, { id: r.casa.unidad.id }, { pagadoHasta: primerDia(calc.casa.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-      await espejarCasa(this.m, this.privadaId, [r.casa.unidad.id], s.usuarioId);
+      if (calc.casa) await this.m.update(Unidad, { id: r.casa.unidad.id }, { pagadoHasta: primerDia(calc.casa.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
+      await espejarCasa(this.m, this.privadaId, [r.casa.unidad.id], autor.usuarioId);
     }
     // Spec 006 (R-4): todo cobro con descuento deja, en la misma transacción, una solicitud `descuento_libre` pendiente que
     // autoriza otra persona; aprobarla o rechazarla no cambia el ticket.
-    if (r.borrador.descuento) {
+    if (r.borrador.descuento && autor.usuarioId) {
       const motivo = r.borrador.descuento.motivo?.trim() as string;
       const solicitudId = (await this.m.insert(Solicitud, {
         ...base, tipo: 'descuento_libre', estado: 'pendiente', ticketId: id, montoCentavos: calc.descuentoCentavos, motivo,
-        solicitadaPor: s.usuarioId, registroDineroPor: s.usuarioId,
+        solicitadaPor: autor.usuarioId, registroDineroPor: autor.usuarioId,
       })).identifiers[0].id as string;
       await this.bitacora.registrar({
         entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_descuento',

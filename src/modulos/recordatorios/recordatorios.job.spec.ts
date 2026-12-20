@@ -44,7 +44,7 @@ function armar(resultados: ResultadoAviso[], o: { terminada?: boolean; modo?: 'a
   sql.reservarEnvio.mockImplementation(async (_m, _ctx, _c, cand) => ({ id: `env-${cand.titularId}`, intentos: 1 }));
   sql.guardarDesenlace.mockResolvedValue(undefined);
   sql.cerrarCorrida.mockResolvedValue(undefined);
-  const config = { keyloopHoy: '2026-12-30', recordatorios: { modo: o.modo ?? 'registro', plantillaVence: null, plantillaPlazo: null } } as unknown as Config;
+  const config = { keyloopHoy: '2026-12-30', recordatorios: { modo: o.modo ?? 'registro', plantillaVence: null, plantillaVenceConAdeudo: null, plantillaPlazo: null } } as unknown as Config;
   const job = new RecordatoriosJob(db as unknown as TareaDb, cobro as unknown as CobroService, enviar, config);
   return { job, enviar, db, soltar, cobro };
 }
@@ -63,6 +63,28 @@ describe('RecordatoriosJob (spec 021, T-3)', () => {
     expect(enviar).toHaveBeenCalledWith({ celular: '8710000001', tipo: 'vence', parametros: ['Demo Norte', '1 ene 2027', '1 feb 2027', '$600.00'] });
     expect(sql.cerrarCorrida).toHaveBeenCalledWith(expect.anything(), 'cor-1', { sinCelular: 0, noAceptan: 0 }, true);
     expect(soltar).toHaveBeenCalled();
+  });
+
+  it('titular mixto (spec 022, T-1b): el aviso 1 con adeudo sale con `vence_con_adeudo`, lo pendiente y el total, sin «puedes pagar hasta»', async () => {
+    const { job, enviar, cobro } = armar([]);
+    // t-1: g-1 vence ene (AVISAR) y g-9 debe nov-dic (MOROSO, otro TAG). Los demás, solo lo que vence.
+    cobro.propuesta.mockImplementation(async (titularId: string) => ({
+      titularId, avisos: [],
+      renglones: [
+        { tagId: `g-${titularId.slice(-1)}`, numero: `2000000${titularId.slice(-1)}`, esquema: 'mensual', desdeMes: '2027-01', meses: 1, estadoActual: 'AVISAR' },
+        ...(titularId === 't-1' ? [{ tagId: 'g-9', numero: '20000009', esquema: 'mensual', desdeMes: '2026-11', meses: 2, estadoActual: 'MOROSO' }] : []),
+      ],
+    }));
+    // El total sale de la vista previa: 300 por mes.
+    (cobro.vistaPrevia as jest.Mock).mockImplementation(async (b: { renglones: { meses: number }[] }) => ({ totalCentavos: 30000 * b.renglones.reduce((n, r) => n + r.meses, 0) }));
+    await correr(job);
+    const enviados = (enviar.mock.calls as unknown as [{ celular: string; tipo: string; parametros: string[] }][]).map(([a]) => a);
+    expect(enviados.find((a) => a.celular === '8710000001')).toEqual({
+      celular: '8710000001', tipo: 'vence_con_adeudo', parametros: ['Demo Norte', 'del TAG 20000001', '1 ene 2027', '$600.00', '$900.00'],
+    });
+    // Discriminante: el último día de lo que vence (1 feb) no sale en el aviso con adeudo; sin adeudo sigue la plantilla de siempre.
+    expect(enviados.find((a) => a.celular === '8710000001')?.parametros).not.toContain('1 feb 2027');
+    expect(enviados.find((a) => a.celular === '8710000002')).toEqual({ celular: '8710000002', tipo: 'vence', parametros: ['Demo Norte', '1 ene 2027', '1 feb 2027', '$300.00'] });
   });
 
   it('incierto (timeout o red): no deja la corrida abierta para reintentar', async () => {
@@ -150,10 +172,18 @@ describe('RecordatoriosJob (spec 021, T-3)', () => {
     expect(ocupado.db.privadas).not.toHaveBeenCalled();
   });
 
-  it('sin nada que cobrar (total 0) no hay aviso', async () => {
+  it('sin nada que cobrar (total 0) no hay aviso, pero no en silencio: cada candidato queda en el log (spec 022)', async () => {
     const { job, enviar, cobro } = armar([]);
     cobro.vistaPrevia.mockResolvedValue({ totalCentavos: 0 });
     await correr(job);
     expect(enviar).not.toHaveBeenCalled();
+    const avisos = jest.mocked(Logger.prototype.warn).mock.calls.map(([m]) => String(m)).filter((m) => m.startsWith('recordatorios-sin-monto'));
+    expect(avisos).toEqual(['t-1', 't-2', 't-3'].map((t) => `recordatorios-sin-monto privada=priv-1 titular=${t} tipo=vence periodo=2027-01`));
+  });
+
+  it('con total no avisa «sin monto»', async () => {
+    const { job } = armar([]);
+    await correr(job);
+    expect(jest.mocked(Logger.prototype.warn).mock.calls.some(([m]) => String(m).startsWith('recordatorios-sin-monto'))).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import type { EntityManager } from 'typeorm';
-import { conContextoSistema } from './contexto';
+import { conContextoAutorSistema, conContextoSistema } from './contexto';
+import { ContextoSolicitud } from './contexto-solicitud';
 
 /** Un manager falso que guarda las consultas y regresa el contexto "anterior" del residente. */
 function managerFalso(fallaAlRestaurar = false) {
@@ -42,5 +43,30 @@ describe('conContextoSistema (spec 020)', () => {
       throw new Error('original');
     })).rejects.toThrow('original');
     expect(consultas.filter((c) => c.sql.startsWith('SELECT set_config'))).toHaveLength(2);
+  });
+});
+
+describe('conContextoAutorSistema y ContextoSolicitud.autor() (spec 020 F2)', () => {
+  const ctx = { empresaId: 'emp', privadaId: 'priv', autor: 'pasarela' as const };
+
+  it('pone el rol pasarela de la privada en lectura y escritura (sin READ ONLY) y luego regresa el contexto anterior', async () => {
+    const { m, consultas } = managerFalso();
+    expect(await conContextoAutorSistema(m, ctx, async () => 7)).toBe(7);
+    expect(consultas.some((c) => c.sql.includes('READ ONLY'))).toBe(false);
+    expect(consultas.map((c) => c.params)).toEqual([undefined, ['emp', '{priv}', 'priv', 'pasarela', '', ''], ['emp', '{priv}', 'priv', 'residente', 'tit', 'cta']]);
+  });
+
+  it('autor(): el usuario de la sesión del panel o el sistema; nunca los dos, y sin sesión ni escritura del sistema truena', async () => {
+    const contexto = new ContextoSolicitud();
+    const { m } = managerFalso();
+    const sesion = { usuarioId: 'u1', empresaId: 'emp', privadaActivaId: 'priv' } as Parameters<ContextoSolicitud['ejecutar']>[1];
+    expect(await contexto.ejecutar(m, sesion, async () => contexto.autor())).toEqual({ usuarioId: 'u1', autorSistema: null });
+    const enPasarela = await contexto.ejecutarAutorSistema(m, ctx, async () => ({
+      autor: contexto.autor(), privada: contexto.privadaActiva(), empresa: contexto.empresaActiva(), soloLectura: contexto.esSistema(), sesion: contexto.sesionOpcional(),
+    }));
+    // Discriminante: no es el contexto de solo lectura (`esSistema()` falso: `CobroService` sí bloquea filas) y no hay sesión del panel.
+    expect(enPasarela).toEqual({ autor: { usuarioId: null, autorSistema: 'pasarela' }, privada: 'priv', empresa: 'emp', soloLectura: false, sesion: undefined });
+    await expect(contexto.ejecutarSistema(m, ctx, async () => contexto.autor())).rejects.toThrow(/escritura del sistema/);
+    expect(() => contexto.autor()).toThrow(/escritura del sistema/);
   });
 });

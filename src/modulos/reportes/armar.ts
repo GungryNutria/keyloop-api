@@ -46,7 +46,7 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const enRango = (f: Fecha, desde: Fecha) => f >= desde && f <= e.fecha;
 
   const ingresos = (desde: Fecha): Record<Metodo, Centavos> => {
-    const r: Record<Metodo, Centavos> = { efectivo: 0, tarjeta: 0, transferencia: 0 };
+    const r: Record<Metodo, Centavos> = { efectivo: 0, tarjeta: 0, transferencia: 0, en_linea: 0 };
     for (const i of e.ingresosPorDia) if (enRango(i.fecha, desde)) r[i.metodo] += i.centavos;
     return r;
   };
@@ -98,9 +98,12 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const diasDelMes = Number(e.fecha.slice(8, 10));
   const filasDias = Array.from({ length: diasDelMes }, (_, i) => {
     const fecha = `${mes}-${String(i + 1).padStart(2, '0')}`;
-    const r: Record<Metodo, Centavos> = { efectivo: 0, tarjeta: 0, transferencia: 0 };
+    const r: Record<Metodo, Centavos> = { efectivo: 0, tarjeta: 0, transferencia: 0, en_linea: 0 };
     for (const x of e.ingresosPorDia) if (x.fecha === fecha) r[x.metodo] += x.centavos;
-    return { dia: i + 1, fecha, efectivoCentavos: r.efectivo, tarjetaCentavos: r.tarjeta, transferenciaCentavos: r.transferencia, totalCentavos: r.efectivo + r.tarjeta + r.transferencia };
+    return {
+      dia: i + 1, fecha, efectivoCentavos: r.efectivo, tarjetaCentavos: r.tarjeta, transferenciaCentavos: r.transferencia, enLineaCentavos: r.en_linea,
+      totalCentavos: r.efectivo + r.tarjeta + r.transferencia + r.en_linea,
+    };
   });
   const totalMes = filasDias.reduce((s, d) => s + d.totalCentavos, 0);
 
@@ -141,6 +144,7 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
         efectivoCentavos: filasDias.reduce((s, d) => s + d.efectivoCentavos, 0),
         tarjetaCentavos: filasDias.reduce((s, d) => s + d.tarjetaCentavos, 0),
         transferenciaCentavos: filasDias.reduce((s, d) => s + d.transferenciaCentavos, 0),
+        enLineaCentavos: filasDias.reduce((s, d) => s + d.enLineaCentavos, 0),
         totalCentavos: totalMes,
       },
     },
