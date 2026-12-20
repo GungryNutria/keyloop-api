@@ -4,6 +4,8 @@
  * `Authorization`, el cuerpo ni los datos del cliente; el llamador decide qué hacer con un fallo.
  */
 
+import { centavosDeImporte, type CargoVisto } from '../core/pago-en-linea';
+
 /** `apagado` (por omisión) no crea cargos; `sandbox` y `produccion` fijan la URL base: no hay variable de host libre (S2). */
 export type ModoPagos = 'apagado' | 'sandbox' | 'produccion';
 
@@ -50,9 +52,31 @@ export type ResultadoOpenpay<T> =
   /** `http`: Openpay respondió sin 2xx (`estado` = código HTTP, `codigo` = `error_code` si vino); `timeout` y `red`: sin respuesta. */
   | { ok: false; motivo: 'http' | 'timeout' | 'red'; estado: number | null; codigo: number | null };
 
+/** Un cargo consultado (T-3): lo que decide la confirmación (`core/pago-en-linea.ts#decidirConfirmacion`) más lo que se guarda. */
+export interface CargoConsultado extends CargoVisto {
+  id: string;
+  /** `authorization` (el número de autorización del banco), o nulo. */
+  autorizacion: string | null;
+  /** `operation_date` como fecha válida, o nula. */
+  pagadoEn: Date | null;
+  /** `payment_method.url`, si vino (el barrido la valida antes de guardarla, S4). */
+  url: string | null;
+}
+
+/** El reembolso hecho: su id en la pasarela. */
+export interface ReembolsoHecho {
+  id: string | null;
+}
+
 /** El puerto de la pasarela (se inyecta con `PASARELA_PAGOS`; las pruebas usan un falso). */
 export interface PasarelaPagos {
   crearCargo(d: DatosCargo): Promise<ResultadoOpenpay<CargoCreado>>;
+  /** `GET /charges/:id`: la única fuente de verdad de un cobro (nunca el cuerpo del webhook). */
+  consultarCargo(cargoId: string): Promise<ResultadoOpenpay<CargoConsultado>>;
+  /** `GET /charges?order_id=`: el cargo de un pago cuyo POST nunca respondió, o nulo si Openpay no tiene ninguno. */
+  buscarCargoPorOrden(ordenId: string): Promise<ResultadoOpenpay<CargoConsultado | null>>;
+  /** `POST /charges/:id/refund` por el total del cargo (sin `amount`). Sin llave de idempotencia: antes de reintentar, siempre un GET. */
+  reembolsar(cargoId: string, descripcion: string): Promise<ResultadoOpenpay<ReembolsoHecho>>;
 }
 
 export const PASARELA_PAGOS = Symbol('PASARELA_PAGOS');
@@ -101,6 +125,58 @@ export async function crearCargo(c: CredencialesOpenpay, d: DatosCargo, pedir: t
   return { ok: true, valor: { id: v.id, estado: typeof v.status === 'string' ? v.status : '', url: typeof v.payment_method?.url === 'string' ? v.payment_method.url : null } };
 }
 
+const texto = (x: unknown): string | null => (typeof x === 'string' && x ? x : null);
+
+/**
+ * Normaliza una transacción de Openpay a lo que keyloop usa. Se queda solo con estos campos: nada de `card`, `customer` ni `holder_name`
+ * (S16). Sin `id` no es un cargo.
+ */
+export function cargoConsultado(v: unknown): CargoConsultado | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const t = v as Record<string, unknown>;
+  const id = texto(t.id);
+  if (!id) return null;
+  const refund = (typeof t.refund === 'object' && t.refund !== null ? t.refund : {}) as Record<string, unknown>;
+  const estado = (texto(t.status) ?? '').toLowerCase();
+  const fecha = texto(t.operation_date);
+  const pagadoEn = fecha && !Number.isNaN(new Date(fecha).getTime()) ? new Date(fecha) : null;
+  const metodoDePago = (typeof t.payment_method === 'object' && t.payment_method !== null ? t.payment_method : {}) as Record<string, unknown>;
+  return {
+    id, estado, importeCentavos: centavosDeImporte(t.amount), moneda: (texto(t.currency) ?? '').toUpperCase(), ordenId: texto(t.order_id), metodo: texto(t.method) ?? '',
+    reembolsado: estado === 'refunded' || (texto(refund.status) ?? '').toLowerCase() === 'completed',
+    autorizacion: texto(t.authorization), pagadoEn, url: texto(metodoDePago.url),
+  };
+}
+
+const ID_CARGO = /^[A-Za-z0-9_-]{1,100}$/;
+
+/** `GET /charges/:id`. Un id raro no sale a la red (lo guardamos nosotros, pero no se arma una ruta con lo que sea). */
+export async function consultarCargo(c: CredencialesOpenpay, cargoId: string, pedir: typeof fetch = fetch): Promise<ResultadoOpenpay<CargoConsultado>> {
+  if (!ID_CARGO.test(cargoId)) return { ok: false, motivo: 'http', estado: null, codigo: null };
+  const r = await pedirOpenpay(c, `/charges/${cargoId}`, { method: 'GET' }, pedir);
+  if (!r.ok) return r;
+  const cargo = cargoConsultado(r.valor);
+  return cargo ? { ok: true, valor: cargo } : { ok: false, motivo: 'http', estado: null, codigo: null };
+}
+
+/** `GET /charges?order_id=`: Openpay responde una lista; `order_id` es único en la cuenta, así que a lo más hay uno. */
+export async function buscarCargoPorOrden(c: CredencialesOpenpay, ordenId: string, pedir: typeof fetch = fetch): Promise<ResultadoOpenpay<CargoConsultado | null>> {
+  const r = await pedirOpenpay(c, `/charges?order_id=${encodeURIComponent(ordenId)}`, { method: 'GET' }, pedir);
+  if (!r.ok) return r;
+  if (!Array.isArray(r.valor)) return { ok: false, motivo: 'http', estado: null, codigo: null };
+  const cargo = r.valor.map(cargoConsultado).find((x) => x !== null && x.ordenId === ordenId) ?? null;
+  return { ok: true, valor: cargo };
+}
+
+/** `POST /charges/:id/refund` sin `amount` (Openpay devuelve el total del cargo). */
+export async function reembolsar(c: CredencialesOpenpay, cargoId: string, descripcion: string, pedir: typeof fetch = fetch): Promise<ResultadoOpenpay<ReembolsoHecho>> {
+  if (!ID_CARGO.test(cargoId)) return { ok: false, motivo: 'http', estado: null, codigo: null };
+  const r = await pedirOpenpay(c, `/charges/${cargoId}/refund`, { method: 'POST', cuerpo: { description: descripcion } }, pedir);
+  if (!r.ok) return r;
+  const v = r.valor as { id?: unknown } | null;
+  return { ok: true, valor: { id: texto(v?.id) } };
+}
+
 /**
  * S3: el smoke de llaves después de cada deploy: un GET autenticado de solo lectura (el último cargo) contra la URL base del modo. Una
  * llave de sandbox contra producción (o al revés) da 401.
@@ -118,11 +194,15 @@ export function describirFalloOpenpay(r: Extract<ResultadoOpenpay<unknown>, { ok
 
 /** La pasarela real; con el modo `apagado` no hay credenciales y cualquier llamada es un error de programación (el servicio no llega aquí). */
 export function pasarelaOpenpay(c: CredencialesOpenpay | null, pedir: typeof fetch = fetch): PasarelaPagos {
+  const conLlaves = (): CredencialesOpenpay => {
+    if (!c) throw new Error('El pago en línea está apagado (PAGOS_EN_LINEA_MODO): no hay pasarela.');
+    return c;
+  };
   return {
-    crearCargo: (d) => {
-      if (!c) throw new Error('El pago en línea está apagado (PAGOS_EN_LINEA_MODO): no hay pasarela.');
-      return crearCargo(c, d, pedir);
-    },
+    crearCargo: (d) => crearCargo(conLlaves(), d, pedir),
+    consultarCargo: (id) => consultarCargo(conLlaves(), id, pedir),
+    buscarCargoPorOrden: (orden) => buscarCargoPorOrden(conLlaves(), orden, pedir),
+    reembolsar: (id, descripcion) => reembolsar(conLlaves(), id, descripcion, pedir),
   };
 }
 

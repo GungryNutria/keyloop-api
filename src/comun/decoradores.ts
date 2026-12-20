@@ -1,4 +1,4 @@
-import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
+import { applyDecorators, createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
 import type { Accion } from '../core/matriz';
 import type { SesionActual, SesionResidente } from './sesion';
 
@@ -26,3 +26,9 @@ export const SesionDeResidente = createParamDecorator((_: unknown, ctx: Executio
  * transacción (ni su conexión del pool) abierta durante la llamada. Los guards ya corrieron (sesión, titular, aviso).
  */
 export const SinTransaccion = () => SetMetadata('sinTransaccion', true);
+
+/**
+ * Ruta de la pasarela de pagos (spec 020 F2, T-3): el webhook de Openpay. Ni sesión ni `Origin` (Openpay no es un navegador): la cuida
+ * `PasarelaGuard` con el Basic del webhook (404 con el modo apagado). Sin la transacción de la petición: llama a Openpay por HTTP.
+ */
+export const Pasarela = () => applyDecorators(SetMetadata('pasarela', true), SinTransaccion());

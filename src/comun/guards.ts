@@ -8,6 +8,7 @@ import { AccesoResidenteDb } from '../db/acceso-residente';
 import { CONFIG } from '../db/db.module';
 import type { Config } from './config';
 import { ErrorApi } from './error-api';
+import { basicValido } from './basic-pasarela';
 import { sha256 } from './sha256';
 import { leerCookie, NOMBRE_COOKIE, NOMBRE_COOKIE_RESIDENTE, SesionActual, SesionResidente, tokenResidente } from './sesion';
 
@@ -28,6 +29,8 @@ export class OrigenGuard implements CanActivate {
 
   canActivate(ctx: ExecutionContext): boolean {
     const req = ctx.switchToHttp().getRequest<Request>();
+    // Spec 020 F2 (T-3): Openpay no es un navegador ni manda Origin; al webhook lo cuida `PasarelaGuard` (Basic).
+    if (this.reflector.getAllAndOverride<boolean>('pasarela', [ctx.getHandler(), ctx.getClass()])) return true;
     // Sin la cookie del residente no hay CSRF que cuidar: el Bearer lo pone la app, nunca el navegador por su cuenta.
     if (this.reflector.getAllAndOverride<boolean>('residente', [ctx.getHandler(), ctx.getClass()]) && !leerCookie(req.headers.cookie, NOMBRE_COOKIE_RESIDENTE)) return true;
     if (ESCRITURA.has(req.method) && req.headers.origin !== this.config.appOrigen) {
@@ -49,6 +52,7 @@ export class SesionGuard implements CanActivate {
     const destinos = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>('publico', destinos)) return true;
     if (this.reflector.getAllAndOverride<boolean>('residente', destinos)) return true; // aquí solo vale la cookie del panel, nunca la del residente
+    if (this.reflector.getAllAndOverride<boolean>('pasarela', destinos)) return true; // spec 020 F2: lo autentica `PasarelaGuard`
 
     const req = ctx.switchToHttp().getRequest<Request & { sesion?: SesionActual }>();
     const token = leerCookie(req.headers.cookie, NOMBRE_COOKIE);
@@ -119,6 +123,28 @@ export class ResidenteGuard implements CanActivate {
       throw new ErrorApi(409, 'ELEGIR_TITULAR', 'Elige qué titular quieres ver.');
     }
     req.residente = { sesionId: s.sesionId, tokenSha256, cuentaId: s.cuentaId, celular: s.celular, canal: t.canal, titulares: s.titulares, titular, avisoAceptado };
+    return true;
+  }
+}
+
+/**
+ * Rutas `@Pasarela()` (spec 020 F2, T-3; patrón del `BotGuard` retirado): 404 con `PAGOS_EN_LINEA_MODO=apagado` (sin llaves no hay nada
+ * que confirmar) y 401 sin el Basic del webhook (`OPENPAY_WEBHOOK_USUARIO` y uno de `OPENPAY_WEBHOOK_CLAVE_SHA256`, en tiempo constante).
+ * Apagar la privada (`pagos_en_linea_activo`) no lo apaga (S1). El 401 no dice qué falló.
+ */
+@Injectable()
+export class PasarelaGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  canActivate(ctx: ExecutionContext): boolean {
+    if (!this.reflector.getAllAndOverride<boolean>('pasarela', [ctx.getHandler(), ctx.getClass()])) return true;
+    const w = this.config.pagosEnLinea.webhook;
+    if (!w) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+    const req = ctx.switchToHttp().getRequest<Request>();
+    if (!basicValido(req.headers.authorization, w.usuario, w.clavesSha256)) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Credenciales del webhook inválidas.');
     return true;
   }
 }

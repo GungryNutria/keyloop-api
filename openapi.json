@@ -3749,6 +3749,36 @@
           "PagosEnLinea"
         ]
       }
+    },
+    "/api/v1/pasarela/openpay/notificaciones": {
+      "post": {
+        "operationId": "PasarelaController_notificacion_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Notificación de Openpay (`type`, `event_date`, `transaction`); solo se leen `type`, `transaction.id` y `transaction.order_id`."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recibida."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "tags": [
+          "Pasarela"
+        ]
+      }
     }
   },
   "info": {

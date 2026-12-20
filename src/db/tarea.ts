@@ -44,27 +44,35 @@ export class TareaDb {
   }
 
   /** El candado de la corrida, o nulo si otra la tiene. `soltar` lo libera y devuelve la conexión al pool. */
-  async candado(): Promise<{ soltar: () => Promise<void> } | null> {
-    const qr = this.ds.createQueryRunner();
-    await qr.connect();
-    try {
-      const [{ ok }]: { ok: boolean }[] = await qr.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [LLAVE_CANDADO_RECORDATORIOS]);
-      if (!ok) {
-        await qr.release();
-        return null;
-      }
-    } catch (e) {
-      await qr.release();
-      throw e;
-    }
-    return {
-      soltar: async () => {
-        try {
-          await qr.query('SELECT pg_advisory_unlock(hashtext($1))', [LLAVE_CANDADO_RECORDATORIOS]);
-        } finally {
-          await qr.release();
-        }
-      },
-    };
+  candado(): Promise<{ soltar: () => Promise<void> } | null> {
+    return candadoDeSesion(this.ds, LLAVE_CANDADO_RECORDATORIOS);
   }
+}
+
+/**
+ * Una sola corrida a la vez en todo el servidor (tareas programadas: recordatorios, spec 021; barrido de pagos, spec 020 F2):
+ * `pg_try_advisory_lock` de sesión en una conexión dedicada que se queda abierta (sin transacción) toda la corrida. Nulo si otra lo tiene.
+ */
+export async function candadoDeSesion(ds: DataSource, llave: string): Promise<{ soltar: () => Promise<void> } | null> {
+  const qr = ds.createQueryRunner();
+  await qr.connect();
+  try {
+    const [{ ok }]: { ok: boolean }[] = await qr.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [llave]);
+    if (!ok) {
+      await qr.release();
+      return null;
+    }
+  } catch (e) {
+    await qr.release();
+    throw e;
+  }
+  return {
+    soltar: async () => {
+      try {
+        await qr.query('SELECT pg_advisory_unlock(hashtext($1))', [llave]);
+      } finally {
+        await qr.release();
+      }
+    },
+  };
 }

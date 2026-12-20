@@ -26,12 +26,13 @@ export const ESTADOS_ABIERTOS: readonly EstadoPago[] = ['creando', 'pendiente'];
 
 /**
  * Las aristas (T-0 §3 de la F2). Nunca se rechaza dinero que ya llegó: desde `expirado` todavía se aplica o se reembolsa. `creando` →
- * `expirado` deja libre al titular cuando el POST a la pasarela nunca respondió; el barrido (T-3) sigue buscando el cargo por `order_id`.
+ * `expirado` deja libre al titular cuando el POST a la pasarela nunca respondió; el barrido (T-3) sigue buscando el cargo por `order_id`, y
+ * `expirado --cargo_creado--> expirado` le adjunta el `cargo_id` que encuentre sin cambiar de estado (el cobro, si llega, va aparte).
  */
 const ARISTAS: Record<EstadoPago, Partial<Record<EventoPago, EstadoPago>>> = {
   creando: { cargo_creado: 'pendiente', cargo_rechazado: 'rechazado', vencio: 'expirado' },
   pendiente: { cobrado: 'aplicado', no_aplica: 'por_reembolsar', fallido: 'rechazado', vencio: 'expirado' },
-  expirado: { cobrado: 'aplicado', no_aplica: 'por_reembolsar', fallido: 'rechazado' },
+  expirado: { cargo_creado: 'expirado', cobrado: 'aplicado', no_aplica: 'por_reembolsar', fallido: 'rechazado' },
   aplicado: { no_aplica: 'por_reembolsar' },
   por_reembolsar: { reembolsado: 'reembolsado', reembolso_fallido: 'por_reembolsar' },
   reembolsado: {},
@@ -95,4 +96,89 @@ export function urlDePagoValida(url: unknown, host: string): url is string {
   } catch {
     return false;
   }
+}
+
+/**
+ * T-3: el cargo tal como lo deja el GET a la pasarela (`GET /charges/:id` o `?order_id=`), ya normalizado por el cliente. Nada de la
+ * tarjeta ni del cliente (S16).
+ */
+export interface CargoVisto {
+  /** `status` en minúsculas: `completed`, `charge_pending`, `in_progress`, `failed`, `cancelled`, `refunded`, `chargeback_*`… */
+  estado: string;
+  /** `amount` en centavos exactos, o nulo si no vino o no es un importe válido. */
+  importeCentavos: number | null;
+  /** `currency` en mayúsculas. */
+  moneda: string;
+  ordenId: string | null;
+  /** `method` (`card` en la F2). */
+  metodo: string;
+  /** El cargo ya tiene un reembolso completado (`status = refunded` o `refund.status = completed`). */
+  reembolsado: boolean;
+}
+
+/**
+ * Qué hacer con un pago `pendiente` o `expirado` según su cargo (T-0 §4.4 C):
+ * - `aplicar`: `completed` con monto, moneda (MXN), `order_id` (= el pago) y método (`card`) iguales a lo congelado (B1, S22);
+ * - `no_aplica`: llegó dinero que no corresponde (`MONTO_DISTINTO` o `CARGO_DISTINTO`): se reembolsa, nunca se recalcula ni se rechaza;
+ * - `reembolsado_fuera`: el cargo ya está reembolsado (alguien lo devolvió en el dashboard antes de aplicarlo): se cierra como reembolsado;
+ * - `rechazar`: `failed` o `cancelled`;
+ * - `vencer`: sigue sin pagarse y el pago `pendiente` ya pasó su vigencia (deja pagar otra vez; si se cobra tarde, se aplica o reembolsa);
+ * - `esperar`: cualquier otro estado (`charge_pending`, `in_progress`, contracargos, desconocidos).
+ */
+export type DecisionConfirmacion =
+  | { tipo: 'aplicar' }
+  | { tipo: 'no_aplica'; motivo: 'MONTO_DISTINTO' | 'CARGO_DISTINTO' }
+  | { tipo: 'reembolsado_fuera' }
+  | { tipo: 'rechazar' }
+  | { tipo: 'vencer' }
+  | { tipo: 'esperar' };
+
+export function decidirConfirmacion(pago: { id: string; estado: 'pendiente' | 'expirado'; totalCentavos: number; vencido: boolean }, c: CargoVisto): DecisionConfirmacion {
+  if (c.reembolsado || c.estado === 'refunded') return { tipo: 'reembolsado_fuera' };
+  if (c.estado === 'completed') {
+    if (c.moneda !== 'MXN' || c.ordenId !== pago.id || c.metodo !== 'card') return { tipo: 'no_aplica', motivo: 'CARGO_DISTINTO' };
+    if (c.importeCentavos !== pago.totalCentavos) return { tipo: 'no_aplica', motivo: 'MONTO_DISTINTO' };
+    return { tipo: 'aplicar' };
+  }
+  if (c.estado === 'failed' || c.estado === 'cancelled') return { tipo: 'rechazar' };
+  if ((c.estado === 'charge_pending' || c.estado === 'in_progress') && pago.estado === 'pendiente' && pago.vencido) return { tipo: 'vencer' };
+  return { tipo: 'esperar' };
+}
+
+/** `amount` de la pasarela (número con hasta 2 decimales o su texto) a centavos exactos; nulo si no es un importe positivo válido. */
+export function centavosDeImporte(x: unknown): number | null {
+  const texto = typeof x === 'number' ? (Number.isFinite(x) ? x.toFixed(2) : '') : typeof x === 'string' ? x.trim() : '';
+  const m = /^(\d{1,13})(?:\.(\d{1,2}))?$/.exec(texto);
+  if (!m) return null;
+  // Un número como 360.004 se redondea con toFixed: solo se acepta si toFixed no cambió el valor (no hay centavos fraccionarios).
+  if (typeof x === 'number' && Math.abs(Number(texto) - x) > 1e-9) return null;
+  const centavos = Number(m[1]) * 100 + Number((m[2] ?? '0').padEnd(2, '0'));
+  return centavos > 0 ? centavos : null;
+}
+
+/** S9: a lo más una consulta a la pasarela por pago cada tanto (webhook y regreso; el barrido no espera). */
+export const FRENO_CONSULTA_S = 5;
+
+/** ¿El freno deja consultar otra vez? `consultadoEn`: la última consulta (nula si nunca). */
+export function frenoLibre(consultadoEn: Date | null, ahora: Date): boolean {
+  return consultadoEn === null || ahora.getTime() - consultadoEn.getTime() >= FRENO_CONSULTA_S * 1000;
+}
+
+/**
+ * Q9 y T-0 §4.6: qué concilia el barrido. Un `creando` se busca por `order_id` pasados unos minutos (el POST tarda a lo más 10 s); los
+ * `creando`, `pendiente` y `expirado` solo dentro de la ventana (después, revisión manual); `por_reembolsar` siempre, con espera creciente.
+ */
+export const BARRIDO = { creandoTrasMin: 2, ventanaHoras: 48 } as const;
+
+/** A partir de cuántos reembolsos fallidos el pago lleva alerta (S19, §5.3). */
+export const REEMBOLSO_ALERTA_INTENTOS = 3;
+
+/** Minutos de espera antes del siguiente reintento de reembolso: 2, 4, 8… hasta 4 h. */
+export function esperaReembolsoMin(intentos: number): number {
+  return Math.min(240, 2 * 2 ** Math.max(0, intentos));
+}
+
+/** ¿Al barrido le toca reintentar el reembolso? `desde`: el último cambio del pago (el paso a `por_reembolsar` o el último fallo). */
+export function tocaReembolso(intentos: number, desde: Date, ahora: Date): boolean {
+  return ahora.getTime() - desde.getTime() >= esperaReembolsoMin(intentos) * 60_000;
 }

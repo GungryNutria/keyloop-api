@@ -4,6 +4,10 @@ import type { SesionResidente } from '../comun/sesion';
 import { transicion, type EstadoPago, type EventoPago } from '../core/pago-en-linea';
 import { conContexto } from './contexto';
 import { ContextoSolicitud } from './contexto-solicitud';
+import { candadoDeSesion } from './tarea';
+
+/** Llave del candado consultivo de sesión: un solo barrido de pagos en línea a la vez en todo el servidor (T-3). */
+export const LLAVE_CANDADO_BARRIDO = 'keyloop:pagos-barrido';
 
 /** Un pago en línea tal como lo necesitan el Pagar y el regreso (spec 020 F2). */
 export interface PagoEnLinea {
@@ -42,6 +46,35 @@ export interface CambiosPago {
   cargoId?: string;
   urlPago?: string | null;
   motivo?: string | null;
+  /** T-3: al aplicar, el ticket y lo que se guarda del cargo (nada de la tarjeta, S16). */
+  ticketId?: string;
+  autorizacion?: string | null;
+  pagadoEn?: Date | null;
+  /** T-3: el reembolso hecho, o el error del intento fallido (que suma un intento). */
+  reembolsoId?: string | null;
+  reembolsoError?: string;
+}
+
+/** Dónde vive un pago (empresa y privada), para abrir su contexto sin sesión (webhook y barrido; funciones de `1797277100000`). */
+export interface UbicacionPago {
+  pagoId: string;
+  empresaId: string;
+  privadaId: string;
+}
+
+/** Lo que revisa el barrido (`pagos_por_conciliar`). */
+export interface PagoPorConciliar extends UbicacionPago {
+  estado: EstadoPago;
+  reembolsoIntentos: number;
+  actualizadoEn: Date;
+}
+
+/** El pago bajo FOR UPDATE, con lo que necesita la confirmación (T-3). */
+export interface PagoAConfirmar extends PagoEnLinea {
+  borrador: unknown;
+  consultadoEn: Date | null;
+  reembolsoIntentos: number;
+  actualizadoEn: Date;
 }
 
 const COLUMNAS = `id, empresa_id, privada_id, titular_id, unidad_id, estado, total_centavos::text AS total_centavos, cargo_id, url_pago, ticket_id, expira_en, creado_en`;
@@ -101,6 +134,38 @@ export class PagosDb {
     return f?.activo === true;
   }
 
+  /** El pago de un cargo (o de una orden sin cargo todavía) que notificó la pasarela; nulo si no es nuestro. Sin transacción ni contexto. */
+  async ubicarPorCargo(cargoId: string, ordenId: string | null): Promise<UbicacionPago | null> {
+    const [f]: { pago_id: string; empresa_id: string; privada_id: string }[] = await this.ds.query('SELECT * FROM pago_por_cargo($1, $2, $3)', ['openpay', cargoId, ordenId]);
+    return f ? { pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id } : null;
+  }
+
+  /** Lo que concilia el barrido (todas las privadas). */
+  async porConciliar(creandoMin: number, ventanaHoras: number): Promise<PagoPorConciliar[]> {
+    const filas: { pago_id: string; empresa_id: string; privada_id: string; estado: EstadoPago; reembolso_intentos: number; actualizado_en: Date }[] = await this.ds.query(
+      'SELECT * FROM pagos_por_conciliar($1, $2)',
+      [creandoMin, ventanaHoras],
+    );
+    return filas.map((f) => ({ pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id, estado: f.estado, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en }));
+  }
+
+  /**
+   * El pago FOR UPDATE, para confirmarlo (T-3). Es el primer candado de la confirmación: después, en el mismo tramo, `CobroService.crear`
+   * toma la privada FOR SHARE, el titular, la casa y los TAGs (orden global de candados en `AGENTS.md`).
+   */
+  async paraConfirmar(m: EntityManager, id: string): Promise<PagoAConfirmar | null> {
+    const [f]: (Fila & { borrador: unknown; consultado_en: Date | null; reembolso_intentos: number; actualizado_en: Date })[] = await m.query(
+      `SELECT ${COLUMNAS}, borrador, consultado_en, reembolso_intentos, actualizado_en FROM pagos_en_linea WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    return f ? { ...aPago(f), borrador: f.borrador, consultadoEn: f.consultado_en, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en } : null;
+  }
+
+  /** S9: marca la consulta a la pasarela (el freno) sin cambiar el estado. */
+  async marcarConsultado(m: EntityManager, id: string): Promise<void> {
+    await m.query('UPDATE pagos_en_linea SET consultado_en = now(), actualizado_en = now() WHERE id = $1', [id]);
+  }
+
   async porId(m: EntityManager, id: string, titularId: string): Promise<PagoEnLinea | null> {
     const [f]: Fila[] = await m.query(`SELECT ${COLUMNAS} FROM pagos_en_linea WHERE id = $1 AND titular_id = $2`, [id, titularId]);
     return f ? aPago(f) : null;
@@ -133,12 +198,17 @@ export class PagosDb {
     await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pago-privada:${privadaId}`]);
   }
 
-  /** S18: lo que suman hoy (día local de la privada) sus pagos en línea que no terminaron rechazados ni expirados. */
+  /**
+   * S18: lo que suman hoy (día local de la privada) sus pagos en línea que no terminaron rechazados ni expirados. La zona va en los
+   * límites (gotcha de `AGENTS.md`), así que usa el índice `(privada_id, creado_en)`. «Hoy» sale de `now()` y no de `hoyEnZona`: el tope
+   * es del dinero real que entra hoy, y `KEYLOOP_HOY` (solo pruebas) no mueve el `creado_en` de los pagos.
+   */
   async montoDelDia(m: EntityManager, privadaId: string, zonaHoraria: string): Promise<number> {
     const [f]: { n: string }[] = await m.query(
       `SELECT coalesce(sum(total_centavos), 0)::text AS n FROM pagos_en_linea
        WHERE privada_id = $1 AND estado NOT IN ('rechazado', 'expirado')
-         AND (creado_en AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date`,
+         AND creado_en >= ((now() AT TIME ZONE $2)::date::timestamp AT TIME ZONE $2)
+         AND creado_en < (((now() AT TIME ZONE $2)::date + 1)::timestamp AT TIME ZONE $2)`,
       [privadaId, zonaHoraria],
     );
     return Number(f.n);
@@ -171,13 +241,35 @@ export class PagosDb {
     const [actual]: { estado: EstadoPago }[] = await m.query('SELECT estado FROM pagos_en_linea WHERE id = $1 FOR UPDATE', [id]);
     if (!actual) throw new Error(`No existe el pago en línea ${id}.`);
     const estado = transicion(actual.estado, evento);
+    const fijar = (k: keyof CambiosPago) => k in cambios;
     const [[f]]: [Fila[], number] = await m.query(
       `UPDATE pagos_en_linea SET estado = $2, cargo_id = COALESCE($3, cargo_id), url_pago = CASE WHEN $4 THEN $5 ELSE url_pago END,
-         motivo = CASE WHEN $6 THEN $7 ELSE motivo END, actualizado_en = now()
+         motivo = CASE WHEN $6 THEN $7 ELSE motivo END, ticket_id = COALESCE($8, ticket_id),
+         autorizacion = CASE WHEN $9 THEN $10 ELSE autorizacion END, pagado_en = CASE WHEN $11 THEN $12::timestamptz ELSE pagado_en END,
+         reembolso_id = CASE WHEN $13 THEN $14 ELSE reembolso_id END,
+         reembolso_error = CASE WHEN $15 THEN $16 WHEN $13 THEN NULL ELSE reembolso_error END,
+         reembolso_intentos = reembolso_intentos + CASE WHEN $15 THEN 1 ELSE 0 END, actualizado_en = now()
        WHERE id = $1 RETURNING ${COLUMNAS}`,
-      [id, estado, cambios.cargoId ?? null, 'urlPago' in cambios, cambios.urlPago ?? null, 'motivo' in cambios, cambios.motivo ?? null],
+      [
+        id, estado, cambios.cargoId ?? null, fijar('urlPago'), cambios.urlPago ?? null, fijar('motivo'), cambios.motivo ?? null, cambios.ticketId ?? null,
+        fijar('autorizacion'), cambios.autorizacion ?? null, fijar('pagadoEn'), cambios.pagadoEn ?? null, fijar('reembolsoId'), cambios.reembolsoId ?? null,
+        fijar('reembolsoError'), cambios.reembolsoError ?? null,
+      ],
     );
     return aPago(f);
+  }
+
+  /** El candado del barrido (T-3), o nulo si otra corrida lo tiene. */
+  candadoBarrido(): Promise<{ soltar: () => Promise<void> } | null> {
+    return candadoDeSesion(this.ds, LLAVE_CANDADO_BARRIDO);
+  }
+
+  /** La bitácora de la confirmación (T-3), firmada por el sistema (`autor_sistema = 'pasarela'`; solo el rol `pasarela`, R2). */
+  async bitacoraSistema(m: EntityManager, p: { empresaId: string; privadaId: string; pagoId: string; accion: string; despues: unknown }): Promise<void> {
+    await m.query(
+      "INSERT INTO bitacora (empresa_id, privada_id, usuario_id, autor_sistema, entidad, entidad_id, accion, despues) VALUES ($1, $2, NULL, 'pasarela', 'pago', $3, $4, $5)",
+      [p.empresaId, p.privadaId, p.pagoId, p.accion, JSON.stringify(p.despues)],
+    );
   }
 
   /** La bitácora del intento, firmada por la cuenta del residente (`bitacora_autor_ck`). */

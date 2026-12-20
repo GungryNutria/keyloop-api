@@ -121,6 +121,19 @@ class VariablesEntorno {
   @Matches(/^sk_[A-Za-z0-9]{10,64}$/, { message: 'debe ser una llave privada de Openpay (sk_…)' })
   OPENPAY_LLAVE_PRIVADA?: string;
 
+  /** Usuario Basic del webhook de Openpay (spec 020 F2, T-3): el que se captura en el dashboard al registrar el webhook. */
+  @IsOptional()
+  @Matches(/^[A-Za-z0-9._-]{8,64}$/, { message: 'debe ser un usuario de 8 a 64 caracteres (letras, dígitos, . _ -)' })
+  OPENPAY_WEBHOOK_USUARIO?: string;
+
+  /**
+   * SHA-256 (hex) de la clave Basic del webhook; dos separados por coma para rotar sin ventana (S8). La clave en claro solo vive en el
+   * dashboard de Openpay.
+   */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{64}(,[0-9a-f]{64})?$/, { message: 'debe ser uno o dos SHA-256 en hex minúsculas, separados por coma' })
+  OPENPAY_WEBHOOK_CLAVE_SHA256?: string;
+
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
   @Matches(/^\d$/, { message: 'debe ser un número de saltos de 0 a 9' })
@@ -159,6 +172,8 @@ export interface ConfigPagosEnLinea {
   modo: ModoPagos;
   /** No nulo si y solo si el modo no es `apagado`. */
   openpay: CredencialesOpenpay | null;
+  /** Basic del webhook (T-3): no nulo si y solo si el modo no es `apagado`. Con el modo apagado el webhook responde 404. */
+  webhook: { usuario: string; clavesSha256: string[] } | null;
 }
 
 export interface ConfigWhatsapp {
@@ -179,7 +194,7 @@ export interface ConfigRecordatorios {
 }
 
 const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
-const PAGOS_REQUERIDAS = ['OPENPAY_MERCHANT_ID', 'OPENPAY_LLAVE_PRIVADA'] as const;
+const PAGOS_REQUERIDAS = ['OPENPAY_MERCHANT_ID', 'OPENPAY_LLAVE_PRIVADA', 'OPENPAY_WEBHOOK_USUARIO', 'OPENPAY_WEBHOOK_CLAVE_SHA256'] as const;
 const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
 
 /**
@@ -258,6 +273,7 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
     pagosEnLinea: {
       modo: pagosModo,
       openpay: pagosModo === 'apagado' ? null : { modo: pagosModo, merchantId: vars.OPENPAY_MERCHANT_ID as string, llavePrivada: vars.OPENPAY_LLAVE_PRIVADA as string },
+      webhook: pagosModo === 'apagado' ? null : { usuario: vars.OPENPAY_WEBHOOK_USUARIO as string, clavesSha256: (vars.OPENPAY_WEBHOOK_CLAVE_SHA256 as string).split(',') },
     },
   };
 }

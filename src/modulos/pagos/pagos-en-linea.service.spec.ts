@@ -8,6 +8,7 @@ import { Privada, Titular } from '../../db/entidades';
 import type { CambiosPago, NuevoPago, PagoEnLinea, PagosDb } from '../../db/pagos';
 import type { PropuestaDto, PropuestaRenglonDto } from '../cobro/cobro.dto';
 import type { CobroService } from '../cobro/cobro.service';
+import type { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService } from './pagos-en-linea.service';
 
 const T = { id: 'tit-1', empresaId: 'emp', privadaId: 'priv', privadaNombre: 'Demo Norte', unidad: null, nombre: 'María Ejemplo' };
@@ -88,8 +89,17 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       llamadas.push(d);
       return respuesta;
     },
+    consultarCargo: async () => {
+      throw new Error('el Pagar no consulta cargos');
+    },
+    buscarCargoPorOrden: async () => {
+      throw new Error('el Pagar no busca cargos');
+    },
+    reembolsar: async () => {
+      throw new Error('el Pagar no reembolsa');
+    },
   };
-  const servicio = () => new PagosEnLineaService(db as unknown as PagosDb, contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, pasarela, config);
+  const servicio = () => new PagosEnLineaService(db as unknown as PagosDb, contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, pasarela, config, {} as ConfirmacionPagos);
   const crear = (s = sesion(), llave: string | undefined = LLAVE) => servicio().crear(s, llave, IP);
   const codigo = (p: Promise<unknown>) => p.then(() => 'ok', (e: { getResponse?: () => { codigo: string }; getStatus?: () => number }) => `${e.getStatus?.()} ${e.getResponse?.().codigo}`);
 
@@ -155,9 +165,9 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   it('sin Idempotency-Key, con el modo apagado, la privada apagada, sin correo o sin nada que pagar: no hay cargo', async () => {
     expect(await codigo(servicio().crear(sesion(), undefined, IP))).toBe('400 VALIDACION');
     expect(await codigo(crear(sesion(), 'x'.repeat(101)))).toBe('400 VALIDACION');
-    config.pagosEnLinea = { modo: 'apagado', openpay: null };
+    config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null };
     expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
-    config.pagosEnLinea = { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' } };
+    config.pagosEnLinea = { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] } };
     activo = false;
     expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
     activo = true;
@@ -174,7 +184,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     expect((await crear()).url).toBeNull();
     expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr9', urlPago: null });
     // En producción el host de sandbox tampoco vale.
-    config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' } };
+    config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] } };
     respuesta = { ok: true, valor: { id: 'tr10', estado: 'charge_pending', url: URL_OK } };
     pagos[0].estado = 'rechazado';
     const prod = await crear(sesion(), 'k2');

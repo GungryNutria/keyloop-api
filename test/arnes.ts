@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Client } from 'pg';
 import request from 'supertest';
 import { DataSource, EntityManager } from 'typeorm';
@@ -173,8 +173,14 @@ export { paginasPdf, type LineaPdf, type PaginaPdf } from './pdf-paginas';
 
 // --- App de residentes (spec 002) ---
 
+/** El Basic del webhook de Openpay en las pruebas (T-3): en claro aquí; la api solo conoce el SHA-256 de la clave. */
+export const WEBHOOK_PRUEBA = { usuario: 'openpay-webhook', clave: 'clave-del-webhook-de-prueba' };
+
 /** Llaves ficticias de Openpay (spec 020 F2) para encender el pago en línea en las pruebas; la pasarela siempre es un falso. */
-export const OPENPAY_PRUEBA = { OPENPAY_MERCHANT_ID: 'mprueba0000000000000', OPENPAY_LLAVE_PRIVADA: 'sk_00000000000000000000000000000000' };
+export const OPENPAY_PRUEBA = {
+  OPENPAY_MERCHANT_ID: 'mprueba0000000000000', OPENPAY_LLAVE_PRIVADA: 'sk_00000000000000000000000000000000',
+  OPENPAY_WEBHOOK_USUARIO: WEBHOOK_PRUEBA.usuario, OPENPAY_WEBHOOK_CLAVE_SHA256: createHash('sha256').update(WEBHOOK_PRUEBA.clave).digest('hex'),
+};
 
 /**
  * Con un enviador falso que guarda los códigos; `RESIDENTES_HABILITADO` y la IP detrás de un proxy como en dev. `pasarela` (spec 020 F2):

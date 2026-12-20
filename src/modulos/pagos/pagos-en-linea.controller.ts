@@ -1,12 +1,14 @@
-import { Body, Controller, Get, Headers, Ip, Module, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiCreatedResponse, ApiHeader, ApiOkResponse } from '@nestjs/swagger';
+import { Body, Controller, Get, Headers, HttpCode, Ip, Module, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { ApiBasicAuth, ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse } from '@nestjs/swagger';
 import type { Config } from '../../comun/config';
-import { Residente, SesionDeResidente, SinTransaccion } from '../../comun/decoradores';
+import { Pasarela, Residente, SesionDeResidente, SinTransaccion } from '../../comun/decoradores';
 import { PASARELA_PAGOS, pasarelaOpenpay, type PasarelaPagos } from '../../comun/openpay';
 import type { SesionResidente } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
 import { CobroModule } from '../cobro/cobro.controller';
 import { CrearPagoEnLineaDto, PagoEnLineaDto } from './pagos-en-linea.dto';
+import { BarridoPagos } from './barrido';
+import { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService } from './pagos-en-linea.service';
 
 /**
@@ -34,7 +36,10 @@ export class PagosEnLineaController {
     return this.pagos.crear(s, llave, ip);
   }
 
-  /** El estado de un pago propio (la página de regreso de Openpay). Un pago ajeno o inexistente: 404. */
+  /**
+   * El estado de un pago propio (la página de regreso de Openpay). Un pago ajeno o inexistente: 404. Si sigue `pendiente` (o `expirado`)
+   * lo confirma antes con Openpay (a lo más una consulta cada 5 s por pago); nunca se fía del `?id=` del regreso.
+   */
   @Get(':id')
   @ApiOkResponse({ type: PagoEnLineaDto })
   ver(@SesionDeResidente() s: SesionResidente, @Param('id', ParseUUIDPipe) id: string): Promise<PagoEnLineaDto> {
@@ -42,11 +47,33 @@ export class PagosEnLineaController {
   }
 }
 
+/**
+ * El webhook de Openpay (spec 020 F2, T-3): `@Pasarela()` (Basic del webhook; sin sesión ni `Origin`; 404 con el modo apagado). Responde
+ * 200 a todo lo que no es de un pago nuestro y a los tipos que no usa (Openpay reintenta hasta recibir 200), y 503 si Openpay no respondió
+ * la consulta del cargo (para que reintente). Del cuerpo solo se usan el tipo y el id del cargo (y su `order_id`): la confirmación es el GET.
+ */
+@Controller('pasarela/openpay')
+@Pasarela()
+@ApiBasicAuth()
+export class PasarelaController {
+  constructor(private readonly confirmacion: ConfirmacionPagos) {}
+
+  @Post('notificaciones')
+  @HttpCode(200)
+  @ApiBody({ schema: { type: 'object', description: 'Notificación de Openpay (`type`, `event_date`, `transaction`); solo se leen `type`, `transaction.id` y `transaction.order_id`.' } })
+  @ApiOkResponse({ description: 'Recibida.' })
+  async notificacion(@Body() cuerpo: unknown): Promise<void> {
+    await this.confirmacion.notificacion(cuerpo);
+  }
+}
+
 @Module({
   imports: [CobroModule],
-  controllers: [PagosEnLineaController],
+  controllers: [PagosEnLineaController, PasarelaController],
   providers: [
     PagosEnLineaService,
+    ConfirmacionPagos,
+    BarridoPagos,
     // La pasarela real sale del modo (sandbox o producción); con `apagado` no hay credenciales y el servicio responde antes de usarla.
     { provide: PASARELA_PAGOS, inject: [CONFIG], useFactory: (c: Config): PasarelaPagos => pasarelaOpenpay(c.pagosEnLinea.openpay) },
   ],
