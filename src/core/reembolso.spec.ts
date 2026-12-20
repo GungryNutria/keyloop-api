@@ -205,6 +205,13 @@ describe('devoluciones en línea: sugerido partido, tope por cargo y reparto LIF
     expect(() => partirSugerido(base(), [kA, kE], [])).toThrow(RangeError);
   });
 
+  it('motivoRetenido: el del cargo; sin cargo o sin motivo, pago_no_aplicado; nulo si no está retenido (y en caja)', () => {
+    const p = partirSugerido(base(), tickets, [cargo({ ticketId: 'kA', pagoId: 'pA', retenido: true, motivoRetenido: 'contracargo' })]);
+    expect(p.desglose.map((d) => [d.ticketId, d.retenido, d.motivoRetenido])).toEqual([['kA', true, 'contracargo'], ['kE', false, null], ['kB', true, 'pago_no_aplicado']]);
+    const q = partirSugerido(base(), tickets, [cargo({ ticketId: 'kA', pagoId: 'pA', retenido: true }), pB]);
+    expect(q.desglose.map((d) => d.motivoRetenido)).toEqual(['pago_no_aplicado', null, null]);
+  });
+
   it('reparto LIFO por mes: primero el último mes (pago B), luego hacia atrás; cada cargo hasta su tope', () => {
     const p = partirSugerido(base(), tickets, [pA, pB]);
     expect(repartirEnLinea(p, 36_000).map((d) => [d.pagoId, d.montoCentavos, d.sugeridoCentavos])).toEqual([['pA', 18_000, 18_000], ['pB', 18_000, 18_000]]);

@@ -107,6 +107,9 @@ export class DevolucionPagoPanelDto {
   id!: string;
   /** La solicitud de suspensión que la aprobó. */
   solicitudId!: string;
+  /** El ticket en línea del que sale (el del pago) y su folio. */
+  ticketId!: string;
+  ticketFolio!: number;
   montoCentavos!: number;
   /** `pendiente` (el barrido aún no hace el `/refund`), `hecha` o `retenida` (contracargo o algo que no cuadra: se resuelve fuera). */
   @ApiProperty({ enum: ESTADOS_DEVOLUCION })

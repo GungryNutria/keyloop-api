@@ -1,5 +1,7 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, MaxLength, Max, Min, ValidateNested } from 'class-validator';
+import { MOTIVOS_RETENIDO, type MotivoRetenido } from '../../core/reembolso';
 
 export class SolicitarAnulacionDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
@@ -85,6 +87,12 @@ export class DesgloseReembolsoDto {
    * devuelve por el sistema (vale 0; se resuelve fuera). Siempre `false` en los demás métodos.
    */
   retenido!: boolean;
+  /**
+   * Por qué está retenido (el primero que aplique): `contracargo`, `reembolsado_fuera` (reembolso fuera de keyloop), `devolucion_retenida`
+   * (una devolución previa del cargo quedó retenida) o `pago_no_aplicado`; nulo si no está retenido.
+   */
+  @ApiProperty({ enum: MOTIVOS_RETENIDO, nullable: true, type: String })
+  motivoRetenido!: MotivoRetenido | null;
 }
 
 /** Spec 019: el reembolso que sugiere el sistema; es el tope de lo que se puede devolver. */
@@ -112,6 +120,8 @@ export class DevolucionEnLineaSolicitudDto {
   id!: string;
   pagoId!: string;
   ticketId!: string;
+  /** El folio del ticket en línea del que sale la devolución. */
+  ticketFolio!: number;
   montoCentavos!: number;
   /** El tope de ese cargo al aprobar. */
   sugeridoCentavos!: number;

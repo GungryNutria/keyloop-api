@@ -104,8 +104,8 @@ describe('devolución por suspensión: lo pagado en línea vuelve a la tarjeta (
     expect(r.body.sugerido).toMatchObject({
       desde: '2027-01', hasta: '2027-04', meses: 4, mesesSinTicket: 0, centavos: 36_000, cajaCentavos: 18_000, enLineaCentavos: 18_000,
       desglose: [
-        { ticketId: ticket.id, metodo: 'en_linea', retenido: false, desde: '2027-01', hasta: '2027-02', meses: 2, porMesCentavos: 9_000, subtotalCentavos: 18_000 },
-        { ticketId: efectivo.id, metodo: 'efectivo', retenido: false, desde: '2027-03', hasta: '2027-04', meses: 2, porMesCentavos: 9_000, subtotalCentavos: 18_000 },
+        { ticketId: ticket.id, metodo: 'en_linea', retenido: false, motivoRetenido: null, desde: '2027-01', hasta: '2027-02', meses: 2, porMesCentavos: 9_000, subtotalCentavos: 18_000 },
+        { ticketId: efectivo.id, metodo: 'efectivo', retenido: false, motivoRetenido: null, desde: '2027-03', hasta: '2027-04', meses: 2, porMesCentavos: 9_000, subtotalCentavos: 18_000 },
       ],
     });
     const item = (await t.panel('super.norte').get(`${V}/solicitudes?estado=pendiente`)).body.items.find((s: { id: string }) => s.id === solicitud);
@@ -130,7 +130,7 @@ describe('devolución por suspensión: lo pagado en línea vuelve a la tarjeta (
     expect([r.status, r.body.codigo]).toEqual([200, undefined]);
     expect(r.body.reembolso).toMatchObject({ montoCentavos: 18_000, sugeridoCentavos: 18_000, metodo: 'efectivo', ticketIds: [efectivo.id] });
     expect(r.body.devolucionesEnLinea).toEqual([
-      { id: expect.any(String), pagoId: pago, ticketId: ticket.id, montoCentavos: 10_000, sugeridoCentavos: 18_000, estado: 'pendiente', motivo: null, en: expect.any(String), hechaEn: null },
+      { id: expect.any(String), pagoId: pago, ticketId: ticket.id, ticketFolio: Number(ticket.folio), montoCentavos: 10_000, sugeridoCentavos: 18_000, estado: 'pendiente', motivo: null, en: expect.any(String), hechaEn: null },
     ]);
     const { usuarios } = t.p.e.ids;
     expect(await t.devoluciones(pago)).toEqual([expect.objectContaining({
@@ -184,7 +184,7 @@ describe('devolución por suspensión: lo pagado en línea vuelve a la tarjeta (
     const lista = await t.panel('super.norte').get(`${V}/pagos-en-linea`);
     expect(lista.status).toBe(200);
     const item = lista.body.items.find((x: { id: string }) => x.id === pago);
-    expect(item.devoluciones).toEqual([expect.objectContaining({ solicitudId: solicitud, montoCentavos: 10_000, estado: 'hecha', motivo: null, intentos: 0 })]);
+    expect(item.devoluciones).toEqual([expect.objectContaining({ solicitudId: solicitud, ticketId: ticket.id, ticketFolio: Number(ticket.folio), montoCentavos: 10_000, estado: 'hecha', motivo: null, intentos: 0 })]);
 
     // El reembolso en caja y la devolución, al 2026-12-05 12:00 local (el «hoy» de la app); la devolución ya no cambia: sin el trigger.
     const local = "('2026-12-05 12:00'::timestamp AT TIME ZONE (SELECT zona_horaria FROM privadas WHERE id = $2))";
@@ -310,7 +310,7 @@ describe('devolución por suspensión: el barrido con lo que diga Openpay (T-0 0
   it('(a) Q3/Q4: con el cargo retenido, la parte en línea del sugerido vale 0 y se marca retenida; se aprueba sin devolución', async () => {
     const r = await t.panel('caja.norte').post(`${V}/tags/${t.tag('10000002')}/solicitar-suspension`, { motivo: 'Se muda' });
     expect(r.status).toBe(201);
-    expect(r.body.sugerido).toMatchObject({ meses: 2, cajaCentavos: 0, enLineaCentavos: 0, centavos: 0, desglose: [{ ticketId: ticket.id, metodo: 'en_linea', retenido: true, subtotalCentavos: 18_000 }] });
+    expect(r.body.sugerido).toMatchObject({ meses: 2, cajaCentavos: 0, enLineaCentavos: 0, centavos: 0, desglose: [{ ticketId: ticket.id, metodo: 'en_linea', retenido: true, motivoRetenido: 'reembolsado_fuera', subtotalCentavos: 18_000 }] });
     const a = await t.panel('super.norte').post(`${V}/solicitudes/${r.body.solicitudId}/aprobar`, {});
     expect([a.status, a.body.estado, a.body.reembolso, a.body.devolucionesEnLinea]).toEqual([200, 'aprobada', null, []]);
   });
@@ -359,7 +359,7 @@ describe('devolución por suspensión: casa pagada en línea y caja cerrada (T-0
     const r = await t.panel('caja.norte').post(`${V}/unidades/${casa}/solicitar-suspension`, { motivo: 'Casa en venta' });
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     const s = r.body.sugerido;
-    expect(s).toMatchObject({ desde: '2027-01', hasta: '2027-02', meses: 2, mesesSinTicket: 1, cajaCentavos: 0, desglose: [{ ticketId: ticket.id, metodo: 'en_linea', retenido: false, tipo: 'cuota_unidad' }] });
+    expect(s).toMatchObject({ desde: '2027-01', hasta: '2027-02', meses: 2, mesesSinTicket: 1, cajaCentavos: 0, desglose: [{ ticketId: ticket.id, metodo: 'en_linea', retenido: false, motivoRetenido: null, tipo: 'cuota_unidad' }] });
     expect([s.enLineaCentavos > 0, s.enLineaCentavos, s.centavos]).toEqual([true, s.desglose[0].subtotalCentavos, s.enLineaCentavos]);
 
     const { e } = t.p;
