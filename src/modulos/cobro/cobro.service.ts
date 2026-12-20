@@ -23,7 +23,7 @@ import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
 import type {
-  AvisoPropuestaDto, BorradorDto, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
+  AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
 } from './cobro.dto';
 import { TicketsService } from './tickets.service';
 
@@ -37,7 +37,6 @@ const primerDia = (m: Mes): string => `${m}-01`;
  * método `en_linea`.
  */
 export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo };
-type BorradorACobrar = Omit<BorradorDto, 'metodo'> & { metodo: Metodo };
 
 /**
  * Spec 020 F2: `en_linea` es del sistema y solo del sistema (también lo exige `tickets_en_linea_ck`). El sistema cobra solo el borrador
@@ -495,8 +494,11 @@ export class CobroService {
     }
   }
 
-  /** La cuenta la hace siempre el servidor con el núcleo; no escribe nada. */
-  async vistaPrevia(d: BorradorDto): Promise<VistaPreviaDto> {
+  /**
+   * La cuenta la hace siempre el servidor con el núcleo; no escribe nada. Acepta `en_linea` (spec 020 F2: el Pagar del portal muestra y
+   * congela el total con su método); la caja llega aquí con su DTO, que solo admite `METODOS_CAJA`.
+   */
+  async vistaPrevia(d: BorradorACobrar): Promise<VistaPreviaDto> {
     const r = await this.resolver(d, false);
     return this.vista(this.calcular(r), r);
   }

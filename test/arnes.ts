@@ -10,6 +10,7 @@ import { AVISO_PRIVACIDAD_VIGENTE } from '../src/core/aviso-privacidad';
 import { AppModule } from '../src/app.module';
 import { CELULARES_F1R, sembrarF1R } from '../src/db/semillas-f1r';
 import { ENVIADOR_CODIGO } from '../src/modulos/residente/codigo';
+import { PASARELA_PAGOS, type PasarelaPagos } from '../src/comun/openpay';
 import { ContextoDb } from '../src/db/contexto';
 import { ENTIDADES } from '../src/db/entidades';
 import { NombresSnake } from '../src/db/nombres-snake';
@@ -172,17 +173,28 @@ export { paginasPdf, type LineaPdf, type PaginaPdf } from './pdf-paginas';
 
 // --- App de residentes (spec 002) ---
 
-/** Con un enviador falso que guarda los códigos; `RESIDENTES_HABILITADO` y la IP detrás de un proxy como en dev. */
-export async function appResidente(urlApp: string, opciones: { habilitado?: boolean } = {}) {
+/** Llaves ficticias de Openpay (spec 020 F2) para encender el pago en línea en las pruebas; la pasarela siempre es un falso. */
+export const OPENPAY_PRUEBA = { OPENPAY_MERCHANT_ID: 'mprueba0000000000000', OPENPAY_LLAVE_PRIVADA: 'sk_00000000000000000000000000000000' };
+
+/**
+ * Con un enviador falso que guarda los códigos; `RESIDENTES_HABILITADO` y la IP detrás de un proxy como en dev. `pasarela` (spec 020 F2):
+ * enciende el pago en línea en modo sandbox con ese falso en lugar de Openpay; sin ella, el modo queda apagado. `poolMax`: el tamaño del
+ * pool de la app (AC-27).
+ */
+export async function appResidente(urlApp: string, opciones: { habilitado?: boolean; pasarela?: PasarelaPagos; poolMax?: number } = {}) {
   Object.assign(process.env, {
     APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05',
     RESIDENTES_HABILITADO: opciones.habilitado === false ? 'false' : 'true', CONFIAR_PROXIES: '1',
   });
+  if (opciones.pasarela) Object.assign(process.env, { PAGOS_EN_LINEA_MODO: 'sandbox', ...OPENPAY_PRUEBA });
+  else for (const v of ['PAGOS_EN_LINEA_MODO', ...Object.keys(OPENPAY_PRUEBA)]) delete process.env[v];
   const enviados: { celular: string; proposito: string; codigo: string }[] = [];
-  const mod = await Test.createTestingModule({ imports: [AppModule] })
+  let armado = Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(ENVIADOR_CODIGO)
-    .useValue(async (celular: string, proposito: string, codigo: string) => void enviados.push({ celular, proposito, codigo }))
-    .compile();
+    .useValue(async (celular: string, proposito: string, codigo: string) => void enviados.push({ celular, proposito, codigo }));
+  if (opciones.pasarela) armado = armado.overrideProvider(PASARELA_PAGOS).useValue(opciones.pasarela);
+  if (opciones.poolMax) armado = armado.overrideProvider(DataSource).useFactory({ factory: () => crearDs(urlApp, opciones.poolMax).initialize() });
+  const mod = await armado.compile();
   const app = mod.createNestApplication<NestExpressApplication>({ logger: process.env.TEST_LOG ? ['error'] : false });
   app.set('trust proxy', 1);
   configurarApp(app);
@@ -243,7 +255,7 @@ const R = '/api/v1/residente';
 export const AVISO_VIGENTE = { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256: AVISO_PRIVACIDAD_VIGENTE.sha256 };
 
 /** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
-export async function escenarioResidente() {
+export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos } = {}) {
   const base = await baseAislada();
   const ds = crearDs(base.urlApp, 2);
   await ds.initialize();
@@ -251,7 +263,7 @@ export async function escenarioResidente() {
   await ds.destroy();
   const admin = new Client({ connectionString: base.urlAdmin });
   await admin.connect();
-  const { app, enviados, ultimoCodigo } = await appResidente(base.urlApp);
+  const { app, enviados, ultimoCodigo } = await appResidente(base.urlApp, opciones);
   const ids = idsF1();
   /** Un residente más con ese celular (copia la unidad de Ana), para probar sin pisar a los demás. */
   const nuevoResidente = async (celular: string, nombre = `Residente ${celular}`) => {

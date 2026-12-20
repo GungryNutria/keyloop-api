@@ -1,0 +1,93 @@
+import {
+  esAbierto, esTerminal, ESTADOS_PAGO, EVENTOS_PAGO, excedeLimite, importePasarela, LIMITES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+} from './pago-en-linea';
+
+/** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
+describe('pago en línea: máquina de estados (AC-1)', () => {
+  /** Lo esperado, fila por fila: estado → evento → siguiente. Lo que no está aquí es inválido. */
+  const VALIDAS: [EstadoPago, EventoPago, EstadoPago][] = [
+    ['creando', 'cargo_creado', 'pendiente'],
+    ['creando', 'cargo_rechazado', 'rechazado'],
+    ['creando', 'vencio', 'expirado'],
+    ['pendiente', 'cobrado', 'aplicado'],
+    ['pendiente', 'no_aplica', 'por_reembolsar'],
+    ['pendiente', 'fallido', 'rechazado'],
+    ['pendiente', 'vencio', 'expirado'],
+    ['expirado', 'cobrado', 'aplicado'],
+    ['expirado', 'no_aplica', 'por_reembolsar'],
+    ['expirado', 'fallido', 'rechazado'],
+    ['aplicado', 'no_aplica', 'por_reembolsar'],
+    ['por_reembolsar', 'reembolsado', 'reembolsado'],
+    ['por_reembolsar', 'reembolso_fallido', 'por_reembolsar'],
+  ];
+
+  it('las 7 × 8 combinaciones: las válidas llegan a su estado y todas las demás truenan', () => {
+    const esperado = new Map(VALIDAS.map(([e, ev, s]) => [`${e}/${ev}`, s]));
+    let validas = 0;
+    for (const e of ESTADOS_PAGO) {
+      for (const ev of EVENTOS_PAGO) {
+        const s = esperado.get(`${e}/${ev}`);
+        if (s) {
+          expect([e, ev, transicion(e, ev)]).toEqual([e, ev, s]);
+          validas++;
+        } else {
+          expect(() => transicion(e, ev)).toThrow(`Transición inválida del pago en línea: ${e} --${ev}-->`);
+        }
+      }
+    }
+    expect(validas).toBe(VALIDAS.length);
+  });
+
+  it('nunca se rechaza dinero que ya llegó: aplicado y por_reembolsar no van a rechazado; expirado todavía se aplica', () => {
+    const siguiente = (e: EstadoPago, ev: EventoPago) => {
+      try {
+        return transicion(e, ev);
+      } catch {
+        return null;
+      }
+    };
+    for (const e of ['aplicado', 'por_reembolsar', 'reembolsado'] as EstadoPago[]) {
+      for (const ev of EVENTOS_PAGO) expect([e, ev, siguiente(e, ev)]).not.toEqual([e, ev, 'rechazado']);
+    }
+    expect(transicion('expirado', 'cobrado')).toBe('aplicado');
+  });
+
+  it('terminales y abiertos', () => {
+    expect(ESTADOS_PAGO.filter(esTerminal)).toEqual(['reembolsado', 'rechazado']);
+    expect(ESTADOS_PAGO.filter(esAbierto)).toEqual(['creando', 'pendiente']);
+  });
+});
+
+describe('pago en línea: límites (Q11) e importe', () => {
+  it('el 6.º intento en una hora o el 11.º en un día pasa el límite; el 5.º y el 10.º no', () => {
+    expect(LIMITES_PAGO).toEqual({ porHora: 5, porDia: 10 });
+    expect([excedeLimite(4, 4), excedeLimite(5, 5), excedeLimite(0, 9), excedeLimite(0, 10)]).toEqual([false, true, false, true]);
+  });
+
+  it('el importe va como texto exacto desde centavos (sin flotantes)', () => {
+    expect([12345, 1, 10, 100, 36000, 9007199254740991].map(importePasarela)).toEqual(['123.45', '0.01', '0.10', '1.00', '360.00', '90071992547409.91']);
+    expect(importePasarela(29)).toBe('0.29'); // 0.29 * 100 = 28.999999999999996 en flotante
+    for (const malo of [0, -100, 12.5, Number.NaN, 2 ** 53]) expect(() => importePasarela(malo)).toThrow('entero positivo');
+  });
+});
+
+describe('pago en línea: URL del formulario (S4)', () => {
+  const HOST = 'sandbox-api.openpay.mx';
+  it('solo https y el host exacto del modo', () => {
+    expect(urlDePagoValida('https://sandbox-api.openpay.mx/v1/m/charges/tr1/card_capture', HOST)).toBe(true);
+    for (const mala of [
+      'http://sandbox-api.openpay.mx/v1/m/charges/tr1/card_capture',
+      'https://otro.example/v1/m/charges/tr1/card_capture',
+      'https://sandbox-api.openpay.mx.otro.example/x',
+      'https://api.openpay.mx/v1/m/charges/tr1/card_capture',
+      'https://sandbox-api.openpay.mx:8443/x',
+      'https://usuario:clave@sandbox-api.openpay.mx/x',
+      'javascript:alert(1)',
+      'no es una url',
+      '',
+      null,
+      undefined,
+      42,
+    ]) expect([mala, urlDePagoValida(mala, HOST)]).toEqual([mala, false]);
+  });
+});

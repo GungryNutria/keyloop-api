@@ -3668,6 +3668,87 @@
           "Recordatorios"
         ]
       }
+    },
+    "/api/v1/residente/pagos": {
+      "post": {
+        "operationId": "PagosEnLineaController_crear_v1",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "La misma llave devuelve el mismo pago, sin otro cargo (hasta 100 caracteres).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearPagoEnLineaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagoEnLineaDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "PagosEnLinea"
+        ]
+      }
+    },
+    "/api/v1/residente/pagos/{id}": {
+      "get": {
+        "operationId": "PagosEnLineaController_ver_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagoEnLineaDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "PagosEnLinea"
+        ]
+      }
     }
   },
   "info": {
@@ -11574,6 +11655,52 @@
           "sinCelular",
           "noAceptan",
           "pendientes"
+        ]
+      },
+      "CrearPagoEnLineaDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PagoEnLineaDto": {
+        "type": "object",
+        "properties": {
+          "estado": {
+            "enum": [
+              "creando",
+              "pendiente",
+              "expirado",
+              "aplicado",
+              "por_reembolsar",
+              "reembolsado",
+              "rechazado"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "url": {
+            "type": "string",
+            "nullable": true
+          },
+          "expiraEn": {
+            "type": "string"
+          },
+          "ticketId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "estado",
+          "id",
+          "totalCentavos",
+          "url",
+          "expiraEn",
+          "ticketId"
         ]
       }
     }

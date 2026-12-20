@@ -3,7 +3,7 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { METODOS_CAJA } from '../../core/metodos-pago';
-import type { MetodoCaja } from '../../core/tipos';
+import type { Metodo, MetodoCaja } from '../../core/tipos';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 import { CrearTitularDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
 
@@ -99,6 +99,14 @@ export class BorradorDto {
   /** Factura: es de la fase E2; con `true` se rechaza. */
   @IsOptional() @IsBoolean() requiereFactura?: boolean;
 }
+
+/**
+ * Un borrador con otro método que el de la caja: `en_linea` lo pone solo el servidor (el Pagar del portal y la confirmación del pago,
+ * spec 020 F2), nunca un DTO de la caja.
+ */
+export type BorradorCon<M extends Metodo> = Omit<BorradorDto, 'metodo'> & { metodo: M };
+/** Lo que el núcleo del cobro acepta: el borrador de la caja o el del pago en línea (spec 020 F2). */
+export type BorradorACobrar = BorradorCon<Metodo>;
 
 export class CrearTicketDto extends BorradorDto {
   /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. */
