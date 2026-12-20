@@ -2,6 +2,7 @@ import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { RetiroBot1797276700000 } from '../src/db/migraciones/1797276700000-retiro-bot';
 import { TicketAutorSistema1797276800000 } from '../src/db/migraciones/1797276800000-ticket-autor-sistema';
+import { PagosEnLinea1797276900000 } from '../src/db/migraciones/1797276900000-pagos-en-linea';
 import { comoAcceso } from '../src/db/sql-residente';
 import { baseAislada, idsF1 } from './arnes';
 
@@ -71,8 +72,10 @@ describe('migración retiro del bot (spec 022 cancelada)', () => {
     base = await baseAislada();
     db = new Client({ connectionString: base.urlOwner });
     await db.connect();
-    // La plantilla ya trae la migración siguiente (spec 020 F2, T-1), que agrega 'pasarela' a `bitacora_autor_sistema_ck`: se revierte
-    // para probar el retiro sobre el esquema de su momento (en dev y producción corre antes que ella).
+    // La plantilla ya trae las migraciones siguientes (spec 020 F2, T-1 y T-2; la T-1 agrega 'pasarela' a `bitacora_autor_sistema_ck` y la
+    // T-2 pone políticas sobre `autor_sistema`): se revierten, en orden inverso, para probar el retiro sobre el esquema de su momento (en
+    // dev y producción corre antes que ellas).
+    await enTransaccion(() => new PagosEnLinea1797276900000().down(qr()));
     await enTransaccion(() => new TicketAutorSistema1797276800000().down(qr()));
     antesDeLa022 = await estado();
   });

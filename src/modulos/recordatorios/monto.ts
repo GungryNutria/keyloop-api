@@ -1,35 +1,21 @@
-import { periodoQueVence, venceEl } from '../../core/fechas-cobranza';
-import { compararMeses, sumarDias, sumarMeses, type Fecha, type Mes } from '../../core/meses';
+import { periodoQueVence } from '../../core/fechas-cobranza';
+import type { Mes } from '../../core/meses';
 import type { BorradorDto, MetodoDto, PropuestaDto } from '../cobro/cobro.dto';
+import { alCorriente, cuotaQueVence, renglonesDelPeriodo } from '../pagos/a-pagar';
 import { borradorDeAdeudo } from '../residente/adeudo';
 import type { TipoAviso } from './enviador-aviso';
 
 /**
- * El monto de un aviso y el monto a pagar en línea salen de aquí: el borrador que la caja cobraría, para pasarlo por
- * `CobroService.vistaPrevia`. Así el aviso 1, la propuesta de la caja y (020 F2) el Pagar del portal dicen la misma cantidad.
+ * El monto de un aviso: el borrador que la caja cobraría, para pasarlo por `CobroService.vistaPrevia`. Lo que vence sale de las mismas
+ * piezas que el Pagar del portal (`pagos/a-pagar.ts`, spec 020 F2), así que el aviso 1, la propuesta de la caja y el Pagar dicen la misma
+ * cantidad.
  */
-
-const alCorriente = (estado: string) => estado === 'OK' || estado === 'AVISAR';
 
 /** Lo que identifica un aviso de la 021: tipo, periodo y (aviso de casa) la casa. */
 export interface AvisoMonto {
   tipo: TipoAviso;
   periodo: Mes;
   unidadId: string | null;
-}
-
-/**
- * Los renglones por TAG que la caja cobraría para el periodo que vence, en el orden de la propuesta: lo que deben (como
- * `GET /residente/adeudo`) y una mensualidad de cada TAG al corriente que vence en `periodo`. Decisión del Chief (2026-12-19): el TAG por
- * vencer va junto al moroso, igual que en la propuesta de la caja (`core/propuesta.ts#proponerCobro`).
- */
-function renglonesDelPeriodo(propuesta: PropuestaDto, periodo: Mes, metodo: MetodoDto): BorradorDto['renglones'] {
-  const debe = new Map((borradorDeAdeudo(propuesta, metodo)?.renglones ?? []).map((r) => [r.tagId, r]));
-  return propuesta.renglones.flatMap((r) => {
-    const adeudo = debe.get(r.tagId);
-    if (adeudo) return [adeudo];
-    return r.esquema === 'mensual' && alCorriente(r.estadoActual) && r.desdeMes === periodo ? [{ tagId: r.tagId, esquema: 'mensual' as const, desde: periodo, meses: 1 }] : [];
-  });
 }
 
 /**
@@ -45,7 +31,7 @@ export function borradorDelAviso(propuesta: PropuestaDto, a: AvisoMonto, metodo:
   if (a.unidadId) {
     const cuota = propuesta.cuotaCasa?.unidadId === a.unidadId ? propuesta.cuotaCasa : undefined;
     const casa = !cuota ? undefined
-      : a.tipo === 'vence' ? (vence(cuota.estadoActual, cuota.desdeMes) ? { desde: a.periodo, meses: 1 } : undefined)
+      : a.tipo === 'vence' ? cuotaQueVence(propuesta, a.periodo)
       : cuota.estadoActual === 'MOROSO' ? { desde: cuota.desdeMes, meses: cuota.meses } : undefined;
     return casa ? { titularId: propuesta.titularId, renglones: [], cuotaCasa: casa, metodo } : null;
   }
@@ -91,52 +77,3 @@ export function montoDelAviso(propuesta: PropuestaDto, a: AvisoMonto, metodo: Me
 
 /** El periodo que vence (el del aviso 1): `core/fechas-cobranza.ts#periodoQueVence`, el mismo que usa la propuesta de la caja. */
 export { periodoQueVence };
-
-/**
- * Para el Pagar del portal (020 F2; decisión del Chief N-b): hoy está dentro de los días de aviso del periodo que vence, la misma ventana
- * del aviso 1 (`seleccion.ts#avisosDe`): de `venceEl` − `avisoVenceDias` a `venceEl`, inclusive. Fuera de ella no dice «Por vencer» sino
- * «Estás al corriente» con [Adelantar]. `periodoQueVence` garantiza que hoy nunca pasa de `venceEl`.
- */
-export function enAvisoDeVence(hoy: Fecha, diaInicio: number, avisoVenceDias: number): boolean {
-  return hoy >= sumarDias(venceEl(sumarMeses(periodoQueVence(hoy, diaInicio), -1), diaInicio), -avisoVenceDias);
-}
-
-/** Cómo se ve lo que el titular puede pagar en línea (020 F2, Pagar del portal). */
-export type VarianteAPagar = 'debe' | 'por_vencer' | 'al_corriente';
-
-export interface APagar {
-  variante: VarianteAPagar;
-  /** El borrador para `vistaPrevia`; nulo si está al corriente y no hay nada que ofrecer (ya pagó el periodo que vence). */
-  borrador: BorradorDto | null;
-  /** Al corriente sin monto: el primer periodo que le falta pagar ("Tu siguiente pago es <mes>"). */
-  siguiente: Mes | null;
-}
-
-/**
- * Lo que el titular paga en línea (020 F2: el Pagar del portal, «lo mismo que el aviso»; la F2 T-2 lo mueve a `modulos/pagos`), anclado a `periodo` (`periodoQueVence` de hoy):
- * - lo por vencer es EXACTAMENTE el aviso 1 de ese periodo (`borradorDelAviso` de tipo `vence`, el de sus TAGs más el de su casa): el
- *   mismo total que el aviso;
- * - `debe`: el adeudo (como `GET /residente/adeudo`, TAGs y casa) más lo por vencer;
- * - `por_vencer`: sin adeudo, lo por vencer (algo en AVISAR de `periodo`) y `enAviso` (hoy en los días de aviso, `enAvisoDeVence`);
- * - `al_corriente`: lo demás. Con lo del periodo que vence (antes de los días de aviso, o en OK) se ofrece esa mensualidad (Adelantar); si
- *   ya está pagado más allá, ningún monto (`siguiente` dice desde cuándo le toca).
- * Sin parciales ni anualidad. Nulo si no hay nada que cobrar ni que mostrar.
- */
-export function borradorAPagar(propuesta: PropuestaDto, periodo: Mes, metodo: MetodoDto, enAviso: boolean): APagar | null {
-  const adeudo = borradorDeAdeudo(propuesta, metodo);
-  const renglones = renglonesDelPeriodo(propuesta, periodo, metodo);
-  const c = propuesta.cuotaCasa;
-  const casa = c ? borradorDelAviso(propuesta, { tipo: 'vence', periodo, unidadId: c.unidadId }, metodo) : null;
-  const cuotaCasa = adeudo?.cuotaCasa ?? casa?.cuotaCasa;
-  const borrador: BorradorDto | null = renglones.length > 0 || cuotaCasa ? { titularId: propuesta.titularId, renglones, ...(cuotaCasa ? { cuotaCasa } : {}), metodo } : null;
-  if (adeudo) return { variante: 'debe', borrador, siguiente: null };
-  if (borrador) {
-    const avisar = propuesta.renglones.some((r) => r.estadoActual === 'AVISAR' && r.desdeMes === periodo) || (casa !== null && c?.estadoActual === 'AVISAR');
-    return { variante: avisar && enAviso ? 'por_vencer' : 'al_corriente', borrador, siguiente: null };
-  }
-  const pendientes = [
-    ...propuesta.renglones.filter((r) => r.esquema === 'mensual' && alCorriente(r.estadoActual) && r.desdeMes !== null).map((r) => r.desdeMes as string),
-    ...(c && alCorriente(c.estadoActual) ? [c.desdeMes] : []),
-  ].sort(compararMeses);
-  return pendientes.length > 0 ? { variante: 'al_corriente', borrador: null, siguiente: pendientes[0] } : null;
-}

@@ -157,4 +157,47 @@ describe('cargarConfig', () => {
     });
   });
 
+  describe('pago en línea con Openpay (spec 020 F2, AC-18, S2)', () => {
+    const LLAVES = { OPENPAY_MERCHANT_ID: 'mzdtln0bmtms6o3kck8f', OPENPAY_LLAVE_PRIVADA: 'sk_0123456789abcdef0123456789abcdef' };
+    const produccion = { ...base, APP_ENV: 'production' };
+
+    it('apagado por omisión y sin credenciales; las llaves sueltas no lo encienden', () => {
+      expect(cargarConfig(base).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null });
+      expect(cargarConfig({ ...base, ...LLAVES }).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null });
+      expect(cargarConfig({ ...produccion, ...LLAVES }).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null });
+    });
+
+    it('sandbox fuera de producción y produccion en producción, con sus credenciales', () => {
+      expect(cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }).pagosEnLinea).toEqual({ modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: LLAVES.OPENPAY_MERCHANT_ID, llavePrivada: LLAVES.OPENPAY_LLAVE_PRIVADA } });
+      expect(cargarConfig({ ...base, APP_ENV: 'test', PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }).pagosEnLinea.modo).toBe('sandbox');
+      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }).pagosEnLinea).toEqual({ modo: 'produccion', openpay: { modo: 'produccion', merchantId: LLAVES.OPENPAY_MERCHANT_ID, llavePrivada: LLAVES.OPENPAY_LLAVE_PRIVADA } });
+    });
+
+    it('AC-18 / S2: producción con sandbox no arranca, y dev o test con produccion tampoco', () => {
+      expect(() => cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES })).toThrow(/^Configuración inválida: PAGOS_EN_LINEA_MODO: producción no usa el sandbox/);
+      for (const APP_ENV of ['development', 'test']) {
+        expect(() => cargarConfig({ ...base, APP_ENV, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES })).toThrow(new RegExp(`^Configuración inválida: PAGOS_EN_LINEA_MODO: el modo "produccion" solo se permite con APP_ENV=production \\(aquí ${APP_ENV}`));
+      }
+    });
+
+    it('AC-18: un modo activo sin llaves no arranca, y el error nunca lleva el valor de la llave', () => {
+      expect(() => cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox' })).toThrow(/^Configuración inválida: OPENPAY_MERCHANT_ID, OPENPAY_LLAVE_PRIVADA: PAGOS_EN_LINEA_MODO=sandbox las exige$/);
+      expect(() => cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES, OPENPAY_LLAVE_PRIVADA: undefined })).toThrow(/^Configuración inválida: OPENPAY_LLAVE_PRIVADA: PAGOS_EN_LINEA_MODO=produccion las exige$/);
+      const mala = 'pk_llave_publica_que_no_va_aqui_123456';
+      let mensaje = '';
+      try {
+        cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES, OPENPAY_LLAVE_PRIVADA: mala });
+      } catch (e) {
+        mensaje = (e as Error).message;
+      }
+      expect(mensaje).toMatch(/OPENPAY_LLAVE_PRIVADA: debe ser una llave privada de Openpay/);
+      expect(mensaje).not.toContain(mala);
+    });
+
+    it('S2: no existe variable que cambie el host; un modo desconocido no arranca', () => {
+      expect(() => cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'local', ...LLAVES })).toThrow(/PAGOS_EN_LINEA_MODO/);
+      const c = cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES, OPENPAY_URL: 'https://otro.example', OPENPAY_HOST: 'otro.example' });
+      expect(Object.keys(c.pagosEnLinea.openpay ?? {}).sort()).toEqual(['llavePrivada', 'merchantId', 'modo']);
+    });
+  });
 });

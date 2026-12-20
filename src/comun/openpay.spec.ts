@@ -1,0 +1,110 @@
+import { Logger } from '@nestjs/common';
+import { crearCargo, describirFalloOpenpay, HOST_OPENPAY, pasarelaOpenpay, smokeLlaves, TIMEOUT_OPENPAY_MS, verificarLlaves, type DatosCargo } from './openpay';
+
+const LLAVE = 'sk_llave_privada_de_prueba_0123456789';
+const C = { modo: 'sandbox' as const, merchantId: 'mzdtln0bmtms6o3kck8f', llavePrivada: LLAVE };
+const D: DatosCargo = {
+  ordenId: '6f1c1a2e-0000-4000-8000-000000000001', importe: '360.00', descripcion: 'Keyloop · pago en línea', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
+  urlRegreso: 'https://keyloop.example/residente/pagos/6f1c1a2e-0000-4000-8000-000000000001', ipCliente: '203.0.113.8',
+};
+const respuesta = (status: number, cuerpo: unknown = {}) => new Response(JSON.stringify(cuerpo), { status, headers: { 'Content-Type': 'application/json' } });
+const CARGO = { id: 'trgrlohq3prh5ffpj24o', status: 'charge_pending', amount: 360, payment_method: { type: 'redirect', url: 'https://sandbox-api.openpay.mx/v1/m/charges/trgrlohq3prh5ffpj24o/card_capture' }, card: { card_number: '411111XXXXXX1111', holder_name: 'María' } };
+
+describe('cliente de Openpay (spec 020 F2, T-2)', () => {
+  it('crea el cargo con redirección: Basic con la llave, X-Forwarded-For, confirm y send_email en false, y el importe en texto', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, CARGO));
+    expect(await crearCargo(C, D, pedir)).toEqual({ ok: true, valor: { id: CARGO.id, estado: 'charge_pending', url: CARGO.payment_method.url } });
+    const [url, init] = pedir.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges');
+    expect(init).toMatchObject({
+      method: 'POST',
+      headers: { Authorization: `Basic ${Buffer.from(`${LLAVE}:`).toString('base64')}`, 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.8' },
+    });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(String(init.body))).toEqual({
+      method: 'card', amount: '360.00', currency: 'MXN', description: 'Keyloop · pago en línea', order_id: D.ordenId, confirm: false, send_email: false,
+      redirect_url: D.urlRegreso, customer: { name: 'María Ejemplo', email: 'maria@example.com' },
+    });
+    expect(TIMEOUT_OPENPAY_MS).toBe(10_000);
+  });
+
+  it('producción va a api.openpay.mx; no hay otro host posible (S2)', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, CARGO));
+    await crearCargo({ ...C, modo: 'produccion' }, D, pedir);
+    expect(pedir.mock.calls[0][0]).toBe('https://api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges');
+    expect(HOST_OPENPAY).toEqual({ sandbox: 'sandbox-api.openpay.mx', produccion: 'api.openpay.mx' });
+  });
+
+  it('sin URL en la respuesta, url nula; un 2xx sin id es fallo', async () => {
+    expect(await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(200, { id: 'tr1', status: 'charge_pending' })))).toEqual({ ok: true, valor: { id: 'tr1', estado: 'charge_pending', url: null } });
+    expect(await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(200, {})))).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
+    expect(await crearCargo(C, D, jest.fn().mockResolvedValue(new Response('', { status: 200 })))).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
+  });
+
+  it('un no 2xx es http con el error_code de Openpay; el timeout y la red no lanzan', async () => {
+    expect(await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(409, { error_code: 1006, http_code: 409 })))).toEqual({ ok: false, motivo: 'http', estado: 409, codigo: 1006 });
+    expect(await crearCargo(C, D, jest.fn().mockResolvedValue(new Response('no json', { status: 502 })))).toEqual({ ok: false, motivo: 'http', estado: 502, codigo: null });
+    const timeout = Object.assign(new Error('aborted'), { name: 'TimeoutError' });
+    expect(await crearCargo(C, D, jest.fn().mockRejectedValue(timeout))).toEqual({ ok: false, motivo: 'timeout', estado: null, codigo: null });
+    expect(await crearCargo(C, D, jest.fn().mockRejectedValue(new TypeError('fetch failed')))).toEqual({ ok: false, motivo: 'red', estado: null, codigo: null });
+  });
+
+  it('S3: el smoke de llaves es un GET de solo lectura; 200 pasa y 401 no', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, []));
+    expect(await verificarLlaves(C, pedir)).toEqual({ ok: true, valor: null });
+    expect(pedir.mock.calls[0][0]).toBe('https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges?limit=1');
+    expect((pedir.mock.calls[0][1] as RequestInit).method).toBe('GET');
+    expect((pedir.mock.calls[0][1] as RequestInit).body).toBeUndefined();
+    expect(await verificarLlaves(C, jest.fn().mockResolvedValue(respuesta(401, { error_code: 1002 })))).toEqual({ ok: false, motivo: 'http', estado: 401, codigo: 1002 });
+  });
+
+  it('S3: el CLI pagos-verificar sale con 0 si las llaves responden, 1 con 401 o sin red y 2 con el modo apagado; nunca con la llave', async () => {
+    const ok = await smokeLlaves(C, jest.fn().mockResolvedValue(respuesta(200, [])));
+    expect(ok).toEqual({ codigo: 0, mensaje: 'Llaves de Openpay válidas para el modo sandbox (sandbox-api.openpay.mx).' });
+    const mal = await smokeLlaves({ ...C, modo: 'produccion' }, jest.fn().mockResolvedValue(respuesta(401, { error_code: 1002 })));
+    expect(mal).toEqual({ codigo: 1, mensaje: 'Las llaves de Openpay no responden en el modo produccion (api.openpay.mx): 401 (openpay 1002).' });
+    expect((await smokeLlaves(C, jest.fn().mockRejectedValue(new TypeError('fetch failed')))).codigo).toBe(1);
+    expect(await smokeLlaves(null)).toEqual({ codigo: 2, mensaje: 'PAGOS_EN_LINEA_MODO=apagado: no hay llaves que verificar.' });
+    expect(JSON.stringify([ok, mal])).not.toContain(LLAVE);
+  });
+
+  it('describirFalloOpenpay: el texto del log, sin datos', () => {
+    expect(describirFalloOpenpay({ ok: false, motivo: 'http', estado: 409, codigo: 1006 })).toBe('409 (openpay 1006)');
+    expect(describirFalloOpenpay({ ok: false, motivo: 'http', estado: 401, codigo: null })).toBe('401');
+    expect(describirFalloOpenpay({ ok: false, motivo: 'http', estado: null, codigo: null })).toBe('sin id');
+    expect(describirFalloOpenpay({ ok: false, motivo: 'timeout', estado: null, codigo: null })).toBe('timeout');
+  });
+
+  it('con el modo apagado no hay pasarela: llamarla es un error de programación', () => {
+    expect(() => pasarelaOpenpay(null).crearCargo(D)).toThrow('PAGOS_EN_LINEA_MODO');
+  });
+});
+
+describe('el cliente de Openpay no filtra la llave ni datos (AC-18, S15, S16)', () => {
+  const METODOS_CONSOLA = ['log', 'info', 'warn', 'error', 'debug'] as const;
+  const METODOS_LOGGER = ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const;
+  let espias: jest.SpyInstance[] = [];
+  beforeEach(() => {
+    espias = [
+      ...METODOS_CONSOLA.map((k) => jest.spyOn(console, k).mockImplementation()),
+      ...METODOS_LOGGER.map((k) => jest.spyOn(Logger.prototype, k).mockImplementation()),
+    ];
+  });
+  afterEach(() => espias.forEach((s) => s.mockRestore()));
+
+  it('ni en el log, ni en el resultado (éxito o fallo), ni en su descripción: llave, Authorization, correo, IP o tarjeta', async () => {
+    const prohibidos = [LLAVE, Buffer.from(`${LLAVE}:`).toString('base64'), 'Authorization', 'maria@example.com', '203.0.113.8', 'card_number', '411111', 'holder_name'];
+    const resultados = [
+      await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(200, CARGO))),
+      await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(400, { error_code: 1001, description: `bad ${LLAVE}` }))),
+      await crearCargo(C, D, jest.fn().mockRejectedValue(new TypeError(`fetch failed ${LLAVE}`))),
+      await verificarLlaves(C, jest.fn().mockResolvedValue(respuesta(401, { error_code: 1002 }))),
+    ];
+    const textos = [
+      ...resultados.map((r) => JSON.stringify(r)),
+      ...resultados.flatMap((r) => (r.ok ? [] : [describirFalloOpenpay(r)])),
+      ...espias.flatMap((s) => s.mock.calls.map((c) => JSON.stringify(c))),
+    ].join('\n');
+    for (const p of prohibidos) expect([p, textos.includes(p)]).toEqual([p, false]);
+  });
+});

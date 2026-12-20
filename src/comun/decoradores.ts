@@ -19,3 +19,10 @@ export const SinTitular = () => SetMetadata('sinTitular', true);
 export const SinAviso = () => SetMetadata('sinAviso', true);
 
 export const SesionDeResidente = createParamDecorator((_: unknown, ctx: ExecutionContext): SesionResidente => ctx.switchToHttp().getRequest().residente);
+
+/**
+ * Ruta sin la transacción de la petición (spec 020 F2): `TransaccionInterceptor` no abre `conContexto` y el servicio corre tramos cortos y
+ * secuenciales, cada uno con su propia transacción (`PagosDb`). Para las rutas que llaman a un tercero por HTTP: nunca queda una
+ * transacción (ni su conexión del pool) abierta durante la llamada. Los guards ya corrieron (sesión, titular, aviso).
+ */
+export const SinTransaccion = () => SetMetadata('sinTransaccion', true);

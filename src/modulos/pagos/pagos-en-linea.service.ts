@@ -1,0 +1,181 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { QueryFailedError } from 'typeorm';
+import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
+import { hoyEnZona } from '../../comun/hoy';
+import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type PasarelaPagos } from '../../comun/openpay';
+import type { SesionResidente } from '../../comun/sesion';
+import { periodoQueVence } from '../../core/fechas-cobranza';
+import type { Mes } from '../../core/meses';
+import { esAbierto, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, urlDePagoValida, VIGENCIA_PAGO_MIN } from '../../core/pago-en-linea';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { Privada, Titular } from '../../db/entidades';
+import { PagosDb, type PagoEnLinea } from '../../db/pagos';
+import type { BorradorCon } from '../cobro/cobro.dto';
+import { CobroService } from '../cobro/cobro.service';
+import { borradorAPagar, enAvisoDeVence } from './a-pagar';
+import type { PagoEnLineaDto } from './pagos-en-linea.dto';
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const NO_DISPONIBLE = () => new ErrorApi(422, 'PAGO_EN_LINEA_NO_DISPONIBLE', 'El pago en línea no está disponible. Puedes pagar en la caja.');
+const EN_CURSO = () => new ErrorApi(409, 'PAGO_EN_CURSO', 'Ya hay un pago en línea en curso para tu casa. Espera a que termine o vuelve a intentarlo en unos minutos.');
+/** S18: el pago (o lo del día de la privada) pasa el tope del pago en línea. */
+const TOPE = () => new ErrorApi(422, 'TOPE_EXCEDIDO', 'Este monto no se puede pagar en línea. Por favor paga en la caja.');
+/** Sin datos personales (S17): Openpay la muestra en su formulario y en su dashboard. */
+const DESCRIPCION = 'Pago de cuotas Keyloop';
+
+/** Lo que se congela en el intento, calculado con la misma cuenta que la caja. */
+interface Calculo {
+  borrador: BorradorCon<'en_linea'>;
+  totalCentavos: number;
+  periodo: Mes;
+  unidadId: string | null;
+  nombre: string;
+  correo: string;
+  zonaHoraria: string;
+}
+
+/**
+ * El Pagar del portal (spec 020 F2, T-2): crea el intento con el total congelado y el cargo con redirección en Openpay, y el regreso
+ * consulta su estado. Ruta `@SinTransaccion()`: tramos cortos y secuenciales (`PagosDb`), y la llamada a Openpay sin ninguna transacción
+ * abierta. La confirmación (webhook, GET a Openpay y ticket) es de la T-3.
+ */
+@Injectable()
+export class PagosEnLineaService {
+  private readonly log = new Logger('PagosEnLinea');
+
+  constructor(
+    private readonly db: PagosDb,
+    private readonly contexto: ContextoSolicitud,
+    private readonly cobro: CobroService,
+    @Inject(PASARELA_PAGOS) private readonly pasarela: PasarelaPagos,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  /**
+   * `POST /residente/pagos`. Idempotente por `Idempotency-Key` (la misma llave devuelve el mismo pago sin otro cargo) y con a lo más un
+   * pago abierto vigente por titular y por casa (otra llave devuelve ese). `ip`: la del residente, detrás de los proxies de confianza.
+   */
+  async crear(s: SesionResidente, llave: string | undefined, ip: string): Promise<PagoEnLineaDto> {
+    // S13: la app (Bearer sin vencimiento) queda fuera de la F2; solo la sesión web, que vence y pasa por OrigenGuard.
+    if (s.canal !== 'web') throw new ErrorApi(403, 'PAGO_SOLO_WEB', 'El pago en línea se hace desde el portal web.');
+    if (!llave || llave.length > 100) {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).' }] });
+    }
+    if (this.config.pagosEnLinea.modo === 'apagado') throw NO_DISPONIBLE();
+    const t = s.titular as NonNullable<SesionResidente['titular']>;
+
+    // (a) y (b): con la RLS del residente; la cuenta, en el contexto de sistema de solo lectura (como `GET /residente/adeudo`).
+    const leido = await this.db.comoResidente(s, async (m): Promise<{ previo: PagoEnLinea } | { calculo: Calculo }> => {
+      const previo = (await this.db.porLlave(m, t.id, llave)) ?? (await this.db.abiertos(m, t.id, null)).find(vigente);
+      if (previo) return { previo };
+      if (!(await this.db.pagarActivo(m, t.privadaId))) throw NO_DISPONIBLE();
+      const titular = await m.findOneBy(Titular, { id: t.id });
+      if (!titular) throw NO_ENCONTRADO();
+      if (!titular.correo) throw new ErrorApi(422, 'CORREO_REQUERIDO', 'Agrega tu correo en tus datos para pagar en línea.');
+      const p = await m.findOneByOrFail(Privada, { id: t.privadaId });
+      const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+      const periodo = periodoQueVence(hoy, p.diaInicioPeriodo);
+      return this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
+        const a = borradorAPagar(await this.cobro.propuesta(t.id), periodo, 'en_linea', enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias));
+        if (!a?.borrador) throw new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
+        const v = await this.cobro.vistaPrevia(a.borrador);
+        if (v.totalCentavos <= 0) throw new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
+        if (excedeTopePorPago(v.totalCentavos)) throw TOPE();
+        return {
+          calculo: {
+            borrador: a.borrador, totalCentavos: v.totalCentavos, periodo, unidadId: a.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo as string, zonaHoraria: p.zonaHoraria,
+          },
+        };
+      });
+    });
+    if ('previo' in leido) return dto(leido.previo);
+    const c = leido.calculo;
+
+    // (c): el intento, con el rol `pasarela`, bajo el candado de la cuenta (límites y pago abierto sin carreras).
+    const ctx = { empresaId: t.empresaId, privadaId: t.privadaId };
+    const privadasCuenta = s.titulares.filter((x) => x.empresaId === t.empresaId).map((x) => x.privadaId);
+    let creado: { pago: PagoEnLinea; nuevo: boolean };
+    try {
+      creado = await this.db.comoPasarela({ ...ctx, privadas: privadasCuenta }, async (m) => {
+        await this.db.candadoCuenta(m, s.cuentaId);
+        const previo = await this.db.porLlave(m, t.id, llave);
+        if (previo) return { pago: previo, nuevo: false };
+        for (const a of await this.db.abiertos(m, t.id, c.unidadId, true)) {
+          if (vigente(a)) {
+            if (a.titularId === t.id) return { pago: a, nuevo: false };
+            throw EN_CURSO();
+          }
+          // Venció sin cobro: deja pagar otra vez. Si aun así llegara a cobrarse, la confirmación (T-3) lo aplica o lo reembolsa.
+          await this.db.pasar(m, a.id, 'vencio');
+        }
+        const n = await this.db.intentos(m, s.cuentaId);
+        if (excedeLimite(n.hora, n.dia)) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Hiciste muchos intentos de pago. Espera un rato antes de volver a intentarlo.');
+        // S18: el tope del día de la privada, bajo su candado y en el mismo tramo que inserta (dos POST a la vez no lo rebasan).
+        await this.db.candadoPrivada(m, t.privadaId);
+        if (excedeTopeDelDia(await this.db.montoDelDia(m, t.privadaId, c.zonaHoraria), c.totalCentavos)) throw TOPE();
+        const pago = await this.db.insertar(m, {
+          ...ctx, titularId: t.id, unidadId: c.unidadId, cuentaId: s.cuentaId, llave, borrador: c.borrador, totalCentavos: c.totalCentavos, periodo: c.periodo,
+          ipCliente: ip, vigenciaMin: VIGENCIA_PAGO_MIN,
+        });
+        await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: pago.id, accion: 'crear', despues: { totalCentavos: pago.totalCentavos, periodo: c.periodo } });
+        return { pago, nuevo: true };
+      });
+    } catch (e) {
+      // Otra cuenta abrió el pago de la misma casa al mismo tiempo (único parcial por casa).
+      if (e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505') throw EN_CURSO();
+      throw e;
+    }
+    if (!creado.nuevo) return dto(creado.pago);
+    const pago = creado.pago;
+
+    // (d): el cargo en Openpay, sin ninguna transacción abierta. La URL de regreso sale de APP_ORIGEN, nunca de `Host` (S5).
+    const r = await this.pasarela.crearCargo({
+      ordenId: pago.id, importe: importePasarela(pago.totalCentavos), descripcion: DESCRIPCION, cliente: { nombre: c.nombre, correo: c.correo },
+      urlRegreso: `${this.config.appOrigen}/residente/pagos/${pago.id}`, ipCliente: ip,
+    });
+
+    // (e): el resultado. Solo un rechazo claro de Openpay (4xx que no sea el 409 de un `order_id` repetido) cierra el intento; lo incierto
+    // (timeout, red, 5xx, 409) lo deja en `creando` para que el barrido (T-3) busque el cargo por `order_id`.
+    if (!r.ok) {
+      this.log.warn(`Pago ${pago.id}: Openpay no creó el cargo (${describirFalloOpenpay(r)}).`);
+      if (r.motivo === 'http' && r.estado !== null && r.estado >= 400 && r.estado < 500 && r.estado !== 409) {
+        await this.db.comoPasarela(ctx, (m) => this.db.pasar(m, pago.id, 'cargo_rechazado', { motivo: `PASARELA:${describirFalloOpenpay(r)}` }));
+      }
+      throw new ErrorApi(502, 'PASARELA_FALLO', 'No pudimos iniciar el pago con tarjeta. Intenta de nuevo en unos minutos o paga en la caja.');
+    }
+    const host = HOST_OPENPAY[this.config.pagosEnLinea.modo as 'sandbox' | 'produccion'];
+    const urlValida = urlDePagoValida(r.valor.url, host);
+    // S4: una URL fuera de Openpay no se le da al residente. El cargo existe, así que el pago sigue abierto y se confirma (o vence) igual.
+    if (!urlValida) this.log.warn(`Pago ${pago.id}: la URL de pago del cargo ${r.valor.id} no es de ${host}; no se entrega.`);
+    const listo = await this.db.comoPasarela(ctx, (m) =>
+      this.db.pasar(m, pago.id, 'cargo_creado', { cargoId: r.valor.id, urlPago: urlValida ? r.valor.url : null, motivo: urlValida ? null : 'URL_PAGO_INVALIDA' }),
+    );
+    return dto(listo);
+  }
+
+  /**
+   * `GET /residente/pagos/:id` (el regreso de Openpay). Con la RLS del residente: un pago ajeno y uno inexistente dan el mismo 404 (S7).
+   * No lo corta ni la privada ni el modo apagados: el residente siempre puede ver en qué quedó su pago (S1). En la T-3 confirma con Openpay
+   * los pendientes, y eso sí necesita las llaves: con `PAGOS_EN_LINEA_MODO=apagado` no hay confirmación, por eso el modo nunca se apaga con
+   * pagos abiertos ni por reembolsar (para cortar el Pagar se apaga la privada).
+   */
+  async ver(s: SesionResidente, id: string): Promise<PagoEnLineaDto> {
+    const t = s.titular as NonNullable<SesionResidente['titular']>;
+    const pago = await this.db.comoResidente(s, (m) => this.db.porId(m, id, t.id));
+    if (!pago) throw NO_ENCONTRADO();
+    return dto(pago);
+  }
+}
+
+/** Abierto y dentro de su vigencia. */
+function vigente(p: PagoEnLinea): boolean {
+  return esAbierto(p.estado) && p.expiraEn.getTime() > Date.now();
+}
+
+function dto(p: PagoEnLinea): PagoEnLineaDto {
+  return {
+    id: p.id, estado: p.estado, totalCentavos: p.totalCentavos, url: p.estado === 'pendiente' && vigente(p) ? p.urlPago : null, expiraEn: p.expiraEn.toISOString(), ticketId: p.ticketId,
+  };
+}
