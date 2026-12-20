@@ -64,6 +64,19 @@ export function excedeLimite(enHora: number, enDia: number): boolean {
   return enHora >= LIMITES_PAGO.porHora || enDia >= LIMITES_PAGO.porDia;
 }
 
+/** S18 (decisión del Chief, 2026-12-19): tope por pago y tope diario por privada, en centavos. Constantes a propósito, no variables de entorno. */
+export const TOPES_PAGO = { porPago: 500_000, porDiaPrivada: 2_000_000 } as const;
+
+/** S18: ¿el pago pasa el tope por pago? Justo en el tope, no. */
+export function excedeTopePorPago(totalCentavos: number): boolean {
+  return totalCentavos > TOPES_PAGO.porPago;
+}
+
+/** S18: ¿con este pago la privada pasaría su tope del día? `delDia`: lo que ya suman hoy sus pagos no rechazados ni expirados. */
+export function excedeTopeDelDia(delDia: number, totalCentavos: number): boolean {
+  return delDia + totalCentavos > TOPES_PAGO.porDiaPrivada;
+}
+
 /** El `amount` de la pasarela como texto exacto desde centavos (12345 → "123.45"), sin pasar por flotantes. */
 export function importePasarela(centavos: number): string {
   if (!Number.isSafeInteger(centavos) || centavos <= 0) throw new Error('El importe de un pago en línea es un entero positivo de centavos.');

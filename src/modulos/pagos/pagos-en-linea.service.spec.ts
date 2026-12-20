@@ -32,6 +32,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   let activo: boolean;
   let propuesta: PropuestaDto;
   let bitacora: unknown[];
+  let candados: string[];
 
   const tramo = async <X>(fn: () => Promise<X>): Promise<X> => {
     if (abierta) throw new Error('tramo anidado');
@@ -53,7 +54,12 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     porId: async (_m: unknown, id: string) => pagos.find((p) => p.id === id) ?? null,
     porLlave: async (_m: unknown, titularId: string, llave: string) => pagos.find((p) => p.titularId === titularId && p.llave === llave) ?? null,
     abiertos: async (_m: unknown, titularId: string) => pagos.filter((p) => p.titularId === titularId && ['creando', 'pendiente'].includes(p.estado)),
-    candadoCuenta: async () => undefined,
+    candadoCuenta: async () => void candados.push(`cuenta:${abierta}`),
+    candadoPrivada: async (_m: unknown, privadaId: string) => void candados.push(`privada:${privadaId}:${abierta}`),
+    montoDelDia: async (_m: unknown, privadaId: string, zona: string) => {
+      candados.push(`monto:${privadaId}:${zona}:${abierta}`);
+      return pagos.filter((p) => !['rechazado', 'expirado'].includes(p.estado)).reduce((n, p) => n + p.totalCentavos, 0);
+    },
     intentos: async (_m: unknown, cuenta: string) => {
       const n = pagos.filter((p) => p.cuenta === cuenta).length;
       return { hora: n, dia: n };
@@ -92,6 +98,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     abierta = false;
     llamadas = [];
     bitacora = [];
+    candados = [];
     correo = 'maria@example.com';
     activo = true;
     propuesta = { titularId: T.id, nombre: T.nombre, avisos: [], renglones: [renglon('g1', 'MOROSO', '2026-11', 2)] };
@@ -188,5 +195,36 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect(await codigo(crear(sesion(), `b${i}`))).toBe('502 PASARELA_FALLO');
       expect(pagos[pagos.length - 1].estado).toBe('creando');
     }
+  });
+
+  /** Un pago de otra cuenta y otro titular de la misma privada (no cuenta para los límites de María ni es su pago abierto). */
+  const ajeno = (totalCentavos: number, estado: PagoEnLinea['estado'] = 'aplicado') =>
+    pagos.push({
+      id: `ajeno-${pagos.length}`, empresaId: 'emp', privadaId: 'priv', titularId: 'tit-2', unidadId: null, estado, totalCentavos, cargoId: 'x', urlPago: null, ticketId: null,
+      expiraEn: new Date(), creadoEn: new Date(), llave: `a${pagos.length}`, cuenta: 'otra-cuenta',
+    });
+
+  it('S18 por pago: $5,000.00 justo pasa; un centavo arriba es 422 TOPE_EXCEDIDO sin fila ni cargo', async () => {
+    cobro.vistaPrevia.mockResolvedValueOnce({ totalCentavos: 500000 });
+    expect((await crear(sesion(), 't-1')).totalCentavos).toBe(500000);
+    expect(llamadas.map((d) => d.importe)).toEqual(['5000.00']);
+    pagos[0].estado = 'rechazado';
+    cobro.vistaPrevia.mockResolvedValueOnce({ totalCentavos: 500001 });
+    expect(await codigo(crear(sesion(), 't-2'))).toBe('422 TOPE_EXCEDIDO');
+    expect([pagos.length, llamadas.length]).toEqual([1, 1]);
+  });
+
+  it('S18 al día por privada: justo en $20,000.00 pasa; un centavo arriba es 422 sin fila ni cargo; rechazados y expirados no cuentan', async () => {
+    ajeno(1_000_000);
+    ajeno(964_000, 'pendiente');
+    ajeno(1_500_000, 'rechazado');
+    ajeno(1_500_000, 'expirado');
+    expect((await crear(sesion(), 'd-1')).estado).toBe('pendiente'); // 1,964,000 + 36,000 = 2,000,000
+    // El candado de la privada y la suma, en el mismo tramo que inserta (abierto) y después del candado de la cuenta.
+    expect(candados).toEqual(['cuenta:true', 'privada:priv:true', 'monto:priv:America/Monterrey:true']);
+    pagos[pagos.length - 1].estado = 'rechazado';
+    ajeno(1);
+    expect(await codigo(crear(sesion(), 'd-2'))).toBe('422 TOPE_EXCEDIDO');
+    expect([pagos.length, llamadas.length]).toEqual([6, 1]);
   });
 });

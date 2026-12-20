@@ -23,7 +23,8 @@ export class PagosEnLineaController {
   /**
    * Pagar: crea (o devuelve) el intento con el total de lo que debe y lo que vence (lo mismo que la caja y el aviso) y el cargo con
    * redirección en Openpay; la web navega a `url`. Solo con la sesión web (403 `PAGO_SOLO_WEB` con el Bearer de la app). Errores: 422
-   * `PAGO_EN_LINEA_NO_DISPONIBLE`, `CORREO_REQUERIDO` o `NADA_QUE_PAGAR`; 409 `PAGO_EN_CURSO`; 429 `DEMASIADOS_INTENTOS` (5 por hora y 10
+   * `PAGO_EN_LINEA_NO_DISPONIBLE`, `CORREO_REQUERIDO`, `NADA_QUE_PAGAR` o `TOPE_EXCEDIDO` (S18: más de $5,000.00 el pago o de $20,000.00 al
+   * día en la privada; «paga en la caja»); 409 `PAGO_EN_CURSO`; 429 `DEMASIADOS_INTENTOS` (5 por hora y 10
    * por día por cuenta); 502 `PASARELA_FALLO`.
    */
   @Post()

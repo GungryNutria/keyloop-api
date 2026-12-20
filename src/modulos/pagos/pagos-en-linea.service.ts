@@ -7,7 +7,7 @@ import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type PasarelaPagos
 import type { SesionResidente } from '../../comun/sesion';
 import { periodoQueVence } from '../../core/fechas-cobranza';
 import type { Mes } from '../../core/meses';
-import { esAbierto, excedeLimite, importePasarela, urlDePagoValida, VIGENCIA_PAGO_MIN } from '../../core/pago-en-linea';
+import { esAbierto, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, urlDePagoValida, VIGENCIA_PAGO_MIN } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Titular } from '../../db/entidades';
@@ -20,6 +20,8 @@ import type { PagoEnLineaDto } from './pagos-en-linea.dto';
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NO_DISPONIBLE = () => new ErrorApi(422, 'PAGO_EN_LINEA_NO_DISPONIBLE', 'El pago en línea no está disponible. Puedes pagar en la caja.');
 const EN_CURSO = () => new ErrorApi(409, 'PAGO_EN_CURSO', 'Ya hay un pago en línea en curso para tu casa. Espera a que termine o vuelve a intentarlo en unos minutos.');
+/** S18: el pago (o lo del día de la privada) pasa el tope del pago en línea. */
+const TOPE = () => new ErrorApi(422, 'TOPE_EXCEDIDO', 'Este monto no se puede pagar en línea. Por favor paga en la caja.');
 /** Sin datos personales (S17): Openpay la muestra en su formulario y en su dashboard. */
 const DESCRIPCION = 'Pago de cuotas Keyloop';
 
@@ -31,6 +33,7 @@ interface Calculo {
   unidadId: string | null;
   nombre: string;
   correo: string;
+  zonaHoraria: string;
 }
 
 /**
@@ -79,9 +82,10 @@ export class PagosEnLineaService {
         if (!a?.borrador) throw new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
         const v = await this.cobro.vistaPrevia(a.borrador);
         if (v.totalCentavos <= 0) throw new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
+        if (excedeTopePorPago(v.totalCentavos)) throw TOPE();
         return {
           calculo: {
-            borrador: a.borrador, totalCentavos: v.totalCentavos, periodo, unidadId: a.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo as string,
+            borrador: a.borrador, totalCentavos: v.totalCentavos, periodo, unidadId: a.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo as string, zonaHoraria: p.zonaHoraria,
           },
         };
       });
@@ -108,6 +112,9 @@ export class PagosEnLineaService {
         }
         const n = await this.db.intentos(m, s.cuentaId);
         if (excedeLimite(n.hora, n.dia)) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Hiciste muchos intentos de pago. Espera un rato antes de volver a intentarlo.');
+        // S18: el tope del día de la privada, bajo su candado y en el mismo tramo que inserta (dos POST a la vez no lo rebasan).
+        await this.db.candadoPrivada(m, t.privadaId);
+        if (excedeTopeDelDia(await this.db.montoDelDia(m, t.privadaId, c.zonaHoraria), c.totalCentavos)) throw TOPE();
         const pago = await this.db.insertar(m, {
           ...ctx, titularId: t.id, unidadId: c.unidadId, cuentaId: s.cuentaId, llave, borrador: c.borrador, totalCentavos: c.totalCentavos, periodo: c.periodo,
           ipCliente: ip, vigenciaMin: VIGENCIA_PAGO_MIN,
@@ -150,8 +157,9 @@ export class PagosEnLineaService {
 
   /**
    * `GET /residente/pagos/:id` (el regreso de Openpay). Con la RLS del residente: un pago ajeno y uno inexistente dan el mismo 404 (S7).
-   * Nunca depende del interruptor (modo o privada apagados): el residente siempre puede ver en qué quedó su pago (S1). En la T-3 confirma
-   * con Openpay los pendientes.
+   * No lo corta ni la privada ni el modo apagados: el residente siempre puede ver en qué quedó su pago (S1). En la T-3 confirma con Openpay
+   * los pendientes, y eso sí necesita las llaves: con `PAGOS_EN_LINEA_MODO=apagado` no hay confirmación, por eso el modo nunca se apaga con
+   * pagos abiertos ni por reembolsar (para cortar el Pagar se apaga la privada).
    */
   async ver(s: SesionResidente, id: string): Promise<PagoEnLineaDto> {
     const t = s.titular as NonNullable<SesionResidente['titular']>;

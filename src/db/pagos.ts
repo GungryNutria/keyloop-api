@@ -125,6 +125,25 @@ export class PagosDb {
     await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pago:${cuentaId}`]);
   }
 
+  /**
+   * S18: el candado del tope diario de la privada. Siempre después de `candadoCuenta` (mismo orden en todas las rutas, sin interbloqueos):
+   * dos cuentas que pagan a la vez en la misma privada suman el tope una detrás de otra.
+   */
+  async candadoPrivada(m: EntityManager, privadaId: string): Promise<void> {
+    await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pago-privada:${privadaId}`]);
+  }
+
+  /** S18: lo que suman hoy (día local de la privada) sus pagos en línea que no terminaron rechazados ni expirados. */
+  async montoDelDia(m: EntityManager, privadaId: string, zonaHoraria: string): Promise<number> {
+    const [f]: { n: string }[] = await m.query(
+      `SELECT coalesce(sum(total_centavos), 0)::text AS n FROM pagos_en_linea
+       WHERE privada_id = $1 AND estado NOT IN ('rechazado', 'expirado')
+         AND (creado_en AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date`,
+      [privadaId, zonaHoraria],
+    );
+    return Number(f.n);
+  }
+
   /** Q11: los intentos de la cuenta en la última hora y en el último día (todos, sin importar cómo terminaron). */
   async intentos(m: EntityManager, cuentaId: string): Promise<{ hora: number; dia: number }> {
     const [f]: { hora: number; dia: number }[] = await m.query(

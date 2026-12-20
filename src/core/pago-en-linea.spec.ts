@@ -1,5 +1,5 @@
 import {
-  esAbierto, esTerminal, ESTADOS_PAGO, EVENTOS_PAGO, excedeLimite, importePasarela, LIMITES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+  esAbierto, esTerminal, ESTADOS_PAGO, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
 /** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
@@ -68,6 +68,20 @@ describe('pago en línea: límites (Q11) e importe', () => {
     expect([12345, 1, 10, 100, 36000, 9007199254740991].map(importePasarela)).toEqual(['123.45', '0.01', '0.10', '1.00', '360.00', '90071992547409.91']);
     expect(importePasarela(29)).toBe('0.29'); // 0.29 * 100 = 28.999999999999996 en flotante
     for (const malo of [0, -100, 12.5, Number.NaN, 2 ** 53]) expect(() => importePasarela(malo)).toThrow('entero positivo');
+  });
+});
+
+describe('pago en línea: topes (S18, decisión del Chief)', () => {
+  it('son $5,000.00 por pago y $20,000.00 al día por privada', () => {
+    expect(TOPES_PAGO).toEqual({ porPago: 500000, porDiaPrivada: 2000000 });
+  });
+
+  it('por pago: justo en el tope pasa; un centavo arriba, no', () => {
+    expect([excedeTopePorPago(1), excedeTopePorPago(500000), excedeTopePorPago(500001)]).toEqual([false, false, true]);
+  });
+
+  it('al día por privada: lo ya cobrado más este pago; justo en el tope pasa, un centavo arriba no', () => {
+    expect([excedeTopeDelDia(0, 500000), excedeTopeDelDia(1500000, 500000), excedeTopeDelDia(1500001, 500000), excedeTopeDelDia(2000000, 1)]).toEqual([false, false, true, true]);
   });
 });
 
