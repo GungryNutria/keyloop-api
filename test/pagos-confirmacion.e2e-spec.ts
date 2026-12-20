@@ -422,7 +422,7 @@ describe('pago en línea: concurrencia, día cerrado e interruptor (spec 020 F2,
     await p.e.admin.query('UPDATE tickets SET creado_en = ($1::timestamp AT TIME ZONE $2) WHERE id = $3', [`${DIA} 22:30`, tz, ticket.id]);
     const dia = await panel.api.get(`/api/v1/cierres/dia?fecha=${DIA}`);
     expect(dia.status).toBe(200);
-    expect(dia.body.movimientosPosteriores).toEqual(expect.arrayContaining([expect.objectContaining({ tipo: 'ticket_cobrado', folio: ticket.folio, metodo: 'en_linea', montoCentavos: 36000, efectoCentavos: 0 })]));
+    expect(dia.body.movimientosPosteriores).toEqual(expect.arrayContaining([expect.objectContaining({ tipo: 'ticket_cobrado', folio: Number(ticket.folio), metodo: 'en_linea', montoCentavos: 36000, efectoCentavos: 0 })]));
   });
 
   it('S1 (discriminante): con la privada apagada (pagos_en_linea_activo = false) el webhook y el regreso igual aplican el pago pendiente', async () => {

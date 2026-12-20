@@ -58,3 +58,17 @@ describe('FiltroErrores: CHECKs de la base (23514)', () => {
     expect(campoDeCheck({ driverError: { code: '23514', constraint: 'privadas_dias_para_pagar_ck' } })).toBeNull();
   });
 });
+
+describe('FiltroErrores: cuerpo demasiado grande (spec 020 F2, S10)', () => {
+  it('el error del parser JSON (entity.too.large) es 413 sin stack en el log; otro error del parser no cambia', () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    try {
+      const grande = Object.assign(new Error('request entity too large'), { type: 'entity.too.large', status: 413, expose: true });
+      expect(respuesta(grande)).toEqual({ estado: 413, cuerpo: { codigo: 'CUERPO_DEMASIADO_GRANDE', mensaje: 'La solicitud es demasiado grande.' } });
+      expect(error).not.toHaveBeenCalled();
+      expect(respuesta(Object.assign(new Error('x'), { type: 'otro' })).estado).toBe(500);
+    } finally {
+      error.mockRestore();
+    }
+  });
+});
