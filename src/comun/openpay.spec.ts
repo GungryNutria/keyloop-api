@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { crearCargo, describirFalloOpenpay, HOST_OPENPAY, pasarelaOpenpay, smokeLlaves, TIMEOUT_OPENPAY_MS, verificarLlaves, type DatosCargo } from './openpay';
+import { buscarCargoPorOrden, cargoConsultado, consultarCargo, crearCargo, describirFalloOpenpay, reembolsar, HOST_OPENPAY, pasarelaOpenpay, smokeLlaves, TIMEOUT_OPENPAY_MS, verificarLlaves, type DatosCargo } from './openpay';
 
 const LLAVE = 'sk_llave_privada_de_prueba_0123456789';
 const C = { modo: 'sandbox' as const, merchantId: 'mzdtln0bmtms6o3kck8f', llavePrivada: LLAVE };
@@ -76,7 +76,83 @@ describe('cliente de Openpay (spec 020 F2, T-2)', () => {
   });
 
   it('con el modo apagado no hay pasarela: llamarla es un error de programación', () => {
-    expect(() => pasarelaOpenpay(null).crearCargo(D)).toThrow('PAGOS_EN_LINEA_MODO');
+    const p = pasarelaOpenpay(null);
+    expect(() => p.crearCargo(D)).toThrow('PAGOS_EN_LINEA_MODO');
+    expect(() => p.consultarCargo('tr1')).toThrow('PAGOS_EN_LINEA_MODO');
+    expect(() => p.buscarCargoPorOrden(D.ordenId)).toThrow('PAGOS_EN_LINEA_MODO');
+    expect(() => p.reembolsar('tr1', 'x')).toThrow('PAGOS_EN_LINEA_MODO');
+  });
+});
+
+/** Una transacción cobrada como la devuelve Openpay (referencia de la API: «Obtener un cargo»), con la tarjeta enmascarada. */
+const COBRADO = {
+  id: 'trzjaozcik8msyqshka4', authorization: '801585', operation_type: 'in', method: 'card', transaction_type: 'charge', status: 'completed', conciliated: true,
+  creation_date: '2026-12-19T12:00:00-06:00', operation_date: '2026-12-19T12:01:05-06:00', description: 'Pago de cuotas Keyloop', error_message: null,
+  order_id: D.ordenId, amount: 360.0, currency: 'MXN',
+  card: { type: 'debit', brand: 'visa', card_number: '411111XXXXXX1111', holder_name: 'María Ejemplo', expiration_year: '29', expiration_month: '12', bank_name: 'Banamex' },
+  customer: { name: 'María Ejemplo', email: 'maria@example.com' },
+};
+
+describe('cliente de Openpay: confirmación y reembolso (spec 020 F2, T-3)', () => {
+  it('consultarCargo: GET /charges/:id y solo los campos que usa keyloop (S16: nada de la tarjeta ni del cliente)', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, COBRADO));
+    const r = await consultarCargo(C, COBRADO.id, pedir);
+    expect(r).toEqual({
+      ok: true,
+      valor: {
+        id: COBRADO.id, estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: D.ordenId, metodo: 'card', reembolsado: false,
+        autorizacion: '801585', pagadoEn: new Date('2026-12-19T18:01:05Z'), url: null,
+      },
+    });
+    expect(pedir.mock.calls[0][0]).toBe(`https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges/${COBRADO.id}`);
+    expect((pedir.mock.calls[0][1] as RequestInit).method).toBe('GET');
+    expect(JSON.stringify(r)).not.toMatch(/card_number|holder_name|411111|maria@example|Banamex/);
+  });
+
+  it('consultarCargo: un id raro no sale a la red; una respuesta sin id es fallo; el 404 llega como http', async () => {
+    const pedir = jest.fn();
+    for (const malo of ['', '../webhooks', 'tr 1', 'a'.repeat(101)]) expect(await consultarCargo(C, malo, pedir)).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
+    expect(pedir).not.toHaveBeenCalled();
+    expect(await consultarCargo(C, 'tr1', jest.fn().mockResolvedValue(respuesta(200, { status: 'completed' })))).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
+    expect(await consultarCargo(C, 'tr1', jest.fn().mockResolvedValue(respuesta(404, { error_code: 1005 })))).toEqual({ ok: false, motivo: 'http', estado: 404, codigo: 1005 });
+  });
+
+  it('cargoConsultado: estados y monedas normalizados; reembolsado por status o por refund completado; importe inválido es nulo', () => {
+    expect(cargoConsultado({ ...COBRADO, status: 'COMPLETED', currency: 'mxn' })).toMatchObject({ estado: 'completed', moneda: 'MXN' });
+    expect(cargoConsultado({ ...COBRADO, status: 'refunded' })?.reembolsado).toBe(true);
+    expect(cargoConsultado({ ...COBRADO, refund: { id: 'trr1', status: 'completed', amount: 360 } })?.reembolsado).toBe(true);
+    expect(cargoConsultado({ ...COBRADO, refund: { status: 'in_progress' } })?.reembolsado).toBe(false);
+    expect(cargoConsultado({ ...COBRADO, amount: '360.001', operation_date: 'no', payment_method: { url: 'https://x' } })).toMatchObject({ importeCentavos: null, pagadoEn: null, url: 'https://x' });
+    for (const malo of [null, 'x', 42, {}, { id: '' }]) expect(cargoConsultado(malo)).toBeNull();
+  });
+
+  it('buscarCargoPorOrden: GET con order_id codificado; el de esa orden o nulo; una respuesta que no es lista es fallo', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, [{ ...COBRADO, order_id: 'otra' }, COBRADO]));
+    expect(await buscarCargoPorOrden(C, D.ordenId, pedir)).toMatchObject({ ok: true, valor: { id: COBRADO.id, ordenId: D.ordenId } });
+    expect(pedir.mock.calls[0][0]).toBe(`https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges?order_id=${D.ordenId}`);
+    expect(await buscarCargoPorOrden(C, 'a&b', jest.fn().mockResolvedValue(respuesta(200, [])))).toEqual({ ok: true, valor: null });
+    expect(await buscarCargoPorOrden(C, D.ordenId, jest.fn().mockResolvedValue(respuesta(200, { id: 'x' })))).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
+    expect(await buscarCargoPorOrden(C, D.ordenId, jest.fn().mockRejectedValue(new TypeError('fetch failed')))).toEqual({ ok: false, motivo: 'red', estado: null, codigo: null });
+  });
+
+  it('reembolsar: POST /charges/:id/refund sin amount (el total del cargo) y con su descripción; 4001 llega como http', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, { id: 'trr0001', status: 'completed' }));
+    expect(await reembolsar(C, COBRADO.id, 'Reembolso keyloop', pedir)).toEqual({ ok: true, valor: { id: 'trr0001' } });
+    const [url, init] = pedir.mock.calls[0] as [string, RequestInit];
+    expect([url, init.method, JSON.parse(String(init.body))]).toEqual([`https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges/${COBRADO.id}/refund`, 'POST', { description: 'Reembolso keyloop' }]);
+    expect(await reembolsar(C, COBRADO.id, 'x', jest.fn().mockResolvedValue(respuesta(409, { error_code: 4001 })))).toEqual({ ok: false, motivo: 'http', estado: 409, codigo: 4001 });
+    const sinRed = jest.fn();
+    expect(await reembolsar(C, '../x', 'x', sinRed)).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
+    expect(sinRed).not.toHaveBeenCalled();
+  });
+
+  it('la pasarela real usa las credenciales del modo en las tres llamadas', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, COBRADO));
+    const p = pasarelaOpenpay(C, pedir);
+    await p.consultarCargo('tr1');
+    await p.buscarCargoPorOrden(D.ordenId);
+    await p.reembolsar('tr1', 'x');
+    expect(pedir.mock.calls.map((c) => (c[1] as RequestInit).headers)).toEqual(Array(3).fill(expect.objectContaining({ Authorization: `Basic ${Buffer.from(`${LLAVE}:`).toString('base64')}` })));
   });
 });
 
@@ -99,6 +175,9 @@ describe('el cliente de Openpay no filtra la llave ni datos (AC-18, S15, S16)', 
       await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(400, { error_code: 1001, description: `bad ${LLAVE}` }))),
       await crearCargo(C, D, jest.fn().mockRejectedValue(new TypeError(`fetch failed ${LLAVE}`))),
       await verificarLlaves(C, jest.fn().mockResolvedValue(respuesta(401, { error_code: 1002 }))),
+      await consultarCargo(C, COBRADO.id, jest.fn().mockResolvedValue(respuesta(200, COBRADO))),
+      await buscarCargoPorOrden(C, D.ordenId, jest.fn().mockResolvedValue(respuesta(200, [COBRADO]))),
+      await reembolsar(C, COBRADO.id, 'x', jest.fn().mockRejectedValue(new TypeError(`fetch failed ${LLAVE}`))),
     ];
     const textos = [
       ...resultados.map((r) => JSON.stringify(r)),

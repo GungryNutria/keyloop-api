@@ -15,6 +15,7 @@ import { PagosDb, type PagoEnLinea } from '../../db/pagos';
 import type { BorradorCon } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
 import { borradorAPagar, enAvisoDeVence } from './a-pagar';
+import { ConfirmacionPagos } from './confirmacion.service';
 import type { PagoEnLineaDto } from './pagos-en-linea.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -51,6 +52,7 @@ export class PagosEnLineaService {
     private readonly cobro: CobroService,
     @Inject(PASARELA_PAGOS) private readonly pasarela: PasarelaPagos,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly confirmacion: ConfirmacionPagos,
   ) {}
 
   /**
@@ -157,15 +159,25 @@ export class PagosEnLineaService {
 
   /**
    * `GET /residente/pagos/:id` (el regreso de Openpay). Con la RLS del residente: un pago ajeno y uno inexistente dan el mismo 404 (S7).
-   * No lo corta ni la privada ni el modo apagados: el residente siempre puede ver en qué quedó su pago (S1). En la T-3 confirma con Openpay
-   * los pendientes, y eso sí necesita las llaves: con `PAGOS_EN_LINEA_MODO=apagado` no hay confirmación, por eso el modo nunca se apaga con
-   * pagos abiertos ni por reembolsar (para cortar el Pagar se apaga la privada).
+   * No lo corta ni la privada ni el modo apagados: el residente siempre puede ver en qué quedó su pago (S1). Si sigue `pendiente` o
+   * `expirado`, primero lo confirma con Openpay (T-3; con el freno de 5 s), en sus propios tramos y después del de la lectura. Eso sí
+   * necesita las llaves: con `PAGOS_EN_LINEA_MODO=apagado` no hay confirmación, por eso el modo nunca se apaga con pagos abiertos ni por
+   * reembolsar (para cortar el Pagar se apaga la privada). Si la confirmación falla, el regreso igual responde con lo que hay (el barrido
+   * y el webhook la reintentan).
    */
   async ver(s: SesionResidente, id: string): Promise<PagoEnLineaDto> {
     const t = s.titular as NonNullable<SesionResidente['titular']>;
     const pago = await this.db.comoResidente(s, (m) => this.db.porId(m, id, t.id));
     if (!pago) throw NO_ENCONTRADO();
-    return dto(pago);
+    if (pago.estado !== 'pendiente' && pago.estado !== 'expirado') return dto(pago);
+    try {
+      const r = await this.confirmacion.confirmar({ pagoId: pago.id, empresaId: pago.empresaId, privadaId: pago.privadaId }, 'regreso');
+      if (r === 'sin_cambio' || r === 'pasarela_fallo' || r === 'apagado') return dto(pago);
+    } catch (e) {
+      this.log.warn(`Pago ${pago.id}: la confirmación del regreso falló (${e instanceof Error ? e.message : String(e)}).`);
+      return dto(pago);
+    }
+    return dto((await this.db.comoResidente(s, (m) => this.db.porId(m, id, t.id))) ?? pago);
   }
 }
 

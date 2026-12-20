@@ -58,6 +58,13 @@ export class FiltroErrores implements ExceptionFilter {
       return;
     }
 
+    // El parser JSON de Express (límite de 100 kb de Nest) rechaza un cuerpo enorme antes de llegar a la ruta: es un 413 del cliente, no un
+    // error del servidor (spec 020 F2, S10: el webhook público no debe responder 500 ni dejar un stack en el log por eso).
+    if (typeof error === 'object' && error !== null && (error as { type?: unknown }).type === 'entity.too.large') {
+      res.status(413).json({ codigo: 'CUERPO_DEMASIADO_GRANDE', mensaje: 'La solicitud es demasiado grande.' } satisfies CuerpoError);
+      return;
+    }
+
     const campo = campoDeCheck(error);
     if (campo) {
       this.log.warn(`CHECK de la base traducido a 400 VALIDACION (campo ${campo.campo}).`);

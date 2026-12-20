@@ -1,4 +1,5 @@
 import {
+  BARRIDO, centavosDeImporte, decidirConfirmacion, esperaReembolsoMin, FRENO_CONSULTA_S, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, type CargoVisto,
   esAbierto, esTerminal, ESTADOS_PAGO, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
@@ -13,6 +14,7 @@ describe('pago en línea: máquina de estados (AC-1)', () => {
     ['pendiente', 'no_aplica', 'por_reembolsar'],
     ['pendiente', 'fallido', 'rechazado'],
     ['pendiente', 'vencio', 'expirado'],
+    ['expirado', 'cargo_creado', 'expirado'],
     ['expirado', 'cobrado', 'aplicado'],
     ['expirado', 'no_aplica', 'por_reembolsar'],
     ['expirado', 'fallido', 'rechazado'],
@@ -103,5 +105,73 @@ describe('pago en línea: URL del formulario (S4)', () => {
       undefined,
       42,
     ]) expect([mala, urlDePagoValida(mala, HOST)]).toEqual([mala, false]);
+  });
+});
+
+describe('pago en línea: decisión de la confirmación (T-3, B1, S22)', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const pendiente = { id: ID, estado: 'pendiente' as const, totalCentavos: 36000, vencido: false };
+  const cobrado: CargoVisto = { estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: ID, metodo: 'card', reembolsado: false };
+
+  it('completed con monto, moneda, order_id y método iguales: aplicar (también desde expirado)', () => {
+    expect(decidirConfirmacion(pendiente, cobrado)).toEqual({ tipo: 'aplicar' });
+    expect(decidirConfirmacion({ ...pendiente, estado: 'expirado', vencido: true }, cobrado)).toEqual({ tipo: 'aplicar' });
+  });
+
+  it('AC-15 / S22: monto, moneda, order_id o método distintos nunca aplican: se reembolsan con su motivo', () => {
+    expect(decidirConfirmacion(pendiente, { ...cobrado, importeCentavos: 35999 })).toEqual({ tipo: 'no_aplica', motivo: 'MONTO_DISTINTO' });
+    expect(decidirConfirmacion(pendiente, { ...cobrado, importeCentavos: null })).toEqual({ tipo: 'no_aplica', motivo: 'MONTO_DISTINTO' });
+    for (const distinto of [{ moneda: 'USD' }, { ordenId: 'otro' }, { ordenId: null }, { metodo: 'bank_account' }]) {
+      expect([distinto, decidirConfirmacion(pendiente, { ...cobrado, ...distinto })]).toEqual([distinto, { tipo: 'no_aplica', motivo: 'CARGO_DISTINTO' }]);
+    }
+  });
+
+  it('reembolsado fuera de keyloop (refunded o con refund completado): se cierra sin ticket', () => {
+    expect(decidirConfirmacion(pendiente, { ...cobrado, reembolsado: true })).toEqual({ tipo: 'reembolsado_fuera' });
+    expect(decidirConfirmacion(pendiente, { ...cobrado, estado: 'refunded' })).toEqual({ tipo: 'reembolsado_fuera' });
+  });
+
+  it('AC-16: failed y cancelled se rechazan', () => {
+    for (const estado of ['failed', 'cancelled']) expect(decidirConfirmacion(pendiente, { ...cobrado, estado })).toEqual({ tipo: 'rechazar' });
+  });
+
+  it('AC-6: sin cobrar espera; un pendiente vencido pasa a expirado; un expirado sin cobrar sigue esperando', () => {
+    for (const estado of ['charge_pending', 'in_progress']) {
+      expect(decidirConfirmacion(pendiente, { ...cobrado, estado })).toEqual({ tipo: 'esperar' });
+      expect(decidirConfirmacion({ ...pendiente, vencido: true }, { ...cobrado, estado })).toEqual({ tipo: 'vencer' });
+      expect(decidirConfirmacion({ ...pendiente, estado: 'expirado', vencido: true }, { ...cobrado, estado })).toEqual({ tipo: 'esperar' });
+    }
+    for (const estado of ['chargeback_pending', 'algo_nuevo', '']) expect(decidirConfirmacion({ ...pendiente, vencido: true }, { ...cobrado, estado })).toEqual({ tipo: 'esperar' });
+  });
+});
+
+describe('pago en línea: importe de la pasarela a centavos', () => {
+  it('números y textos con hasta 2 decimales, exactos', () => {
+    expect([360, 360.5, 0.29, 1234.56, '360.00', '0.29', '7', ' 12.3 '].map(centavosDeImporte)).toEqual([36000, 36050, 29, 123456, 36000, 29, 700, 1230]);
+  });
+  it('lo demás es nulo: cero, negativos, más de 2 decimales, no finitos, otros tipos', () => {
+    for (const malo of [0, -1, 360.004, Number.NaN, Number.POSITIVE_INFINITY, '360.001', '-5', '1e3', '', 'abc', null, undefined, {}, '0.00']) {
+      expect([malo, centavosDeImporte(malo)]).toEqual([malo, null]);
+    }
+  });
+});
+
+describe('pago en línea: freno, barrido y reintentos (T-3)', () => {
+  const t0 = new Date('2026-12-19T12:00:00Z');
+  const mas = (ms: number) => new Date(t0.getTime() + ms);
+
+  it('S9: el freno deja una consulta cada 5 s por pago', () => {
+    expect(FRENO_CONSULTA_S).toBe(5);
+    expect([frenoLibre(null, t0), frenoLibre(t0, mas(4999)), frenoLibre(t0, mas(5000))]).toEqual([true, false, true]);
+  });
+
+  it('ventana del barrido y alerta de reembolsos', () => {
+    expect(BARRIDO).toEqual({ creandoTrasMin: 2, ventanaHoras: 48 });
+    expect(REEMBOLSO_ALERTA_INTENTOS).toBe(3);
+  });
+
+  it('los reintentos de reembolso esperan 2, 4, 8… minutos, hasta 4 h', () => {
+    expect([0, 1, 2, 3, 6, 7, 20].map(esperaReembolsoMin)).toEqual([2, 4, 8, 16, 128, 240, 240]);
+    expect([tocaReembolso(0, t0, mas(119_999)), tocaReembolso(0, t0, mas(120_000)), tocaReembolso(2, t0, mas(7 * 60_000)), tocaReembolso(2, t0, mas(8 * 60_000))]).toEqual([false, true, false, true]);
   });
 });
