@@ -3,10 +3,13 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsultado, type PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
-import { alertaDeAplicado, decidirConfirmacion, enContracargo, eventoRevisaAplicado, frenoLibre, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, tocaRetenido, urlDePagoValida, varianteContracargo } from '../../core/pago-en-linea';
+import {
+  ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, frenoLibre, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
+  tocaRetenido, urlDePagoValida, VARIANTE_DEVOLUCION, varianteContracargo,
+} from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { PagosDb, type NuevaAlerta, type PagoAConfirmar, type UbicacionPago } from '../../db/pagos';
+import { PagosDb, type DevolucionADevolver, type DevolucionPorHacer, type NuevaAlerta, type PagoAConfirmar, type UbicacionPago } from '../../db/pagos';
 import type { BorradorCon } from '../cobro/cobro.dto';
 import { CobroService, type TicketACrear } from '../cobro/cobro.service';
 
@@ -23,8 +26,16 @@ export type OrigenConfirmacion = 'webhook' | 'regreso' | 'barrido';
  */
 export type ResultadoConfirmacion = 'sin_cambio' | 'en_espera' | 'pasarela_fallo' | 'apagado' | 'alerta' | 'pendiente' | 'aplicado' | 'por_reembolsar' | 'reembolsado' | 'rechazado' | 'expirado';
 
+/**
+ * En qué quedó una devolución a la tarjeta en el barrido (T-0 019): `hecha`, `retenida`, `pendiente` (el `/refund` falló; se reintenta),
+ * `en_espera` (la espera tras un fallo no ha pasado), `pasarela_fallo` (el GET no respondió), `sin_cambio` o `apagado`.
+ */
+export type ResultadoDevolucion = 'sin_cambio' | 'en_espera' | 'pasarela_fallo' | 'apagado' | 'hecha' | 'retenida' | 'pendiente';
+
 /** Sin datos personales: Openpay la muestra en su dashboard. */
 const DESCRIPCION_REEMBOLSO = 'Reembolso de pago Keyloop';
+/** La de una devolución parcial por suspensión (T-0 019); tampoco lleva datos personales. */
+const DESCRIPCION_DEVOLUCION = 'Devolucion por suspension Keyloop';
 
 /**
  * Los errores de `CobroService.crear` que dicen que el pago congelado ya no aplica (la caja cobró esos meses, cambió la tarifa, el TAG o
@@ -249,14 +260,110 @@ export class ConfirmacionPagos {
    * `aplicado` y el ticket vigente (nunca se anula ni se reembolsa solo: la oficina decide, y si anula, la anulación reembolsa).
    */
   private async revisarAplicado(ctx: { empresaId: string; privadaId: string }, id: string, cargo: CargoConsultado, evento: string | null): Promise<ResultadoConfirmacion> {
-    const alerta = alertaDeAplicado(cargo, evento);
-    if (!alerta) return 'sin_cambio';
+    // Sin reembolso ni contracargo no hay nada que revisar; con lo devuelto por keyloop (T-0 019, R5/R6) se decide bajo el FOR UPDATE.
+    if (!alertaDeAplicado(cargo, evento)) return 'sin_cambio';
     return this.db.comoPasarela(ctx, async (m) => {
       const p = await this.db.paraConfirmar(m, id);
       if (p?.estado !== 'aplicado') return 'sin_cambio';
-      const nueva = await this.db.alertar(m, { ...ctx, pagoId: id, ...alerta, detalle: { cargoId: cargo.id, estadoCargo: cargo.estado, ticketId: p.ticketId, totalCentavos: p.totalCentavos, ...(evento ? { evento: evento.slice(0, 60) } : {}) } });
+      const alerta = alertaDeAplicado(cargo, evento, { centavos: p.devueltoCentavos, totalCentavos: p.totalCentavos });
+      if (!alerta) return 'sin_cambio';
+      const nueva = await this.db.alertar(m, {
+        ...ctx, pagoId: id, ...alerta,
+        detalle: {
+          cargoId: cargo.id, estadoCargo: cargo.estado, ticketId: p.ticketId, totalCentavos: p.totalCentavos, ...(evento ? { evento: evento.slice(0, 60) } : {}),
+          ...(p.devueltoCentavos > 0 ? { devueltoCentavos: p.devueltoCentavos } : {}), ...(cargo.reembolsadoCentavos != null ? { reembolsadoCentavos: cargo.reembolsadoCentavos } : {}),
+        },
+      });
       if (nueva) this.log.error(`ALERTA pago ${id}: ${alerta.tipo} ${alerta.variante} sobre un pago aplicado; el ticket no se toca.`);
       return 'alerta';
+    });
+  }
+
+  /**
+   * T-0 019: una devolución a la tarjeta por suspensión (la registra la aprobación como `pendiente`; esto lo corre el barrido). Tramos
+   * cortos, sin transacción abierta durante ningún HTTP (H6), y siempre el GET antes de cualquier POST:
+   * - (A) el pago y la devolución FOR UPDATE: ¿sigue pendiente?, la alerta `SIN_CONCILIAR` (variante `devolucion`) si lleva más de 48 h, y
+   *   la espera tras un fallo;
+   * - (B) `GET /charges/:id`;
+   * - (C) bajo el FOR UPDATE otra vez, `decidirDevolucion`: con contracargo se retiene (alerta `CONTRACARGO`, nunca `/refund`); si el GET ya
+   *   refleja esta devolución, `hecha`; si algo no cuadra, se retiene (alerta `REEMBOLSADO_FUERA`/`devolucion`);
+   * - (D) si toca, `POST /refund` con `amount`; luego su resultado: `hecha`, o un intento fallido (alerta `REEMBOLSO_FALLIDO` con la
+   *   variante = id de la devolución a partir del 3.er intento, una vez).
+   */
+  async devolver(u: DevolucionPorHacer): Promise<ResultadoDevolucion> {
+    if (!this.config.pagosEnLinea.openpay) return 'apagado';
+    const ctx = { empresaId: u.empresaId, privadaId: u.privadaId };
+    const alertar = (m: Parameters<PagosDb['alertar']>[0], d: DevolucionADevolver, a: Omit<NuevaAlerta, 'empresaId' | 'privadaId' | 'pagoId' | 'detalle'>, detalle: Record<string, unknown> = {}) =>
+      this.db.alertar(m, { ...ctx, pagoId: d.pagoId, ...a, detalle: { devolucionId: d.id, solicitudId: d.solicitudId, ticketId: d.ticketId, montoCentavos: d.montoCentavos, ...detalle } });
+
+    // (A)
+    const a = await this.db.comoPasarela(ctx, async (m): Promise<DevolucionADevolver | 'sin_cambio' | 'en_espera'> => {
+      const d = await this.db.paraDevolver(m, u.devolucionId);
+      if (d?.estado !== 'pendiente' || !d.cargoId) return 'sin_cambio';
+      if (d.ahora.getTime() - d.estadoDesde.getTime() > ALERTAS_PAGO.sinConciliarHoras * 3_600_000) {
+        if (await alertar(m, d, { tipo: 'SIN_CONCILIAR', variante: VARIANTE_DEVOLUCION }, { desde: d.estadoDesde.toISOString() })) {
+          this.log.error(`ALERTA devolución ${d.id}: lleva más de ${ALERTAS_PAGO.sinConciliarHoras} h pendiente; revisión manual.`);
+        }
+      }
+      // La primera vez no hay espera: nadie más manda el /refund de una devolución (el barrido es uno a la vez).
+      if (d.intentos > 0 && !tocaReembolso(d.intentos, d.actualizadoEn, d.ahora)) return 'en_espera';
+      return d;
+    });
+    if (typeof a === 'string') return a;
+    const cargoId = a.cargoId as string;
+
+    // (B)
+    const r = await this.pasarela.consultarCargo(cargoId);
+    if (!r.ok) {
+      this.log.warn(`Devolución ${a.id}: no se pudo consultar el cargo en Openpay (${describirFalloOpenpay(r)}).`);
+      return 'pasarela_fallo';
+    }
+    const cargo = r.valor;
+    if (cargo.id !== cargoId) {
+      this.log.error(`ALERTA devolución ${a.id}: Openpay devolvió el cargo ${cargo.id} al consultar ${cargoId}; no se toca.`);
+      await this.alertarEnTramo(ctx, { ...ctx, pagoId: a.pagoId, tipo: 'CARGO_DISTINTO', variante: 'id', detalle: { cargoId, cargoDevuelto: cargo.id, devolucionId: a.id } });
+      return 'pasarela_fallo';
+    }
+
+    // (C)
+    const c = await this.db.comoPasarela(ctx, async (m): Promise<DevolucionADevolver | ResultadoDevolucion> => {
+      const d = await this.db.paraDevolver(m, a.id);
+      if (d?.estado !== 'pendiente') return 'sin_cambio';
+      const x = decidirDevolucion({ montoCentavos: d.montoCentavos, hechasCentavos: d.hechasCentavos, otrasPendientes: d.otrasPendientes }, cargo);
+      const visto = { cargoId, estadoCargo: cargo.estado, ...(cargo.reembolsadoCentavos != null ? { reembolsadoCentavos: cargo.reembolsadoCentavos } : {}) };
+      if (x.tipo === 'hecha') {
+        await this.db.marcarDevolucion(m, d.id, { estado: 'hecha', reembolsoId: null });
+        await this.db.bitacoraSistema(m, { ...ctx, pagoId: d.pagoId, accion: 'devolucion_hecha', despues: { devolucionId: d.id, montoCentavos: d.montoCentavos, cargoId, confirmadoPorConsulta: true } });
+        return 'hecha';
+      }
+      if (x.tipo === 'retener') {
+        await this.db.marcarDevolucion(m, d.id, { estado: 'retenida', motivo: x.alerta });
+        await this.db.bitacoraSistema(m, { ...ctx, pagoId: d.pagoId, accion: 'devolucion_retenida', despues: { devolucionId: d.id, montoCentavos: d.montoCentavos, motivo: x.alerta, ...visto } });
+        if (await alertar(m, d, { tipo: x.alerta, variante: x.variante }, visto)) this.log.error(`ALERTA devolución ${d.id}: ${x.alerta} ${x.variante}; no se manda /refund, se resuelve fuera.`);
+        return 'retenida';
+      }
+      return d;
+    });
+    if (typeof c === 'string') return c;
+
+    // (D)
+    const p = await this.pasarela.reembolsar(cargoId, DESCRIPCION_DEVOLUCION, c.montoCentavos);
+    return this.db.comoPasarela(ctx, async (m): Promise<ResultadoDevolucion> => {
+      const d = await this.db.paraDevolver(m, c.id);
+      if (d?.estado !== 'pendiente') return 'sin_cambio';
+      if (p.ok) {
+        await this.db.marcarDevolucion(m, d.id, { estado: 'hecha', reembolsoId: p.valor.id });
+        await this.db.bitacoraSistema(m, { ...ctx, pagoId: d.pagoId, accion: 'devolucion_hecha', despues: { devolucionId: d.id, montoCentavos: d.montoCentavos, cargoId, reembolsoId: p.valor.id } });
+        return 'hecha';
+      }
+      const error = describirFalloOpenpay(p);
+      await this.db.marcarDevolucion(m, d.id, { error });
+      const intentos = d.intentos + 1;
+      if (intentos >= REEMBOLSO_ALERTA_INTENTOS) {
+        this.log.error(`ALERTA devolución ${d.id}: el /refund del cargo ${cargoId} falló ${intentos} veces (${error}).`);
+        await alertar(m, d, { tipo: 'REEMBOLSO_FALLIDO', variante: d.id }, { cargoId, intentos, error });
+      } else this.log.warn(`Devolución ${d.id}: el /refund del cargo ${cargoId} falló (${error}); lo reintenta el barrido.`);
+      return 'pendiente';
     });
   }
 

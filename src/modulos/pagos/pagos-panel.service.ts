@@ -1,12 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
-import { ALERTAS_PAGO, barridoAtrasado, type EstadoPago, type TipoAlertaPago } from '../../core/pago-en-linea';
+import { ALERTAS_PAGO, barridoAtrasado, type EstadoDevolucion, type EstadoPago, type TipoAlertaPago } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import type {
-  ActivacionPagosEnLineaDto, ActivacionPagosEnLineaRespuestaDto, AlertaPagoDto, ConsultaPagosEnLineaDto, ListaPagosEnLineaDto, PagoPanelDto,
+  ActivacionPagosEnLineaDto, ActivacionPagosEnLineaRespuestaDto, AlertaPagoDto, ConsultaPagosEnLineaDto, DevolucionPagoPanelDto, ListaPagosEnLineaDto, PagoPanelDto,
 } from './pagos-panel.dto';
 
 const TAMANO = 50;
@@ -87,13 +87,27 @@ export class PagosPanelService {
     const alertas: FilaAlerta[] = ids.length > 0 ? await m.query(`${ALERTA_SQL} WHERE a.pago_id = ANY($1::uuid[]) ORDER BY a.creada_en DESC, a.id`, [ids]) : [];
     const porPago = new Map<string, AlertaPagoDto[]>();
     for (const a of alertas) porPago.set(a.pago_id, [...(porPago.get(a.pago_id) ?? []), aAlerta(a)]);
+    // T-0 019: las devoluciones a la tarjeta por suspensión de cada pago.
+    const devoluciones: { id: string; pago_id: string; solicitud_id: string; monto: string; estado: EstadoDevolucion; motivo: string | null; intentos: number; error: string | null; creado_en: Date; hecha_en: Date | null }[] =
+      ids.length > 0
+        ? await m.query(
+          `SELECT id, pago_id, solicitud_id, monto_centavos::text AS monto, estado, motivo, intentos, error, creado_en, hecha_en
+             FROM pagos_en_linea_devoluciones WHERE pago_id = ANY($1::uuid[]) ORDER BY creado_en, id`,
+          [ids],
+        )
+        : [];
+    const devolucionesDe = (pagoId: string): DevolucionPagoPanelDto[] =>
+      devoluciones.filter((d) => d.pago_id === pagoId).map((d) => ({
+        id: d.id, solicitudId: d.solicitud_id, montoCentavos: Number(d.monto), estado: d.estado, motivo: d.motivo, intentos: d.intentos, error: d.error,
+        creadaEn: d.creado_en.toISOString(), hechaEn: d.hecha_en?.toISOString() ?? null,
+      }));
 
     const items = filas.map((f): PagoPanelDto => ({
       id: f.id, privadaId: f.privada_id, privadaNombre: f.privada_nombre, titularId: f.titular_id, titularNombre: f.titular_nombre, unidadClave: f.unidad_clave,
       estado: f.estado, estadoDesde: f.estado_desde.toISOString(), totalCentavos: Number(f.total_centavos), periodo: f.periodo, cargoId: f.cargo_id, motivo: f.motivo,
       ticket: f.ticket_id && f.folio !== null ? { id: f.ticket_id, folio: Number(f.folio), estado: f.ticket_estado as 'vigente' | 'anulado' } : null,
       reembolso: { intentos: f.reembolso_intentos, error: f.reembolso_error, reembolsadoEn: f.reembolsado_en?.toISOString() ?? null },
-      creadoEn: f.creado_en.toISOString(), actualizadoEn: f.actualizado_en.toISOString(), alertas: porPago.get(f.id) ?? [],
+      creadoEn: f.creado_en.toISOString(), actualizadoEn: f.actualizado_en.toISOString(), alertas: porPago.get(f.id) ?? [], devoluciones: devolucionesDe(f.id),
     }));
 
     const [{ n }]: { n: number }[] = await m.query('SELECT count(*)::int AS n FROM pagos_en_linea_alertas WHERE privada_id = ANY($1::uuid[]) AND resuelta_en IS NULL', [privadas]);

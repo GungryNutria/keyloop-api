@@ -3,13 +3,13 @@ import type { Config } from '../../comun/config';
 import { ALERTAS_PAGO, BARRIDO, ESTADOS_SIN_CONCILIAR } from '../../core/pago-en-linea';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb } from '../../db/pagos';
-import { ConfirmacionPagos, type ResultadoConfirmacion } from './confirmacion.service';
+import { ConfirmacionPagos, type ResultadoConfirmacion, type ResultadoDevolucion } from './confirmacion.service';
 
 /**
  * Cuántos pagos terminaron en cada resultado, más los que fallaron con un error no clasificado y (T-4) las alertas `SIN_CONCILIAR` nuevas
  * (`sin_conciliar`).
  */
-export type ResumenBarrido = Partial<Record<ResultadoConfirmacion | 'error' | 'sin_conciliar', number>>;
+export type ResumenBarrido = Partial<Record<ResultadoConfirmacion | 'error' | 'sin_conciliar' | `devolucion_${ResultadoDevolucion | 'error'}`, number>>;
 
 /**
  * El barrido del pago en línea (spec 020 F2, T-3; Q9: tarea programada de Coolify cada 15 min, `dist/pagos-barrido.js`). No depende del
@@ -22,6 +22,8 @@ export type ResumenBarrido = Partial<Record<ResultadoConfirmacion | 'error' | 's
  * T-4 (S19): después alerta los pagos quietos más de 48 h (`SIN_CONCILIAR`, una vez por pago) y, al final de una corrida completa, deja su
  * latido (`pagos_barrido_latir`): si el barrido deja de correr (o truena antes de terminar), el panel lo marca atrasado a los 45 min. Una
  * corrida `ocupado` o `apagado` no late.
+ * T-0 019: entre los dos, las devoluciones a la tarjeta por suspensión pendientes (`ConfirmacionPagos.devolver`: GET antes de todo POST),
+ * contadas como `devolucion_<resultado>`.
  */
 @Injectable()
 export class BarridoPagos {
@@ -46,6 +48,14 @@ export class BarridoPagos {
         } catch (e) {
           contar('error');
           this.log.error(`Pago ${p.pagoId}: la conciliación falló (${e instanceof Error ? e.message : String(e)}).`);
+        }
+      }
+      for (const d of await this.db.devolucionesPorHacer()) {
+        try {
+          contar(`devolucion_${await this.confirmacion.devolver(d)}`);
+        } catch (e) {
+          contar('devolucion_error');
+          this.log.error(`Devolución ${d.devolucionId}: falló (${e instanceof Error ? e.message : String(e)}).`);
         }
       }
       for (const p of await this.db.sinConciliar(ALERTAS_PAGO.sinConciliarHoras)) {

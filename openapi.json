@@ -6017,8 +6017,8 @@
           "tipo": {
             "type": "string",
             "enum": [
-              "titular",
               "tags",
+              "titular",
               "tickets",
               "documentos"
             ]
@@ -6424,8 +6424,8 @@
           "esquema": {
             "type": "string",
             "enum": [
-              "ciclo",
-              "mensual"
+              "mensual",
+              "ciclo"
             ]
           },
           "desdeMes": {
@@ -6903,13 +6903,13 @@
           "tipo": {
             "type": "string",
             "enum": [
-              "reposicion",
-              "porta_tag",
-              "nuevo_tag",
-              "ciclo",
               "mensual",
               "anual",
-              "cuota_unidad"
+              "ciclo",
+              "cuota_unidad",
+              "reposicion",
+              "porta_tag",
+              "nuevo_tag"
             ]
           },
           "tagId": {
@@ -7275,8 +7275,8 @@
           "alcance": {
             "type": "string",
             "enum": [
-              "tags",
-              "total"
+              "total",
+              "tags"
             ]
           },
           "motivo": {
@@ -7893,9 +7893,9 @@
           "tipo": {
             "type": "string",
             "enum": [
-              "ciclo",
               "mensual",
               "anual",
+              "ciclo",
               "cuota_unidad"
             ]
           },
@@ -7913,6 +7913,18 @@
           },
           "subtotalCentavos": {
             "type": "number"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "tarjeta",
+              "transferencia",
+              "en_linea"
+            ]
+          },
+          "retenido": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -7924,7 +7936,9 @@
           "hasta",
           "meses",
           "porMesCentavos",
-          "subtotalCentavos"
+          "subtotalCentavos",
+          "metodo",
+          "retenido"
         ]
       },
       "SugeridoReembolsoDto": {
@@ -7947,6 +7961,12 @@
           "centavos": {
             "type": "number"
           },
+          "cajaCentavos": {
+            "type": "number"
+          },
+          "enLineaCentavos": {
+            "type": "number"
+          },
           "desglose": {
             "type": "array",
             "items": {
@@ -7960,6 +7980,8 @@
           "meses",
           "mesesSinTicket",
           "centavos",
+          "cajaCentavos",
+          "enLineaCentavos",
           "desglose"
         ]
       },
@@ -8003,8 +8025,8 @@
           "alcance": {
             "type": "string",
             "enum": [
-              "tags",
-              "total"
+              "total",
+              "tags"
             ]
           },
           "tags": {
@@ -8037,8 +8059,8 @@
           "estado": {
             "type": "string",
             "enum": [
-              "registrado",
-              "cancelado"
+              "cancelado",
+              "registrado"
             ]
           }
         },
@@ -8187,6 +8209,56 @@
           "en"
         ]
       },
+      "DevolucionEnLineaSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "pagoId": {
+            "type": "string"
+          },
+          "ticketId": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "sugeridoCentavos": {
+            "type": "number"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "hecha",
+              "retenida"
+            ]
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          },
+          "en": {
+            "type": "string"
+          },
+          "hechaEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "pagoId",
+          "ticketId",
+          "montoCentavos",
+          "sugeridoCentavos",
+          "estado",
+          "motivo",
+          "en",
+          "hechaEn"
+        ]
+      },
       "SolicitudDto": {
         "type": "object",
         "properties": {
@@ -8281,6 +8353,12 @@
               }
             ]
           },
+          "devolucionesEnLinea": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DevolucionEnLineaSolicitudDto"
+            }
+          },
           "motivo": {
             "type": "string"
           },
@@ -8332,6 +8410,7 @@
           "cierreAjuste",
           "suspension",
           "reembolso",
+          "devolucionesEnLinea",
           "motivo",
           "solicitadaPor",
           "resueltaPor",
@@ -8376,6 +8455,11 @@
             ]
           },
           "sugeridoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "enLineaCentavos": {
             "type": "number",
             "minimum": 0,
             "maximum": 9007199254740991
@@ -10022,8 +10106,8 @@
           "estado": {
             "type": "string",
             "enum": [
-              "registrado",
-              "cancelado"
+              "cancelado",
+              "registrado"
             ]
           },
           "registradoPor": {
@@ -10314,8 +10398,8 @@
             "nullable": true,
             "enum": [
               "efectivo",
-              "transferencia",
               "tarjeta",
+              "transferencia",
               "en_linea"
             ]
           },
@@ -10551,8 +10635,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "transferencia",
               "tarjeta",
+              "transferencia",
               "en_linea"
             ]
           },
@@ -10579,7 +10663,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "transferencia"
+              "transferencia",
+              "en_linea"
             ]
           },
           "centavos": {
@@ -10663,8 +10748,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "transferencia",
               "tarjeta",
+              "transferencia",
               "en_linea"
             ]
           },
@@ -10992,8 +11077,8 @@
           "estado": {
             "type": "string",
             "enum": [
-              "registrado",
-              "cancelado"
+              "cancelado",
+              "registrado"
             ]
           },
           "montoCentavos": {
@@ -11069,8 +11154,8 @@
               "type": "string",
               "enum": [
                 "efectivo",
-                "transferencia",
                 "tarjeta",
+                "transferencia",
                 "en_linea"
               ]
             }
@@ -11149,8 +11234,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "transferencia",
               "tarjeta",
+              "transferencia",
               "sin_metodo"
             ]
           },
@@ -11242,8 +11327,8 @@
             "type": "string",
             "enum": [
               "efectivo",
-              "transferencia",
               "tarjeta",
+              "transferencia",
               "sin_metodo"
             ]
           },
@@ -12327,6 +12412,57 @@
           "resolucion"
         ]
       },
+      "DevolucionPagoPanelDto": {
+        "type": "object",
+        "properties": {
+          "estado": {
+            "enum": [
+              "pendiente",
+              "hecha",
+              "retenida"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "solicitudId": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          },
+          "intentos": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "creadaEn": {
+            "type": "string"
+          },
+          "hechaEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "estado",
+          "id",
+          "solicitudId",
+          "montoCentavos",
+          "motivo",
+          "intentos",
+          "error",
+          "creadaEn",
+          "hechaEn"
+        ]
+      },
       "PagoPanelDto": {
         "type": "object",
         "properties": {
@@ -12401,6 +12537,12 @@
             "items": {
               "$ref": "#/components/schemas/AlertaPagoDto"
             }
+          },
+          "devoluciones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DevolucionPagoPanelDto"
+            }
           }
         },
         "required": [
@@ -12420,7 +12562,8 @@
           "reembolso",
           "creadoEn",
           "actualizadoEn",
-          "alertas"
+          "alertas",
+          "devoluciones"
         ]
       },
       "ListaPagosEnLineaDto": {

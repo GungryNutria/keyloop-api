@@ -17,13 +17,14 @@ const centavos = (importe: string) => Math.round(Number(importe) * 100);
  * T-3: además lleva el estado de los cargos «en Openpay» (`remotos`): `normal()` registra el cargo `charge_pending` con su importe, su
  * `order_id` y su método (aunque luego la respuesta se pierda: `responder = (_d, normal) => (normal(), timeout)`); `cobrar` lo pasa a
  * `completed` (con cambios para los discriminantes); `consultas` guarda cada GET (`<cargo>` o `orden:<pagoId>`) y `reembolsos` cada POST de
- * reembolso. `durante` (persistente) corre dentro de cada llamada, antes de responder: para sondear la base o sincronizar carreras.
+ * reembolso (T-0 019: con `importeCentavos` si fue parcial; el falso acumula los parciales en `reembolsadoCentavos`, supuesto que verifica la
+ * T-8 en el sandbox). `durante` (persistente) corre dentro de cada llamada, antes de responder: para sondear la base o sincronizar carreras.
  */
 export function openpayFalso() {
   const cargos: DatosCargo[] = [];
   const remotos = new Map<string, CargoConsultado>();
   const consultas: string[] = [];
-  const reembolsos: { cargoId: string; descripcion: string }[] = [];
+  const reembolsos: { cargoId: string; descripcion: string; importeCentavos?: number }[] = [];
   let siguiente = 1;
   const registrar = (d: DatosCargo): Respuesta => {
     const id = `trprueba${String(siguiente++).padStart(4, '0')}`;
@@ -75,13 +76,19 @@ export function openpayFalso() {
         const c = [...remotos.values()].find((x) => x.ordenId === ordenId);
         return { ok: true, valor: c ? { ...c } : null };
       },
-      reembolsar: async (cargoId: string, descripcion: string): Promise<ResultadoOpenpay<ReembolsoHecho>> => {
-        reembolsos.push({ cargoId, descripcion });
+      reembolsar: async (cargoId: string, descripcion: string, importeCentavos?: number): Promise<ResultadoOpenpay<ReembolsoHecho>> => {
+        reembolsos.push({ cargoId, descripcion, ...(importeCentavos === undefined ? {} : { importeCentavos }) });
         await f.durante?.('reembolsar', cargoId);
         const r = f.responderReembolso;
         f.responderReembolso = null;
         if (r) return r(cargoId);
         const c = remotos.get(cargoId);
+        if (importeCentavos !== undefined) {
+          const previo = c?.reembolsadoCentavos ?? 0;
+          if (!c || c.estado !== 'completed' || previo + importeCentavos > (c.importeCentavos ?? 0)) return { ok: false, motivo: 'http', estado: 409, codigo: 1001 };
+          Object.assign(c, { reembolsado: true, reembolsadoCentavos: previo + importeCentavos });
+          return { ok: true, valor: { id: `trr${cargoId}-${reembolsos.length}` } };
+        }
         if (!c || c.estado !== 'completed' || c.reembolsado) return { ok: false, motivo: 'http', estado: 409, codigo: 1001 };
         c.reembolsado = true;
         return { ok: true, valor: { id: `trr${cargoId}` } };

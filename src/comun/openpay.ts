@@ -4,7 +4,7 @@
  * `Authorization`, el cuerpo ni los datos del cliente; el llamador decide qué hacer con un fallo.
  */
 
-import { centavosDeImporte, type CargoVisto } from '../core/pago-en-linea';
+import { centavosDeImporte, importePasarela, type CargoVisto } from '../core/pago-en-linea';
 
 /** `apagado` (por omisión) no crea cargos; `sandbox` y `produccion` fijan la URL base: no hay variable de host libre (S2). */
 export type ModoPagos = 'apagado' | 'sandbox' | 'produccion';
@@ -75,8 +75,11 @@ export interface PasarelaPagos {
   consultarCargo(cargoId: string): Promise<ResultadoOpenpay<CargoConsultado>>;
   /** `GET /charges?order_id=`: el cargo de un pago cuyo POST nunca respondió, o nulo si Openpay no tiene ninguno. */
   buscarCargoPorOrden(ordenId: string): Promise<ResultadoOpenpay<CargoConsultado | null>>;
-  /** `POST /charges/:id/refund` por el total del cargo (sin `amount`). Sin llave de idempotencia: antes de reintentar, siempre un GET. */
-  reembolsar(cargoId: string, descripcion: string): Promise<ResultadoOpenpay<ReembolsoHecho>>;
+  /**
+   * `POST /charges/:id/refund`: por el total del cargo (sin `amount`) o, con `importeCentavos`, parcial (la devolución por suspensión, T-0
+   * 019). Sin llave de idempotencia: antes de reintentar, siempre un GET.
+   */
+  reembolsar(cargoId: string, descripcion: string, importeCentavos?: number): Promise<ResultadoOpenpay<ReembolsoHecho>>;
 }
 
 export const PASARELA_PAGOS = Symbol('PASARELA_PAGOS');
@@ -171,10 +174,15 @@ export async function buscarCargoPorOrden(c: CredencialesOpenpay, ordenId: strin
   return { ok: true, valor: cargo };
 }
 
-/** `POST /charges/:id/refund` sin `amount` (Openpay devuelve el total del cargo). */
-export async function reembolsar(c: CredencialesOpenpay, cargoId: string, descripcion: string, pedir: typeof fetch = fetch): Promise<ResultadoOpenpay<ReembolsoHecho>> {
+/**
+ * `POST /charges/:id/refund`: sin `amount` Openpay devuelve el total del cargo; con `importeCentavos`, un reembolso parcial con `amount`
+ * como texto exacto (`importePasarela`, igual que el cargo). TODO: Verify en el sandbox (T-8 del T-0 019): el parcial con `amount`, un
+ * segundo parcial sobre el mismo cargo, el `status` después de un parcial y la forma de `refund.amount` con varios reembolsos.
+ */
+export async function reembolsar(c: CredencialesOpenpay, cargoId: string, descripcion: string, pedir: typeof fetch = fetch, importeCentavos?: number): Promise<ResultadoOpenpay<ReembolsoHecho>> {
   if (!ID_CARGO.test(cargoId)) return { ok: false, motivo: 'http', estado: null, codigo: null };
-  const r = await pedirOpenpay(c, `/charges/${cargoId}/refund`, { method: 'POST', cuerpo: { description: descripcion } }, pedir);
+  const cuerpo = importeCentavos === undefined ? { description: descripcion } : { description: descripcion, amount: importePasarela(importeCentavos) };
+  const r = await pedirOpenpay(c, `/charges/${cargoId}/refund`, { method: 'POST', cuerpo }, pedir);
   if (!r.ok) return r;
   const v = r.valor as { id?: unknown } | null;
   return { ok: true, valor: { id: texto(v?.id) } };
@@ -205,7 +213,7 @@ export function pasarelaOpenpay(c: CredencialesOpenpay | null, pedir: typeof fet
     crearCargo: (d) => crearCargo(conLlaves(), d, pedir),
     consultarCargo: (id) => consultarCargo(conLlaves(), id, pedir),
     buscarCargoPorOrden: (orden) => buscarCargoPorOrden(conLlaves(), orden, pedir),
-    reembolsar: (id, descripcion) => reembolsar(conLlaves(), id, descripcion, pedir),
+    reembolsar: (id, descripcion, importe) => reembolsar(conLlaves(), id, descripcion, pedir, importe),
   };
 }
 

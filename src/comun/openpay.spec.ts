@@ -151,6 +151,13 @@ describe('cliente de Openpay: confirmación y reembolso (spec 020 F2, T-3)', () 
     expect(sinRed).not.toHaveBeenCalled();
   });
 
+  it('T-0 019: reembolsar parcial lleva `amount` como texto exacto (sin flotantes), igual que el cargo', async () => {
+    const pedir = jest.fn().mockResolvedValue(respuesta(200, { id: 'trr0002', status: 'completed' }));
+    expect(await reembolsar(C, COBRADO.id, 'Devolucion', pedir, 9_005)).toEqual({ ok: true, valor: { id: 'trr0002' } });
+    const [, init] = pedir.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ description: 'Devolucion', amount: '90.05' });
+  });
+
   it('la pasarela real usa las credenciales del modo en las tres llamadas', async () => {
     const pedir = jest.fn().mockResolvedValue(respuesta(200, COBRADO));
     const p = pasarelaOpenpay(C, pedir);

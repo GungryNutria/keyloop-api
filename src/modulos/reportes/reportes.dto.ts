@@ -27,7 +27,8 @@ export class FilaResultadoDto {
 
 /** Un método dentro de la fila "− Reembolsos" (spec 019). */
 export class ReembolsoMetodoDto {
-  metodo!: 'efectivo' | 'transferencia';
+  /** `en_linea` (T-0 019): las devoluciones a la tarjeta por Openpay, el día en que se hicieron; no salen de la caja ni del corte. */
+  metodo!: 'efectivo' | 'transferencia' | 'en_linea';
   /** En negativo (sale dinero); 0 si en este periodo no hubo reembolsos con ese método. */
   centavos!: number;
 }
@@ -39,7 +40,7 @@ export class ReembolsoMetodoDto {
 export class ReembolsosResultadoDto {
   /** Suma del periodo, en negativo (efectivo y transferencia). */
   totalCentavos!: number;
-  /** Los métodos con algún reembolso en el año (YTD), en el orden efectivo, transferencia; los mismos en DÍA, MTD y YTD. */
+  /** Los métodos con algún reembolso en el año (YTD), en el orden efectivo, transferencia, en línea; los mismos en DÍA, MTD y YTD. */
   porMetodo!: ReembolsoMetodoDto[];
 }
 
@@ -54,7 +55,7 @@ export class TablaResultadosDto {
   reembolsos?: ReembolsosResultadoDto;
   /** `[ingresos, −gastos]` del periodo (no incluyen los reembolsos). */
   totalesColumna!: number[];
-  /** Total del periodo: ingresos − gastos − reembolsos (efectivo y transferencia). Sin reembolsos, el neto de siempre. */
+  /** Total del periodo: ingresos − gastos − reembolsos (efectivo, transferencia y en línea). Sin reembolsos, el neto de siempre. */
   granTotal!: number;
 }
 

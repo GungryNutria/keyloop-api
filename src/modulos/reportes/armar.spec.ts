@@ -175,6 +175,15 @@ describe('spec 019: fila "− Reembolsos" y reembolsos en efectivo en caja', () 
     expect(v.resultados.dia.granTotal).toBe(armarReporte(base).resultados.dia.granTotal);
   });
 
+  it('T-0 019 (Q1): las devoluciones a la tarjeta van en la fila como «En línea», después de efectivo y transferencia, y el Total las descuenta', () => {
+    const v = armarReporte({ ...base, reembolsosPorDia: [...reembolsosPorDia, { fecha: FECHA, metodo: 'en_linea', centavos: 9_000 }] });
+    expect(v.resultados.dia.reembolsos).toEqual({
+      totalCentavos: -219_000, porMetodo: [{ metodo: 'efectivo', centavos: -120_000 }, { metodo: 'transferencia', centavos: -90_000 }, { metodo: 'en_linea', centavos: -9_000 }],
+    });
+    expect(v.resultados.dia.granTotal).toBe(r.resultados.dia.granTotal - 9_000);
+    expect(reporteImprimible(v, meta).resultados.reembolsos?.metodos.map((x) => x.metodo)).toEqual(['Efectivo', 'Transferencia', 'En línea']);
+  });
+
   it('sin reembolsos en el año la tabla es la de siempre (sin la clave) y reembolsosDelDia va vacío', () => {
     const v = armarReporte({ ...base, reembolsosPorDia: [] });
     expect('reembolsos' in v.resultados.dia).toBe(false);

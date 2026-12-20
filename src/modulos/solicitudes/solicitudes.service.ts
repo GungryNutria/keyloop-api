@@ -5,8 +5,9 @@ import { ErrorApi } from '../../comun/error-api';
 import { normalizarMes, periodoDe, type Mes } from '../../core/meses';
 import { razonNoAutorizable } from '../../core/autorizacion';
 import { puede } from '../../core/matriz';
+import { ErrorNegocio } from '../../core/errores';
 import {
-  decidirReembolso, RENGLONES_REEMBOLSABLES, sugerirReembolso, type ObjetivoReembolso, type SugeridoReembolso, type TicketReembolsable,
+  decidirReembolso, partirSugerido, RENGLONES_REEMBOLSABLES, repartirEnLinea, sugerirReembolso, type ObjetivoReembolso, type SugeridoPartido, type TicketReembolsable,
 } from '../../core/reembolso';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -17,12 +18,12 @@ import { aplicarAjusteAprobado } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
 import { candadoCierreCompartido, candadoCierreExclusivo, diaCerrado } from '../gastos/cierre-del-dia';
 import { cubiertoPorCasa } from '../../core/casa';
-import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
+import type { EstadoAdmin, Metodo, TipoTitular } from '../../core/tipos';
 import { contextoEstado } from '../titulares/estado-tags';
 import { aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende } from '../titulares/suspension';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import type {
-  AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto, SugeridoReembolsoDto,
+  AprobarDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto, SugeridoReembolsoDto,
   SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 
@@ -89,6 +90,11 @@ export class SolicitudesService {
     if (r) {
       throw new ErrorApi(409, 'TICKET_CON_REEMBOLSO', `Del ticket ${ticket.folio} salió un reembolso por suspensión: ya no se puede anular.`, { detalles: { reembolsoId: r.id } });
     }
+    // T-0 019: tampoco uno del que salió una devolución a la tarjeta (pendiente, hecha o retenida).
+    const [d]: { id: string }[] = await this.m.query('SELECT id FROM pagos_en_linea_devoluciones WHERE privada_id = $1 AND ticket_id = $2 LIMIT 1', [this.privadaId, ticket.id]);
+    if (d) {
+      throw new ErrorApi(409, 'TICKET_CON_REEMBOLSO', `Del ticket ${ticket.folio} salió una devolución a la tarjeta por suspensión: ya no se puede anular.`, { detalles: { devolucionId: d.id } });
+    }
   }
 
   // --- solicitar la suspensión (spec 019, T-0 complementario: cualquier usuario de caja la pide; la aprueba otra persona) ---
@@ -118,7 +124,35 @@ export class SolicitudesService {
     }
     const pagadoHasta = 'unidad' in b ? b.unidad.pagadoHasta : b.tag.pagadoHasta;
     await this.registrarEnObjetivo(objetivo, 'solicitar_suspension', { solicitudId: id }, b.motivo, {});
-    return { solicitudId: id, sugerido: sugeridoDto(sugerirReembolso(objetivo, pagadoHasta, b.h, await this.ticketsReembolsables(objetivo))) };
+    return { solicitudId: id, sugerido: sugeridoDto(await this.sugerido(objetivo, pagadoHasta, b.h)) };
+  }
+
+  /**
+   * El sugerido partido en caja y en línea (T-0 019): el de `core/reembolso.ts` con los cargos en línea de sus tickets `en_linea` (tope
+   * por cargo, parte retenida en 0). Al aprobar, `bloqueados` son los pagos ya tomados FOR UPDATE antes que la privada: si un ticket en
+   * línea del sugerido no está entre ellos (lo creó una confirmación entre los dos candados), 409 `SUGERIDO_CAMBIO`.
+   */
+  private async sugerido(objetivo: ObjetivoReembolso, pagadoHasta: string | null, h: Mes, bloqueados?: readonly string[]): Promise<SugeridoPartido> {
+    const tickets = await this.ticketsReembolsables(objetivo);
+    const s = sugerirReembolso(objetivo, pagadoHasta, h, tickets);
+    const enLinea = tickets.filter((t) => t.metodo === 'en_linea' && s.ticketIds.includes(t.id)).map((t) => t.id);
+    const cargos = await this.pagos.cargosEnLinea(this.m, this.privadaId, enLinea);
+    const partido = partirSugerido(s, tickets, cargos);
+    if (bloqueados && cargos.some((c) => !bloqueados.includes(c.pagoId))) {
+      throw new ErrorNegocio('SUGERIDO_CAMBIO', 'El reembolso sugerido cambió mientras revisabas. Revisa el nuevo antes de aprobar.', { sugeridoCentavos: partido.centavos });
+    }
+    return partido;
+  }
+
+  /** Los tickets VIGENTES con algún renglón del TAG o de la casa (`soloEnLinea`: solo los `en_linea`), sin repetir. */
+  private async idsTickets(objetivo: ObjetivoReembolso, soloEnLinea: boolean): Promise<string[]> {
+    const [cond, id] = 'tagId' in objetivo ? ["r.tag_id = $2 AND r.tipo IN ('mensual', 'anual', 'ciclo')", objetivo.tagId] : ["r.unidad_id = $2 AND r.tipo = 'cuota_unidad'", objetivo.unidadId];
+    const filas: { id: string }[] = await this.m.query(
+      `SELECT DISTINCT r.ticket_id AS id FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id
+       WHERE r.privada_id = $1 AND ${cond} AND t.estado = 'vigente'${soloEnLinea ? " AND t.metodo = 'en_linea'" : ''}`,
+      [this.privadaId, id],
+    );
+    return filas.map((f) => f.id);
   }
 
   /**
@@ -126,18 +160,13 @@ export class SolicitudesService {
    * el descuento del ticket se reparte entre ellos (`core/reembolso.ts`).
    */
   private async ticketsReembolsables(objetivo: ObjetivoReembolso): Promise<TicketReembolsable[]> {
-    const [cond, id] = 'tagId' in objetivo ? ["r.tag_id = $2 AND r.tipo IN ('mensual', 'anual', 'ciclo')", objetivo.tagId] : ["r.unidad_id = $2 AND r.tipo = 'cuota_unidad'", objetivo.unidadId];
-    const filas: { id: string }[] = await this.m.query(
-      `SELECT DISTINCT r.ticket_id AS id FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id WHERE r.privada_id = $1 AND ${cond} AND t.estado = 'vigente'`,
-      [this.privadaId, id],
-    );
-    if (filas.length === 0) return [];
-    const ids = filas.map((f) => f.id);
+    const ids = await this.idsTickets(objetivo, false);
+    if (ids.length === 0) return [];
     const tickets = await this.m.find(Ticket, { where: { id: In(ids) } });
     const renglones = await this.m.find(TicketRenglon, { where: { ticketId: In(ids), tipo: In([...RENGLONES_REEMBOLSABLES]) } });
     return tickets.map((t) => ({
       id: t.id, folio: t.folio, en: t.creadoEn.toISOString(), ajusteCentavos: t.ajusteCentavos, descuentoCentavos: t.descuentoCentavos, descuento: t.descuentoDetalle,
-      ivaBp: t.ivaBp, ivaCentavos: t.ivaCentavos,
+      ivaBp: t.ivaBp, ivaCentavos: t.ivaCentavos, metodo: t.metodo as Metodo,
       renglones: renglones
         .filter((r) => r.ticketId === t.id && r.desdeMes && r.hastaMes)
         .map((r) => ({ tipo: r.tipo as TicketReembolsable['renglones'][number]['tipo'], tagId: r.tagId, unidadId: r.unidadId, desdeMes: r.desdeMes as string, hastaMes: r.hastaMes as string, mesesCubiertos: r.mesesCubiertos ?? 0, importeCentavos: r.importeCentavos })),
@@ -366,9 +395,23 @@ export class SolicitudesService {
       suspension.set(f.id, {
         objetivo: f.tagId ? 'tag' : 'casa', tagId: f.tagId, tagNumero: tag?.numero ?? null, unidadId: f.unidadId, unidadClave: unidad?.clave ?? null,
         titularId: titular?.id ?? null, titularNombre: titular?.nombre ?? null, pagadoHasta: pagadoHasta ? normalizarMes(pagadoHasta) : null,
-        periodoEnCurso: h, sugerido: f.estado === 'pendiente' ? sugeridoDto(sugerirReembolso(objetivo, pagadoHasta, h, await this.ticketsReembolsables(objetivo))) : null,
+        periodoEnCurso: h, sugerido: f.estado === 'pendiente' ? sugeridoDto(await this.sugerido(objetivo, pagadoHasta, h)) : null,
       });
     }
+    // T-0 019: las devoluciones a la tarjeta de las suspensiones aprobadas.
+    const devoluciones: { id: string; solicitud_id: string; pago_id: string; ticket_id: string; monto: string; sugerido: string; estado: DevolucionEnLineaSolicitudDto['estado']; motivo: string | null; creado_en: Date; hecha_en: Date | null }[] =
+      suspensiones.some((f) => f.estado === 'aprobada')
+        ? await this.m.query(
+          `SELECT id, solicitud_id, pago_id, ticket_id, monto_centavos::text AS monto, sugerido_centavos::text AS sugerido, estado, motivo, creado_en, hecha_en
+             FROM pagos_en_linea_devoluciones WHERE privada_id = $1 AND solicitud_id = ANY($2::uuid[]) ORDER BY creado_en, id`,
+          [this.privadaId, suspensiones.map((f) => f.id)],
+        )
+        : [];
+    const devolucionesDe = (f: Solicitud): DevolucionEnLineaSolicitudDto[] =>
+      devoluciones.filter((d) => d.solicitud_id === f.id).map((d) => ({
+        id: d.id, pagoId: d.pago_id, ticketId: d.ticket_id, montoCentavos: Number(d.monto), sugeridoCentavos: Number(d.sugerido), estado: d.estado, motivo: d.motivo,
+        en: d.creado_en.toISOString(), hechaEn: d.hecha_en?.toISOString() ?? null,
+      }));
     const reembolso = (f: Solicitud): SolicitudDto['reembolso'] => {
       const r = reembolsos.find((x) => x.solicitudId === f.id);
       return r
@@ -379,7 +422,7 @@ export class SolicitudesService {
       id: f.id, tipo: f.tipo as SolicitudDto['tipo'], estado: f.estado as SolicitudDto['estado'], ticketId: f.ticketId,
       ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, ticketEstado: tickets.find((t) => t.id === f.ticketId)?.estado ?? null,
       tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null, montoCentavos: f.montoCentavos, descuento: descuento(f), gasto: gasto(f), cierreAjuste: cierreAjuste(f),
-      suspension: suspension.get(f.id) ?? null, reembolso: reembolso(f),
+      suspension: suspension.get(f.id) ?? null, reembolso: reembolso(f), devolucionesEnLinea: devolucionesDe(f),
       motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
       resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
       regresos: regresos.get(f.id) ?? [],
@@ -427,9 +470,10 @@ export class SolicitudesService {
     await this.cerrar(sol, 'aprobada', null);
     if (sol.tipo === 'suspension') {
       const r = await this.m.findOneBy(Reembolso, { solicitudId: id });
+      const [{ n }]: { n: string }[] = await this.m.query('SELECT coalesce(sum(monto_centavos), 0)::text AS n FROM pagos_en_linea_devoluciones WHERE solicitud_id = $1', [id]);
       await this.bitacora.registrar({
         entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'aprobar', antes: { estado: 'pendiente' },
-        despues: { estado: 'aprobada', tagId: sol.tagId, unidadId: sol.unidadId, reembolsoCentavos: r?.montoCentavos ?? 0 }, motivo: sol.motivo,
+        despues: { estado: 'aprobada', tagId: sol.tagId, unidadId: sol.unidadId, reembolsoCentavos: r?.montoCentavos ?? 0, ...(Number(n) > 0 ? { devolucionEnLineaCentavos: Number(n) } : {}) }, motivo: sol.motivo,
         usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId,
       });
     }
@@ -447,29 +491,47 @@ export class SolicitudesService {
    * Spec 019: aprobar una `suspension` la ejecuta en esta transacción (mismas reglas y candados que el cambio directo de la #71) y, si
    * quien aprueba lo decide, registra el reembolso (P2: se entrega al aprobar). El sugerido se recalcula con el TAG o la casa ya
    * bloqueados: un cobro o una anulación de esos meses espera o ya terminó, así que el tope es el vigente.
+   * T-0 019: antes que la privada (orden de candados del pago en línea), los pagos en línea de los tickets `en_linea` del TAG o la casa
+   * FOR UPDATE: otra devolución al mismo cargo, una anulación o el barrido sobre él esperan, y el tope por cargo es el vigente.
    */
   private async aprobarSuspension(sol: Solicitud, decision: ReembolsoAprobarDto | undefined): Promise<void> {
     const quien: QuienSuspende = { usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId };
     const datos = { motivo: sol.motivo };
-    if (sol.tagId) {
-      const objetivo = { tagId: sol.tagId };
-      const b = await bloquearSuspensionTag(this.m, this.privadaId, this.config, sol.tagId, 'suspender', datos);
-      await this.reembolsar(sol, objetivo, sugerirReembolso(objetivo, b.tag.pagadoHasta, b.h, await this.ticketsReembolsables(objetivo)), decision, `Suspensión del TAG ${b.tag.numero}`, quien);
+    const objetivo: ObjetivoReembolso = sol.tagId ? { tagId: sol.tagId } : { unidadId: sol.unidadId as string };
+    const enLinea = await this.idsTickets(objetivo, true);
+    const bloqueados = enLinea.length > 0 ? await this.contexto.ejecutarAutorSistema(this.m, this.pasarela(), () => this.pagos.bloquearPagosDeTickets(this.m, this.privadaId, enLinea)) : [];
+    if ('tagId' in objetivo) {
+      const b = await bloquearSuspensionTag(this.m, this.privadaId, this.config, objetivo.tagId, 'suspender', datos);
+      await this.reembolsar(sol, objetivo, await this.sugerido(objetivo, b.tag.pagadoHasta, b.h, bloqueados), decision, `Suspensión del TAG ${b.tag.numero}`, quien);
       await suspenderTag(this.m, this.bitacora, this.privadaId, b, quien);
       return;
     }
-    const objetivo = { unidadId: sol.unidadId as string };
     const b = await bloquearSuspensionCasa(this.m, this.privadaId, this.config, objetivo.unidadId, 'suspender', datos);
-    await this.reembolsar(sol, objetivo, sugerirReembolso(objetivo, b.unidad.pagadoHasta, b.h, await this.ticketsReembolsables(objetivo)), decision, `Suspensión de la casa ${b.unidad.clave}`, quien);
+    await this.reembolsar(sol, objetivo, await this.sugerido(objetivo, b.unidad.pagadoHasta, b.h, bloqueados), decision, `Suspensión de la casa ${b.unidad.clave}`, quien);
     await aplicarSuspensionCasa(this.m, this.bitacora, this.privadaId, b, 'suspender', quien);
   }
 
-  /** La decisión contra el sugerido (`decidirReembolso`) y, si hay reembolso, su registro con bitácora; 409 `DIA_CERRADO` si la caja de hoy ya cerró. */
+  /** El rol `pasarela` de la privada activa: el único que escribe y bloquea en `pagos_en_linea` y sus devoluciones. */
+  private pasarela() {
+    return { empresaId: this.contexto.sesion().empresaId as string, privadaId: this.privadaId, autor: 'pasarela' as const };
+  }
+
+  /**
+   * La decisión contra el sugerido partido (`decidirReembolso`). La parte de caja, si la hay, se registra con su bitácora (409 `DIA_CERRADO`
+   * si la caja de hoy ya cerró); la parte en línea (T-0 019) no depende de la caja: una devolución `pendiente` por cargo.
+   */
   private async reembolsar(
-    sol: Solicitud, objetivo: ObjetivoReembolso, sugerido: SugeridoReembolso, decision: ReembolsoAprobarDto | undefined, concepto: string, quien: QuienSuspende,
+    sol: Solicitud, objetivo: ObjetivoReembolso, sugerido: SugeridoPartido, decision: ReembolsoAprobarDto | undefined, concepto: string, quien: QuienSuspende,
   ): Promise<void> {
-    const r = decidirReembolso(sugerido.centavos, decision);
+    const r = decidirReembolso(sugerido, decision);
     if (!r) return;
+    if (r.caja) await this.reembolsarEnCaja(sol, objetivo, sugerido, r.caja, concepto, quien);
+    if (r.enLineaCentavos > 0) await this.devolverEnLinea(sol, sugerido, r.enLineaCentavos);
+  }
+
+  private async reembolsarEnCaja(
+    sol: Solicitud, objetivo: ObjetivoReembolso, sugerido: SugeridoPartido, r: { montoCentavos: number; metodo: 'efectivo' | 'transferencia' }, concepto: string, quien: QuienSuspende,
+  ): Promise<void> {
     // El día del reembolso es el de `creado_en` = now() en la zona de la privada, como un gasto (spec 010, D-6).
     const [{ dia }]: { dia: string }[] = await this.m.query('SELECT ((now() AT TIME ZONE zona_horaria)::date)::text AS dia FROM privadas WHERE id = $1', [this.privadaId]);
     if (await diaCerrado(this.m, this.privadaId, dia)) {
@@ -479,13 +541,40 @@ export class SolicitudesService {
     const id = (await this.m.insert(Reembolso, {
       empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId, solicitudId: sol.id,
       tagId: 'tagId' in objetivo ? objetivo.tagId : null, unidadId: 'unidadId' in objetivo ? objetivo.unidadId : null,
-      montoCentavos: r.montoCentavos, sugeridoCentavos: sugerido.centavos, metodo: r.metodo, ticketIds: sugerido.ticketIds,
+      montoCentavos: r.montoCentavos, sugeridoCentavos: sugerido.cajaCentavos, metodo: r.metodo, ticketIds: sugerido.ticketIdsCaja,
       desdeMes: `${sugerido.desde}-01`, hastaMes: `${sugerido.hasta}-01`, meses: sugerido.meses, solicitadoPor: sol.solicitadaPor, autorizoPor: s.usuarioId,
     })).identifiers[0].id as string;
     await this.registrarEnObjetivo(objetivo, 'reembolsar', {
-      reembolsoId: id, solicitudId: sol.id, montoCentavos: r.montoCentavos, metodo: r.metodo, sugeridoCentavos: sugerido.centavos,
-      desde: sugerido.desde, hasta: sugerido.hasta, meses: sugerido.meses, ticketIds: sugerido.ticketIds, concepto,
+      reembolsoId: id, solicitudId: sol.id, montoCentavos: r.montoCentavos, metodo: r.metodo, sugeridoCentavos: sugerido.cajaCentavos,
+      desde: sugerido.desde, hasta: sugerido.hasta, meses: sugerido.meses, ticketIds: sugerido.ticketIdsCaja, concepto,
     }, sol.motivo, quien);
+  }
+
+  /**
+   * T-0 019: la parte en línea se reparte entre los cargos (LIFO por mes, `repartirEnLinea`) y cada uno lleva su devolución `pendiente`
+   * (rol `pasarela`; los pagos ya están bloqueados) y su bitácora `pago`/`devolver` firmada por quien pidió y quien autorizó. El `/refund`
+   * lo hace el barrido, nunca dentro de esta transacción (H6).
+   */
+  private async devolverEnLinea(sol: Solicitud, sugerido: SugeridoPartido, monto: number): Promise<void> {
+    const s = this.contexto.sesion();
+    const reparto = repartirEnLinea(sugerido, monto);
+    const ids = await this.contexto.ejecutarAutorSistema(this.m, this.pasarela(), async () => {
+      const hechas: string[] = [];
+      for (const d of reparto) {
+        hechas.push(await this.pagos.insertarDevolucion(this.m, {
+          empresaId: s.empresaId as string, privadaId: this.privadaId, solicitudId: sol.id, pagoId: d.pagoId, ticketId: d.ticketId, montoCentavos: d.montoCentavos,
+          sugeridoCentavos: d.sugeridoCentavos, solicitadoPor: sol.solicitadaPor, autorizoPor: s.usuarioId,
+        }));
+      }
+      return hechas;
+    });
+    for (const [i, d] of reparto.entries()) {
+      await this.bitacora.registrar({
+        entidad: 'pago', entidadId: d.pagoId, privadaId: this.privadaId, accion: 'devolver',
+        despues: { devolucionId: ids[i], solicitudId: sol.id, ticketId: d.ticketId, montoCentavos: d.montoCentavos, sugeridoCentavos: d.sugeridoCentavos },
+        motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
+      });
+    }
   }
 
   /** H: el periodo en curso de la privada activa. */
@@ -617,7 +706,10 @@ export class SolicitudesService {
   }
 }
 
-/** El sugerido del núcleo en la forma del contrato. */
-function sugeridoDto(x: SugeridoReembolso): SugeridoReembolsoDto {
-  return { desde: x.desde, hasta: x.hasta, meses: x.meses, mesesSinTicket: x.mesesSinTicket, centavos: x.centavos, desglose: x.desglose.map((d) => ({ ...d })) };
+/** El sugerido del núcleo en la forma del contrato (sin los topes por cargo ni los tickets de caja, que son internos). */
+function sugeridoDto(x: SugeridoPartido): SugeridoReembolsoDto {
+  return {
+    desde: x.desde, hasta: x.hasta, meses: x.meses, mesesSinTicket: x.mesesSinTicket, centavos: x.centavos, cajaCentavos: x.cajaCentavos, enLineaCentavos: x.enLineaCentavos,
+    desglose: x.desglose.map((d) => ({ ...d })),
+  };
 }
