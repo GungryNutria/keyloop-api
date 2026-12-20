@@ -84,7 +84,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
       'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos',
-      'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea',
+      'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
@@ -133,9 +133,15 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
          VALUES ($1, $2, $3, gen_random_uuid(), 'aislamiento', '{}', 9000, '2027-01-01', now() + interval '30 minutes')`,
         [innovaccess, norte, ids.titulares.maria],
       );
+      // T-2b: la evidencia de los términos de ese pago (también solo la escribe la pasarela); el residente no la ve, ni la suya.
+      await m.query(
+        `INSERT INTO pagos_terminos_aceptaciones (empresa_id, privada_id, pago_id, cuenta_id, version, texto_sha256, ip)
+         SELECT $1, $2, id, creado_por_cuenta, '2026-12-19', $3, '203.0.113.9' FROM pagos_en_linea WHERE llave = 'aislamiento'`,
+        [innovaccess, norte, 'a'.repeat(64)],
+      );
       await m.query("SELECT set_config('app.rol', 'administrador', true)");
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });

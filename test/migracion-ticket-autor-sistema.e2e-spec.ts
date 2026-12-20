@@ -2,6 +2,7 @@ import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { TicketAutorSistema1797276800000 } from '../src/db/migraciones/1797276800000-ticket-autor-sistema';
 import { PagosEnLinea1797276900000 } from '../src/db/migraciones/1797276900000-pagos-en-linea';
+import { PagosTerminos1797277200000 } from '../src/db/migraciones/1797277200000-pagos-terminos';
 import { baseAislada, idsF1 } from './arnes';
 
 /**
@@ -16,6 +17,8 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   const migracion = new TicketAutorSistema1797276800000();
   /** La T-2 (`1797276900000-pagos-en-linea`) pone políticas sobre `autor_sistema`: se revierte antes, dentro de la misma transacción. */
   const siguiente = new PagosEnLinea1797276900000();
+  /** T-2b: su política usa `app_es_pasarela()`, que borra el `down` de la T-2: se revierte antes que ella. */
+  const terminos = new PagosTerminos1797277200000();
   const { empresas, privadas, titulares } = idsF1();
 
   const estado = async () => ({
@@ -46,6 +49,7 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   const downCon = async (sembrar: () => Promise<unknown>) => {
     await db.query('BEGIN');
     try {
+      await terminos.down(qr());
       await siguiente.down(qr());
       await force(false);
       await sembrar();
@@ -86,6 +90,7 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   it('sin datos de la pasarela, down regresa al esquema anterior y up lo deja igual que antes (idempotente)', async () => {
     await db.query('BEGIN');
     try {
+      await terminos.down(qr());
       await siguiente.down(qr());
       const antes = await estado();
       await migracion.down(qr());

@@ -25,6 +25,23 @@ export interface PagoEnLinea {
   creadoEn: Date;
 }
 
+/** T-2b: lo que el residente ve de un pago además de `PagoEnLinea` (`PagosDb.detalle`). */
+export interface DetallePago {
+  /** AAAA-MM. */
+  periodo: string;
+  borrador: unknown;
+  /** El interno (`PAGO_YA_NO_APLICA:<codigo>`, `PASARELA:…`); la vista lo traduce con `motivoLegible`. */
+  motivo: string | null;
+  reembolsadoEn: Date | null;
+  /** El ticket que generó (si lo tiene): su folio y cuándo se creó (el momento en que se aplicó el pago). */
+  folio: number | null;
+  aplicadoEn: Date | null;
+  /** tagId → número, de los TAGs del borrador que la RLS deja ver. */
+  numeros: Map<string, string>;
+  /** La clave de la casa si el pago lleva la cuota de la casa. */
+  unidadClave: string | null;
+}
+
 /** Lo que se congela al crear el intento. */
 export interface NuevoPago {
   empresaId: string;
@@ -250,7 +267,8 @@ export class PagosDb {
          autorizacion = CASE WHEN $9 THEN $10 ELSE autorizacion END, pagado_en = CASE WHEN $11 THEN $12::timestamptz ELSE pagado_en END,
          reembolso_id = CASE WHEN $13 THEN $14 ELSE reembolso_id END,
          reembolso_error = CASE WHEN $15 THEN $16 WHEN $13 THEN NULL ELSE reembolso_error END,
-         reembolso_intentos = reembolso_intentos + CASE WHEN $15 THEN 1 ELSE 0 END, actualizado_en = now()
+         reembolso_intentos = reembolso_intentos + CASE WHEN $15 THEN 1 ELSE 0 END,
+         reembolsado_en = CASE WHEN $2::text = 'reembolsado' THEN COALESCE(reembolsado_en, now()) ELSE reembolsado_en END, actualizado_en = now()
        WHERE id = $1 RETURNING ${COLUMNAS}`,
       [
         id, estado, cambios.cargoId ?? null, fijar('urlPago'), cambios.urlPago ?? null, fijar('motivo'), cambios.motivo ?? null, cambios.ticketId ?? null,
@@ -259,6 +277,38 @@ export class PagosDb {
       ],
     );
     return aPago(f);
+  }
+
+  /**
+   * T-2b: la evidencia de la aceptación de los términos y la política de reembolsos (append-only). Va en el mismo tramo `pasarela` que
+   * inserta el pago: si falla, no queda el pago.
+   */
+  async aceptarTerminos(m: EntityManager, a: { empresaId: string; privadaId: string; pagoId: string; cuentaId: string; version: string; sha256: string; ip: string }): Promise<void> {
+    await m.query(
+      `INSERT INTO pagos_terminos_aceptaciones (empresa_id, privada_id, pago_id, cuenta_id, version, texto_sha256, ip) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [a.empresaId, a.privadaId, a.pagoId, a.cuentaId, a.version, a.sha256, a.ip],
+    );
+  }
+
+  /**
+   * T-2b: lo que el residente ve de un pago además de su estado: lo congelado (periodo y borrador), el motivo interno, las fechas y el
+   * folio del ticket; y los números de los TAGs del borrador y la clave de la casa (con la RLS de quien lee: un TAG que ya no es suyo sale
+   * sin número). Sin bloqueos.
+   */
+  async detalle(m: EntityManager, p: PagoEnLinea): Promise<DetallePago> {
+    const [f]: { periodo: string; borrador: unknown; motivo: string | null; reembolsado_en: Date | null; folio: string | null; aplicado_en: Date | null }[] = await m.query(
+      `SELECT to_char(p.periodo, 'YYYY-MM') AS periodo, p.borrador, p.motivo, p.reembolsado_en, k.folio::text AS folio, k.creado_en AS aplicado_en
+       FROM pagos_en_linea p LEFT JOIN tickets k ON k.privada_id = p.privada_id AND k.id = p.ticket_id WHERE p.id = $1`,
+      [p.id],
+    );
+    const borrador = (f?.borrador ?? {}) as { renglones?: { tagId?: unknown }[] };
+    const tagIds = (borrador.renglones ?? []).map((r) => r.tagId).filter((x): x is string => typeof x === 'string');
+    const tags: { id: string; numero: string }[] = tagIds.length > 0 ? await m.query('SELECT id, numero FROM tags WHERE id = ANY($1::uuid[])', [tagIds]) : [];
+    const [u]: { clave: string }[] = p.unidadId ? await m.query('SELECT clave FROM unidades WHERE id = $1', [p.unidadId]) : [];
+    return {
+      periodo: f.periodo, borrador: f.borrador, motivo: f.motivo, reembolsadoEn: f.reembolsado_en, folio: f.folio === null ? null : Number(f.folio), aplicadoEn: f.aplicado_en,
+      numeros: new Map(tags.map((t) => [t.id, t.numero])), unidadClave: u?.clave ?? null,
+    };
   }
 
   /** El candado del barrido (T-3), o nulo si otra corrida lo tiene. */

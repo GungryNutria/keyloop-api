@@ -122,8 +122,14 @@ export class ResidenteService {
 
   async inicio(): Promise<InicioDto> {
     const [t, p, vehiculos] = await Promise.all([this.titular(), this.privada(), this.vehiculosDelTitular()]);
-    const [{ existe }] = await this.m.query('SELECT EXISTS (SELECT 1 FROM logos WHERE privada_id = $1 OR (privada_id IS NULL AND empresa_id = $2)) AS existe', [p.id, p.empresaId]);
-    return { nombre: t.nombre, privada: { nombre: p.nombre, tieneLogo: existe }, faltantes: this.faltantes(t, vehiculos), tags: await this.tags(p, vehiculos) };
+    const [{ existe, pagar }]: { existe: boolean; pagar: boolean }[] = await this.m.query(
+      `SELECT EXISTS (SELECT 1 FROM logos WHERE privada_id = $1 OR (privada_id IS NULL AND empresa_id = $2)) AS existe,
+              COALESCE((SELECT pagos_en_linea_activo FROM privadas WHERE id = $1), false) AS pagar`,
+      [p.id, p.empresaId],
+    );
+    // Spec 020 F2 (T-2b): la misma condición con la que el Pagar responde PAGO_EN_LINEA_NO_DISPONIBLE (el modo, los términos y la privada).
+    const pagosEnLinea = this.config.pagosEnLinea.pagar && pagar === true;
+    return { nombre: t.nombre, privada: { nombre: p.nombre, tieneLogo: existe, pagosEnLinea }, faltantes: this.faltantes(t, vehiculos), tags: await this.tags(p, vehiculos) };
   }
 
   async tag(id: string): Promise<TagDetalleResidenteDto> {

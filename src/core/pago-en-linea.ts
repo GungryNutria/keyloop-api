@@ -182,3 +182,23 @@ export function esperaReembolsoMin(intentos: number): number {
 export function tocaReembolso(intentos: number, desde: Date, ahora: Date): boolean {
   return ahora.getTime() - desde.getTime() >= esperaReembolsoMin(intentos) * 60_000;
 }
+
+/** Los motivos que la confirmación guarda tal cual (T-3) y que el residente ve con ese mismo código. */
+const MOTIVOS_PROPIOS = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSADO_FUERA', 'SIN_CARGO'] as const;
+
+/**
+ * T-2b: por qué un pago no se aplicó, como código legible para el residente, a partir de `pagos_en_linea.motivo` (interno). Solo en
+ * `por_reembolsar`, `reembolsado` y `rechazado`; nulo en los demás estados o sin motivo:
+ * - `PAGO_YA_NO_APLICA:<codigo>` (el cobro ya no aplicaba al confirmar) → `<codigo>` (`MES_YA_PAGADO`, `TOTAL_CAMBIO`, `TAG_SUSPENDIDO`…);
+ * - `MONTO_DISTINTO`, `CARGO_DISTINTO`, `REEMBOLSADO_FUERA` y `SIN_CARGO` → el mismo;
+ * - `PASARELA:<detalle>` (Openpay o el banco no cobraron) → `PAGO_RECHAZADO`, sin el detalle técnico;
+ * - cualquier otro → `OTRO`.
+ */
+export function motivoLegible(estado: EstadoPago, motivo: string | null): string | null {
+  if (motivo === null || !['por_reembolsar', 'reembolsado', 'rechazado'].includes(estado)) return null;
+  const conflicto = /^PAGO_YA_NO_APLICA:([A-Z][A-Z0-9_]{0,59})$/.exec(motivo);
+  if (conflicto) return conflicto[1];
+  if ((MOTIVOS_PROPIOS as readonly string[]).includes(motivo)) return motivo;
+  if (motivo.startsWith('PASARELA:')) return 'PAGO_RECHAZADO';
+  return 'OTRO';
+}

@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { Client } from 'pg';
-import { CONTRASENA_F1R, appResidente, clienteResidenteWeb, cookieResidente, entrar, escenarioResidente } from './arnes';
+import { CONTRASENA_F1R, CUERPO_PAGAR, appResidente, clienteResidenteWeb, cookieResidente, entrar, escenarioResidente } from './arnes';
 import { openpayFalso, urlSandbox } from './openpay-falso';
 import { PagosEnLinea1797276900000 } from '../src/db/migraciones/1797276900000-pagos-en-linea';
 import { CELULARES_F1R } from '../src/db/semillas-f1r';
@@ -30,7 +30,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     expect(r.status).toBe(200);
     return cookieResidente(r) as string;
   };
-  const pagar = (cookie: string, llave: string | null, cuerpo: object = {}, a?: INestApplication) => {
+  const pagar = (cookie: string, llave: string | null, cuerpo: object = CUERPO_PAGAR, a?: INestApplication) => {
     const r = clienteResidenteWeb(a ?? e.app, cookie, IP).post(`${R}/pagos`, cuerpo);
     return llave === null ? r : r.set('Idempotency-Key', llave);
   };
@@ -71,7 +71,15 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     const r = await pagar(maria, 'k-1').set('Host', 'otro.example');
     expect(r.status).toBe(201);
     pagoId = r.body.id;
-    expect(r.body).toEqual({ id: expect.any(String), estado: 'pendiente', totalCentavos: adeudo.totalCentavos, url: urlSandbox('trprueba0001'), expiraEn: expect.any(String), ticketId: null });
+    expect(r.body).toEqual({
+      id: expect.any(String), estado: 'pendiente', totalCentavos: adeudo.totalCentavos, url: urlSandbox('trprueba0001'), expiraEn: expect.any(String), ticketId: null,
+      // T-2b: lo congelado con sus TAGs, sin folio ni motivo ni fechas de aplicación o reembolso; nada de la tarjeta.
+      folio: null, periodo: '2027-01', motivo: null, creadoEn: expect.any(String), aplicadoEn: null, reembolsadoEn: null,
+      conceptos: [
+        { tipo: 'mensual', tagId: e.ids.tags['norte:10000001'], numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1 },
+        { tipo: 'mensual', tagId: e.ids.tags['norte:10000002'], numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-12', meses: 3 },
+      ],
+    });
     expect(adeudo.totalCentavos).toBe(36000);
     expect(falso.cargos).toEqual([{
       ordenId: pagoId, importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria.ejemplo@example.com' },
@@ -93,8 +101,8 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
       .toEqual([{ accion: 'crear', usuario_id: null, autor_sistema: null, cuenta: true, despues: { totalCentavos: 36000, periodo: '2027-01' } }]);
   });
 
-  it('AC-2: el cuerpo no lleva montos ni titular (400) y sin Idempotency-Key tampoco; ninguno llega a Openpay', async () => {
-    for (const cuerpo of [{ totalCentavos: 1 }, { titularId: e.ids.titulares.ana }, { metodo: 'efectivo' }]) {
+  it('AC-2 / T-2b: el cuerpo no lleva montos ni titular (400), los términos son obligatorios (400) y sin Idempotency-Key tampoco; ninguno llega a Openpay', async () => {
+    for (const cuerpo of [{}, { terminos: {} }, { ...CUERPO_PAGAR, totalCentavos: 1 }, { ...CUERPO_PAGAR, titularId: e.ids.titulares.ana }, { ...CUERPO_PAGAR, metodo: 'efectivo' }]) {
       const r = await pagar(maria, 'k-x', cuerpo);
       expect([r.status, r.body.codigo]).toEqual([400, 'VALIDACION']);
     }
@@ -113,14 +121,14 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
 
   it('S13: con el Bearer de la app es 403 PAGO_SOLO_WEB y no llega a Openpay', async () => {
     const { token } = (await e.api(undefined, '203.0.113.70').post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R })).body;
-    const r = await e.api(token).post(`${R}/pagos`, {}).set('Idempotency-Key', 'app-1');
+    const r = await e.api(token).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'app-1');
     expect([r.status, r.body.codigo]).toEqual([403, 'PAGO_SOLO_WEB']);
     expect(falso.cargos).toHaveLength(1);
   });
 
   it('S14: con la cookie, un Origin ajeno o sin Origin es 403 ORIGEN_INVALIDO', async () => {
     for (const origen of ['https://otro.example', null]) {
-      const r = await clienteResidenteWeb(e.app, maria, IP, origen).post(`${R}/pagos`, {}).set('Idempotency-Key', 'k-origen');
+      const r = await clienteResidenteWeb(e.app, maria, IP, origen).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'k-origen');
       expect([r.status, r.body.codigo]).toEqual([403, 'ORIGEN_INVALIDO']);
     }
     expect(falso.cargos).toHaveLength(1);
@@ -152,7 +160,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     const apagada = await appResidente(e.base.urlApp);
     try {
       const cookie = await entrarWeb(apagada.app, CELULARES_F1R.maria, CONTRASENA_F1R, '203.0.113.71');
-      const r = await pagar(cookie, 'k-modo', {}, apagada.app);
+      const r = await pagar(cookie, 'k-modo', CUERPO_PAGAR, apagada.app);
       expect([r.status, r.body.codigo]).toEqual([422, 'PAGO_EN_LINEA_NO_DISPONIBLE']);
       expect((await clienteResidenteWeb(apagada.app, cookie, IP).get(`${R}/pagos/${pagoId}`)).status).toBe(200);
     } finally {
@@ -243,7 +251,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
         durante = { enTransaccion: rows[0].n, pool };
         return normal();
       };
-      const r = await pagar(cookie, 'k-pool', {}, uno.app).timeout(15_000);
+      const r = await pagar(cookie, 'k-pool', CUERPO_PAGAR, uno.app).timeout(15_000);
       expect(durante).toEqual({ enTransaccion: 0, pool: 'libre' });
       expect([r.status, r.body.estado]).toEqual([201, 'pendiente']);
       expect((await clienteResidenteWeb(uno.app, cookie, IP).get(`${R}/pagos/${r.body.id}`).timeout(15_000)).status).toBe(200);
@@ -289,7 +297,7 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
   let e: Awaited<ReturnType<typeof escenarioResidente>>;
   const cookies: Record<'maria' | 'ana' | 'jose', string> = { maria: '', ana: '', jose: '' };
   const titulares = () => [e.ids.titulares.maria, e.ids.titulares.ana, e.ids.titulares.jose];
-  const pagar = (cookie: string, llave: string, ip: string) => clienteResidenteWeb(e.app, cookie, ip).post(`${R}/pagos`, {}).set('Idempotency-Key', llave);
+  const pagar = (cookie: string, llave: string, ip: string) => clienteResidenteWeb(e.app, cookie, ip).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', llave);
   const cerrarAbiertos = () => e.admin.query("UPDATE pagos_en_linea SET estado = 'rechazado', actualizado_en = now() WHERE titular_id = ANY($1) AND estado IN ('creando', 'pendiente')", [titulares()]);
   const sinErrorDeServidor = (rs: { status: number }[]) => expect(rs.map((r) => r.status).filter((s) => s >= 500)).toEqual([]);
   const web = async (celular: string, contrasena: string, ip: string) => {
@@ -376,7 +384,7 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
     // Sin esto la prueba no probaría el borde: el total del Pagar es el del adeudo.
     expect((await e.web(maria, IP_TOPE).get(`${R}/adeudo`)).body.totalCentavos).toBe(mensual);
   };
-  const pagar = (llave: string) => clienteResidenteWeb(e.app, maria, IP_TOPE).post(`${R}/pagos`, {}).set('Idempotency-Key', llave);
+  const pagar = (llave: string) => clienteResidenteWeb(e.app, maria, IP_TOPE).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', llave);
   const cerrarDeMaria = () => e.admin.query("UPDATE pagos_en_linea SET estado = 'rechazado', actualizado_en = now() WHERE titular_id = $1 AND estado IN ('creando', 'pendiente')", [e.ids.titulares.maria]);
   const relleno = (estado: string, total: number, hace = '0 days') =>
     e.admin.query(

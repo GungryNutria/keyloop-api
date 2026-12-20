@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
 import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
+import { TERMINOS_PAGO_VIGENTES, type TerminosPago } from '../core/terminos-pago';
 import type { CredencialesOpenpay, ModoPagos } from './openpay';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
@@ -174,6 +175,13 @@ export interface ConfigPagosEnLinea {
   openpay: CredencialesOpenpay | null;
   /** Basic del webhook (T-3): no nulo si y solo si el modo no es `apagado`. Con el modo apagado el webhook responde 404. */
   webhook: { usuario: string; clavesSha256: string[] } | null;
+  /**
+   * Spec 020 F2, T-2b: el portal ofrece Pagar (`POST /residente/pagos`, `GET /residente/pagos/a-pagar`, `InicioDto.privada.pagosEnLinea`).
+   * Falso con el modo apagado y, en producción, mientras los términos y la política de reembolsos vigentes sean borrador
+   * (`core/terminos-pago.ts`). Solo corta el Pagar: el arranque, las migraciones, el webhook, el barrido, los reembolsos y el regreso siguen
+   * con el modo (nunca se cortan las confirmaciones de pagos abiertos).
+   */
+  pagar: boolean;
 }
 
 export interface ConfigWhatsapp {
@@ -199,9 +207,10 @@ const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATS
 
 /**
  * Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. `aviso` es la versión
- * vigente del aviso de privacidad (spec 023); solo las pruebas pasan otra.
+ * vigente del aviso de privacidad (spec 023) y `terminos` la de los términos del pago en línea (spec 020 F2, T-2b); solo las pruebas pasan
+ * otras.
  */
-export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE): Config {
+export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE, terminos: TerminosPago = TERMINOS_PAGO_VIGENTES): Config {
   const vars = plainToInstance(VariablesEntorno, env);
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
   const habilitado = vars.RESIDENTES_HABILITADO === 'true';
@@ -274,6 +283,8 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
       modo: pagosModo,
       openpay: pagosModo === 'apagado' ? null : { modo: pagosModo, merchantId: vars.OPENPAY_MERCHANT_ID as string, llavePrivada: vars.OPENPAY_LLAVE_PRIVADA as string },
       webhook: pagosModo === 'apagado' ? null : { usuario: vars.OPENPAY_WEBHOOK_USUARIO as string, clavesSha256: (vars.OPENPAY_WEBHOOK_CLAVE_SHA256 as string).split(',') },
+      // T-2b (decisión del review de #93): términos en borrador en producción apagan solo el Pagar; no tumban el arranque.
+      pagar: pagosModo !== 'apagado' && !(vars.APP_ENV === 'production' && terminos.borrador),
     },
   };
 }

@@ -82,7 +82,7 @@ describe('enviadorPara (CODIGO_MODO)', () => {
     appEnv: 'development', puerto: 3000, databaseUrl: '', databaseUrlMigraciones: '', appOrigen: '', keyloopHoy: undefined, sesionInactividadHoras: 4, sesionVidaMaximaHoras: 14,
     confiarProxies: 0, residentesHabilitado: true, codigoModo: 'registro', whatsapp: null,
     recordatorios: { modo: 'apagado', plantillaVence: null, plantillaVenceConAdeudo: null, plantillaPlazo: null }, residenteSesion: { inactividadDias: 7, vidaMaximaDias: 30 },
-    pagosEnLinea: { modo: 'apagado', openpay: null, webhook: null },
+    pagosEnLinea: { modo: 'apagado', openpay: null, webhook: null, pagar: false },
   };
 
   it('con modo registro usa el registro', () => {
