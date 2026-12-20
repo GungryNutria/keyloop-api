@@ -399,7 +399,7 @@ export class SolicitudesService {
       });
     }
     // T-0 019: las devoluciones a la tarjeta de las suspensiones aprobadas.
-    const devoluciones: { id: string; solicitud_id: string; pago_id: string; ticket_id: string; folio: string; monto: string; sugerido: string; estado: DevolucionEnLineaSolicitudDto['estado']; motivo: string | null; creado_en: Date; hecha_en: Date | null }[] =
+    const devoluciones: { id: string; solicitud_id: string; pago_id: string; ticket_id: string; folio: string | null; monto: string; sugerido: string; estado: DevolucionEnLineaSolicitudDto['estado']; motivo: string | null; creado_en: Date; hecha_en: Date | null }[] =
       suspensiones.some((f) => f.estado === 'aprobada')
         ? await this.m.query(
           `SELECT d.id, d.solicitud_id, d.pago_id, d.ticket_id, k.folio::text AS folio, d.monto_centavos::text AS monto, d.sugerido_centavos::text AS sugerido, d.estado, d.motivo,
@@ -410,7 +410,7 @@ export class SolicitudesService {
         : [];
     const devolucionesDe = (f: Solicitud): DevolucionEnLineaSolicitudDto[] =>
       devoluciones.filter((d) => d.solicitud_id === f.id).map((d) => ({
-        id: d.id, pagoId: d.pago_id, ticketId: d.ticket_id, ticketFolio: Number(d.folio), montoCentavos: Number(d.monto), sugeridoCentavos: Number(d.sugerido), estado: d.estado, motivo: d.motivo,
+        id: d.id, pagoId: d.pago_id, ticketId: d.ticket_id, ticketFolio: d.folio === null ? null : Number(d.folio), montoCentavos: Number(d.monto), sugeridoCentavos: Number(d.sugerido), estado: d.estado, motivo: d.motivo,
         en: d.creado_en.toISOString(), hechaEn: d.hecha_en?.toISOString() ?? null,
       }));
     const reembolso = (f: Solicitud): SolicitudDto['reembolso'] => {

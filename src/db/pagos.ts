@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import type { SesionResidente } from '../comun/sesion';
 import { transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type TipoAlertaPago } from '../core/pago-en-linea';
-import type { CargoEnLinea, MotivoRetenido } from '../core/reembolso';
+import { motivoRetenido, type CargoEnLinea } from '../core/reembolso';
 import { conContexto } from './contexto';
 import { ContextoSolicitud } from './contexto-solicitud';
 import { candadoDeSesion } from './tarea';
@@ -493,9 +493,8 @@ export class PagosDb {
       [privadaId, ticketIds],
     );
     return filas.map((f) => {
-      // El primer motivo que aplique, en el orden de `MotivoRetenido`.
-      const motivoRetenido: MotivoRetenido | null = f.contracargo ? 'contracargo' : f.fuera ? 'reembolsado_fuera' : f.retenida ? 'devolucion_retenida' : f.estado !== 'aplicado' ? 'pago_no_aplicado' : null;
-      return { ticketId: f.ticket_id, pagoId: f.id, totalCentavos: Number(f.total), devueltoCentavos: Number(f.devuelto), retenido: motivoRetenido !== null, motivoRetenido };
+      const motivo = motivoRetenido(f);
+      return { ticketId: f.ticket_id, pagoId: f.id, totalCentavos: Number(f.total), devueltoCentavos: Number(f.devuelto), retenido: motivo !== null, motivoRetenido: motivo };
     });
   }
 

@@ -195,6 +195,19 @@ export interface CargoEnLinea {
 export type MotivoRetenido = 'contracargo' | 'reembolsado_fuera' | 'devolucion_retenida' | 'pago_no_aplicado';
 export const MOTIVOS_RETENIDO: readonly MotivoRetenido[] = ['contracargo', 'reembolsado_fuera', 'devolucion_retenida', 'pago_no_aplicado'];
 
+/**
+ * Por qué un cargo en línea está retenido, a partir de sus banderas (`PagosDb.cargosEnLinea`): gana el primero que aplique en el orden de
+ * `MOTIVOS_RETENIDO` (una alerta `CONTRACARGO`, una `REEMBOLSADO_FUERA`, una devolución previa retenida, el pago no `aplicado`); nulo si
+ * ninguno.
+ */
+export function motivoRetenido(f: { contracargo: boolean; fuera: boolean; retenida: boolean; estado: string }): MotivoRetenido | null {
+  if (f.contracargo) return 'contracargo';
+  if (f.fuera) return 'reembolsado_fuera';
+  if (f.retenida) return 'devolucion_retenida';
+  if (f.estado !== 'aplicado') return 'pago_no_aplicado';
+  return null;
+}
+
 export interface DesglosePartido extends DesgloseReembolso {
   metodo: Metodo;
   /** Solo en `en_linea`: la parte no se devuelve por el sistema (vale 0 en `enLineaCentavos`). */

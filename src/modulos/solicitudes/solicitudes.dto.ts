@@ -120,8 +120,8 @@ export class DevolucionEnLineaSolicitudDto {
   id!: string;
   pagoId!: string;
   ticketId!: string;
-  /** El folio del ticket en línea del que sale la devolución. */
-  ticketFolio!: number;
+  /** El folio del ticket en línea del que sale la devolución (nulo si la base no lo da: nunca se inventa un 0). */
+  ticketFolio!: number | null;
   montoCentavos!: number;
   /** El tope de ese cargo al aprobar. */
   sugeridoCentavos!: number;
