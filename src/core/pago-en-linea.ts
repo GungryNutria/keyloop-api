@@ -240,6 +240,14 @@ export function barridoAtrasado(ultimaCorrida: Date | null, ahora: Date): boolea
  *   perder un contracargo cuesta más que una alerta de más; el webhook exige el Basic de Openpay);
  * - cualquier otro ⇒ nada.
  */
+/**
+ * ¿Este webhook amerita revisar un pago ya `aplicado` (T-4, S25 y Q5)? Solo un reembolso (`charge.refunded`) o un contracargo
+ * (`chargeback.*`): los reenvíos de `charge.succeeded` y cualquier otro tipo siguen sin consultar a Openpay (T-3, AC-9).
+ */
+export function eventoRevisaAplicado(evento: string | null): boolean {
+  return evento === 'charge.refunded' || !!evento?.startsWith('chargeback.');
+}
+
 export function alertaDeAplicado(c: Pick<CargoVisto, 'estado' | 'reembolsado'>, evento: string | null): { tipo: 'REEMBOLSADO_FUERA' | 'CONTRACARGO'; variante: string } | null {
   if (c.reembolsado || c.estado === 'refunded') return { tipo: 'REEMBOLSADO_FUERA', variante: '' };
   if (c.estado.startsWith('chargeback')) return { tipo: 'CONTRACARGO', variante: c.estado };

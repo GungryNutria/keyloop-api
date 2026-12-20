@@ -261,7 +261,13 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
       expect(u.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'REEMBOLSADO_FUERA' });
     });
 
-    it('S25: el regreso y el barrido no consultan un aplicado (solo el webhook); un aplicado sin novedad no lleva alerta', async () => {
+    it('S25: el regreso, el barrido y un reenvío de charge.succeeded no consultan un aplicado (T-3, AC-9); un aplicado sin novedad no lleva alerta', async () => {
+      for (const evento of ['charge.succeeded', null, 'charge.created']) {
+        const t = armar(aplicado);
+        t.f.remotos.set('tr1', cargoRemoto({ estado: 'refunded', reembolsado: true }));
+        expect([evento, await t.s.confirmar(ctxPago, 'webhook', evento)]).toEqual([evento, 'sin_cambio']);
+        expect([evento, t.orden, t.db.marcarConsultado.mock.calls.length, t.db.alertar.mock.calls.length]).toEqual([evento, [], 0, 0]);
+      }
       for (const origen of ['regreso', 'barrido'] as const) {
         const t = armar(aplicado);
         t.f.remotos.set('tr1', cargoRemoto({ estado: 'refunded', reembolsado: true }));
@@ -270,7 +276,7 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
       }
       const t = armar(aplicado);
       t.f.remotos.set('tr1', cargoRemoto());
-      expect(await t.s.confirmar(ctxPago, 'webhook', 'charge.succeeded')).toBe('sin_cambio');
+      expect(await t.s.confirmar(ctxPago, 'webhook', 'charge.refunded')).toBe('sin_cambio');
       expect([t.orden, t.db.alertar.mock.calls.length, t.eventos.length]).toEqual([['consultar:tr1'], 0, 0]);
     });
 

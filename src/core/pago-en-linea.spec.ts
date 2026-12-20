@@ -1,6 +1,6 @@
 import {
   BARRIDO, centavosDeImporte, decidirConfirmacion, esperaReembolsoMin, FRENO_CONSULTA_S, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, type CargoVisto,
-  ALERTAS_PAGO, alertaDeAplicado, barridoAtrasado, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+  ALERTAS_PAGO, alertaDeAplicado, barridoAtrasado, eventoRevisaAplicado, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
 /** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
@@ -237,5 +237,14 @@ describe('pago en línea: alertas (T-4, S19, S25, Q5)', () => {
       [c('cancelled'), null, null],
     ];
     for (const [cargo, evento, esperado] of casos) expect([cargo, evento, alertaDeAplicado(cargo, evento)]).toEqual([cargo, evento, esperado]);
+  });
+
+  it('solo un webhook de reembolso o de contracargo revisa un aplicado; los reenvíos de charge.succeeded no (T-3, AC-9)', () => {
+    const casos: [string | null, boolean][] = [
+      ['charge.refunded', true], ['chargeback.created', true], ['chargeback.rejected', true], ['chargeback.accepted', true],
+      ['charge.succeeded', false], ['charge.created', false], ['charge.failed', false], ['charge.cancelled', false], ['chargeback', false],
+      ['verification', false], ['', false], [null, false],
+    ];
+    for (const [evento, esperado] of casos) expect([evento, eventoRevisaAplicado(evento)]).toEqual([evento, esperado]);
   });
 });

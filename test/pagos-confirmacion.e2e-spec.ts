@@ -113,7 +113,7 @@ describe('pago en línea: webhook y confirmación (spec 020 F2, T-3)', () => {
     expect(await p.ticketsDe(id)).toEqual([]);
     expect(await p.pago(id)).toMatchObject({ estado: 'reembolsado', motivo: 'MONTO_DISTINTO', reembolso_id: `trr${cargo.id}`, reembolso_intentos: 0, ticket_id: null });
     expect(f.reembolsos.filter((r) => r.cargoId === cargo.id)).toEqual([{ cargoId: cargo.id, descripcion: 'Reembolso de pago Keyloop' }]);
-    expect((await p.bitacoraDe(id)).map((b) => [b.accion, b.autor_sistema, b.despues.motivo ?? null])).toEqual([['crear', null, null], ['no_aplica', 'pasarela', 'MONTO_DISTINTO'], ['reembolsar', 'pasarela', null]]);
+    expect((await p.bitacoraDe(id)).map((b) => [b.accion, b.autor_sistema, b.despues.motivo ?? null])).toEqual([['crear', null, null], ['no_aplica', 'pasarela', 'MONTO_DISTINTO'], ['alerta', 'pasarela', null], ['reembolsar', 'pasarela', null]]);
   });
 
   it('S22: moneda distinta (o un cargo de otra orden): 0 tickets, CARGO_DISTINTO y reembolso', async () => {

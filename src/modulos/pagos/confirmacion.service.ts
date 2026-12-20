@@ -3,7 +3,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsultado, type PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
-import { alertaDeAplicado, decidirConfirmacion, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, urlDePagoValida } from '../../core/pago-en-linea';
+import { alertaDeAplicado, decidirConfirmacion, eventoRevisaAplicado, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, urlDePagoValida } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb, type NuevaAlerta, type PagoAConfirmar, type UbicacionPago } from '../../db/pagos';
@@ -102,7 +102,7 @@ export class ConfirmacionPagos {
     // (A)
     const a = await this.db.comoPasarela(ctx, async (m): Promise<PagoAConfirmar | 'sin_cambio' | 'en_espera'> => {
       const p = await this.db.paraConfirmar(m, u.pagoId);
-      if (!p || !porConfirmar(p, origen)) return 'sin_cambio';
+      if (!p || !porConfirmar(p, origen, evento)) return 'sin_cambio';
       // B2 (review #92): el reintento de un reembolso se decide aquí, bajo el FOR UPDATE y con la hora de la base, nunca con la foto del
       // listado del barrido: quien pasó el pago a `por_reembolsar` puede tener su /refund en vuelo, y la espera lo cubre.
       if (p.estado === 'por_reembolsar' && !tocaReembolso(p.reembolsoIntentos, p.actualizadoEn, p.ahora)) return 'en_espera';
@@ -283,12 +283,12 @@ export class ConfirmacionPagos {
 /**
  * ¿La confirmación tiene algo que hacer con este pago? `pendiente` y `expirado` siempre (el regreso y el webhook también). `creando`
  * (buscar el cargo por `order_id`) y `por_reembolsar` (reintentar) solo el barrido: un `creando` puede tener su POST todavía en curso, y el
- * reembolso recién marcado ya lo hizo quien lo marcó. `aplicado` solo el webhook (T-4, S25 y Q5: un reembolso desde el dashboard o un
- * contracargo llegan como `charge.refunded` o `chargeback.*`); el regreso y el barrido no consultan los aplicados.
+ * reembolso recién marcado ya lo hizo quien lo marcó. `aplicado` solo un webhook `charge.refunded` o `chargeback.*` (T-4, S25 y Q5: un
+ * reembolso desde el dashboard o un contracargo); el regreso, el barrido y los reenvíos de `charge.succeeded` no consultan los aplicados.
  */
-function porConfirmar(p: PagoAConfirmar, origen: OrigenConfirmacion): boolean {
+function porConfirmar(p: PagoAConfirmar, origen: OrigenConfirmacion, evento: string | null): boolean {
   if (p.estado === 'pendiente' || p.estado === 'expirado') return true;
-  if (p.estado === 'aplicado') return origen === 'webhook';
+  if (p.estado === 'aplicado') return origen === 'webhook' && eventoRevisaAplicado(evento);
   return origen === 'barrido' && (p.estado === 'creando' || p.estado === 'por_reembolsar');
 }
 

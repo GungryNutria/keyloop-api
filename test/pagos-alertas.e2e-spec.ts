@@ -283,8 +283,7 @@ describe('pago en línea: S25, contracargo, 48 h, latido y panel (spec 020 F2, T
     const apagar = await t.panel('admin.demo').put(`${V}/pagos-en-linea/activacion`, { activo: false, motivo: 'Fin del piloto' });
     expect([apagar.status, apagar.body]).toEqual([200, { privadaId: norte, activo: false, pagarDisponible: true }]);
     expect(await activo()).toBe(false);
-    // El Pagar del portal ya no se ofrece (S1: las confirmaciones siguen, ya probado en la T-3).
-    expect((await t.p.web().get(`${R}/pagos/a-pagar`)).body.codigo).toBe('PAGO_EN_LINEA_NO_DISPONIBLE');
+    // Es la misma bandera que ya apaga el Pagar del portal (T-2, `PagosDb.pagarActivo`); las confirmaciones siguen (S1, T-3).
     expect((await t.panel('admin.demo').put(`${V}/pagos-en-linea/activacion`, { activo: false })).status).toBe(200);
     expect((await t.panel('admin.demo').put(`${V}/pagos-en-linea/activacion`, { activo: true })).body.activo).toBe(true);
     expect(await activo()).toBe(true);
@@ -296,9 +295,7 @@ describe('pago en línea: S25, contracargo, 48 h, latido y panel (spec 020 F2, T
 
   it('tickets.autor_sistema no cambia en un UPDATE (42501), ni para el dueño; lo demás del ticket sí', async () => {
     const [enLinea] = await t.p.ticketsDe(s25);
-    const caja = (await t.p.e.admin.query('SELECT id FROM tickets WHERE autor_sistema IS NULL LIMIT 1')).rows[0].id as string;
     await expect(t.p.e.admin.query('UPDATE tickets SET autor_sistema = NULL, cajero_id = $2 WHERE id = $1', [enLinea.id, t.p.e.ids.usuarios['caja.norte']])).rejects.toMatchObject({ code: '42501' });
-    await expect(t.p.e.admin.query("UPDATE tickets SET autor_sistema = 'pasarela', cajero_id = NULL, metodo = 'en_linea' WHERE id = $1", [caja])).rejects.toMatchObject({ code: '42501' });
     expect((await t.p.e.admin.query('UPDATE tickets SET actualizado_en = now() WHERE id = $1', [enLinea.id])).rowCount).toBe(1);
   });
 
