@@ -499,7 +499,9 @@ export class SolicitudesService {
     const datos = { motivo: sol.motivo };
     const objetivo: ObjetivoReembolso = sol.tagId ? { tagId: sol.tagId } : { unidadId: sol.unidadId as string };
     const enLinea = await this.idsTickets(objetivo, true);
-    const bloqueados = enLinea.length > 0 ? await this.contexto.ejecutarAutorSistema(this.m, this.pasarela(), () => this.pagos.bloquearPagosDeTickets(this.m, this.privadaId, enLinea)) : [];
+    // `m` y la privada se leen antes: dentro del rol `pasarela` no hay sesión del panel (`sesion()` truena).
+    const { m, privadaId } = { m: this.m, privadaId: this.privadaId };
+    const bloqueados = enLinea.length > 0 ? await this.contexto.ejecutarAutorSistema(m, this.pasarela(), () => this.pagos.bloquearPagosDeTickets(m, privadaId, enLinea)) : [];
     if ('tagId' in objetivo) {
       const b = await bloquearSuspensionTag(this.m, this.privadaId, this.config, objetivo.tagId, 'suspender', datos);
       await this.reembolsar(sol, objetivo, await this.sugerido(objetivo, b.tag.pagadoHasta, b.h, bloqueados), decision, `Suspensión del TAG ${b.tag.numero}`, quien);
@@ -558,11 +560,13 @@ export class SolicitudesService {
   private async devolverEnLinea(sol: Solicitud, sugerido: SugeridoPartido, monto: number): Promise<void> {
     const s = this.contexto.sesion();
     const reparto = repartirEnLinea(sugerido, monto);
-    const ids = await this.contexto.ejecutarAutorSistema(this.m, this.pasarela(), async () => {
+    // Como en `aprobarSuspension`: dentro del rol `pasarela` no hay sesión del panel.
+    const { m, privadaId } = { m: this.m, privadaId: this.privadaId };
+    const ids = await this.contexto.ejecutarAutorSistema(m, this.pasarela(), async () => {
       const hechas: string[] = [];
       for (const d of reparto) {
-        hechas.push(await this.pagos.insertarDevolucion(this.m, {
-          empresaId: s.empresaId as string, privadaId: this.privadaId, solicitudId: sol.id, pagoId: d.pagoId, ticketId: d.ticketId, montoCentavos: d.montoCentavos,
+        hechas.push(await this.pagos.insertarDevolucion(m, {
+          empresaId: s.empresaId as string, privadaId, solicitudId: sol.id, pagoId: d.pagoId, ticketId: d.ticketId, montoCentavos: d.montoCentavos,
           sugeridoCentavos: d.sugeridoCentavos, solicitadoPor: sol.solicitadaPor, autorizoPor: s.usuarioId,
         }));
       }
