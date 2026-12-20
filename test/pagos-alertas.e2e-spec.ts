@@ -1,4 +1,5 @@
 import { Client } from 'pg';
+import { CORREOS_F1R } from '../src/db/semillas-f1r';
 import { entrar } from './arnes';
 import { openpayFalso } from './openpay-falso';
 import { R, piezas } from './pagos-piezas';
@@ -258,13 +259,10 @@ describe('pago en línea: S25, contracargo, 48 h, latido y panel (spec 020 F2, T
     // S16: nada de la tarjeta (el webhook del falso trae card_number y holder_name), ni la IP del residente, ni la URL del formulario.
     const texto = JSON.stringify(todo.body);
     for (const prohibido of ['411111', 'card_number', 'holder_name', '198.51.100.60', 'card_capture', 'ipCliente', 'urlPago', 'borrador']) expect([prohibido, texto.includes(prohibido)]).toEqual([prohibido, false]);
-    // Tampoco la IP ni el correo bajo cualquier clave (mutante 4 del tester), ni el correo sembrado de María (su titular y su cuenta).
-    const { rows: [{ titular, cuenta }] } = await t.p.e.admin.query(
-      'SELECT t.correo AS titular, c.correo AS cuenta FROM pagos_en_linea p JOIN titulares t ON t.id = p.titular_id LEFT JOIN cuentas_residente c ON c.id = p.creado_por_cuenta WHERE p.id = $1',
-      [s25],
-    );
-    expect(typeof cuenta === 'string' && cuenta.includes('@')).toBe(true);
-    for (const prohibido of ['"ip"', '"ip_cliente"', '"correo"', '"email"', cuenta, ...(titular ? [titular] : [])]) expect([prohibido, texto.toLowerCase().includes(String(prohibido).toLowerCase())]).toEqual([prohibido, false]);
+    // Tampoco la IP ni el correo bajo cualquier clave (mutante 4 del tester), ni el correo sembrado de María (su titular) ni su celular.
+    const { rows: [{ correo, celular }] } = await t.p.e.admin.query('SELECT t.correo, t.celular FROM pagos_en_linea p JOIN titulares t ON t.id = p.titular_id WHERE p.id = $1', [s25]);
+    expect([correo, CORREOS_F1R.maria]).toEqual([CORREOS_F1R.maria, CORREOS_F1R.maria]);
+    for (const prohibido of ['"ip"', '"ip_cliente"', '"correo"', '"email"', '"celular"', CORREOS_F1R.maria, ...(typeof celular === 'string' ? [celular] : [])]) expect([prohibido, texto.toLowerCase().includes(String(prohibido).toLowerCase())]).toEqual([prohibido, false]);
 
     const conAlerta = (await t.panel('super.norte').get(`${V}/pagos-en-linea?conAlerta=true`)).body;
     expect(conAlerta.items.length).toBe(2);
