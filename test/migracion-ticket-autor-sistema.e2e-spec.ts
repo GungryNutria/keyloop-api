@@ -3,6 +3,7 @@ import type { QueryRunner } from 'typeorm';
 import { TicketAutorSistema1797276800000 } from '../src/db/migraciones/1797276800000-ticket-autor-sistema';
 import { PagosEnLinea1797276900000 } from '../src/db/migraciones/1797276900000-pagos-en-linea';
 import { PagosTerminos1797277200000 } from '../src/db/migraciones/1797277200000-pagos-terminos';
+import { PagosAlertas1797277300000 } from '../src/db/migraciones/1797277300000-pagos-alertas';
 import { baseAislada, idsF1 } from './arnes';
 
 /**
@@ -19,6 +20,8 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   const siguiente = new PagosEnLinea1797276900000();
   /** T-2b: su política usa `app_es_pasarela()`, que borra el `down` de la T-2: se revierte antes que ella. */
   const terminos = new PagosTerminos1797277200000();
+  /** T-4: su trigger usa `tickets.autor_sistema` y sus alertas apuntan a `pagos_en_linea`: se revierte antes que todas. */
+  const alertas = new PagosAlertas1797277300000();
   const { empresas, privadas, titulares } = idsF1();
 
   const estado = async () => ({
@@ -49,6 +52,7 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   const downCon = async (sembrar: () => Promise<unknown>) => {
     await db.query('BEGIN');
     try {
+      await alertas.down(qr());
       await terminos.down(qr());
       await siguiente.down(qr());
       await force(false);
@@ -90,6 +94,7 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   it('sin datos de la pasarela, down regresa al esquema anterior y up lo deja igual que antes (idempotente)', async () => {
     await db.query('BEGIN');
     try {
+      await alertas.down(qr());
       await terminos.down(qr());
       await siguiente.down(qr());
       const antes = await estado();

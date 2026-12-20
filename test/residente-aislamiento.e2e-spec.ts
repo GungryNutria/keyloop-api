@@ -85,6 +85,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
       'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos',
       'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
+      'pagos_en_linea_alertas', 'pagos_barrido_latido',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);

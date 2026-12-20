@@ -67,6 +67,9 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'reporte.proyeccion': ['get', `${V}/proyecciones/historial`],
     // Spec 021: el resumen de avisos por WhatsApp (sin escribir nada). El cajero recibe 403.
     'recordatorios.ver': ['get', `${V}/recordatorios/resumen`],
+    // Spec 020 F2 (T-4): la lista de pagos en línea (sin escribir nada) y resolver una alerta que no existe (404 sin escribir). El cajero, 403.
+    'pago.ver': ['get', `${V}/pagos-en-linea`],
+    'pago.resolverAlerta': ['post', `${V}/pagos-en-linea/alertas/00000000-0000-4000-8000-000000000001/resolver`, { motivo: 'Revisado' }],
   };
 
   it('AC-56: cada ruta existente se permite o se rechaza exactamente como dice la matriz, para los 3 roles', async () => {

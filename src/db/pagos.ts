@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import type { SesionResidente } from '../comun/sesion';
-import { transicion, type EstadoPago, type EventoPago } from '../core/pago-en-linea';
+import { transicion, type EstadoPago, type EventoPago, type TipoAlertaPago } from '../core/pago-en-linea';
 import { conContexto } from './contexto';
 import { ContextoSolicitud } from './contexto-solicitud';
 import { candadoDeSesion } from './tarea';
@@ -84,6 +84,21 @@ export interface PagoPorConciliar extends UbicacionPago {
   estado: EstadoPago;
   reembolsoIntentos: number;
   actualizadoEn: Date;
+}
+
+/** T-4: un pago quieto más de lo debido (`pagos_sin_conciliar`), para su alerta `SIN_CONCILIAR`. */
+export interface PagoSinConciliar extends UbicacionPago {
+  estado: EstadoPago;
+}
+
+/** T-4: una alerta nueva del pago (`PagosDb.alertar`). `detalle`: solo códigos, estados, montos e ids; nunca datos de la tarjeta ni personales. */
+export interface NuevaAlerta {
+  empresaId: string;
+  privadaId: string;
+  pagoId: string;
+  tipo: TipoAlertaPago;
+  variante?: string;
+  detalle?: Record<string, unknown>;
 }
 
 /** El pago bajo FOR UPDATE, con lo que necesita la confirmación (T-3). */
@@ -254,7 +269,8 @@ export class PagosDb {
 
   /**
    * Mueve el pago con `evento` (`core/pago-en-linea.ts#transicion`, que truena si el paso no existe) bajo FOR UPDATE, y fija
-   * `actualizado_en` a mano (no hay trigger).
+   * `actualizado_en` a mano (no hay trigger). `estado_desde` (T-4) cambia solo si cambia el estado (`expirado --cargo_creado--> expirado`
+   * y los reintentos de reembolso no lo mueven).
    */
   async pasar(m: EntityManager, id: string, evento: EventoPago, cambios: CambiosPago = {}): Promise<PagoEnLinea> {
     const [actual]: { estado: EstadoPago }[] = await m.query('SELECT estado FROM pagos_en_linea WHERE id = $1 FOR UPDATE', [id]);
@@ -268,7 +284,8 @@ export class PagosDb {
          reembolso_id = CASE WHEN $13 THEN $14 ELSE reembolso_id END,
          reembolso_error = CASE WHEN $15 THEN $16 WHEN $13 THEN NULL ELSE reembolso_error END,
          reembolso_intentos = reembolso_intentos + CASE WHEN $15 THEN 1 ELSE 0 END,
-         reembolsado_en = CASE WHEN $2::text = 'reembolsado' THEN COALESCE(reembolsado_en, now()) ELSE reembolsado_en END, actualizado_en = now()
+         reembolsado_en = CASE WHEN $2::text = 'reembolsado' THEN COALESCE(reembolsado_en, now()) ELSE reembolsado_en END,
+         estado_desde = CASE WHEN estado IS DISTINCT FROM $2::text THEN now() ELSE estado_desde END, actualizado_en = now()
        WHERE id = $1 RETURNING ${COLUMNAS}`,
       [
         id, estado, cambios.cargoId ?? null, fijar('urlPago'), cambios.urlPago ?? null, fijar('motivo'), cambios.motivo ?? null, cambios.ticketId ?? null,
@@ -322,6 +339,58 @@ export class PagosDb {
       "INSERT INTO bitacora (empresa_id, privada_id, usuario_id, autor_sistema, entidad, entidad_id, accion, despues) VALUES ($1, $2, NULL, 'pasarela', 'pago', $3, $4, $5)",
       [p.empresaId, p.privadaId, p.pagoId, p.accion, JSON.stringify(p.despues)],
     );
+  }
+
+  /**
+   * T-4 (S19): crea la alerta si el pago no tenía ya una de ese tipo y variante (`pagos_en_linea_alertas_uq`; resuelta o no) y la deja en
+   * la bitácora (`pago`/`alerta`, firmada por la pasarela). Solo con el rol `pasarela` (la política `pasarela_insert`). Devuelve si la creó.
+   */
+  async alertar(m: EntityManager, a: NuevaAlerta): Promise<boolean> {
+    const variante = a.variante ?? '';
+    const filas: { id: string }[] = await m.query(
+      `INSERT INTO pagos_en_linea_alertas (empresa_id, privada_id, pago_id, tipo, variante, detalle) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (pago_id, tipo, variante) DO NOTHING RETURNING id`,
+      [a.empresaId, a.privadaId, a.pagoId, a.tipo, variante, JSON.stringify(a.detalle ?? {})],
+    );
+    if (filas.length === 0) return false;
+    await this.bitacoraSistema(m, { empresaId: a.empresaId, privadaId: a.privadaId, pagoId: a.pagoId, accion: 'alerta', despues: { alertaId: filas[0].id, tipo: a.tipo, variante: variante || null, ...a.detalle } });
+    return true;
+  }
+
+  /** T-4: los pagos quietos más de `horas` en `creando`, `pendiente` o `por_reembolsar` sin su alerta `SIN_CONCILIAR` (todas las privadas). */
+  async sinConciliar(horas: number): Promise<PagoSinConciliar[]> {
+    const filas: { pago_id: string; empresa_id: string; privada_id: string; estado: EstadoPago }[] = await this.ds.query('SELECT * FROM pagos_sin_conciliar($1)', [horas]);
+    return filas.map((f) => ({ pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id, estado: f.estado }));
+  }
+
+  /**
+   * T-4: la alerta `SIN_CONCILIAR` de un pago, si bajo su FOR UPDATE sigue quieto más de `horas` en un estado de `ESTADOS_SIN_CONCILIAR`
+   * (lo pudo mover una confirmación entre el listado y este tramo). Devuelve si la creó.
+   */
+  async alertarSinConciliar(m: EntityManager, u: UbicacionPago, horas: number, estados: readonly EstadoPago[]): Promise<boolean> {
+    const [f]: { estado: EstadoPago; estado_desde: Date; viejo: boolean }[] = await m.query(
+      'SELECT estado, estado_desde, estado_desde < now() - make_interval(hours => $2) AS viejo FROM pagos_en_linea WHERE id = $1 FOR UPDATE',
+      [u.pagoId, horas],
+    );
+    if (!f?.viejo || !estados.includes(f.estado)) return false;
+    return this.alertar(m, { ...u, tipo: 'SIN_CONCILIAR', detalle: { estado: f.estado, desde: f.estado_desde.toISOString() } });
+  }
+
+  /** T-4 (S19): el latido del barrido, al terminar cada corrida completa (sin transacción ni privada: `pagos_barrido_latir`). */
+  async latir(resumen: Record<string, number>): Promise<void> {
+    await this.ds.query('SELECT pagos_barrido_latir($1)', [JSON.stringify(resumen)]);
+  }
+
+  /**
+   * T-4 (Q4): el pago en línea de un ticket, FOR UPDATE (con el rol `pasarela`). La anulación lo toma antes que la privada: ningún candado
+   * de `pagos_en_linea` va después de la privada, el titular, la casa o los TAGs (orden de candados del pago en línea en `AGENTS.md`).
+   */
+  async paraAnular(m: EntityManager, ticketId: string): Promise<{ id: string; estado: EstadoPago; totalCentavos: number; cargoId: string | null } | null> {
+    const [f]: { id: string; estado: EstadoPago; total_centavos: string; cargo_id: string | null }[] = await m.query(
+      'SELECT id, estado, total_centavos::text AS total_centavos, cargo_id FROM pagos_en_linea WHERE ticket_id = $1 FOR UPDATE',
+      [ticketId],
+    );
+    return f ? { id: f.id, estado: f.estado, totalCentavos: Number(f.total_centavos), cargoId: f.cargo_id } : null;
   }
 
   /** La bitácora del intento, firmada por la cuenta del residente (`bitacora_autor_ck`). */

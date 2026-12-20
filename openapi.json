@@ -3805,6 +3805,168 @@
           "Pasarela"
         ]
       }
+    },
+    "/api/v1/pagos-en-linea": {
+      "get": {
+        "operationId": "PagosPanelController_listar_v1",
+        "parameters": [
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "creando",
+                "pendiente",
+                "expirado",
+                "aplicado",
+                "por_reembolsar",
+                "reembolsado",
+                "rechazado"
+              ]
+            }
+          },
+          {
+            "name": "privadaId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "desde",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasta",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "conAlerta",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaPagosEnLineaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PagosPanel"
+        ]
+      }
+    },
+    "/api/v1/pagos-en-linea/alertas/{id}/resolver": {
+      "post": {
+        "operationId": "PagosPanelController_resolver_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolverAlertaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertaPagoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PagosPanel"
+        ]
+      }
+    },
+    "/api/v1/pagos-en-linea/activacion": {
+      "put": {
+        "operationId": "PagosPanelController_activar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivacionPagosEnLineaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivacionPagosEnLineaRespuestaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PagosPanel"
+        ]
+      }
     }
   },
   "info": {
@@ -12000,6 +12162,357 @@
           "ivaCentavos",
           "totalCentavos",
           "pagoEnCurso"
+        ]
+      },
+      "EstadoBarridoDto": {
+        "type": "object",
+        "properties": {
+          "ultimaCorridaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "atrasado": {
+            "type": "boolean"
+          },
+          "umbralMin": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ultimaCorridaEn",
+          "atrasado",
+          "umbralMin"
+        ]
+      },
+      "PrivadaPagosEnLineaDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "activo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "privadaId",
+          "nombre",
+          "activo"
+        ]
+      },
+      "TicketPagoPanelDto": {
+        "type": "object",
+        "properties": {
+          "estado": {
+            "enum": [
+              "vigente",
+              "anulado"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "estado",
+          "id",
+          "folio"
+        ]
+      },
+      "ReembolsoPagoPanelDto": {
+        "type": "object",
+        "properties": {
+          "intentos": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "reembolsadoEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "intentos",
+          "error",
+          "reembolsadoEn"
+        ]
+      },
+      "ResolucionAlertaDto": {
+        "type": "object",
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "usuarioId": {
+            "type": "string"
+          },
+          "usuarioNombre": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "en",
+          "usuarioId",
+          "usuarioNombre",
+          "motivo"
+        ]
+      },
+      "AlertaPagoDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "MONTO_DISTINTO",
+              "CARGO_DISTINTO",
+              "REEMBOLSO_FALLIDO",
+              "REEMBOLSADO_FUERA",
+              "CONTRACARGO",
+              "SIN_CONCILIAR",
+              "ATORADO",
+              "TICKET_ANULADO"
+            ],
+            "type": "string"
+          },
+          "detalle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "pagoId": {
+            "type": "string"
+          },
+          "privadaId": {
+            "type": "string"
+          },
+          "variante": {
+            "type": "string",
+            "nullable": true
+          },
+          "creadaEn": {
+            "type": "string"
+          },
+          "resolucion": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ResolucionAlertaDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tipo",
+          "detalle",
+          "id",
+          "pagoId",
+          "privadaId",
+          "variante",
+          "creadaEn",
+          "resolucion"
+        ]
+      },
+      "PagoPanelDto": {
+        "type": "object",
+        "properties": {
+          "estado": {
+            "enum": [
+              "creando",
+              "pendiente",
+              "expirado",
+              "aplicado",
+              "por_reembolsar",
+              "reembolsado",
+              "rechazado"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "privadaId": {
+            "type": "string"
+          },
+          "privadaNombre": {
+            "type": "string"
+          },
+          "titularId": {
+            "type": "string"
+          },
+          "titularNombre": {
+            "type": "string"
+          },
+          "unidadClave": {
+            "type": "string",
+            "nullable": true
+          },
+          "estadoDesde": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "periodo": {
+            "type": "string"
+          },
+          "cargoId": {
+            "type": "string",
+            "nullable": true
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          },
+          "ticket": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketPagoPanelDto"
+              }
+            ]
+          },
+          "reembolso": {
+            "$ref": "#/components/schemas/ReembolsoPagoPanelDto"
+          },
+          "creadoEn": {
+            "type": "string"
+          },
+          "actualizadoEn": {
+            "type": "string"
+          },
+          "alertas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertaPagoDto"
+            }
+          }
+        },
+        "required": [
+          "estado",
+          "id",
+          "privadaId",
+          "privadaNombre",
+          "titularId",
+          "titularNombre",
+          "unidadClave",
+          "estadoDesde",
+          "totalCentavos",
+          "periodo",
+          "cargoId",
+          "motivo",
+          "ticket",
+          "reembolso",
+          "creadoEn",
+          "actualizadoEn",
+          "alertas"
+        ]
+      },
+      "ListaPagosEnLineaDto": {
+        "type": "object",
+        "properties": {
+          "barrido": {
+            "$ref": "#/components/schemas/EstadoBarridoDto"
+          },
+          "pagarDisponible": {
+            "type": "boolean"
+          },
+          "privadas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivadaPagosEnLineaDto"
+            }
+          },
+          "alertasAbiertas": {
+            "type": "number"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PagoPanelDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "barrido",
+          "pagarDisponible",
+          "privadas",
+          "alertasAbiertas",
+          "items",
+          "total",
+          "pagina",
+          "tamano"
+        ]
+      },
+      "ResolverAlertaDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "motivo"
+        ]
+      },
+      "ActivacionPagosEnLineaDto": {
+        "type": "object",
+        "properties": {
+          "activo": {
+            "type": "boolean"
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "activo"
+        ]
+      },
+      "ActivacionPagosEnLineaRespuestaDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string"
+          },
+          "activo": {
+            "type": "boolean"
+          },
+          "pagarDisponible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "privadaId",
+          "activo",
+          "pagarDisponible"
         ]
       }
     }

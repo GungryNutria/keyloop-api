@@ -3,7 +3,7 @@ import { esMetodoCaja, METODOS, METODOS_CAJA, metodosDelCorte, validarConfigMeto
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(41);
+    expect(ACCIONES).toHaveLength(43);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -23,6 +23,11 @@ describe('matriz de permisos', () => {
 
   it('021: el resumen de avisos por WhatsApp es del supervisor y el administrador', () => {
     expect(ROLES.filter((r) => puede('recordatorios.ver', r))).toEqual(['supervisor', 'administrador']);
+  });
+
+  it('020 F2 (T-4): la lista de pagos en línea y la resolución de sus alertas son del supervisor y el administrador', () => {
+    expect(ROLES.filter((r) => puede('pago.ver', r))).toEqual(['supervisor', 'administrador']);
+    expect(ROLES.filter((r) => puede('pago.resolverAlerta', r))).toEqual(['supervisor', 'administrador']);
   });
 
   it('021: el consentimiento de avisos por WhatsApp lo marcan los tres roles', () => {

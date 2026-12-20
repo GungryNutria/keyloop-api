@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Headers, HttpCode, Ip, Module, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Ip, Module, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiBasicAuth, ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse } from '@nestjs/swagger';
 import type { Config } from '../../comun/config';
-import { Pasarela, Residente, SesionDeResidente, SinTransaccion } from '../../comun/decoradores';
+import { Pasarela, Permiso, Residente, SesionDeResidente, SinTransaccion } from '../../comun/decoradores';
 import { PASARELA_PAGOS, pasarelaOpenpay, type PasarelaPagos } from '../../comun/openpay';
 import type { SesionResidente } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
@@ -10,6 +10,8 @@ import { APagarDto, CrearPagoEnLineaDto, PagoEnLineaDto } from './pagos-en-linea
 import { BarridoPagos } from './barrido';
 import { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService } from './pagos-en-linea.service';
+import { ActivacionPagosEnLineaDto, ActivacionPagosEnLineaRespuestaDto, AlertaPagoDto, ConsultaPagosEnLineaDto, ListaPagosEnLineaDto, ResolverAlertaDto } from './pagos-panel.dto';
+import { PagosPanelService } from './pagos-panel.service';
 
 /**
  * Pago en línea con tarjeta del portal del residente (spec 020 F2, T-2): `@SinTransaccion()`, porque el Pagar llama a Openpay por HTTP y
@@ -82,10 +84,52 @@ export class PasarelaController {
   }
 }
 
+/**
+ * La lista «Pagos en línea» del panel (spec 020 F2, T-4): supervisor y administrador (`pago.ver`; el cajero, 403). Sin datos de la tarjeta.
+ * Las alertas son solo para el panel: ninguna ruta del residente las expone.
+ */
+@Controller('pagos-en-linea')
+export class PagosPanelController {
+  constructor(private readonly panel: PagosPanelService) {}
+
+  /**
+   * Pagos en línea de las privadas de la sesión (o de `privadaId`), del más reciente al más viejo, con sus alertas, el latido del barrido
+   * (alerta «barrido caído» a los 45 min sin corrida) y el interruptor del Pagar de cada privada. Filtros: `estado`, `desde`/`hasta` (día
+   * local por `creadoEn`) y `conAlerta`. `privadaId` fuera de la sesión: 403 `SIN_PERMISO`.
+   */
+  @Get()
+  @Permiso('pago.ver')
+  @ApiOkResponse({ type: ListaPagosEnLineaDto })
+  listar(@Query() q: ConsultaPagosEnLineaDto): Promise<ListaPagosEnLineaDto> {
+    return this.panel.listar(q);
+  }
+
+  /**
+   * Resuelve a mano una alerta abierta con lo que se hizo (`motivo`, obligatorio). No mueve el pago ni el ticket; queda en la bitácora del
+   * pago. 404 `NO_ENCONTRADO` (no existe o es de otra privada), 409 `ALERTA_RESUELTA`.
+   */
+  @Post('alertas/:id/resolver')
+  @HttpCode(200)
+  @Permiso('pago.resolverAlerta')
+  @ApiOkResponse({ type: AlertaPagoDto })
+  resolver(@Param('id', ParseUUIDPipe) id: string, @Body() d: ResolverAlertaDto): Promise<AlertaPagoDto> {
+    return this.panel.resolver(id, d.motivo);
+  }
+
+  /** Enciende o apaga el Pagar del portal en la privada activa (piloto; solo el administrador). Nunca corta las confirmaciones (S1). Bitácora. */
+  @Put('activacion')
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: ActivacionPagosEnLineaRespuestaDto })
+  activar(@Body() d: ActivacionPagosEnLineaDto): Promise<ActivacionPagosEnLineaRespuestaDto> {
+    return this.panel.activar(d);
+  }
+}
+
 @Module({
   imports: [CobroModule],
-  controllers: [PagosEnLineaController, PasarelaController],
+  controllers: [PagosEnLineaController, PasarelaController, PagosPanelController],
   providers: [
+    PagosPanelService,
     PagosEnLineaService,
     ConfirmacionPagos,
     BarridoPagos,

@@ -184,13 +184,13 @@ export function tocaReembolso(intentos: number, desde: Date, ahora: Date): boole
 }
 
 /** Los motivos que la confirmación guarda tal cual (T-3) y que el residente ve con ese mismo código. */
-const MOTIVOS_PROPIOS = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSADO_FUERA', 'SIN_CARGO'] as const;
+const MOTIVOS_PROPIOS = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSADO_FUERA', 'SIN_CARGO', 'TICKET_ANULADO'] as const;
 
 /**
  * T-2b: por qué un pago no se aplicó, como código legible para el residente, a partir de `pagos_en_linea.motivo` (interno). Solo en
  * `por_reembolsar`, `reembolsado` y `rechazado`; nulo en los demás estados o sin motivo:
  * - `PAGO_YA_NO_APLICA:<codigo>` (el cobro ya no aplicaba al confirmar) → `<codigo>` (`MES_YA_PAGADO`, `TOTAL_CAMBIO`, `TAG_SUSPENDIDO`…);
- * - `MONTO_DISTINTO`, `CARGO_DISTINTO`, `REEMBOLSADO_FUERA` y `SIN_CARGO` → el mismo;
+ * - `MONTO_DISTINTO`, `CARGO_DISTINTO`, `REEMBOLSADO_FUERA`, `SIN_CARGO` y `TICKET_ANULADO` (T-4, Q4: la oficina anuló su ticket) → el mismo;
  * - `PASARELA:<detalle>` (Openpay o el banco no cobraron) → `PAGO_RECHAZADO`, sin el detalle técnico;
  * - cualquier otro → `OTRO`.
  */
@@ -201,4 +201,48 @@ export function motivoLegible(estado: EstadoPago, motivo: string | null): string
   if ((MOTIVOS_PROPIOS as readonly string[]).includes(motivo)) return motivo;
   if (motivo.startsWith('PASARELA:')) return 'PAGO_RECHAZADO';
   return 'OTRO';
+}
+
+/**
+ * T-4 (S19, §5.3 del análisis de seguridad): las alertas del pago en línea para supervisor y administrador. Nunca le llegan al residente.
+ * - `MONTO_DISTINTO` / `CARGO_DISTINTO`: lo cobrado no corresponde al pago (S22; se reembolsa solo). `CARGO_DISTINTO` con variante `id`:
+ *   Openpay devolvió otro cargo al consultar el nuestro (N2; no se toca nada);
+ * - `REEMBOLSO_FALLIDO`: el reembolso falló `REEMBOLSO_ALERTA_INTENTOS` veces o más (sin saldo en Openpay, 4001, o sin respuesta);
+ * - `REEMBOLSADO_FUERA`: un pago `aplicado` cuyo cargo se reembolsó en el dashboard de Openpay (S25). El ticket sigue vigente: la oficina
+ *   decide si lo anula;
+ * - `CONTRACARGO`: un pago `aplicado` con contracargo (Q5; variante: el estado del cargo o el tipo del webhook). Igual, no se toca solo;
+ * - `SIN_CONCILIAR`: un pago `creando`, `pendiente` o `por_reembolsar` que lleva más de `ALERTAS_PAGO.sinConciliarHoras` en ese estado
+ *   (fuera de la ventana del barrido o con el reembolso atorado): revisión manual;
+ * - `ATORADO` (N3): el barrido no pudo conciliar el pago por un error que no es de negocio (la base, un bug): el dinero puede estar cobrado
+ *   sin ticket ni reembolso;
+ * - `TICKET_ANULADO` (Q4): la oficina anuló el ticket de un pago en línea y el pago pasó a reembolsarse.
+ * Cada alerta se crea una sola vez por pago, tipo y variante, y la cierra a mano un supervisor o administrador, con motivo.
+ */
+export type TipoAlertaPago = 'MONTO_DISTINTO' | 'CARGO_DISTINTO' | 'REEMBOLSO_FALLIDO' | 'REEMBOLSADO_FUERA' | 'CONTRACARGO' | 'SIN_CONCILIAR' | 'ATORADO' | 'TICKET_ANULADO';
+export const TIPOS_ALERTA_PAGO: readonly TipoAlertaPago[] = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSO_FALLIDO', 'REEMBOLSADO_FUERA', 'CONTRACARGO', 'SIN_CONCILIAR', 'ATORADO', 'TICKET_ANULADO'];
+
+/** Umbrales de las alertas (S19, T-4): el barrido corre cada 15 min, así que 45 sin corrida son tres corridas perdidas. */
+export const ALERTAS_PAGO = { sinConciliarHoras: 48, latidoMaxMin: 45 } as const;
+
+/** Los estados que, quietos más de `sinConciliarHoras`, llevan la alerta `SIN_CONCILIAR`. */
+export const ESTADOS_SIN_CONCILIAR: readonly EstadoPago[] = ['creando', 'pendiente', 'por_reembolsar'];
+
+/** ¿El barrido dejó de correr? Sin ninguna corrida registrada, o la última hace más de `latidoMaxMin` minutos. Justo en el umbral, no. */
+export function barridoAtrasado(ultimaCorrida: Date | null, ahora: Date): boolean {
+  return ultimaCorrida === null || ahora.getTime() - ultimaCorrida.getTime() > ALERTAS_PAGO.latidoMaxMin * 60_000;
+}
+
+/**
+ * S25 y Q5: qué alerta lleva un pago `aplicado` según su cargo (el GET a Openpay). Nunca mueve el pago ni anula el ticket: la oficina decide.
+ * - reembolsado (`refunded` o con reembolso completado) ⇒ `REEMBOLSADO_FUERA`;
+ * - un estado de contracargo (`chargeback_*`) ⇒ `CONTRACARGO` con ese estado de variante;
+ * - un webhook `chargeback.*` cuyo GET todavía no lo refleja ⇒ `CONTRACARGO` con el tipo del webhook de variante (solo es una alerta:
+ *   perder un contracargo cuesta más que una alerta de más; el webhook exige el Basic de Openpay);
+ * - cualquier otro ⇒ nada.
+ */
+export function alertaDeAplicado(c: Pick<CargoVisto, 'estado' | 'reembolsado'>, evento: string | null): { tipo: 'REEMBOLSADO_FUERA' | 'CONTRACARGO'; variante: string } | null {
+  if (c.reembolsado || c.estado === 'refunded') return { tipo: 'REEMBOLSADO_FUERA', variante: '' };
+  if (c.estado.startsWith('chargeback')) return { tipo: 'CONTRACARGO', variante: c.estado };
+  if (evento?.startsWith('chargeback.')) return { tipo: 'CONTRACARGO', variante: evento };
+  return null;
 }

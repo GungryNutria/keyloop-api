@@ -9,7 +9,7 @@ import type { PagosDb } from '../../db/pagos';
 import type { CobroService } from '../cobro/cobro.service';
 import { openpayFalso } from '../../../test/openpay-falso';
 import { BarridoPagos } from './barrido';
-import { conflictoDeCobro, ConfirmacionPagos } from './confirmacion.service';
+import { codigoDeError, conflictoDeCobro, ConfirmacionPagos } from './confirmacion.service';
 
 const PAGO = '6f1c1a2e-0000-4000-8000-000000000001';
 /**
@@ -84,7 +84,7 @@ describe('confirmación del pago en línea: decisiones bajo el FOR UPDATE (revie
   };
   const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
   const armar = (pago: object) => {
-    const db = { comoPasarela: (_c: unknown, fn: (m: unknown) => unknown) => fn({}), paraConfirmar: jest.fn().mockResolvedValue(pago), marcarConsultado: jest.fn(), pasar: jest.fn() };
+    const db = { comoPasarela: (_c: unknown, fn: (m: unknown) => unknown) => fn({}), paraConfirmar: jest.fn().mockResolvedValue(pago), marcarConsultado: jest.fn(), pasar: jest.fn(), alertar: jest.fn() };
     const pasarela = { consultarCargo: jest.fn(), buscarCargoPorOrden: jest.fn(), reembolsar: jest.fn(), crearCargo: jest.fn() };
     const s = new ConfirmacionPagos(db as unknown as PagosDb, {} as ContextoSolicitud, {} as CobroService, pasarela as unknown as PasarelaPagos, config);
     return { s, db, pasarela };
@@ -130,6 +130,8 @@ describe('confirmación del pago en línea: decisiones bajo el FOR UPDATE (revie
     expect(await s.confirmar(u, 'barrido')).toBe('pasarela_fallo');
     expect([pasarela.reembolsar.mock.calls.length, db.pasar.mock.calls.length]).toEqual([0, 0]);
     expect(error.mock.calls[0][0]).toMatch(/ALERTA pago .*tr2.*tr1/);
+    // T-4: y queda la alerta para el panel.
+    expect(db.alertar).toHaveBeenCalledWith({}, expect.objectContaining({ pagoId: PAGO, tipo: 'CARGO_DISTINTO', variante: 'id', detalle: { cargoId: 'tr1', cargoDevuelto: 'tr2' } }));
   });
 });
 
@@ -158,6 +160,7 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
       paraConfirmar: jest.fn(async () => ({ ...fila, ahora: new Date() })),
       marcarConsultado: jest.fn(),
       bitacoraSistema: jest.fn(),
+      alertar: jest.fn(async (_m: unknown, _a: object) => true),
       pasar: jest.fn(async (_m: unknown, _id: string, evento: EventoPago, cambios: { cargoId?: string } = {}) => {
         eventos.push([evento, cambios]);
         fila.estado = transicion(fila.estado, evento);
@@ -236,13 +239,119 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     expect(await u.s.confirmar(ctxPago, 'barrido')).toBe('reembolsado');
     expect(u.orden).toEqual(['consultar:tr1', 'reembolsar:tr1']);
   });
+
+  describe('T-4: alertas (S19, S25, Q5, N3)', () => {
+    const aplicado = { estado: 'aplicado' as EstadoPago, ticketId: 'ticket-1' };
+
+    it('S25: un aplicado que Openpay da por reembolsado (webhook) lleva alerta REEMBOLSADO_FUERA y no se toca: ni el pago, ni el ticket, ni /refund', async () => {
+      const t = armar(aplicado);
+      t.f.remotos.set('tr1', cargoRemoto({ estado: 'refunded', reembolsado: true }));
+      await t.s.notificacion({ type: 'charge.refunded', transaction: { id: 'tr1', order_id: PAGO } });
+      expect(t.orden).toEqual(['consultar:tr1']);
+      expect([t.eventos.length, t.cobro.crear.mock.calls.length, t.f.reembolsos.length, t.fila.estado]).toEqual([0, 0, 0, 'aplicado']);
+      expect(t.db.alertar).toHaveBeenCalledTimes(1);
+      expect(t.db.alertar).toHaveBeenCalledWith({}, {
+        empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'REEMBOLSADO_FUERA', variante: '',
+        detalle: { cargoId: 'tr1', estadoCargo: 'refunded', ticketId: 'ticket-1', totalCentavos: 36000, evento: 'charge.refunded' },
+      });
+      // Solo con refund.status completado (el estado sigue completed): también.
+      const u = armar(aplicado);
+      u.f.remotos.set('tr1', cargoRemoto({ reembolsado: true }));
+      expect(await u.s.confirmar(ctxPago, 'webhook', 'charge.refunded')).toBe('alerta');
+      expect(u.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'REEMBOLSADO_FUERA' });
+    });
+
+    it('S25: el regreso y el barrido no consultan un aplicado (solo el webhook); un aplicado sin novedad no lleva alerta', async () => {
+      for (const origen of ['regreso', 'barrido'] as const) {
+        const t = armar(aplicado);
+        t.f.remotos.set('tr1', cargoRemoto({ estado: 'refunded', reembolsado: true }));
+        expect([origen, await t.s.confirmar(ctxPago, origen)]).toEqual([origen, 'sin_cambio']);
+        expect([origen, t.orden, t.db.marcarConsultado.mock.calls.length, t.db.alertar.mock.calls.length]).toEqual([origen, [], 0, 0]);
+      }
+      const t = armar(aplicado);
+      t.f.remotos.set('tr1', cargoRemoto());
+      expect(await t.s.confirmar(ctxPago, 'webhook', 'charge.succeeded')).toBe('sin_cambio');
+      expect([t.orden, t.db.alertar.mock.calls.length, t.eventos.length]).toEqual([['consultar:tr1'], 0, 0]);
+    });
+
+    it('Q5: contracargo sobre un aplicado: alerta CONTRACARGO con el estado del cargo, o con el tipo del webhook si el GET aún no lo refleja', async () => {
+      const t = armar(aplicado);
+      t.f.remotos.set('tr1', cargoRemoto({ estado: 'chargeback_pending' }));
+      expect(await t.s.confirmar(ctxPago, 'webhook', 'chargeback.created')).toBe('alerta');
+      expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'CONTRACARGO', variante: 'chargeback_pending' });
+      const u = armar(aplicado);
+      u.f.remotos.set('tr1', cargoRemoto());
+      expect(await u.s.confirmar(ctxPago, 'webhook', 'chargeback.created')).toBe('alerta');
+      expect(u.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'CONTRACARGO', variante: 'chargeback.created' });
+      expect([t.eventos.length, u.eventos.length, t.fila.estado, u.fila.estado]).toEqual([0, 0, 'aplicado', 'aplicado']);
+    });
+
+    it('S19 / S22: monto distinto lleva alerta MONTO_DISTINTO; un conflicto con la caja (se reembolsa igual) no', async () => {
+      const t = armar({ estado: 'pendiente' });
+      t.f.remotos.set('tr1', cargoRemoto({ importeCentavos: 1 }));
+      await t.s.confirmar(ctxPago, 'webhook');
+      expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([
+        { empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'MONTO_DISTINTO', detalle: { cargoId: 'tr1', totalCentavos: 36000, cobradoCentavos: 1, moneda: 'MXN', metodo: 'card' } },
+      ]);
+      const u = armar({ estado: 'pendiente' });
+      u.f.remotos.set('tr1', cargoRemoto());
+      u.cobro.crear.mockRejectedValue(new ErrorNegocio('MES_YA_PAGADO', 'ya pagado en caja'));
+      await u.s.confirmar(ctxPago, 'webhook');
+      expect(u.db.alertar).not.toHaveBeenCalled();
+    });
+
+    it('S19: el reembolso fallido lleva alerta REEMBOLSO_FALLIDO al tercer intento, no al segundo', async () => {
+      const viejo = new Date(Date.now() - 3_600_000);
+      const fallar = () => ({ ok: false as const, motivo: 'http' as const, estado: 402, codigo: 4001 });
+      const t = armar({ estado: 'por_reembolsar', actualizadoEn: viejo, reembolsoIntentos: 1 } as never);
+      t.f.remotos.set('tr1', cargoRemoto());
+      t.f.responderReembolso = fallar;
+      expect(await t.s.confirmar(ctxPago, 'barrido')).toBe('por_reembolsar');
+      expect(t.db.alertar).not.toHaveBeenCalled();
+      const u = armar({ estado: 'por_reembolsar', actualizadoEn: viejo, reembolsoIntentos: 2 } as never);
+      u.f.remotos.set('tr1', cargoRemoto());
+      u.f.responderReembolso = fallar;
+      expect(await u.s.confirmar(ctxPago, 'barrido')).toBe('por_reembolsar');
+      expect(u.db.alertar.mock.calls.map((c) => c[1])).toEqual([
+        { empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'REEMBOLSO_FALLIDO', detalle: { cargoId: 'tr1', intentos: 3, error: '402 (openpay 4001)', totalCentavos: 36000 } },
+      ]);
+    });
+
+    it('N3: un error no clasificado al aplicar desde el barrido deja la alerta ATORADO (solo el código) y se propaga; desde el webhook, solo se propaga', async () => {
+      const bloqueo = Object.assign(new Error('deadlock detected con datos'), { code: '40P01' });
+      const t = armar({ estado: 'pendiente' });
+      t.f.remotos.set('tr1', cargoRemoto());
+      t.cobro.crear.mockRejectedValue(bloqueo);
+      await expect(t.s.confirmar(ctxPago, 'barrido')).rejects.toBe(bloqueo);
+      expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([{ empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'ATORADO', detalle: { error: '40P01', estadoCargo: 'completed' } }]);
+      const u = armar({ estado: 'pendiente' });
+      u.f.remotos.set('tr1', cargoRemoto());
+      u.cobro.crear.mockRejectedValue(bloqueo);
+      await expect(u.s.confirmar(ctxPago, 'webhook')).rejects.toBe(bloqueo);
+      expect(u.db.alertar).not.toHaveBeenCalled();
+      // Si ni la alerta se puede guardar, se propaga el error original (no el de la alerta).
+      const v = armar({ estado: 'pendiente' });
+      v.f.remotos.set('tr1', cargoRemoto());
+      v.cobro.crear.mockRejectedValue(bloqueo);
+      v.db.alertar.mockRejectedValue(new Error('sin base'));
+      await expect(v.s.confirmar(ctxPago, 'barrido')).rejects.toBe(bloqueo);
+    });
+
+    it('codigoDeError: el SQLSTATE o el nombre del error, nunca su mensaje', () => {
+      expect(codigoDeError(Object.assign(new Error('x'), { code: '23505' }))).toBe('23505');
+      expect(codigoDeError(new TypeError('Cannot read maria@example.com'))).toBe('TypeError');
+      expect(codigoDeError(Object.assign(new Error('x'), { code: 'con espacios y datos' }))).toBe('Error');
+      expect(codigoDeError('raro')).toBe('desconocido');
+      expect(codigoDeError(null)).toBe('desconocido');
+    });
+  });
 });
 
 describe('barrido del pago en línea (T-3)', () => {
   it('T-2b: con el Pagar apagado (`pagar = false`) no devuelve apagado: toma el candado, lista y concilia cada pago', async () => {
     const soltar = jest.fn();
     const pendientes = [{ pagoId: PAGO, empresaId: 'e', privadaId: 'p', estado: 'pendiente', reembolsoIntentos: 0, actualizadoEn: new Date() }];
-    const db = { candadoBarrido: jest.fn().mockResolvedValue({ soltar }), porConciliar: jest.fn().mockResolvedValue(pendientes) };
+    const db = { candadoBarrido: jest.fn().mockResolvedValue({ soltar }), porConciliar: jest.fn().mockResolvedValue(pendientes), sinConciliar: jest.fn().mockResolvedValue([]), latir: jest.fn() };
     const confirmacion = { confirmar: jest.fn().mockResolvedValue('aplicado') };
     expect(await new BarridoPagos(db as unknown as PagosDb, confirmacion as unknown as ConfirmacionPagos, SIN_PAGAR).correr()).toEqual({ aplicado: 1 });
     expect(confirmacion.confirmar).toHaveBeenCalledWith(pendientes[0], 'barrido');
@@ -255,5 +364,58 @@ describe('barrido del pago en línea (T-3)', () => {
     const apagado = { pagosEnLinea: { modo: 'apagado', openpay: null, webhook: null, pagar: false } } as unknown as Config;
     expect(await new BarridoPagos(db as unknown as PagosDb, confirmacion as unknown as ConfirmacionPagos, apagado).correr()).toBe('apagado');
     expect([db.candadoBarrido.mock.calls.length, db.porConciliar.mock.calls.length, confirmacion.confirmar.mock.calls.length]).toEqual([0, 0, 0]);
+  });
+
+  describe('T-4: latido y alerta de 48 h (S19, N5)', () => {
+    const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
+    const armarBarrido = (o: { candado?: boolean; porConciliar?: () => Promise<unknown[]>; sinConciliar?: unknown[]; alerta?: boolean } = {}) => {
+      const soltar = jest.fn();
+      const orden: string[] = [];
+      const db = {
+        candadoBarrido: jest.fn().mockResolvedValue(o.candado === false ? null : { soltar }),
+        porConciliar: jest.fn(o.porConciliar ?? (async () => [{ pagoId: PAGO, empresaId: 'e', privadaId: 'p', estado: 'pendiente' }])),
+        sinConciliar: jest.fn(async () => (orden.push('sinConciliar'), o.sinConciliar ?? [])),
+        comoPasarela: jest.fn((_c: unknown, fn: (m: unknown) => unknown) => fn({})),
+        alertarSinConciliar: jest.fn().mockResolvedValue(o.alerta ?? true),
+        latir: jest.fn(async () => void orden.push('latir')),
+      };
+      const confirmacion = { confirmar: jest.fn(async () => (orden.push('confirmar'), 'sin_cambio')) };
+      return { b: new BarridoPagos(db as unknown as PagosDb, confirmacion as unknown as ConfirmacionPagos, config), db, soltar, orden, confirmacion };
+    };
+    let silencio: jest.SpyInstance[];
+    beforeEach(() => (silencio = (['log', 'warn', 'error'] as const).map((n) => jest.spyOn(Logger.prototype, n).mockImplementation())));
+    afterEach(() => silencio.forEach((x) => x.mockRestore()));
+
+    it('una corrida completa late al final, con su resumen, y suelta el candado', async () => {
+      const t = armarBarrido();
+      expect(await t.b.correr()).toEqual({ sin_cambio: 1 });
+      expect(t.orden).toEqual(['confirmar', 'sinConciliar', 'latir']);
+      expect(t.db.latir).toHaveBeenCalledWith({ sin_cambio: 1 });
+      expect(t.soltar).toHaveBeenCalledTimes(1);
+    });
+
+    it('N5: ocupada (otra corrida tiene el candado) no concilia, no alerta ni late', async () => {
+      const t = armarBarrido({ candado: false });
+      expect(await t.b.correr()).toBe('ocupado');
+      expect([t.db.porConciliar.mock.calls.length, t.db.sinConciliar.mock.calls.length, t.db.latir.mock.calls.length]).toEqual([0, 0, 0]);
+    });
+
+    it('si la corrida truena antes de terminar (la base), no late: el panel la verá atrasada', async () => {
+      const t = armarBarrido({ porConciliar: async () => Promise.reject(new Error('sin base')) });
+      await expect(t.b.correr()).rejects.toThrow('sin base');
+      expect(t.db.latir).not.toHaveBeenCalled();
+      expect(t.soltar).toHaveBeenCalledTimes(1);
+    });
+
+    it('S19: alerta SIN_CONCILIAR de cada pago quieto más de 48 h (bajo su candado), y la cuenta solo si la creó', async () => {
+      const viejos = [{ pagoId: 'a', empresaId: 'e', privadaId: 'p1', estado: 'pendiente' }, { pagoId: 'b', empresaId: 'e', privadaId: 'p2', estado: 'por_reembolsar' }];
+      const t = armarBarrido({ porConciliar: async () => [], sinConciliar: viejos });
+      t.db.alertarSinConciliar.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      expect(await t.b.correr()).toEqual({ sin_conciliar: 1 });
+      expect(t.db.sinConciliar).toHaveBeenCalledWith(48);
+      expect(t.db.comoPasarela.mock.calls.map((c) => c[0])).toEqual([{ empresaId: 'e', privadaId: 'p1' }, { empresaId: 'e', privadaId: 'p2' }]);
+      expect(t.db.alertarSinConciliar.mock.calls.map((c) => c.slice(1))).toEqual([[viejos[0], 48, ['creando', 'pendiente', 'por_reembolsar']], [viejos[1], 48, ['creando', 'pendiente', 'por_reembolsar']]]);
+      expect(t.db.latir).toHaveBeenCalledWith({ sin_conciliar: 1 });
+    });
   });
 });

@@ -1,0 +1,155 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
+import { ALERTAS_PAGO, barridoAtrasado, type EstadoPago, type TipoAlertaPago } from '../../core/pago-en-linea';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { BitacoraService } from '../bitacora/bitacora.service';
+import type {
+  ActivacionPagosEnLineaDto, ActivacionPagosEnLineaRespuestaDto, AlertaPagoDto, ConsultaPagosEnLineaDto, ListaPagosEnLineaDto, PagoPanelDto,
+} from './pagos-panel.dto';
+
+const TAMANO = 50;
+
+interface FilaAlerta {
+  id: string;
+  pago_id: string;
+  privada_id: string;
+  tipo: TipoAlertaPago;
+  variante: string;
+  detalle: Record<string, unknown>;
+  creada_en: Date;
+  resuelta_en: Date | null;
+  resuelta_por: string | null;
+  resuelto_por_nombre: string | null;
+  resolucion: string | null;
+}
+
+const ALERTA_SQL = `SELECT a.id, a.pago_id, a.privada_id, a.tipo, a.variante, a.detalle, a.creada_en, a.resuelta_en, a.resuelta_por, u.nombre AS resuelto_por_nombre,
+  a.resolucion FROM pagos_en_linea_alertas a LEFT JOIN usuarios u ON u.id = a.resuelta_por`;
+
+const aAlerta = (f: FilaAlerta): AlertaPagoDto => ({
+  id: f.id, pagoId: f.pago_id, privadaId: f.privada_id, tipo: f.tipo, variante: f.variante || null, detalle: f.detalle, creadaEn: f.creada_en.toISOString(),
+  resolucion: f.resuelta_en
+    ? { en: f.resuelta_en.toISOString(), usuarioId: f.resuelta_por as string, usuarioNombre: f.resuelto_por_nombre ?? '', motivo: f.resolucion as string }
+    : null,
+});
+
+/**
+ * La lista «Pagos en línea» del panel (spec 020 F2, T-4; §10 del T-0): pagos con sus alertas, el latido del barrido, la resolución manual
+ * de una alerta y el interruptor del Pagar por privada. Corre en la transacción de la petición con la RLS del panel (OPERATIVA: las privadas
+ * de la sesión). Nunca expone datos de la tarjeta, la IP, el correo ni la URL del formulario.
+ */
+@Injectable()
+export class PagosPanelService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    private readonly bitacora: BitacoraService,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  async listar(q: ConsultaPagosEnLineaDto): Promise<ListaPagosEnLineaDto> {
+    const s = this.contexto.sesion();
+    if (q.privadaId && !s.privadas.includes(q.privadaId)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
+    const privadas = q.privadaId ? [q.privadaId] : s.privadas;
+    const pagina = q.pagina ?? 1;
+    const tamano = q.tamano ?? TAMANO;
+    const m = this.contexto.manager();
+
+    // Los límites del día van con la zona de la privada de cada pago (gotcha de `AGENTS.md`).
+    const filtros = ['p.privada_id = ANY($1::uuid[])'];
+    const params: unknown[] = [privadas];
+    const param = (v: unknown) => `$${params.push(v)}`;
+    if (q.estado) filtros.push(`p.estado = ${param(q.estado)}`);
+    if (q.desde) filtros.push(`p.creado_en >= (${param(q.desde)}::date::timestamp AT TIME ZONE pr.zona_horaria)`);
+    if (q.hasta) filtros.push(`p.creado_en < ((${param(q.hasta)}::date + 1)::timestamp AT TIME ZONE pr.zona_horaria)`);
+    const abierta = 'EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id AND a.resuelta_en IS NULL)';
+    if (q.conAlerta === true) filtros.push(abierta);
+    if (q.conAlerta === false) filtros.push(`NOT ${abierta}`);
+    const donde = `WHERE ${filtros.join(' AND ')}`;
+
+    const [{ total }]: { total: number }[] = await m.query(`SELECT count(*)::int AS total FROM pagos_en_linea p JOIN privadas pr ON pr.id = p.privada_id ${donde}`, [...params]);
+    const filas: {
+      id: string; privada_id: string; privada_nombre: string; titular_id: string; titular_nombre: string; unidad_clave: string | null; estado: EstadoPago;
+      estado_desde: Date; total_centavos: string; periodo: string; cargo_id: string | null; motivo: string | null; ticket_id: string | null;
+      folio: string | null; ticket_estado: 'vigente' | 'anulado' | null; reembolso_intentos: number; reembolso_error: string | null; reembolsado_en: Date | null;
+      creado_en: Date; actualizado_en: Date;
+    }[] = await m.query(
+      `SELECT p.id, p.privada_id, pr.nombre AS privada_nombre, p.titular_id, t.nombre AS titular_nombre, u.clave AS unidad_clave, p.estado, p.estado_desde,
+         p.total_centavos::text AS total_centavos, to_char(p.periodo, 'YYYY-MM') AS periodo, p.cargo_id, p.motivo, p.ticket_id, k.folio::text AS folio,
+         k.estado AS ticket_estado, p.reembolso_intentos, p.reembolso_error, p.reembolsado_en, p.creado_en, p.actualizado_en
+       FROM pagos_en_linea p JOIN privadas pr ON pr.id = p.privada_id JOIN titulares t ON t.id = p.titular_id LEFT JOIN unidades u ON u.id = p.unidad_id
+         LEFT JOIN tickets k ON k.privada_id = p.privada_id AND k.id = p.ticket_id ${donde}
+       ORDER BY p.creado_en DESC, p.id DESC LIMIT ${param(tamano)} OFFSET ${param((pagina - 1) * tamano)}`,
+      params,
+    );
+    const ids = filas.map((f) => f.id);
+    const alertas: FilaAlerta[] = ids.length > 0 ? await m.query(`${ALERTA_SQL} WHERE a.pago_id = ANY($1::uuid[]) ORDER BY a.creada_en DESC, a.id`, [ids]) : [];
+    const porPago = new Map<string, AlertaPagoDto[]>();
+    for (const a of alertas) porPago.set(a.pago_id, [...(porPago.get(a.pago_id) ?? []), aAlerta(a)]);
+
+    const items = filas.map((f): PagoPanelDto => ({
+      id: f.id, privadaId: f.privada_id, privadaNombre: f.privada_nombre, titularId: f.titular_id, titularNombre: f.titular_nombre, unidadClave: f.unidad_clave,
+      estado: f.estado, estadoDesde: f.estado_desde.toISOString(), totalCentavos: Number(f.total_centavos), periodo: f.periodo, cargoId: f.cargo_id, motivo: f.motivo,
+      ticket: f.ticket_id && f.folio !== null ? { id: f.ticket_id, folio: Number(f.folio), estado: f.ticket_estado as 'vigente' | 'anulado' } : null,
+      reembolso: { intentos: f.reembolso_intentos, error: f.reembolso_error, reembolsadoEn: f.reembolsado_en?.toISOString() ?? null },
+      creadoEn: f.creado_en.toISOString(), actualizadoEn: f.actualizado_en.toISOString(), alertas: porPago.get(f.id) ?? [],
+    }));
+
+    const [{ n }]: { n: number }[] = await m.query('SELECT count(*)::int AS n FROM pagos_en_linea_alertas WHERE privada_id = ANY($1::uuid[]) AND resuelta_en IS NULL', [privadas]);
+    const lista: { id: string; nombre: string; activo: boolean }[] = await m.query(
+      'SELECT id, nombre, pagos_en_linea_activo AS activo FROM privadas WHERE id = ANY($1::uuid[]) ORDER BY nombre, id',
+      [privadas],
+    );
+    const [latido]: { corrida_en: Date; ahora: Date }[] = await m.query('SELECT corrida_en, now() AS ahora FROM pagos_barrido_latido WHERE id = 1');
+    const ultima = latido?.corrida_en ?? null;
+    // Con el modo apagado no hay barrido que esperar (no hay llaves): no se alerta.
+    const atrasado = this.config.pagosEnLinea.openpay !== null && barridoAtrasado(ultima, latido?.ahora ?? new Date());
+    return {
+      barrido: { ultimaCorridaEn: ultima?.toISOString() ?? null, atrasado, umbralMin: ALERTAS_PAGO.latidoMaxMin },
+      pagarDisponible: this.config.pagosEnLinea.pagar,
+      privadas: lista.map((p) => ({ privadaId: p.id, nombre: p.nombre, activo: p.activo })),
+      alertasAbiertas: n, items, total, pagina, tamano,
+    };
+  }
+
+  /**
+   * Cierra una alerta abierta con lo que se hizo (`motivo`), a nombre del usuario: supervisor o administrador de una privada de su sesión
+   * (la RLS; otra: 404). No mueve el pago ni el ticket. Ya resuelta: 409 `ALERTA_RESUELTA`. Queda en la bitácora del pago.
+   */
+  async resolver(id: string, motivo: string): Promise<AlertaPagoDto> {
+    const s = this.contexto.sesion();
+    const m = this.contexto.manager();
+    const [a]: { id: string; pago_id: string; privada_id: string; tipo: TipoAlertaPago; variante: string; resuelta_en: Date | null }[] = await m.query(
+      'SELECT id, pago_id, privada_id, tipo, variante, resuelta_en FROM pagos_en_linea_alertas WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+    if (!a) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró la alerta.');
+    if (a.resuelta_en) throw new ErrorApi(409, 'ALERTA_RESUELTA', 'La alerta ya se resolvió.');
+    await m.query('UPDATE pagos_en_linea_alertas SET resuelta_en = now(), resuelta_por = $2, resolucion = $3 WHERE id = $1', [id, s.usuarioId, motivo]);
+    await this.bitacora.registrar({
+      entidad: 'pago', entidadId: a.pago_id, privadaId: a.privada_id, accion: 'resolver_alerta', despues: { alertaId: id, tipo: a.tipo, variante: a.variante || null }, motivo,
+    });
+    const [f]: FilaAlerta[] = await m.query(`${ALERTA_SQL} WHERE a.id = $1`, [id]);
+    return aAlerta(f);
+  }
+
+  /**
+   * Enciende o apaga el Pagar del portal en la privada activa (piloto, Q7). Solo el Pagar: el webhook, el regreso, el barrido y los
+   * reembolsos siguen (S1). Con la privada FOR NO KEY UPDATE (primer candado, como el cambio de modalidad); si cambió, bitácora.
+   */
+  async activar(d: ActivacionPagosEnLineaDto): Promise<ActivacionPagosEnLineaRespuestaDto> {
+    const privadaId = this.contexto.privadaActiva();
+    const m = this.contexto.manager();
+    const [p]: { activo: boolean }[] = await m.query('SELECT pagos_en_linea_activo AS activo FROM privadas WHERE id = $1 FOR NO KEY UPDATE', [privadaId]);
+    if (!p) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró la privada.');
+    if (p.activo !== d.activo) {
+      const s = this.contexto.sesion();
+      await m.query('UPDATE privadas SET pagos_en_linea_activo = $2, actualizado_en = now(), actualizado_por = $3 WHERE id = $1', [privadaId, d.activo, s.usuarioId]);
+      await this.bitacora.registrar({
+        entidad: 'privada', entidadId: privadaId, privadaId, accion: 'pagos_en_linea', antes: { activo: p.activo }, despues: { activo: d.activo }, motivo: d.motivo?.trim() || undefined,
+      });
+    }
+    return { privadaId, activo: d.activo, pagarDisponible: this.config.pagosEnLinea.pagar };
+  }
+}

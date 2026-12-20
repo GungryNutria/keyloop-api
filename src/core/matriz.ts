@@ -58,6 +58,9 @@ export const MATRIZ = {
   'reporte.proyeccion': ['no', 'si', 'si'],
   // Spec 021 (mockup 11): el resumen diario de los avisos por WhatsApp; el cajero no lo ve.
   'recordatorios.ver': ['no', 'si', 'si'],
+  // Spec 020 F2, T-4: la lista «Pagos en línea» con sus alertas (§10 del T-0; el cajero no) y la resolución manual de una alerta.
+  'pago.ver': ['no', 'si', 'si'],
+  'pago.resolverAlerta': ['no', 'si', 'si'],
   'factura.gestionar': ['si', 'si', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
   'config.administrar': ['no', 'no', 'si'],
