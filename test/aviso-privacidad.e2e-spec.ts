@@ -3,7 +3,8 @@ import { Client } from 'pg';
 import { AVISO_VIGENTE, escenarioResidente } from './arnes';
 
 const R = '/api/v1/residente';
-const ANTERIOR = { version: '2026-01-01', sha256: 'b'.repeat(64) };
+// La versión anterior es el borrador real que ya aceptaron las cuentas de dev (T-4): con la vigente nueva deben volver a aceptar.
+const ANTERIOR = { version: '2026-12-19', sha256: '0223e965f309704b6189262c7e7ea3817690d1f49016d57be285951c637e8324' };
 const FIRMA = 'residente_aceptar_aviso(uuid, text, text, text, text, text)';
 
 /** Spec 023: aviso de privacidad del portal del residente (AC-1..AC-10 y AC-12; AC-5 en residente-aislamiento, AC-11 en config.spec). */
