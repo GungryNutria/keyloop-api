@@ -552,7 +552,7 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
     expect([t.orden, t.db.marcarDevolucion.mock.calls[0][2]]).toEqual([['consultar:tr1'], { estado: 'hecha', reembolsoId: null }]);
     const v = armar({ hechasCentavos: 5000 }, { reembolsado: true, reembolsadoCentavos: 20000 });
     expect(await v.s.devolver(u)).toBe('retenida');
-    expect([v.orden, v.db.alertar.mock.calls[0][1]]).toEqual([['consultar:tr1'], expect.objectContaining({ tipo: 'REEMBOLSADO_FUERA', variante: 'devolucion' })]);
+    expect([v.orden, v.db.alertar.mock.calls[0][1]]).toEqual([['consultar:tr1'], expect.objectContaining({ tipo: 'REEMBOLSADO_FUERA', variante: 'devolucion:dev-1' })]);
   });
 
   it('un /refund fallido suma un intento y se reintenta con espera; al 3.º, alerta REEMBOLSO_FALLIDO con la variante = id de la devolución', async () => {
@@ -571,11 +571,19 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
     expect(espera.orden).toEqual([]);
   });
 
-  it('pendiente más de 48 h: alerta SIN_CONCILIAR (variante devolucion) y sigue; ya no pendiente, nada; modo apagado, nada', async () => {
+  it('RC-1 (review #96): con devoluciones hechas y un /refund anterior fallido, retenida con REEMBOLSO_FALLIDO y sin otro POST (aunque el GET cuadre)', async () => {
+    const t = armar({ hechasCentavos: 5000, intentos: 1, actualizadoEn: new Date(ahora.getTime() - 5 * 3_600_000) }, { reembolsado: true, reembolsadoCentavos: 5000 });
+    expect(await t.s.devolver(u)).toBe('retenida');
+    expect([t.orden, t.f.reembolsos.length]).toEqual([['consultar:tr1'], 0]);
+    expect(t.db.marcarDevolucion.mock.calls.map((c) => c[2])).toEqual([{ estado: 'retenida', motivo: 'REEMBOLSO_FALLIDO' }]);
+    expect(t.db.alertar.mock.calls.map((c) => [(c[1] as { tipo: string }).tipo, (c[1] as { variante: string }).variante])).toEqual([['REEMBOLSO_FALLIDO', 'dev-1']]);
+  });
+
+  it('pendiente más de 48 h: alerta SIN_CONCILIAR (variante devolucion:<id>) y sigue; ya no pendiente, nada; modo apagado, nada', async () => {
     const t = armar({ estadoDesde: new Date(ahora.getTime() - 49 * 3_600_000) });
     t.f.responderReembolso = FALLA;
     expect(await t.s.devolver(u)).toBe('pendiente');
-    expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'SIN_CONCILIAR', variante: 'devolucion', detalle: { devolucionId: 'dev-1' } });
+    expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'SIN_CONCILIAR', variante: 'devolucion:dev-1', detalle: { devolucionId: 'dev-1' } });
     const hecha = armar({ estado: 'hecha' });
     expect([await hecha.s.devolver(u), hecha.orden]).toEqual(['sin_cambio', []]);
     const apagado = new ConfirmacionPagos({} as PagosDb, {} as ContextoSolicitud, {} as CobroService, openpayFalso().pasarela, { pagosEnLinea: { modo: 'apagado', openpay: null } } as unknown as Config);

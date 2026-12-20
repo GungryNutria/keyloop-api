@@ -1,6 +1,6 @@
 import {
   BARRIDO, centavosDeImporte, decidirConfirmacion, esperaReembolsoMin, FRENO_CONSULTA_S, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, type CargoVisto,
-  ALERTAS_PAGO, alertaDeAplicado, decidirDevolucion, VARIANTE_DEVOLUCION, barridoAtrasado, enContracargo, eventoRevisaAplicado, reembolsoParcial, tocaRetenido, varianteContracargo, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+  ALERTAS_PAGO, alertaDeAplicado, decidirDevolucion, varianteDevolucion, barridoAtrasado, enContracargo, eventoRevisaAplicado, reembolsoParcial, tocaRetenido, varianteContracargo, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
 /** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
@@ -290,15 +290,22 @@ describe('pago en línea: alertas (T-4, S19, S25, Q5)', () => {
     // Sin monto: se toma como min(total, cobrado).
     expect(alertaDeAplicado(parcial(undefined, 'refunded'), 'charge.refunded', propias(36_000))).toBeNull();
     expect(alertaDeAplicado(parcial(undefined, 'refunded'), 'charge.refunded', propias(9_000))).toEqual({ tipo: 'REEMBOLSADO_FUERA', variante: '' });
+    // A3 (R6): con un cobro menor al total (MONTO_DISTINTO), el tope es min(total, cobrado): sin monto, todo lo cobrado ya es propio.
+    const menor = (reembolsadoCentavos?: number) => ({ estado: 'refunded', reembolsado: true, importeCentavos: 30_000, ...(reembolsadoCentavos === undefined ? {} : { reembolsadoCentavos }) });
+    expect(alertaDeAplicado(menor(), 'charge.refunded', propias(30_000))).toBeNull();
+    expect(alertaDeAplicado(menor(), 'charge.refunded', propias(29_999))).toEqual({ tipo: 'REEMBOLSADO_FUERA', variante: '' });
+    expect(alertaDeAplicado({ ...menor(), importeCentavos: null }, 'charge.refunded', propias(30_000))).toEqual({ tipo: 'REEMBOLSADO_FUERA', variante: '' });
+    expect(alertaDeAplicado(menor(30_000), 'charge.refunded', propias(30_000))).toBeNull();
     // Sin devoluciones propias, como antes (S25); y un contracargo sigue alertando aunque el reembolso sea propio.
     expect(alertaDeAplicado(parcial(9_000), 'charge.refunded')).toEqual({ tipo: 'REEMBOLSADO_FUERA', variante: '' });
     expect(alertaDeAplicado({ ...parcial(9_000), estado: 'chargeback_pending' }, null, propias(9_000))).toEqual({ tipo: 'CONTRACARGO', variante: 'chargeback_pending' });
   });
 
   it('T-0 019: decidirDevolucion: contracargo retiene sin /refund; nada nuevo en Openpay, /refund; ya reflejado, hecha; lo demás, retiene', () => {
-    const d = (hechasCentavos = 0, otrasPendientes = false) => ({ montoCentavos: 9_000, hechasCentavos, otrasPendientes });
+    const d = (hechasCentavos = 0, otrasPendientes = false, intentos = 0) => ({ id: 'dev-1', montoCentavos: 9_000, hechasCentavos, otrasPendientes, intentos });
     const cargo = (estado: string, reembolsadoCentavos?: number | null) => ({ estado, reembolsado: reembolsadoCentavos !== undefined, ...(reembolsadoCentavos === undefined ? {} : { reembolsadoCentavos }) });
-    const fuera = { tipo: 'retener', alerta: 'REEMBOLSADO_FUERA', variante: VARIANTE_DEVOLUCION } as const;
+    const fuera = { tipo: 'retener', alerta: 'REEMBOLSADO_FUERA', variante: 'devolucion:dev-1' } as const;
+    const fallido = { tipo: 'retener', alerta: 'REEMBOLSO_FALLIDO', variante: 'dev-1' } as const;
     const casos: [ReturnType<typeof d>, ReturnType<typeof cargo>, ReturnType<typeof decidirDevolucion>][] = [
       [d(), cargo('chargeback_pending'), { tipo: 'retener', alerta: 'CONTRACARGO', variante: 'chargeback_pending' }],
       [d(9_000), cargo('chargeback_accepted', 9_000), { tipo: 'retener', alerta: 'CONTRACARGO', variante: 'chargeback_accepted' }],
@@ -310,7 +317,24 @@ describe('pago en línea: alertas (T-4, S19, S25, Q5)', () => {
       [d(), cargo('completed', 4_000), fuera],
       [d(), cargo('refunded', null), fuera],
       [d(), cargo('cancelled'), fuera],
+      // D6: Openpay dice menos de lo que keyloop ya devolvió: no cuadra, se retiene (nunca otro /refund).
+      [d(5_000), cargo('completed', 4_000), fuera],
+      [d(5_000), cargo('completed'), fuera],
+      // RC-1 (review #96, B1): con devoluciones hechas y un /refund anterior fallido (o con timeout), se retiene aunque el monto cuadre.
+      [d(5_000, false, 1), cargo('completed', 5_000), fallido],
+      [d(5_000, false, 1), cargo('completed', 14_000), fallido],
+      // Sin hechas, un /refund fallido se reintenta (el GET distingue: solo hay un reembolso posible en el cargo).
+      [d(0, false, 2), cargo('completed'), { tipo: 'reembolsar' }],
+      [d(0, false, 2), cargo('completed', 9_000), { tipo: 'hecha' }],
+      // El contracargo gana a todo.
+      [d(5_000, false, 1), cargo('chargeback_pending', 5_000), { tipo: 'retener', alerta: 'CONTRACARGO', variante: 'chargeback_pending' }],
     ];
     for (const [entrada, c, esperado] of casos) expect([entrada, c, decidirDevolucion(entrada, c)]).toEqual([entrada, c, esperado]);
+  });
+
+  it('RC-2 (review #96): la variante de una devolución lleva su id y cabe en el CHECK (≤ 60)', () => {
+    const id = '0f8c2a4e-1b2c-4d5e-8f90-123456789abc';
+    expect(varianteDevolucion(id)).toBe(`devolucion:${id}`);
+    expect(varianteDevolucion(id).length).toBeLessThanOrEqual(60);
   });
 });

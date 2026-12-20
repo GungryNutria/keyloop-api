@@ -216,6 +216,37 @@ describe('devoluciones en línea: sugerido partido, tope por cargo y reparto LIF
     expect(repartirEnLinea(topado, 10_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pA', 5_000], ['pB', 5_000]]);
   });
 
+  describe('un cargo con meses partidos por otro ticket (review #96: T2 y L3)', () => {
+    // kL (pago L, $450.00) cubre ene–may 2027; kM (más nuevo, pago M) cubre solo abr ⇒ desglose kL ene–mar, kM abr, kL may.
+    const kL = ticket({ id: 'kL', folio: 10, en: '2026-10-01T10:00:00.000Z', metodo: 'en_linea', renglones: [renglon({ desdeMes: '2027-01', hastaMes: '2027-05', mesesCubiertos: 5, importeCentavos: 45_000 })] });
+    const kM = ticket({ id: 'kM', folio: 11, en: '2026-10-05T10:00:00.000Z', metodo: 'en_linea', renglones: [renglon({ desdeMes: '2027-04', hastaMes: '2027-04', mesesCubiertos: 1, importeCentavos: 9_000 })] });
+    const partido = () => partirSugerido(sugerirReembolso({ tagId: 'tag1' }, '2027-05', '2026-12', [kL, kM]), [kL, kM], [
+      cargo({ ticketId: 'kL', pagoId: 'pL', totalCentavos: 45_000 }), cargo({ ticketId: 'kM', pagoId: 'pM', totalCentavos: 9_000 }),
+    ]);
+
+    it('T2: el tope es min(desglose del ticket, total − devuelto): con el pago mayor que sus meses no usados, manda el desglose', () => {
+      const p = partido();
+      expect(p.desglose.map((d) => [d.ticketId, d.desde, d.hasta])).toEqual([['kL', '2027-01', '2027-03'], ['kM', '2027-04', '2027-04'], ['kL', '2027-05', '2027-05']]);
+      expect([p.enLineaCentavos, p.porCargo]).toEqual([45_000, [{ pagoId: 'pL', ticketId: 'kL', sugeridoCentavos: 36_000 }, { pagoId: 'pM', ticketId: 'kM', sugeridoCentavos: 9_000 }]]);
+    });
+
+    it('L3: LIFO por renglón, no por cargo: may (kL), luego abr (kM), y cada renglón hasta su subtotal', () => {
+      expect(repartirEnLinea(partido(), 15_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pL', 9_000], ['pM', 6_000]]);
+      expect(repartirEnLinea(partido(), 9_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pL', 9_000]]);
+      expect(repartirEnLinea(partido(), 20_000).map((d) => [d.pagoId, d.montoCentavos])).toEqual([['pL', 11_000], ['pM', 9_000]]);
+    });
+  });
+
+  it('R6 (review #96): sugerido solo en línea sin decisión ⇒ REEMBOLSO_REQUERIDO con las partes; sin la parte en línea, también', () => {
+    const partes = { centavos: 9_000, cajaCentavos: 0, enLineaCentavos: 9_000 };
+    for (const d of [null, undefined]) {
+      const e = falla(() => decidirReembolso(partes, d));
+      expect([e.codigo, e.detalles]).toEqual(['REEMBOLSO_REQUERIDO', { sugeridoCentavos: 9_000, cajaCentavos: 0, enLineaCentavos: 9_000 }]);
+    }
+    expect(falla(() => decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 9_000 })).codigo).toBe('REEMBOLSO_REQUERIDO');
+    expect(decidirReembolso(partes, { montoCentavos: 0, sugeridoCentavos: 9_000, enLineaCentavos: 9_000 })).toEqual({ caja: null, enLineaCentavos: 9_000 });
+  });
+
   it('la decisión: parte en línea obligatoria si hay; topes por parte; solo en línea no pide método', () => {
     const partes = { centavos: 45_000, cajaCentavos: 9_000, enLineaCentavos: 36_000 };
     const requerido = falla(() => decidirReembolso(partes, { montoCentavos: 9_000, metodo: 'efectivo', sugeridoCentavos: 45_000 }));

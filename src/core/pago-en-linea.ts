@@ -328,30 +328,41 @@ export function alertaDeAplicado(
 export type EstadoDevolucion = 'pendiente' | 'hecha' | 'retenida';
 export const ESTADOS_DEVOLUCION: readonly EstadoDevolucion[] = ['pendiente', 'hecha', 'retenida'];
 
-/** La variante de las alertas `REEMBOLSADO_FUERA` y `SIN_CONCILIAR` que vienen de una devolución (las de `REEMBOLSO_FALLIDO` llevan su id). */
-export const VARIANTE_DEVOLUCION = 'devolucion';
+/**
+ * La variante de las alertas `REEMBOLSADO_FUERA` y `SIN_CONCILIAR` que vienen de una devolución: `devolucion:<id>` (47 caracteres, ≤ 60).
+ * Review #96 (RC-2): `alertar` deduplica por (pago, tipo, variante) aunque la alerta ya esté resuelta; con una variante fija, la 2.ª
+ * devolución retenida o atorada del mismo pago quedaría en silencio. Las de `REEMBOLSO_FALLIDO` llevan el id solo (como antes). La de
+ * `CONTRACARGO` sigue a nivel pago (su estado o evento): un contracargo es del cargo, no de la devolución, y una alerta por cargo basta.
+ */
+export function varianteDevolucion(id: string): string {
+  return `devolucion:${id}`;
+}
 
 /**
  * Qué hace el barrido con una devolución `pendiente`, según el GET del cargo (antes de cualquier POST):
  * - contracargo (`chargeback_*`): se retiene con alerta `CONTRACARGO`; nunca `/refund` (B1: el banco ya movió el dinero);
+ * - review #96 (RC-1, Q3): si ya hay devoluciones hechas sobre el cargo y un `/refund` anterior de esta falló (o dio timeout), se retiene
+ *   con alerta `REEMBOLSO_FALLIDO` (variante = id): `refund.amount` puede ser solo el último parcial y no distingue si ese POST se aplicó;
+ *   otro POST podría devolver dos veces. Un 2.º parcial rechazado también se resuelve fuera, no se reintenta;
  * - lo reembolsado en Openpay = lo ya hecho por keyloop: no se ha devuelto, `/refund` con `amount`;
  * - = lo hecho + esta devolución (y no hay otra pendiente del mismo pago): ya se reflejó (un `/refund` anterior respondió tarde), `hecha`;
  * - cualquier otra cosa (un reembolso de fuera, un monto que no cuadra, sin `refund.amount`, un cargo que no está `completed`): se retiene
- *   con alerta `REEMBOLSADO_FUERA` (variante `devolucion`); la oficina lo resuelve fuera.
+ *   con alerta `REEMBOLSADO_FUERA` (variante `devolucion:<id>`); la oficina lo resuelve fuera.
  */
 export type DecisionDevolucion =
   | { tipo: 'reembolsar' }
   | { tipo: 'hecha' }
-  | { tipo: 'retener'; alerta: 'CONTRACARGO' | 'REEMBOLSADO_FUERA'; variante: string };
+  | { tipo: 'retener'; alerta: 'CONTRACARGO' | 'REEMBOLSADO_FUERA' | 'REEMBOLSO_FALLIDO'; variante: string };
 
 export function decidirDevolucion(
-  d: { montoCentavos: number; hechasCentavos: number; otrasPendientes: boolean },
+  d: { id: string; montoCentavos: number; hechasCentavos: number; otrasPendientes: boolean; intentos: number },
   c: Pick<CargoVisto, 'estado' | 'reembolsado'> & Partial<Pick<CargoVisto, 'reembolsadoCentavos'>>,
 ): DecisionDevolucion {
   if (enContracargo(c)) return { tipo: 'retener', alerta: 'CONTRACARGO', variante: varianteContracargo(c.estado) };
+  if (d.hechasCentavos > 0 && d.intentos > 0) return { tipo: 'retener', alerta: 'REEMBOLSO_FALLIDO', variante: d.id };
   const reembolsado = c.reembolsado || c.estado === 'refunded';
   const visto = !reembolsado ? 0 : typeof c.reembolsadoCentavos === 'number' ? c.reembolsadoCentavos : null;
-  const fuera = { tipo: 'retener', alerta: 'REEMBOLSADO_FUERA', variante: VARIANTE_DEVOLUCION } as const;
+  const fuera = { tipo: 'retener', alerta: 'REEMBOLSADO_FUERA', variante: varianteDevolucion(d.id) } as const;
   if (!reembolsado && c.estado !== 'completed') return fuera;
   if (visto === d.hechasCentavos) return { tipo: 'reembolsar' };
   if (visto === d.hechasCentavos + d.montoCentavos && !d.otrasPendientes) return { tipo: 'hecha' };

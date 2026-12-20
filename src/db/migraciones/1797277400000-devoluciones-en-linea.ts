@@ -6,8 +6,9 @@ import { comoAcceso, definer } from '../sql-residente';
  * la tarjeta por Openpay, nunca sale de la caja. Escrita a mano e idempotente; `down` se niega si ya hay devoluciones.
  * - `pagos_en_linea_devoluciones`: una devolución parcial a la tarjeta por solicitud y pago (`UNIQUE (solicitud_id, pago_id)`), con su
  *   monto (0 < monto ≤ sugerido: el tope por cargo al aprobar), quién la pidió y quién la autorizó (distintos) y el ticket del que sale (un
- *   ticket con devolución no se anula). Estados `pendiente` → `hecha` (el barrido hizo el `/refund` o el GET ya lo reflejaba) o `retenida`
- *   (contracargo, o algo en Openpay que no cuadra: se resuelve fuera del sistema). Nace `pendiente` al aprobar; el `/refund` lo hace el
+ *   ticket con devolución no se anula; FK compuesta a `pagos_en_linea (privada_id, id, ticket_id)`: es el ticket de ese pago). Estados `pendiente` → `hecha` (el barrido hizo el `/refund` o el GET ya lo reflejaba) o `retenida`
+ *   (contracargo, algo en Openpay que no cuadra o un 2.º parcial fallido: se resuelve fuera del sistema; con su `motivo`, y solo ella). `hecha_en`
+ *   es la hora en que keyloop confirmó la devolución (respuesta del `/refund` o el GET que ya la reflejaba), no la de Openpay. Nace `pendiente` al aprobar; el `/refund` lo hace el
  *   barrido (nunca dentro de la transacción de la aprobación, H6).
  * - Inmutable salvo lo que mueve el barrido (trigger, 42501 también para el dueño): lo congelado no cambia, una `hecha` o `retenida` ya no
  *   cambia, no se borra ni se trunca.
@@ -30,6 +31,12 @@ export class DevolucionesEnLinea1797277400000 implements MigrationInterface {
   name = 'DevolucionesEnLinea1797277400000';
 
   public async up(q: QueryRunner): Promise<void> {
+    // Review #96: el ticket de la devolución es el del pago (FK compuesta); `pagos_en_linea` necesita la llave (privada_id, id, ticket_id).
+    await q.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_en_linea_ticket_uq') THEN
+        ALTER TABLE pagos_en_linea ADD CONSTRAINT pagos_en_linea_ticket_uq UNIQUE (privada_id, id, ticket_id);
+      END IF;
+    END $$`);
     await q.query(`CREATE TABLE IF NOT EXISTS ${T} (
       id uuid NOT NULL DEFAULT gen_random_uuid(), empresa_id uuid NOT NULL, privada_id uuid NOT NULL, solicitud_id uuid NOT NULL,
       pago_id uuid NOT NULL, ticket_id uuid NOT NULL, monto_centavos bigint NOT NULL, sugerido_centavos bigint NOT NULL,
@@ -44,6 +51,7 @@ export class DevolucionesEnLinea1797277400000 implements MigrationInterface {
       CONSTRAINT ${T}_solicitud_fk FOREIGN KEY (privada_id, solicitud_id) REFERENCES solicitudes (privada_id, id),
       CONSTRAINT ${T}_pago_fk FOREIGN KEY (privada_id, pago_id) REFERENCES pagos_en_linea (privada_id, id),
       CONSTRAINT ${T}_ticket_fk FOREIGN KEY (privada_id, ticket_id) REFERENCES tickets (privada_id, id),
+      CONSTRAINT ${T}_pago_ticket_fk FOREIGN KEY (privada_id, pago_id, ticket_id) REFERENCES pagos_en_linea (privada_id, id, ticket_id),
       CONSTRAINT ${T}_solicitado_por_fk FOREIGN KEY (empresa_id, solicitado_por) REFERENCES usuarios (empresa_id, id),
       CONSTRAINT ${T}_autorizo_por_fk FOREIGN KEY (empresa_id, autorizo_por) REFERENCES usuarios (empresa_id, id),
       CONSTRAINT ${T}_estado_ck CHECK (estado IN ('pendiente', 'hecha', 'retenida')),
@@ -51,7 +59,8 @@ export class DevolucionesEnLinea1797277400000 implements MigrationInterface {
       CONSTRAINT ${T}_dos_personas_ck CHECK (autorizo_por <> solicitado_por),
       CONSTRAINT ${T}_intentos_ck CHECK (intentos >= 0),
       CONSTRAINT ${T}_hecha_ck CHECK ((estado = 'hecha') = (hecha_en IS NOT NULL)),
-      CONSTRAINT ${T}_motivo_ck CHECK (motivo IS NULL OR length(motivo) <= 60))`);
+      CONSTRAINT ${T}_motivo_ck CHECK (motivo IS NULL OR length(motivo) <= 60),
+      CONSTRAINT ${T}_retenida_ck CHECK ((estado = 'retenida') = (motivo IS NOT NULL)))`);
     // El barrido busca las pendientes; la anulación, el ticket; el reporte 012, las hechas por día.
     await q.query(`CREATE INDEX IF NOT EXISTS ${T}_pendientes ON ${T} (creado_en) WHERE estado = 'pendiente'`);
     await q.query(`CREATE INDEX IF NOT EXISTS ${T}_pago ON ${T} (pago_id)`);
@@ -126,5 +135,6 @@ export class DevolucionesEnLinea1797277400000 implements MigrationInterface {
     // Las políticas, índices, CHECKs, triggers y GRANT se van con la tabla.
     await q.query(`DROP TABLE IF EXISTS ${T}`);
     await q.query(`DROP FUNCTION IF EXISTS ${T}_fija()`);
+    await q.query('ALTER TABLE pagos_en_linea DROP CONSTRAINT IF EXISTS pagos_en_linea_ticket_uq');
   }
 }

@@ -117,7 +117,7 @@ export class DevolucionEnLineaSolicitudDto {
   sugeridoCentavos!: number;
   /** `pendiente` (el barrido aún no hace el `/refund`), `hecha` o `retenida` (contracargo o algo que no cuadra en Openpay: se resuelve fuera). */
   estado!: 'pendiente' | 'hecha' | 'retenida';
-  /** En `retenida`: `CONTRACARGO` o `REEMBOLSADO_FUERA`. */
+  /** En `retenida`: `CONTRACARGO`, `REEMBOLSADO_FUERA` o `REEMBOLSO_FALLIDO` (un 2.º parcial fallido). */
   motivo!: string | null;
   /** ISO 8601. */
   en!: string;

@@ -242,22 +242,7 @@ describe('devolución por suspensión: el barrido con lo que diga Openpay (T-0 0
     await t.p.e?.cerrar();
   });
 
-  it('(e) si el GET ya refleja la devolución (un /refund anterior respondió tarde), hecha sin otro POST', async () => {
-    const d = await t.sintetica(pago, ticket.id, 5_000);
-    Object.assign(cargo, { reembolsado: true, reembolsadoCentavos: 5_000 });
-    expect(await t.barrido()).toMatchObject({ devolucion_hecha: 1 });
-    expect([await estado(d), t.refunds(cargo.id).length]).toEqual([{ estado: 'hecha', motivo: null, reembolso_id: null, intentos: 0, error: null }, 0]);
-  });
-
-  it('(c) sin novedad en Openpay: POST /refund con el monto de esta devolución', async () => {
-    const d = await t.sintetica(pago, ticket.id, 2_000);
-    expect(await t.barrido()).toMatchObject({ devolucion_hecha: 1 });
-    expect(t.refunds(cargo.id)).toEqual([{ cargoId: cargo.id, descripcion: 'Devolucion por suspension Keyloop', importeCentavos: 2_000 }]);
-    expect((await estado(d)).estado).toBe('hecha');
-    expect(cargo.reembolsadoCentavos).toBe(7_000);
-  });
-
-  it('(f) fallos: reintenta con espera; al 3.º alerta REEMBOLSO_FALLIDO con la variante = id (una vez); a las 48 h, SIN_CONCILIAR/devolucion', async () => {
+  it('(f) fallos sin devoluciones hechas: reintenta con espera; al 3.º alerta REEMBOLSO_FALLIDO (variante = id, una vez); a las 48 h, SIN_CONCILIAR/devolucion:<id>', async () => {
     const d = await t.sintetica(pago, ticket.id, 1_000);
     const envejecer = () => t.p.e.admin.query("UPDATE pagos_en_linea_devoluciones SET actualizado_en = now() - interval '5 hours' WHERE id = $1", [d]);
     for (let i = 0; i < 4; i++) {
@@ -272,20 +257,54 @@ describe('devolución por suspensión: el barrido con lo que diga Openpay (T-0 0
     const consultas = t.p.consultasDe(cargo.id);
     expect(await t.barrido()).toMatchObject({ devolucion_en_espera: 1 });
     expect(t.p.consultasDe(cargo.id)).toBe(consultas);
-    // 49 h pendiente: alerta SIN_CONCILIAR (variante devolucion) y, esta vez, el /refund sale.
+    // 49 h pendiente: alerta SIN_CONCILIAR (variante devolucion:<id>) y, esta vez, el /refund sale.
     await t.p.e.admin.query("UPDATE pagos_en_linea_devoluciones SET estado_desde = now() - interval '49 hours', actualizado_en = now() - interval '5 hours' WHERE id = $1", [d]);
     expect(await t.barrido()).toMatchObject({ devolucion_hecha: 1 });
-    expect((await t.alertasDe(pago)).map((a) => `${a.tipo}/${a.variante}`).sort()).toEqual([`REEMBOLSO_FALLIDO/${d}`, 'SIN_CONCILIAR/devolucion']);
-    expect((await estado(d)).estado).toBe('hecha');
+    expect((await t.alertasDe(pago)).map((a) => `${a.tipo}/${a.variante}`).sort()).toEqual([`REEMBOLSO_FALLIDO/${d}`, `SIN_CONCILIAR/devolucion:${d}`]);
+    expect([(await estado(d)).estado, t.refunds(cargo.id).map((r) => r.importeCentavos), cargo.reembolsadoCentavos]).toEqual(['hecha', [1_000, 1_000, 1_000, 1_000, 1_000], 1_000]);
   });
 
-  it('(e) un reembolso de fuera (Openpay no cuadra con lo hecho): retenida con REEMBOLSADO_FUERA/devolucion, sin POST', async () => {
-    const d = await t.sintetica(pago, ticket.id, 3_000);
+  it('(e) si el GET ya refleja la devolución (un /refund anterior respondió tarde), hecha sin otro POST', async () => {
+    const d = await t.sintetica(pago, ticket.id, 2_000);
+    const antes = t.refunds(cargo.id).length;
+    Object.assign(cargo, { reembolsadoCentavos: 3_000 });
+    expect(await t.barrido()).toMatchObject({ devolucion_hecha: 1 });
+    expect([await estado(d), t.refunds(cargo.id).length]).toEqual([{ estado: 'hecha', motivo: null, reembolso_id: null, intentos: 0, error: null }, antes]);
+  });
+
+  it('(c) sin novedad en Openpay: POST /refund con el monto de esta devolución', async () => {
+    const d = await t.sintetica(pago, ticket.id, 2_000);
+    expect(await t.barrido()).toMatchObject({ devolucion_hecha: 1 });
+    expect(t.refunds(cargo.id).at(-1)).toEqual({ cargoId: cargo.id, descripcion: 'Devolucion por suspension Keyloop', importeCentavos: 2_000 });
+    expect((await estado(d)).estado).toBe('hecha');
+    expect(cargo.reembolsadoCentavos).toBe(5_000);
+  });
+
+  it('RC-1 (review #96): con devoluciones hechas, un /refund fallido (o con timeout) no se reintenta: retenida con REEMBOLSO_FALLIDO, sin otro POST', async () => {
+    const d = await t.sintetica(pago, ticket.id, 1_000);
+    t.f.responderReembolso = FALLA_4001;
+    expect(await t.barrido()).toMatchObject({ devolucion_pendiente: 1 });
+    const posts = t.refunds(cargo.id).length;
+    await t.p.e.admin.query("UPDATE pagos_en_linea_devoluciones SET actualizado_en = now() - interval '5 hours' WHERE id = $1", [d]);
+    expect(await t.barrido()).toMatchObject({ devolucion_retenida: 1 });
+    expect([await estado(d), t.refunds(cargo.id).length]).toEqual([{ estado: 'retenida', motivo: 'REEMBOLSO_FALLIDO', reembolso_id: null, intentos: 1, error: '402 (openpay 4001)' }, posts]);
+    expect((await t.alertasDe(pago)).map((a) => `${a.tipo}/${a.variante}`)).toContain(`REEMBOLSO_FALLIDO/${d}`);
+  });
+
+  it('(e) un reembolso de fuera (Openpay no cuadra con lo hecho): retenida con REEMBOLSADO_FUERA/devolucion:<id>, sin POST; RC-2: cada devolución alerta aparte', async () => {
     const antes = t.refunds(cargo.id).length;
     Object.assign(cargo, { reembolsadoCentavos: 20_000 });
-    expect(await t.barrido()).toMatchObject({ devolucion_retenida: 1 });
-    expect([await estado(d), t.refunds(cargo.id).length]).toEqual([{ estado: 'retenida', motivo: 'REEMBOLSADO_FUERA', reembolso_id: null, intentos: 0, error: null }, antes]);
-    expect((await t.alertasDe(pago)).map((a) => `${a.tipo}/${a.variante}`)).toContain('REEMBOLSADO_FUERA/devolucion');
+    const ids: string[] = [];
+    for (const monto of [3_000, 2_500]) {
+      const d = await t.sintetica(pago, ticket.id, monto);
+      ids.push(d);
+      expect(await t.barrido()).toMatchObject({ devolucion_retenida: 1 });
+      expect([await estado(d), t.refunds(cargo.id).length]).toEqual([{ estado: 'retenida', motivo: 'REEMBOLSADO_FUERA', reembolso_id: null, intentos: 0, error: null }, antes]);
+      // La oficina resuelve la alerta antes de la siguiente: aun resuelta, la de otra devolución no se pierde (variante distinta).
+      await t.p.e.admin.query("UPDATE pagos_en_linea_alertas SET resuelta_en = now(), resuelta_por = $2, resolucion = 'Prueba' WHERE pago_id = $1 AND resuelta_en IS NULL", [pago, t.p.e.ids.usuarios['super.norte']]);
+    }
+    const fuera = (await t.alertasDe(pago)).filter((a) => a.tipo === 'REEMBOLSADO_FUERA').map((a) => a.variante).sort();
+    expect(fuera).toEqual(ids.map((d) => `devolucion:${d}`).sort());
   });
 
   it('(a) Q3/Q4: con el cargo retenido, la parte en línea del sugerido vale 0 y se marca retenida; se aprueba sin devolución', async () => {
@@ -294,5 +313,68 @@ describe('devolución por suspensión: el barrido con lo que diga Openpay (T-0 0
     expect(r.body.sugerido).toMatchObject({ meses: 2, cajaCentavos: 0, enLineaCentavos: 0, centavos: 0, desglose: [{ ticketId: ticket.id, metodo: 'en_linea', retenido: true, subtotalCentavos: 18_000 }] });
     const a = await t.panel('super.norte').post(`${V}/solicitudes/${r.body.solicitudId}/aprobar`, {});
     expect([a.status, a.body.estado, a.body.reembolso, a.body.devolucionesEnLinea]).toEqual([200, 'aprobada', null, []]);
+  });
+});
+
+/**
+ * Review #96 (tester): objetivo casa (privada `por_unidad`, cuota de casa) con un pago en línea, y la aprobación solo en línea con la caja
+ * de hoy ya cerrada: la devolución a la tarjeta no toca la caja, así que no hay `DIA_CERRADO`. María vive sola en UNO-A-101.
+ */
+describe('devolución por suspensión: casa pagada en línea y caja cerrada (T-0 019)', () => {
+  const t = armar();
+  let casa = '';
+  let pago = '';
+  let ticket: { id: string };
+  beforeAll(async () => {
+    await t.iniciar();
+    const { e } = t.p;
+    const admin = await entrar(e.app, 'admin.demo');
+    if (admin.res.body.requiereElegirPrivada) await admin.api.put(`${V}/sesion/privada`, { privadaId: e.ids.privadas.norte });
+    const tarifa = await admin.api.post(`${V}/tarifas`, {
+      mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
+      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+    });
+    expect(tarifa.status).toBe(201);
+    expect((await admin.api.patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
+    casa = (await e.admin.query("SELECT id FROM unidades WHERE clave = 'UNO-A-101'")).rows[0].id;
+    await e.admin.query("UPDATE unidades SET pagado_hasta = '2026-11-01' WHERE id = $1", [casa]);
+    pago = await t.p.pagar('dev-casa');
+    const cargo = t.f.cobrar(pago);
+    expect((await t.p.webhook(t.p.evento(cargo.id, pago))).status).toBe(200);
+    [ticket] = await t.p.ticketsDe(pago);
+    expect([(await t.p.pago(pago)).estado, !!ticket]).toEqual(['aplicado', true]);
+    // Prepago sintético: la cuota de dic pasa a feb 2027 (ene queda sin ticket) y la casa (y sus TAGs, su espejo) queda pagada hasta feb.
+    await e.admin.query(
+      "UPDATE ticket_renglones SET desde_mes = (desde_mes + interval '2 months')::date, hasta_mes = (hasta_mes + interval '2 months')::date WHERE ticket_id = $1",
+      [ticket.id],
+    );
+    await e.admin.query("UPDATE unidades SET pagado_hasta = '2027-02-01' WHERE id = $1", [casa]);
+    await e.admin.query("UPDATE tags SET pagado_hasta = '2027-02-01', actualizado_en = now() WHERE titular_id = $1 AND NOT sin_cobro AND estado_admin <> 'cancelado'", [e.ids.titulares.maria]);
+  });
+  afterAll(async () => {
+    await t.p.e?.cerrar();
+  });
+
+  it('la casa da el sugerido en línea de su cuota; con la caja de hoy cerrada, aprobar solo en línea es 200 y deja la devolución pendiente', async () => {
+    const r = await t.panel('caja.norte').post(`${V}/unidades/${casa}/solicitar-suspension`, { motivo: 'Casa en venta' });
+    expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+    const s = r.body.sugerido;
+    expect(s).toMatchObject({ desde: '2027-01', hasta: '2027-02', meses: 2, mesesSinTicket: 1, cajaCentavos: 0, desglose: [{ ticketId: ticket.id, metodo: 'en_linea', retenido: false, tipo: 'cuota_unidad' }] });
+    expect([s.enLineaCentavos > 0, s.enLineaCentavos, s.centavos]).toEqual([true, s.desglose[0].subtotalCentavos, s.enLineaCentavos]);
+
+    const { e } = t.p;
+    const norte = e.ids.privadas.norte;
+    const hoy = (await e.admin.query('SELECT ((now() AT TIME ZONE zona_horaria)::date)::text AS d FROM privadas WHERE id = $1', [norte])).rows[0].d;
+    await e.admin.query(
+      `INSERT INTO cierres_caja (empresa_id, privada_id, fecha, saldo_inicial_centavos, efectivo_cobrado_centavos, gastos_efectivo_centavos, esperado_centavos,
+         contado_centavos, diferencia_centavos, retiro_banco_centavos, saldo_calculado_centavos, saldo_a_continuar_centavos, cerrado_por, resumen)
+       VALUES ($1, $2, $3, 0, 0, 0, 0, 0, 0, 0, 0, 0, $4, '{"version": 1, "tickets": [], "gastos": []}')`,
+      [e.ids.empresas.innovaccess, norte, hoy, e.ids.usuarios['admin.demo']],
+    );
+    const a = await t.panel('super.norte').post(`${V}/solicitudes/${r.body.solicitudId}/aprobar`, { reembolso: { montoCentavos: 0, sugeridoCentavos: s.centavos, enLineaCentavos: s.enLineaCentavos } });
+    expect([a.status, a.body.codigo, a.body.reembolso]).toEqual([200, undefined, null]);
+    expect(await t.devoluciones(pago)).toEqual([expect.objectContaining({ solicitud_id: r.body.solicitudId, ticket_id: ticket.id, monto: s.enLineaCentavos, estado: 'pendiente' })]);
+    expect((await e.admin.query("SELECT to_char(suspendida_desde, 'YYYY-MM') AS s FROM unidades WHERE id = $1", [casa])).rows[0].s).toBe('2026-12');
+    expect((await e.admin.query('SELECT count(*)::int AS n FROM reembolsos')).rows[0].n).toBe(0);
   });
 });

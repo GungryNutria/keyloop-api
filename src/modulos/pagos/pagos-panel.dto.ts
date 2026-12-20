@@ -111,7 +111,7 @@ export class DevolucionPagoPanelDto {
   /** `pendiente` (el barrido aún no hace el `/refund`), `hecha` o `retenida` (contracargo o algo que no cuadra: se resuelve fuera). */
   @ApiProperty({ enum: ESTADOS_DEVOLUCION })
   estado!: EstadoDevolucion;
-  /** En `retenida`: `CONTRACARGO` o `REEMBOLSADO_FUERA`; nulo en los demás. */
+  /** En `retenida`: `CONTRACARGO`, `REEMBOLSADO_FUERA` o `REEMBOLSO_FALLIDO` (un 2.º parcial fallido); nulo en los demás. */
   motivo!: string | null;
   /** Intentos fallidos del `/refund` y el último error de Openpay (`402 (openpay 4001)`, `timeout`…). */
   intentos!: number;

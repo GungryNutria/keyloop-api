@@ -5,7 +5,7 @@ import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsulta
 import { ErrorNegocio } from '../../core/errores';
 import {
   ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, frenoLibre, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
-  tocaRetenido, urlDePagoValida, VARIANTE_DEVOLUCION, varianteContracargo,
+  tocaRetenido, urlDePagoValida, varianteContracargo, varianteDevolucion,
 } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -301,7 +301,7 @@ export class ConfirmacionPagos {
       const d = await this.db.paraDevolver(m, u.devolucionId);
       if (d?.estado !== 'pendiente' || !d.cargoId) return 'sin_cambio';
       if (d.ahora.getTime() - d.estadoDesde.getTime() > ALERTAS_PAGO.sinConciliarHoras * 3_600_000) {
-        if (await alertar(m, d, { tipo: 'SIN_CONCILIAR', variante: VARIANTE_DEVOLUCION }, { desde: d.estadoDesde.toISOString() })) {
+        if (await alertar(m, d, { tipo: 'SIN_CONCILIAR', variante: varianteDevolucion(d.id) }, { desde: d.estadoDesde.toISOString() })) {
           this.log.error(`ALERTA devolución ${d.id}: lleva más de ${ALERTAS_PAGO.sinConciliarHoras} h pendiente; revisión manual.`);
         }
       }
@@ -329,7 +329,7 @@ export class ConfirmacionPagos {
     const c = await this.db.comoPasarela(ctx, async (m): Promise<DevolucionADevolver | ResultadoDevolucion> => {
       const d = await this.db.paraDevolver(m, a.id);
       if (d?.estado !== 'pendiente') return 'sin_cambio';
-      const x = decidirDevolucion({ montoCentavos: d.montoCentavos, hechasCentavos: d.hechasCentavos, otrasPendientes: d.otrasPendientes }, cargo);
+      const x = decidirDevolucion({ id: d.id, montoCentavos: d.montoCentavos, hechasCentavos: d.hechasCentavos, otrasPendientes: d.otrasPendientes, intentos: d.intentos }, cargo);
       const visto = { cargoId, estadoCargo: cargo.estado, ...(cargo.reembolsadoCentavos != null ? { reembolsadoCentavos: cargo.reembolsadoCentavos } : {}) };
       if (x.tipo === 'hecha') {
         await this.db.marcarDevolucion(m, d.id, { estado: 'hecha', reembolsoId: null });
