@@ -1,12 +1,44 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsDefined, Matches, ValidateNested } from 'class-validator';
+
+/** La versión de los términos y condiciones y la política de reembolsos que el residente aceptó en el Pagar (T-2b). */
+export class TerminosAceptadosDto {
+  /** `AAAA-MM-DD`, con sufijo `-n` opcional: la versión que mostró la web. Si no es la vigente, 409 `TERMINOS_DESACTUALIZADOS`. */
+  @Matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/)
+  version!: string;
+}
 
 /**
- * El cuerpo del Pagar (spec 020 F2): vacío a propósito. El monto, los meses y el titular los decide el servidor (lo mismo que la caja y el
- * aviso, `borradorAPagar` + `vistaPrevia`); cualquier campo (`totalCentavos`, `titularId`…) responde 400 VALIDACION.
+ * El cuerpo del Pagar (spec 020 F2): solo la aceptación de los términos (obligatoria). El monto, los meses y el titular los decide el
+ * servidor (lo mismo que la caja y el aviso, `borradorAPagar` + `vistaPrevia`); cualquier otro campo (`totalCentavos`, `titularId`…)
+ * responde 400 VALIDACION.
  */
-export class CrearPagoEnLineaDto {}
+export class CrearPagoEnLineaDto {
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => TerminosAceptadosDto)
+  terminos!: TerminosAceptadosDto;
+}
 
-/** Un pago en línea del residente. */
+/** Un concepto del pago, tal como se congeló (sin importes: lo congelado es el total). */
+export class ConceptoPagoEnLineaDto {
+  /** `mensual`: la mensualidad de un TAG; `cuota_unidad`: la cuota de la casa. */
+  @ApiProperty({ enum: ['mensual', 'cuota_unidad'] })
+  tipo!: 'mensual' | 'cuota_unidad';
+  /** Solo en `mensual`. */
+  tagId!: string | null;
+  /** Solo en `mensual`; nulo también si el TAG ya no es del titular. */
+  numero!: string | null;
+  /** Solo en `cuota_unidad`: la clave de la casa. */
+  unidad!: string | null;
+  /** AAAA-MM. */
+  desdeMes!: string;
+  hastaMes!: string;
+  meses!: number;
+}
+
+/** Un pago en línea del residente. Nunca trae datos de la tarjeta. */
 export class PagoEnLineaDto {
   id!: string;
   /**
@@ -27,4 +59,78 @@ export class PagoEnLineaDto {
   expiraEn!: string;
   /** El ticket que generó (solo `aplicado`, o `por_reembolsar` tras anularlo). */
   ticketId!: string | null;
+  /** El folio de ese ticket (mismo criterio que `ticketId`). */
+  folio!: number | null;
+  /** AAAA-MM: el periodo que vencía cuando se creó el pago. */
+  periodo!: string;
+  /** Lo que paga, congelado: las mensualidades de los TAGs y la cuota de la casa, con sus meses. */
+  conceptos!: ConceptoPagoEnLineaDto[];
+  /**
+   * Por qué no se aplicó, solo en `por_reembolsar`, `reembolsado` y `rechazado` (nulo en los demás o si no se sabe):
+   * - un código del cobro, si ya no aplicaba al confirmar: `MES_YA_PAGADO` (lo pagaste en la caja), `TOTAL_CAMBIO` (cambió la tarifa),
+   *   `TAG_SUSPENDIDO`, `CASA_SUSPENDIDA`, `TITULAR_EN_BAJA`, `MODALIDAD_CAMBIO`…;
+   * - `MONTO_DISTINTO` o `CARGO_DISTINTO`: lo que cobró la pasarela no corresponde al pago;
+   * - `REEMBOLSADO_FUERA`: el cargo ya se había devuelto en Openpay;
+   * - `PAGO_RECHAZADO`: Openpay o el banco no cobraron; `SIN_CARGO`: el pago nunca llegó a Openpay;
+   * - `OTRO`.
+   */
+  motivo!: string | null;
+  /** ISO 8601. */
+  creadoEn!: string;
+  /** ISO 8601: cuándo se aplicó (se creó su ticket); nulo si nunca se aplicó. */
+  aplicadoEn!: string | null;
+  /** ISO 8601: cuándo salió el reembolso; nulo si no se ha reembolsado. */
+  reembolsadoEn!: string | null;
+}
+
+/** Un renglón de lo que se pagaría en línea ahora (T-2b). */
+export class RenglonAPagarDto {
+  /** `mensual`: la mensualidad de un TAG; `cuota_unidad`: la cuota de la casa (cobro por casa). */
+  @ApiProperty({ enum: ['mensual', 'cuota_unidad'] })
+  tipo!: 'mensual' | 'cuota_unidad';
+  /** Solo en `mensual`. */
+  tagId!: string | null;
+  numero!: string | null;
+  /** Solo en `cuota_unidad`: la clave de la casa (`UNO-B-204`). */
+  unidad!: string | null;
+  /** AAAA-MM. */
+  desdeMes!: string;
+  hastaMes!: string;
+  meses!: number;
+  precioUnitarioCentavos!: number;
+  importeCentavos!: number;
+  /**
+   * `debe`: adeudo (como `GET /residente/adeudo`: MOROSO, SUSPENDER o SIN_PAGO); `por_vencer`: la mensualidad del periodo que vence (al
+   * corriente; con `variante = al_corriente` es adelantar ese periodo).
+   */
+  @ApiProperty({ enum: ['debe', 'por_vencer'] })
+  situacion!: 'debe' | 'por_vencer';
+  /** El estado de cobranza actual del TAG o la casa. */
+  @ApiProperty({ enum: ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER', 'SIN_PAGO'] })
+  estadoCobranza!: 'OK' | 'AVISAR' | 'MOROSO' | 'SUSPENDER' | 'SIN_PAGO';
+  /**
+   * AAAA-MM-DD, inclusivo. En `debe` con MOROSO, el último día para pagar antes de pasar a SUSPENDER (el `ultimoDiaPago` del adeudo); nulo
+   * en SUSPENDER y SIN_PAGO. En `por_vencer`, el último día que cubre lo ya pagado (el `venceEl` del periodo anterior al que vence).
+   */
+  fechaLimite!: string | null;
+}
+
+/**
+ * La vista previa del Pagar (`GET /residente/pagos/a-pagar`, T-2b): exactamente lo que congelaría `POST /residente/pagos` en este instante
+ * (la misma función), salvo el tope diario de la privada, que solo se sabe al crear.
+ */
+export class APagarDto {
+  /**
+   * `debe`: tiene adeudo (se suma lo que vence); `por_vencer`: sin adeudo y dentro de los días de aviso del periodo que vence;
+   * `al_corriente`: sin adeudo y antes de esos días (adelantar el periodo que vence).
+   */
+  @ApiProperty({ enum: ['debe', 'por_vencer', 'al_corriente'] })
+  variante!: 'debe' | 'por_vencer' | 'al_corriente';
+  /** AAAA-MM: el periodo que vence hoy (el que se congelaría). */
+  periodo!: string;
+  renglones!: RenglonAPagarDto[];
+  subtotalCentavos!: number;
+  ivaCentavos!: number;
+  /** Lo que cobraría la pasarela. */
+  totalCentavos!: number;
 }

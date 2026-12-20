@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
 import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
+import { TERMINOS_PAGO_VIGENTES, type TerminosPago } from '../core/terminos-pago';
 import type { CredencialesOpenpay, ModoPagos } from './openpay';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
@@ -199,9 +200,10 @@ const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATS
 
 /**
  * Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. `aviso` es la versión
- * vigente del aviso de privacidad (spec 023); solo las pruebas pasan otra.
+ * vigente del aviso de privacidad (spec 023) y `terminos` la de los términos del pago en línea (spec 020 F2, T-2b); solo las pruebas pasan
+ * otras.
  */
-export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE): Config {
+export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE, terminos: TerminosPago = TERMINOS_PAGO_VIGENTES): Config {
   const vars = plainToInstance(VariablesEntorno, env);
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
   const habilitado = vars.RESIDENTES_HABILITADO === 'true';
@@ -237,6 +239,10 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
   }
   if (vars.APP_ENV !== 'production' && pagosModo === 'produccion') {
     problemas.push(`PAGOS_EN_LINEA_MODO: el modo "produccion" solo se permite con APP_ENV=production (aquí ${vars.APP_ENV}: usa "sandbox")`);
+  }
+  // Spec 020 F2 (T-2b; como la 023): el pago en línea no se enciende en producción con términos y política de reembolsos provisionales.
+  if (vars.APP_ENV === 'production' && pagosModo !== 'apagado' && terminos.borrador) {
+    problemas.push(`PAGOS_EN_LINEA_MODO: en producción exige términos y condiciones y política de reembolsos definitivos (la versión vigente ${terminos.version} es borrador)`);
   }
   const faltanPagos = PAGOS_REQUERIDAS.filter((v) => !vars[v]);
   if (pagosModo !== 'apagado' && faltanPagos.length > 0) problemas.push(`${faltanPagos.join(', ')}: PAGOS_EN_LINEA_MODO=${pagosModo} las exige`);

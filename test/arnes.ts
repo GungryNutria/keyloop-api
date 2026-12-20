@@ -7,6 +7,7 @@ import request from 'supertest';
 import { DataSource, EntityManager } from 'typeorm';
 import { configurarApp } from '../src/app';
 import { AVISO_PRIVACIDAD_VIGENTE } from '../src/core/aviso-privacidad';
+import { TERMINOS_PAGO_VIGENTES } from '../src/core/terminos-pago';
 import { AppModule } from '../src/app.module';
 import { CELULARES_F1R, sembrarF1R } from '../src/db/semillas-f1r';
 import { ENVIADOR_CODIGO } from '../src/modulos/residente/codigo';
@@ -259,6 +260,8 @@ export const CONTRASENA_F1R = 'demo-f1r-no-real';
 const R = '/api/v1/residente';
 /** Lo que manda el cliente al aceptar la versión vigente del aviso de privacidad (spec 023). */
 export const AVISO_VIGENTE = { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256: AVISO_PRIVACIDAD_VIGENTE.sha256 };
+/** El cuerpo del Pagar (spec 020 F2, T-2b): la aceptación de los términos vigentes. */
+export const CUERPO_PAGAR = { terminos: { version: TERMINOS_PAGO_VIGENTES.version } };
 
 /** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
 export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos } = {}) {

@@ -1,22 +1,25 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { QueryFailedError } from 'typeorm';
+import { QueryFailedError, type EntityManager } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type PasarelaPagos } from '../../comun/openpay';
 import type { SesionResidente } from '../../comun/sesion';
-import { periodoQueVence } from '../../core/fechas-cobranza';
-import type { Mes } from '../../core/meses';
-import { esAbierto, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, urlDePagoValida, VIGENCIA_PAGO_MIN } from '../../core/pago-en-linea';
+import { periodoQueVence, venceEl } from '../../core/fechas-cobranza';
+import { sumarMeses, type Fecha, type Mes } from '../../core/meses';
+import { esAbierto, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, motivoLegible, urlDePagoValida, VIGENCIA_PAGO_MIN } from '../../core/pago-en-linea';
+import { sonTerminosVigentes, TERMINOS_PAGO_VIGENTES } from '../../core/terminos-pago';
+import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Privada, Titular } from '../../db/entidades';
-import { PagosDb, type PagoEnLinea } from '../../db/pagos';
-import type { BorradorCon } from '../cobro/cobro.dto';
+import { Privada, Tag, Titular, Unidad } from '../../db/entidades';
+import { PagosDb, type DetallePago, type PagoEnLinea } from '../../db/pagos';
+import type { BorradorCon, PropuestaDto, VistaPreviaDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
-import { borradorAPagar, enAvisoDeVence } from './a-pagar';
+import { ultimoDiaPago } from '../residente/limite-pago';
+import { aPagarDeVista, borradorAPagar, enAvisoDeVence, type VarianteAPagar } from './a-pagar';
 import { ConfirmacionPagos } from './confirmacion.service';
-import type { PagoEnLineaDto } from './pagos-en-linea.dto';
+import type { APagarDto, ConceptoPagoEnLineaDto, PagoEnLineaDto } from './pagos-en-linea.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NO_DISPONIBLE = () => new ErrorApi(422, 'PAGO_EN_LINEA_NO_DISPONIBLE', 'El pago en línea no está disponible. Puedes pagar en la caja.');
@@ -25,6 +28,23 @@ const EN_CURSO = () => new ErrorApi(409, 'PAGO_EN_CURSO', 'Ya hay un pago en lí
 const TOPE = () => new ErrorApi(422, 'TOPE_EXCEDIDO', 'Este monto no se puede pagar en línea. Por favor paga en la caja.');
 /** Sin datos personales (S17): Openpay la muestra en su formulario y en su dashboard. */
 const DESCRIPCION = 'Pago de cuotas Keyloop';
+
+const NADA_QUE_PAGAR = () => new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
+/** T-2b: la web mostró otra versión de los términos y la política de reembolsos que la vigente. */
+const TERMINOS_DESACTUALIZADOS = () => new ErrorApi(409, 'TERMINOS_DESACTUALIZADOS', 'Actualizamos los términos y condiciones del pago en línea. Recarga la página.');
+
+/**
+ * Lo que se pagaría ahora (T-2b): el borrador que se congela y la vista previa de la caja de ese borrador. Lo calcula solo `calcular`, que
+ * usan la vista previa del Pagar y el Pagar: los dos dan el mismo total en el mismo instante.
+ */
+interface APagarAhora {
+  borrador: BorradorCon<'en_linea'>;
+  variante: VarianteAPagar;
+  vista: VistaPreviaDto;
+  propuesta: PropuestaDto;
+  periodo: Mes;
+  hoy: Fecha;
+}
 
 /** Lo que se congela en el intento, calculado con la misma cuenta que la caja. */
 interface Calculo {
@@ -59,40 +79,86 @@ export class PagosEnLineaService {
    * `POST /residente/pagos`. Idempotente por `Idempotency-Key` (la misma llave devuelve el mismo pago sin otro cargo) y con a lo más un
    * pago abierto vigente por titular y por casa (otra llave devuelve ese). `ip`: la del residente, detrás de los proxies de confianza.
    */
-  async crear(s: SesionResidente, llave: string | undefined, ip: string): Promise<PagoEnLineaDto> {
+  /**
+   * La única cuenta de lo que se paga en línea (T-2b): `borradorAPagar` + `vistaPrevia` de la caja, anclados al periodo que vence hoy, con
+   * `NADA_QUE_PAGAR` y el tope por pago (S18). La usan `aPagar` (vista previa) y `crear` (lo que se congela), así que sus totales no pueden
+   * diferir en el mismo instante. Corre en el tramo del residente (`m`) y pasa al contexto de sistema de solo lectura para la propuesta.
+   */
+  private calcular(m: EntityManager, t: TitularResidente, p: Privada): Promise<APagarAhora> {
+    const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    const periodo = periodoQueVence(hoy, p.diaInicioPeriodo);
+    return this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
+      const propuesta = await this.cobro.propuesta(t.id);
+      const a = borradorAPagar(propuesta, periodo, 'en_linea', enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias));
+      if (!a?.borrador) throw NADA_QUE_PAGAR();
+      const vista = await this.cobro.vistaPrevia(a.borrador);
+      if (vista.totalCentavos <= 0) throw NADA_QUE_PAGAR();
+      if (excedeTopePorPago(vista.totalCentavos)) throw TOPE();
+      return { borrador: a.borrador, variante: a.variante, vista, propuesta, periodo, hoy };
+    });
+  }
+
+  /** El Pagar encendido en la privada y el titular (con su RLS). */
+  private async disponible(m: EntityManager, t: TitularResidente): Promise<Titular> {
+    if (!(await this.db.pagarActivo(m, t.privadaId))) throw NO_DISPONIBLE();
+    const titular = await m.findOneBy(Titular, { id: t.id });
+    if (!titular) throw NO_ENCONTRADO();
+    return titular;
+  }
+
+  /**
+   * `GET /residente/pagos/a-pagar` (T-2b): lo que congelaría el Pagar ahora, con sus renglones. Mismos errores que el Pagar antes de crear
+   * nada (`PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR`, `TOPE_EXCEDIDO` por pago); el tope del día de la privada solo lo sabe el POST.
+   * Sin escrituras: también con el Bearer de la app.
+   */
+  async aPagar(s: SesionResidente): Promise<APagarDto> {
+    if (this.config.pagosEnLinea.modo === 'apagado') throw NO_DISPONIBLE();
+    const t = s.titular as TitularResidente;
+    return this.db.comoResidente(s, async (m) => {
+      const titular = await this.disponible(m, t);
+      const p = await m.findOneByOrFail(Privada, { id: t.privadaId });
+      // Con su RLS y antes del contexto de sistema (que cambia el rol de toda la transacción): sus TAGs y su casa, para la fecha límite.
+      const tags = await m.find(Tag, { where: { titularId: t.id } });
+      const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
+      const c = await this.calcular(m, t, p);
+      const reglas = { hoy: c.hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+      return aPagarDeVista(c.variante, c.periodo, c.vista, venceEl(sumarMeses(c.periodo, -1), p.diaInicioPeriodo), (tagId) => {
+        // El estado es el de la propuesta (con la capa de reanudación); la fecha del MOROSO, la del adeudo del residente.
+        const estado = (tagId ? c.propuesta.renglones.find((x) => x.tagId === tagId)?.estadoActual : c.propuesta.cuotaCasa?.estadoActual) as APagarDto['renglones'][number]['estadoCobranza'];
+        const tag = tagId ? tags.find((x) => x.id === tagId) : undefined;
+        const fuente = tag ? { pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo } : unidad ? { pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo } : null;
+        return { estadoCobranza: estado, ultimoDiaPago: estado === 'MOROSO' && fuente ? ultimoDiaPago(fuente, reglas) : null };
+      });
+    });
+  }
+
+  async crear(s: SesionResidente, llave: string | undefined, ip: string, terminos: { version: string }): Promise<PagoEnLineaDto> {
     // S13: la app (Bearer sin vencimiento) queda fuera de la F2; solo la sesión web, que vence y pasa por OrigenGuard.
     if (s.canal !== 'web') throw new ErrorApi(403, 'PAGO_SOLO_WEB', 'El pago en línea se hace desde el portal web.');
     if (!llave || llave.length > 100) {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).' }] });
     }
     if (this.config.pagosEnLinea.modo === 'apagado') throw NO_DISPONIBLE();
-    const t = s.titular as NonNullable<SesionResidente['titular']>;
+    // T-2b: la casilla de términos y reembolsos de la versión vigente; la evidencia (con el hash de aquí, no del cliente) va con el pago.
+    if (!sonTerminosVigentes(terminos.version)) throw TERMINOS_DESACTUALIZADOS();
+    const t = s.titular as TitularResidente;
 
     // (a) y (b): con la RLS del residente; la cuenta, en el contexto de sistema de solo lectura (como `GET /residente/adeudo`).
     const leido = await this.db.comoResidente(s, async (m): Promise<{ previo: PagoEnLinea } | { calculo: Calculo }> => {
       const previo = (await this.db.porLlave(m, t.id, llave)) ?? (await this.db.abiertos(m, t.id, null)).find(vigente);
       if (previo) return { previo };
-      if (!(await this.db.pagarActivo(m, t.privadaId))) throw NO_DISPONIBLE();
-      const titular = await m.findOneBy(Titular, { id: t.id });
-      if (!titular) throw NO_ENCONTRADO();
+      const titular = await this.disponible(m, t);
       if (!titular.correo) throw new ErrorApi(422, 'CORREO_REQUERIDO', 'Agrega tu correo en tus datos para pagar en línea.');
       const p = await m.findOneByOrFail(Privada, { id: t.privadaId });
-      const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-      const periodo = periodoQueVence(hoy, p.diaInicioPeriodo);
-      return this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
-        const a = borradorAPagar(await this.cobro.propuesta(t.id), periodo, 'en_linea', enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias));
-        if (!a?.borrador) throw new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
-        const v = await this.cobro.vistaPrevia(a.borrador);
-        if (v.totalCentavos <= 0) throw new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
-        if (excedeTopePorPago(v.totalCentavos)) throw TOPE();
-        return {
-          calculo: {
-            borrador: a.borrador, totalCentavos: v.totalCentavos, periodo, unidadId: a.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo as string, zonaHoraria: p.zonaHoraria,
-          },
-        };
-      });
+      const c = await this.calcular(m, t, p);
+      return {
+        calculo: {
+          borrador: c.borrador, totalCentavos: c.vista.totalCentavos, periodo: c.periodo, unidadId: c.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo,
+          zonaHoraria: p.zonaHoraria,
+        },
+      };
     });
-    if ('previo' in leido) return dto(leido.previo);
+    if ('previo' in leido) return this.respuesta(s, leido.previo);
     const c = leido.calculo;
 
     // (c): el intento, con el rol `pasarela`, bajo el candado de la cuenta (límites y pago abierto sin carreras).
@@ -121,6 +187,7 @@ export class PagosEnLineaService {
           ...ctx, titularId: t.id, unidadId: c.unidadId, cuentaId: s.cuentaId, llave, borrador: c.borrador, totalCentavos: c.totalCentavos, periodo: c.periodo,
           ipCliente: ip, vigenciaMin: VIGENCIA_PAGO_MIN,
         });
+        await this.db.aceptarTerminos(m, { ...ctx, pagoId: pago.id, cuentaId: s.cuentaId, version: TERMINOS_PAGO_VIGENTES.version, sha256: TERMINOS_PAGO_VIGENTES.sha256, ip });
         await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: pago.id, accion: 'crear', despues: { totalCentavos: pago.totalCentavos, periodo: c.periodo } });
         return { pago, nuevo: true };
       });
@@ -129,7 +196,7 @@ export class PagosEnLineaService {
       if (e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505') throw EN_CURSO();
       throw e;
     }
-    if (!creado.nuevo) return dto(creado.pago);
+    if (!creado.nuevo) return this.respuesta(s, creado.pago);
     const pago = creado.pago;
 
     // (d): el cargo en Openpay, sin ninguna transacción abierta. La URL de regreso sale de APP_ORIGEN, nunca de `Host` (S5).
@@ -154,7 +221,7 @@ export class PagosEnLineaService {
     const listo = await this.db.comoPasarela(ctx, (m) =>
       this.db.pasar(m, pago.id, 'cargo_creado', { cargoId: r.valor.id, urlPago: urlValida ? r.valor.url : null, motivo: urlValida ? null : 'URL_PAGO_INVALIDA' }),
     );
-    return dto(listo);
+    return this.respuesta(s, listo);
   }
 
   /**
@@ -166,18 +233,31 @@ export class PagosEnLineaService {
    * y el webhook la reintentan).
    */
   async ver(s: SesionResidente, id: string): Promise<PagoEnLineaDto> {
-    const t = s.titular as NonNullable<SesionResidente['titular']>;
-    const pago = await this.db.comoResidente(s, (m) => this.db.porId(m, id, t.id));
-    if (!pago) throw NO_ENCONTRADO();
-    if (pago.estado !== 'pendiente' && pago.estado !== 'expirado') return dto(pago);
+    const t = s.titular as TitularResidente;
+    const leido = await this.db.comoResidente(s, async (m) => {
+      const pago = await this.db.porId(m, id, t.id);
+      if (!pago) throw NO_ENCONTRADO();
+      return { pago, vista: pago.estado === 'pendiente' || pago.estado === 'expirado' ? null : await this.vista(m, pago) };
+    });
+    if (leido.vista) return leido.vista;
+    const pago = leido.pago;
     try {
       const r = await this.confirmacion.confirmar({ pagoId: pago.id, empresaId: pago.empresaId, privadaId: pago.privadaId }, 'regreso');
-      if (r === 'sin_cambio' || r === 'pasarela_fallo' || r === 'apagado') return dto(pago);
+      if (r === 'sin_cambio' || r === 'pasarela_fallo' || r === 'apagado') return this.respuesta(s, pago);
     } catch (e) {
       this.log.warn(`Pago ${pago.id}: la confirmación del regreso falló (${e instanceof Error ? e.message : String(e)}).`);
-      return dto(pago);
+      return this.respuesta(s, pago);
     }
-    return dto((await this.db.comoResidente(s, (m) => this.db.porId(m, id, t.id))) ?? pago);
+    return this.db.comoResidente(s, async (m) => this.vista(m, (await this.db.porId(m, id, t.id)) ?? pago));
+  }
+
+  /** La respuesta de un pago, en su propio tramo con la RLS del residente (después de cualquier llamada a la pasarela). */
+  private respuesta(s: SesionResidente, p: PagoEnLinea): Promise<PagoEnLineaDto> {
+    return this.db.comoResidente(s, (m) => this.vista(m, p));
+  }
+
+  private async vista(m: EntityManager, p: PagoEnLinea): Promise<PagoEnLineaDto> {
+    return vistaDePago(p, await this.db.detalle(m, p));
   }
 }
 
@@ -186,8 +266,19 @@ function vigente(p: PagoEnLinea): boolean {
   return esAbierto(p.estado) && p.expiraEn.getTime() > Date.now();
 }
 
-function dto(p: PagoEnLinea): PagoEnLineaDto {
+/** Lo que ve el residente de un pago (T-2b: folio, periodo, conceptos, motivo legible y fechas). Nada de la tarjeta ni del cargo. */
+export function vistaDePago(p: PagoEnLinea, d: DetallePago): PagoEnLineaDto {
+  const b = (d.borrador ?? {}) as { renglones?: { tagId: string; desde: Mes; meses: number }[]; cuotaCasa?: { desde: Mes; meses: number } };
+  const hasta = (desde: Mes, meses: number) => sumarMeses(desde, meses - 1);
+  const conceptos: ConceptoPagoEnLineaDto[] = [
+    ...(b.renglones ?? []).map((r): ConceptoPagoEnLineaDto => ({
+      tipo: 'mensual', tagId: r.tagId, numero: d.numeros.get(r.tagId) ?? null, unidad: null, desdeMes: r.desde, hastaMes: hasta(r.desde, r.meses), meses: r.meses,
+    })),
+    ...(b.cuotaCasa ? [{ tipo: 'cuota_unidad' as const, tagId: null, numero: null, unidad: d.unidadClave, desdeMes: b.cuotaCasa.desde, hastaMes: hasta(b.cuotaCasa.desde, b.cuotaCasa.meses), meses: b.cuotaCasa.meses }] : []),
+  ];
   return {
     id: p.id, estado: p.estado, totalCentavos: p.totalCentavos, url: p.estado === 'pendiente' && vigente(p) ? p.urlPago : null, expiraEn: p.expiraEn.toISOString(), ticketId: p.ticketId,
+    folio: p.ticketId ? d.folio : null, periodo: d.periodo, conceptos, motivo: motivoLegible(p.estado, d.motivo), creadoEn: p.creadoEn.toISOString(),
+    aplicadoEn: p.ticketId && d.aplicadoEn ? d.aplicadoEn.toISOString() : null, reembolsadoEn: d.reembolsadoEn ? d.reembolsadoEn.toISOString() : null,
   };
 }

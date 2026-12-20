@@ -1,8 +1,9 @@
 import { periodoQueVence, venceEl } from '../../core/fechas-cobranza';
 import { compararMeses, sumarDias, sumarMeses, type Fecha, type Mes } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
-import type { BorradorCon, PropuestaDto } from '../cobro/cobro.dto';
+import type { BorradorCon, PropuestaDto, VistaPreviaDto } from '../cobro/cobro.dto';
 import { borradorDeAdeudo } from '../residente/adeudo';
+import type { APagarDto, RenglonAPagarDto } from './pagos-en-linea.dto';
 
 /**
  * Lo que el titular paga en línea (spec 020 F2, el Pagar del portal). Vive aparte de los recordatorios (021) para que el pago no dependa
@@ -79,4 +80,28 @@ export function borradorAPagar<M extends Metodo>(propuesta: PropuestaDto, period
     ...(c && alCorriente(c.estadoActual) ? [c.desdeMes] : []),
   ].sort(compararMeses);
   return pendientes.length > 0 ? { variante: 'al_corriente', borrador: null, siguiente: pendientes[0] } : null;
+}
+
+/** Lo que se debe (como `GET /residente/adeudo`); OK y AVISAR van «por vencer». */
+const DEBE = new Set(['MOROSO', 'SUSPENDER', 'SIN_PAGO']);
+
+/** El estado actual y, si está en MOROSO, el último día para pagar de un renglón: por TAG (`tagId`) o de la casa (`null`). */
+export type EstadoDeRenglon = (tagId: string | null) => { estadoCobranza: RenglonAPagarDto['estadoCobranza']; ultimoDiaPago: string | null };
+
+/**
+ * T-2b: la vista previa del Pagar a partir de la vista previa de la caja del borrador que congelaría el POST (`v`): sus renglones con la
+ * situación y la fecha límite, y sus totales tal cual. `venceElPeriodo`: el último día que cubre lo ya pagado (fecha de lo «por vencer»).
+ */
+export function aPagarDeVista(variante: VarianteAPagar, periodo: Mes, v: VistaPreviaDto, venceElPeriodo: Fecha, estadoDe: EstadoDeRenglon): APagarDto {
+  const renglones = v.renglones.flatMap((r): RenglonAPagarDto[] => {
+    if ((r.tipo !== 'mensual' && r.tipo !== 'cuota_unidad') || !r.desdeMes || !r.hastaMes) return [];
+    const e = estadoDe(r.tipo === 'mensual' ? r.tagId : null);
+    const debe = DEBE.has(e.estadoCobranza);
+    return [{
+      tipo: r.tipo, tagId: r.tagId, numero: r.numero, unidad: r.unidadClave ?? null, desdeMes: r.desdeMes, hastaMes: r.hastaMes, meses: r.mesesCobrados ?? 0,
+      precioUnitarioCentavos: r.precioUnitarioCentavos, importeCentavos: r.importeCentavos, situacion: debe ? 'debe' : 'por_vencer', estadoCobranza: e.estadoCobranza,
+      fechaLimite: debe ? e.ultimoDiaPago : venceElPeriodo,
+    }];
+  });
+  return { variante, periodo, renglones, subtotalCentavos: v.subtotalCentavos, ivaCentavos: v.ivaCentavos, totalCentavos: v.totalCentavos };
 }

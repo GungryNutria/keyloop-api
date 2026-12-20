@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { CONTRASENA_F1R, WEBHOOK_PRUEBA, appResidente, clienteResidenteWeb, cookieResidente, entrar, escenarioResidente } from './arnes';
+import { CONTRASENA_F1R, CUERPO_PAGAR, WEBHOOK_PRUEBA, appResidente, clienteResidenteWeb, cookieResidente, entrar, escenarioResidente } from './arnes';
 import { openpayFalso, type OperacionFalsa } from './openpay-falso';
 import { CELULARES_F1R } from '../src/db/semillas-f1r';
 import { PagosDb } from '../src/db/pagos';
@@ -54,7 +54,7 @@ function piezas(f: Falso) {
       await e.admin.query("UPDATE pagos_en_linea SET estado = 'rechazado', actualizado_en = now() WHERE titular_id = $1 AND estado IN ('creando', 'pendiente')", [e.ids.titulares.maria]);
       await p.restaurarAdeudo();
       await p.liberarLimite();
-      const r = await p.web().post(`${R}/pagos`, {}).set('Idempotency-Key', llave);
+      const r = await p.web().post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', llave);
       if (r.status !== 201) throw new Error(`Pagar ${llave}: ${r.status} ${JSON.stringify(r.body)}`);
       return r.body.id as string;
     },
@@ -187,6 +187,11 @@ describe('pago en línea: webhook y confirmación (spec 020 F2, T-3)', () => {
     // El regreso lo ve aplicado, con su ticket; reenvíos del webhook no hacen nada (ni GET).
     const regreso = await p.web().get(`${R}/pagos/${pago1}`);
     expect([regreso.status, regreso.body.estado, regreso.body.ticketId]).toEqual([200, 'aplicado', ticket.id]);
+    // T-2b: el folio del ticket, cuándo se aplicó, el periodo y los TAGs; sin motivo ni reembolso, y nada de la tarjeta.
+    expect(regreso.body).toMatchObject({ folio: Number(ticket.folio), periodo: '2027-01', motivo: null, reembolsadoEn: null, aplicadoEn: expect.any(String), creadoEn: expect.any(String) });
+    expect(regreso.body.conceptos.map((c: { numero: string; meses: number }) => [c.numero, c.meses])).toEqual([['10000001', 1], ['10000002', 3]]);
+    expect(new Date(regreso.body.aplicadoEn).getTime()).toBeGreaterThanOrEqual(new Date(regreso.body.creadoEn).getTime());
+    expect(JSON.stringify(regreso.body)).not.toMatch(/card|411111|holder|801585|trprueba/);
     const consultas = p.consultasDe(cargo1);
     await p.soltarFreno(pago1);
     for (let i = 0; i < 3; i++) expect((await p.webhook(p.evento(cargo1, pago1))).status).toBe(200);
@@ -199,7 +204,7 @@ describe('pago en línea: webhook y confirmación (spec 020 F2, T-3)', () => {
     expect((await p.webhook(p.evento(f.cargoDe(id).id, id, 'charge.failed'))).status).toBe(200);
     expect(await p.pago(id)).toMatchObject({ estado: 'rechazado', motivo: 'PASARELA:failed', ticket_id: null });
     expect(await p.ticketsDe(id)).toEqual([]);
-    const r = await p.web().post(`${R}/pagos`, {}).set('Idempotency-Key', 'c-2b');
+    const r = await p.web().post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'c-2b');
     expect([r.status, r.body.estado]).toEqual([201, 'pendiente']);
   });
 
@@ -254,6 +259,11 @@ describe('pago en línea: conflictos, reembolsos y barrido (spec 020 F2, T-3)', 
     expect(await p.ticketsDe(id)).toEqual([]);
     expect(await p.pago(id)).toMatchObject({ estado: 'reembolsado', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', reembolso_id: `trr${cargo.id}` });
     expect(f.reembolsos.filter((r) => r.cargoId === cargo.id)).toHaveLength(1);
+    // T-2b: el residente ve el código legible y cuándo se reembolsó (lo fija `pasar`), sin folio ni aplicación.
+    const regreso = await p.web().get(`${R}/pagos/${id}`);
+    expect(regreso.body).toMatchObject({ estado: 'reembolsado', motivo: 'MES_YA_PAGADO', folio: null, aplicadoEn: null, reembolsadoEn: expect.any(String) });
+    const [{ reembolsado_en: reembolsadoEn }] = (await p.e.admin.query('SELECT reembolsado_en FROM pagos_en_linea WHERE id = $1', [id])).rows;
+    expect(new Date(regreso.body.reembolsadoEn).getTime()).toBe(reembolsadoEn.getTime());
     expect((await p.e.admin.query("SELECT metodo FROM tickets WHERE titular_id = $1 AND creado_en > now() - interval '1 minute'", [p.e.ids.titulares.maria])).rows).toEqual([{ metodo: 'efectivo' }]);
   });
 
@@ -303,7 +313,7 @@ describe('pago en línea: conflictos, reembolsos y barrido (spec 020 F2, T-3)', 
       normal(); // Openpay sí creó el cargo, pero la respuesta se perdió.
       return timeout;
     };
-    const r = await p.web().post(`${R}/pagos`, {}).set('Idempotency-Key', 'k-5');
+    const r = await p.web().post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'k-5');
     expect(r.status).toBe(502);
     const id = (await p.e.admin.query("SELECT id FROM pagos_en_linea WHERE llave = 'k-5'")).rows[0].id as string;
     expect((await p.pago(id)).estado).toBe('creando');
@@ -322,7 +332,7 @@ describe('pago en línea: conflictos, reembolsos y barrido (spec 020 F2, T-3)', 
     await p.restaurarAdeudo();
     await p.liberarLimite();
     f.responder = () => timeout; // y Openpay nunca lo recibió
-    expect((await p.web().post(`${R}/pagos`, {}).set('Idempotency-Key', 'k-6')).status).toBe(502);
+    expect((await p.web().post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'k-6')).status).toBe(502);
     const id = (await p.e.admin.query("SELECT id FROM pagos_en_linea WHERE llave = 'k-6'")).rows[0].id as string;
     await p.sinTrigger("UPDATE pagos_en_linea SET creado_en = creado_en - interval '3 minutes' WHERE id = $1", [id]);
     await barrido.correr();
@@ -336,11 +346,11 @@ describe('pago en línea: conflictos, reembolsos y barrido (spec 020 F2, T-3)', 
       normal();
       return timeout;
     };
-    expect((await p.web().post(`${R}/pagos`, {}).set('Idempotency-Key', 'k-7')).status).toBe(502);
+    expect((await p.web().post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'k-7')).status).toBe(502);
     const viejo = (await p.e.admin.query("SELECT id FROM pagos_en_linea WHERE llave = 'k-7'")).rows[0].id as string;
     // Pasan los 30 min: el Pagar siguiente lo vence (creando → expirado, sin cargo_id) y abre otro.
     await p.e.admin.query("UPDATE pagos_en_linea SET expira_en = now() - interval '1 minute' WHERE id = $1", [viejo]);
-    const r = await p.web().post(`${R}/pagos`, {}).set('Idempotency-Key', 'k-8');
+    const r = await p.web().post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'k-8');
     expect(r.status).toBe(201);
     const nuevo = r.body.id as string;
     expect(await p.pago(viejo)).toMatchObject({ estado: 'expirado', cargo_id: null });

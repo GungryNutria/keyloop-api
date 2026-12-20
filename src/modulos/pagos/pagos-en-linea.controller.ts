@@ -6,7 +6,7 @@ import { PASARELA_PAGOS, pasarelaOpenpay, type PasarelaPagos } from '../../comun
 import type { SesionResidente } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
 import { CobroModule } from '../cobro/cobro.controller';
-import { CrearPagoEnLineaDto, PagoEnLineaDto } from './pagos-en-linea.dto';
+import { APagarDto, CrearPagoEnLineaDto, PagoEnLineaDto } from './pagos-en-linea.dto';
 import { BarridoPagos } from './barrido';
 import { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService } from './pagos-en-linea.service';
@@ -24,16 +24,27 @@ export class PagosEnLineaController {
 
   /**
    * Pagar: crea (o devuelve) el intento con el total de lo que debe y lo que vence (lo mismo que la caja y el aviso) y el cargo con
-   * redirección en Openpay; la web navega a `url`. Solo con la sesión web (403 `PAGO_SOLO_WEB` con el Bearer de la app). Errores: 422
-   * `PAGO_EN_LINEA_NO_DISPONIBLE`, `CORREO_REQUERIDO`, `NADA_QUE_PAGAR` o `TOPE_EXCEDIDO` (S18: más de $5,000.00 el pago o de $20,000.00 al
-   * día en la privada; «paga en la caja»); 409 `PAGO_EN_CURSO`; 429 `DEMASIADOS_INTENTOS` (5 por hora y 10
-   * por día por cuenta); 502 `PASARELA_FALLO`.
+   * redirección en Openpay; la web navega a `url`. Solo con la sesión web (403 `PAGO_SOLO_WEB` con el Bearer de la app). El cuerpo lleva la
+   * versión de los términos y la política de reembolsos que aceptó el residente (obligatoria; 409 `TERMINOS_DESACTUALIZADOS` si no es la
+   * vigente) y queda como evidencia con el pago. Errores: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`, `CORREO_REQUERIDO`, `NADA_QUE_PAGAR` o
+   * `TOPE_EXCEDIDO` (S18: más de $5,000.00 el pago o de $20,000.00 al día en la privada; «paga en la caja»); 409 `PAGO_EN_CURSO`; 429
+   * `DEMASIADOS_INTENTOS` (5 por hora y 10 por día por cuenta); 502 `PASARELA_FALLO`.
    */
   @Post()
   @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'La misma llave devuelve el mismo pago, sin otro cargo (hasta 100 caracteres).' })
   @ApiCreatedResponse({ type: PagoEnLineaDto })
-  crear(@SesionDeResidente() s: SesionResidente, @Body() _d: CrearPagoEnLineaDto, @Headers('idempotency-key') llave: string | undefined, @Ip() ip: string): Promise<PagoEnLineaDto> {
-    return this.pagos.crear(s, llave, ip);
+  crear(@SesionDeResidente() s: SesionResidente, @Body() d: CrearPagoEnLineaDto, @Headers('idempotency-key') llave: string | undefined, @Ip() ip: string): Promise<PagoEnLineaDto> {
+    return this.pagos.crear(s, llave, ip, d.terminos);
+  }
+
+  /**
+   * La vista previa del Pagar (T-2b): lo que congelaría el `POST` en este instante (la misma cuenta), con sus renglones. Errores: 422
+   * `PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR` o `TOPE_EXCEDIDO` (por pago; el tope del día de la privada solo lo dice el `POST`).
+   */
+  @Get('a-pagar')
+  @ApiOkResponse({ type: APagarDto })
+  aPagar(@SesionDeResidente() s: SesionResidente): Promise<APagarDto> {
+    return this.pagos.aPagar(s);
   }
 
   /**

@@ -1,6 +1,6 @@
 import {
   BARRIDO, centavosDeImporte, decidirConfirmacion, esperaReembolsoMin, FRENO_CONSULTA_S, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, type CargoVisto,
-  esAbierto, esTerminal, ESTADOS_PAGO, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+  esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
 /** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
@@ -173,5 +173,31 @@ describe('pago en línea: freno, barrido y reintentos (T-3)', () => {
   it('los reintentos de reembolso esperan 2, 4, 8… minutos, hasta 4 h', () => {
     expect([0, 1, 2, 3, 6, 7, 20].map(esperaReembolsoMin)).toEqual([2, 4, 8, 16, 128, 240, 240]);
     expect([tocaReembolso(0, t0, mas(119_999)), tocaReembolso(0, t0, mas(120_000)), tocaReembolso(2, t0, mas(7 * 60_000)), tocaReembolso(2, t0, mas(8 * 60_000))]).toEqual([false, true, false, true]);
+  });
+});
+
+describe('motivoLegible (T-2b)', () => {
+  it('traduce el motivo interno a un código para el residente, solo en por_reembolsar, reembolsado y rechazado', () => {
+    const casos: [EstadoPago, string | null, string | null][] = [
+      ['por_reembolsar', 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', 'MES_YA_PAGADO'],
+      ['reembolsado', 'PAGO_YA_NO_APLICA:TOTAL_CAMBIO', 'TOTAL_CAMBIO'],
+      ['reembolsado', 'MONTO_DISTINTO', 'MONTO_DISTINTO'],
+      ['por_reembolsar', 'CARGO_DISTINTO', 'CARGO_DISTINTO'],
+      ['reembolsado', 'REEMBOLSADO_FUERA', 'REEMBOLSADO_FUERA'],
+      ['rechazado', 'SIN_CARGO', 'SIN_CARGO'],
+      // El detalle técnico de la pasarela no se le muestra.
+      ['rechazado', 'PASARELA:http 400 (1001)', 'PAGO_RECHAZADO'],
+      ['rechazado', 'PASARELA:failed', 'PAGO_RECHAZADO'],
+      // Un código mal formado tras el prefijo, o algo desconocido.
+      ['reembolsado', 'PAGO_YA_NO_APLICA:no es un código', 'OTRO'],
+      ['rechazado', 'ALGO_NUEVO', 'OTRO'],
+      ['rechazado', null, null],
+      // En los demás estados no hay motivo (p. ej. URL_PAGO_INVALIDA de un pendiente es interno).
+      ['pendiente', 'URL_PAGO_INVALIDA', null],
+      ['aplicado', 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', null],
+      ['expirado', 'SIN_CARGO', null],
+      ['creando', 'X', null],
+    ];
+    for (const [estado, motivo, esperado] of casos) expect([estado, motivo, motivoLegible(estado, motivo)]).toEqual([estado, motivo, esperado]);
   });
 });

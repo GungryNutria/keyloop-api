@@ -15,7 +15,7 @@ import { CrearPagoEnLineaDto } from './pagos-en-linea.dto';
 jest.mock('../cobro/cobro.controller', () => ({ CobroModule: class {} }));
 
 const ORIGEN = 'https://keyloop.example';
-const RUTAS = ['crear', 'ver'] as const;
+const RUTAS = ['crear', 'ver', 'aPagar'] as const;
 const ctx = (ruta: (typeof RUTAS)[number], req: object) =>
   ({ getHandler: () => PagosEnLineaController.prototype[ruta], getClass: () => PagosEnLineaController, switchToHttp: () => ({ getRequest: () => req }) }) as unknown as ExecutionContext;
 const codigo = (fn: () => unknown) => {
@@ -42,11 +42,15 @@ describe('PagosEnLineaController: lo transversal (spec 020 F2, T-2)', () => {
     }
   });
 
-  it('AC-2: el cuerpo del Pagar es vacío; un monto, un titular o un método son 400 VALIDACION (el pipe global real)', async () => {
+  it('AC-2 / T-2b: el cuerpo del Pagar es solo `terminos.version` (obligatorio); un monto, un titular o un método son 400 VALIDACION (el pipe global real)', async () => {
     const pipe = crearValidationPipe();
     const validar = (cuerpo: unknown) => pipe.transform(cuerpo, { type: 'body', metatype: CrearPagoEnLineaDto }).then(() => 'ok', (e) => `${e.getStatus()} ${e.getResponse().codigo}`);
-    expect(await validar({})).toBe('ok');
-    for (const cuerpo of [{ totalCentavos: 1 }, { totalCentavos: 36000 }, { titularId: '00000000-0000-4000-8000-000000000000' }, { metodo: 'efectivo' }, { borrador: {} }]) {
+    const terminos = { version: '2026-12-19' };
+    expect(await validar({ terminos })).toBe('ok');
+    for (const cuerpo of [
+      {}, { terminos: {} }, { terminos: { version: 'ayer' } }, { terminos: { version: '2026-12-19', sha256: 'a'.repeat(64) } },
+      { terminos, totalCentavos: 1 }, { terminos, totalCentavos: 36000 }, { terminos, titularId: '00000000-0000-4000-8000-000000000000' }, { terminos, metodo: 'efectivo' }, { terminos, borrador: {} },
+    ]) {
       expect([cuerpo, await validar(cuerpo)]).toEqual([cuerpo, '400 VALIDACION']);
     }
   });

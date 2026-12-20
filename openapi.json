@@ -3715,6 +3715,32 @@
         ]
       }
     },
+    "/api/v1/residente/pagos/a-pagar": {
+      "get": {
+        "operationId": "PagosEnLineaController_aPagar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APagarDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "PagosEnLinea"
+        ]
+      }
+    },
     "/api/v1/residente/pagos/{id}": {
       "get": {
         "operationId": "PagosEnLineaController_ver_v1",
@@ -9298,11 +9324,15 @@
               },
               "tieneLogo": {
                 "type": "boolean"
+              },
+              "pagosEnLinea": {
+                "type": "boolean"
               }
             },
             "required": [
               "nombre",
-              "tieneLogo"
+              "tieneLogo",
+              "pagosEnLinea"
             ]
           },
           "faltantes": {
@@ -11687,9 +11717,70 @@
           "pendientes"
         ]
       },
+      "TerminosAceptadosDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
       "CrearPagoEnLineaDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "terminos": {
+            "$ref": "#/components/schemas/TerminosAceptadosDto"
+          }
+        },
+        "required": [
+          "terminos"
+        ]
+      },
+      "ConceptoPagoEnLineaDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "mensual",
+              "cuota_unidad"
+            ],
+            "type": "string"
+          },
+          "tagId": {
+            "type": "string",
+            "nullable": true
+          },
+          "numero": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "desdeMes": {
+            "type": "string"
+          },
+          "hastaMes": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "tagId",
+          "numero",
+          "unidad",
+          "desdeMes",
+          "hastaMes",
+          "meses"
+        ]
       },
       "PagoEnLineaDto": {
         "type": "object",
@@ -11722,6 +11813,34 @@
           "ticketId": {
             "type": "string",
             "nullable": true
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "periodo": {
+            "type": "string"
+          },
+          "conceptos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConceptoPagoEnLineaDto"
+            }
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          },
+          "creadoEn": {
+            "type": "string"
+          },
+          "aplicadoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "reembolsadoEn": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -11730,7 +11849,127 @@
           "totalCentavos",
           "url",
           "expiraEn",
-          "ticketId"
+          "ticketId",
+          "folio",
+          "periodo",
+          "conceptos",
+          "motivo",
+          "creadoEn",
+          "aplicadoEn",
+          "reembolsadoEn"
+        ]
+      },
+      "RenglonAPagarDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "mensual",
+              "cuota_unidad"
+            ],
+            "type": "string"
+          },
+          "situacion": {
+            "enum": [
+              "debe",
+              "por_vencer"
+            ],
+            "type": "string"
+          },
+          "estadoCobranza": {
+            "enum": [
+              "OK",
+              "AVISAR",
+              "MOROSO",
+              "SUSPENDER",
+              "SIN_PAGO"
+            ],
+            "type": "string"
+          },
+          "tagId": {
+            "type": "string",
+            "nullable": true
+          },
+          "numero": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "desdeMes": {
+            "type": "string"
+          },
+          "hastaMes": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          },
+          "precioUnitarioCentavos": {
+            "type": "number"
+          },
+          "importeCentavos": {
+            "type": "number"
+          },
+          "fechaLimite": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "tipo",
+          "situacion",
+          "estadoCobranza",
+          "tagId",
+          "numero",
+          "unidad",
+          "desdeMes",
+          "hastaMes",
+          "meses",
+          "precioUnitarioCentavos",
+          "importeCentavos",
+          "fechaLimite"
+        ]
+      },
+      "APagarDto": {
+        "type": "object",
+        "properties": {
+          "variante": {
+            "enum": [
+              "debe",
+              "por_vencer",
+              "al_corriente"
+            ],
+            "type": "string"
+          },
+          "periodo": {
+            "type": "string"
+          },
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenglonAPagarDto"
+            }
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          },
+          "ivaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "variante",
+          "periodo",
+          "renglones",
+          "subtotalCentavos",
+          "ivaCentavos",
+          "totalCentavos"
         ]
       }
     }
