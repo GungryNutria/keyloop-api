@@ -1,4 +1,5 @@
-import type { BorradorDto, PropuestaDto, VistaPreviaDto } from '../cobro/cobro.dto';
+import type { Metodo } from '../../core/tipos';
+import type { BorradorCon, PropuestaDto, VistaPreviaDto } from '../cobro/cobro.dto';
 import type { AdeudoResidenteDto, ConceptoAdeudoDto } from './residente-pagos.dto';
 
 /** Lo que el residente debe (spec 020): solo estos estados; OK y AVISAR no deben nada aunque la propuesta del panel los proponga. */
@@ -11,7 +12,7 @@ const DEBE = new Set(['MOROSO', 'SUSPENDER', 'SIN_PAGO']);
  * `metodo`: el de omisión de la privada, que siempre es uno de sus activos (REQ-124, `validarConfigMetodos`), así que la vista previa no
  * responde METODO_INACTIVO. Sin anualidad, el método no cambia ningún importe (solo la anualidad con tarjeta cobra distinto, REQ-50).
  */
-export function borradorDeAdeudo(p: PropuestaDto, metodo: BorradorDto['metodo']): BorradorDto | null {
+export function borradorDeAdeudo<M extends Metodo>(p: PropuestaDto, metodo: M): BorradorCon<M> | null {
   const renglones = p.renglones
     .filter((r) => r.esquema === 'mensual' && r.desdeMes !== null && r.meses > 0 && DEBE.has(r.estadoActual))
     .map((r) => ({ tagId: r.tagId, esquema: 'mensual' as const, desde: r.desdeMes as string, meses: r.meses }));

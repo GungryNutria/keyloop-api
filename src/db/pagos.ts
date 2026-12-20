@@ -1,0 +1,560 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
+import type { SesionResidente } from '../comun/sesion';
+import { transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type TipoAlertaPago } from '../core/pago-en-linea';
+import { motivoRetenido, type CargoEnLinea } from '../core/reembolso';
+import { conContexto } from './contexto';
+import { ContextoSolicitud } from './contexto-solicitud';
+import { candadoDeSesion } from './tarea';
+
+/** Llave del candado consultivo de sesión: un solo barrido de pagos en línea a la vez en todo el servidor (T-3). */
+export const LLAVE_CANDADO_BARRIDO = 'keyloop:pagos-barrido';
+
+/** Un pago en línea tal como lo necesitan el Pagar y el regreso (spec 020 F2). */
+export interface PagoEnLinea {
+  id: string;
+  empresaId: string;
+  privadaId: string;
+  titularId: string;
+  unidadId: string | null;
+  estado: EstadoPago;
+  totalCentavos: number;
+  cargoId: string | null;
+  urlPago: string | null;
+  ticketId: string | null;
+  expiraEn: Date;
+  creadoEn: Date;
+}
+
+/** T-2b: lo que el residente ve de un pago además de `PagoEnLinea` (`PagosDb.detalle`). */
+export interface DetallePago {
+  /** AAAA-MM. */
+  periodo: string;
+  borrador: unknown;
+  /** El interno (`PAGO_YA_NO_APLICA:<codigo>`, `PASARELA:…`); la vista lo traduce con `motivoLegible`. */
+  motivo: string | null;
+  reembolsadoEn: Date | null;
+  /** El ticket que generó (si lo tiene): su folio y cuándo se creó (el momento en que se aplicó el pago). */
+  folio: number | null;
+  aplicadoEn: Date | null;
+  /** tagId → número, de los TAGs del borrador que la RLS deja ver. */
+  numeros: Map<string, string>;
+  /** La clave de la casa si el pago lleva la cuota de la casa. */
+  unidadClave: string | null;
+}
+
+/** Lo que se congela al crear el intento. */
+export interface NuevoPago {
+  empresaId: string;
+  privadaId: string;
+  titularId: string;
+  unidadId: string | null;
+  cuentaId: string;
+  llave: string;
+  borrador: unknown;
+  totalCentavos: number;
+  /** AAAA-MM: el periodo que vence (`periodoQueVence`) cuando se creó. */
+  periodo: string;
+  ipCliente: string;
+  vigenciaMin: number;
+}
+
+/** Lo que cambia junto con el estado. */
+export interface CambiosPago {
+  cargoId?: string;
+  urlPago?: string | null;
+  motivo?: string | null;
+  /** T-3: al aplicar, el ticket y lo que se guarda del cargo (nada de la tarjeta, S16). */
+  ticketId?: string;
+  autorizacion?: string | null;
+  pagadoEn?: Date | null;
+  /** T-3: el reembolso hecho, o el error del intento fallido (que suma un intento). */
+  reembolsoId?: string | null;
+  reembolsoError?: string;
+}
+
+/** Dónde vive un pago (empresa y privada), para abrir su contexto sin sesión (webhook y barrido; funciones de `1797277100000`). */
+export interface UbicacionPago {
+  pagoId: string;
+  empresaId: string;
+  privadaId: string;
+}
+
+/** Lo que revisa el barrido (`pagos_por_conciliar`). */
+export interface PagoPorConciliar extends UbicacionPago {
+  estado: EstadoPago;
+  reembolsoIntentos: number;
+  actualizadoEn: Date;
+}
+
+/** T-4: un pago quieto más de lo debido (`pagos_sin_conciliar`), para su alerta `SIN_CONCILIAR`. */
+export interface PagoSinConciliar extends UbicacionPago {
+  estado: EstadoPago;
+}
+
+/** T-4: una alerta nueva del pago (`PagosDb.alertar`). `detalle`: solo códigos, estados, montos e ids; nunca datos de la tarjeta ni personales. */
+export interface NuevaAlerta {
+  empresaId: string;
+  privadaId: string;
+  pagoId: string;
+  tipo: TipoAlertaPago;
+  variante?: string;
+  detalle?: Record<string, unknown>;
+}
+
+/** El pago bajo FOR UPDATE, con lo que necesita la confirmación (T-3). */
+export interface PagoAConfirmar extends PagoEnLinea {
+  borrador: unknown;
+  consultadoEn: Date | null;
+  reembolsoIntentos: number;
+  actualizadoEn: Date;
+  /** `now()` de la base (inicio de la transacción): el freno y la espera del reembolso se miden con él, nunca con la hora de Node. */
+  ahora: Date;
+  /**
+   * B1 (review #95): tiene una alerta `CONTRACARGO` o `REEMBOLSADO_FUERA`/`parcial` (abierta o resuelta). Un `por_reembolsar` así no manda
+   * `/refund` y el barrido lo consulta a lo más una vez al día (`tocaRetenido`).
+   */
+  retenido: boolean;
+  /**
+   * T-0 019 (R5/R6): lo que keyloop ya devolvió o está devolviendo a la tarjeta por suspensión (devoluciones `pendiente` + `hecha`). Un
+   * `charge.refunded` por eso no es un reembolso de fuera.
+   */
+  devueltoCentavos: number;
+}
+
+/** T-0 019: una devolución a la tarjeta por suspensión, para registrarla al aprobar (rol `pasarela`). */
+export interface NuevaDevolucion {
+  empresaId: string;
+  privadaId: string;
+  solicitudId: string;
+  pagoId: string;
+  ticketId: string;
+  montoCentavos: number;
+  sugeridoCentavos: number;
+  solicitadoPor: string;
+  autorizoPor: string;
+}
+
+/** T-0 019: una devolución pendiente que ve el barrido (`pagos_devoluciones_por_hacer`). */
+export interface DevolucionPorHacer {
+  devolucionId: string;
+  pagoId: string;
+  empresaId: string;
+  privadaId: string;
+}
+
+/** T-0 019: la devolución bajo FOR UPDATE (después del de su pago), con lo que decide el barrido. */
+export interface DevolucionADevolver {
+  id: string;
+  pagoId: string;
+  ticketId: string;
+  solicitudId: string;
+  cargoId: string | null;
+  totalCentavos: number;
+  montoCentavos: number;
+  estado: EstadoDevolucion;
+  intentos: number;
+  estadoDesde: Date;
+  actualizadoEn: Date;
+  ahora: Date;
+  /** Σ de las otras devoluciones `hecha` del mismo pago (lo que Openpay ya debería reflejar). */
+  hechasCentavos: number;
+  /** Hay otra devolución `pendiente` del mismo pago: un reembolso en Openpay que no cuadra con lo hecho ya no es atribuible. */
+  otrasPendientes: boolean;
+}
+
+/** Lo que cambia el barrido en una devolución (el estado, o un intento fallido que suma uno). */
+export interface CambiosDevolucion {
+  estado?: 'hecha' | 'retenida';
+  motivo?: string;
+  reembolsoId?: string | null;
+  error?: string;
+}
+
+const COLUMNAS = `id, empresa_id, privada_id, titular_id, unidad_id, estado, total_centavos::text AS total_centavos, cargo_id, url_pago, ticket_id, expira_en, creado_en`;
+
+interface Fila {
+  id: string;
+  empresa_id: string;
+  privada_id: string;
+  titular_id: string;
+  unidad_id: string | null;
+  estado: EstadoPago;
+  total_centavos: string;
+  cargo_id: string | null;
+  url_pago: string | null;
+  ticket_id: string | null;
+  expira_en: Date;
+  creado_en: Date;
+}
+
+const aPago = (f: Fila): PagoEnLinea => ({
+  id: f.id, empresaId: f.empresa_id, privadaId: f.privada_id, titularId: f.titular_id, unidadId: f.unidad_id, estado: f.estado,
+  totalCentavos: Number(f.total_centavos), cargoId: f.cargo_id, urlPago: f.url_pago, ticketId: f.ticket_id, expiraEn: f.expira_en, creadoEn: f.creado_en,
+});
+
+/**
+ * Acceso a la base del pago en línea (spec 020 F2, T-2; patrón `TareaDb`). Las rutas del pago son `@SinTransaccion()`: cada tramo abre y
+ * cierra su propia transacción, en secuencia, y la llamada a la pasarela va entre dos tramos, sin ninguna abierta (H6: nunca se retiene una
+ * conexión del pool durante el HTTP; AC-27).
+ * - `comoResidente`: la RLS del residente (su titular), con el `ContextoSolicitud` puesto para reusar los servicios del cobro (que pasan
+ *   al contexto de sistema de solo lectura con `ejecutarSistema`).
+ * - `comoPasarela`: el rol `pasarela`, el único que escribe en `pagos_en_linea`. `privadas` amplía lo que puede leer (los límites cuentan
+ *   los intentos de la cuenta en todas sus privadas); escribir sigue atado a la privada de cada fila.
+ */
+@Injectable()
+export class PagosDb {
+  constructor(
+    @Inject(DataSource) private readonly ds: DataSource,
+    private readonly contexto: ContextoSolicitud,
+  ) {}
+
+  comoResidente<T>(s: SesionResidente, fn: (m: EntityManager) => Promise<T>): Promise<T> {
+    const t = s.titular;
+    if (!t) throw new Error('El pago en línea necesita el titular elegido.');
+    return conContexto(this.ds, { empresaId: t.empresaId, privadas: [t.privadaId], privadaId: t.privadaId, rol: 'residente', titularId: t.id, cuentaId: s.cuentaId }, (m) =>
+      this.contexto.ejecutarResidente(m, s, () => fn(m)),
+    );
+  }
+
+  comoPasarela<T>(ctx: { empresaId: string; privadaId: string; privadas?: readonly string[] }, fn: (m: EntityManager) => Promise<T>): Promise<T> {
+    const privadas = [...new Set([ctx.privadaId, ...(ctx.privadas ?? [])])];
+    return conContexto(this.ds, { empresaId: ctx.empresaId, privadas, privadaId: ctx.privadaId, rol: 'pasarela' }, fn);
+  }
+
+  /** ¿La privada tiene encendido el Pagar? (Q7, piloto por privada). Solo apaga el Pagar, nunca las confirmaciones (S1). */
+  async pagarActivo(m: EntityManager, privadaId: string): Promise<boolean> {
+    const [f]: { activo: boolean }[] = await m.query('SELECT pagos_en_linea_activo AS activo FROM privadas WHERE id = $1', [privadaId]);
+    return f?.activo === true;
+  }
+
+  /** El pago de un cargo (o de una orden sin cargo todavía) que notificó la pasarela; nulo si no es nuestro. Sin transacción ni contexto. */
+  async ubicarPorCargo(cargoId: string, ordenId: string | null): Promise<UbicacionPago | null> {
+    const [f]: { pago_id: string; empresa_id: string; privada_id: string }[] = await this.ds.query('SELECT * FROM pago_por_cargo($1, $2, $3)', ['openpay', cargoId, ordenId]);
+    return f ? { pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id } : null;
+  }
+
+  /** Lo que concilia el barrido (todas las privadas). */
+  async porConciliar(creandoMin: number, ventanaHoras: number): Promise<PagoPorConciliar[]> {
+    const filas: { pago_id: string; empresa_id: string; privada_id: string; estado: EstadoPago; reembolso_intentos: number; actualizado_en: Date }[] = await this.ds.query(
+      'SELECT * FROM pagos_por_conciliar($1, $2)',
+      [creandoMin, ventanaHoras],
+    );
+    return filas.map((f) => ({ pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id, estado: f.estado, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en }));
+  }
+
+  /**
+   * El pago FOR UPDATE, para confirmarlo (T-3). Es el primer candado de la confirmación: después, en el mismo tramo, `CobroService.crear`
+   * toma la privada FOR SHARE, el titular, la casa y los TAGs (orden global de candados en `AGENTS.md`).
+   */
+  async paraConfirmar(m: EntityManager, id: string): Promise<PagoAConfirmar | null> {
+    const [f]: (Fila & { borrador: unknown; consultado_en: Date | null; reembolso_intentos: number; actualizado_en: Date; ahora: Date; retenido: boolean; devuelto: string })[] = await m.query(
+      `SELECT ${COLUMNAS}, borrador, consultado_en, reembolso_intentos, actualizado_en, now() AS ahora,
+              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id
+                        AND (a.tipo = 'CONTRACARGO' OR (a.tipo = 'REEMBOLSADO_FUERA' AND a.variante = 'parcial'))) AS retenido,
+              (SELECT coalesce(sum(d.monto_centavos), 0) FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado IN ('pendiente', 'hecha'))::text AS devuelto
+         FROM pagos_en_linea p WHERE p.id = $1 FOR UPDATE OF p`,
+      [id],
+    );
+    return f
+      ? {
+        ...aPago(f), borrador: f.borrador, consultadoEn: f.consultado_en, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en, ahora: f.ahora,
+        retenido: f.retenido === true, devueltoCentavos: Number(f.devuelto),
+      }
+      : null;
+  }
+
+  /** S9: marca la consulta a la pasarela (el freno) sin cambiar el estado. */
+  async marcarConsultado(m: EntityManager, id: string): Promise<void> {
+    await m.query('UPDATE pagos_en_linea SET consultado_en = now(), actualizado_en = now() WHERE id = $1', [id]);
+  }
+
+  async porId(m: EntityManager, id: string, titularId: string): Promise<PagoEnLinea | null> {
+    const [f]: Fila[] = await m.query(`SELECT ${COLUMNAS} FROM pagos_en_linea WHERE id = $1 AND titular_id = $2`, [id, titularId]);
+    return f ? aPago(f) : null;
+  }
+
+  async porLlave(m: EntityManager, titularId: string, llave: string): Promise<PagoEnLinea | null> {
+    const [f]: Fila[] = await m.query(`SELECT ${COLUMNAS} FROM pagos_en_linea WHERE titular_id = $1 AND llave = $2`, [titularId, llave]);
+    return f ? aPago(f) : null;
+  }
+
+  /** Los pagos abiertos del titular o de su casa (a lo más uno de cada uno). `bloquear`: FOR UPDATE (solo la pasarela). */
+  async abiertos(m: EntityManager, titularId: string, unidadId: string | null, bloquear = false): Promise<PagoEnLinea[]> {
+    const filas: Fila[] = await m.query(
+      `SELECT ${COLUMNAS} FROM pagos_en_linea WHERE estado IN ('creando', 'pendiente') AND (titular_id = $1 OR unidad_id = $2) ORDER BY creado_en${bloquear ? ' FOR UPDATE' : ''}`,
+      [titularId, unidadId],
+    );
+    return filas.map(aPago);
+  }
+
+  /** Serializa los intentos de una cuenta (los límites y el pago abierto se revisan bajo este candado). */
+  async candadoCuenta(m: EntityManager, cuentaId: string): Promise<void> {
+    await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pago:${cuentaId}`]);
+  }
+
+  /**
+   * S18: el candado del tope diario de la privada. Siempre después de `candadoCuenta` (mismo orden en todas las rutas, sin interbloqueos):
+   * dos cuentas que pagan a la vez en la misma privada suman el tope una detrás de otra.
+   */
+  async candadoPrivada(m: EntityManager, privadaId: string): Promise<void> {
+    await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pago-privada:${privadaId}`]);
+  }
+
+  /**
+   * S18: lo que suman hoy (día local de la privada) sus pagos en línea que no terminaron rechazados ni expirados. La zona va en los
+   * límites (gotcha de `AGENTS.md`), así que usa el índice `(privada_id, creado_en)`. «Hoy» sale de `now()` y no de `hoyEnZona`: el tope
+   * es del dinero real que entra hoy, y `KEYLOOP_HOY` (solo pruebas) no mueve el `creado_en` de los pagos.
+   */
+  async montoDelDia(m: EntityManager, privadaId: string, zonaHoraria: string): Promise<number> {
+    const [f]: { n: string }[] = await m.query(
+      `SELECT coalesce(sum(total_centavos), 0)::text AS n FROM pagos_en_linea
+       WHERE privada_id = $1 AND estado NOT IN ('rechazado', 'expirado')
+         AND creado_en >= ((now() AT TIME ZONE $2)::date::timestamp AT TIME ZONE $2)
+         AND creado_en < (((now() AT TIME ZONE $2)::date + 1)::timestamp AT TIME ZONE $2)`,
+      [privadaId, zonaHoraria],
+    );
+    return Number(f.n);
+  }
+
+  /** Q11: los intentos de la cuenta en la última hora y en el último día (todos, sin importar cómo terminaron). */
+  async intentos(m: EntityManager, cuentaId: string): Promise<{ hora: number; dia: number }> {
+    const [f]: { hora: number; dia: number }[] = await m.query(
+      `SELECT count(*) FILTER (WHERE creado_en > now() - interval '1 hour')::int AS hora, count(*)::int AS dia
+       FROM pagos_en_linea WHERE creado_por_cuenta = $1 AND creado_en > now() - interval '1 day'`,
+      [cuentaId],
+    );
+    return f;
+  }
+
+  async insertar(m: EntityManager, n: NuevoPago): Promise<PagoEnLinea> {
+    const [f]: Fila[] = await m.query(
+      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, unidad_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, ip_cliente, expira_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(mins => $11)) RETURNING ${COLUMNAS}`,
+      [n.empresaId, n.privadaId, n.titularId, n.unidadId, n.cuentaId, n.llave, JSON.stringify(n.borrador), n.totalCentavos, `${n.periodo}-01`, n.ipCliente, n.vigenciaMin],
+    );
+    return aPago(f);
+  }
+
+  /**
+   * Mueve el pago con `evento` (`core/pago-en-linea.ts#transicion`, que truena si el paso no existe) bajo FOR UPDATE, y fija
+   * `actualizado_en` a mano (no hay trigger). `estado_desde` (T-4) cambia solo si cambia el estado (`expirado --cargo_creado--> expirado`
+   * y los reintentos de reembolso no lo mueven).
+   */
+  async pasar(m: EntityManager, id: string, evento: EventoPago, cambios: CambiosPago = {}): Promise<PagoEnLinea> {
+    const [actual]: { estado: EstadoPago }[] = await m.query('SELECT estado FROM pagos_en_linea WHERE id = $1 FOR UPDATE', [id]);
+    if (!actual) throw new Error(`No existe el pago en línea ${id}.`);
+    const estado = transicion(actual.estado, evento);
+    const fijar = (k: keyof CambiosPago) => k in cambios;
+    const [[f]]: [Fila[], number] = await m.query(
+      `UPDATE pagos_en_linea SET estado = $2, cargo_id = COALESCE($3, cargo_id), url_pago = CASE WHEN $4 THEN $5 ELSE url_pago END,
+         motivo = CASE WHEN $6 THEN $7 ELSE motivo END, ticket_id = COALESCE($8, ticket_id),
+         autorizacion = CASE WHEN $9 THEN $10 ELSE autorizacion END, pagado_en = CASE WHEN $11 THEN $12::timestamptz ELSE pagado_en END,
+         reembolso_id = CASE WHEN $13 THEN $14 ELSE reembolso_id END,
+         reembolso_error = CASE WHEN $15 THEN $16 WHEN $13 THEN NULL ELSE reembolso_error END,
+         reembolso_intentos = reembolso_intentos + CASE WHEN $15 THEN 1 ELSE 0 END,
+         reembolsado_en = CASE WHEN $2::text = 'reembolsado' THEN COALESCE(reembolsado_en, now()) ELSE reembolsado_en END,
+         estado_desde = CASE WHEN estado IS DISTINCT FROM $2::text THEN now() ELSE estado_desde END, actualizado_en = now()
+       WHERE id = $1 RETURNING ${COLUMNAS}`,
+      [
+        id, estado, cambios.cargoId ?? null, fijar('urlPago'), cambios.urlPago ?? null, fijar('motivo'), cambios.motivo ?? null, cambios.ticketId ?? null,
+        fijar('autorizacion'), cambios.autorizacion ?? null, fijar('pagadoEn'), cambios.pagadoEn ?? null, fijar('reembolsoId'), cambios.reembolsoId ?? null,
+        fijar('reembolsoError'), cambios.reembolsoError ?? null,
+      ],
+    );
+    return aPago(f);
+  }
+
+  /**
+   * T-2b: la evidencia de la aceptación de los términos y la política de reembolsos (append-only). Va en el mismo tramo `pasarela` que
+   * inserta el pago: si falla, no queda el pago.
+   */
+  async aceptarTerminos(m: EntityManager, a: { empresaId: string; privadaId: string; pagoId: string; cuentaId: string; version: string; sha256: string; ip: string }): Promise<void> {
+    await m.query(
+      `INSERT INTO pagos_terminos_aceptaciones (empresa_id, privada_id, pago_id, cuenta_id, version, texto_sha256, ip) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [a.empresaId, a.privadaId, a.pagoId, a.cuentaId, a.version, a.sha256, a.ip],
+    );
+  }
+
+  /**
+   * T-2b: lo que el residente ve de un pago además de su estado: lo congelado (periodo y borrador), el motivo interno, las fechas y el
+   * folio del ticket; y los números de los TAGs del borrador y la clave de la casa (con la RLS de quien lee: un TAG que ya no es suyo sale
+   * sin número). Sin bloqueos.
+   */
+  async detalle(m: EntityManager, p: PagoEnLinea): Promise<DetallePago> {
+    const [f]: { periodo: string; borrador: unknown; motivo: string | null; reembolsado_en: Date | null; folio: string | null; aplicado_en: Date | null }[] = await m.query(
+      `SELECT to_char(p.periodo, 'YYYY-MM') AS periodo, p.borrador, p.motivo, p.reembolsado_en, k.folio::text AS folio, k.creado_en AS aplicado_en
+       FROM pagos_en_linea p LEFT JOIN tickets k ON k.privada_id = p.privada_id AND k.id = p.ticket_id WHERE p.id = $1`,
+      [p.id],
+    );
+    const borrador = (f?.borrador ?? {}) as { renglones?: { tagId?: unknown }[] };
+    const tagIds = (borrador.renglones ?? []).map((r) => r.tagId).filter((x): x is string => typeof x === 'string');
+    const tags: { id: string; numero: string }[] = tagIds.length > 0 ? await m.query('SELECT id, numero FROM tags WHERE id = ANY($1::uuid[])', [tagIds]) : [];
+    const [u]: { clave: string }[] = p.unidadId ? await m.query('SELECT clave FROM unidades WHERE id = $1', [p.unidadId]) : [];
+    return {
+      periodo: f.periodo, borrador: f.borrador, motivo: f.motivo, reembolsadoEn: f.reembolsado_en, folio: f.folio === null ? null : Number(f.folio), aplicadoEn: f.aplicado_en,
+      numeros: new Map(tags.map((t) => [t.id, t.numero])), unidadClave: u?.clave ?? null,
+    };
+  }
+
+  /** El candado del barrido (T-3), o nulo si otra corrida lo tiene. */
+  candadoBarrido(): Promise<{ soltar: () => Promise<void> } | null> {
+    return candadoDeSesion(this.ds, LLAVE_CANDADO_BARRIDO);
+  }
+
+  /** La bitácora de la confirmación (T-3), firmada por el sistema (`autor_sistema = 'pasarela'`; solo el rol `pasarela`, R2). */
+  async bitacoraSistema(m: EntityManager, p: { empresaId: string; privadaId: string; pagoId: string; accion: string; despues: unknown }): Promise<void> {
+    await m.query(
+      "INSERT INTO bitacora (empresa_id, privada_id, usuario_id, autor_sistema, entidad, entidad_id, accion, despues) VALUES ($1, $2, NULL, 'pasarela', 'pago', $3, $4, $5)",
+      [p.empresaId, p.privadaId, p.pagoId, p.accion, JSON.stringify(p.despues)],
+    );
+  }
+
+  /**
+   * T-4 (S19): crea la alerta si el pago no tenía ya una de ese tipo y variante (`pagos_en_linea_alertas_uq`; resuelta o no) y la deja en
+   * la bitácora (`pago`/`alerta`, firmada por la pasarela). Solo con el rol `pasarela` (la política `pasarela_insert`). Devuelve si la creó.
+   */
+  async alertar(m: EntityManager, a: NuevaAlerta): Promise<boolean> {
+    const variante = a.variante ?? '';
+    const filas: { id: string }[] = await m.query(
+      `INSERT INTO pagos_en_linea_alertas (empresa_id, privada_id, pago_id, tipo, variante, detalle) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (pago_id, tipo, variante) DO NOTHING RETURNING id`,
+      [a.empresaId, a.privadaId, a.pagoId, a.tipo, variante, JSON.stringify(a.detalle ?? {})],
+    );
+    if (filas.length === 0) return false;
+    await this.bitacoraSistema(m, { empresaId: a.empresaId, privadaId: a.privadaId, pagoId: a.pagoId, accion: 'alerta', despues: { alertaId: filas[0].id, tipo: a.tipo, variante: variante || null, ...a.detalle } });
+    return true;
+  }
+
+  /** T-4: los pagos quietos más de `horas` en `creando`, `pendiente` o `por_reembolsar` sin su alerta `SIN_CONCILIAR` (todas las privadas). */
+  async sinConciliar(horas: number): Promise<PagoSinConciliar[]> {
+    const filas: { pago_id: string; empresa_id: string; privada_id: string; estado: EstadoPago }[] = await this.ds.query('SELECT * FROM pagos_sin_conciliar($1)', [horas]);
+    return filas.map((f) => ({ pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id, estado: f.estado }));
+  }
+
+  /**
+   * T-4: la alerta `SIN_CONCILIAR` de un pago, si bajo su FOR UPDATE sigue quieto más de `horas` en un estado de `ESTADOS_SIN_CONCILIAR`
+   * (lo pudo mover una confirmación entre el listado y este tramo). Devuelve si la creó.
+   */
+  async alertarSinConciliar(m: EntityManager, u: UbicacionPago, horas: number, estados: readonly EstadoPago[]): Promise<boolean> {
+    const [f]: { estado: EstadoPago; estado_desde: Date; viejo: boolean }[] = await m.query(
+      'SELECT estado, estado_desde, estado_desde < now() - make_interval(hours => $2) AS viejo FROM pagos_en_linea WHERE id = $1 FOR UPDATE',
+      [u.pagoId, horas],
+    );
+    if (!f?.viejo || !estados.includes(f.estado)) return false;
+    return this.alertar(m, { ...u, tipo: 'SIN_CONCILIAR', detalle: { estado: f.estado, desde: f.estado_desde.toISOString() } });
+  }
+
+  /** T-4 (S19): el latido del barrido, al terminar cada corrida completa (sin transacción ni privada: `pagos_barrido_latir`). */
+  async latir(resumen: Record<string, number>): Promise<void> {
+    await this.ds.query('SELECT pagos_barrido_latir($1)', [JSON.stringify(resumen)]);
+  }
+
+  /**
+   * T-4 (Q4): el pago en línea de un ticket, FOR UPDATE (con el rol `pasarela`). La anulación lo toma antes que la privada: ningún candado
+   * de `pagos_en_linea` va después de la privada, el titular, la casa o los TAGs (orden de candados del pago en línea en `AGENTS.md`).
+   */
+  async paraAnular(m: EntityManager, ticketId: string): Promise<{ id: string; estado: EstadoPago; totalCentavos: number; cargoId: string | null } | null> {
+    const [f]: { id: string; estado: EstadoPago; total_centavos: string; cargo_id: string | null }[] = await m.query(
+      'SELECT id, estado, total_centavos::text AS total_centavos, cargo_id FROM pagos_en_linea WHERE ticket_id = $1 FOR UPDATE',
+      [ticketId],
+    );
+    return f ? { id: f.id, estado: f.estado, totalCentavos: Number(f.total_centavos), cargoId: f.cargo_id } : null;
+  }
+
+  /**
+   * T-0 019: los pagos en línea de esos tickets, FOR UPDATE por `creado_en` (con el rol `pasarela`). La aprobación de una suspensión los
+   * toma antes que la privada (orden de candados del pago en línea en `AGENTS.md`): dos devoluciones al mismo cargo, una anulación o el
+   * barrido sobre ese pago se serializan aquí. Devuelve sus ids.
+   */
+  async bloquearPagosDeTickets(m: EntityManager, privadaId: string, ticketIds: readonly string[]): Promise<string[]> {
+    if (ticketIds.length === 0) return [];
+    const filas: { id: string }[] = await m.query(
+      'SELECT id FROM pagos_en_linea WHERE privada_id = $1 AND ticket_id = ANY($2::uuid[]) ORDER BY creado_en, id FOR UPDATE',
+      [privadaId, ticketIds],
+    );
+    return filas.map((f) => f.id);
+  }
+
+  /**
+   * T-0 019: el pago en línea de cada ticket, con su total, lo ya devuelto (devoluciones `pendiente` + `hecha`) y si está retenido: con
+   * alerta `CONTRACARGO` o `REEMBOLSADO_FUERA`, con una devolución previa `retenida`, o el pago ya no está `aplicado`. Sin bloqueos (al
+   * aprobar, los pagos ya están bloqueados).
+   */
+  async cargosEnLinea(m: EntityManager, privadaId: string, ticketIds: readonly string[]): Promise<CargoEnLinea[]> {
+    if (ticketIds.length === 0) return [];
+    const filas: { id: string; ticket_id: string; estado: EstadoPago; total: string; devuelto: string; contracargo: boolean; fuera: boolean; retenida: boolean }[] = await m.query(
+      `SELECT p.id, p.ticket_id, p.estado, p.total_centavos::text AS total,
+              (SELECT coalesce(sum(d.monto_centavos), 0) FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado IN ('pendiente', 'hecha'))::text AS devuelto,
+              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id AND a.tipo = 'CONTRACARGO') AS contracargo,
+              EXISTS (SELECT 1 FROM pagos_en_linea_alertas a WHERE a.pago_id = p.id AND a.tipo = 'REEMBOLSADO_FUERA') AS fuera,
+              EXISTS (SELECT 1 FROM pagos_en_linea_devoluciones d WHERE d.pago_id = p.id AND d.estado = 'retenida') AS retenida
+         FROM pagos_en_linea p WHERE p.privada_id = $1 AND p.ticket_id = ANY($2::uuid[]) ORDER BY p.creado_en, p.id`,
+      [privadaId, ticketIds],
+    );
+    return filas.map((f) => {
+      const motivo = motivoRetenido(f);
+      return { ticketId: f.ticket_id, pagoId: f.id, totalCentavos: Number(f.total), devueltoCentavos: Number(f.devuelto), retenido: motivo !== null, motivoRetenido: motivo };
+    });
+  }
+
+  /** T-0 019: registra la devolución `pendiente` (solo el rol `pasarela`; el `/refund` lo hace el barrido). Devuelve su id. */
+  async insertarDevolucion(m: EntityManager, d: NuevaDevolucion): Promise<string> {
+    const [f]: { id: string }[] = await m.query(
+      `INSERT INTO pagos_en_linea_devoluciones (empresa_id, privada_id, solicitud_id, pago_id, ticket_id, monto_centavos, sugerido_centavos, solicitado_por, autorizo_por)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [d.empresaId, d.privadaId, d.solicitudId, d.pagoId, d.ticketId, d.montoCentavos, d.sugeridoCentavos, d.solicitadoPor, d.autorizoPor],
+    );
+    return f.id;
+  }
+
+  /** T-0 019: las devoluciones pendientes de todas las privadas (el barrido no tiene privada). */
+  async devolucionesPorHacer(): Promise<DevolucionPorHacer[]> {
+    const filas: { devolucion_id: string; pago_id: string; empresa_id: string; privada_id: string }[] = await this.ds.query('SELECT * FROM pagos_devoluciones_por_hacer()');
+    return filas.map((f) => ({ devolucionId: f.devolucion_id, pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id }));
+  }
+
+  /** T-0 019: el pago FOR UPDATE y luego la devolución FOR UPDATE (el mismo orden que la aprobación), con lo que decide el barrido. */
+  async paraDevolver(m: EntityManager, id: string): Promise<DevolucionADevolver | null> {
+    const [pago]: { id: string; cargo_id: string | null; total: string }[] = await m.query(
+      'SELECT p.id, p.cargo_id, p.total_centavos::text AS total FROM pagos_en_linea p WHERE p.id = (SELECT pago_id FROM pagos_en_linea_devoluciones WHERE id = $1) FOR UPDATE OF p',
+      [id],
+    );
+    if (!pago) return null;
+    const [f]: {
+      id: string; ticket_id: string; solicitud_id: string; monto: string; estado: EstadoDevolucion; intentos: number; estado_desde: Date; actualizado_en: Date; ahora: Date;
+      hechas: string; otras: boolean;
+    }[] = await m.query(
+      `SELECT d.id, d.ticket_id, d.solicitud_id, d.monto_centavos::text AS monto, d.estado, d.intentos, d.estado_desde, d.actualizado_en, now() AS ahora,
+              (SELECT coalesce(sum(o.monto_centavos), 0) FROM pagos_en_linea_devoluciones o WHERE o.pago_id = d.pago_id AND o.id <> d.id AND o.estado = 'hecha')::text AS hechas,
+              EXISTS (SELECT 1 FROM pagos_en_linea_devoluciones o WHERE o.pago_id = d.pago_id AND o.id <> d.id AND o.estado = 'pendiente') AS otras
+         FROM pagos_en_linea_devoluciones d WHERE d.id = $1 FOR UPDATE OF d`,
+      [id],
+    );
+    return {
+      id: f.id, pagoId: pago.id, ticketId: f.ticket_id, solicitudId: f.solicitud_id, cargoId: pago.cargo_id, totalCentavos: Number(pago.total), montoCentavos: Number(f.monto),
+      estado: f.estado, intentos: f.intentos, estadoDesde: f.estado_desde, actualizadoEn: f.actualizado_en, ahora: f.ahora, hechasCentavos: Number(f.hechas), otrasPendientes: f.otras === true,
+    };
+  }
+
+  /** T-0 019: mueve la devolución (bajo su FOR UPDATE): `hecha` o `retenida`, o un intento fallido (`error`, suma un intento). */
+  async marcarDevolucion(m: EntityManager, id: string, c: CambiosDevolucion): Promise<void> {
+    await m.query(
+      `UPDATE pagos_en_linea_devoluciones SET estado = COALESCE($2, estado), motivo = COALESCE($3, motivo),
+         reembolso_id = CASE WHEN $4 THEN $5 ELSE reembolso_id END, error = CASE WHEN $6::text IS NOT NULL THEN $6 WHEN $2::text = 'hecha' THEN NULL ELSE error END,
+         intentos = intentos + CASE WHEN $6::text IS NOT NULL THEN 1 ELSE 0 END,
+         hecha_en = CASE WHEN $2::text = 'hecha' THEN now() ELSE hecha_en END,
+         estado_desde = CASE WHEN $2::text IS NOT NULL AND $2::text IS DISTINCT FROM estado THEN now() ELSE estado_desde END, actualizado_en = now()
+       WHERE id = $1`,
+      [id, c.estado ?? null, c.motivo ?? null, 'reembolsoId' in c, c.reembolsoId ?? null, c.error ?? null],
+    );
+  }
+
+  /** La bitácora del intento, firmada por la cuenta del residente (`bitacora_autor_ck`). */
+  async bitacora(m: EntityManager, p: { empresaId: string; privadaId: string; cuentaId: string; pagoId: string; accion: string; despues: unknown }): Promise<void> {
+    await m.query(
+      'INSERT INTO bitacora (empresa_id, privada_id, usuario_id, cuenta_residente_id, entidad, entidad_id, accion, despues) VALUES ($1, $2, NULL, $3, $4, $5, $6, $7)',
+      [p.empresaId, p.privadaId, p.cuentaId, 'pago', p.pagoId, p.accion, JSON.stringify(p.despues)],
+    );
+  }
+}

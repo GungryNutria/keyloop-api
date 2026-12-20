@@ -1,4 +1,5 @@
 import { CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { from, lastValueFrom, Observable } from 'rxjs';
 import { DataSource } from 'typeorm';
 import { conContexto } from '../db/contexto';
@@ -8,16 +9,18 @@ import type { SesionActual, SesionResidente } from './sesion';
 /**
  * Cada petición autenticada corre en una transacción de un QueryRunner con el contexto de RLS puesto
  * (`conContexto`), y su `EntityManager` queda en AsyncLocalStorage. Commit si responde, rollback si falla,
- * y `release()` siempre.
+ * y `release()` siempre. Las rutas `@SinTransaccion()` (spec 020 F2) no abren ninguna: su servicio maneja sus propios tramos.
  */
 @Injectable()
 export class TransaccionInterceptor implements NestInterceptor {
   constructor(
     @Inject(DataSource) private readonly ds: DataSource,
     private readonly contexto: ContextoSolicitud,
+    private readonly reflector: Reflector,
   ) {}
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+    if (this.reflector.getAllAndOverride<boolean>('sinTransaccion', [ctx.getHandler(), ctx.getClass()])) return next.handle();
     const { sesion, residente } = ctx.switchToHttp().getRequest<{ sesion?: SesionActual; residente?: SesionResidente }>();
     if (residente?.titular) {
       // Rol `residente`: la base solo deja ver a ese titular (políticas restrictivas de la migración `residentes`).

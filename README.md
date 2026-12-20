@@ -141,6 +141,20 @@ En Coolify, recurso de la API → **Scheduled Tasks** → nueva tarea en el cont
 - Un candado de Postgres evita dos corridas a la vez. Correrla a mano (`node dist/recordatorios.js` en la terminal del contenedor) es seguro.
 - Entre una llamada a Meta y la siguiente pasa 1 s. El resumen del día está en `GET /api/v1/recordatorios/resumen` (supervisor y administrador).
 
+### Pago en línea: barrido y webhook de Openpay (spec 020 F2, T-3)
+
+Solo con `PAGOS_EN_LINEA_MODO` en `sandbox` (dev) o `produccion`. En Coolify, recurso de la API → **Scheduled Tasks**:
+
+| Campo | Valor |
+|---|---|
+| Comando | `node dist/pagos-barrido.js` |
+| Frecuencia (cron) | `0,15,30,45 * * * *` (cada 15 min) |
+
+- Concilia sin depender del webhook: busca por `order_id` los pagos `creando` de más de 2 min (el POST nunca respondió), consulta los `pendiente` y `expirado` de las últimas 48 h y reintenta los `por_reembolsar` con espera creciente (2, 4, 8… min, hasta 4 h). Antes de reintentar un reembolso siempre consulta el cargo: si ya está reembolsado, no repite el POST.
+- Un candado de Postgres evita dos corridas a la vez; correrla a mano es seguro. Con el modo `apagado` no hace nada.
+- Webhook: `https://<dominio>/api/v1/pasarela/openpay/notificaciones`, con Basic: el usuario de `OPENPAY_WEBHOOK_USUARIO` y la clave cuyo SHA-256 está en `OPENPAY_WEBHOOK_CLAVE_SHA256` (la clave en claro solo se captura en el dashboard de Openpay). Al registrarlo, Openpay manda un código de verificación que la API escribe en el log (`Webhook de Openpay: código de verificación …`). Para rotar la clave: agrega el hash nuevo separado por coma, redeploy, cambia la clave en el dashboard y quita el hash viejo.
+- Las líneas `ALERTA pago …` del log (monto distinto, reembolso fallido 3 veces) se revisan a mano hasta que salga la lista «Pagos en línea» (T-4).
+
 ### Arranque de una instalación nueva (spec 003, T-40)
 
 Solo para una base **vacía y ya migrada** (0 empresas). Dentro del contenedor de la API (terminal de Coolify), con `DATABASE_URL_MIGRACIONES` ya puesta (es el rol que migra):

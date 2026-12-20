@@ -1,0 +1,387 @@
+import { Logger } from '@nestjs/common';
+import type { Config } from '../../comun/config';
+import type { DatosCargo, PasarelaPagos, ResultadoOpenpay, CargoCreado } from '../../comun/openpay';
+import type { SesionResidente } from '../../comun/sesion';
+import { transicion, type EventoPago } from '../../core/pago-en-linea';
+import { TERMINOS_PAGO_VIGENTES } from '../../core/terminos-pago';
+import type { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { Privada, Tag, Titular } from '../../db/entidades';
+import type { CambiosPago, DetallePago, NuevoPago, PagoEnLinea, PagosDb } from '../../db/pagos';
+import type { PropuestaDto, PropuestaRenglonDto } from '../cobro/cobro.dto';
+import type { CobroService } from '../cobro/cobro.service';
+import type { ConfirmacionPagos } from './confirmacion.service';
+import { PagosEnLineaService, vistaDePago } from './pagos-en-linea.service';
+
+const T = { id: 'tit-1', empresaId: 'emp', privadaId: 'priv', privadaNombre: 'Demo Norte', unidad: null, nombre: 'María Ejemplo' };
+const sesion = (canal: 'web' | 'app' = 'web'): SesionResidente => ({ sesionId: 's', tokenSha256: 'x', cuentaId: 'cuenta-1', celular: '8710000001', canal, titulares: [T], titular: T, avisoAceptado: true });
+const renglon = (tagId: string, estadoActual: string, desdeMes: string, meses = 1) =>
+  ({ tagId, numero: tagId, estadoActual, suspensionActual: null, esquema: 'mensual', desdeMes, meses, vigenteHastaSugerida: null, rango: null, anualidad: null }) as unknown as PropuestaRenglonDto;
+const URL_OK = 'https://sandbox-api.openpay.mx/v1/m/charges/tr1/card_capture';
+const IP = '203.0.113.8';
+const LLAVE = 'llave-1';
+
+/**
+ * El Pagar (spec 020 F2, T-2) con una base y una pasarela falsas: el orden de los tramos, que ninguna transacción quede abierta durante
+ * el HTTP, lo que recibe la pasarela y cómo queda el pago con cada respuesta. La RLS, el trigger y las carreras están en el e2e.
+ */
+describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
+  let pagos: (PagoEnLinea & { llave: string; cuenta: string; borrador?: unknown })[];
+  let terminos: unknown[];
+  let abierta: boolean;
+  let llamadas: DatosCargo[];
+  let respuesta: ResultadoOpenpay<CargoCreado>;
+  let config: Config;
+  let correo: string | null;
+  let activo: boolean;
+  let propuesta: PropuestaDto;
+  let bitacora: unknown[];
+  let candados: string[];
+
+  const tramo = async <X>(fn: () => Promise<X>): Promise<X> => {
+    if (abierta) throw new Error('tramo anidado');
+    abierta = true;
+    try {
+      return await fn();
+    } finally {
+      abierta = false;
+    }
+  };
+  const m = {
+    findOneBy: async (e: unknown) => (e === Titular ? { id: T.id, nombre: T.nombre, correo, unidadId: 'u-1' } : null),
+    findOneByOrFail: async (e: unknown) => (e === Privada ? { zonaHoraria: 'America/Monterrey', diaInicioPeriodo: 1, avisoVenceDias: 3, mesesGracia: 0, diasAviso: 5, diasParaPagar: 10 } : null),
+    find: async (e: unknown) => (e === Tag ? [{ id: 'g1', pagadoHasta: '2026-11-01', sinCobro: false, reanudadoPeriodo: null }] : []),
+  };
+  const db = {
+    comoResidente: (_s: SesionResidente, fn: (m: unknown) => Promise<unknown>) => tramo(() => fn(m)),
+    comoPasarela: (_c: unknown, fn: (m: unknown) => Promise<unknown>) => tramo(() => fn(m)),
+    pagarActivo: async () => activo,
+    porId: async (_m: unknown, id: string) => pagos.find((p) => p.id === id) ?? null,
+    porLlave: async (_m: unknown, titularId: string, llave: string) => pagos.find((p) => p.titularId === titularId && p.llave === llave) ?? null,
+    abiertos: async (_m: unknown, titularId: string) => pagos.filter((p) => p.titularId === titularId && ['creando', 'pendiente'].includes(p.estado)),
+    candadoCuenta: async () => void candados.push(`cuenta:${abierta}`),
+    candadoPrivada: async (_m: unknown, privadaId: string) => void candados.push(`privada:${privadaId}:${abierta}`),
+    montoDelDia: async (_m: unknown, privadaId: string, zona: string) => {
+      candados.push(`monto:${privadaId}:${zona}:${abierta}`);
+      return pagos.filter((p) => !['rechazado', 'expirado'].includes(p.estado)).reduce((n, p) => n + p.totalCentavos, 0);
+    },
+    intentos: async (_m: unknown, cuenta: string) => {
+      const n = pagos.filter((p) => p.cuenta === cuenta).length;
+      return { hora: n, dia: n };
+    },
+    insertar: async (_m: unknown, n: NuevoPago) => {
+      const p = {
+        id: `pago-${pagos.length + 1}`, empresaId: n.empresaId, privadaId: n.privadaId, titularId: n.titularId, unidadId: n.unidadId, estado: 'creando' as const, totalCentavos: n.totalCentavos,
+        cargoId: null, urlPago: null, ticketId: null, expiraEn: new Date(Date.now() + n.vigenciaMin * 60_000), creadoEn: new Date(), llave: n.llave, cuenta: n.cuentaId, borrador: n.borrador,
+      };
+      pagos.push(p);
+      return p;
+    },
+    pasar: async (_m: unknown, id: string, evento: EventoPago, c: CambiosPago = {}) => {
+      const p = pagos.find((x) => x.id === id) as (typeof pagos)[number];
+      Object.assign(p, { estado: transicion(p.estado, evento), ...(c.cargoId ? { cargoId: c.cargoId } : {}), ...('urlPago' in c ? { urlPago: c.urlPago } : {}) });
+      return p;
+    },
+    bitacora: async (_m: unknown, e: unknown) => void bitacora.push(e),
+    aceptarTerminos: async (_m: unknown, a: unknown) => {
+      // La evidencia va en el mismo tramo que inserta el pago.
+      expect(abierta).toBe(true);
+      terminos.push(a);
+    },
+    detalle: async (_m: unknown, p: PagoEnLinea): Promise<DetallePago> => ({
+      periodo: '2027-01', borrador: pagos.find((x) => x.id === p.id)?.borrador ?? {}, motivo: null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map([['g1', '10000001']]), unidadClave: null,
+    }),
+  };
+  const contexto = { ejecutarSistema: (_m: unknown, _c: unknown, fn: () => Promise<unknown>) => fn() };
+  const cobro = { propuesta: async () => propuesta, vistaPrevia: jest.fn(async () => ({ totalCentavos: 36000 })) };
+  const pasarela: PasarelaPagos = {
+    crearCargo: async (d) => {
+      // H6 / AC-27: nunca hay una transacción abierta durante la llamada a Openpay.
+      expect(abierta).toBe(false);
+      llamadas.push(d);
+      return respuesta;
+    },
+    consultarCargo: async () => {
+      throw new Error('el Pagar no consulta cargos');
+    },
+    buscarCargoPorOrden: async () => {
+      throw new Error('el Pagar no busca cargos');
+    },
+    reembolsar: async () => {
+      throw new Error('el Pagar no reembolsa');
+    },
+  };
+  const servicio = () => new PagosEnLineaService(db as unknown as PagosDb, contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, pasarela, config, {} as ConfirmacionPagos);
+  const VIGENTES = { version: TERMINOS_PAGO_VIGENTES.version };
+  const crear = (s = sesion(), llave: string | undefined = LLAVE, t = VIGENTES) => servicio().crear(s, llave, IP, t);
+  const codigo = (p: Promise<unknown>) => p.then(() => 'ok', (e: { getResponse?: () => { codigo: string }; getStatus?: () => number }) => `${e.getStatus?.()} ${e.getResponse?.().codigo}`);
+
+  beforeEach(() => {
+    pagos = [];
+    abierta = false;
+    llamadas = [];
+    bitacora = [];
+    terminos = [];
+    candados = [];
+    correo = 'maria@example.com';
+    activo = true;
+    propuesta = { titularId: T.id, nombre: T.nombre, avisos: [], renglones: [renglon('g1', 'MOROSO', '2026-11', 2)] };
+    respuesta = { ok: true, valor: { id: 'tr1', estado: 'charge_pending', url: URL_OK } };
+    config = { appOrigen: 'https://keyloop.example', keyloopHoy: '2026-12-05', pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, pagar: true } } as unknown as Config;
+    cobro.vistaPrevia.mockClear();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('AC-2: el cargo lleva el total de la vista previa en texto, order_id = pagoId, la URL de regreso desde APP_ORIGEN, la IP y nada personal en la descripción', async () => {
+    const r = await crear();
+    expect(r).toEqual({
+      id: 'pago-1', estado: 'pendiente', totalCentavos: 36000, url: URL_OK, expiraEn: expect.any(String), ticketId: null, folio: null, periodo: '2027-01',
+      conceptos: [{ tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 }], motivo: null, creadoEn: expect.any(String),
+      aplicadoEn: null, reembolsadoEn: null,
+    });
+    expect(llamadas).toEqual([{
+      ordenId: 'pago-1', importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
+      urlRegreso: 'https://keyloop.example/residente/pagos/pago-1', ipCliente: IP,
+    }]);
+    // El borrador congelado es el del Pagar con método en_linea (R3: la vista previa lo acepta).
+    expect(cobro.vistaPrevia).toHaveBeenCalledWith({ titularId: T.id, renglones: [{ tagId: 'g1', esquema: 'mensual', desde: '2026-11', meses: 2 }], metodo: 'en_linea' });
+    expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr1', urlPago: URL_OK });
+    expect(bitacora).toEqual([{ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: 'pago-1', accion: 'crear', despues: { totalCentavos: 36000, periodo: '2027-01' } }]);
+  });
+
+  it('AC-3 / AC-4: la misma llave, u otra con un pago abierto vigente, devuelve el mismo pago sin otro cargo', async () => {
+    const a = await crear();
+    expect(await crear()).toEqual(a);
+    expect(await crear(sesion(), 'otra-llave')).toEqual(a);
+    expect([pagos.length, llamadas.length]).toEqual([1, 1]);
+  });
+
+  it('un pago abierto que ya venció pasa a expirado y deja pagar otra vez', async () => {
+    await crear();
+    pagos[0].expiraEn = new Date(Date.now() - 1000);
+    const b = await crear(sesion(), 'otra-llave');
+    expect([b.id, pagos[0].estado, llamadas.length]).toEqual(['pago-2', 'expirado', 2]);
+    // Expirado, ya no da la URL aunque la tenga guardada.
+    expect((await servicio().ver(sesion(), 'pago-1')).url).toBeNull();
+  });
+
+  it('AC-5: el 6.º intento de la cuenta (5 por hora) es 429 y no llega a Openpay', async () => {
+    for (let i = 0; i < 5; i++) {
+      await crear(sesion(), `k${i}`);
+      pagos[i].estado = 'rechazado';
+    }
+    expect(await codigo(crear(sesion(), 'k5'))).toBe('429 DEMASIADOS_INTENTOS');
+    expect(llamadas).toHaveLength(5);
+  });
+
+  it('S13: con el Bearer de la app es 403 y no toca la base ni Openpay', async () => {
+    expect(await codigo(crear(sesion('app')))).toBe('403 PAGO_SOLO_WEB');
+    expect([pagos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0]);
+  });
+
+  it('sin Idempotency-Key, con el modo apagado, la privada apagada, sin correo o sin nada que pagar: no hay cargo', async () => {
+    expect(await codigo(servicio().crear(sesion(), undefined, IP, VIGENTES))).toBe('400 VALIDACION');
+    expect(await codigo(crear(sesion(), 'x'.repeat(101)))).toBe('400 VALIDACION');
+    config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null, pagar: false };
+    expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+    config.pagosEnLinea = { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] }, pagar: true };
+    activo = false;
+    expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+    activo = true;
+    correo = null;
+    expect(await codigo(crear())).toBe('422 CORREO_REQUERIDO');
+    correo = 'maria@example.com';
+    propuesta = { ...propuesta, renglones: [renglon('g1', 'OK', '2027-03')] };
+    expect(await codigo(crear())).toBe('422 NADA_QUE_PAGAR');
+    expect([pagos.length, llamadas.length]).toEqual([0, 0]);
+  });
+
+  it('S4: una URL de pago fuera del host de Openpay del modo no se entrega; el cargo queda registrado', async () => {
+    respuesta = { ok: true, valor: { id: 'tr9', estado: 'charge_pending', url: 'https://otro.example/v1/m/charges/tr9/card_capture' } };
+    expect((await crear()).url).toBeNull();
+    expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr9', urlPago: null });
+    // En producción el host de sandbox tampoco vale.
+    config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] }, pagar: true };
+    respuesta = { ok: true, valor: { id: 'tr10', estado: 'charge_pending', url: URL_OK } };
+    pagos[0].estado = 'rechazado';
+    const prod = await crear(sesion(), 'k2');
+    expect([prod.id, prod.url, pagos[1].cargoId]).toEqual(['pago-2', null, 'tr10']);
+  });
+
+  it('un rechazo claro de Openpay (4xx) cierra el intento; lo incierto (timeout, 5xx, 409) lo deja en creando; los dos son 502', async () => {
+    respuesta = { ok: false, motivo: 'http', estado: 400, codigo: 1001 };
+    expect(await codigo(crear(sesion(), 'a'))).toBe('502 PASARELA_FALLO');
+    expect(pagos[0].estado).toBe('rechazado');
+    for (const [i, r] of ([
+      { ok: false, motivo: 'timeout', estado: null, codigo: null },
+      { ok: false, motivo: 'http', estado: 503, codigo: null },
+      { ok: false, motivo: 'http', estado: 409, codigo: 1006 },
+    ] as ResultadoOpenpay<CargoCreado>[]).entries()) {
+      respuesta = r;
+      pagos.forEach((p) => (p.estado = p.estado === 'creando' ? 'expirado' : p.estado));
+      expect(await codigo(crear(sesion(), `b${i}`))).toBe('502 PASARELA_FALLO');
+      expect(pagos[pagos.length - 1].estado).toBe('creando');
+    }
+  });
+
+  /** Un pago de otra cuenta y otro titular de la misma privada (no cuenta para los límites de María ni es su pago abierto). */
+  const ajeno = (totalCentavos: number, estado: PagoEnLinea['estado'] = 'aplicado') =>
+    pagos.push({
+      id: `ajeno-${pagos.length}`, empresaId: 'emp', privadaId: 'priv', titularId: 'tit-2', unidadId: null, estado, totalCentavos, cargoId: 'x', urlPago: null, ticketId: null,
+      expiraEn: new Date(), creadoEn: new Date(), llave: `a${pagos.length}`, cuenta: 'otra-cuenta',
+    });
+
+  it('S18 por pago: $5,000.00 justo pasa; un centavo arriba es 422 TOPE_EXCEDIDO sin fila ni cargo', async () => {
+    cobro.vistaPrevia.mockResolvedValueOnce({ totalCentavos: 500000 });
+    expect((await crear(sesion(), 't-1')).totalCentavos).toBe(500000);
+    expect(llamadas.map((d) => d.importe)).toEqual(['5000.00']);
+    pagos[0].estado = 'rechazado';
+    cobro.vistaPrevia.mockResolvedValueOnce({ totalCentavos: 500001 });
+    expect(await codigo(crear(sesion(), 't-2'))).toBe('422 TOPE_EXCEDIDO');
+    expect([pagos.length, llamadas.length]).toEqual([1, 1]);
+  });
+
+  it('S18 al día por privada: justo en $20,000.00 pasa; un centavo arriba es 422 sin fila ni cargo; rechazados y expirados no cuentan', async () => {
+    ajeno(1_000_000);
+    ajeno(964_000, 'pendiente');
+    ajeno(1_500_000, 'rechazado');
+    ajeno(1_500_000, 'expirado');
+    expect((await crear(sesion(), 'd-1')).estado).toBe('pendiente'); // 1,964,000 + 36,000 = 2,000,000
+    // El candado de la privada y la suma, en el mismo tramo que inserta (abierto) y después del candado de la cuenta.
+    expect(candados).toEqual(['cuenta:true', 'privada:priv:true', 'monto:priv:America/Monterrey:true']);
+    pagos[pagos.length - 1].estado = 'rechazado';
+    ajeno(1);
+    expect(await codigo(crear(sesion(), 'd-2'))).toBe('422 TOPE_EXCEDIDO');
+    expect([pagos.length, llamadas.length]).toEqual([6, 1]);
+  });
+
+  it('T-2b: con una versión de términos que no es la vigente es 409 TERMINOS_DESACTUALIZADOS, sin calcular, sin fila, sin evidencia ni cargo', async () => {
+    expect(await codigo(crear(sesion(), LLAVE, { version: '2026-01-01' }))).toBe('409 TERMINOS_DESACTUALIZADOS');
+    expect([pagos.length, terminos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0, 0]);
+  });
+
+  it('T-2b: la evidencia de los términos va con el pago (versión y hash de la constante, cuenta, pago e IP); repetir la llave no agrega otra', async () => {
+    const r = await crear();
+    expect(terminos).toEqual([{ empresaId: 'emp', privadaId: 'priv', pagoId: r.id, cuentaId: 'cuenta-1', version: TERMINOS_PAGO_VIGENTES.version, sha256: TERMINOS_PAGO_VIGENTES.sha256, ip: IP }]);
+    await crear();
+    await crear(sesion(), 'otra-llave');
+    expect(terminos).toHaveLength(1);
+    // Si no se crea el pago (tope), tampoco hay evidencia.
+    pagos[0].estado = 'rechazado';
+    cobro.vistaPrevia.mockResolvedValueOnce({ totalCentavos: 500001 });
+    expect(await codigo(crear(sesion(), 'k-tope'))).toBe('422 TOPE_EXCEDIDO');
+    expect(terminos).toHaveLength(1);
+  });
+
+  describe('aPagar (T-2b): la vista previa es la misma cuenta que el POST', () => {
+    /** Una vista previa que depende del borrador (9000 por mes y casa): si el POST y la vista previa armaran borradores distintos, difieren. */
+    const vistaDe = async (b: { renglones: { tagId: string; desde: string; meses: number }[]; cuotaCasa?: { desde: string; meses: number } }) => {
+      const renglones = [
+        ...b.renglones.map((r) => ({ tipo: 'mensual', tagId: r.tagId, numero: r.tagId.toUpperCase(), desdeMes: r.desde, hastaMes: r.desde, mesesCobrados: r.meses, precioUnitarioCentavos: 9000, importeCentavos: 9000 * r.meses })),
+        ...(b.cuotaCasa ? [{ tipo: 'cuota_unidad', tagId: null, numero: null, unidadClave: 'UNO-A-101', desdeMes: b.cuotaCasa.desde, hastaMes: b.cuotaCasa.desde, mesesCobrados: b.cuotaCasa.meses, precioUnitarioCentavos: 9000, importeCentavos: 9000 * b.cuotaCasa.meses }] : []),
+      ];
+      const total = renglones.reduce((n, r) => n + r.importeCentavos, 0);
+      return { renglones, subtotalCentavos: total, ivaCentavos: 0, totalCentavos: total };
+    };
+    beforeEach(() => cobro.vistaPrevia.mockImplementation(vistaDe as never));
+    afterEach(() => cobro.vistaPrevia.mockImplementation(async () => ({ totalCentavos: 36000 })));
+
+    it('mismo borrador y mismo total que congela el POST; renglones «debe» y «por vencer» con su fecha límite', async () => {
+      propuesta = { ...propuesta, renglones: [renglon('g1', 'MOROSO', '2026-12', 2), renglon('g2', 'AVISAR', '2027-01')] };
+      const previa = await servicio().aPagar(sesion());
+      const pago = await crear();
+      expect(cobro.vistaPrevia.mock.calls[0]).toEqual(cobro.vistaPrevia.mock.calls[1]);
+      expect([previa.totalCentavos, pago.totalCentavos]).toEqual([27000, 27000]);
+      expect(previa).toEqual({
+        variante: 'debe', periodo: '2027-01', subtotalCentavos: 27000, ivaCentavos: 0, totalCentavos: 27000, pagoEnCurso: null,
+        renglones: [
+          // g1 pagado hasta 2026-11 con D = 1 y N = 10: MOROSO; su último día para pagar es el anterior al corte (día D + N + 1 = 12).
+          { tipo: 'mensual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000, situacion: 'debe', estadoCobranza: 'MOROSO', fechaLimite: '2026-12-11' },
+          // Lo que vence: el último día que cubre lo pagado hasta 2026-12 (el día D del mes siguiente, inclusive).
+          { tipo: 'mensual', tagId: 'g2', numero: 'G2', unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000, situacion: 'por_vencer', estadoCobranza: 'AVISAR', fechaLimite: '2027-01-01' },
+        ],
+      });
+    });
+
+    it('la cuota de la casa sale como renglón de la casa; con el Bearer de la app también responde (no escribe)', async () => {
+      propuesta = { ...propuesta, renglones: [], cuotaCasa: { unidadId: 'u-1', clave: 'UNO-A-101', pagadoHasta: '2026-11-01', estadoActual: 'SUSPENDER', desdeMes: '2026-11', meses: 2 } as never };
+      const previa = await servicio().aPagar(sesion('app'));
+      expect(previa.renglones).toEqual([expect.objectContaining({ tipo: 'cuota_unidad', tagId: null, unidad: 'UNO-A-101', situacion: 'debe', estadoCobranza: 'SUSPENDER', fechaLimite: null })]);
+      expect(previa.totalCentavos).toBe(18000);
+    });
+
+    it('R1 (review #93): con un pago abierto vigente, la vista previa da ese pago (el que devuelve el POST) con su total congelado, sin calcular', async () => {
+      propuesta = { ...propuesta, renglones: [renglon('g1', 'MOROSO', '2026-12', 1)] };
+      const pago = await crear();
+      expect(pago.totalCentavos).toBe(9000);
+      // La caja cobra después: ya no habría nada que pagar, pero el POST con otra llave devuelve el mismo pago con su total viejo.
+      propuesta = { ...propuesta, renglones: [renglon('g1', 'OK', '2027-03')] };
+      activo = false;
+      const llamadas = cobro.vistaPrevia.mock.calls.length;
+      const previa = await servicio().aPagar(sesion());
+      expect(previa).toEqual({
+        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0,
+        pagoEnCurso: { id: pago.id, totalCentavos: 9000, expiraEn: pago.expiraEn },
+      });
+      const otraLlave = await crear(sesion(), 'otra-llave');
+      expect([otraLlave.id, otraLlave.totalCentavos]).toEqual([previa.pagoEnCurso?.id, previa.pagoEnCurso?.totalCentavos]);
+      expect(cobro.vistaPrevia.mock.calls.length).toBe(llamadas);
+      // Vencido, ya no está en curso: se calcula otra vez (y aquí la privada está apagada).
+      pagos[0].expiraEn = new Date(Date.now() - 1000);
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+    });
+
+    it('decisión del review #93 (discriminante): con el modo activo pero `pagar = false` (términos en borrador en producción), POST y vista previa son 422 sin cargo', async () => {
+      config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] }, pagar: false };
+      expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+      expect([pagos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0]);
+    });
+
+    it('los mismos errores que el POST antes de crear: NADA_QUE_PAGAR, TOPE_EXCEDIDO y PAGO_EN_LINEA_NO_DISPONIBLE (modo o privada)', async () => {
+      propuesta = { ...propuesta, renglones: [renglon('g1', 'OK', '2027-03')] };
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 NADA_QUE_PAGAR');
+      propuesta = { ...propuesta, renglones: [renglon('g1', 'SUSPENDER', '2021-01', 56)] };
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 TOPE_EXCEDIDO');
+      expect(await codigo(crear())).toBe('422 TOPE_EXCEDIDO');
+      activo = false;
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+      activo = true;
+      config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null, pagar: false };
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+      expect([pagos.length, llamadas.length]).toEqual([0, 0]);
+    });
+  });
+});
+
+describe('vistaDePago (T-2b)', () => {
+  const pago = (estado: PagoEnLinea['estado'], ticketId: string | null = null): PagoEnLinea => ({
+    id: 'p1', empresaId: 'e', privadaId: 'pr', titularId: 't', unidadId: 'u-1', estado, totalCentavos: 27000, cargoId: 'tr1', urlPago: 'https://x', ticketId,
+    expiraEn: new Date('2026-12-05T10:30:00Z'), creadoEn: new Date('2026-12-05T10:00:00Z'),
+  });
+  const detalle = (d: Partial<DetallePago> = {}): DetallePago => ({
+    periodo: '2027-01', borrador: { titularId: 't', metodo: 'en_linea', renglones: [{ tagId: 'g1', esquema: 'mensual', desde: '2026-11', meses: 2 }, { tagId: 'g9', esquema: 'mensual', desde: '2027-01', meses: 1 }], cuotaCasa: { desde: '2026-12', meses: 2 } },
+    motivo: null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map([['g1', '10000001']]), unidadClave: 'UNO-A-101', ...d,
+  });
+
+  it('aplicado: folio, fecha de aplicación, conceptos (TAG sin número si ya no es suyo, y la casa) y sin motivo ni URL', () => {
+    const v = vistaDePago(pago('aplicado', 'tk1'), detalle({ folio: 501, aplicadoEn: new Date('2026-12-05T10:05:00Z'), motivo: 'URL_PAGO_INVALIDA' }));
+    expect(v).toEqual({
+      id: 'p1', estado: 'aplicado', totalCentavos: 27000, url: null, expiraEn: '2026-12-05T10:30:00.000Z', ticketId: 'tk1', folio: 501, periodo: '2027-01',
+      conceptos: [
+        { tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 },
+        { tipo: 'mensual', tagId: 'g9', numero: null, unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1 },
+        { tipo: 'cuota_unidad', tagId: null, numero: null, unidad: 'UNO-A-101', desdeMes: '2026-12', hastaMes: '2027-01', meses: 2 },
+      ],
+      motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null,
+    });
+    // Nada de la tarjeta ni del cargo.
+    expect(Object.keys(v)).not.toEqual(expect.arrayContaining(['cargoId']));
+    expect(JSON.stringify(v)).not.toMatch(/tr1|card|tarjeta|autorizacion/i);
+  });
+
+  it('reembolsado por conflicto: el código del cobro y la fecha del reembolso; sin ticket no hay folio', () => {
+    const v = vistaDePago(pago('reembolsado'), detalle({ motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', reembolsadoEn: new Date('2026-12-05T11:00:00Z'), folio: 7 }));
+    expect([v.motivo, v.reembolsadoEn, v.folio, v.aplicadoEn]).toEqual(['MES_YA_PAGADO', '2026-12-05T11:00:00.000Z', null, null]);
+  });
+});

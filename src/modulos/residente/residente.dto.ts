@@ -63,7 +63,11 @@ export class FaltanteDto {
 
 export class InicioDto {
   nombre!: string;
-  privada!: { nombre: string; tieneLogo: boolean };
+  /**
+   * `pagosEnLinea` (spec 020 F2, T-2b): el portal puede ofrecer Pagar en línea (el pago en línea está encendido en el servidor y en la
+   * privada). Falso: solo se paga en la caja.
+   */
+  privada!: { nombre: string; tieneLogo: boolean; pagosEnLinea: boolean };
   faltantes!: FaltanteDto[];
   /** Ordenados por urgencia: SUSPENDER, MOROSO, SIN_PAGO, AVISAR, OK y al final los suspendidos vigentes (spec 019); empate por número. */
   tags!: TagResidenteDto[];

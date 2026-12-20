@@ -1,6 +1,8 @@
 import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
 import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
+import { TERMINOS_PAGO_VIGENTES, type TerminosPago } from '../core/terminos-pago';
+import type { CredencialesOpenpay, ModoPagos } from './openpay';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
 
@@ -101,6 +103,38 @@ class VariablesEntorno {
   @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
   RESIDENTE_SESION_VIDA_MAXIMA_DIAS?: string;
 
+  /**
+   * Pago en línea con tarjeta (spec 020 F2): `apagado` por omisión, `sandbox` o `produccion`. El modo fija la URL base de Openpay (no hay
+   * variable de host) y los ambientes van separados en los dos sentidos: producción solo `produccion` (o `apagado`) y los demás solo
+   * `sandbox` (S2).
+   */
+  @IsOptional()
+  @IsIn(['apagado', 'sandbox', 'produccion'])
+  PAGOS_EN_LINEA_MODO?: ModoPagos;
+
+  /** Id del comercio en Openpay (no es secreto, pero solo va en Coolify junto con la llave). */
+  @IsOptional()
+  @Matches(/^[a-z0-9]{10,40}$/, { message: 'debe ser el id de comercio de Openpay (minúsculas y dígitos)' })
+  OPENPAY_MERCHANT_ID?: string;
+
+  /** Llave privada de Openpay (secreto: solo en Coolify, nunca en el repo ni en el log). La llave pública no se usa. */
+  @IsOptional()
+  @Matches(/^sk_[A-Za-z0-9]{10,64}$/, { message: 'debe ser una llave privada de Openpay (sk_…)' })
+  OPENPAY_LLAVE_PRIVADA?: string;
+
+  /** Usuario Basic del webhook de Openpay (spec 020 F2, T-3): el que se captura en el dashboard al registrar el webhook. */
+  @IsOptional()
+  @Matches(/^[A-Za-z0-9._-]{8,64}$/, { message: 'debe ser un usuario de 8 a 64 caracteres (letras, dígitos, . _ -)' })
+  OPENPAY_WEBHOOK_USUARIO?: string;
+
+  /**
+   * SHA-256 (hex) de la clave Basic del webhook; dos separados por coma para rotar sin ventana (S8). La clave en claro solo vive en el
+   * dashboard de Openpay.
+   */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{64}(,[0-9a-f]{64})?$/, { message: 'debe ser uno o dos SHA-256 en hex minúsculas, separados por coma' })
+  OPENPAY_WEBHOOK_CLAVE_SHA256?: string;
+
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
   @Matches(/^\d$/, { message: 'debe ser un número de saltos de 0 a 9' })
@@ -131,6 +165,23 @@ export interface Config {
   residenteSesion: { inactividadDias: number; vidaMaximaDias: number };
   /** Saltos de proxy de confianza (`trust proxy`). */
   confiarProxies: number;
+  /** Pago en línea (spec 020 F2): el modo y, si no está apagado, las credenciales de Openpay de ese ambiente. */
+  pagosEnLinea: ConfigPagosEnLinea;
+}
+
+export interface ConfigPagosEnLinea {
+  modo: ModoPagos;
+  /** No nulo si y solo si el modo no es `apagado`. */
+  openpay: CredencialesOpenpay | null;
+  /** Basic del webhook (T-3): no nulo si y solo si el modo no es `apagado`. Con el modo apagado el webhook responde 404. */
+  webhook: { usuario: string; clavesSha256: string[] } | null;
+  /**
+   * Spec 020 F2, T-2b: el portal ofrece Pagar (`POST /residente/pagos`, `GET /residente/pagos/a-pagar`, `InicioDto.privada.pagosEnLinea`).
+   * Falso con el modo apagado y, en producción, mientras los términos y la política de reembolsos vigentes sean borrador
+   * (`core/terminos-pago.ts`). Solo corta el Pagar: el arranque, las migraciones, el webhook, el barrido, los reembolsos y el regreso siguen
+   * con el modo (nunca se cortan las confirmaciones de pagos abiertos).
+   */
+  pagar: boolean;
 }
 
 export interface ConfigWhatsapp {
@@ -151,13 +202,15 @@ export interface ConfigRecordatorios {
 }
 
 const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
+const PAGOS_REQUERIDAS = ['OPENPAY_MERCHANT_ID', 'OPENPAY_LLAVE_PRIVADA', 'OPENPAY_WEBHOOK_USUARIO', 'OPENPAY_WEBHOOK_CLAVE_SHA256'] as const;
 const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
 
 /**
  * Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. `aviso` es la versión
- * vigente del aviso de privacidad (spec 023); solo las pruebas pasan otra.
+ * vigente del aviso de privacidad (spec 023) y `terminos` la de los términos del pago en línea (spec 020 F2, T-2b); solo las pruebas pasan
+ * otras.
  */
-export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE): Config {
+export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE, terminos: TerminosPago = TERMINOS_PAGO_VIGENTES): Config {
   const vars = plainToInstance(VariablesEntorno, env);
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
   const habilitado = vars.RESIDENTES_HABILITADO === 'true';
@@ -186,6 +239,16 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
   const inactividadDias = Number(vars.RESIDENTE_SESION_INACTIVIDAD_DIAS ?? 7);
   const vidaMaximaDias = Number(vars.RESIDENTE_SESION_VIDA_MAXIMA_DIAS ?? 30);
   if (inactividadDias > vidaMaximaDias) problemas.push('RESIDENTE_SESION_INACTIVIDAD_DIAS: no puede ser mayor que RESIDENTE_SESION_VIDA_MAXIMA_DIAS');
+  // Spec 020 F2 (S2, AC-18): cada ambiente con su cuenta de Openpay, en los dos sentidos; un modo activo exige sus credenciales.
+  const pagosModo = vars.PAGOS_EN_LINEA_MODO ?? 'apagado';
+  if (vars.APP_ENV === 'production' && pagosModo === 'sandbox') {
+    problemas.push('PAGOS_EN_LINEA_MODO: producción no usa el sandbox de Openpay (solo "produccion" o "apagado")');
+  }
+  if (vars.APP_ENV !== 'production' && pagosModo === 'produccion') {
+    problemas.push(`PAGOS_EN_LINEA_MODO: el modo "produccion" solo se permite con APP_ENV=production (aquí ${vars.APP_ENV}: usa "sandbox")`);
+  }
+  const faltanPagos = PAGOS_REQUERIDAS.filter((v) => !vars[v]);
+  if (pagosModo !== 'apagado' && faltanPagos.length > 0) problemas.push(`${faltanPagos.join(', ')}: PAGOS_EN_LINEA_MODO=${pagosModo} las exige`);
   if (problemas.length > 0) throw new Error(`Configuración inválida: ${problemas.join('; ')}`);
   return {
     appEnv: vars.APP_ENV,
@@ -216,5 +279,12 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
     },
     residenteSesion: { inactividadDias, vidaMaximaDias },
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
+    pagosEnLinea: {
+      modo: pagosModo,
+      openpay: pagosModo === 'apagado' ? null : { modo: pagosModo, merchantId: vars.OPENPAY_MERCHANT_ID as string, llavePrivada: vars.OPENPAY_LLAVE_PRIVADA as string },
+      webhook: pagosModo === 'apagado' ? null : { usuario: vars.OPENPAY_WEBHOOK_USUARIO as string, clavesSha256: (vars.OPENPAY_WEBHOOK_CLAVE_SHA256 as string).split(',') },
+      // T-2b (decisión del review de #93): términos en borrador en producción apagan solo el Pagar; no tumban el arranque.
+      pagar: pagosModo !== 'apagado' && !(vars.APP_ENV === 'production' && terminos.borrador),
+    },
   };
 }

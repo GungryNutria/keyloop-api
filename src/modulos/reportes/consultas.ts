@@ -1,6 +1,6 @@
 import type { EntityManager } from 'typeorm';
 import type { Fecha } from '../../core/meses';
-import type { MetodoReembolso } from '../../core/reembolso';
+import type { MetodoReembolsoReporte } from '../../core/reembolso';
 import type { Metodo } from '../../core/tipos';
 import type { GastoDelDiaDto } from './reportes.dto';
 
@@ -48,12 +48,18 @@ export async function gastosPorDia(m: EntityManager, privadaId: string, tz: stri
 /**
  * Spec 019: reembolsos por suspensión por día local y método entre `desde` y `hasta`. Un reembolso cuenta el día en que se aprobó (como
  * en el cierre, `cierres/movimientos.ts`); no se cancela ni se edita, así que no hay estado que filtrar.
+ * T-0 019 (Q1): más las devoluciones a la tarjeta (`en_linea`, «Reembolsos · En línea») el día en que se hicieron (`hecha_en`: el dinero
+ * vuelve a la tarjeta cuando el barrido hace el `/refund`); las pendientes y retenidas no. La caja y el corte no las ven.
  */
 export async function reembolsosPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
-  const filas: { fecha: string; metodo: MetodoReembolso; centavos: string }[] = await m.query(
-    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, sum(monto_centavos)::text AS centavos
-     FROM reembolsos WHERE privada_id = $1 AND ${ENTRE_DIAS}
-     GROUP BY 1, 2 ORDER BY 1, 2`,
+  const filas: { fecha: string; metodo: MetodoReembolsoReporte; centavos: string }[] = await m.query(
+    `SELECT fecha, metodo, sum(centavos)::text AS centavos FROM (
+       SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, monto_centavos AS centavos
+         FROM reembolsos WHERE privada_id = $1 AND ${ENTRE_DIAS}
+       UNION ALL
+       SELECT ((hecha_en AT TIME ZONE $4)::date)::text, 'en_linea', monto_centavos
+         FROM pagos_en_linea_devoluciones WHERE privada_id = $1 AND estado = 'hecha' AND ${entreDias('hecha_en')}
+     ) x GROUP BY 1, 2 ORDER BY 1, 2`,
     [privadaId, desde, hasta, tz],
   );
   return filas.map((f) => ({ fecha: f.fecha, metodo: f.metodo, centavos: Number(f.centavos) }));

@@ -1,6 +1,7 @@
 import type { Centavos } from './dinero';
 import { ErrorNegocio } from './errores';
 import { compararMeses, diferenciaMeses, normalizarMes, sumarMeses, type Fecha, type Mes } from './meses';
+import type { Metodo } from './tipos';
 
 /*
  * Reembolso sugerido al aprobar una suspensión (spec 019, T-0 complementario). Núcleo puro, en centavos enteros.
@@ -42,6 +43,8 @@ export interface TicketReembolsable {
   descuento: { alcance: 'total' } | { alcance: 'tags'; tags: readonly { tagId: string; centavos: Centavos }[] } | null;
   ivaBp: number;
   ivaCentavos: Centavos;
+  /** El método del ticket: lo pagado `en_linea` vuelve a la tarjeta por Openpay, nunca en efectivo (T-0 019 de devoluciones en línea). */
+  metodo: Metodo;
   /** Sus renglones de mensualidad (los de `RENGLONES_REEMBOLSABLES`), de todos sus TAGs o casas: el descuento se reparte entre ellos. */
   renglones: readonly RenglonReembolsable[];
 }
@@ -160,37 +163,183 @@ export function sugerirReembolso(
 export type MetodoReembolso = 'efectivo' | 'transferencia';
 export const METODOS_REEMBOLSO: readonly MetodoReembolso[] = ['efectivo', 'transferencia'];
 
-/** Lo que decide quien aprueba: `montoCentavos` 0 = sin reembolso; `sugeridoCentavos` es el que vio (control de concurrencia). */
+/** El reporte 012 suma también las devoluciones a la tarjeta («Reembolsos · En línea»); la caja y el corte no (T-0 019, Q1). */
+export type MetodoReembolsoReporte = MetodoReembolso | 'en_linea';
+export const METODOS_REEMBOLSO_REPORTE: readonly MetodoReembolsoReporte[] = ['efectivo', 'transferencia', 'en_linea'];
+
+/*
+ * Devoluciones en línea (T-0 019, decisión del Chief del 2026-12-20): lo pagado en línea vuelve a la tarjeta por Openpay, nunca sale de la
+ * caja. El sugerido se parte en caja (los tickets en efectivo, tarjeta o transferencia, igual que antes) y en línea (los tickets
+ * `en_linea`, con tope por cargo). Una parte en línea retenida (contracargo, reembolso fuera de keyloop, una devolución previa retenida)
+ * vale 0: se resuelve fuera del sistema (Q3, Q4).
+ */
+
+/** Lo que se sabe del pago en línea de un ticket `en_linea` (lo lee quien llama, con el pago ya bloqueado al aprobar). */
+export interface CargoEnLinea {
+  ticketId: string;
+  pagoId: string;
+  /** El total congelado del pago. */
+  totalCentavos: Centavos;
+  /** Σ de las devoluciones previas de ese pago que no quedaron retenidas (pendiente + hecha). */
+  devueltoCentavos: Centavos;
+  /** Contracargo, reembolso fuera de keyloop, una devolución previa retenida o el pago ya no está aplicado: esa parte va en 0. */
+  retenido: boolean;
+  /** Por qué está retenido (el primero que aplique, en ese orden); nulo si no lo está. Sin él, un retenido cuenta como `pago_no_aplicado`. */
+  motivoRetenido?: MotivoRetenido | null;
+}
+
+/**
+ * Por qué la parte en línea de un ticket no se devuelve por el sistema: el cargo tiene un contracargo, un reembolso fuera de keyloop, una
+ * devolución previa retenida, o el pago no está `aplicado` (o no se encontró).
+ */
+export type MotivoRetenido = 'contracargo' | 'reembolsado_fuera' | 'devolucion_retenida' | 'pago_no_aplicado';
+export const MOTIVOS_RETENIDO: readonly MotivoRetenido[] = ['contracargo', 'reembolsado_fuera', 'devolucion_retenida', 'pago_no_aplicado'];
+
+/**
+ * Por qué un cargo en línea está retenido, a partir de sus banderas (`PagosDb.cargosEnLinea`): gana el primero que aplique en el orden de
+ * `MOTIVOS_RETENIDO` (una alerta `CONTRACARGO`, una `REEMBOLSADO_FUERA`, una devolución previa retenida, el pago no `aplicado`); nulo si
+ * ninguno.
+ */
+export function motivoRetenido(f: { contracargo: boolean; fuera: boolean; retenida: boolean; estado: string }): MotivoRetenido | null {
+  if (f.contracargo) return 'contracargo';
+  if (f.fuera) return 'reembolsado_fuera';
+  if (f.retenida) return 'devolucion_retenida';
+  if (f.estado !== 'aplicado') return 'pago_no_aplicado';
+  return null;
+}
+
+export interface DesglosePartido extends DesgloseReembolso {
+  metodo: Metodo;
+  /** Solo en `en_linea`: la parte no se devuelve por el sistema (vale 0 en `enLineaCentavos`). */
+  retenido: boolean;
+  /** Por qué está retenido; nulo si no lo está. */
+  motivoRetenido: MotivoRetenido | null;
+}
+
+/** El tope de lo que se puede devolver a un cargo: min(Σ de sus renglones no retenidos, total del pago − lo ya devuelto). */
+export interface TopeEnLinea {
+  pagoId: string;
+  ticketId: string;
+  sugeridoCentavos: Centavos;
+}
+
+export interface SugeridoPartido extends Omit<SugeridoReembolso, 'desglose'> {
+  /** `centavos` = `cajaCentavos` + `enLineaCentavos`: el total que el sistema sugiere devolver. */
+  cajaCentavos: Centavos;
+  enLineaCentavos: Centavos;
+  desglose: DesglosePartido[];
+  /** Los cargos con algo que devolver, con su tope (en el orden de `cargos`). */
+  porCargo: TopeEnLinea[];
+  /** Los tickets de la parte de caja (los de `reembolsos.ticket_ids`). */
+  ticketIdsCaja: string[];
+}
+
+/** Parte el sugerido en caja y en línea, con el tope por cargo y la parte retenida en 0. */
+export function partirSugerido(s: SugeridoReembolso, tickets: readonly TicketReembolsable[], cargos: readonly CargoEnLinea[]): SugeridoPartido {
+  const desglose: DesglosePartido[] = s.desglose.map((d) => {
+    const metodo = tickets.find((t) => t.id === d.ticketId)?.metodo;
+    if (!metodo) throw new RangeError(`El ticket ${d.ticketId} del desglose no está entre los tickets.`);
+    const cargo = metodo === 'en_linea' ? cargos.find((c) => c.ticketId === d.ticketId) : undefined;
+    const retenido = metodo === 'en_linea' && (!cargo || cargo.retenido);
+    return { ...d, metodo, retenido, motivoRetenido: retenido ? (cargo?.motivoRetenido ?? 'pago_no_aplicado') : null };
+  });
+  const caja = desglose.filter((d) => d.metodo !== 'en_linea').reduce((x, d) => x + d.subtotalCentavos, 0);
+  const porCargo: TopeEnLinea[] = [];
+  for (const c of cargos) {
+    if (c.retenido) continue;
+    derivado('totalCentavos', c.totalCentavos);
+    derivado('devueltoCentavos', c.devueltoCentavos);
+    const bruto = desglose.filter((d) => d.ticketId === c.ticketId && d.metodo === 'en_linea' && !d.retenido).reduce((x, d) => x + d.subtotalCentavos, 0);
+    const tope = Math.min(bruto, Math.max(0, c.totalCentavos - c.devueltoCentavos));
+    if (tope > 0) porCargo.push({ pagoId: c.pagoId, ticketId: c.ticketId, sugeridoCentavos: tope });
+  }
+  const enLinea = porCargo.reduce((x, c) => x + c.sugeridoCentavos, 0);
+  return {
+    ...s, desglose, centavos: caja + enLinea, cajaCentavos: caja, enLineaCentavos: enLinea, porCargo,
+    ticketIdsCaja: [...new Set(desglose.filter((d) => d.metodo !== 'en_linea').map((d) => d.ticketId))],
+  };
+}
+
+/** Una devolución a la tarjeta: cuánto vuelve a un cargo y su tope. */
+export interface DevolucionRepartida extends TopeEnLinea {
+  montoCentavos: Centavos;
+}
+
+/**
+ * Reparte `monto` de la parte en línea entre los cargos, LIFO por mes: primero el último mes no usado, hacia atrás, cada cargo hasta su tope.
+ * Con `monto` = `enLineaCentavos` cada cargo recibe su tope. Solo los cargos con monto > 0, en el orden de `porCargo`.
+ */
+export function repartirEnLinea(p: SugeridoPartido, monto: Centavos): DevolucionRepartida[] {
+  derivado('monto', monto);
+  if (monto > p.enLineaCentavos) throw new RangeError(`La parte en línea (${monto}) pasa de su sugerido (${p.enLineaCentavos}).`);
+  const asignado = new Map<string, number>(p.porCargo.map((c) => [c.pagoId, 0]));
+  let falta = monto;
+  const filas = p.desglose.filter((d) => d.metodo === 'en_linea' && !d.retenido).sort((a, b) => compararMeses(b.hasta, a.hasta));
+  for (const d of filas) {
+    if (falta === 0) break;
+    const c = p.porCargo.find((x) => x.ticketId === d.ticketId);
+    if (!c) continue;
+    const toma = Math.min(d.subtotalCentavos, c.sugeridoCentavos - (asignado.get(c.pagoId) as number), falta);
+    if (toma <= 0) continue;
+    asignado.set(c.pagoId, (asignado.get(c.pagoId) as number) + toma);
+    falta -= toma;
+  }
+  return p.porCargo.map((c) => ({ ...c, montoCentavos: asignado.get(c.pagoId) as number })).filter((c) => c.montoCentavos > 0);
+}
+
+/**
+ * Lo que decide quien aprueba: `montoCentavos` + `metodo` son la parte de caja (0 = sin reembolso en caja); `enLineaCentavos`, la parte
+ * que vuelve a la tarjeta (obligatoria si el sugerido en línea es > 0; 0 = no devolverla); `sugeridoCentavos` es el total que vio
+ * (control de concurrencia).
+ */
 export interface DecisionReembolso {
   montoCentavos: Centavos;
   metodo?: MetodoReembolso | null;
   sugeridoCentavos: Centavos;
+  enLineaCentavos?: Centavos | null;
 }
 
+export interface ReembolsoDecidido {
+  caja: { montoCentavos: Centavos; metodo: MetodoReembolso } | null;
+  enLineaCentavos: Centavos;
+}
+
+type Partes = Pick<SugeridoPartido, 'centavos' | 'cajaCentavos' | 'enLineaCentavos'>;
+
 /**
- * Valida la decisión contra el sugerido recalculado al aprobar. Devuelve el reembolso a registrar (nulo = sin reembolso).
- * - Sin decisión y sugerido > 0: 422 `REEMBOLSO_REQUERIDO` (hay que decidir explícitamente: monto, o 0 para no reembolsar).
+ * Valida la decisión contra el sugerido recalculado al aprobar. Devuelve lo que se registra (nulo = sin reembolso ni devolución).
+ * - Sin decisión y sugerido > 0: 422 `REEMBOLSO_REQUERIDO` (hay que decidir explícitamente: monto, o 0 para no reembolsar). También si
+ *   hay parte en línea y no viene `enLineaCentavos`.
  * - El sugerido que vio no es el de ahora (p. ej. se cobró o se anuló un ticket mientras tanto): 409 `SUGERIDO_CAMBIO`.
- * - Monto mayor que el sugerido: 422 `REEMBOLSO_EXCEDE` (el tope es el sugerido, que ya topa en lo pagado).
- * - Monto > 0 sin método: 422 `METODO_REQUERIDO`.
+ * - Una parte mayor que su sugerido: 422 `REEMBOLSO_EXCEDE` (la de en línea con `parte: 'en_linea'`).
+ * - Monto de caja > 0 sin método: 422 `METODO_REQUERIDO`.
  */
-export function decidirReembolso(sugerido: Centavos, d: DecisionReembolso | null | undefined): { montoCentavos: Centavos; metodo: MetodoReembolso } | null {
+export function decidirReembolso(sugerido: Partes, d: DecisionReembolso | null | undefined): ReembolsoDecidido | null {
+  const partes = { sugeridoCentavos: sugerido.centavos, cajaCentavos: sugerido.cajaCentavos, enLineaCentavos: sugerido.enLineaCentavos };
   if (d === null || d === undefined) {
-    if (sugerido > 0) throw new ErrorNegocio('REEMBOLSO_REQUERIDO', 'Decide el reembolso: el monto a devolver, o 0 para aprobar sin reembolso.', { sugeridoCentavos: sugerido });
+    if (sugerido.centavos > 0) throw new ErrorNegocio('REEMBOLSO_REQUERIDO', 'Decide el reembolso: el monto a devolver, o 0 para aprobar sin reembolso.', partes);
     return null;
   }
-  if (!Number.isSafeInteger(d.montoCentavos) || d.montoCentavos < 0 || !Number.isSafeInteger(d.sugeridoCentavos) || d.sugeridoCentavos < 0) {
+  const enLinea = d.enLineaCentavos ?? null;
+  const entero = (x: number) => Number.isSafeInteger(x) && x >= 0;
+  if (!entero(d.montoCentavos) || !entero(d.sugeridoCentavos) || (enLinea !== null && !entero(enLinea))) {
     throw new ErrorNegocio('MONTO_INVALIDO', 'Los montos van en centavos enteros no negativos.');
   }
-  if (d.sugeridoCentavos !== sugerido) {
-    throw new ErrorNegocio('SUGERIDO_CAMBIO', 'El reembolso sugerido cambió mientras revisabas. Revisa el nuevo antes de aprobar.', { sugeridoCentavos: sugerido, declaradoCentavos: d.sugeridoCentavos });
+  if (d.sugeridoCentavos !== sugerido.centavos) {
+    throw new ErrorNegocio('SUGERIDO_CAMBIO', 'El reembolso sugerido cambió mientras revisabas. Revisa el nuevo antes de aprobar.', { sugeridoCentavos: sugerido.centavos, declaradoCentavos: d.sugeridoCentavos });
   }
-  if (d.montoCentavos > sugerido) {
-    throw new ErrorNegocio('REEMBOLSO_EXCEDE', 'El reembolso no puede pasar del sugerido.', { maximoCentavos: sugerido });
+  if (enLinea === null && sugerido.enLineaCentavos > 0) {
+    throw new ErrorNegocio('REEMBOLSO_REQUERIDO', 'Decide la parte pagada en línea: el monto que vuelve a la tarjeta, o 0 para no devolverla.', partes);
   }
-  if (d.montoCentavos === 0) return null;
-  if (!d.metodo || !METODOS_REEMBOLSO.includes(d.metodo)) throw new ErrorNegocio('METODO_REQUERIDO', 'Elige cómo se devuelve: efectivo o transferencia.');
-  return { montoCentavos: d.montoCentavos, metodo: d.metodo };
+  if (d.montoCentavos > sugerido.cajaCentavos) {
+    throw new ErrorNegocio('REEMBOLSO_EXCEDE', 'El reembolso no puede pasar del sugerido.', { maximoCentavos: sugerido.cajaCentavos });
+  }
+  if ((enLinea ?? 0) > sugerido.enLineaCentavos) {
+    throw new ErrorNegocio('REEMBOLSO_EXCEDE', 'La devolución a la tarjeta no puede pasar de lo sugerido en línea.', { parte: 'en_linea', maximoCentavos: sugerido.enLineaCentavos });
+  }
+  if (d.montoCentavos > 0 && (!d.metodo || !METODOS_REEMBOLSO.includes(d.metodo))) throw new ErrorNegocio('METODO_REQUERIDO', 'Elige cómo se devuelve: efectivo o transferencia.');
+  if (d.montoCentavos === 0 && (enLinea ?? 0) === 0) return null;
+  return { caja: d.montoCentavos > 0 ? { montoCentavos: d.montoCentavos, metodo: d.metodo as MetodoReembolso } : null, enLineaCentavos: enLinea ?? 0 };
 }
 
 function derivado(campo: string, x: number): void {

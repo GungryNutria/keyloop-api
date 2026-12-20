@@ -1,5 +1,7 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsObject, IsOptional, IsString, MaxLength, Max, Min, ValidateNested } from 'class-validator';
+import { MOTIVOS_RETENIDO, type MotivoRetenido } from '../../core/reembolso';
 
 export class SolicitarAnulacionDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
@@ -35,14 +37,18 @@ export class RechazarDto {
 }
 
 /**
- * Spec 019: la decisión del reembolso al aprobar una `suspension`. `montoCentavos` 0 = aprobar sin reembolso (negarlo); > 0 exige
- * `metodo` y no puede pasar de `sugeridoCentavos` (422 `REEMBOLSO_EXCEDE`). `sugeridoCentavos` es el que vio quien aprueba: si al
- * aprobar ya es otro (se cobró o se anuló un ticket mientras tanto), 409 `SUGERIDO_CAMBIO` con el nuevo en `detalles`.
+ * Spec 019: la decisión del reembolso al aprobar una `suspension`. `montoCentavos` + `metodo` son la parte de CAJA: 0 = sin reembolso en
+ * caja; > 0 exige `metodo` y no puede pasar de `sugerido.cajaCentavos` (422 `REEMBOLSO_EXCEDE`). `enLineaCentavos` es la parte que vuelve
+ * a la tarjeta por Openpay (T-0 019): obligatoria si `sugerido.enLineaCentavos` > 0 (422 `REEMBOLSO_REQUERIDO`; 0 = no devolverla), no
+ * puede pasar de él (422 `REEMBOLSO_EXCEDE` con `detalles.parte = 'en_linea'`) y, si es menor, se reparte entre los cargos del último mes
+ * hacia atrás. `sugeridoCentavos` es el total que vio quien aprueba (`sugerido.centavos`): si al aprobar ya es otro (se cobró o se anuló un
+ * ticket mientras tanto), 409 `SUGERIDO_CAMBIO` con el nuevo en `detalles`.
  */
 export class ReembolsoAprobarDto {
   @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) montoCentavos!: number;
   @IsOptional() @IsIn(['efectivo', 'transferencia']) metodo?: 'efectivo' | 'transferencia';
   @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) sugeridoCentavos!: number;
+  @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) enLineaCentavos?: number;
 }
 
 export class AprobarDto {
@@ -74,6 +80,19 @@ export class DesgloseReembolsoDto {
   /** Lo pagado por mes en ese renglón: neto de descuento, con IVA si lo cobró, redondeado hacia abajo. */
   porMesCentavos!: number;
   subtotalCentavos!: number;
+  /** El método del ticket: lo pagado `en_linea` vuelve a la tarjeta (parte en línea); lo demás sale de la caja. */
+  metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea';
+  /**
+   * Solo en `en_linea`: el cargo tiene un contracargo, un reembolso fuera de keyloop o una devolución retenida, así que esta parte no se
+   * devuelve por el sistema (vale 0; se resuelve fuera). Siempre `false` en los demás métodos.
+   */
+  retenido!: boolean;
+  /**
+   * Por qué está retenido (el primero que aplique): `contracargo`, `reembolsado_fuera` (reembolso fuera de keyloop), `devolucion_retenida`
+   * (una devolución previa del cargo quedó retenida) o `pago_no_aplicado`; nulo si no está retenido.
+   */
+  @ApiProperty({ enum: MOTIVOS_RETENIDO, nullable: true, type: String })
+  motivoRetenido!: MotivoRetenido | null;
 }
 
 /** Spec 019: el reembolso que sugiere el sistema; es el tope de lo que se puede devolver. */
@@ -84,8 +103,36 @@ export class SugeridoReembolsoDto {
   meses!: number;
   /** Meses no usados sin ticket en Keyloop (p. ej. importados): valen 0 y se arreglan fuera del sistema. */
   mesesSinTicket!: number;
+  /** El total: `cajaCentavos` + `enLineaCentavos` (el que se manda como `reembolso.sugeridoCentavos`). */
   centavos!: number;
+  /** Lo que sale de la caja: los meses pagados en efectivo, tarjeta o transferencia (tope de `reembolso.montoCentavos`). */
+  cajaCentavos!: number;
+  /**
+   * Lo que vuelve a la tarjeta por Openpay: los meses pagados en línea, con tope por cargo (lo cobrado menos lo ya devuelto) y sin la
+   * parte retenida (tope de `reembolso.enLineaCentavos`).
+   */
+  enLineaCentavos!: number;
   desglose!: DesgloseReembolsoDto[];
+}
+
+/** T-0 019: una devolución a la tarjeta por Openpay registrada al aprobar una `suspension` (el barrido hace el `/refund`). */
+export class DevolucionEnLineaSolicitudDto {
+  id!: string;
+  pagoId!: string;
+  ticketId!: string;
+  /** El folio del ticket en línea del que sale la devolución (nulo si la base no lo da: nunca se inventa un 0). */
+  ticketFolio!: number | null;
+  montoCentavos!: number;
+  /** El tope de ese cargo al aprobar. */
+  sugeridoCentavos!: number;
+  /** `pendiente` (el barrido aún no hace el `/refund`), `hecha` o `retenida` (contracargo o algo que no cuadra en Openpay: se resuelve fuera). */
+  estado!: 'pendiente' | 'hecha' | 'retenida';
+  /** En `retenida`: `CONTRACARGO`, `REEMBOLSADO_FUERA` o `REEMBOLSO_FALLIDO` (un 2.º parcial fallido). */
+  motivo!: string | null;
+  /** ISO 8601. */
+  en!: string;
+  /** ISO 8601; nulo si no está hecha. */
+  hechaEn!: string | null;
 }
 
 export class SuspensionSolicitadaDto {
@@ -188,8 +235,10 @@ export class SolicitudDto {
   cierreAjuste!: CierreAjusteSolicitudDto | null;
   /** Solo en `suspension` (spec 019): el TAG o la casa y, si está pendiente, el reembolso sugerido; nulo en los demás tipos. */
   suspension!: SuspensionSolicitudDto | null;
-  /** Solo en una `suspension` aprobada con reembolso; nulo si se aprobó sin reembolso y en los demás tipos. */
+  /** Solo en una `suspension` aprobada con reembolso EN CAJA; nulo si se aprobó sin él y en los demás tipos. */
   reembolso!: ReembolsoSolicitudDto | null;
+  /** Solo en una `suspension` aprobada: las devoluciones a la tarjeta (T-0 019), una por cargo; `[]` si no hubo y en los demás tipos. */
+  devolucionesEnLinea!: DevolucionEnLineaSolicitudDto[];
   /** En `suspension`, la justificación. */
   motivo!: string;
   solicitadaPor!: PersonaDto;
