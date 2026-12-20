@@ -310,6 +310,13 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
     expect(tarifa.status).toBe(201);
     expect((await panel.api.patch('/api/v1/configuracion', { modalidadCobro: 'por_unidad' })).status).toBe(200);
     await e.admin.query('UPDATE privadas SET pagos_en_linea_activo = true WHERE id = $1', [privadas.norte]);
+    // En F1-R Ana está al corriente: la casa UNO-B-204 (y sus TAGs, su espejo) queda pagada hasta octubre para que deba la cuota de casa.
+    const casa = (await e.admin.query("SELECT id FROM unidades WHERE clave = 'UNO-B-204'")).rows[0].id;
+    await e.admin.query("UPDATE unidades SET pagado_hasta = '2026-10-01' WHERE id = $1", [casa]);
+    await e.admin.query(
+      "UPDATE tags SET pagado_hasta = '2026-10-01' WHERE titular_id IN (SELECT id FROM titulares WHERE unidad_id = $1 AND tipo = 'residente' AND estado = 'activo') AND NOT sin_cobro AND estado_admin <> 'cancelado'",
+      [casa],
+    );
     // José, con celular y correo para entrar y pagar.
     await e.admin.query("UPDATE titulares SET celular = '8710000004', correo = 'jose.muestra@example.com' WHERE id = $1", [e.ids.titulares.jose]);
     await e.activar(CELULARES_F1R.ana);
@@ -340,8 +347,7 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
       const antes = falso.cargos.length;
       const rs = await Promise.all([pagar(cookies.ana, `b-${i}-ana`, '198.51.100.32'), pagar(cookies.jose, `b-${i}-jose`, '198.51.100.33')]);
       sinErrorDeServidor(rs);
-      expect([i, rs.map((r) => r.status).sort()]).toEqual([i, [201, 409]]);
-      expect([i, rs.find((r) => r.status === 409)?.body.codigo]).toEqual([i, 'PAGO_EN_CURSO']);
+      expect([i, rs.map((r) => `${r.status} ${r.body.codigo ?? ''}`.trim()).sort()]).toEqual([i, ['201', '409 PAGO_EN_CURSO']]);
       const ganador = rs.find((r) => r.status === 201)?.body.id;
       const filas = (await e.admin.query("SELECT id, unidad_id FROM pagos_en_linea WHERE llave LIKE $1", [`b-${i}-%`])).rows;
       expect([i, filas.length, filas[0]?.id === ganador, filas[0]?.unidad_id]).toEqual([i, 1, true, expect.any(String)]);
