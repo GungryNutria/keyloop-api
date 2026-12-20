@@ -2,6 +2,7 @@ import request from 'supertest';
 import { CONTRASENA_F1R, WEBHOOK_PRUEBA, appResidente, clienteResidenteWeb, cookieResidente, entrar, escenarioResidente } from './arnes';
 import { openpayFalso, type OperacionFalsa } from './openpay-falso';
 import { CELULARES_F1R } from '../src/db/semillas-f1r';
+import { PagosDb } from '../src/db/pagos';
 import { BarridoPagos } from '../src/modulos/pagos/barrido';
 
 const R = '/api/v1/residente';
@@ -353,6 +354,35 @@ describe('pago en línea: conflictos, reembolsos y barrido (spec 020 F2, T-3)', 
     expect((await p.webhook(p.evento(cargoNuevo.id, nuevo))).status).toBe(200);
     expect(await p.pago(nuevo)).toMatchObject({ estado: 'reembolsado', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO' });
     expect(await p.ticketsDe(nuevo)).toEqual([]);
+  });
+
+  it('B2 (discriminante, review #92): con el reembolso del webhook en vuelo, el barrido con una foto vieja (pendiente) no manda otro /refund', async () => {
+    const id = await p.pagar('k-9');
+    const cargo = f.cobrar(id, { importeCentavos: 1 });
+    // La foto del barrido se tomó antes de que el webhook pasara el pago a por_reembolsar (sigue diciendo pendiente y viejo).
+    const db = p.e.app.get(PagosDb);
+    jest.spyOn(db, 'porConciliar').mockResolvedValueOnce([
+      { pagoId: id, empresaId: p.e.ids.empresas.innovaccess, privadaId: p.e.ids.privadas.norte, estado: 'pendiente', reembolsoIntentos: 0, actualizadoEn: new Date(Date.now() - 3_600_000) },
+    ]);
+    const sonda = f.durante;
+    let corrida: unknown = null;
+    let retenido = false;
+    // Mientras el /refund del webhook está en vuelo (el pago ya está en por_reembolsar), corre el barrido.
+    f.durante = async (op, x) => {
+      await sonda?.(op, x);
+      if (op !== 'reembolsar' || x !== cargo.id || retenido) return;
+      retenido = true;
+      corrida = await barrido.correr();
+    };
+    try {
+      expect((await p.webhook(p.evento(cargo.id, id))).status).toBe(200);
+    } finally {
+      f.durante = sonda;
+    }
+    expect(retenido).toBe(true);
+    expect(corrida).toEqual({ en_espera: 1 });
+    expect(f.reembolsos.filter((r) => r.cargoId === cargo.id)).toHaveLength(1);
+    expect(await p.pago(id)).toMatchObject({ estado: 'reembolsado', reembolso_intentos: 0 });
   });
 
   it('H6: ninguna llamada a Openpay (crear, consultar, buscar, reembolsar) se hizo con una transacción abierta de la app', () => {
