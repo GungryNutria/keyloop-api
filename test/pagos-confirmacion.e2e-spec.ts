@@ -378,17 +378,20 @@ describe('pago en línea: concurrencia, día cerrado e interruptor (spec 020 F2,
   it('AC-10 (concurrencia): 2 webhooks, el regreso y el barrido a la vez, con dos GET en vuelo al mismo tiempo: 1 ticket', async () => {
     const id = await p.pagar('x-1');
     const cargo = f.cobrar(id);
-    // Barrera: la primera consulta espera a la segunda (el barrido no tiene freno), así las dos llegan juntas al tramo que aplica. En ese
-    // momento las dos esperan a Openpay: ninguna transacción de la app abierta.
+    // Barrera: la primera consulta espera a la segunda (el barrido no tiene freno), así las dos llegan juntas al tramo que aplica. Con las
+    // dos retenidas aquí, ninguna transacción de la app debe quedar abierta: las demás peticiones (el otro webhook y el regreso, frenados)
+    // pueden estar a la mitad de su tramo corto, así que se espera a que terminen; una transacción abierta durante el HTTP nunca terminaría.
     let llegadas = 0;
     let enTransaccion = -1;
     let soltar!: () => void;
     const juntas = new Promise<void>((ok) => (soltar = ok));
+    const abiertas = async () =>
+      (await p.e.admin.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'keyloop_app' AND state LIKE 'idle in transaction%'")).rows[0].n as number;
     p.sondear(false);
     f.durante = async (op, x) => {
       if (op !== 'consultar' || x !== cargo.id) return;
       if (++llegadas === 2) {
-        enTransaccion = (await p.e.admin.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'keyloop_app' AND state LIKE 'idle in transaction%'")).rows[0].n;
+        for (let i = 0; i < 40 && (enTransaccion = await abiertas()) > 0; i++) await new Promise((ok) => setTimeout(ok, 50));
         soltar();
       } else await Promise.race([juntas, new Promise((ok) => setTimeout(ok, 5000))]);
     };
