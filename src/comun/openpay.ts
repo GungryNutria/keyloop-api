@@ -83,6 +83,8 @@ async function pedirOpenpay(
 /**
  * Crea el cargo con redirección: `method: card`, `confirm: false` (Openpay responde `charge_pending` con la URL de su formulario),
  * `send_email: false` (S17: el comprobante es el ticket de keyloop) y `redirect_url`. Un 2xx sin `id` es un fallo `http`.
+ * `amount` va como texto JSON exacto (`"360.00"`, sin flotantes): el sandbox lo aceptó (200 `charge_pending`, 2026-12-19) y devuelve
+ * `payment_method.url` en `https://sandbox-api.openpay.mx/v1/<merchant>/charges/<cargo>/card_capture` (el host que valida S4).
  */
 export async function crearCargo(c: CredencialesOpenpay, d: DatosCargo, pedir: typeof fetch = fetch): Promise<ResultadoOpenpay<CargoCreado>> {
   const r = await pedirOpenpay(c, '/charges', {
