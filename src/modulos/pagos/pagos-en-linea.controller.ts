@@ -51,6 +51,8 @@ export class PagosEnLineaController {
  * El webhook de Openpay (spec 020 F2, T-3): `@Pasarela()` (Basic del webhook; sin sesión ni `Origin`; 404 con el modo apagado). Responde
  * 200 a todo lo que no es de un pago nuestro y a los tipos que no usa (Openpay reintenta hasta recibir 200), y 503 si Openpay no respondió
  * la consulta del cargo (para que reintente). Del cuerpo solo se usan el tipo y el id del cargo (y su `order_id`): la confirmación es el GET.
+ * Si el freno de 5 s corta la consulta (otra acaba de hacerse), también responde 200: Openpay no reintenta y el pago lo confirman la
+ * consulta en curso, el regreso o el barrido (N1 del review #92).
  */
 @Controller('pasarela/openpay')
 @Pasarela()

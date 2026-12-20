@@ -380,8 +380,9 @@ describe('pago en línea: conflictos, reembolsos y barrido (spec 020 F2, T-3)', 
       f.durante = sonda;
     }
     expect(retenido).toBe(true);
-    expect(corrida).toEqual({ en_espera: 1 });
+    // Sin el arreglo: 2 (el barrido mandó su propio /refund y quedó en `reembolsado:1`; CI de 5fd5fd4).
     expect(f.reembolsos.filter((r) => r.cargoId === cargo.id)).toHaveLength(1);
+    expect(corrida).toEqual({ en_espera: 1 });
     expect(await p.pago(id)).toMatchObject({ estado: 'reembolsado', reembolso_intentos: 0 });
   });
 
