@@ -103,5 +103,5 @@ export function aPagarDeVista(variante: VarianteAPagar, periodo: Mes, v: VistaPr
       fechaLimite: debe ? e.ultimoDiaPago : venceElPeriodo,
     }];
   });
-  return { variante, periodo, renglones, subtotalCentavos: v.subtotalCentavos, ivaCentavos: v.ivaCentavos, totalCentavos: v.totalCentavos };
+  return { variante, periodo, renglones, subtotalCentavos: v.subtotalCentavos, ivaCentavos: v.ivaCentavos, totalCentavos: v.totalCentavos, pagoEnCurso: null };
 }

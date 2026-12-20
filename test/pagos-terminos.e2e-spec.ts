@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { Client } from 'pg';
-import { CONTRASENA_F1R, CUERPO_PAGAR, appResidente, clienteResidenteWeb, cookieResidente, escenarioResidente } from './arnes';
+import { CONTRASENA_F1R, CUERPO_PAGAR, appResidente, clienteResidenteWeb, cookieResidente, entrar, escenarioResidente } from './arnes';
 import { openpayFalso } from './openpay-falso';
 import { TERMINOS_PAGO_VIGENTES } from '../src/core/terminos-pago';
 import { CELULARES_F1R } from '../src/db/semillas-f1r';
@@ -180,5 +180,34 @@ describe('pago en línea: vista previa y términos (spec 020 F2, T-2b)', () => {
     expect(await comoApp('residente', 'SELECT 1 FROM pagos_terminos_aceptaciones', [], e.ids.titulares.maria)).toBe(0);
     expect(await comoApp('administrador', 'SELECT 1 FROM pagos_terminos_aceptaciones')).toBeGreaterThan(0);
     expect((await e.admin.query('SELECT count(*)::int AS n FROM pagos_terminos_aceptaciones WHERE id = $1', [id])).rows[0].n).toBe(1);
+  });
+
+  it('R1 (review #93): con un pago vigente y después un cobro en caja de lo mismo, la vista previa trae `pagoEnCurso` con el total viejo (lo que devuelve el POST)', async () => {
+    const antes = (await e.admin.query('SELECT id, pagado_hasta::text AS p FROM tags WHERE titular_id = $1', [e.ids.titulares.maria])).rows;
+    try {
+      const r = await pagar('r1-1');
+      expect([r.status, r.body.totalCentavos]).toEqual([201, 36000]);
+      const { borrador } = (await e.admin.query('SELECT borrador FROM pagos_en_linea WHERE id = $1', [r.body.id])).rows[0];
+      const panel = await entrar(e.app, 'admin.demo');
+      if (panel.res.body.requiereElegirPrivada) await panel.api.put('/api/v1/sesion/privada', { privadaId: norte() });
+      const caja = await panel.api.post('/api/v1/tickets', { ...borrador, metodo: 'efectivo', totalEsperadoCentavos: 36000 }).set('Idempotency-Key', 'caja-r1');
+      expect(caja.status).toBe(201);
+      const previa = await aPagar();
+      expect([previa.status, previa.body]).toEqual([200, {
+        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0,
+        pagoEnCurso: { id: r.body.id, totalCentavos: 36000, expiraEn: r.body.expiraEn },
+      }]);
+      // Es lo mismo que devuelve el POST con otra llave.
+      const otro = await pagar('r1-2');
+      expect([otro.status, otro.body.id, otro.body.totalCentavos]).toEqual([201, r.body.id, 36000]);
+      // Sin el pago en curso, la vista previa ya no lo trae (lo cobró la caja).
+      await cerrarAbiertos();
+      const despues = await aPagar();
+      expect(despues.body.pagoEnCurso ?? null).toBeNull();
+      expect(despues.body.totalCentavos ?? 0).not.toBe(36000);
+    } finally {
+      await cerrarAbiertos();
+      for (const t of antes) await e.admin.query('UPDATE tags SET pagado_hasta = $2, actualizado_en = now() WHERE id = $1', [t.id, t.p]);
+    }
   });
 });

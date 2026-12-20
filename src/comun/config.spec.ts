@@ -169,15 +169,15 @@ describe('cargarConfig', () => {
     const TERMINOS_DEFINITIVOS = { version: '2027-01-01', sha256: 'c'.repeat(64), borrador: false };
 
     it('apagado por omisión y sin credenciales; las llaves sueltas no lo encienden', () => {
-      expect(cargarConfig(base).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null, webhook: null });
-      expect(cargarConfig({ ...base, ...LLAVES }).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null, webhook: null });
-      expect(cargarConfig({ ...produccion, ...LLAVES }).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null, webhook: null });
+      expect(cargarConfig(base).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null, webhook: null, pagar: false });
+      expect(cargarConfig({ ...base, ...LLAVES }).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null, webhook: null, pagar: false });
+      expect(cargarConfig({ ...produccion, ...LLAVES }).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null, webhook: null, pagar: false });
     });
 
     it('sandbox fuera de producción y produccion en producción, con sus credenciales', () => {
-      expect(cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }).pagosEnLinea).toEqual({ modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: LLAVES.OPENPAY_MERCHANT_ID, llavePrivada: LLAVES.OPENPAY_LLAVE_PRIVADA }, webhook: WEBHOOK });
+      expect(cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }).pagosEnLinea).toEqual({ modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: LLAVES.OPENPAY_MERCHANT_ID, llavePrivada: LLAVES.OPENPAY_LLAVE_PRIVADA }, webhook: WEBHOOK, pagar: true });
       expect(cargarConfig({ ...base, APP_ENV: 'test', PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }).pagosEnLinea.modo).toBe('sandbox');
-      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, TERMINOS_DEFINITIVOS).pagosEnLinea).toEqual({ modo: 'produccion', openpay: { modo: 'produccion', merchantId: LLAVES.OPENPAY_MERCHANT_ID, llavePrivada: LLAVES.OPENPAY_LLAVE_PRIVADA }, webhook: WEBHOOK });
+      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, TERMINOS_DEFINITIVOS).pagosEnLinea).toEqual({ modo: 'produccion', openpay: { modo: 'produccion', merchantId: LLAVES.OPENPAY_MERCHANT_ID, llavePrivada: LLAVES.OPENPAY_LLAVE_PRIVADA }, webhook: WEBHOOK, pagar: true });
     });
 
     it('AC-18 / S2: producción con sandbox no arranca, y dev o test con produccion tampoco', () => {
@@ -204,18 +204,19 @@ describe('cargarConfig', () => {
       expect(mensaje).not.toContain(mala);
     });
 
-    it('T-2b: producción con el pago en línea encendido no arranca si los términos vigentes son borrador; apagado (hoy) y sandbox sí', () => {
+    it('T-2b (review #93, discriminante): términos en borrador en producción apagan solo el Pagar (pagar = false); el arranque, las llaves y el webhook siguen', () => {
       const borrador = { ...TERMINOS_DEFINITIVOS, borrador: true };
-      expect(() => cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador))
-        .toThrow(/^Configuración inválida: PAGOS_EN_LINEA_MODO: en producción exige términos y condiciones y política de reembolsos definitivos \(la versión vigente 2027-01-01 es borrador\)$/);
-      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, TERMINOS_DEFINITIVOS).pagosEnLinea.modo).toBe('produccion');
-      // La constante real es borrador: producción con el pago encendido no arranca hoy…
+      // Producción con el pago encendido y términos en borrador: arranca, con las llaves y el webhook (confirmaciones y reembolsos vivos).
+      const c = cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador);
+      expect(c.pagosEnLinea).toEqual({ modo: 'produccion', openpay: expect.objectContaining({ modo: 'produccion' }), webhook: WEBHOOK, pagar: false });
+      // La constante real es borrador: hoy, producción encendida arranca sin Pagar.
       expect(TERMINOS_PAGO_VIGENTES.borrador).toBe(true);
-      expect(() => cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES })).toThrow(/PAGOS_EN_LINEA_MODO: en producción exige términos/);
-      // …pero el arranque de producción de hoy (sin PAGOS_EN_LINEA_MODO, o apagado) no cambia, y fuera de producción el borrador no estorba.
-      expect(cargarConfig({ ...produccion }).pagosEnLinea.modo).toBe('apagado');
-      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'apagado', ...LLAVES }).pagosEnLinea.modo).toBe('apagado');
-      expect(cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador).pagosEnLinea.modo).toBe('sandbox');
+      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }).pagosEnLinea.pagar).toBe(false);
+      // Con términos definitivos, Pagar se enciende; fuera de producción el borrador no estorba (sandbox con el texto de ejemplo).
+      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, TERMINOS_DEFINITIVOS).pagosEnLinea.pagar).toBe(true);
+      expect(cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador).pagosEnLinea.pagar).toBe(true);
+      // Producción de hoy (sin PAGOS_EN_LINEA_MODO): sin cambios.
+      expect(cargarConfig({ ...produccion }).pagosEnLinea).toEqual({ modo: 'apagado', openpay: null, webhook: null, pagar: false });
     });
 
     it('S2: no existe variable que cambie el host; un modo desconocido no arranca', () => {

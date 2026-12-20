@@ -7,8 +7,8 @@
  * `sha256`: de los bytes de `terminos.md` seguidos de los de `reembolsos.md` (LF, tal cual están en git, sin separador): una sola casilla
  * acepta los dos documentos. Una versión nueva es el texto nuevo en la web y este cambio, en el mismo release (la api primero).
  *
- * `borrador`: el texto es de ejemplo hasta que InnovAccess entregue el definitivo. Producción con el pago en línea encendido no arranca con
- * un borrador (`comun/config.ts`).
+ * `borrador`: el texto es de ejemplo hasta que InnovAccess entregue el definitivo. En producción, con un borrador el Pagar no se ofrece
+ * (`config.pagosEnLinea.pagar` falso: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`); el arranque y las confirmaciones no cambian (`comun/config.ts`).
  */
 export interface TerminosPago {
   /** `AAAA-MM-DD`, con sufijo `-n` si sale más de una el mismo día. */

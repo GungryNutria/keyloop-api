@@ -11933,10 +11933,30 @@
           "fechaLimite"
         ]
       },
+      "PagoEnCursoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "expiraEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "totalCentavos",
+          "expiraEn"
+        ]
+      },
       "APagarDto": {
         "type": "object",
         "properties": {
           "variante": {
+            "nullable": true,
             "enum": [
               "debe",
               "por_vencer",
@@ -11961,6 +11981,15 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "pagoEnCurso": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PagoEnCursoDto"
+              }
+            ]
           }
         },
         "required": [
@@ -11969,7 +11998,8 @@
           "renglones",
           "subtotalCentavos",
           "ivaCentavos",
-          "totalCentavos"
+          "totalCentavos",
+          "pagoEnCurso"
         ]
       }
     }

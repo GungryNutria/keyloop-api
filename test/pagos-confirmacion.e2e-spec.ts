@@ -419,13 +419,17 @@ describe('pago en línea: concurrencia, día cerrado e interruptor (spec 020 F2,
   it('AC-10 (concurrencia): 2 webhooks, el regreso y el barrido a la vez, con dos GET en vuelo al mismo tiempo: 1 ticket', async () => {
     const id = await p.pagar('x-1');
     const cargo = f.cobrar(id);
-    // Barrera: la primera consulta espera a la segunda (el barrido no tiene freno), así las dos llegan juntas al tramo que aplica. Con las
-    // dos retenidas aquí, ninguna transacción de la app debe quedar abierta: las demás peticiones (el otro webhook y el regreso, frenados)
-    // pueden estar a la mitad de su tramo corto, así que se espera a que terminen; una transacción abierta durante el HTTP nunca terminaría.
+    // Orden determinista (review #93: antes era flaky): primero los 2 webhooks y el regreso; el primero que consulta a Openpay marca el
+    // freno y los otros dos responden sin consultar. Solo cuando esa consulta llegó se corre el barrido (que no tiene freno): es la segunda
+    // consulta. Barrera: la primera espera a la segunda, así las dos llegan juntas al tramo que aplica. Con las dos retenidas, ninguna
+    // transacción de la app debe quedar abierta (se espera a que terminen los tramos cortos de las frenadas; una transacción abierta durante
+    // el HTTP nunca terminaría).
     let llegadas = 0;
     let enTransaccion = -1;
     let soltar!: () => void;
+    let primera!: () => void;
     const juntas = new Promise<void>((ok) => (soltar = ok));
+    const llegoPrimera = new Promise<void>((ok) => (primera = ok));
     const abiertas = async () =>
       (await p.e.admin.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'keyloop_app' AND state LIKE 'idle in transaction%'")).rows[0].n as number;
     p.sondear(false);
@@ -434,11 +438,16 @@ describe('pago en línea: concurrencia, día cerrado e interruptor (spec 020 F2,
       if (++llegadas === 2) {
         for (let i = 0; i < 40 && (enTransaccion = await abiertas()) > 0; i++) await new Promise((ok) => setTimeout(ok, 50));
         soltar();
-      } else await Promise.race([juntas, new Promise((ok) => setTimeout(ok, 5000))]);
+      } else {
+        primera();
+        await Promise.race([juntas, new Promise((ok) => setTimeout(ok, 5000))]);
+      }
     };
-    const [w1, w2, regreso, corrida] = await Promise.all([
-      p.webhook(p.evento(cargo.id, id)), p.webhook(p.evento(cargo.id, id)), p.web().get(`${R}/pagos/${id}`), p.e.app.get(BarridoPagos).correr(),
-    ]);
+    // Promise.all ya dispara las tres peticiones (supertest arranca con `then`).
+    const enVuelo = Promise.all([p.webhook(p.evento(cargo.id, id)), p.webhook(p.evento(cargo.id, id)), p.web().get(`${R}/pagos/${id}`)]);
+    await Promise.race([llegoPrimera, new Promise((ok) => setTimeout(ok, 5000))]);
+    const corrida = await p.e.app.get(BarridoPagos).correr();
+    const [w1, w2, regreso] = await enVuelo;
     f.durante = null;
     expect([w1.status, w2.status, regreso.status]).toEqual([200, 200, 200]);
     expect([llegadas, enTransaccion]).toEqual([2, 0]);

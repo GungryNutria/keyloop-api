@@ -79,7 +79,10 @@ export class PagoEnLineaDto {
   creadoEn!: string;
   /** ISO 8601: cuándo se aplicó (se creó su ticket); nulo si nunca se aplicó. */
   aplicadoEn!: string | null;
-  /** ISO 8601: cuándo salió el reembolso; nulo si no se ha reembolsado. */
+  /**
+   * ISO 8601: cuándo salió el reembolso; nulo si no se ha reembolsado. Con `motivo = REEMBOLSADO_FUERA` (lo devolvieron en el dashboard de
+   * Openpay) es cuándo lo detectamos, no cuándo se hizo.
+   */
   reembolsadoEn!: string | null;
 }
 
@@ -115,22 +118,38 @@ export class RenglonAPagarDto {
   fechaLimite!: string | null;
 }
 
+/** El pago abierto y vigente del titular, que el `POST` devolvería (con su total congelado) en lugar de crear otro. */
+export class PagoEnCursoDto {
+  id!: string;
+  /** El total congelado al crearlo: lo que cobra la pasarela, aunque la caja haya cobrado después. */
+  totalCentavos!: number;
+  /** ISO 8601: hasta cuándo se puede pagar ese intento. */
+  expiraEn!: string;
+}
+
 /**
- * La vista previa del Pagar (`GET /residente/pagos/a-pagar`, T-2b): exactamente lo que congelaría `POST /residente/pagos` en este instante
- * (la misma función), salvo el tope diario de la privada, que solo se sabe al crear.
+ * La vista previa del Pagar (`GET /residente/pagos/a-pagar`, T-2b): lo que haría `POST /residente/pagos` (con una llave nueva) en este
+ * instante.
+ * - Con `pagoEnCurso`: el `POST` devuelve ese pago con su total congelado; no se calcula nada (`variante` nulo, `renglones` vacíos y
+ *   totales en 0; `periodo` es el del pago).
+ * - Sin él: lo que congelaría (la misma función que el `POST`).
+ * Solo el `POST` da `CORREO_REQUERIDO`, `PAGO_EN_CURSO` (el pago abierto de otro titular de la casa), `DEMASIADOS_INTENTOS` (429) y el tope
+ * del día de la privada.
  */
 export class APagarDto {
   /**
    * `debe`: tiene adeudo (se suma lo que vence); `por_vencer`: sin adeudo y dentro de los días de aviso del periodo que vence;
-   * `al_corriente`: sin adeudo y antes de esos días (adelantar el periodo que vence).
+   * `al_corriente`: sin adeudo y antes de esos días (adelantar el periodo que vence). Nulo con `pagoEnCurso`.
    */
-  @ApiProperty({ enum: ['debe', 'por_vencer', 'al_corriente'] })
-  variante!: 'debe' | 'por_vencer' | 'al_corriente';
-  /** AAAA-MM: el periodo que vence hoy (el que se congelaría). */
+  @ApiProperty({ enum: ['debe', 'por_vencer', 'al_corriente'], nullable: true })
+  variante!: 'debe' | 'por_vencer' | 'al_corriente' | null;
+  /** AAAA-MM: el periodo que vence hoy (el que se congelaría), o el del pago en curso. */
   periodo!: string;
   renglones!: RenglonAPagarDto[];
   subtotalCentavos!: number;
   ivaCentavos!: number;
-  /** Lo que cobraría la pasarela. */
+  /** Lo que cobraría la pasarela con un pago nuevo (0 con `pagoEnCurso`: entonces cobra `pagoEnCurso.totalCentavos`). */
   totalCentavos!: number;
+  /** El pago abierto vigente del titular, o nulo. */
+  pagoEnCurso!: PagoEnCursoDto | null;
 }

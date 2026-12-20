@@ -76,10 +76,6 @@ export class PagosEnLineaService {
   ) {}
 
   /**
-   * `POST /residente/pagos`. Idempotente por `Idempotency-Key` (la misma llave devuelve el mismo pago sin otro cargo) y con a lo más un
-   * pago abierto vigente por titular y por casa (otra llave devuelve ese). `ip`: la del residente, detrás de los proxies de confianza.
-   */
-  /**
    * La única cuenta de lo que se paga en línea (T-2b): `borradorAPagar` + `vistaPrevia` de la caja, anclados al periodo que vence hoy, con
    * `NADA_QUE_PAGAR` y el tope por pago (S18). La usan `aPagar` (vista previa) y `crear` (lo que se congela), así que sus totales no pueden
    * diferir en el mismo instante. Corre en el tramo del residente (`m`) y pasa al contexto de sistema de solo lectura para la propuesta.
@@ -107,14 +103,28 @@ export class PagosEnLineaService {
   }
 
   /**
-   * `GET /residente/pagos/a-pagar` (T-2b): lo que congelaría el Pagar ahora, con sus renglones. Mismos errores que el Pagar antes de crear
-   * nada (`PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR`, `TOPE_EXCEDIDO` por pago); el tope del día de la privada solo lo sabe el POST.
-   * Sin escrituras: también con el Bearer de la app.
+   * `GET /residente/pagos/a-pagar` (T-2b): lo que el `POST` (con una llave nueva) haría ahora.
+   * - Si el titular tiene un pago abierto vigente, el `POST` devuelve ese pago con su total congelado (aunque la caja haya cobrado después):
+   *   aquí sale en `pagoEnCurso`, sin calcular nada (`variante` nulo, sin renglones y totales en 0), igual que el `POST`, que lo devuelve
+   *   antes de revisar la privada o de calcular.
+   * - Si no, lo que congelaría (`calcular`, la misma cuenta), con los mismos errores: `PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR` y
+   *   `TOPE_EXCEDIDO` por pago.
+   * Solo el `POST` da `CORREO_REQUERIDO`, `PAGO_EN_CURSO` (el pago abierto de otro titular de la casa), `DEMASIADOS_INTENTOS` (429) y el tope
+   * del día de la privada. Sin escrituras: también con el Bearer de la app.
    */
   async aPagar(s: SesionResidente): Promise<APagarDto> {
-    if (this.config.pagosEnLinea.modo === 'apagado') throw NO_DISPONIBLE();
+    if (!this.config.pagosEnLinea.pagar) throw NO_DISPONIBLE();
     const t = s.titular as TitularResidente;
     return this.db.comoResidente(s, async (m) => {
+      // El mismo pago abierto que devolvería el POST con una llave nueva (`crear`, antes de `disponible`).
+      const enCurso = (await this.db.abiertos(m, t.id, null)).find(vigente);
+      if (enCurso) {
+        const { periodo } = await this.db.detalle(m, enCurso);
+        return {
+          variante: null, periodo, renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0,
+          pagoEnCurso: { id: enCurso.id, totalCentavos: enCurso.totalCentavos, expiraEn: enCurso.expiraEn.toISOString() },
+        };
+      }
       const titular = await this.disponible(m, t);
       const p = await m.findOneByOrFail(Privada, { id: t.privadaId });
       // Con su RLS y antes del contexto de sistema (que cambia el rol de toda la transacción): sus TAGs y su casa, para la fecha límite.
@@ -132,13 +142,18 @@ export class PagosEnLineaService {
     });
   }
 
+  /**
+   * `POST /residente/pagos`. Idempotente por `Idempotency-Key` (la misma llave devuelve el mismo pago sin otro cargo) y con a lo más un
+   * pago abierto vigente por titular y por casa (otra llave devuelve el del titular, con su total congelado; el de otro titular de la casa
+   * es 409 `PAGO_EN_CURSO`). `ip`: la del residente, detrás de los proxies de confianza. `terminos`: la versión aceptada (T-2b).
+   */
   async crear(s: SesionResidente, llave: string | undefined, ip: string, terminos: { version: string }): Promise<PagoEnLineaDto> {
     // S13: la app (Bearer sin vencimiento) queda fuera de la F2; solo la sesión web, que vence y pasa por OrigenGuard.
     if (s.canal !== 'web') throw new ErrorApi(403, 'PAGO_SOLO_WEB', 'El pago en línea se hace desde el portal web.');
     if (!llave || llave.length > 100) {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).' }] });
     }
-    if (this.config.pagosEnLinea.modo === 'apagado') throw NO_DISPONIBLE();
+    if (!this.config.pagosEnLinea.pagar) throw NO_DISPONIBLE();
     // T-2b: la casilla de términos y reembolsos de la versión vigente; la evidencia (con el hash de aquí, no del cliente) va con el pago.
     if (!sonTerminosVigentes(terminos.version)) throw TERMINOS_DESACTUALIZADOS();
     const t = s.titular as TitularResidente;

@@ -126,7 +126,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     activo = true;
     propuesta = { titularId: T.id, nombre: T.nombre, avisos: [], renglones: [renglon('g1', 'MOROSO', '2026-11', 2)] };
     respuesta = { ok: true, valor: { id: 'tr1', estado: 'charge_pending', url: URL_OK } };
-    config = { appOrigen: 'https://keyloop.example', keyloopHoy: '2026-12-05', pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' } } } as unknown as Config;
+    config = { appOrigen: 'https://keyloop.example', keyloopHoy: '2026-12-05', pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, pagar: true } } as unknown as Config;
     cobro.vistaPrevia.mockClear();
     jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });
@@ -182,9 +182,9 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   it('sin Idempotency-Key, con el modo apagado, la privada apagada, sin correo o sin nada que pagar: no hay cargo', async () => {
     expect(await codigo(servicio().crear(sesion(), undefined, IP, VIGENTES))).toBe('400 VALIDACION');
     expect(await codigo(crear(sesion(), 'x'.repeat(101)))).toBe('400 VALIDACION');
-    config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null };
+    config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null, pagar: false };
     expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
-    config.pagosEnLinea = { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] } };
+    config.pagosEnLinea = { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] }, pagar: true };
     activo = false;
     expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
     activo = true;
@@ -201,7 +201,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     expect((await crear()).url).toBeNull();
     expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr9', urlPago: null });
     // En producción el host de sandbox tampoco vale.
-    config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] } };
+    config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] }, pagar: true };
     respuesta = { ok: true, valor: { id: 'tr10', estado: 'charge_pending', url: URL_OK } };
     pagos[0].estado = 'rechazado';
     const prod = await crear(sesion(), 'k2');
@@ -293,7 +293,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect(cobro.vistaPrevia.mock.calls[0]).toEqual(cobro.vistaPrevia.mock.calls[1]);
       expect([previa.totalCentavos, pago.totalCentavos]).toEqual([27000, 27000]);
       expect(previa).toEqual({
-        variante: 'debe', periodo: '2027-01', subtotalCentavos: 27000, ivaCentavos: 0, totalCentavos: 27000,
+        variante: 'debe', periodo: '2027-01', subtotalCentavos: 27000, ivaCentavos: 0, totalCentavos: 27000, pagoEnCurso: null,
         renglones: [
           // g1 pagado hasta 2026-11 con D = 1 y N = 10: MOROSO; su último día para pagar es el anterior al corte (día D + N + 1 = 12).
           { tipo: 'mensual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000, situacion: 'debe', estadoCobranza: 'MOROSO', fechaLimite: '2026-12-11' },
@@ -310,6 +310,34 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect(previa.totalCentavos).toBe(18000);
     });
 
+    it('R1 (review #93): con un pago abierto vigente, la vista previa da ese pago (el que devuelve el POST) con su total congelado, sin calcular', async () => {
+      propuesta = { ...propuesta, renglones: [renglon('g1', 'MOROSO', '2026-12', 1)] };
+      const pago = await crear();
+      expect(pago.totalCentavos).toBe(9000);
+      // La caja cobra después: ya no habría nada que pagar, pero el POST con otra llave devuelve el mismo pago con su total viejo.
+      propuesta = { ...propuesta, renglones: [renglon('g1', 'OK', '2027-03')] };
+      activo = false;
+      const llamadas = cobro.vistaPrevia.mock.calls.length;
+      const previa = await servicio().aPagar(sesion());
+      expect(previa).toEqual({
+        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0,
+        pagoEnCurso: { id: pago.id, totalCentavos: 9000, expiraEn: pago.expiraEn },
+      });
+      const otraLlave = await crear(sesion(), 'otra-llave');
+      expect([otraLlave.id, otraLlave.totalCentavos]).toEqual([previa.pagoEnCurso?.id, previa.pagoEnCurso?.totalCentavos]);
+      expect(cobro.vistaPrevia.mock.calls.length).toBe(llamadas);
+      // Vencido, ya no está en curso: se calcula otra vez (y aquí la privada está apagada).
+      pagos[0].expiraEn = new Date(Date.now() - 1000);
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+    });
+
+    it('decisión del review #93 (discriminante): con el modo activo pero `pagar = false` (términos en borrador en producción), POST y vista previa son 422 sin cargo', async () => {
+      config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] }, pagar: false };
+      expect(await codigo(crear())).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+      expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
+      expect([pagos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0]);
+    });
+
     it('los mismos errores que el POST antes de crear: NADA_QUE_PAGAR, TOPE_EXCEDIDO y PAGO_EN_LINEA_NO_DISPONIBLE (modo o privada)', async () => {
       propuesta = { ...propuesta, renglones: [renglon('g1', 'OK', '2027-03')] };
       expect(await codigo(servicio().aPagar(sesion()))).toBe('422 NADA_QUE_PAGAR');
@@ -319,7 +347,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       activo = false;
       expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
       activo = true;
-      config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null };
+      config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null, pagar: false };
       expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
       expect([pagos.length, llamadas.length]).toEqual([0, 0]);
     });

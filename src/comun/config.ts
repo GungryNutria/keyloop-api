@@ -175,6 +175,13 @@ export interface ConfigPagosEnLinea {
   openpay: CredencialesOpenpay | null;
   /** Basic del webhook (T-3): no nulo si y solo si el modo no es `apagado`. Con el modo apagado el webhook responde 404. */
   webhook: { usuario: string; clavesSha256: string[] } | null;
+  /**
+   * Spec 020 F2, T-2b: el portal ofrece Pagar (`POST /residente/pagos`, `GET /residente/pagos/a-pagar`, `InicioDto.privada.pagosEnLinea`).
+   * Falso con el modo apagado y, en producción, mientras los términos y la política de reembolsos vigentes sean borrador
+   * (`core/terminos-pago.ts`). Solo corta el Pagar: el arranque, las migraciones, el webhook, el barrido, los reembolsos y el regreso siguen
+   * con el modo (nunca se cortan las confirmaciones de pagos abiertos).
+   */
+  pagar: boolean;
 }
 
 export interface ConfigWhatsapp {
@@ -240,10 +247,6 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
   if (vars.APP_ENV !== 'production' && pagosModo === 'produccion') {
     problemas.push(`PAGOS_EN_LINEA_MODO: el modo "produccion" solo se permite con APP_ENV=production (aquí ${vars.APP_ENV}: usa "sandbox")`);
   }
-  // Spec 020 F2 (T-2b; como la 023): el pago en línea no se enciende en producción con términos y política de reembolsos provisionales.
-  if (vars.APP_ENV === 'production' && pagosModo !== 'apagado' && terminos.borrador) {
-    problemas.push(`PAGOS_EN_LINEA_MODO: en producción exige términos y condiciones y política de reembolsos definitivos (la versión vigente ${terminos.version} es borrador)`);
-  }
   const faltanPagos = PAGOS_REQUERIDAS.filter((v) => !vars[v]);
   if (pagosModo !== 'apagado' && faltanPagos.length > 0) problemas.push(`${faltanPagos.join(', ')}: PAGOS_EN_LINEA_MODO=${pagosModo} las exige`);
   if (problemas.length > 0) throw new Error(`Configuración inválida: ${problemas.join('; ')}`);
@@ -280,6 +283,8 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
       modo: pagosModo,
       openpay: pagosModo === 'apagado' ? null : { modo: pagosModo, merchantId: vars.OPENPAY_MERCHANT_ID as string, llavePrivada: vars.OPENPAY_LLAVE_PRIVADA as string },
       webhook: pagosModo === 'apagado' ? null : { usuario: vars.OPENPAY_WEBHOOK_USUARIO as string, clavesSha256: (vars.OPENPAY_WEBHOOK_CLAVE_SHA256 as string).split(',') },
+      // T-2b (decisión del review de #93): términos en borrador en producción apagan solo el Pagar; no tumban el arranque.
+      pagar: pagosModo !== 'apagado' && !(vars.APP_ENV === 'production' && terminos.borrador),
     },
   };
 }

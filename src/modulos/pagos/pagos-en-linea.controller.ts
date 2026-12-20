@@ -38,8 +38,10 @@ export class PagosEnLineaController {
   }
 
   /**
-   * La vista previa del Pagar (T-2b): lo que congelaría el `POST` en este instante (la misma cuenta), con sus renglones. Errores: 422
-   * `PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR` o `TOPE_EXCEDIDO` (por pago; el tope del día de la privada solo lo dice el `POST`).
+   * La vista previa del Pagar (T-2b): lo que haría el `POST` (con una llave nueva) en este instante. Si hay un pago abierto vigente del
+   * titular, el `POST` devuelve ese pago con su total congelado: sale en `pagoEnCurso`, sin calcular. Si no, lo que congelaría (la misma
+   * cuenta), con sus renglones. Errores: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR` o `TOPE_EXCEDIDO` (por pago). Solo el `POST`
+   * da `CORREO_REQUERIDO`, `PAGO_EN_CURSO`, 429 `DEMASIADOS_INTENTOS` y el tope del día de la privada.
    */
   @Get('a-pagar')
   @ApiOkResponse({ type: APagarDto })

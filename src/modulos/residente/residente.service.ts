@@ -127,8 +127,8 @@ export class ResidenteService {
               COALESCE((SELECT pagos_en_linea_activo FROM privadas WHERE id = $1), false) AS pagar`,
       [p.id, p.empresaId],
     );
-    // Spec 020 F2 (T-2b): la misma condición con la que el Pagar responde PAGO_EN_LINEA_NO_DISPONIBLE (el modo y la privada).
-    const pagosEnLinea = this.config.pagosEnLinea.modo !== 'apagado' && pagar === true;
+    // Spec 020 F2 (T-2b): la misma condición con la que el Pagar responde PAGO_EN_LINEA_NO_DISPONIBLE (el modo, los términos y la privada).
+    const pagosEnLinea = this.config.pagosEnLinea.pagar && pagar === true;
     return { nombre: t.nombre, privada: { nombre: p.nombre, tieneLogo: existe, pagosEnLinea }, faltantes: this.faltantes(t, vehiculos), tags: await this.tags(p, vehiculos) };
   }
 
