@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { Config } from '../../comun/config';
 import type { DatosCargo, PasarelaPagos, ResultadoOpenpay, CargoCreado } from '../../comun/openpay';
 import type { SesionResidente } from '../../comun/sesion';
-import { transicion, type EventoPago } from '../../core/pago-en-linea';
+import { MEDIOS_PAGAR, transicion, type EventoPago, type MedioPago } from '../../core/pago-en-linea';
 import { TERMINOS_PAGO_VIGENTES } from '../../core/terminos-pago';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Privada, Tag, Titular } from '../../db/entidades';
@@ -11,6 +11,13 @@ import type { PropuestaDto, PropuestaRenglonDto } from '../cobro/cobro.dto';
 import type { CobroService } from '../cobro/cobro.service';
 import type { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService, vistaDePago } from './pagos-en-linea.service';
+
+/**
+ * Spec 025 (ADR 0008 §2): el portal solo ofrece SPEI, pero el código de la tarjeta sigue vivo y estas pruebas también. `MEDIOS_PAGAR` se
+ * sustituye por un arreglo que cada suite fija (`usarMedio`): el servicio lo lee en cada pago.
+ */
+jest.mock('../../core/pago-en-linea', () => ({ ...jest.requireActual('../../core/pago-en-linea'), MEDIOS_PAGAR: ['tarjeta'] }));
+const usarMedio = (medio: MedioPago) => ((MEDIOS_PAGAR as MedioPago[])[0] = medio);
 
 const T = { id: 'tit-1', empresaId: 'emp', privadaId: 'priv', privadaNombre: 'Demo Norte', unidad: null, nombre: 'María Ejemplo' };
 const sesion = (canal: 'web' | 'app' = 'web'): SesionResidente => ({ sesionId: 's', tokenSha256: 'x', cuentaId: 'cuenta-1', celular: '8710000001', canal, titulares: [T], titular: T, avisoAceptado: true });
@@ -25,6 +32,7 @@ const LLAVE = 'llave-1';
  * el HTTP, lo que recibe la pasarela y cómo queda el pago con cada respuesta. La RLS, el trigger y las carreras están en el e2e.
  */
 describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
+  beforeAll(() => usarMedio('tarjeta'));
   let pagos: (PagoEnLinea & { llave: string; cuenta: string; borrador?: unknown })[];
   let terminos: unknown[];
   let abierta: boolean;
@@ -60,9 +68,9 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     abiertos: async (_m: unknown, titularId: string) => pagos.filter((p) => p.titularId === titularId && ['creando', 'pendiente'].includes(p.estado)),
     candadoCuenta: async () => void candados.push(`cuenta:${abierta}`),
     candadoPrivada: async (_m: unknown, privadaId: string) => void candados.push(`privada:${privadaId}:${abierta}`),
-    montoDelDia: async (_m: unknown, privadaId: string, zona: string) => {
+    montoDelDia: async (_m: unknown, privadaId: string, zona: string, medio: MedioPago) => {
       candados.push(`monto:${privadaId}:${zona}:${abierta}`);
-      return pagos.filter((p) => !['rechazado', 'expirado'].includes(p.estado)).reduce((n, p) => n + p.totalCentavos, 0);
+      return pagos.filter((p) => p.medio === medio && !['rechazado', 'expirado'].includes(p.estado)).reduce((n, p) => n + p.totalCentavos + p.cargoServicioCentavos, 0);
     },
     intentos: async (_m: unknown, cuenta: string) => {
       const n = pagos.filter((p) => p.cuenta === cuenta).length;
@@ -70,15 +78,15 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     },
     insertar: async (_m: unknown, n: NuevoPago) => {
       const p = {
-        id: `pago-${pagos.length + 1}`, empresaId: n.empresaId, privadaId: n.privadaId, titularId: n.titularId, unidadId: n.unidadId, estado: 'creando' as const, totalCentavos: n.totalCentavos,
-        cargoId: null, urlPago: null, ticketId: null, expiraEn: new Date(Date.now() + n.vigenciaMin * 60_000), creadoEn: new Date(), llave: n.llave, cuenta: n.cuentaId, borrador: n.borrador,
+        id: `pago-${pagos.length + 1}`, empresaId: n.empresaId, privadaId: n.privadaId, titularId: n.titularId, unidadId: n.unidadId, estado: 'creando' as const, medio: n.medio,
+        totalCentavos: n.totalCentavos, cargoServicioCentavos: n.cargoServicioCentavos, cargoId: null, urlPago: null, spei: null, ticketId: null, expiraEn: new Date(Date.now() + n.vigenciaMin * 60_000), creadoEn: new Date(), llave: n.llave, cuenta: n.cuentaId, borrador: n.borrador,
       };
       pagos.push(p);
       return p;
     },
     pasar: async (_m: unknown, id: string, evento: EventoPago, c: CambiosPago = {}) => {
       const p = pagos.find((x) => x.id === id) as (typeof pagos)[number];
-      Object.assign(p, { estado: transicion(p.estado, evento), ...(c.cargoId ? { cargoId: c.cargoId } : {}), ...('urlPago' in c ? { urlPago: c.urlPago } : {}) });
+      Object.assign(p, { estado: transicion(p.estado, evento), ...(c.cargoId ? { cargoId: c.cargoId } : {}), ...('urlPago' in c ? { urlPago: c.urlPago } : {}), ...(c.spei ? { spei: c.spei } : {}) });
       return p;
     },
     bitacora: async (_m: unknown, e: unknown) => void bitacora.push(e),
@@ -125,7 +133,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     correo = 'maria@example.com';
     activo = true;
     propuesta = { titularId: T.id, nombre: T.nombre, avisos: [], renglones: [renglon('g1', 'MOROSO', '2026-11', 2)] };
-    respuesta = { ok: true, valor: { id: 'tr1', estado: 'charge_pending', url: URL_OK } };
+    respuesta = { ok: true, valor: { id: 'tr1', estado: 'charge_pending', url: URL_OK, spei: null } };
     config = { appOrigen: 'https://keyloop.example', keyloopHoy: '2026-12-05', pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, pagar: true } } as unknown as Config;
     cobro.vistaPrevia.mockClear();
     jest.spyOn(Logger.prototype, 'warn').mockImplementation();
@@ -135,18 +143,19 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   it('AC-2: el cargo lleva el total de la vista previa en texto, order_id = pagoId, la URL de regreso desde APP_ORIGEN, la IP y nada personal en la descripción', async () => {
     const r = await crear();
     expect(r).toEqual({
-      id: 'pago-1', estado: 'pendiente', totalCentavos: 36000, url: URL_OK, expiraEn: expect.any(String), ticketId: null, folio: null, periodo: '2027-01',
+      id: 'pago-1', estado: 'pendiente', medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, importeCentavos: 36000, url: URL_OK, spei: null, expiraEn: expect.any(String),
+      ticketId: null, folio: null, periodo: '2027-01',
       conceptos: [{ tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 }], motivo: null, creadoEn: expect.any(String),
       aplicadoEn: null, reembolsadoEn: null,
     });
     expect(llamadas).toEqual([{
-      ordenId: 'pago-1', importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
+      medio: 'tarjeta', ordenId: 'pago-1', importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
       urlRegreso: 'https://keyloop.example/residente/pagos/pago-1', ipCliente: IP,
     }]);
     // El borrador congelado es el del Pagar con método en_linea (R3: la vista previa lo acepta).
     expect(cobro.vistaPrevia).toHaveBeenCalledWith({ titularId: T.id, renglones: [{ tagId: 'g1', esquema: 'mensual', desde: '2026-11', meses: 2 }], metodo: 'en_linea' });
     expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr1', urlPago: URL_OK });
-    expect(bitacora).toEqual([{ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: 'pago-1', accion: 'crear', despues: { totalCentavos: 36000, periodo: '2027-01' } }]);
+    expect(bitacora).toEqual([{ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: 'pago-1', accion: 'crear', despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01' } }]);
   });
 
   it('AC-3 / AC-4: la misma llave, u otra con un pago abierto vigente, devuelve el mismo pago sin otro cargo', async () => {
@@ -197,12 +206,12 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   });
 
   it('S4: una URL de pago fuera del host de Openpay del modo no se entrega; el cargo queda registrado', async () => {
-    respuesta = { ok: true, valor: { id: 'tr9', estado: 'charge_pending', url: 'https://otro.example/v1/m/charges/tr9/card_capture' } };
+    respuesta = { ok: true, valor: { id: 'tr9', estado: 'charge_pending', url: 'https://otro.example/v1/m/charges/tr9/card_capture', spei: null } };
     expect((await crear()).url).toBeNull();
     expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr9', urlPago: null });
     // En producción el host de sandbox tampoco vale.
     config.pagosEnLinea = { modo: 'produccion', openpay: { modo: 'produccion', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: { usuario: 'openpay-webhook', clavesSha256: [] }, pagar: true };
-    respuesta = { ok: true, valor: { id: 'tr10', estado: 'charge_pending', url: URL_OK } };
+    respuesta = { ok: true, valor: { id: 'tr10', estado: 'charge_pending', url: URL_OK, spei: null } };
     pagos[0].estado = 'rechazado';
     const prod = await crear(sesion(), 'k2');
     expect([prod.id, prod.url, pagos[1].cargoId]).toEqual(['pago-2', null, 'tr10']);
@@ -227,7 +236,8 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   /** Un pago de otra cuenta y otro titular de la misma privada (no cuenta para los límites de María ni es su pago abierto). */
   const ajeno = (totalCentavos: number, estado: PagoEnLinea['estado'] = 'aplicado') =>
     pagos.push({
-      id: `ajeno-${pagos.length}`, empresaId: 'emp', privadaId: 'priv', titularId: 'tit-2', unidadId: null, estado, totalCentavos, cargoId: 'x', urlPago: null, ticketId: null,
+      id: `ajeno-${pagos.length}`, empresaId: 'emp', privadaId: 'priv', titularId: 'tit-2', unidadId: null, estado, medio: MEDIOS_PAGAR[0], totalCentavos, cargoServicioCentavos: 0, cargoId: 'x',
+      urlPago: null, spei: null, ticketId: null,
       expiraEn: new Date(), creadoEn: new Date(), llave: `a${pagos.length}`, cuenta: 'otra-cuenta',
     });
 
@@ -293,7 +303,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect(cobro.vistaPrevia.mock.calls[0]).toEqual(cobro.vistaPrevia.mock.calls[1]);
       expect([previa.totalCentavos, pago.totalCentavos]).toEqual([27000, 27000]);
       expect(previa).toEqual({
-        variante: 'debe', periodo: '2027-01', subtotalCentavos: 27000, ivaCentavos: 0, totalCentavos: 27000, pagoEnCurso: null,
+        variante: 'debe', periodo: '2027-01', subtotalCentavos: 27000, ivaCentavos: 0, totalCentavos: 27000, medio: 'tarjeta', cargoServicioCentavos: 0, importeCentavos: 27000, pagoEnCurso: null,
         renglones: [
           // g1 pagado hasta 2026-11 con D = 1 y N = 10: MOROSO; su último día para pagar es el anterior al corte (día D + N + 1 = 12).
           { tipo: 'mensual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000, situacion: 'debe', estadoCobranza: 'MOROSO', fechaLimite: '2026-12-11' },
@@ -320,8 +330,8 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       const llamadas = cobro.vistaPrevia.mock.calls.length;
       const previa = await servicio().aPagar(sesion());
       expect(previa).toEqual({
-        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0,
-        pagoEnCurso: { id: pago.id, totalCentavos: 9000, expiraEn: pago.expiraEn },
+        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0, medio: null, cargoServicioCentavos: 0, importeCentavos: 0,
+        pagoEnCurso: { id: pago.id, medio: 'tarjeta', totalCentavos: 9000, cargoServicioCentavos: 0, importeCentavos: 9000, expiraEn: pago.expiraEn },
       });
       const otraLlave = await crear(sesion(), 'otra-llave');
       expect([otraLlave.id, otraLlave.totalCentavos]).toEqual([previa.pagoEnCurso?.id, previa.pagoEnCurso?.totalCentavos]);
@@ -354,9 +364,133 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   });
 });
 
+/**
+ * Spec 025, T-1 (ADR 0008): el mismo Pagar con SPEI, el único medio del portal. Base y pasarela falsas, como arriba; lo que cambia: el
+ * cargo `bank_account` con el importe = total + $6.00 y `due_date` a +24 h, la referencia en la respuesta, y los topes sobre el importe.
+ */
+describe('PagosEnLineaService con SPEI (spec 025, T-1)', () => {
+  beforeAll(() => usarMedio('spei'));
+  afterAll(() => usarMedio('tarjeta'));
+  let pagos: PagoEnLinea[];
+  let llamadas: DatosCargo[];
+  let total: number;
+  const REF = { clabe: '646180109400423323', banco: 'STP', referencia: '12345678901234567890', convenio: '1234567' };
+  const m = {
+    findOneBy: async (e: unknown) => (e === Titular ? { id: T.id, nombre: T.nombre, correo: 'maria@example.com', unidadId: null } : null),
+    findOneByOrFail: async () => ({ zonaHoraria: 'America/Monterrey', diaInicioPeriodo: 1, avisoVenceDias: 3, mesesGracia: 0, diasAviso: 5, diasParaPagar: 10 }),
+    find: async () => [{ id: 'g1', pagadoHasta: '2026-11-01', sinCobro: false, reanudadoPeriodo: null }],
+  };
+  const db = {
+    comoResidente: (_s: unknown, fn: (m: unknown) => Promise<unknown>) => fn(m),
+    comoPasarela: (_c: unknown, fn: (m: unknown) => Promise<unknown>) => fn(m),
+    pagarActivo: async () => true,
+    porLlave: async (_m: unknown, _t: string, llave: string) => pagos.find((p) => (p as PagoEnLinea & { llave: string }).llave === llave) ?? null,
+    abiertos: async () => pagos.filter((p) => ['creando', 'pendiente'].includes(p.estado)),
+    candadoCuenta: async () => undefined,
+    candadoPrivada: async () => undefined,
+    montoDelDia: jest.fn(async (_m: unknown, _p: string, _z: string, medio: MedioPago) =>
+      pagos.filter((p) => p.medio === medio && !['rechazado', 'expirado'].includes(p.estado)).reduce((n, p) => n + p.totalCentavos + p.cargoServicioCentavos, 0)),
+    intentos: async () => ({ hora: 0, dia: 0 }),
+    insertar: jest.fn(async (_m: unknown, n: NuevoPago) => {
+      const p = {
+        id: `pago-${pagos.length + 1}`, empresaId: n.empresaId, privadaId: n.privadaId, titularId: n.titularId, unidadId: n.unidadId, estado: 'creando' as const, medio: n.medio,
+        totalCentavos: n.totalCentavos, cargoServicioCentavos: n.cargoServicioCentavos, cargoId: null, urlPago: null, spei: null, ticketId: null,
+        expiraEn: new Date(Date.now() + n.vigenciaMin * 60_000), creadoEn: new Date(), llave: n.llave,
+      };
+      pagos.push(p);
+      return p;
+    }),
+    pasar: async (_m: unknown, id: string, evento: EventoPago, c: CambiosPago = {}) => {
+      const p = pagos.find((x) => x.id === id) as PagoEnLinea;
+      Object.assign(p, { estado: transicion(p.estado, evento), ...(c.cargoId ? { cargoId: c.cargoId } : {}), ...('urlPago' in c ? { urlPago: c.urlPago } : {}), ...(c.spei ? { spei: c.spei } : {}) });
+      return p;
+    },
+    bitacora: async () => undefined,
+    aceptarTerminos: async () => undefined,
+    detalle: async (): Promise<DetallePago> => ({ periodo: '2027-01', borrador: {}, motivo: null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map(), unidadClave: null }),
+  };
+  const cobro = {
+    propuesta: async () => ({ titularId: T.id, nombre: T.nombre, avisos: [], renglones: [renglon('g1', 'MOROSO', '2026-11', 2)] }),
+    vistaPrevia: async () => ({ renglones: [], subtotalCentavos: total, ivaCentavos: 0, totalCentavos: total }),
+  };
+  const pasarela = {
+    crearCargo: async (d: DatosCargo): Promise<ResultadoOpenpay<CargoCreado>> => {
+      llamadas.push(d);
+      return { ok: true, valor: { id: `trspei${llamadas.length}`, estado: 'in_progress', url: null, spei: REF } };
+    },
+  } as unknown as PasarelaPagos;
+  const config = { appOrigen: 'https://keyloop.example', keyloopHoy: '2026-12-05', pagosEnLinea: { modo: 'sandbox', openpay: {}, pagar: true } } as unknown as Config;
+  const servicio = () =>
+    new PagosEnLineaService(db as unknown as PagosDb, { ejecutarSistema: (_m: unknown, _c: unknown, fn: () => Promise<unknown>) => fn() } as unknown as ContextoSolicitud, cobro as unknown as CobroService, pasarela, config, {} as ConfirmacionPagos);
+  const crear = (llave = 'k1') => servicio().crear(sesion(), llave, IP, { version: TERMINOS_PAGO_VIGENTES.version });
+  const codigo = (p: Promise<unknown>) => p.then(() => 'ok', (e: { getResponse?: () => { codigo: string }; getStatus?: () => number }) => `${e.getStatus?.()} ${e.getResponse?.().codigo}`);
+
+  beforeEach(() => {
+    pagos = [];
+    llamadas = [];
+    total = 36000;
+    db.insertar.mockClear();
+  });
+
+  it('crea el pago SPEI con el cargo de $6.00 aparte del total, 24 h de vigencia, y la referencia de Openpay en la respuesta', async () => {
+    const antes = Date.now();
+    const r = await crear();
+    expect(db.insertar.mock.calls[0][1]).toMatchObject({ medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, vigenciaMin: 1440 });
+    expect(llamadas).toHaveLength(1);
+    const [d] = llamadas;
+    expect(d).toMatchObject({ medio: 'spei', ordenId: 'pago-1', importe: '366.00' });
+    // La referencia vence cuando vence el pago: +24 h.
+    expect(d.venceEn?.getTime()).toBe(pagos[0].expiraEn.getTime());
+    expect((d.venceEn as Date).getTime() - antes).toBeGreaterThanOrEqual(24 * 3_600_000 - 1000);
+    expect(r).toMatchObject({
+      estado: 'pendiente', medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, importeCentavos: 36600, url: null,
+      spei: { clabe: REF.clabe, banco: 'STP', referencia: REF.referencia, venceEn: pagos[0].expiraEn.toISOString(), importeCentavos: 36600 },
+    });
+    expect(pagos[0]).toMatchObject({ cargoId: 'trspei1', urlPago: null, spei: REF });
+  });
+
+  it('la vista previa muestra el cargo antes de pagar (LFPC art. 7 Bis): total de cuotas, cargo e importe', async () => {
+    expect(await servicio().aPagar(sesion())).toMatchObject({ medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, importeCentavos: 36600, pagoEnCurso: null });
+  });
+
+  it('H6: el tope por pago es sobre el importe: $14,994.00 de cuotas + $6.00 pasa; $14,994.01 es 422 sin fila ni cargo', async () => {
+    total = 1_499_400;
+    expect((await crear('t1')).importeCentavos).toBe(1_500_000);
+    pagos[0].estado = 'rechazado';
+    total = 1_499_401;
+    expect(await codigo(crear('t2'))).toBe('422 TOPE_EXCEDIDO');
+    expect(await codigo(servicio().aPagar(sesion()))).toBe('422 TOPE_EXCEDIDO');
+    expect([pagos.length, llamadas.length]).toEqual([1, 1]);
+  });
+
+  it('H6: el tope del día ($60,000.00) suma el importe con el cargo de cada pago SPEI; la tarjeta no cuenta para el de SPEI', async () => {
+    const otro = (medio: MedioPago, totalCentavos: number, cargoServicioCentavos: number) =>
+      pagos.push({ id: `o${pagos.length}`, empresaId: 'emp', privadaId: 'priv', titularId: 'tit-2', unidadId: null, estado: 'aplicado', medio, totalCentavos, cargoServicioCentavos, cargoId: 'x', urlPago: null, spei: null, ticketId: null, expiraEn: new Date(), creadoEn: new Date() });
+    // Ya van $55,006.00 de importe en el día (cuotas $54,982.00 + 4 cargos de $6.00).
+    const dia = () => {
+      pagos.length = 0;
+      for (let i = 0; i < 3; i++) otro('spei', 1_499_400, 600);
+      otro('spei', 1_000_000, 600);
+    };
+    dia();
+    total = 498_800; // + $6.00 = $4,994.00: justo $60,000.00
+    expect((await crear('d1')).estado).toBe('pendiente');
+    dia();
+    total = 498_801; // un centavo arriba; sin los cargos de los pagos del día (como antes de H6) habría pasado
+    expect(await codigo(crear('d2'))).toBe('422 TOPE_EXCEDIDO');
+    // Un pago con tarjeta del día no cuenta para el tope SPEI.
+    pagos.length = 0;
+    otro('tarjeta', 1_900_000, 0);
+    total = 36000;
+    expect((await crear('d4')).estado).toBe('pendiente');
+    expect(db.montoDelDia).toHaveBeenLastCalledWith(expect.anything(), 'priv', 'America/Monterrey', 'spei');
+  });
+});
+
 describe('vistaDePago (T-2b)', () => {
   const pago = (estado: PagoEnLinea['estado'], ticketId: string | null = null): PagoEnLinea => ({
-    id: 'p1', empresaId: 'e', privadaId: 'pr', titularId: 't', unidadId: 'u-1', estado, totalCentavos: 27000, cargoId: 'tr1', urlPago: 'https://x', ticketId,
+    id: 'p1', empresaId: 'e', privadaId: 'pr', titularId: 't', unidadId: 'u-1', estado, medio: 'tarjeta', totalCentavos: 27000, cargoServicioCentavos: 0, cargoId: 'tr1', urlPago: 'https://x',
+    spei: null, ticketId,
     expiraEn: new Date('2026-12-05T10:30:00Z'), creadoEn: new Date('2026-12-05T10:00:00Z'),
   });
   const detalle = (d: Partial<DetallePago> = {}): DetallePago => ({
@@ -367,7 +501,8 @@ describe('vistaDePago (T-2b)', () => {
   it('aplicado: folio, fecha de aplicación, conceptos (TAG sin número si ya no es suyo, y la casa) y sin motivo ni URL', () => {
     const v = vistaDePago(pago('aplicado', 'tk1'), detalle({ folio: 501, aplicadoEn: new Date('2026-12-05T10:05:00Z'), motivo: 'URL_PAGO_INVALIDA' }));
     expect(v).toEqual({
-      id: 'p1', estado: 'aplicado', totalCentavos: 27000, url: null, expiraEn: '2026-12-05T10:30:00.000Z', ticketId: 'tk1', folio: 501, periodo: '2027-01',
+      id: 'p1', estado: 'aplicado', medio: 'tarjeta', totalCentavos: 27000, cargoServicioCentavos: 0, importeCentavos: 27000, url: null, spei: null, expiraEn: '2026-12-05T10:30:00.000Z',
+      ticketId: 'tk1', folio: 501, periodo: '2027-01',
       conceptos: [
         { tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 },
         { tipo: 'mensual', tagId: 'g9', numero: null, unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1 },
@@ -377,7 +512,8 @@ describe('vistaDePago (T-2b)', () => {
     });
     // Nada de la tarjeta ni del cargo.
     expect(Object.keys(v)).not.toEqual(expect.arrayContaining(['cargoId']));
-    expect(JSON.stringify(v)).not.toMatch(/tr1|card|tarjeta|autorizacion/i);
+    // El medio (`tarjeta`, spec 025) es lo único que la nombra; ningún dato de ella.
+    expect(JSON.stringify({ ...v, medio: undefined })).not.toMatch(/tr1|card|tarjeta|autorizacion/i);
   });
 
   it('reembolsado por conflicto: el código del cobro y la fecha del reembolso; sin ticket no hay folio', () => {

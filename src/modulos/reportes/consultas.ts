@@ -65,6 +65,21 @@ export async function reembolsosPorDia(m: EntityManager, privadaId: string, tz: 
   return filas.map((f) => ({ fecha: f.fecha, metodo: f.metodo, centavos: Number(f.centavos) }));
 }
 
+/**
+ * Spec 025: el cargo por servicio en línea (SPEI) de los tickets vigentes por día local entre `desde` y `hasta`. Va aparte de
+ * `ingresosPorDia` (que suma `total_centavos`, sin el cargo): en el reporte es un renglón informativo, fuera del `granTotal`. Solo los días
+ * con cargo.
+ */
+export async function cargoServicioPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
+  const filas: { fecha: string; centavos: string }[] = await m.query(
+    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, sum(cargo_servicio_centavos)::text AS centavos
+     FROM tickets WHERE privada_id = $1 AND estado = 'vigente' AND cargo_servicio_centavos > 0 AND ${ENTRE_DIAS}
+     GROUP BY 1 ORDER BY 1`,
+    [privadaId, desde, hasta, tz],
+  );
+  return filas.map((f) => ({ fecha: f.fecha, centavos: Number(f.centavos) }));
+}
+
 /** Productividad del día (D-2, D-11): tickets vigentes por hora de reloj local y titulares distintos atendidos. */
 export async function productividadDelDia(m: EntityManager, privadaId: string, tz: string, dia: Fecha) {
   const horas: { hora: number; tickets: number; total: string }[] = await m.query(

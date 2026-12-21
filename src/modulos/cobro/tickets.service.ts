@@ -118,6 +118,7 @@ export class TicketsService {
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
+      cargoServicioCentavos: t.cargoServicioCentavos,
       // Spec 006: los TAGs con descuento siempre tienen renglón en el ticket, así que su número ya está leído.
       descuento: t.descuentoDetalle
         ? {

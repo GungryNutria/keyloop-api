@@ -7,7 +7,10 @@ import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type PasarelaPagos
 import type { SesionResidente } from '../../comun/sesion';
 import { periodoQueVence, venceEl } from '../../core/fechas-cobranza';
 import { sumarMeses, type Fecha, type Mes } from '../../core/meses';
-import { esAbierto, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, motivoLegible, urlDePagoValida, VIGENCIA_PAGO_MIN } from '../../core/pago-en-linea';
+import {
+  cargoServicio, esAbierto, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importeDelPago, importePasarela, MEDIOS_PAGAR, motivoLegible, urlDePagoValida, VIGENCIA_PAGO_MIN,
+  type MedioPago,
+} from '../../core/pago-en-linea';
 import { sonTerminosVigentes, TERMINOS_PAGO_VIGENTES } from '../../core/terminos-pago';
 import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -39,6 +42,9 @@ const TERMINOS_DESACTUALIZADOS = () => new ErrorApi(409, 'TERMINOS_DESACTUALIZAD
  */
 interface APagarAhora {
   borrador: BorradorCon<'en_linea'>;
+  /** Spec 025: el medio de un pago nuevo (`MEDIOS_PAGAR`) y su cargo por servicio. */
+  medio: MedioPago;
+  cargoServicioCentavos: number;
   variante: VarianteAPagar;
   vista: VistaPreviaDto;
   propuesta: PropuestaDto;
@@ -49,7 +55,9 @@ interface APagarAhora {
 /** Lo que se congela en el intento, calculado con la misma cuenta que la caja. */
 interface Calculo {
   borrador: BorradorCon<'en_linea'>;
+  medio: MedioPago;
   totalCentavos: number;
+  cargoServicioCentavos: number;
   periodo: Mes;
   unidadId: string | null;
   nombre: string;
@@ -77,20 +85,23 @@ export class PagosEnLineaService {
 
   /**
    * La única cuenta de lo que se paga en línea (T-2b): `borradorAPagar` + `vistaPrevia` de la caja, anclados al periodo que vence hoy, con
-   * `NADA_QUE_PAGAR` y el tope por pago (S18). La usan `aPagar` (vista previa) y `crear` (lo que se congela), así que sus totales no pueden
+   * `NADA_QUE_PAGAR` y el tope por pago (S18; spec 025: el del medio, sobre el importe = cuotas + cargo por servicio). La usan `aPagar` (vista previa) y `crear` (lo que se congela), así que sus totales no pueden
    * diferir en el mismo instante. Corre en el tramo del residente (`m`) y pasa al contexto de sistema de solo lectura para la propuesta.
    */
   private calcular(m: EntityManager, t: TitularResidente, p: Privada): Promise<APagarAhora> {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const periodo = periodoQueVence(hoy, p.diaInicioPeriodo);
+    // ADR 0008 §2: la tarjeta está apagada en el portal; un pago nuevo sale con el primer medio que se ofrece.
+    const medio = MEDIOS_PAGAR[0];
+    const cargo = cargoServicio(medio);
     return this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
       const propuesta = await this.cobro.propuesta(t.id);
       const a = borradorAPagar(propuesta, periodo, 'en_linea', enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias));
       if (!a?.borrador) throw NADA_QUE_PAGAR();
       const vista = await this.cobro.vistaPrevia(a.borrador);
       if (vista.totalCentavos <= 0) throw NADA_QUE_PAGAR();
-      if (excedeTopePorPago(vista.totalCentavos)) throw TOPE();
-      return { borrador: a.borrador, variante: a.variante, vista, propuesta, periodo, hoy };
+      if (excedeTopePorPago(medio, importeDelPago({ totalCentavos: vista.totalCentavos, cargoServicioCentavos: cargo }))) throw TOPE();
+      return { borrador: a.borrador, medio, cargoServicioCentavos: cargo, variante: a.variante, vista, propuesta, periodo, hoy };
     });
   }
 
@@ -121,8 +132,11 @@ export class PagosEnLineaService {
       if (enCurso) {
         const { periodo } = await this.db.detalle(m, enCurso);
         return {
-          variante: null, periodo, renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0,
-          pagoEnCurso: { id: enCurso.id, totalCentavos: enCurso.totalCentavos, expiraEn: enCurso.expiraEn.toISOString() },
+          variante: null, periodo, renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0, medio: null, cargoServicioCentavos: 0, importeCentavos: 0,
+          pagoEnCurso: {
+            id: enCurso.id, medio: enCurso.medio, totalCentavos: enCurso.totalCentavos, cargoServicioCentavos: enCurso.cargoServicioCentavos, importeCentavos: importeDelPago(enCurso),
+            expiraEn: enCurso.expiraEn.toISOString(),
+          },
         };
       }
       const titular = await this.disponible(m, t);
@@ -132,13 +146,15 @@ export class PagosEnLineaService {
       const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
       const c = await this.calcular(m, t, p);
       const reglas = { hoy: c.hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
-      return aPagarDeVista(c.variante, c.periodo, c.vista, venceEl(sumarMeses(c.periodo, -1), p.diaInicioPeriodo), (tagId) => {
+      const vista = aPagarDeVista(c.variante, c.periodo, c.vista, venceEl(sumarMeses(c.periodo, -1), p.diaInicioPeriodo), (tagId) => {
         // El estado es el de la propuesta (con la capa de reanudación); la fecha del MOROSO, la del adeudo del residente.
         const estado = (tagId ? c.propuesta.renglones.find((x) => x.tagId === tagId)?.estadoActual : c.propuesta.cuotaCasa?.estadoActual) as APagarDto['renglones'][number]['estadoCobranza'];
         const tag = tagId ? tags.find((x) => x.id === tagId) : undefined;
         const fuente = tag ? { pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo } : unidad ? { pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo } : null;
         return { estadoCobranza: estado, ultimoDiaPago: estado === 'MOROSO' && fuente ? ultimoDiaPago(fuente, reglas) : null };
       });
+      // Spec 025 (LFPC art. 7 Bis): el cargo por servicio se muestra antes de pagar, aparte del total, con el importe a transferir.
+      return { ...vista, medio: c.medio, cargoServicioCentavos: c.cargoServicioCentavos, importeCentavos: importeDelPago({ totalCentavos: vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos }) };
     });
   }
 
@@ -168,7 +184,7 @@ export class PagosEnLineaService {
       const c = await this.calcular(m, t, p);
       return {
         calculo: {
-          borrador: c.borrador, totalCentavos: c.vista.totalCentavos, periodo: c.periodo, unidadId: c.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo,
+          borrador: c.borrador, medio: c.medio, totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, unidadId: c.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo,
           zonaHoraria: p.zonaHoraria,
         },
       };
@@ -195,15 +211,16 @@ export class PagosEnLineaService {
         }
         const n = await this.db.intentos(m, s.cuentaId);
         if (excedeLimite(n.hora, n.dia)) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Hiciste muchos intentos de pago. Espera un rato antes de volver a intentarlo.');
-        // S18: el tope del día de la privada, bajo su candado y en el mismo tramo que inserta (dos POST a la vez no lo rebasan).
+        // S18: el tope del día de la privada, bajo su candado y en el mismo tramo que inserta (dos POST a la vez no lo rebasan). Spec 025:
+        // el del medio, sobre el importe (cuotas + cargo).
         await this.db.candadoPrivada(m, t.privadaId);
-        if (excedeTopeDelDia(await this.db.montoDelDia(m, t.privadaId, c.zonaHoraria), c.totalCentavos)) throw TOPE();
+        if (excedeTopeDelDia(c.medio, await this.db.montoDelDia(m, t.privadaId, c.zonaHoraria, c.medio), importeDelPago(c))) throw TOPE();
         const pago = await this.db.insertar(m, {
-          ...ctx, titularId: t.id, unidadId: c.unidadId, cuentaId: s.cuentaId, llave, borrador: c.borrador, totalCentavos: c.totalCentavos, periodo: c.periodo,
-          ipCliente: ip, vigenciaMin: VIGENCIA_PAGO_MIN,
+          ...ctx, titularId: t.id, unidadId: c.unidadId, cuentaId: s.cuentaId, llave, borrador: c.borrador, medio: c.medio, totalCentavos: c.totalCentavos,
+          cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, ipCliente: ip, vigenciaMin: VIGENCIA_PAGO_MIN[c.medio],
         });
         await this.db.aceptarTerminos(m, { ...ctx, pagoId: pago.id, cuentaId: s.cuentaId, version: TERMINOS_PAGO_VIGENTES.version, sha256: TERMINOS_PAGO_VIGENTES.sha256, ip });
-        await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: pago.id, accion: 'crear', despues: { totalCentavos: pago.totalCentavos, periodo: c.periodo } });
+        await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: pago.id, accion: 'crear', despues: { medio: pago.medio, totalCentavos: pago.totalCentavos, cargoServicioCentavos: pago.cargoServicioCentavos, periodo: c.periodo } });
         return { pago, nuevo: true };
       });
     } catch (e) {
@@ -214,10 +231,11 @@ export class PagosEnLineaService {
     if (!creado.nuevo) return this.respuesta(s, creado.pago);
     const pago = creado.pago;
 
-    // (d): el cargo en Openpay, sin ninguna transacción abierta. La URL de regreso sale de APP_ORIGEN, nunca de `Host` (S5).
+    // (d): el cargo en Openpay, sin ninguna transacción abierta. La URL de regreso sale de APP_ORIGEN, nunca de `Host` (S5). El importe es
+    // el total más el cargo por servicio (spec 025); la referencia SPEI vence cuando vence el pago.
     const r = await this.pasarela.crearCargo({
-      ordenId: pago.id, importe: importePasarela(pago.totalCentavos), descripcion: DESCRIPCION, cliente: { nombre: c.nombre, correo: c.correo },
-      urlRegreso: `${this.config.appOrigen}/residente/pagos/${pago.id}`, ipCliente: ip,
+      medio: pago.medio, ordenId: pago.id, importe: importePasarela(importeDelPago(pago)), descripcion: DESCRIPCION, cliente: { nombre: c.nombre, correo: c.correo },
+      urlRegreso: `${this.config.appOrigen}/residente/pagos/${pago.id}`, ipCliente: ip, ...(pago.medio === 'spei' ? { venceEn: pago.expiraEn } : {}),
     });
 
     // (e): el resultado. Solo un rechazo claro de Openpay (4xx que no sea el 409 de un `order_id` repetido) cierra el intento; lo incierto
@@ -227,7 +245,13 @@ export class PagosEnLineaService {
       if (r.motivo === 'http' && r.estado !== null && r.estado >= 400 && r.estado < 500 && r.estado !== 409) {
         await this.db.comoPasarela(ctx, (m) => this.db.pasar(m, pago.id, 'cargo_rechazado', { motivo: `PASARELA:${describirFalloOpenpay(r)}` }));
       }
-      throw new ErrorApi(502, 'PASARELA_FALLO', 'No pudimos iniciar el pago con tarjeta. Intenta de nuevo en unos minutos o paga en la caja.');
+      const que = pago.medio === 'spei' ? 'generar la referencia de pago' : 'iniciar el pago con tarjeta';
+      throw new ErrorApi(502, 'PASARELA_FALLO', `No pudimos ${que}. Intenta de nuevo en unos minutos o paga en la caja.`);
+    }
+    if (pago.medio === 'spei') {
+      // Spec 025: sin URL (no hay formulario); la referencia queda congelada con el cargo (trigger `pagos_en_linea_congelado`).
+      const listo = await this.db.comoPasarela(ctx, (m) => this.db.pasar(m, pago.id, 'cargo_creado', { cargoId: r.valor.id, urlPago: null, spei: r.valor.spei }));
+      return this.respuesta(s, listo);
     }
     const host = HOST_OPENPAY[this.config.pagosEnLinea.modo as 'sandbox' | 'produccion'];
     const urlValida = urlDePagoValida(r.valor.url, host);
@@ -291,8 +315,12 @@ export function vistaDePago(p: PagoEnLinea, d: DetallePago): PagoEnLineaDto {
     })),
     ...(b.cuotaCasa ? [{ tipo: 'cuota_unidad' as const, tagId: null, numero: null, unidad: d.unidadClave, desdeMes: b.cuotaCasa.desde, hastaMes: hasta(b.cuotaCasa.desde, b.cuotaCasa.meses), meses: b.cuotaCasa.meses }] : []),
   ];
+  const porPagar = p.estado === 'pendiente' && vigente(p);
   return {
-    id: p.id, estado: p.estado, totalCentavos: p.totalCentavos, url: p.estado === 'pendiente' && vigente(p) ? p.urlPago : null, expiraEn: p.expiraEn.toISOString(), ticketId: p.ticketId,
+    id: p.id, estado: p.estado, medio: p.medio, totalCentavos: p.totalCentavos, cargoServicioCentavos: p.cargoServicioCentavos, importeCentavos: importeDelPago(p),
+    url: porPagar ? p.urlPago : null,
+    spei: porPagar && p.spei ? { clabe: p.spei.clabe, banco: p.spei.banco, referencia: p.spei.referencia, venceEn: p.expiraEn.toISOString(), importeCentavos: importeDelPago(p) } : null,
+    expiraEn: p.expiraEn.toISOString(), ticketId: p.ticketId,
     folio: p.ticketId ? d.folio : null, periodo: d.periodo, conceptos, motivo: motivoLegible(p.estado, d.motivo), creadoEn: p.creadoEn.toISOString(),
     aplicadoEn: p.ticketId && d.aplicadoEn ? d.aplicadoEn.toISOString() : null, reembolsadoEn: d.reembolsadoEn ? d.reembolsadoEn.toISOString() : null,
   };

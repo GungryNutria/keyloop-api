@@ -36,9 +36,9 @@ const primerDia = (m: Mes): string => `${m}-01`;
 
 /**
  * Lo que se cobra: el DTO de la caja (3 métodos) o, desde la pasarela (spec 020 F2), el borrador congelado de un pago en línea con
- * método `en_linea`.
+ * método `en_linea` y (spec 025) su cargo por servicio, que va aparte del total.
  */
-export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo };
+export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo; cargoServicioCentavos?: number };
 
 /**
  * Spec 020 F2: `en_linea` es del sistema y solo del sistema (también lo exige `tickets_en_linea_ck`). El sistema cobra solo el borrador
@@ -48,6 +48,8 @@ export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo };
 function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
   if (autor.usuarioId !== null) {
     if (d.metodo === 'en_linea') throw invalido('metodo', 'La caja no puede cobrar en línea.');
+    // Spec 025: el cargo por servicio solo lo lleva un pago en línea (también lo exige `tickets_cargo_servicio_ck`).
+    if (d.cargoServicioCentavos) throw new Error('La caja no cobra el cargo por servicio en línea.');
     return;
   }
   if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste) {
@@ -547,7 +549,7 @@ export class CobroService {
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
         descuentoId: null, descuentoCentavos: calc.descuentoCentavos, descuentoMotivo: r.borrador.descuento?.motivo?.trim() ?? null, descuentoDetalle: this.detalleDescuento(r.borrador),
         subtotalCentavos: calc.subtotalCentavos, extrasCentavos: calc.extrasCentavos, baseIvaCentavos: calc.baseIvaCentavos, ivaBp: calc.ivaBp,
-        ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, idempotencyKey: llave,
+        ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, cargoServicioCentavos: d.cargoServicioCentavos ?? 0, idempotencyKey: llave,
       });
     } catch (e) {
       if (e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505') {

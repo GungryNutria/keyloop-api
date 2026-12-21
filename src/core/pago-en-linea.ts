@@ -54,8 +54,42 @@ export function esAbierto(estado: EstadoPago): boolean {
   return ESTADOS_ABIERTOS.includes(estado);
 }
 
-/** Q10: cuánto vive un intento antes de dejar pagar otro. */
-export const VIGENCIA_PAGO_MIN = 30;
+/**
+ * Spec 025 (ADR 0008): el medio del pago en línea. `tarjeta` es el checkout de la F2 (spec 020); `spei`, la transferencia con referencia de
+ * Openpay (`method: bank_account`). El medio va en el pago, no en el ticket: el ticket sigue con método `en_linea` para los dos.
+ */
+export type MedioPago = 'tarjeta' | 'spei';
+export const MEDIOS_PAGO: readonly MedioPago[] = ['tarjeta', 'spei'];
+
+/**
+ * ADR 0008 §2: los medios que ofrece el Pagar del portal. La tarjeta queda apagada (su código y sus pruebas siguen vivos): un pago nuevo
+ * sale siempre con el primero de la lista. Constante global a propósito, no por privada ni variable de entorno.
+ */
+export const MEDIOS_PAGAR: readonly MedioPago[] = ['spei'];
+
+/**
+ * Spec 025 (decisión del Chief): el cargo por servicio en línea, $6.00 con IVA incluido, por pago SPEI. Va aparte del total del ticket
+ * (`tickets.cargo_servicio_centavos`): no entra al corte, a la proyección, al reparto ni a los reembolsos. La tarjeta no lo lleva.
+ */
+export const CARGO_SERVICIO_CENTAVOS = 600;
+
+/** El cargo por servicio de un pago nuevo con ese medio. */
+export function cargoServicio(medio: MedioPago): number {
+  return medio === 'spei' ? CARGO_SERVICIO_CENTAVOS : 0;
+}
+
+/** Lo que cobra la pasarela: el total del ticket (cuotas) más el cargo por servicio (H6 del T-0 025). */
+export function importeDelPago(p: { totalCentavos: number; cargoServicioCentavos: number }): number {
+  return p.totalCentavos + p.cargoServicioCentavos;
+}
+
+/** El `method` de Openpay que debe traer el cargo de cada medio (ADR 0008 §4). */
+export const METODO_PASARELA: Record<MedioPago, string> = { tarjeta: 'card', spei: 'bank_account' };
+
+/**
+ * Q10 (F2) y Q7 (025): cuánto vive un intento antes de dejar pagar otro. En SPEI también es el `due_date` de la referencia (24 h).
+ */
+export const VIGENCIA_PAGO_MIN: Record<MedioPago, number> = { tarjeta: 30, spei: 24 * 60 };
 
 /** Q11: intentos por cuenta de residente. */
 export const LIMITES_PAGO = { porHora: 5, porDia: 10 } as const;
@@ -65,17 +99,26 @@ export function excedeLimite(enHora: number, enDia: number): boolean {
   return enHora >= LIMITES_PAGO.porHora || enDia >= LIMITES_PAGO.porDia;
 }
 
-/** S18 (decisión del Chief, 2026-12-19): tope por pago y tope diario por privada, en centavos. Constantes a propósito, no variables de entorno. */
-export const TOPES_PAGO = { porPago: 500_000, porDiaPrivada: 2_000_000 } as const;
+/**
+ * S18 (F2) y spec 025: tope por pago y tope diario por privada, en centavos y por medio, medidos sobre el importe (cuotas + cargo por
+ * servicio, H6). Constantes a propósito, no variables de entorno.
+ */
+export const TOPES_PAGO: Record<MedioPago, { porPago: number; porDiaPrivada: number }> = {
+  tarjeta: { porPago: 500_000, porDiaPrivada: 2_000_000 },
+  spei: { porPago: 1_500_000, porDiaPrivada: 6_000_000 },
+};
 
-/** S18: ¿el pago pasa el tope por pago? Justo en el tope, no. */
-export function excedeTopePorPago(totalCentavos: number): boolean {
-  return totalCentavos > TOPES_PAGO.porPago;
+/** S18: ¿el pago pasa el tope por pago de su medio? `importeCentavos`: cuotas + cargo. Justo en el tope, no. */
+export function excedeTopePorPago(medio: MedioPago, importeCentavos: number): boolean {
+  return importeCentavos > TOPES_PAGO[medio].porPago;
 }
 
-/** S18: ¿con este pago la privada pasaría su tope del día? `delDia`: lo que ya suman hoy sus pagos no rechazados ni expirados. */
-export function excedeTopeDelDia(delDia: number, totalCentavos: number): boolean {
-  return delDia + totalCentavos > TOPES_PAGO.porDiaPrivada;
+/**
+ * S18: ¿con este pago la privada pasaría el tope del día de su medio? `delDia`: el importe que ya suman hoy sus pagos de ese medio no
+ * rechazados ni expirados.
+ */
+export function excedeTopeDelDia(medio: MedioPago, delDia: number, importeCentavos: number): boolean {
+  return delDia + importeCentavos > TOPES_PAGO[medio].porDiaPrivada;
 }
 
 /** El `amount` de la pasarela como texto exacto desde centavos (12345 → "123.45"), sin pasar por flotantes. */
@@ -110,7 +153,7 @@ export interface CargoVisto {
   /** `currency` en mayúsculas. */
   moneda: string;
   ordenId: string | null;
-  /** `method` (`card` en la F2). */
+  /** `method` (`card` en la F2; `bank_account` en SPEI, spec 025). */
   metodo: string;
   /** El cargo ya tiene un reembolso completado (`status = refunded` o `refund.status = completed`). */
   reembolsado: boolean;
@@ -122,8 +165,9 @@ export interface CargoVisto {
 }
 
 /**
- * Qué hacer con un pago `pendiente` o `expirado` según su cargo (T-0 §4.4 C):
- * - `aplicar`: `completed` con monto, moneda (MXN), `order_id` (= el pago) y método (`card`) iguales a lo congelado (B1, S22);
+ * Qué hacer con un pago `pendiente` o `expirado` según su cargo (T-0 §4.4 C; ADR 0008 §4):
+ * - `aplicar`: `completed` con monto (= total + cargo por servicio), moneda (MXN), `order_id` (= el pago) y método (el de su medio: `card`
+ *   o `bank_account`) iguales a lo congelado (B1, S22);
  * - `no_aplica`: llegó dinero que no corresponde (`MONTO_DISTINTO` o `CARGO_DISTINTO`): se reembolsa, nunca se recalcula ni se rechaza;
  * - `reembolsado_fuera`: el cargo ya está reembolsado (alguien lo devolvió en el dashboard antes de aplicarlo): se cierra como reembolsado;
  * - `rechazar`: `failed` o `cancelled`;
@@ -138,11 +182,14 @@ export type DecisionConfirmacion =
   | { tipo: 'vencer' }
   | { tipo: 'esperar' };
 
-export function decidirConfirmacion(pago: { id: string; estado: 'pendiente' | 'expirado'; totalCentavos: number; vencido: boolean }, c: CargoVisto): DecisionConfirmacion {
+export function decidirConfirmacion(
+  pago: { id: string; estado: 'pendiente' | 'expirado'; medio: MedioPago; totalCentavos: number; cargoServicioCentavos: number; vencido: boolean },
+  c: CargoVisto,
+): DecisionConfirmacion {
   if (c.reembolsado || c.estado === 'refunded') return { tipo: 'reembolsado_fuera' };
   if (c.estado === 'completed') {
-    if (c.moneda !== 'MXN' || c.ordenId !== pago.id || c.metodo !== 'card') return { tipo: 'no_aplica', motivo: 'CARGO_DISTINTO' };
-    if (c.importeCentavos !== pago.totalCentavos) return { tipo: 'no_aplica', motivo: 'MONTO_DISTINTO' };
+    if (c.moneda !== 'MXN' || c.ordenId !== pago.id || c.metodo !== METODO_PASARELA[pago.medio]) return { tipo: 'no_aplica', motivo: 'CARGO_DISTINTO' };
+    if (c.importeCentavos !== importeDelPago(pago)) return { tipo: 'no_aplica', motivo: 'MONTO_DISTINTO' };
     return { tipo: 'aplicar' };
   }
   if (c.estado === 'failed' || c.estado === 'cancelled') return { tipo: 'rechazar' };
@@ -170,10 +217,10 @@ export function frenoLibre(consultadoEn: Date | null, ahora: Date): boolean {
 }
 
 /**
- * Q9 y T-0 §4.6: qué concilia el barrido. Un `creando` se busca por `order_id` pasados unos minutos (el POST tarda a lo más 10 s); los
+ * Q9 y T-0 §4.6 (ventana por medio, spec 025: la referencia SPEI dura 24 h y el dinero puede llegar tarde): qué concilia el barrido. Un `creando` se busca por `order_id` pasados unos minutos (el POST tarda a lo más 10 s); los
  * `creando`, `pendiente` y `expirado` solo dentro de la ventana (después, revisión manual); `por_reembolsar` siempre, con espera creciente.
  */
-export const BARRIDO = { creandoTrasMin: 2, ventanaHoras: 48 } as const;
+export const BARRIDO = { creandoTrasMin: 2, ventanaHoras: { tarjeta: 48, spei: 96 } } as const satisfies { creandoTrasMin: number; ventanaHoras: Record<MedioPago, number> };
 
 /** A partir de cuántos reembolsos fallidos el pago lleva alerta (S19, §5.3). */
 export const REEMBOLSO_ALERTA_INTENTOS = 3;

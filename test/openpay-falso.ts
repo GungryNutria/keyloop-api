@@ -1,4 +1,5 @@
 import type { CargoConsultado, CargoCreado, DatosCargo, PasarelaPagos, ReembolsoHecho, ResultadoOpenpay } from '../src/comun/openpay';
+import { METODO_PASARELA } from '../src/core/pago-en-linea';
 
 /** La URL del formulario de pago que daría el sandbox de Openpay para el cargo `id` (host y ruta confirmados contra el sandbox). */
 export const urlSandbox = (id: string) => `https://sandbox-api.openpay.mx/v1/mprueba0000000000000/charges/${id}/card_capture`;
@@ -9,9 +10,14 @@ export type OperacionFalsa = 'crear' | 'consultar' | 'buscar' | 'reembolsar';
 
 const centavos = (importe: string) => Math.round(Number(importe) * 100);
 
+/** Spec 025: la referencia SPEI que daría el sandbox para el cargo `id` (la CLABE de 18 dígitos cambia con el cargo). */
+export const referenciaSandbox = (id: string) => ({
+  clabe: `6461801094${String(id.replace(/\D/g, '')).padStart(8, '0').slice(-8)}`, banco: 'STP', referencia: `REF${id}`, convenio: '1411217',
+});
+
 /**
  * Pasarela falsa para las pruebas (spec 020 F2): guarda lo que recibió cada cargo y responde lo que diga `responder` (por omisión, el cargo
- * con la URL del sandbox). `responder` puede ser asíncrono (p. ej. para revisar la base mientras la api espera a Openpay, AC-27) y recibe
+ * con la URL del sandbox; con SPEI, spec 025, la referencia del sandbox). `responder` puede ser asíncrono (p. ej. para revisar la base mientras la api espera a Openpay, AC-27) y recibe
  * `normal()`, que da la respuesta de omisión. No usa la red ni las llaves.
  *
  * T-3: además lleva el estado de los cargos «en Openpay» (`remotos`): `normal()` registra el cargo `charge_pending` con su importe, su
@@ -28,10 +34,15 @@ export function openpayFalso() {
   let siguiente = 1;
   const registrar = (d: DatosCargo): Respuesta => {
     const id = `trprueba${String(siguiente++).padStart(4, '0')}`;
+    // Spec 025: con SPEI el cargo es `bank_account`, `in_progress`, sin URL y con la referencia de la transferencia.
+    const spei = d.medio === 'spei';
+    const estado = spei ? 'in_progress' : 'charge_pending';
+    const url = spei ? null : urlSandbox(id);
     remotos.set(id, {
-      id, estado: 'charge_pending', importeCentavos: centavos(d.importe), moneda: 'MXN', ordenId: d.ordenId, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: urlSandbox(id),
+      id, estado, importeCentavos: centavos(d.importe), moneda: 'MXN', ordenId: d.ordenId, metodo: METODO_PASARELA[d.medio], reembolsado: false, autorizacion: null, pagadoEn: null, url,
+      spei: spei ? referenciaSandbox(id) : null,
     });
-    return { ok: true, valor: { id, estado: 'charge_pending', url: urlSandbox(id) } };
+    return { ok: true, valor: { id, estado, url, spei: spei ? referenciaSandbox(id) : null } };
   };
   const f = {
     cargos,
@@ -50,7 +61,10 @@ export function openpayFalso() {
       if (!c) throw new Error(`El falso no tiene cargo para el pago ${pagoId}`);
       return c;
     },
-    /** El residente pagó en el formulario de Openpay: el cargo queda `completed` (con `cambios` para simular un cargo distinto). */
+    /**
+     * El residente pagó en el formulario de Openpay (o, spec 025, transfirió a la referencia SPEI): el cargo queda `completed` (con `cambios`
+     * para simular un cargo distinto o un monto distinto).
+     */
     cobrar: (pagoId: string, cambios: Partial<CargoConsultado> = {}): CargoConsultado => {
       const c = f.cargoDe(pagoId);
       Object.assign(c, { estado: 'completed', autorizacion: '801585', pagadoEn: new Date(), ...cambios });

@@ -2,6 +2,7 @@ import request from 'supertest';
 import { CONTRASENA_F1R, CUERPO_PAGAR, WEBHOOK_PRUEBA, clienteResidenteWeb, cookieResidente, escenarioResidente } from './arnes';
 import type { openpayFalso, OperacionFalsa } from './openpay-falso';
 import { CELULARES_F1R } from '../src/db/semillas-f1r';
+import type { MedioPago } from '../src/core/pago-en-linea';
 
 /** Arnés común de los e2e del pago en línea (spec 020 F2): T-3 (`pagos-confirmacion`) y T-4 (`pagos-alertas`). */
 export const R = '/api/v1/residente';
@@ -14,9 +15,10 @@ export type Falso = ReturnType<typeof openpayFalso>;
 
 /**
  * Lo común de las pruebas de la confirmación (spec 020 F2, T-3): María (F1-R, por TAG) debe 10000001 y 10000002 ($360.00); hoy =
- * 2026-12-05. Cada pago se crea por el Pagar real con la pasarela falsa (que lleva el estado de los cargos «en Openpay»).
+ * 2026-12-05. Cada pago se crea por el Pagar real con la pasarela falsa (que lleva el estado de los cargos «en Openpay»). `medio` (spec 025):
+ * el del Pagar; por omisión `tarjeta`, el de las pruebas de la F2.
  */
-export function piezas(f: Falso) {
+export function piezas(f: Falso, medio: MedioPago = 'tarjeta') {
   let e!: Escenario;
   let maria = '';
   let pagadoOriginal: { id: string; pagado_hasta: string | null }[] = [];
@@ -32,7 +34,7 @@ export function piezas(f: Falso) {
     /** Apaga la sonda en las pruebas de carrera (ahí otra petición puede estar legítimamente en un tramo mientras una espera a Openpay). */
     sondear: (x: boolean) => (sondear = x),
     async iniciar() {
-      e = await escenarioResidente({ pasarela: f.pasarela });
+      e = await escenarioResidente({ pasarela: f.pasarela, medio });
       await e.admin.query('UPDATE privadas SET pagos_en_linea_activo = true WHERE id = $1', [e.ids.privadas.norte]);
       const r = await clienteResidenteWeb(e.app, undefined, IP).post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R });
       maria = cookieResidente(r) as string;

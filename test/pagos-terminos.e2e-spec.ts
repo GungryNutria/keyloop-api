@@ -194,8 +194,8 @@ describe('pago en línea: vista previa y términos (spec 020 F2, T-2b)', () => {
       expect(caja.status).toBe(201);
       const previa = await aPagar();
       expect([previa.status, previa.body]).toEqual([200, {
-        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0,
-        pagoEnCurso: { id: r.body.id, totalCentavos: 36000, expiraEn: r.body.expiraEn },
+        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0, medio: null, cargoServicioCentavos: 0, importeCentavos: 0,
+        pagoEnCurso: { id: r.body.id, medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, importeCentavos: 36000, expiraEn: r.body.expiraEn },
       }]);
       // Es lo mismo que devuelve el POST con otra llave.
       const otro = await pagar('r1-2');

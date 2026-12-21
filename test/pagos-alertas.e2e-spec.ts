@@ -391,6 +391,6 @@ describe('pago en línea: S25, contracargo, 48 h, latido y panel (spec 020 F2, T
     expect([await tabla('keyloop_app', 'pagos_en_linea_alertas', 'UPDATE'), await tabla('keyloop_app', 'pagos_en_linea_alertas', 'DELETE')]).toEqual([false, false]);
     expect([await col('keyloop_app', 'pagos_en_linea_alertas', 'resolucion', 'UPDATE'), await col('keyloop_app', 'pagos_en_linea_alertas', 'detalle', 'UPDATE')]).toEqual([true, false]);
     // Y la conciliación sigue funcionando con esas columnas (las funciones de keyloop_acceso).
-    expect((await t.p.e.admin.query('SELECT count(*)::int AS n FROM pagos_por_conciliar(2, 48)')).rows[0].n).toBeGreaterThanOrEqual(0);
+    expect((await t.p.e.admin.query('SELECT count(*)::int AS n FROM pagos_por_conciliar(2, 48, 96)')).rows[0].n).toBeGreaterThanOrEqual(0);
   });
 });

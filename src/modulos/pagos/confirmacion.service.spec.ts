@@ -79,7 +79,7 @@ describe('confirmación del pago en línea: el webhook solo usa el tipo y los id
 describe('confirmación del pago en línea: decisiones bajo el FOR UPDATE (review #92)', () => {
   const ahora = new Date('2026-12-19T12:00:00Z');
   const base = {
-    id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, totalCentavos: 36000, cargoId: 'tr1', urlPago: null, ticketId: null,
+    id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, medio: 'tarjeta' as const, totalCentavos: 36000, cargoServicioCentavos: 0, cargoId: 'tr1', urlPago: null, spei: null, ticketId: null,
     expiraEn: ahora, creadoEn: ahora, borrador: {}, consultadoEn: null, reembolsoIntentos: 0, actualizadoEn: ahora, ahora,
   };
   const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
@@ -144,12 +144,16 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
   const ctxPago = { pagoId: PAGO, empresaId: 'e', privadaId: 'p' };
   const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
   const cargoRemoto = (cambios: Partial<CargoConsultado> = {}): CargoConsultado => ({
-    id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, ...cambios,
+    id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, spei: null, ...cambios,
   });
-  const armar = (pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean; devueltoCentavos?: number }, c: Config = config) => {
+  const armar = (
+    pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean; devueltoCentavos?: number; medio?: 'tarjeta' | 'spei'; cargoServicioCentavos?: number },
+    c: Config = config,
+  ) => {
     const f = openpayFalso();
     const fila = {
-      id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, totalCentavos: 36000, cargoId: 'tr1' as string | null, urlPago: null, ticketId: null,
+      id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, medio: 'tarjeta' as 'tarjeta' | 'spei', totalCentavos: 36000, cargoServicioCentavos: 0, cargoId: 'tr1' as string | null,
+      urlPago: null, spei: null, ticketId: null,
       expiraEn: new Date(ahora.getTime() + 600_000), creadoEn: ahora, borrador: { meses: 1 }, consultadoEn: null, reembolsoIntentos: 0, actualizadoEn: ahora, ahora, devueltoCentavos: 0, ...pago,
     };
     const eventos: [EventoPago, object][] = [];
@@ -179,6 +183,30 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
   beforeEach(() => (silencio = (['log', 'warn', 'error'] as const).map((n) => jest.spyOn(Logger.prototype, n).mockImplementation())));
   afterEach(() => silencio.forEach((x) => x.mockRestore()));
 
+  describe('B1 (review #100, spec 025): el barrido adopta un SPEI que se quedó en creando', () => {
+    const REF = { clabe: '646180109400000001', banco: 'STP', referencia: 'REF1', convenio: '1411217' };
+    const adoptar = async (spei: typeof REF | null) => {
+      const t = armar({ estado: 'creando', cargoId: null, medio: 'spei', cargoServicioCentavos: 600 });
+      t.f.remotos.set('tr9', cargoRemoto({ id: 'tr9', estado: 'in_progress', importeCentavos: 36600, metodo: 'bank_account', autorizacion: null, pagadoEn: null, spei }));
+      expect(await t.s.confirmar(ctxPago, 'barrido')).toBe('pendiente');
+      return t;
+    };
+    it('guarda la referencia junto con el cargo (sin ella el residente no tiene a dónde transferir)', async () => {
+      const t = await adoptar(REF);
+      expect(t.eventos).toEqual([['cargo_creado', { cargoId: 'tr9', urlPago: null, spei: REF }]]);
+    });
+    it('sin CLABE válida queda pendiente con el motivo REFERENCIA_INVALIDA', async () => {
+      const t = await adoptar(null);
+      expect(t.eventos).toEqual([['cargo_creado', { cargoId: 'tr9', urlPago: null, spei: null, motivo: 'REFERENCIA_INVALIDA' }]]);
+    });
+    it('con tarjeta no cambia: solo la URL validada (S4)', async () => {
+      const t = armar({ estado: 'creando', cargoId: null });
+      t.f.remotos.set('tr9', cargoRemoto({ id: 'tr9', estado: 'charge_pending', autorizacion: null, pagadoEn: null, url: 'https://evil.example/x', spei: REF }));
+      await t.s.confirmar(ctxPago, 'barrido');
+      expect(t.eventos).toEqual([['cargo_creado', { cargoId: 'tr9', urlPago: null }]]);
+    });
+  });
+
   it('M1 (confiar en el cuerpo del webhook): un charge.succeeded con el cargo aún charge_pending en Openpay no aplica nada', async () => {
     const t = armar({ estado: 'pendiente' });
     t.f.remotos.set('tr1', cargoRemoto({ estado: 'charge_pending', autorizacion: null, pagadoEn: null }));
@@ -192,6 +220,26 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     expect(u.fila.estado).toBe('aplicado');
     expect(u.cobro.crear).toHaveBeenCalledWith(expect.objectContaining({ totalEsperadoCentavos: 36000, referencia: 'tr1' }), `en_linea:${PAGO}`);
     expect(u.contexto.ejecutarAutorSistema).toHaveBeenCalledWith({}, { empresaId: 'e', privadaId: 'p', autor: 'pasarela' }, expect.any(Function));
+  });
+
+  it('spec 025: un SPEI se aplica con bank_account y el importe = total + cargo; el ticket lleva el cargo aparte del total', async () => {
+    const t = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
+    t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36600 }));
+    expect(await t.s.confirmar(ctxPago, 'webhook')).toBe('aplicado');
+    expect(t.cobro.crear).toHaveBeenCalledWith(expect.objectContaining({ totalEsperadoCentavos: 36000, cargoServicioCentavos: 600, referencia: 'tr1' }), `en_linea:${PAGO}`);
+    expect(t.db.bitacoraSistema.mock.calls.map((c) => c[1])).toEqual([expect.objectContaining({ accion: 'aplicar', despues: { ticketId: 'ticket-1', folio: 7, totalCentavos: 36000, cargoServicioCentavos: 600, cargoId: 'tr1' } })]);
+  });
+
+  it('spec 025 (discriminante): un SPEI por el total sin el cargo, o un cargo con tarjeta, no se aplica: MONTO_DISTINTO y CARGO_DISTINTO con alerta', async () => {
+    const t = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
+    t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36000 }));
+    await t.s.confirmar(ctxPago, 'webhook');
+    expect([t.cobro.crear.mock.calls.length, t.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'MONTO_DISTINTO' }]]);
+    expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'MONTO_DISTINTO', detalle: { medio: 'spei', totalCentavos: 36000, importeCentavos: 36600, cobradoCentavos: 36000 } });
+    const u = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
+    u.f.remotos.set('tr1', cargoRemoto({ metodo: 'card', importeCentavos: 36600 }));
+    await u.s.confirmar(ctxPago, 'webhook');
+    expect([u.cobro.crear.mock.calls.length, u.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'CARGO_DISTINTO' }]]);
   });
 
   it('M2 (aplicar en conflicto): si el cobro ya no aplica (MES_YA_PAGADO) no hay ticket: por_reembolsar con su motivo y /refund del cargo', async () => {
@@ -364,7 +412,7 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
       t.f.remotos.set('tr1', cargoRemoto({ importeCentavos: 1 }));
       await t.s.confirmar(ctxPago, 'webhook');
       expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([
-        { empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'MONTO_DISTINTO', detalle: { cargoId: 'tr1', totalCentavos: 36000, cobradoCentavos: 1, moneda: 'MXN', metodo: 'card' } },
+        { empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'MONTO_DISTINTO', detalle: { cargoId: 'tr1', medio: 'tarjeta', totalCentavos: 36000, importeCentavos: 36000, cobradoCentavos: 1, moneda: 'MXN', metodo: 'card' } },
       ]);
       const u = armar({ estado: 'pendiente' });
       u.f.remotos.set('tr1', cargoRemoto());
@@ -501,7 +549,7 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
   const FALLA = () => ({ ok: false as const, motivo: 'http' as const, estado: 402, codigo: 4001 });
   const armar = (d: Partial<DevolucionADevolver> = {}, cargo: Partial<CargoConsultado> = {}) => {
     const f = openpayFalso();
-    f.remotos.set('tr1', { id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: null, ...cargo });
+    f.remotos.set('tr1', { id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: null, spei: null, ...cargo });
     const fila: DevolucionADevolver = {
       id: 'dev-1', pagoId: PAGO, ticketId: 'ticket-1', solicitudId: 'sol-1', cargoId: 'tr1', totalCentavos: 36000, montoCentavos: 9000, estado: 'pendiente', intentos: 0,
       estadoDesde: ahora, actualizadoEn: ahora, ahora, hechasCentavos: 0, otrasPendientes: false, ...d,

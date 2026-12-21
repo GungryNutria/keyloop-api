@@ -4,7 +4,7 @@ import { buscarCargoPorOrden, cargoConsultado, consultarCargo, crearCargo, descr
 const LLAVE = 'sk_llave_privada_de_prueba_0123456789';
 const C = { modo: 'sandbox' as const, merchantId: 'mzdtln0bmtms6o3kck8f', llavePrivada: LLAVE };
 const D: DatosCargo = {
-  ordenId: '6f1c1a2e-0000-4000-8000-000000000001', importe: '360.00', descripcion: 'Keyloop · pago en línea', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
+  medio: 'tarjeta', ordenId: '6f1c1a2e-0000-4000-8000-000000000001', importe: '360.00', descripcion: 'Keyloop · pago en línea', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
   urlRegreso: 'https://keyloop.example/residente/pagos/6f1c1a2e-0000-4000-8000-000000000001', ipCliente: '203.0.113.8',
 };
 const respuesta = (status: number, cuerpo: unknown = {}) => new Response(JSON.stringify(cuerpo), { status, headers: { 'Content-Type': 'application/json' } });
@@ -13,7 +13,7 @@ const CARGO = { id: 'trgrlohq3prh5ffpj24o', status: 'charge_pending', amount: 36
 describe('cliente de Openpay (spec 020 F2, T-2)', () => {
   it('crea el cargo con redirección: Basic con la llave, X-Forwarded-For, confirm y send_email en false, y el importe en texto', async () => {
     const pedir = jest.fn().mockResolvedValue(respuesta(200, CARGO));
-    expect(await crearCargo(C, D, pedir)).toEqual({ ok: true, valor: { id: CARGO.id, estado: 'charge_pending', url: CARGO.payment_method.url } });
+    expect(await crearCargo(C, D, pedir)).toEqual({ ok: true, valor: { id: CARGO.id, estado: 'charge_pending', url: CARGO.payment_method.url, spei: null } });
     const [url, init] = pedir.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges');
     expect(init).toMatchObject({
@@ -36,7 +36,7 @@ describe('cliente de Openpay (spec 020 F2, T-2)', () => {
   });
 
   it('sin URL en la respuesta, url nula; un 2xx sin id es fallo', async () => {
-    expect(await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(200, { id: 'tr1', status: 'charge_pending' })))).toEqual({ ok: true, valor: { id: 'tr1', estado: 'charge_pending', url: null } });
+    expect(await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(200, { id: 'tr1', status: 'charge_pending' })))).toEqual({ ok: true, valor: { id: 'tr1', estado: 'charge_pending', url: null, spei: null } });
     expect(await crearCargo(C, D, jest.fn().mockResolvedValue(respuesta(200, {})))).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
     expect(await crearCargo(C, D, jest.fn().mockResolvedValue(new Response('', { status: 200 })))).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
   });
@@ -47,6 +47,35 @@ describe('cliente de Openpay (spec 020 F2, T-2)', () => {
     const timeout = Object.assign(new Error('aborted'), { name: 'TimeoutError' });
     expect(await crearCargo(C, D, jest.fn().mockRejectedValue(timeout))).toEqual({ ok: false, motivo: 'timeout', estado: null, codigo: null });
     expect(await crearCargo(C, D, jest.fn().mockRejectedValue(new TypeError('fetch failed')))).toEqual({ ok: false, motivo: 'red', estado: null, codigo: null });
+  });
+
+  describe('SPEI (spec 025)', () => {
+    const VENCE = new Date('2026-12-22T18:00:00.000Z');
+    const DS: DatosCargo = { ...D, medio: 'spei', importe: '366.00', venceEn: VENCE };
+    const SPEI = {
+      id: 'trspei000000000000001', status: 'in_progress', method: 'bank_account', amount: 366,
+      payment_method: { type: 'bank_transfer', bank: 'STP', clabe: '646180109400423323', agreement: '1234567', name: '12345678901234567890' },
+    };
+
+    it('crea el cargo bank_account con due_date y send_email en false, sin redirect_url ni confirm; devuelve la referencia', async () => {
+      const pedir = jest.fn().mockResolvedValue(respuesta(200, SPEI));
+      expect(await crearCargo(C, DS, pedir)).toEqual({
+        ok: true, valor: { id: SPEI.id, estado: 'in_progress', url: null, spei: { clabe: '646180109400423323', banco: 'STP', referencia: '12345678901234567890', convenio: '1234567' } },
+      });
+      expect(JSON.parse(String((pedir.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
+        method: 'bank_account', amount: '366.00', currency: 'MXN', description: 'Keyloop · pago en línea', order_id: D.ordenId, send_email: false,
+        due_date: '2026-12-22T18:00:00.000Z', customer: { name: 'María Ejemplo', email: 'maria@example.com' },
+      });
+    });
+
+    it('sin CLABE válida en la respuesta es un fallo (no hay a dónde transferir); sin vencimiento no sale a la red', async () => {
+      for (const pm of [{}, { clabe: '123' }, { clabe: 6461801094 }]) {
+        expect(await crearCargo(C, DS, jest.fn().mockResolvedValue(respuesta(200, { ...SPEI, payment_method: pm })))).toEqual({ ok: false, motivo: 'http', estado: null, codigo: null });
+      }
+      const pedir = jest.fn();
+      await expect(crearCargo(C, { ...DS, venceEn: undefined }, pedir)).rejects.toThrow('due_date');
+      expect(pedir).not.toHaveBeenCalled();
+    });
   });
 
   it('S3: el smoke de llaves es un GET de solo lectura; 200 pasa y 401 no', async () => {
@@ -101,7 +130,7 @@ describe('cliente de Openpay: confirmación y reembolso (spec 020 F2, T-3)', () 
       ok: true,
       valor: {
         id: COBRADO.id, estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: D.ordenId, metodo: 'card', reembolsado: false,
-        autorizacion: '801585', pagadoEn: new Date('2026-12-19T18:01:05Z'), url: null,
+        autorizacion: '801585', pagadoEn: new Date('2026-12-19T18:01:05Z'), url: null, spei: null,
       },
     });
     expect(pedir.mock.calls[0][0]).toBe(`https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges/${COBRADO.id}`);
@@ -129,6 +158,13 @@ describe('cliente de Openpay: confirmación y reembolso (spec 020 F2, T-3)', () 
     expect(cargoConsultado({ ...COBRADO, refund: { status: 'completed', amount: 'x' } })).not.toHaveProperty('reembolsadoCentavos');
     expect(cargoConsultado({ ...COBRADO, amount: '360.001', operation_date: 'no', payment_method: { url: 'https://x' } })).toMatchObject({ importeCentavos: null, pagadoEn: null, url: 'https://x' });
     for (const malo of [null, 'x', 42, {}, { id: '' }]) expect(cargoConsultado(malo)).toBeNull();
+  });
+
+  it('cargoConsultado (spec 025): la referencia SPEI solo de un bank_account con CLABE de 18 dígitos; con tarjeta, nula', () => {
+    const pm = { type: 'bank_transfer', clabe: '646180109400423323', bank: 'STP', name: 'REF1', agreement: '1411217' };
+    expect(cargoConsultado({ ...COBRADO, method: 'bank_account', payment_method: pm })?.spei).toEqual({ clabe: '646180109400423323', banco: 'STP', referencia: 'REF1', convenio: '1411217' });
+    expect(cargoConsultado({ ...COBRADO, method: 'bank_account', payment_method: { ...pm, clabe: '123' } })?.spei).toBeNull();
+    expect(cargoConsultado({ ...COBRADO, method: 'card', payment_method: pm })?.spei).toBeNull();
   });
 
   it('buscarCargoPorOrden: GET con order_id codificado; el de esa orden o nulo; una respuesta que no es lista es fallo', async () => {
