@@ -1,6 +1,6 @@
 import { hash } from '@node-rs/argon2';
 import { Client } from 'pg';
-import { AVISO_VIGENTE, escenarioResidente, TERMINOS_VIGENTE } from './arnes';
+import { AVISO_VIGENTE, cookieResidente, escenarioResidente, TERMINOS_VIGENTE } from './arnes';
 
 const R = '/api/v1/residente';
 /** Una versión anterior inventada: una cuenta que solo la aceptó debe volver a aceptar la vigente. */
@@ -194,6 +194,23 @@ describe('términos y condiciones (spec 025, T-5)', () => {
     const r = await e.api(token).post(`${R}/aviso-privacidad`, AVISO_VIGENTE);
     expect([r.status, r.body.terminos.aceptado, r.body.avisoPrivacidad.aceptado]).toEqual([200, true, true]);
     expect((await e.api(token).get(`${R}/adeudo`)).status).toBe(200);
+  });
+
+  it('canal web (review #104 M3): con la cookie y el Origin de la web acepta y guarda canal web; sin Origin válido → 403 sin escribir', async () => {
+    const celular = '8719250011';
+    const ip = '203.0.113.171';
+    await cuentaSinTerminos(celular, 'clave-tyc-11');
+    const s = await e.web(undefined, ip).post(`${R}/sesion`, { celular, contrasena: 'clave-tyc-11' });
+    const cookie = cookieResidente(s) as string;
+    expect(cookie).toBeDefined();
+    expect((await e.web(cookie).get(`${R}/adeudo`)).body.codigo).toBe('ACEPTAR_TERMINOS');
+    const ajeno = await e.web(cookie, ip, 'https://otro.example').post(`${R}/terminos`, TERMINOS_VIGENTE);
+    expect([ajeno.status, ajeno.body.codigo]).toEqual([403, 'ORIGEN_INVALIDO']);
+    expect(await evidencia(celular)).toEqual([]);
+    const r = await e.web(cookie, ip).post(`${R}/terminos`, TERMINOS_VIGENTE);
+    expect([r.status, r.body.terminos]).toEqual([200, { vigente: TERMINOS_VIGENTE.version, aceptado: true }]);
+    expect((await evidencia(celular)).map((f) => [f.version, f.momento, f.ip, f.canal])).toEqual([[TERMINOS_VIGENTE.version, 'reaceptacion', ip, 'web']]);
+    expect((await e.web(cookie).get(`${R}/adeudo`)).status).toBe(200);
   });
 
   it('recuperar la contraseña no pide terminos', async () => {

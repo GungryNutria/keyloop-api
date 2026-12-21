@@ -162,6 +162,12 @@ export class AccesoResidenteDb {
     return f.ok;
   }
 
+  /** Spec 023 y 025 (compuertas de `ResidenteGuard`): las dos aceptaciones en una sola consulta (una ida a la base por petición). */
+  async documentosAceptados(cuentaId: string, versionAviso: string, versionTerminos: string): Promise<{ avisoAceptado: boolean; terminosAceptados: boolean }> {
+    const [f] = await this.ds.query('SELECT residente_aviso_aceptado($1, $2) AS a, residente_terminos_aceptado($1, $3) AS t', [cuentaId, versionAviso, versionTerminos]);
+    return { avisoAceptado: f.a, terminosAceptados: f.t };
+  }
+
   async eliminarCuenta(cuentaId: string): Promise<void> {
     await this.ds.query('SELECT residente_eliminar_cuenta($1)', [cuentaId]);
   }

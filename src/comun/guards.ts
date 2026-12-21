@@ -116,8 +116,7 @@ export class ResidenteGuard implements CanActivate {
     }
     // Spec 023 (R-4, R-6): sin la aceptación de la versión vigente, solo `yo`, la aceptación y eliminar la cuenta.
     // Spec 025 (T-5): igual con los términos y condiciones vigentes; las mismas rutas `@SinAviso()` sirven sin ellos.
-    const avisoAceptado = await this.acceso.avisoAceptado(s.cuentaId, AVISO_PRIVACIDAD_VIGENTE.version);
-    const terminosAceptados = await this.acceso.terminosAceptados(s.cuentaId, TERMINOS_VIGENTES.version);
+    const { avisoAceptado, terminosAceptados } = await this.acceso.documentosAceptados(s.cuentaId, AVISO_PRIVACIDAD_VIGENTE.version, TERMINOS_VIGENTES.version);
     const sinAviso = this.reflector.getAllAndOverride<boolean>('sinAviso', destinos);
     if (!avisoAceptado && !sinAviso) throw new ErrorApi(409, 'ACEPTAR_AVISO', 'Acepta el aviso de privacidad para seguir.');
     if (!terminosAceptados && !sinAviso) throw new ErrorApi(409, 'ACEPTAR_TERMINOS', 'Acepta los términos y condiciones para seguir.');

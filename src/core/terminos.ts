@@ -6,7 +6,11 @@
  *
  * No son los términos del Pagar (`terminos-pago.ts`, spec 020 F2): esos se aceptan en cada pago y tienen su propia tabla.
  *
- * `borrador`: el texto es provisional.
+ * La identidad de una aceptación es la **versión**: la evidencia es única por (cuenta, versión) y la compuerta solo compara la versión. Por
+ * eso un texto distinto siempre es una **versión nueva** (archivo nuevo en la web y este cambio), nunca otro hash para una versión ya
+ * publicada: quien aceptó la versión anterior no volvería a aceptar.
+ *
+ * `borrador`: el texto es provisional. Producción con el portal encendido no arranca con un borrador (`comun/config.ts`).
  */
 export interface TerminosCondiciones {
   /** `AAAA-MM-DD`, con sufijo `-n` si sale más de una el mismo día. */
@@ -16,13 +20,17 @@ export interface TerminosCondiciones {
   borrador: boolean;
 }
 
+/** Versión del texto provisional: el definitivo nunca puede publicarse con ella (ver arriba). */
+export const VERSION_TERMINOS_PROVISIONAL = '2026-12-21';
+
 /**
  * PROVISIONAL: el texto definitivo se publica aparte. Mientras, el hash es el de un archivo cuyo contenido es exactamente `PROVISIONAL` +
- * LF (12 bytes). Se reemplaza aquí (sha256 y `borrador: false`) por el del archivo definitivo de keyloop-web, en el mismo release que
- * la web (la api primero).
+ * LF (12 bytes). Para publicar el definitivo: una **versión nueva** (la fecha de publicación, distinta de `2026-12-21`), su archivo y su
+ * línea en el manifiesto de keyloop-web, y aquí esa versión con su sha256 y `borrador: false`, en el mismo release que la web (la api
+ * primero). Todas las cuentas volverán a aceptar (409 `ACEPTAR_TERMINOS`).
  */
 export const TERMINOS_VIGENTES: TerminosCondiciones = {
-  version: '2026-12-21',
+  version: VERSION_TERMINOS_PROVISIONAL,
   sha256: 'b866e8056fcf1a92cdcf05917ba0c7bda4b8b51bcf51c8295d060311e8e6decb',
   borrador: true,
 };

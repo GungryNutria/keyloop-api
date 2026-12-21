@@ -2,6 +2,7 @@ import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
 import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
 import { TERMINOS_PAGO_VIGENTES, type TerminosPago } from '../core/terminos-pago';
+import { TERMINOS_VIGENTES, type TerminosCondiciones } from '../core/terminos';
 import type { CredencialesOpenpay, ModoPagos } from './openpay';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
@@ -207,10 +208,15 @@ const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATS
 
 /**
  * Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. `aviso` es la versión
- * vigente del aviso de privacidad (spec 023) y `terminos` la de los términos del pago en línea (spec 020 F2, T-2b); solo las pruebas pasan
- * otras.
+ * vigente del aviso de privacidad (spec 023), `terminos` la de los términos del pago en línea (spec 020 F2, T-2b) y `terminosPortal` la de
+ * los términos y condiciones del portal (spec 025, T-5); solo las pruebas pasan otras.
  */
-export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE, terminos: TerminosPago = TERMINOS_PAGO_VIGENTES): Config {
+export function cargarConfig(
+  env: NodeJS.ProcessEnv,
+  aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE,
+  terminos: TerminosPago = TERMINOS_PAGO_VIGENTES,
+  terminosPortal: TerminosCondiciones = TERMINOS_VIGENTES,
+): Config {
   const vars = plainToInstance(VariablesEntorno, env);
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
   const habilitado = vars.RESIDENTES_HABILITADO === 'true';
@@ -228,6 +234,10 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
   // Spec 023 (AC-11): el portal no se enciende en producción con un aviso de privacidad provisional.
   if (vars.APP_ENV === 'production' && habilitado && aviso.borrador) {
     problemas.push(`RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo (la versión vigente ${aviso.version} es borrador)`);
+  }
+  // Spec 025 (T-5, review #104 B1): tampoco con unos términos y condiciones provisionales (la evidencia sería de un texto de ejemplo).
+  if (vars.APP_ENV === 'production' && habilitado && terminosPortal.borrador) {
+    problemas.push(`RESIDENTES_HABILITADO: en producción exige unos términos y condiciones definitivos (la versión vigente ${terminosPortal.version} es borrador)`);
   }
   // Spec 021 (AC-12): los recordatorios en el log son solo de desarrollo; por WhatsApp no arrancan sin credenciales ni plantillas.
   const recordatoriosModo = vars.RECORDATORIOS_MODO ?? 'apagado';
