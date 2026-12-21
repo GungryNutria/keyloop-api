@@ -34,6 +34,17 @@ export class AvisoPrivacidadDto {
   sha256!: string;
 }
 
+/** La versión de los términos y condiciones del portal que el cliente mostró y el `sha256` de su archivo (spec 025, T-5). */
+export class TerminosCondicionesDto {
+  /** `AAAA-MM-DD`, con sufijo `-n` opcional. */
+  @Matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/)
+  version!: string;
+
+  /** `sha256` en hexadecimal (minúsculas) del archivo Markdown de esa versión en keyloop-web. */
+  @Matches(/^[0-9a-f]{64}$/)
+  sha256!: string;
+}
+
 export class CrearContrasenaDto extends SolicitarCodigoDto {
   /** La que devolvió `POST /residente/acceso/verificar`: vale 15 minutos y una sola vez. */
   @IsString()
@@ -64,6 +75,17 @@ export class CrearContrasenaDto extends SolicitarCodigoDto {
   @ValidateNested()
   @Type(() => AvisoPrivacidadDto)
   avisoPrivacidad?: AvisoPrivacidadDto;
+
+  /**
+   * Spec 025 (T-5): la casilla obligatoria "Acepto los términos y condiciones", con la misma regla que `avisoPrivacidad`. Con
+   * `proposito: activar` es **obligatorio**: si falta, 400 `VALIDACION` (campo `terminos`, código `requerido`, junto con
+   * `avisoPrivacidad` si también falta); si no es la versión vigente, 409 `TERMINOS_DESACTUALIZADOS`. En los dos casos la verificación
+   * no se consume. Con `proposito: recuperar` se ignora. No son los términos del Pagar (`CrearPagoEnLineaDto.terminos`).
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => TerminosCondicionesDto)
+  terminos?: TerminosCondicionesDto;
 }
 
 export class EntrarResidenteDto extends CelularDto {
@@ -112,6 +134,13 @@ export class EstadoAvisoPrivacidadDto {
   aceptado!: boolean;
 }
 
+export class EstadoTerminosDto {
+  /** La versión vigente de los términos y condiciones del portal. */
+  vigente!: string;
+  /** ¿La cuenta ya la aceptó? Con `false`, toda ruta del residente salvo `yo`, `aviso-privacidad`, `terminos` y `cuenta/eliminar` responde 409 `ACEPTAR_TERMINOS` (después de `ACEPTAR_AVISO`). */
+  aceptado!: boolean;
+}
+
 export class YoDto {
   /** Los 10 dígitos con los que entra la cuenta. */
   celular!: string;
@@ -119,6 +148,8 @@ export class YoDto {
   titularActivoId!: string | null;
   /** Spec 023. */
   avisoPrivacidad!: EstadoAvisoPrivacidadDto;
+  /** Spec 025 (T-5). */
+  terminos!: EstadoTerminosDto;
 }
 
 export class SesionResidenteDto extends YoDto {

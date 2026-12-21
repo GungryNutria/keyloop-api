@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { AVISO_VIGENTE, cliente, CONTRASENA_F1R, cookieResidente, entrar, escenarioResidente, ORIGEN } from './arnes';
+import { AVISO_VIGENTE, TERMINOS_VIGENTE, cliente, CONTRASENA_F1R, cookieResidente, entrar, escenarioResidente, ORIGEN } from './arnes';
 
 const R = '/api/v1/residente';
 const MARIA = '8710000001';
@@ -66,7 +66,7 @@ describe('residente: sesión web con cookie (spec 020, T-4)', () => {
     const w = e.web(undefined, '203.0.113.124');
     expect((await w.post(`${R}/acceso/celular`, { celular })).body.siguiente).toBe('codigo');
     const v = await w.post(`${R}/acceso/verificar`, { celular, proposito: 'activar', codigo: e.ultimoCodigo(celular) });
-    const r = await w.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion: v.body.verificacion, contrasena: 'clave-web-123' });
+    const r = await w.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: v.body.verificacion, contrasena: 'clave-web-123' });
     expect([r.status, r.body.token, r.body.celular]).toEqual([200, undefined, celular]);
     const cookie = cookieResidente(r) as string;
     expect((await sesionDe(cookie)).canal).toBe('web');

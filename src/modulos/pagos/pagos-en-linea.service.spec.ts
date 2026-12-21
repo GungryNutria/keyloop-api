@@ -21,7 +21,7 @@ jest.mock('../../core/pago-en-linea', () => ({ ...jest.requireActual('../../core
 const usarMedio = (medio: MedioPago) => ((MEDIOS_PAGAR as MedioPago[])[0] = medio);
 
 const T = { id: 'tit-1', empresaId: 'emp', privadaId: 'priv', privadaNombre: 'Demo Norte', unidad: null, nombre: 'María Ejemplo' };
-const sesion = (canal: 'web' | 'app' = 'web'): SesionResidente => ({ sesionId: 's', tokenSha256: 'x', cuentaId: 'cuenta-1', celular: '8710000001', canal, titulares: [T], titular: T, avisoAceptado: true });
+const sesion = (canal: 'web' | 'app' = 'web'): SesionResidente => ({ sesionId: 's', tokenSha256: 'x', cuentaId: 'cuenta-1', celular: '8710000001', canal, titulares: [T], titular: T, avisoAceptado: true, terminosAceptados: true });
 const renglon = (tagId: string, estadoActual: string, desdeMes: string, meses = 1) =>
   ({ tagId, numero: tagId, estadoActual, suspensionActual: null, esquema: 'mensual', desdeMes, meses, vigenteHastaSugerida: null, rango: null, anualidad: null }) as unknown as PropuestaRenglonDto;
 const URL_OK = 'https://sandbox-api.openpay.mx/v1/m/charges/tr1/card_capture';

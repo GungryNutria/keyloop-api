@@ -1,0 +1,24 @@
+import { createHash } from 'node:crypto';
+import { SHA256_HEX, VERSION_AVISO } from './aviso-privacidad';
+import { sonTerminosCondicionesVigentes, TERMINOS_VIGENTES } from './terminos';
+
+describe('términos y condiciones vigentes (spec 025, T-5)', () => {
+  it('la vigente es la 2026-12-21, con el formato que acepta la base', () => {
+    expect(TERMINOS_VIGENTES.version).toBe('2026-12-21');
+    expect(TERMINOS_VIGENTES.version).toMatch(VERSION_AVISO);
+    expect(TERMINOS_VIGENTES.sha256).toMatch(SHA256_HEX);
+  });
+
+  it('mientras sea borrador, el hash es el del archivo provisional («PROVISIONAL» + LF)', () => {
+    if (!TERMINOS_VIGENTES.borrador) return;
+    expect(TERMINOS_VIGENTES.sha256).toBe(createHash('sha256').update('PROVISIONAL\n').digest('hex'));
+  });
+
+  it('solo la misma versión con el mismo hash es la vigente', () => {
+    const v = { version: '2026-12-21', sha256: 'a'.repeat(64), borrador: false };
+    expect(sonTerminosCondicionesVigentes({ version: '2026-12-21', sha256: 'a'.repeat(64) }, v)).toBe(true);
+    expect(sonTerminosCondicionesVigentes({ version: '2026-12-20', sha256: 'a'.repeat(64) }, v)).toBe(false);
+    expect(sonTerminosCondicionesVigentes({ version: '2026-12-21', sha256: 'b'.repeat(64) }, v)).toBe(false);
+    expect(sonTerminosCondicionesVigentes({ version: TERMINOS_VIGENTES.version, sha256: TERMINOS_VIGENTES.sha256 })).toBe(true);
+  });
+});

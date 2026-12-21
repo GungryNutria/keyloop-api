@@ -7,7 +7,8 @@ import { NOMBRE_COOKIE_RESIDENTE, SesionResidente, tokenResidente } from '../../
 import type { Canal } from '../../db/acceso-residente';
 import { CONFIG } from '../../db/db.module';
 import {
-  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
+  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, TerminosCondicionesDto, VerificacionDto,
+  VerificarCodigoDto, YoDto,
 } from './acceso-residente.dto';
 import { AccesoResidenteService, SesionConToken } from './acceso-residente.service';
 
@@ -108,6 +109,20 @@ export class AccesoResidenteController {
   @ApiOkResponse({ type: YoDto })
   aceptarAviso(@SesionDeResidente() s: SesionResidente, @Body() d: AvisoPrivacidadDto, @Ip() ip: string): Promise<YoDto> {
     return this.acceso.aceptarAvisoPrivacidad(s, d, ip);
+  }
+
+  /**
+   * Spec 025 (T-5): acepta la versión vigente de los términos y condiciones del portal. Idempotente; 409 `TERMINOS_DESACTUALIZADOS` si no
+   * es la vigente. Sirve sin haber aceptado el aviso (`@SinAviso()`): la pantalla combinada acepta los dos, uno tras otro.
+   */
+  @Post('terminos')
+  @SinTitular()
+  @SinAviso()
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @ApiOkResponse({ type: YoDto })
+  aceptarTerminos(@SesionDeResidente() s: SesionResidente, @Body() d: TerminosCondicionesDto, @Ip() ip: string): Promise<YoDto> {
+    return this.acceso.aceptarTerminos(s, d, ip);
   }
 
   @Put('sesion/titular')

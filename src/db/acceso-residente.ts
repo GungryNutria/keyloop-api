@@ -42,7 +42,7 @@ export interface VidaSesion {
 
 const dias = (n: number) => `${n} days`;
 
-/** Lo que el residente aceptó del aviso de privacidad (spec 023), con la IP de la petición (`@Ip()`). */
+/** Lo que el residente aceptó del aviso de privacidad (spec 023) o de los términos y condiciones (spec 025, T-5), con la IP de la petición (`@Ip()`). */
 export interface AceptacionAviso {
   version: string;
   sha256: string;
@@ -93,16 +93,18 @@ export class AccesoResidenteDb {
    * Crea la cuenta o cambia su contraseña y abre la sesión. Con `porTitular` (spec 021: aceptar avisos al activar), en la MISMA transacción
    * corre `porTitular` una vez por cada titular que ve la cuenta, con el contexto de RLS del rol `residente` de ese titular: si falla,
    * tampoco queda la cuenta. Con `aviso` (spec 023, al activar), la evidencia de la aceptación del aviso de privacidad entra en
-   * esa misma transacción, antes de `porTitular`: si no se puede guardar, no queda la cuenta.
+   * esa misma transacción, antes de `porTitular`: si no se puede guardar, no queda la cuenta. Igual con `terminos` (spec 025, T-5).
    */
   async fijarContrasena(
     celular: string, proposito: Proposito, verificacionSha: string, hash: string, tokenSha: string, canal: Canal, vida: VidaSesion,
     porTitular?: (m: EntityManager, cuentaId: string, t: TitularResidente) => Promise<void>,
     aviso?: AceptacionAviso,
+    terminos?: AceptacionAviso,
   ): Promise<{ resultado: 'ok' | 'verificacion_invalida' | 'cuenta_ya_existe'; cuentaId: string | null }> {
     return this.ds.transaction(async (m) => {
       const [f] = await m.query('SELECT * FROM residente_fijar_contrasena($1, $2, $3, $4, $5, $6, $7::interval)', [celular, proposito, verificacionSha, hash, tokenSha, canal, dias(vida.vidaMaximaDias)]);
       if (f.resultado === 'ok' && aviso) await aceptarAviso(m, f.cuenta_id, aviso, canal, 'registro');
+      if (f.resultado === 'ok' && terminos) await aceptarTerminos(m, f.cuenta_id, terminos, canal, 'registro');
       if (f.resultado === 'ok' && porTitular) {
         const [s] = await m.query('SELECT * FROM residente_resolver_sesion($1, $2, $3::interval)', [tokenSha, canal, dias(vida.inactividadDias)]);
         for (const t of (s?.titulares ?? []) as TitularResidente[]) {
@@ -149,6 +151,17 @@ export class AccesoResidenteDb {
     return f.ok;
   }
 
+  /** Spec 025 (T-5): la reaceptación de los términos y condiciones (idempotente por cuenta y versión). */
+  async aceptarTerminos(cuentaId: string, terminos: AceptacionAviso, canal: Canal): Promise<void> {
+    await aceptarTerminos(this.ds.manager, cuentaId, terminos, canal, 'reaceptacion');
+  }
+
+  /** Spec 025 (T-5, compuerta `ACEPTAR_TERMINOS` de `ResidenteGuard`): ¿la cuenta ya aceptó esa versión de los términos? */
+  async terminosAceptados(cuentaId: string, version: string): Promise<boolean> {
+    const [f] = await this.ds.query('SELECT residente_terminos_aceptado($1, $2) AS ok', [cuentaId, version]);
+    return f.ok;
+  }
+
   async eliminarCuenta(cuentaId: string): Promise<void> {
     await this.ds.query('SELECT residente_eliminar_cuenta($1)', [cuentaId]);
   }
@@ -156,4 +169,8 @@ export class AccesoResidenteDb {
 
 function aceptarAviso(m: EntityManager, cuentaId: string, a: AceptacionAviso, canal: Canal, momento: 'registro' | 'reaceptacion'): Promise<unknown> {
   return m.query('SELECT residente_aceptar_aviso($1, $2, $3, $4, $5, $6)', [cuentaId, a.version, a.sha256, a.ip, canal, momento]);
+}
+
+function aceptarTerminos(m: EntityManager, cuentaId: string, a: AceptacionAviso, canal: Canal, momento: 'registro' | 'reaceptacion'): Promise<unknown> {
+  return m.query('SELECT residente_aceptar_terminos($1, $2, $3, $4, $5, $6)', [cuentaId, a.version, a.sha256, a.ip, canal, momento]);
 }
