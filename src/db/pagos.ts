@@ -692,7 +692,8 @@ export class PagosDb {
    * una devolución por suspensión), a nombre del usuario. Con `''` también la `REEMBOLSO_FALLIDO`/`spei_manual` que dejaba la T-2.
    */
   async resolverDevolucionManual(m: EntityManager, pagoId: string, variante: string, usuarioId: string, resolucion: string): Promise<string[]> {
-    const filas: { id: string }[] = await m.query(
+    // UPDATE … RETURNING con TypeORM en Postgres da `[filas, afectadas]`.
+    const [filas]: [{ id: string }[], number] = await m.query(
       `UPDATE pagos_en_linea_alertas SET resuelta_en = now(), resuelta_por = $3, resolucion = $4
         WHERE pago_id = $1 AND resuelta_en IS NULL AND ((tipo = 'DEVOLUCION_MANUAL' AND variante = $2) OR ($2 = '' AND tipo = 'REEMBOLSO_FALLIDO' AND variante = 'spei_manual'))
         RETURNING id`,

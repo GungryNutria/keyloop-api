@@ -130,14 +130,6 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
     expect([rep.status, rep.body.resultados.dia.reembolsos ?? null, rep.body.reembolsosDelDia]).toEqual([200, null, []]);
   });
 
-  it('un pago aplicado (o que no está por devolver) es 409 PAGO_NO_POR_REEMBOLSAR', async () => {
-    const id = await t.p.pagar('dm-2');
-    await t.transferir(id);
-    expect((await t.fila(id)).estado).toBe('aplicado');
-    const r = await t.devolver('super.norte', id, { claveRastreo: 'ABC123' });
-    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'PAGO_NO_POR_REEMBOLSAR', { estado: 'aplicado' }]);
-  });
-
   it('TICKET_ANULADO: anular el ticket SPEI lleva DEVOLUCION_MANUAL por el total más los $6 y nunca /refund', async () => {
     const id = await t.p.pagar('dm-3');
     const cargo = await t.transferir(id);
@@ -185,6 +177,15 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
     await t.barrido();
     const manual = (await t.alertasDe(id)).filter((a) => a.tipo === 'DEVOLUCION_MANUAL');
     expect(manual.map((a) => [a.variante, a.detalle.aDevolverCentavos])).toEqual([['', 1_000]]);
+  });
+
+  // Al final: su ticket vigente impediría anular los de las pruebas anteriores (ANULAR_POSTERIOR_PRIMERO).
+  it('un pago aplicado (o que no está por devolver) es 409 PAGO_NO_POR_REEMBOLSAR', async () => {
+    const id = await t.p.pagar('dm-2');
+    await t.transferir(id);
+    expect((await t.fila(id)).estado).toBe('aplicado');
+    const r = await t.devolver('super.norte', id, { claveRastreo: 'ABC123' });
+    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'PAGO_NO_POR_REEMBOLSAR', { estado: 'aplicado' }]);
   });
 });
 

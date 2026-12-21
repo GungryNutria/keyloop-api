@@ -26,13 +26,14 @@ describe('migración devolución manual de SPEI (spec 025, T-3)', () => {
   const codigo = (p: Promise<unknown>) => p.then(() => null, (x: { code?: string; constraint?: string }) => [x.code, x.constraint ?? null]);
   const pago = async (medio: 'tarjeta' | 'spei') =>
     (await db.query(
-      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, expira_en, medio, cargo_servicio_centavos)
-       VALUES ($1, $2, $3, $4, $5, '{}', 36000, '2027-01-01', now(), $6, $7) RETURNING id`,
-      [empresas.innovaccess, privadas.norte, titulares.ana, randomUUID(), `k-${randomUUID()}`, medio, medio === 'spei' ? 600 : 0],
+      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, expira_en, medio, cargo_servicio_centavos, estado, motivo, cargo_id)
+       VALUES ($1, $2, $3, $4, $5, '{}', 36000, '2027-01-01', now(), $6, $7, 'por_reembolsar', 'MONTO_DISTINTO', $8) RETURNING id`,
+      [empresas.innovaccess, privadas.norte, titulares.ana, randomUUID(), `k-${randomUUID()}`, medio, medio === 'spei' ? 600 : 0, `tr${randomUUID().slice(0, 8)}`],
     )).rows[0].id as string;
   const alerta = (pagoId: string, tipo: string, detalle: object) =>
     db.query('INSERT INTO pagos_en_linea_alertas (empresa_id, privada_id, pago_id, tipo, detalle) VALUES ($1, $2, $3, $4, $5)', [empresas.innovaccess, privadas.norte, pagoId, tipo, JSON.stringify(detalle)]);
   const recibido = async (id: string) => (await db.query('SELECT recibido_centavos::int AS r FROM pagos_en_linea WHERE id = $1', [id])).rows[0].r as number | null;
+  // Sembrados ya `por_reembolsar` (no abiertos: `pagos_en_linea_abierto_titular_uq` admite uno solo por titular).
   /** Borra lo sembrado: los triggers impiden DELETE, también al superusuario; con `replica` no corren. */
   const borrar = async (ids: string[]) => {
     await db.query('BEGIN');
