@@ -156,6 +156,13 @@ export class PagoEnLineaDto {
    * Openpay) es cuándo lo detectamos, no cuándo se hizo.
    */
   reembolsadoEn!: string | null;
+  /** Spec 025, T-3: lo que llegó de la transferencia SPEI (nulo si no ha llegado o con tarjeta). */
+  recibidoCentavos!: number | null;
+  /**
+   * Spec 025, T-3 (frame 14): lo que te devolvemos por transferencia si el SPEI no se aplicó (`por_reembolsar`, o ya `reembolsado`): con
+   * `MONTO_DISTINTO`, lo que llegó; si ya no aplicaba o se anuló el ticket, el total más el cargo por servicio. Nulo en los demás casos.
+   */
+  aDevolverCentavos!: number | null;
 }
 
 /** Lo vencido que va antes de la anualidad (REQ-59). */

@@ -6,6 +6,7 @@ import { PagosTerminos1797277200000 } from '../src/db/migraciones/1797277200000-
 import { PagosAlertas1797277300000 } from '../src/db/migraciones/1797277300000-pagos-alertas';
 import { DevolucionesEnLinea1797277400000 } from '../src/db/migraciones/1797277400000-devoluciones-en-linea';
 import { PagosSpei1797277600000 } from '../src/db/migraciones/1797277600000-pagos-spei';
+import { DevolucionManual1797277800000 } from '../src/db/migraciones/1797277800000-devolucion-manual';
 import { baseAislada, idsF1 } from './arnes';
 
 /**
@@ -28,6 +29,8 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   const devoluciones = new DevolucionesEnLinea1797277400000();
   /** Spec 025: el medio, la referencia y el cargo por servicio viven en `pagos_en_linea` y `tickets`: se revierte antes que todas. */
   const spei = new PagosSpei1797277600000();
+  /** Spec 025, T-3: la devolución manual usa el `medio` de `pagos_en_linea` y extiende sus devoluciones y alertas: se revierte antes que SPEI. */
+  const manual = new DevolucionManual1797277800000();
   const { empresas, privadas, titulares } = idsF1();
 
   const estado = async () => ({
@@ -58,6 +61,7 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   const downCon = async (sembrar: () => Promise<unknown>) => {
     await db.query('BEGIN');
     try {
+      await manual.down(qr());
       await spei.down(qr());
       await devoluciones.down(qr());
       await alertas.down(qr());
@@ -102,6 +106,7 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
   it('sin datos de la pasarela, down regresa al esquema anterior y up lo deja igual que antes (idempotente)', async () => {
     await db.query('BEGIN');
     try {
+      await manual.down(qr());
       await spei.down(qr());
       await devoluciones.down(qr());
       await alertas.down(qr());

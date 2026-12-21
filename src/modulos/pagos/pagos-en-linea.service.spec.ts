@@ -156,7 +156,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       id: 'pago-1', estado: 'pendiente', medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, importeCentavos: 36000, url: URL_OK, spei: null, expiraEn: expect.any(String),
       ticketId: null, folio: null, periodo: '2027-01',
       conceptos: [{ tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 }], division: null, motivo: null, creadoEn: expect.any(String),
-      aplicadoEn: null, reembolsadoEn: null,
+      aplicadoEn: null, reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null,
     });
     expect(llamadas).toEqual([{
       medio: 'tarjeta', ordenId: 'pago-1', importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
@@ -667,7 +667,7 @@ describe('vistaDePago (T-2b)', () => {
         { tipo: 'mensual', tagId: 'g9', numero: null, unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1 },
         { tipo: 'cuota_unidad', tagId: null, numero: null, unidad: 'UNO-A-101', desdeMes: '2026-12', hastaMes: '2027-01', meses: 2 },
       ],
-      division: null, motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null,
+      division: null, motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null,
     });
     // Nada de la tarjeta ni del cargo.
     expect(Object.keys(v)).not.toEqual(expect.arrayContaining(['cargoId']));
@@ -678,5 +678,14 @@ describe('vistaDePago (T-2b)', () => {
   it('reembolsado por conflicto: el código del cobro y la fecha del reembolso; sin ticket no hay folio', () => {
     const v = vistaDePago(pago('reembolsado'), detalle({ motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', reembolsadoEn: new Date('2026-12-05T11:00:00Z'), folio: 7 }));
     expect([v.motivo, v.reembolsadoEn, v.folio, v.aplicadoEn]).toEqual(['MES_YA_PAGADO', '2026-12-05T11:00:00.000Z', null, null]);
+  });
+  it('spec 025, T-3 (frame 14): un SPEI que no se aplicó dice lo que llegó y lo que se le devuelve a mano (con los $6 si no es por el monto)', () => {
+    const spei = (estado: PagoEnLinea['estado'], recibido: number): PagoEnLinea => ({ ...pago(estado), medio: 'spei', cargoServicioCentavos: 600, urlPago: null, recibidoCentavos: recibido });
+    const ya = vistaDePago(spei('por_reembolsar', 27_600), detalle({ motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO' }));
+    expect([ya.motivo, ya.recibidoCentavos, ya.aDevolverCentavos]).toEqual(['MES_YA_PAGADO', 27_600, 27_600]);
+    const distinto = vistaDePago(spei('por_reembolsar', 10_000), detalle({ motivo: 'MONTO_DISTINTO' }));
+    expect([distinto.recibidoCentavos, distinto.aDevolverCentavos]).toEqual([10_000, 10_000]);
+    // Aplicado: nada que devolver.
+    expect(vistaDePago(spei('aplicado', 27_600), detalle()).aDevolverCentavos).toBeNull();
   });
 });

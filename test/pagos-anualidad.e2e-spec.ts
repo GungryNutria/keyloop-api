@@ -307,7 +307,11 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
       await transferir(r.body.id);
       expect(await fila(r.body.id)).toMatchObject({ estado: 'por_reembolsar', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', ticket_id: null });
       const alertas = (await p.e.admin.query('SELECT tipo, variante, detalle FROM pagos_en_linea_alertas WHERE pago_id = $1', [r.body.id])).rows;
-      expect(alertas).toEqual([{ tipo: 'REEMBOLSO_FALLIDO', variante: 'spei_manual', detalle: expect.objectContaining({ motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', importeCentavos: 36600 }) }]);
+      // T-3: DEVOLUCION_MANUAL (ya no REEMBOLSO_FALLIDO/spei_manual), por el total más los $6 (la causa no es del residente).
+      expect(alertas).toEqual([{
+        tipo: 'DEVOLUCION_MANUAL', variante: '',
+        detalle: expect.objectContaining({ motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', importeCentavos: 36600, recibidoCentavos: 36600, aDevolverCentavos: 36600 }),
+      }]);
       // El barrido tampoco manda /refund (Openpay no devuelve SPEI): lo devuelve la oficina (T-3).
       await p.e.admin.query("UPDATE pagos_en_linea SET actualizado_en = now() - interval '1 day' WHERE id = $1", [r.body.id]);
       await p.e.app.get(BarridoPagos).correr();
@@ -329,13 +333,13 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
       expect([r.status, (await fila(r.body.id)).borrador.renglones]).toEqual([201, [{ tagId: t2(), esquema: 'anual', desde: '2026-12' }]]);
       return r.body.id as string;
     };
-    /** Llega lo de `id` cuando ya no procede: por_reembolsar, alerta spei_manual, sin /refund (ni del barrido) y sin mover pagado_hasta. */
+    /** Llega lo de `id` cuando ya no procede: por_reembolsar, alerta DEVOLUCION_MANUAL, sin /refund (ni del barrido) y sin mover pagado_hasta. */
     const llegaYNoAplica = async (id: string, importeCentavos: number, pagadoEsperado: string) => {
       const reembolsos = f.reembolsos.length;
       await transferir(id);
       expect(await fila(id)).toMatchObject({ estado: 'por_reembolsar', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', ticket_id: null });
       const alertas = (await p.e.admin.query('SELECT tipo, variante, detalle FROM pagos_en_linea_alertas WHERE pago_id = $1', [id])).rows;
-      expect(alertas).toEqual([{ tipo: 'REEMBOLSO_FALLIDO', variante: 'spei_manual', detalle: expect.objectContaining({ importeCentavos }) }]);
+      expect(alertas).toEqual([{ tipo: 'DEVOLUCION_MANUAL', variante: '', detalle: expect.objectContaining({ importeCentavos, aDevolverCentavos: importeCentavos }) }]);
       await p.e.app.get(BarridoPagos).correr();
       expect([f.reembolsos.length, (await fila(id)).estado, await pagadoHasta(t2())]).toEqual([reembolsos, 'por_reembolsar', pagadoEsperado]);
     };

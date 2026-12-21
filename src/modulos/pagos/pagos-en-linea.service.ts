@@ -9,7 +9,7 @@ import { ErrorNegocio } from '../../core/errores';
 import { periodoQueVence, venceEl } from '../../core/fechas-cobranza';
 import { sumarMeses, type Fecha, type Mes } from '../../core/meses';
 import {
-  cargoServicio, esAbierto, excedeLimite, excedeTopeDelDia, importeDelPago, importePasarela, MEDIOS_PAGAR, motivoLegible, TOPES_PAGO, urlDePagoValida, VIGENCIA_PAGO_MIN,
+  aDevolverSpei, cargoServicio, esAbierto, excedeLimite, excedeTopeDelDia, importeDelPago, importePasarela, MEDIOS_PAGAR, motivoLegible, TOPES_PAGO, urlDePagoValida, VIGENCIA_PAGO_MIN,
   type MedioPago,
 } from '../../core/pago-en-linea';
 import { sonTerminosVigentes, TERMINOS_PAGO_VIGENTES } from '../../core/terminos-pago';
@@ -498,5 +498,8 @@ export function vistaDePago(p: PagoEnLinea, d: DetallePago): PagoEnLineaDto {
     expiraEn: p.expiraEn.toISOString(), ticketId: p.ticketId,
     folio: p.ticketId ? d.folio : null, periodo: d.periodo, conceptos, motivo: motivoLegible(p.estado, d.motivo), creadoEn: p.creadoEn.toISOString(),
     aplicadoEn: p.ticketId && d.aplicadoEn ? d.aplicadoEn.toISOString() : null, reembolsadoEn: d.reembolsadoEn ? d.reembolsadoEn.toISOString() : null,
+    // Spec 025, T-3 (frame 14): lo que llegó y lo que se le devuelve a mano de un SPEI que no se aplicó.
+    recibidoCentavos: p.medio === 'spei' ? (p.recibidoCentavos ?? null) : null,
+    aDevolverCentavos: aDevolverSpei({ ...p, motivo: d.motivo, recibidoCentavos: p.recibidoCentavos ?? null }),
   };
 }

@@ -12,6 +12,7 @@ import {
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb } from '../../db/pagos';
+import { aDevolverSpei, importeDelPago, varianteDevolucion, type MedioPago } from '../../core/pago-en-linea';
 import { CierreCaja, Gasto, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
@@ -564,19 +565,28 @@ export class SolicitudesService {
     // Como en `aprobarSuspension`: dentro del rol `pasarela` no hay sesión del panel.
     const { m, privadaId } = { m: this.m, privadaId: this.privadaId };
     const ids = await this.contexto.ejecutarAutorSistema(m, this.pasarela(), async () => {
-      const hechas: string[] = [];
+      const hechas: { id: string; forma: string }[] = [];
       for (const d of reparto) {
-        hechas.push(await this.pagos.insertarDevolucion(m, {
+        const r = await this.pagos.insertarDevolucion(m, {
           empresaId: s.empresaId as string, privadaId, solicitudId: sol.id, pagoId: d.pagoId, ticketId: d.ticketId, montoCentavos: d.montoCentavos,
           sugeridoCentavos: d.sugeridoCentavos, solicitadoPor: sol.solicitadaPor, autorizoPor: s.usuarioId,
-        }));
+        });
+        // Spec 025, T-3 (M7): sobre un cargo SPEI la devolución es `manual` (la base la decide por el medio): sin /refund, con su alerta
+        // para que la oficina transfiera lo aprobado (sin los $6) y registre la clave de rastreo.
+        if (r.forma === 'manual') {
+          await this.pagos.alertar(m, {
+            empresaId: s.empresaId as string, privadaId, pagoId: d.pagoId, tipo: 'DEVOLUCION_MANUAL', variante: varianteDevolucion(r.id),
+            detalle: { devolucionId: r.id, solicitudId: sol.id, ticketId: d.ticketId, motivo: 'SUSPENSION', aDevolverCentavos: d.montoCentavos },
+          });
+        }
+        hechas.push(r);
       }
       return hechas;
     });
     for (const [i, d] of reparto.entries()) {
       await this.bitacora.registrar({
         entidad: 'pago', entidadId: d.pagoId, privadaId: this.privadaId, accion: 'devolver',
-        despues: { devolucionId: ids[i], solicitudId: sol.id, ticketId: d.ticketId, montoCentavos: d.montoCentavos, sugeridoCentavos: d.sugeridoCentavos },
+        despues: { devolucionId: ids[i].id, forma: ids[i].forma, solicitudId: sol.id, ticketId: d.ticketId, montoCentavos: d.montoCentavos, sugeridoCentavos: d.sugeridoCentavos },
         motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
       });
     }
@@ -695,13 +705,27 @@ export class SolicitudesService {
    * 15 min, pasada la espera de 2 min) con su GET previo, así que nunca se duplica ni queda una transacción abierta durante el HTTP (H6).
    * La bitácora del pago la firman quien solicitó y quien autorizó.
    */
-  private async reembolsarPagoEnLinea(sol: Solicitud, ticket: Ticket, pago: { id: string; totalCentavos: number; cargoId: string | null }, pasarela: { empresaId: string; privadaId: string; autor: 'pasarela' }): Promise<void> {
+  private async reembolsarPagoEnLinea(
+    sol: Solicitud, ticket: Ticket, pago: { id: string; medio: MedioPago; totalCentavos: number; cargoServicioCentavos: number; cargoId: string | null },
+    pasarela: { empresaId: string; privadaId: string; autor: 'pasarela' },
+  ): Promise<void> {
     await this.contexto.ejecutarAutorSistema(this.m, pasarela, async () => {
-      await this.pagos.pasar(this.m, pago.id, 'no_aplica', { motivo: 'TICKET_ANULADO' });
+      const p = await this.pagos.pasar(this.m, pago.id, 'no_aplica', { motivo: 'TICKET_ANULADO' });
       await this.pagos.alertar(this.m, {
         empresaId: pasarela.empresaId, privadaId: pasarela.privadaId, pagoId: pago.id, tipo: 'TICKET_ANULADO',
         detalle: { ticketId: ticket.id, folio: Number(ticket.folio), solicitudId: sol.id, totalCentavos: pago.totalCentavos },
       });
+      // Spec 025, T-3 (ADR 0008 §6): un SPEI no vuelve por Openpay; se devuelve a mano el total más los $6 (la causa no es del residente).
+      if (pago.medio === 'spei') {
+        await this.pagos.alertar(this.m, {
+          empresaId: pasarela.empresaId, privadaId: pasarela.privadaId, pagoId: pago.id, tipo: 'DEVOLUCION_MANUAL',
+          detalle: {
+            cargoId: pago.cargoId, motivo: 'TICKET_ANULADO', ticketId: ticket.id, folio: Number(ticket.folio), totalCentavos: pago.totalCentavos, importeCentavos: importeDelPago(pago),
+            recibidoCentavos: p.recibidoCentavos ?? null,
+            aDevolverCentavos: aDevolverSpei({ ...pago, estado: 'por_reembolsar', motivo: 'TICKET_ANULADO', recibidoCentavos: p.recibidoCentavos ?? null }),
+          },
+        });
+      }
     });
     await this.bitacora.registrar({
       entidad: 'pago', entidadId: pago.id, privadaId: this.privadaId, accion: 'no_aplica', antes: { estado: 'aplicado' },
