@@ -19,7 +19,8 @@ import {
 /*
  * Spec 014, T-1a. Los números esperados salen del oráculo: el port Python del VBA `Module4` (model.py del T-0) con las
  * desviaciones de la SPEC (D-1 estado exacto al origen, D-4 winsorización, Q2 p inicial, Q3 e_1, D-6 exposición al
- * origen). Ese oráculo reproduce a model.py al decimal en X, Z, probable y WAPE cuando las desviaciones no aplican.
+ * origen). Ese oráculo reproduce a model.py al decimal en X, Z, probable y WAPE cuando las desviaciones no aplican. Desde la spec 024
+ * la anualidad vale amc tarifas sin la proporción de tarjeta: los números salen del mismo oráculo con `pTarjeta = 0`.
  * Cohortes sintéticas, sin datos del Excel. M = 2026-12, D = 10, corrida el 2026-12-15 (D + 5) y tarifa de $500.00.
  */
 
@@ -94,11 +95,13 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
 
     it('X, Z, probable, rango, error y confianza por horizonte coinciden con el oráculo', () => {
       expect(r.mes).toBe(M);
+      // Spec 024: la anualidad sin la proporción de tarjeta es otra fórmula de la D-3 ⇒ modelo 2.
+      expect(r.version).toBe(2);
       expect(r.meses.map((m) => m.mes)).toEqual(['2026-12', '2027-01', '2027-02']);
       expect(valores(r)).toEqual([
-        [1_460_000, 1_260_000, 1_252_923, 1_210_668, 1_260_000, 34, 541],
-        [151_985, 151_985, 147_643, 140_601, 151_985, 48, 486],
-        [150_003, 150_003, 145_665, 137_156, 150_003, 58, 437],
+        [1_450_000, 1_250_000, 1_242_941, 1_200_951, 1_250_000, 34, 541],
+        [151_967, 151_967, 147_625, 140_572, 151_967, 48, 486],
+        [150_003, 150_003, 145_665, 137_141, 150_003, 59, 437],
       ]);
       expect(r.parametros).toEqual({
         pGrupoDecimas: { al_corriente: 998, atraso: 900 },
@@ -125,26 +128,26 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
     it('Changed-path Z ≠ X − Y: quien paga de más en M no vuelve negativo ni distorsiona Z (D-3)', () => {
       const m = r.meses[0];
       expect(m.yCentavos).toBe(Y_MAIN);
-      expect(m.xCentavos - Y_MAIN).toBe(1_160_000);
-      expect(m.zCentavos).toBe(1_260_000);
+      expect(m.xCentavos - Y_MAIN).toBe(1_150_000);
+      expect(m.zCentavos).toBe(1_250_000);
       // Z = X menos el importe habitual de B (1 mes) y D (3 meses), no lo que pagaron.
       expect(m.xCentavos - m.zCentavos).toBe(4 * TARIFA);
     });
 
     it('estimado = Y + probable en M; en M+1 y M+2 Y es "—" (D-2, D-16)', () => {
-      expect(r.meses[0].estimadoCentavos).toBe(Y_MAIN + 1_252_923);
-      expect(r.meses[0].rangoMinCentavos).toBe(Y_MAIN + 1_210_668);
+      expect(r.meses[0].estimadoCentavos).toBe(Y_MAIN + 1_242_941);
+      expect(r.meses[0].rangoMinCentavos).toBe(Y_MAIN + 1_200_951);
       expect(r.meses.slice(1).map((m) => [m.yCentavos, m.estimadoCentavos])).toEqual([
-        [null, 147_643],
+        [null, 147_625],
         [null, 145_665],
       ]);
     });
 
     it('D-21: el estimado NO se topa en X; el invariante es probable ≤ Z ≤ X y rango_max − Y ≤ Z', () => {
       const m = r.meses[0];
-      expect(m.estimadoCentavos).toBe(1_552_923);
+      expect(m.estimadoCentavos).toBe(1_542_941);
       expect(m.estimadoCentavos).toBeGreaterThan(m.xCentavos);
-      expect(m.xCentavos).toBe(1_460_000);
+      expect(m.xCentavos).toBe(1_450_000);
       expect(m.rangoMaxCentavos - Y_MAIN).toBeLessThanOrEqual(m.zCentavos);
     });
 
@@ -172,7 +175,7 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
           { metodo: 'sin_metodo', porcentajeDecimas: 0 },
         ],
       });
-      expect(r.meses[0].reparto.map((s) => s.centavos)).toEqual([315_000, 126_000, 819_000, 0]);
+      expect(r.meses[0].reparto.map((s) => s.centavos)).toEqual([312_500, 125_000, 812_500, 0]);
       for (const m of r.meses) expect(m.reparto.reduce((s, x) => s + x.centavos, 0)).toBe(m.zCentavos);
     });
   });
@@ -246,7 +249,7 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
     expect(r.meses[0]).toMatchObject({ xCentavos: 2 * TARIFA, zCentavos: 2 * TARIFA, probableCentavos: 82_000 });
   });
 
-  it('por_unidad: 12 meses valen 12 cuotas, sin anualidad (D-8); en por_tag la anualidad vale amc + (12−amc)·pTarjeta', () => {
+  it('por_unidad: 12 meses valen 12 cuotas, sin anualidad (D-8); en por_tag la anualidad vale amc (spec 024)', () => {
     const casas = [fila('U1', '2026-11', [p('2024-12', 12), p('2025-12', 12)]), fila('U2', '2026-11', mensual('2025-06', '2026-11'))];
     const r = proyectar(entrada(casas, { modalidad: 'por_unidad' }));
     expect(valores(r)).toEqual([
@@ -254,8 +257,11 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
       [51_532, 51_532, 51_513, 51_286, 51_532, 4, 898],
       [50_003, 50_003, 49_987, 49_803, 50_003, 4, 808],
     ]);
-    // Misma cohorte por TAG: 11 + 1 · 0.1 = 11.1 meses de tarifa por la anualidad.
-    expect(proyectar(entrada(casas)).meses[0].xCentavos).toBe(Math.round(12.1 * TARIFA));
+    // Misma cohorte por TAG: la anualidad vale amc = 11 tarifas (U2, mes a mes, vale 1). Antes de la 024 valía 11 + 1 · 0.1 (pTarjeta)
+    // = 11.1 aunque la mezcla tuviera tarjeta: el discriminante es que con tarjeta en la mezcla siga valiendo 11 y con 12, 12.
+    expect(proyectar(entrada(casas)).meses[0].xCentavos).toBe(12 * TARIFA);
+    expect(proyectar(entrada(casas, { mezcla: { ytd: { tarjeta: 100_000 }, anioAnterior: {} } })).meses[0].xCentavos).toBe(12 * TARIFA);
+    expect(proyectar(entrada(casas, { anualidadMesesCobrados: 12 })).meses[0].xCentavos).toBe(13 * TARIFA);
   });
 
   it('el avance del periodo baja la probabilidad de lo que falta por cobrar en M (D-5)', () => {
@@ -287,15 +293,16 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
 
   it('arrastre anterior a 2022 (36 y 60 meses en la primera columna importada): cubre los meses reales y el patrón lo winsoriza a 12 (D-4)', () => {
     // H60 cubre mar-2022..feb-2027: nada vence en M..M+2 aunque su patrón sea 12. H36 cubre dic-2023..nov-2026 y vence en M
-    // con patrón winsorizado a 12 = anualidad (11 + 1 · 0.1 = 11.1 tarifas); sin winsorizar valdría 36 tarifas (el VBA lo
-    // descartaba y valdría 1). Oráculo: X = Z = 555,000, probable 515,749; la exposición atípica es 100 % ⇒ confianza 0.
+    // con patrón winsorizado a 12 = anualidad (amc = 11 tarifas, spec 024); sin winsorizar valdría 36 tarifas (el VBA lo
+    // descartaba y valdría 1). Oráculo (pTarjeta = 0 desde la 024): X = Z = 550,000, probable 511,103; la exposición atípica es
+    // 100 % ⇒ confianza 0.
     const H60 = fila('H60', '2027-02', [{ periodo: '2022-03', meses: 60, origen: 'importado' }]);
     const H36 = fila('H36', '2026-11', [{ periodo: '2023-12', meses: 36, origen: 'importado' }]);
     const r = proyectar(entrada([H60, H36], { historial: { arranque: '2025-01', pagos: entrada([H60, H36]).historial.pagos } }));
     expect(r.meses.map((m) => [m.xCentavos, m.zCentavos, m.probableCentavos, m.confianzaDecimas])).toEqual([
-      [555_000, 555_000, 515_749, 0],
-      [39_251, 39_251, 36_896, 0],
-      [2_355, 2_355, 2_214, 0],
+      [550_000, 550_000, 511_103, 0],
+      [38_897, 38_897, 36_563, 0],
+      [2_334, 2_334, 2_194, 0],
     ]);
     expect(r.conteos.outliers).toBe(2);
     expect(r.parametros).toMatchObject({ exposicionDecimas: 1000, arranque: '2025-01' });

@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -11,7 +12,12 @@ export class CrearTarifaDto {
   @IsInt() @Min(0) @Max(CENTAVOS_MAX) nuevoTag!: number;
   @IsInt() @Min(0) @Max(CENTAVOS_MAX) reposicion!: number;
   @IsInt() @Min(0) @Max(CENTAVOS_MAX) portaTag!: number;
-  @IsInt() @Min(1) @Max(12) anualidadMesesCobrados!: number;
+  /**
+   * Obsoleto (spec 024): se acepta y se ignora mientras la web anterior siga desplegada (la anualidad cobra 12; el mes de regalo es la
+   * promo de `PUT /promos/mes_regalo`). Se quita en la T-4.
+   */
+  @ApiPropertyOptional({ deprecated: true, minimum: 1, maximum: 12 })
+  @IsOptional() @IsInt() @Min(1) @Max(12) anualidadMesesCobrados?: number;
   /** Puntos base: 1600 = 16 %. */
   @IsInt() @Min(0) @Max(10000) ivaBp!: number;
   /** Cuota mensual por casa (spec 008, R-3). Opcional: si no viene, se copia la de la tarifa vigente (0 si no hay). */
@@ -33,7 +39,9 @@ export class TarifaDto {
   nuevoTag!: number;
   reposicion!: number;
   portaTag!: number;
-  anualidadMesesCobrados!: number;
+  /** Obsoleto (spec 024): siempre 12, para la web anterior (su formulario de precios lo exige). Se quita en la T-4; usa `GET /promos`. */
+  @ApiProperty({ deprecated: true, enum: [12] })
+  anualidadMesesCobrados!: 12;
   ivaBp!: number;
   /** Cuota mensual por casa (spec 008); 0 si la privada cobra por TAG. */
   mensualUnidad!: number;

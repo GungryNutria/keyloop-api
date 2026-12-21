@@ -24,11 +24,11 @@ const tarifaDto = (t: Tarifa): TarifaDto => ({
   nuevoTag: t.nuevoTag,
   reposicion: t.reposicion,
   portaTag: t.portaTag,
-  anualidadMesesCobrados: t.anualidadMesesCobrados,
+  anualidadMesesCobrados: 12,
   ivaBp: t.ivaBp,
   mensualUnidad: t.mensualUnidad,
 });
-const PRECIOS = ['mensualResidente', 'mensualProveedor', 'mensualPersonalEspecial', 'cicloEscolar', 'nuevoTag', 'reposicion', 'portaTag', 'anualidadMesesCobrados', 'ivaBp', 'mensualUnidad'] as const;
+const PRECIOS = ['mensualResidente', 'mensualProveedor', 'mensualPersonalEspecial', 'cicloEscolar', 'nuevoTag', 'reposicion', 'portaTag', 'ivaBp', 'mensualUnidad'] as const;
 const soloPrecios = (t: TarifaDto) => Object.fromEntries([['vigenteDesde', t.vigenteDesde], ...PRECIOS.map((k) => [k, t[k]])]);
 
 /** Precios por versión (REQ-57, REQ-94): cada cambio inserta una versión; los tickets ya emitidos no se tocan. */
@@ -68,7 +68,8 @@ export class TarifasService {
     const vigenteDesde = dto.vigenteDesde ?? (await this.hoy());
     if (!esFecha(vigenteDesde)) throw invalido('vigenteDesde', 'La fecha no es válida.');
     const anterior = await this.vigente().catch(() => null);
-    // Spec 008 (R-3, H-5): la web desplegada no manda la cuota por casa; sin ella se conserva la de la tarifa vigente.
+    // Spec 008 (R-3, H-5): la web desplegada no manda la cuota por casa; sin ella se conserva la de la tarifa vigente. Spec 024:
+    // `anualidadMesesCobrados` ya no es un precio (no está en PRECIOS): si llega, se ignora.
     const valores = Object.fromEntries(PRECIOS.map((k) => [k, k === 'mensualUnidad' ? dto.mensualUnidad ?? anterior?.mensualUnidad ?? 0 : dto[k]])) as Partial<Tarifa>;
 
     // Una versión con esa fecha que ningún ticket usó se corrige en su lugar; si ya se usó, no se toca (REQ-94).

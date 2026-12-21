@@ -14,6 +14,7 @@ import {
 } from './meses';
 import { verificarMetodoActivo } from './metodos-pago';
 import { precioMensual, rangoVigenciaEscolar, Tarifa } from './precios';
+import { MESES_ANUALIDAD, mesesCobradosAnualidad } from './promos';
 import type { EstadoAdmin, EstadoCobranza, Metodo, TipoTitular } from './tipos';
 
 export interface TagCobro {
@@ -90,6 +91,8 @@ export interface ContextoCobro {
   diaInicio: number;
   /** `privadas.dias_para_pagar` (spec 017): el corte a SUSPENDER es el día D + N. */
   diasParaPagar: number;
+  /** Spec 024: la promo del mes de regalo de la privada aplica en `hoy` (`promoVigente`). */
+  mesRegalo: boolean;
 }
 
 export interface RenglonCalculado {
@@ -239,15 +242,15 @@ function cobrarAnual(
   encadenada: Mes | null,
 ): RenglonCalculado {
   const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
-  // REQ-50: la tarjeta no tiene el mes de descuento de la anualidad; efectivo y transferencia sí. El pago en línea es con tarjeta
-  // (spec 020 F2, P2 del Chief): tampoco lo lleva.
-  const cobrados = borrador.metodo === 'tarjeta' || borrador.metodo === 'en_linea' ? 12 : tarifa.anualidadMesesCobrados;
+  // Spec 024: la anualidad cobra 12; con la promo del mes de regalo vigente, 11 en la caja (efectivo, transferencia y tarjeta). El
+  // pago en línea nunca la lleva (sustituye a REQ-50, que dejaba sin el mes de regalo a la tarjeta).
+  const cobrados = mesesCobradosAnualidad(borrador.metodo, ctx.mesRegalo);
   return {
     tipo: 'anual',
     tagId: r.tag.tagId,
     desdeMes: desde,
-    hastaMes: sumarMeses(desde, 11),
-    mesesCubiertos: 12,
+    hastaMes: sumarMeses(desde, MESES_ANUALIDAD - 1),
+    mesesCubiertos: MESES_ANUALIDAD,
     mesesCobrados: cobrados,
     cantidad: 1,
     precioUnitarioCentavos: tarifa.mensualResidente,

@@ -204,7 +204,7 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect(propias[0]).toMatchObject({ fechaCorrida: '2026-12-05', xCentavos: 27000, yCentavos: 35000, zCentavos: 18000, estimadoCentavos: r.body.privadas[0].meses[0].estimadoCentavos });
     const guardadas = (await x.db.query('SELECT parametros, mezcla FROM proyecciones_historial WHERE corrida_id = $1 ORDER BY mes_objetivo', [r.body.corridaId])).rows;
     expect(guardadas).toHaveLength(3);
-    expect(guardadas[0].parametros).toMatchObject({ version: 1, modelo: 1, mes: '2026-12', diaInicioPeriodo: 1, modalidad: 'por_tag', tarifaMensualCentavos: 9000 });
+    expect(guardadas[0].parametros).toMatchObject({ version: 1, modelo: 2, mes: '2026-12', diaInicioPeriodo: 1, modalidad: 'por_tag', tarifaMensualCentavos: 9000 });
     expect(guardadas[0].mezcla).toMatchObject({ fuente: 'ytd', ytd: { efectivo: 74500, tarjeta: 9280 } });
     for (const q of ['?desde=2027-01&hasta=2026-12', '?desde=2023-12&hasta=2026-12']) {
       const mal = await x.e.api('super.norte').get(`${V}/proyecciones/historial${q}`);
@@ -351,7 +351,7 @@ describe('proyección de ingresos por casa (spec 014, T-1b, AC-7)', () => {
     const { e, db, ticket } = x;
     const tarifa = await e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: CUOTA,
+      ivaBp: 1600, mensualUnidad: CUOTA,
     });
     expect(tarifa.status).toBe(201);
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);

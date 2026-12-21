@@ -123,6 +123,8 @@ export class RenglonVistaDto {
   hastaMes!: string | null;
   mesesCubiertos!: number | null;
   mesesCobrados!: number | null;
+  /** Spec 024: meses de regalo del renglón (cubiertos − cobrados en `anual`; 0 en los demás). La caja muestra "Promo: 1 mes de regalo". */
+  mesesRegalo!: number;
   vigenteHasta!: string | null;
   cantidad!: number;
   precioUnitarioCentavos!: number;

@@ -9,7 +9,7 @@ describe('tarifas por versión (AC-86, AC-101, AC-115)', () => {
 
   const nueva = (cambios: object = {}) => ({
     mensualResidente: 9000, mensualProveedor: 12000, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000,
-    portaTag: 3500, anualidadMesesCobrados: 10, ivaBp: 1600, ...cambios,
+    portaTag: 3500, ivaBp: 1600, ...cambios,
   });
 
   it('la vigente de Demo Norte es la de F1 y la ven todos los que cobran', async () => {
@@ -21,7 +21,7 @@ describe('tarifas por versión (AC-86, AC-101, AC-115)', () => {
 
   it('AC-86: admin.demo cambia precios; se guarda una versión nueva, la anterior queda y la bitácora tiene antes y después', async () => {
     const r = await e.api('admin.demo').post('/api/v1/tarifas', nueva());
-    expect([r.status, r.body.vigenteDesde, r.body.mensualProveedor, r.body.anualidadMesesCobrados, r.body.portaTag]).toEqual([201, '2026-12-05', 12000, 10, 3500]);
+    expect([r.status, r.body.vigenteDesde, r.body.mensualProveedor, r.body.portaTag]).toEqual([201, '2026-12-05', 12000, 3500]);
     const vigente = await e.api('caja.norte').get('/api/v1/tarifas/vigente');
     expect([vigente.body.mensualProveedor, vigente.body.portaTag]).toEqual([12000, 3500]);
 
@@ -29,7 +29,9 @@ describe('tarifas por versión (AC-86, AC-101, AC-115)', () => {
     expect(versiones.body.map((t: { vigenteDesde: string; mensualProveedor: number }) => [t.vigenteDesde, t.mensualProveedor])).toEqual([['2026-12-05', 12000], ['2026-01-01', 11500]]);
 
     const log = await e.api('super.norte').get('/api/v1/bitacora?entidad=tarifa');
-    expect(log.body.items[0]).toMatchObject({ accion: 'cambiar', usuarioId: e.ids.usuarios['admin.demo'], antes: { mensualProveedor: 11500, portaTag: 3000, anualidadMesesCobrados: 12 }, despues: { mensualProveedor: 12000, portaTag: 3500, anualidadMesesCobrados: 10 } });
+    expect(log.body.items[0]).toMatchObject({ accion: 'cambiar', usuarioId: e.ids.usuarios['admin.demo'], antes: { mensualProveedor: 11500, portaTag: 3000 }, despues: { mensualProveedor: 12000, portaTag: 3500 } });
+    // Spec 024: los meses de la anualidad ya no son un precio; la bitácora de la tarifa no los lleva.
+    expect([log.body.items[0].antes.anualidadMesesCobrados, log.body.items[0].despues.anualidadMesesCobrados]).toEqual([undefined, undefined]);
   });
 
   it('AC-86: super.norte y caja.norte no pueden cambiar ningún precio', async () => {
@@ -50,6 +52,17 @@ describe('tarifas por versión (AC-86, AC-101, AC-115)', () => {
     const otra = await e.api('admin.demo').post('/api/v1/tarifas', nueva({ mensualProveedor: 12500 }));
     expect([otra.status, otra.body.mensualProveedor]).toEqual([201, 12500]);
     expect((await e.api('admin.demo').get('/api/v1/tarifas')).body).toHaveLength(3);
+  });
+
+  it('spec 024 (h): la web anterior sigue mandando anualidadMesesCobrados: 201, se ignora y la vigente dice 12 (obsoleto)', async () => {
+    const api = e.api('admin.demo');
+    const r = await api.post('/api/v1/tarifas', nueva({ mensualProveedor: 12600, anualidadMesesCobrados: 10 }));
+    expect([r.status, r.body.mensualProveedor, r.body.anualidadMesesCobrados]).toEqual([201, 12600, 12]);
+    expect((await api.get('/api/v1/tarifas/vigente')).body.anualidadMesesCobrados).toBe(12);
+    // Lo ignorado no se valida como precio, pero un valor fuera de 1..12 sigue siendo 400 (lo mismo que validaba la web anterior).
+    expect((await api.post('/api/v1/tarifas', nueva({ anualidadMesesCobrados: 13 }))).status).toBe(400);
+    // Y no enciende la promo: el mes de regalo solo se cambia en Promos.
+    expect((await api.get('/api/v1/promos')).body.promos[0]).toMatchObject({ tipo: 'mes_regalo', activa: false });
   });
 
   it('validación: precios enteros y no negativos, fecha real', async () => {
