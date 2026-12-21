@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsDefined, IsOptional, IsUUID, Matches, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDefined, IsOptional, IsUUID, Matches, ValidateNested } from 'class-validator';
 
 /** Spec 025, T-2: a lo más tantos TAGs con anualidad en un Pagar. */
 export const MAX_TAGS_ANUAL = 50;
@@ -44,6 +44,15 @@ export class ConsultaAPagarDto {
   @ArrayMaxSize(MAX_TAGS_ANUAL)
   @IsUUID('all', { each: true })
   anual?: string[];
+
+  /**
+   * Review #102 (M1): `true` pide la vista previa sin ninguna anualidad, igual que `?anual=` vacío (un cliente como `openapi-fetch` no
+   * manda un arreglo vacío). Sin `anual` ni `sinAnual`, se sigue la selección de una división pendiente (Q-3 B). No va con `anual`.
+   */
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' || value === '1' ? true : value === 'false' || value === '0' ? false : value))
+  @IsBoolean()
+  sinAnual?: boolean;
 }
 
 /** Un concepto del pago, tal como se congeló (sin importes: lo congelado es el total). */

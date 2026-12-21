@@ -339,7 +339,8 @@ export class CobroService {
       const entrada = ref ? tags.get(ref) : undefined;
       if (!entrada) throw invalido(`renglones.${i}.tagId`, 'Indica un TAG existente (`tagId`) o uno del alta (`tagIndiceAlta`).');
       const tag = entrada.tag;
-      if (r.esquema === 'anual') return { esquema: 'anual', tag };
+      // Spec 025, T-2 (B1): el inicio congelado de la anualidad solo lo trae el borrador de un pago en línea; la caja no lo fija.
+      if (r.esquema === 'anual') return d.metodo === 'en_linea' && r.desde ? { esquema: 'anual', tag, desde: r.desde } : { esquema: 'anual', tag };
       if (r.esquema === 'ciclo') return { esquema: 'ciclo', tag, vigenteHasta: r.vigenteHasta ?? '', cicloId: r.cicloId };
       if (!r.meses) throw invalido(`renglones.${i}.meses`, 'Indica cuántos meses se pagan.');
       const desde = r.desde ?? (tag.pagadoHasta ? siguienteMes(normalizarMes(tag.pagadoHasta)) : mesHoy);

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Ip, Module, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiBasicAuth, ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse } from '@nestjs/swagger';
 import type { Config } from '../../comun/config';
+import { ErrorApi } from '../../comun/error-api';
 import { Pasarela, Permiso, Residente, SesionDeResidente, SinTransaccion } from '../../comun/decoradores';
 import { PASARELA_PAGOS, pasarelaOpenpay, type PasarelaPagos } from '../../comun/openpay';
 import type { SesionResidente } from '../../comun/sesion';
@@ -47,12 +48,16 @@ export class PagosEnLineaController {
    * cuenta), con sus renglones. Errores: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR` o `TOPE_EXCEDIDO` (por pago). Solo el `POST`
    * da `CORREO_REQUERIDO`, `PAGO_EN_CURSO`, 429 `DEMASIADOS_INTENTOS` y el tope del día de la privada.
    * Spec 025, T-2: `?anual=<id>,<id>` (los TAGs con anualidad; 422 `ANUALIDAD_NO_DISPONIBLE`); cada TAG elegible trae su `opcionAnual` y
-   * `division` dice en cuántos pagos va la selección.
+   * `division` dice en cuántos pagos va la selección. Sin `anual` sigue la selección de una división pendiente (Q-3 B); `?anual=` vacío o
+   * `?sinAnual=true` piden explícitamente ninguna anualidad (review #102, M1).
    */
   @Get('a-pagar')
   @ApiOkResponse({ type: APagarDto })
   aPagar(@SesionDeResidente() s: SesionResidente, @Query() q: ConsultaAPagarDto): Promise<APagarDto> {
-    return this.pagos.aPagar(s, q.anual);
+    if (q.sinAnual && q.anual?.length) {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'sinAnual', codigo: 'invalido', mensaje: 'No va junto con `anual`.' }] });
+    }
+    return this.pagos.aPagar(s, q.sinAnual ? [] : q.anual);
   }
 
   /**

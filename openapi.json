@@ -3730,6 +3730,14 @@
                 "format": "uuid"
               }
             }
+          },
+          {
+            "name": "sinAnual",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

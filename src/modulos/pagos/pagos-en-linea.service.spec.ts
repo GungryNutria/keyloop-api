@@ -9,6 +9,7 @@ import { Privada, Tag, Titular } from '../../db/entidades';
 import type { CambiosPago, DetallePago, NuevoPago, PagoEnLinea, PagosDb } from '../../db/pagos';
 import type { PropuestaDto, PropuestaRenglonDto } from '../cobro/cobro.dto';
 import type { CobroService } from '../cobro/cobro.service';
+import { ErrorNegocio } from '../../core/errores';
 import type { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService, vistaDePago } from './pagos-en-linea.service';
 
@@ -429,7 +430,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect([v.totalCentavos, v.cargoServicioCentavos, v.importeCentavos]).toEqual([12 * MES, 600, 12 * MES + 600]);
       const r = await servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g1', 'g2']);
       expect([r.totalCentavos, r.importeCentavos, llamadas.map((d) => d.importe)]).toEqual([12 * MES, 12 * MES + 600, ['24006.00']]);
-      expect(pagos[0].borrador).toEqual({ titularId: T.id, metodo: 'en_linea', renglones: [{ tagId: 'g1', esquema: 'anual' }] });
+      expect(pagos[0].borrador).toEqual({ titularId: T.id, metodo: 'en_linea', renglones: [{ tagId: 'g1', esquema: 'anual', desde: '2026-12' }] });
       // Q-3 B: el desglose congela además la selección completa y el lugar del pago en la división.
       expect(pagos[0].desglose).toEqual({
         version: 1, renglones: [{ tipo: 'anual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2027-11', meses: 12, importeCentavos: 12 * MES }],
@@ -474,6 +475,49 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect(await codigo(servicio().cancelar(sesion(), r.id))).toBe('409 PAGO_NO_CANCELABLE');
       // Ya no está en curso: otra llave crea otro pago.
       expect((await crear(sesion(), 'otra')).id).not.toBe(r.id);
+    });
+
+    it('cancelar (tester #102, M5): un pago aplicado, rechazado, por_reembolsar, reembolsado o expirado no se cancela: 409 sin tocarlo ni bitácora', async () => {
+      const r = await crear();
+      for (const estado of ['aplicado', 'rechazado', 'por_reembolsar', 'reembolsado', 'expirado'] as const) {
+        pagos[0].estado = estado;
+        const n = bitacora.length;
+        expect([estado, await codigo(servicio().cancelar(sesion(), r.id))]).toEqual([estado, '409 PAGO_NO_CANCELABLE']);
+        expect([pagos[0].estado, bitacora.length]).toEqual([estado, n]);
+      }
+    });
+
+    it('review #102 (M2): con la división pendiente, la selección explícita que cubre lo que falta sigue la numeración', async () => {
+      await servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g1', 'g2']);
+      pagos[0].estado = 'aplicado';
+      propuesta = { ...propuesta, renglones: [propuesta.renglones[1]] };
+      expect((await servicio().aPagar(sesion(), ['g2'])).division.map((g) => g.numero)).toEqual([2]);
+    });
+
+    it('review #102 (M4): si la caja no puede calcular la anualidad, el Pagar no se cae: no la ofrece', async () => {
+      cobro.vistaPrevia.mockImplementation((async (b: { renglones: { esquema: string }[] }) => {
+        if (b.renglones.some((r) => r.esquema === 'anual')) throw new ErrorNegocio('ESQUEMA_INVALIDO', 'no');
+        return vistaDe(b as never);
+      }) as never);
+      const v = await servicio().aPagar(sesion());
+      expect([v.totalCentavos, v.renglones.map((r) => r.opcionAnual)]).toEqual([4 * MES, [null, null]]);
+      // Otro error sí sube.
+      cobro.vistaPrevia.mockImplementation((async (b: { renglones: { esquema: string }[] }) => {
+        if (b.renglones.some((r) => r.esquema === 'anual')) throw new Error('boom');
+        return vistaDe(b as never);
+      }) as never);
+      await expect(servicio().aPagar(sesion())).rejects.toThrow('boom');
+    });
+
+    it('review #102 (M5): si el pago 1 recalculado ya no cabe en el tope, TOPE_EXCEDIDO sin fila ni cargo', async () => {
+      cobro.vistaPrevia.mockImplementation((async (b: { renglones: { tagId: string; esquema: string }[] }) => {
+        const v = await vistaDe(b as never);
+        // El pago 1 (solo la anualidad de g1) sale, recalculado, un centavo arriba del tope.
+        return b.renglones.length === 1 ? { ...v, totalCentavos: 3_000_000 - 600 + 1 } : v;
+      }) as never);
+      expect(await codigo(servicio().aPagar(sesion(), ['g1', 'g2']))).toBe('422 TOPE_EXCEDIDO');
+      expect(await codigo(servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g1', 'g2']))).toBe('422 TOPE_EXCEDIDO');
+      expect([pagos.length, llamadas.length]).toEqual([0, 0]);
     });
   });
 });

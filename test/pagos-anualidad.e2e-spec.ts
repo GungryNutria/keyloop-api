@@ -1,4 +1,5 @@
-import { CUERPO_PAGAR, entrar } from './arnes';
+import { CUERPO_PAGAR, clienteResidenteWeb, cookieResidente, entrar } from './arnes';
+import { CELULARES_F1R } from '../src/db/semillas-f1r';
 import { openpayFalso } from './openpay-falso';
 import { R, piezas } from './pagos-piezas';
 import { BarridoPagos } from '../src/modulos/pagos/barrido';
@@ -146,7 +147,7 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
     const uno = await pagar('div-1', seleccion);
     expect([uno.status, uno.body.totalCentavos, uno.body.importeCentavos, uno.body.division, f.cargos.at(-1)?.importe]).toEqual([201, 2_400_000, 2_400_600, { numero: 1, de: 2 }, '24006.00']);
     const congelado = await fila(uno.body.id);
-    expect(congelado.borrador.renglones).toEqual([{ tagId: t1(), esquema: 'anual' }]);
+    expect(congelado.borrador.renglones).toEqual([{ tagId: t1(), esquema: 'anual', desde: '2026-12' }]);
     // Q-3 B: el desglose guarda la selección completa y el lugar del pago.
     expect([congelado.desglose.anual, congelado.desglose.division]).toEqual([[...seleccion].sort(), { numero: 1, de: 2 }]);
     // Un pago abierto por titular: mientras el 1 espera, la vista previa da ese pago y otro POST lo devuelve.
@@ -162,6 +163,10 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
     // Con `?anual` explícito gana la web: vacío, sin anualidad (solo lo vencido de 10000002) y la numeración empieza de nuevo.
     const sinAnual = await p.web().get(`${R}/pagos/a-pagar?anual=`);
     expect([sinAnual.status, sinAnual.body.division?.map((g: { numero: number; anual: string[] }) => [g.numero, g.anual])]).toEqual([200, [[1, []]]]);
+    // Review #102 (M1): `?sinAnual=true` es lo mismo, para clientes que no mandan un arreglo vacío; con `anual` a la vez, 400.
+    const ninguna = await p.web().get(`${R}/pagos/a-pagar?sinAnual=true`);
+    expect([ninguna.status, ninguna.body.division?.map((g: { numero: number; anual: string[] }) => [g.numero, g.anual])]).toEqual([200, [[1, []]]]);
+    expect((await p.web().get(`${R}/pagos/a-pagar?sinAnual=true&anual=${t2()}`)).status).toBe(400);
     const dos = await pagar('div-2');
     expect([dos.status, dos.body.totalCentavos, dos.body.division, f.cargos.at(-1)?.importe]).toEqual([201, 2_800_000, { numero: 2, de: 2 }, '28006.00']);
     await transferir(dos.body.id);
@@ -272,6 +277,18 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
       expect([r.status, r.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
     });
 
+    it('review #102 (M8): Ana, con su sesión, no cancela la referencia de María: 404 y el pago sigue pendiente', async () => {
+      const r = await pagar('c-ajeno');
+      expect(r.status).toBe(201);
+      await p.e.activar(CELULARES_F1R.ana);
+      const ip = '198.51.100.61';
+      const ana = cookieResidente(await clienteResidenteWeb(p.e.app, undefined, ip).post(`${R}/sesion`, { celular: CELULARES_F1R.ana, contrasena: 'clave-nueva-123' })) as string;
+      expect(ana).toBeTruthy();
+      const c = await p.e.web(ana, ip).post(`${R}/pagos/${r.body.id}/cancelar`);
+      expect([c.status, c.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
+      expect((await fila(r.body.id)).estado).toBe('pendiente');
+    });
+
     it('la transferencia llega después de cancelar y todavía procede: se aplica', async () => {
       const r = await pagar('c-3');
       expect((await p.web().post(`${R}/pagos/${r.body.id}/cancelar`)).status).toBe(200);
@@ -296,6 +313,85 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
       await p.e.app.get(BarridoPagos).correr();
       expect([f.reembolsos.length, (await fila(r.body.id)).estado]).toEqual([reembolsos, 'por_reembolsar']);
       expect((await p.web().get(`${R}/pagos/${r.body.id}`)).body.motivo).toBe('MES_YA_PAGADO');
+    });
+  });
+
+  /**
+   * Review #102 (B1, de dinero): una transferencia tardía a una referencia de anualidad que ya no procede (cancelada o vencida, y la
+   * anualidad la pagó otro pago) no se aplica como la anualidad del año siguiente: el borrador congela el inicio de la anualidad y el
+   * cobro da MES_YA_PAGADO → `por_reembolsar` sin /refund, con alerta de devolución manual. Para discriminar, 10000002 sin vencidas
+   * (pagado hasta nov-26, caso A) y 10000001 pagado a futuro (fuera del Pagar): el pago tardío solo lleva la anualidad.
+   */
+  describe('B1: una transferencia tardía no compra la anualidad del año siguiente', () => {
+    const soloAnualT2 = () => p.e.admin.query("UPDATE tags SET pagado_hasta = CASE WHEN id = $1 THEN '2027-06-01'::date ELSE '2026-11-01'::date END, actualizado_en = now() WHERE id = ANY($2::uuid[])", [t1(), [t1(), t2()]]);
+    const anualT2 = async (llave: string) => {
+      const r = await pagar(llave, [t2()]);
+      expect([r.status, (await fila(r.body.id)).borrador.renglones]).toEqual([201, [{ tagId: t2(), esquema: 'anual', desde: '2026-12' }]]);
+      return r.body.id as string;
+    };
+    /** Llega lo de `id` cuando ya no procede: por_reembolsar, alerta spei_manual, sin /refund (ni del barrido) y sin mover pagado_hasta. */
+    const llegaYNoAplica = async (id: string, importeCentavos: number, pagadoEsperado: string) => {
+      const reembolsos = f.reembolsos.length;
+      await transferir(id);
+      expect(await fila(id)).toMatchObject({ estado: 'por_reembolsar', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', ticket_id: null });
+      const alertas = (await p.e.admin.query('SELECT tipo, variante, detalle FROM pagos_en_linea_alertas WHERE pago_id = $1', [id])).rows;
+      expect(alertas).toEqual([{ tipo: 'REEMBOLSO_FALLIDO', variante: 'spei_manual', detalle: expect.objectContaining({ importeCentavos }) }]);
+      await p.e.app.get(BarridoPagos).correr();
+      expect([f.reembolsos.length, (await fila(id)).estado, await pagadoHasta(t2())]).toEqual([reembolsos, 'por_reembolsar', pagadoEsperado]);
+    };
+
+    it('cancelo la anualidad A, pago la misma anualidad con B y luego llega A: por_reembolsar y pagado hasta nov-27', async () => {
+      await soloAnualT2();
+      const a = await anualT2('b1-a');
+      expect((await p.web().post(`${R}/pagos/${a}/cancelar`)).status).toBe(200);
+      const b = await anualT2('b1-b');
+      await transferir(b);
+      expect([(await fila(b)).estado, await pagadoHasta(t2())]).toEqual(['aplicado', '2027-11-01']);
+      await llegaYNoAplica(a, 12 * 9000 + 600, '2027-11-01');
+    });
+
+    it('anualidad → mensualidad: cancelo la anualidad, pago dic por mensualidad y llega la anualidad: no compra ene-27..dic-27', async () => {
+      await soloAnualT2();
+      const a = await anualT2('b1-c');
+      expect((await p.web().post(`${R}/pagos/${a}/cancelar`)).status).toBe(200);
+      const b = await pagar('b1-d', []);
+      expect(b.body.totalCentavos).toBe(9000);
+      await transferir(b.body.id);
+      expect(await pagadoHasta(t2())).toBe('2026-12-01');
+      await llegaYNoAplica(a, 12 * 9000 + 600, '2026-12-01');
+    });
+
+    it('mensualidad → anualidad: cancelo la mensualidad, pago la anualidad y llega la mensualidad: por_reembolsar', async () => {
+      await soloAnualT2();
+      const a = await pagar('b1-e', []);
+      expect((await p.web().post(`${R}/pagos/${a.body.id}/cancelar`)).status).toBe(200);
+      await transferir(await anualT2('b1-f'));
+      await llegaYNoAplica(a.body.id, 9000 + 600, '2027-11-01');
+    });
+
+    it('la referencia de anualidad venció (24 h), se pagó con otra y llega la vieja: por_reembolsar', async () => {
+      await soloAnualT2();
+      const a = await anualT2('b1-g');
+      await p.sinTrigger("UPDATE pagos_en_linea SET creado_en = now() - interval '30 hours', expira_en = now() - interval '6 hours' WHERE id = $1", [a]);
+      await p.e.app.get(BarridoPagos).correr();
+      expect((await fila(a)).estado).toBe('expirado');
+      await transferir(await anualT2('b1-h'));
+      await llegaYNoAplica(a, 12 * 9000 + 600, '2027-11-01');
+    });
+
+    it('el pago 2 de 2: cancelo su referencia, lo pago con otra y llega la cancelada: por_reembolsar', async () => {
+      await tarifa(200_000);
+      await p.e.admin.query("UPDATE tags SET pagado_hasta = '2026-11-01', actualizado_en = now() WHERE id = ANY($1::uuid[])", [[t1(), t2()]]);
+      const uno = await pagar('b1-1', [t1(), t2()]);
+      expect(uno.body.division).toEqual({ numero: 1, de: 2 });
+      await transferir(uno.body.id);
+      const a = await pagar('b1-2a');
+      expect([a.body.division, (await fila(a.body.id)).borrador.renglones]).toEqual([{ numero: 2, de: 2 }, [{ tagId: t2(), esquema: 'anual', desde: '2026-12' }]]);
+      expect((await p.web().post(`${R}/pagos/${a.body.id}/cancelar`)).status).toBe(200);
+      const b = await pagar('b1-2b');
+      expect(b.body.division).toEqual({ numero: 2, de: 2 });
+      await transferir(b.body.id);
+      await llegaYNoAplica(a.body.id, 2_400_600, '2027-11-01');
     });
   });
 });

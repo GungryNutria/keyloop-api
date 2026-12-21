@@ -5,6 +5,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type PasarelaPagos } from '../../comun/openpay';
 import type { SesionResidente } from '../../comun/sesion';
+import { ErrorNegocio } from '../../core/errores';
 import { periodoQueVence, venceEl } from '../../core/fechas-cobranza';
 import { sumarMeses, type Fecha, type Mes } from '../../core/meses';
 import {
@@ -126,11 +127,15 @@ export class PagosEnLineaService {
     // Con la RLS del residente, antes del contexto de sistema.
     const pendiente = porUnidad ? null : divisionPendiente(await this.db.desgloseUltimoAplicado(m, t.id, periodo));
     const anual = normalizarSeleccion(pedida ?? pendiente?.anual ?? []);
-    const previos = pendiente && mismaSeleccion(anual, pendiente.anual) ? pendiente.numero : 0;
     return this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
       const propuesta = await this.cobro.propuesta(t.id);
       const a = borradorAPagar(propuesta, periodo, 'en_linea', enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias));
       if (!a?.borrador) throw NADA_QUE_PAGAR();
+      // Q-3 B (review #102, M2): la numeración sigue si lo que queda de la selección pendiente es lo mismo que se pide (los TAGs que ya no
+      // están en el Pagar no cuentan); no sigue si la división era de anualidades y ya no queda ninguna (lo que falta se pagó en la caja).
+      const enPagar = new Set(a.borrador.renglones.map((r) => r.tagId));
+      const queda = (ids: readonly string[]) => ids.filter((x) => enPagar.has(x));
+      const previos = pendiente && mismaSeleccion(queda(anual), queda(pendiente.anual)) && (pendiente.anual.length === 0 || queda(pendiente.anual).length > 0) ? pendiente.numero : 0;
       const borrador = anual.length > 0 ? conAnualidad(a.borrador, propuesta, anual) : a.borrador;
       const vistaCompleta = await this.cobro.vistaPrevia(borrador);
       if (vistaCompleta.totalCentavos <= 0) throw NADA_QUE_PAGAR();
@@ -145,6 +150,8 @@ export class PagosEnLineaService {
         grupos = dividirPorTope(bloques, tope, cargo);
         const b1 = borradorDelGrupo(borrador, grupos[0]);
         primero = { borrador: b1, vista: await this.cobro.vistaPrevia(b1) };
+        // Review #102 (M5): el pago 1 recalculado (la misma cuenta de la caja) también tiene que caber.
+        if (importeDelPago({ totalCentavos: primero.vista.totalCentavos, cargoServicioCentavos: cargo }) > tope) throw TOPE();
       }
       return {
         borrador: primero.borrador, medio, cargoServicioCentavos: cargo, variante: a.variante, vista: primero.vista, vistaCompleta, bloques, grupos, base: a.borrador, porUnidad,
@@ -160,7 +167,15 @@ export class PagosEnLineaService {
   private async opcionesAnual(m: EntityManager, t: TitularResidente, c: APagarAhora): Promise<Map<string, OpcionAnualDto>> {
     const elegibles = elegiblesAnualidad(c.base, c.propuesta, c.porUnidad);
     if (elegibles.length === 0) return new Map();
-    const v = await this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, () => this.cobro.vistaPrevia(conAnualidad(c.base, c.propuesta, elegibles)));
+    let v: VistaPreviaDto;
+    try {
+      v = await this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, () => this.cobro.vistaPrevia(conAnualidad(c.base, c.propuesta, elegibles)));
+    } catch (e) {
+      // Review #102 (M4): la oferta nunca tumba el Pagar; si la caja no puede calcular la anualidad, no se ofrece.
+      if (!(e instanceof ErrorNegocio) && !(e instanceof ErrorApi && e.getStatus() === 422)) throw e;
+      this.log.warn(`Sin opción de anualidad para el titular ${t.id}: ${e instanceof ErrorNegocio ? e.codigo : 'ErrorApi 422'}`);
+      return new Map();
+    }
     const elegidos = new Set(c.anual);
     return new Map(
       elegibles.map((tagId) => {

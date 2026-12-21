@@ -314,7 +314,9 @@ export class PagosDb {
   /** Spec 025, T-2 (Q-3 B): el desglose del último pago aplicado del titular en el periodo (AAAA-MM), o nulo. */
   async desgloseUltimoAplicado(m: EntityManager, titularId: string, periodo: string): Promise<unknown> {
     const [f]: { desglose: unknown }[] = await m.query(
-      "SELECT desglose FROM pagos_en_linea WHERE titular_id = $1 AND periodo = $2 AND estado = 'aplicado' ORDER BY creado_en DESC LIMIT 1",
+      // Review #102 (M3): el último en aplicarse (su ticket), no el último en crearse.
+      `SELECT p.desglose FROM pagos_en_linea p JOIN tickets k ON k.id = p.ticket_id
+        WHERE p.titular_id = $1 AND p.periodo = $2 AND p.estado = 'aplicado' ORDER BY k.creado_en DESC, p.creado_en DESC LIMIT 1`,
       [titularId, `${periodo}-01`],
     );
     return f?.desglose ?? null;

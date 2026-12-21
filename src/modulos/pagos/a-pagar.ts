@@ -159,7 +159,7 @@ export function conAnualidad<M extends Metodo>(borrador: BorradorCon<M>, propues
     if (r.esquema !== 'mensual' || !r.tagId || !elegidos.has(r.tagId)) return [r];
     const a = propuesta.renglones.find((x) => x.tagId === r.tagId)?.anualidad;
     if (!a) throw ANUALIDAD_NO_DISPONIBLE({ tagId: r.tagId });
-    return [...(a.vencidas ? [{ tagId: r.tagId, esquema: 'mensual' as const, desde: a.vencidas.desde, meses: a.vencidas.meses }] : []), { tagId: r.tagId, esquema: 'anual' as const }];
+    return [...(a.vencidas ? [{ tagId: r.tagId, esquema: 'mensual' as const, desde: a.vencidas.desde, meses: a.vencidas.meses }] : []), { tagId: r.tagId, esquema: 'anual' as const, desde: a.desde }];
   });
   return { ...borrador, renglones };
 }

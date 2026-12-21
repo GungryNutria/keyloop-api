@@ -168,7 +168,7 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     expect((await fila(id)).estado).toBe('aplicado');
   });
 
-  it('el corte no suma los $6: el cierre guarda $360.00 en línea y el 012 da el cargo como renglón informativo fuera del granTotal', async () => {
+  it('AC-A9 (el corte; la Y de la proyección es de la T-4): el corte no suma los $6: el cierre guarda $360.00 en línea y el 012 da el cargo como renglón informativo fuera del granTotal', async () => {
     const DIA = '2026-12-04';
     const tz = (await p.e.admin.query('SELECT zona_horaria FROM privadas WHERE id = $1', [p.e.ids.privadas.norte])).rows[0].zona_horaria;
     await p.e.admin.query('UPDATE tickets SET creado_en = ($1::timestamp AT TIME ZONE $2) WHERE id = $3', [`${DIA} 12:00`, tz, ticket1]);

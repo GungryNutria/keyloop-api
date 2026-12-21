@@ -146,7 +146,7 @@ describe('el Pagar cobra en línea (spec 020 F2, T-2)', () => {
  * Spec 025, T-2 (§1.1 del T-0 delta): la anualidad en el Pagar. Hoy en el periodo dic-2026 (D = 1, `hoy` = 2026-12-21). La propuesta
  * sale de `proponerAnualidad` y el precio de `calcularTicket` (los del cobro, sin cambios).
  */
-describe('conAnualidad (spec 025, T-2)', () => {
+describe('AC-A1: conAnualidad (spec 025, T-2)', () => {
   const HOY = '2026-12-21';
   const ctx: ContextoCobro = {
     tarifa: TARIFA_NORTE, hoy: HOY, mesesGracia: 1, diasAviso: 7, metodosActivos: ['en_linea', 'efectivo'], topeVigenciaEscolarMeses: 12, diaInicio: 1, diasParaPagar: 0,
@@ -164,7 +164,7 @@ describe('conAnualidad (spec 025, T-2)', () => {
       metodo: b.metodo,
       renglones: b.renglones.map((r): RenglonCobro => {
         const t = tags.find((x) => x.tagId === r.tagId) as TagCobro;
-        return r.esquema === 'anual' ? { esquema: 'anual', tag: t } : { esquema: 'mensual', tag: t, desde: r.desde as string, meses: r.meses as number };
+        return r.esquema === 'anual' ? { esquema: 'anual', tag: t, desde: r.desde as string } : { esquema: 'mensual', tag: t, desde: r.desde as string, meses: r.meses as number };
       }),
     }, ctx);
   const a = tag('gA', 'tit', 'residente', '2026-11');
@@ -191,7 +191,7 @@ describe('conAnualidad (spec 025, T-2)', () => {
 
   it('caso B (pagado hasta sep-26): las vencidas oct-nov como mensualidad + la anualidad dic-26..nov-27; 14 × tarifa', () => {
     const borrador = conAnualidad(base, prop, ['gB']);
-    expect(borrador.renglones.filter((x) => x.tagId === 'gB')).toEqual([{ tagId: 'gB', esquema: 'mensual', desde: '2026-10', meses: 2 }, { tagId: 'gB', esquema: 'anual' }]);
+    expect(borrador.renglones.filter((x) => x.tagId === 'gB')).toEqual([{ tagId: 'gB', esquema: 'mensual', desde: '2026-10', meses: 2 }, { tagId: 'gB', esquema: 'anual', desde: '2026-12' }]);
     const r = ticket(borrador, [a, b, c]);
     expect(r.renglones.filter((x) => x.tagId === 'gB').map((x) => [x.tipo, x.desdeMes, x.hastaMes, x.mesesCobrados])).toEqual([['mensual', '2026-10', '2026-11', 2], ['anual', '2026-12', '2027-11', 12]]);
     expect(r.tags.find((x) => x.tagId === 'gB')?.pagadoHastaNuevo).toBe('2027-11');
@@ -207,7 +207,7 @@ describe('conAnualidad (spec 025, T-2)', () => {
     const conCasa = { ...base, cuotaCasa: { desde: P, meses: 1 } };
     expect(conAnualidad(conCasa, prop, ['gA', 'gC'])).toEqual({
       ...conCasa,
-      renglones: [{ tagId: 'gA', esquema: 'anual' }, { tagId: 'gB', esquema: 'mensual', desde: '2026-10', meses: 3 }, { tagId: 'gC', esquema: 'anual' }],
+      renglones: [{ tagId: 'gA', esquema: 'anual', desde: '2026-12' }, { tagId: 'gB', esquema: 'mensual', desde: '2026-10', meses: 3 }, { tagId: 'gC', esquema: 'anual', desde: '2027-01' }],
     });
   });
 
@@ -258,6 +258,13 @@ describe('dividirPorTope (spec 025, T-2)', () => {
     expect(piezas(dividirPorTope([bloque('1', true, 100_000, 1_440_000), bloque('2', true, 1_300_000)], TOPE, CARGO))).toEqual([
       [['1:mensual', '2:todo'], 1_400_000], [['1:anual'], 1_440_000],
     ]);
+  });
+
+  it('tester #102 (M9): un solo bloque de justo tope − cargo cabe entero; un centavo más se parte o es TOPE_EXCEDIDO', () => {
+    expect(piezas(dividirPorTope([bloque('1', true, 1_499_400)], TOPE, CARGO))).toEqual([[['1:todo'], 1_499_400]]);
+    expect(piezas(dividirPorTope([bloque('1', true, 499_400, 1_000_000)], TOPE, CARGO))).toEqual([[['1:todo'], 1_499_400]]);
+    expect(piezas(dividirPorTope([bloque('1', true, 499_401, 1_000_000)], TOPE, CARGO))).toEqual([[['1:mensual'], 499_401], [['1:anual'], 1_000_000]]);
+    tope(() => dividirPorTope([bloque('1', true, 1_499_401)], TOPE, CARGO));
   });
 
   it('si las vencidas solas (o un TAG sin anualidad, o la anualidad sola) no caben: TOPE_EXCEDIDO', () => {
