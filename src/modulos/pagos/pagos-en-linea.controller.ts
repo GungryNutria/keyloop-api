@@ -6,7 +6,7 @@ import { PASARELA_PAGOS, pasarelaOpenpay, type PasarelaPagos } from '../../comun
 import type { SesionResidente } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
 import { CobroModule } from '../cobro/cobro.controller';
-import { APagarDto, CrearPagoEnLineaDto, PagoEnLineaDto } from './pagos-en-linea.dto';
+import { APagarDto, ConsultaAPagarDto, CrearPagoEnLineaDto, PagoEnLineaDto } from './pagos-en-linea.dto';
 import { BarridoPagos } from './barrido';
 import { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService } from './pagos-en-linea.service';
@@ -29,14 +29,16 @@ export class PagosEnLineaController {
    * redirección en Openpay; la web navega a `url`. Solo con la sesión web (403 `PAGO_SOLO_WEB` con el Bearer de la app). El cuerpo lleva la
    * versión de los términos y la política de reembolsos que aceptó el residente (obligatoria; 409 `TERMINOS_DESACTUALIZADOS` si no es la
    * vigente) y queda como evidencia con el pago. Errores: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`, `CORREO_REQUERIDO`, `NADA_QUE_PAGAR` o
-   * `TOPE_EXCEDIDO` (S18: más de $5,000.00 el pago o de $20,000.00 al día en la privada; «paga en la caja»); 409 `PAGO_EN_CURSO`; 429
+   * `TOPE_EXCEDIDO` (S18: más del tope por pago o del tope del día en la privada, por medio; «paga en la caja»); 409 `PAGO_EN_CURSO`; 429
    * `DEMASIADOS_INTENTOS` (5 por hora y 10 por día por cuenta); 502 `PASARELA_FALLO`.
+   * Spec 025, T-2: `anual` (los TAGs con anualidad; 422 `ANUALIDAD_NO_DISPONIBLE`). Si la selección pasa del tope por pago, crea solo el
+   * primer pago de la división (`GET a-pagar` → `division`); `TOPE_EXCEDIDO` solo si no se puede dividir.
    */
   @Post()
   @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'La misma llave devuelve el mismo pago, sin otro cargo (hasta 100 caracteres).' })
   @ApiCreatedResponse({ type: PagoEnLineaDto })
   crear(@SesionDeResidente() s: SesionResidente, @Body() d: CrearPagoEnLineaDto, @Headers('idempotency-key') llave: string | undefined, @Ip() ip: string): Promise<PagoEnLineaDto> {
-    return this.pagos.crear(s, llave, ip, d.terminos);
+    return this.pagos.crear(s, llave, ip, d.terminos, d.anual ?? []);
   }
 
   /**
@@ -44,11 +46,25 @@ export class PagosEnLineaController {
    * titular, el `POST` devuelve ese pago con su total congelado: sale en `pagoEnCurso`, sin calcular. Si no, lo que congelaría (la misma
    * cuenta), con sus renglones. Errores: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`, `NADA_QUE_PAGAR` o `TOPE_EXCEDIDO` (por pago). Solo el `POST`
    * da `CORREO_REQUERIDO`, `PAGO_EN_CURSO`, 429 `DEMASIADOS_INTENTOS` y el tope del día de la privada.
+   * Spec 025, T-2: `?anual=<id>,<id>` (los TAGs con anualidad; 422 `ANUALIDAD_NO_DISPONIBLE`); cada TAG elegible trae su `opcionAnual` y
+   * `division` dice en cuántos pagos va la selección.
    */
   @Get('a-pagar')
   @ApiOkResponse({ type: APagarDto })
-  aPagar(@SesionDeResidente() s: SesionResidente): Promise<APagarDto> {
-    return this.pagos.aPagar(s);
+  aPagar(@SesionDeResidente() s: SesionResidente, @Query() q: ConsultaAPagarDto): Promise<APagarDto> {
+    return this.pagos.aPagar(s, q.anual ?? []);
+  }
+
+  /**
+   * Spec 025, T-2 (Q2-A): cancela la referencia de un pago propio que todavía espera el pago (`creando` o `pendiente`); queda `expirado`
+   * con motivo `CANCELADO` y deja pagar otra vez. Si la transferencia llega después, se aplica si todavía procede; si no, se devuelve a
+   * mano. Solo con la sesión web (403 `PAGO_SOLO_WEB`). Un pago ajeno o inexistente: 404; en otro estado: 409 `PAGO_NO_CANCELABLE`.
+   */
+  @Post(':id/cancelar')
+  @HttpCode(200)
+  @ApiOkResponse({ type: PagoEnLineaDto })
+  cancelar(@SesionDeResidente() s: SesionResidente, @Param('id', ParseUUIDPipe) id: string): Promise<PagoEnLineaDto> {
+    return this.pagos.cancelar(s, id);
   }
 
   /**

@@ -46,6 +46,8 @@ export interface DetallePago {
   /** AAAA-MM. */
   periodo: string;
   borrador: unknown;
+  /** Spec 025, T-2: los renglones de la vista previa congelados con el pago (nulo en los pagos de antes). */
+  desglose: unknown;
   /** El interno (`PAGO_YA_NO_APLICA:<codigo>`, `PASARELA:…`); la vista lo traduce con `motivoLegible`. */
   motivo: string | null;
   reembolsadoEn: Date | null;
@@ -67,6 +69,8 @@ export interface NuevoPago {
   cuentaId: string;
   llave: string;
   borrador: unknown;
+  /** Spec 025, T-2: va en el INSERT (el trigger `pagos_en_linea_congelado` no deja fijarlo después). */
+  desglose: unknown;
   medio: MedioPago;
   totalCentavos: number;
   cargoServicioCentavos: number;
@@ -358,9 +362,12 @@ export class PagosDb {
 
   async insertar(m: EntityManager, n: NuevoPago): Promise<PagoEnLinea> {
     const [f]: Fila[] = await m.query(
-      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, unidad_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, ip_cliente, expira_en, medio, cargo_servicio_centavos)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(mins => $11), $12, $13) RETURNING ${COLUMNAS}`,
-      [n.empresaId, n.privadaId, n.titularId, n.unidadId, n.cuentaId, n.llave, JSON.stringify(n.borrador), n.totalCentavos, `${n.periodo}-01`, n.ipCliente, n.vigenciaMin, n.medio, n.cargoServicioCentavos],
+      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, unidad_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, ip_cliente, expira_en, medio, cargo_servicio_centavos, desglose)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(mins => $11), $12, $13, $14) RETURNING ${COLUMNAS}`,
+      [
+        n.empresaId, n.privadaId, n.titularId, n.unidadId, n.cuentaId, n.llave, JSON.stringify(n.borrador), n.totalCentavos, `${n.periodo}-01`, n.ipCliente, n.vigenciaMin, n.medio,
+        n.cargoServicioCentavos, n.desglose === null || n.desglose === undefined ? null : JSON.stringify(n.desglose),
+      ],
     );
     return aPago(f);
   }
@@ -414,8 +421,8 @@ export class PagosDb {
    * sin número). Sin bloqueos.
    */
   async detalle(m: EntityManager, p: PagoEnLinea): Promise<DetallePago> {
-    const [f]: { periodo: string; borrador: unknown; motivo: string | null; reembolsado_en: Date | null; folio: string | null; aplicado_en: Date | null }[] = await m.query(
-      `SELECT to_char(p.periodo, 'YYYY-MM') AS periodo, p.borrador, p.motivo, p.reembolsado_en, k.folio::text AS folio, k.creado_en AS aplicado_en
+    const [f]: { periodo: string; borrador: unknown; desglose: unknown; motivo: string | null; reembolsado_en: Date | null; folio: string | null; aplicado_en: Date | null }[] = await m.query(
+      `SELECT to_char(p.periodo, 'YYYY-MM') AS periodo, p.borrador, p.desglose, p.motivo, p.reembolsado_en, k.folio::text AS folio, k.creado_en AS aplicado_en
        FROM pagos_en_linea p LEFT JOIN tickets k ON k.privada_id = p.privada_id AND k.id = p.ticket_id WHERE p.id = $1`,
       [p.id],
     );
@@ -424,7 +431,7 @@ export class PagosDb {
     const tags: { id: string; numero: string }[] = tagIds.length > 0 ? await m.query('SELECT id, numero FROM tags WHERE id = ANY($1::uuid[])', [tagIds]) : [];
     const [u]: { clave: string }[] = p.unidadId ? await m.query('SELECT clave FROM unidades WHERE id = $1', [p.unidadId]) : [];
     return {
-      periodo: f.periodo, borrador: f.borrador, motivo: f.motivo, reembolsadoEn: f.reembolsado_en, folio: f.folio === null ? null : Number(f.folio), aplicadoEn: f.aplicado_en,
+      periodo: f.periodo, borrador: f.borrador, desglose: f.desglose ?? null, motivo: f.motivo, reembolsadoEn: f.reembolsado_en, folio: f.folio === null ? null : Number(f.folio), aplicadoEn: f.aplicado_en,
       numeros: new Map(tags.map((t) => [t.id, t.numero])), unidadClave: u?.clave ?? null,
     };
   }

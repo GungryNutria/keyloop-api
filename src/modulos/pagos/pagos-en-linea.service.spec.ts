@@ -33,7 +33,7 @@ const LLAVE = 'llave-1';
  */
 describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   beforeAll(() => usarMedio('tarjeta'));
-  let pagos: (PagoEnLinea & { llave: string; cuenta: string; borrador?: unknown })[];
+  let pagos: (PagoEnLinea & { llave: string; cuenta: string; borrador?: unknown; desglose?: unknown })[];
   let terminos: unknown[];
   let abierta: boolean;
   let llamadas: DatosCargo[];
@@ -44,6 +44,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   let propuesta: PropuestaDto;
   let bitacora: unknown[];
   let candados: string[];
+  let modalidad: string;
 
   const tramo = async <X>(fn: () => Promise<X>): Promise<X> => {
     if (abierta) throw new Error('tramo anidado');
@@ -56,7 +57,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   };
   const m = {
     findOneBy: async (e: unknown) => (e === Titular ? { id: T.id, nombre: T.nombre, correo, unidadId: 'u-1' } : null),
-    findOneByOrFail: async (e: unknown) => (e === Privada ? { zonaHoraria: 'America/Monterrey', diaInicioPeriodo: 1, avisoVenceDias: 3, mesesGracia: 0, diasAviso: 5, diasParaPagar: 10 } : null),
+    findOneByOrFail: async (e: unknown) => (e === Privada ? { zonaHoraria: 'America/Monterrey', diaInicioPeriodo: 1, avisoVenceDias: 3, mesesGracia: 0, diasAviso: 5, diasParaPagar: 10, modalidadCobro: modalidad } : null),
     find: async (e: unknown) => (e === Tag ? [{ id: 'g1', pagadoHasta: '2026-11-01', sinCobro: false, reanudadoPeriodo: null }] : []),
   };
   const db = {
@@ -64,6 +65,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     comoPasarela: (_c: unknown, fn: (m: unknown) => Promise<unknown>) => tramo(() => fn(m)),
     pagarActivo: async () => activo,
     porId: async (_m: unknown, id: string) => pagos.find((p) => p.id === id) ?? null,
+    paraConfirmar: async (_m: unknown, id: string) => pagos.find((p) => p.id === id) ?? null,
     porLlave: async (_m: unknown, titularId: string, llave: string) => pagos.find((p) => p.titularId === titularId && p.llave === llave) ?? null,
     abiertos: async (_m: unknown, titularId: string) => pagos.filter((p) => p.titularId === titularId && ['creando', 'pendiente'].includes(p.estado)),
     candadoCuenta: async () => void candados.push(`cuenta:${abierta}`),
@@ -79,14 +81,17 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     insertar: async (_m: unknown, n: NuevoPago) => {
       const p = {
         id: `pago-${pagos.length + 1}`, empresaId: n.empresaId, privadaId: n.privadaId, titularId: n.titularId, unidadId: n.unidadId, estado: 'creando' as const, medio: n.medio,
-        totalCentavos: n.totalCentavos, cargoServicioCentavos: n.cargoServicioCentavos, cargoId: null, urlPago: null, spei: null, ticketId: null, expiraEn: new Date(Date.now() + n.vigenciaMin * 60_000), creadoEn: new Date(), llave: n.llave, cuenta: n.cuentaId, borrador: n.borrador,
+        totalCentavos: n.totalCentavos, cargoServicioCentavos: n.cargoServicioCentavos, cargoId: null, urlPago: null, spei: null, ticketId: null, expiraEn: new Date(Date.now() + n.vigenciaMin * 60_000), creadoEn: new Date(), llave: n.llave, cuenta: n.cuentaId, borrador: n.borrador, desglose: n.desglose,
       };
       pagos.push(p);
       return p;
     },
     pasar: async (_m: unknown, id: string, evento: EventoPago, c: CambiosPago = {}) => {
       const p = pagos.find((x) => x.id === id) as (typeof pagos)[number];
-      Object.assign(p, { estado: transicion(p.estado, evento), ...(c.cargoId ? { cargoId: c.cargoId } : {}), ...('urlPago' in c ? { urlPago: c.urlPago } : {}), ...(c.spei ? { spei: c.spei } : {}) });
+      Object.assign(p, {
+        estado: transicion(p.estado, evento), ...(c.cargoId ? { cargoId: c.cargoId } : {}), ...('urlPago' in c ? { urlPago: c.urlPago } : {}), ...(c.spei ? { spei: c.spei } : {}),
+        ...('motivo' in c ? { motivo: c.motivo } : {}),
+      });
       return p;
     },
     bitacora: async (_m: unknown, e: unknown) => void bitacora.push(e),
@@ -96,7 +101,8 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       terminos.push(a);
     },
     detalle: async (_m: unknown, p: PagoEnLinea): Promise<DetallePago> => ({
-      periodo: '2027-01', borrador: pagos.find((x) => x.id === p.id)?.borrador ?? {}, motivo: null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map([['g1', '10000001']]), unidadClave: null,
+      periodo: '2027-01', borrador: pagos.find((x) => x.id === p.id)?.borrador ?? {}, desglose: pagos.find((x) => x.id === p.id)?.desglose ?? null,
+      motivo: (pagos.find((x) => x.id === p.id) as { motivo?: string | null } | undefined)?.motivo ?? null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map([['g1', '10000001']]), unidadClave: null,
     }),
   };
   const contexto = { ejecutarSistema: (_m: unknown, _c: unknown, fn: () => Promise<unknown>) => fn() };
@@ -130,6 +136,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     bitacora = [];
     terminos = [];
     candados = [];
+    modalidad = 'por_tag';
     correo = 'maria@example.com';
     activo = true;
     propuesta = { titularId: T.id, nombre: T.nombre, avisos: [], renglones: [renglon('g1', 'MOROSO', '2026-11', 2)] };
@@ -306,10 +313,11 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
         variante: 'debe', periodo: '2027-01', subtotalCentavos: 27000, ivaCentavos: 0, totalCentavos: 27000, medio: 'tarjeta', cargoServicioCentavos: 0, importeCentavos: 27000, pagoEnCurso: null,
         renglones: [
           // g1 pagado hasta 2026-11 con D = 1 y N = 10: MOROSO; su último día para pagar es el anterior al corte (día D + N + 1 = 12).
-          { tipo: 'mensual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000, situacion: 'debe', estadoCobranza: 'MOROSO', fechaLimite: '2026-12-11' },
+          { tipo: 'mensual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000, situacion: 'debe', estadoCobranza: 'MOROSO', fechaLimite: '2026-12-11', pago: 1, opcionAnual: null },
           // Lo que vence: el último día que cubre lo pagado hasta 2026-12 (el día D del mes siguiente, inclusive).
-          { tipo: 'mensual', tagId: 'g2', numero: 'G2', unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000, situacion: 'por_vencer', estadoCobranza: 'AVISAR', fechaLimite: '2027-01-01' },
+          { tipo: 'mensual', tagId: 'g2', numero: 'G2', unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000, situacion: 'por_vencer', estadoCobranza: 'AVISAR', fechaLimite: '2027-01-01', pago: 1, opcionAnual: null },
         ],
+        division: [{ tagIds: ['g1', 'g2'], anual: [], cuotaCasa: false, totalCentavos: 27000, cargoServicioCentavos: 0, importeCentavos: 27000 }],
       });
     });
 
@@ -330,7 +338,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       const llamadas = cobro.vistaPrevia.mock.calls.length;
       const previa = await servicio().aPagar(sesion());
       expect(previa).toEqual({
-        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0, medio: null, cargoServicioCentavos: 0, importeCentavos: 0,
+        variante: null, periodo: '2027-01', renglones: [], subtotalCentavos: 0, ivaCentavos: 0, totalCentavos: 0, medio: null, cargoServicioCentavos: 0, importeCentavos: 0, division: [],
         pagoEnCurso: { id: pago.id, medio: 'tarjeta', totalCentavos: 9000, cargoServicioCentavos: 0, importeCentavos: 9000, expiraEn: pago.expiraEn },
       });
       const otraLlave = await crear(sesion(), 'otra-llave');
@@ -360,6 +368,79 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       config.pagosEnLinea = { modo: 'apagado', openpay: null, webhook: null, pagar: false };
       expect(await codigo(servicio().aPagar(sesion()))).toBe('422 PAGO_EN_LINEA_NO_DISPONIBLE');
       expect([pagos.length, llamadas.length]).toEqual([0, 0]);
+    });
+  });
+
+  /**
+   * Spec 025, T-2: la anualidad, la división por tope y cancelar la referencia, con SPEI. La vista previa falsa cobra $1,000.00 por mes
+   * (12 meses la anualidad, que en esta falsa arranca en 2026-12): con dos anualidades la selección pasa de $15,000.00.
+   */
+  describe('spec 025, T-2: anualidad, división y cancelar', () => {
+    const MES = 100_000;
+    const conAnual = (tagId: string, desde: string, meses: number, vencidas: { desde: string; meses: number } | null) =>
+      ({ ...renglon(tagId, 'MOROSO', desde, meses), anualidad: { vencidas, desde: '2026-12', hasta: '2027-11' } }) as PropuestaRenglonDto;
+    const vistaDe = async (b: { renglones: { tagId: string; esquema: string; desde?: string; meses?: number }[] }) => {
+      const renglones = b.renglones.map((r) =>
+        r.esquema === 'anual'
+          ? { tipo: 'anual', tagId: r.tagId, numero: r.tagId.toUpperCase(), desdeMes: '2026-12', hastaMes: '2027-11', mesesCobrados: 12, precioUnitarioCentavos: MES, importeCentavos: 12 * MES }
+          : { tipo: 'mensual', tagId: r.tagId, numero: r.tagId.toUpperCase(), desdeMes: r.desde, hastaMes: r.desde, mesesCobrados: r.meses, precioUnitarioCentavos: MES, importeCentavos: MES * (r.meses ?? 0) });
+      const total = renglones.reduce((n, r) => n + r.importeCentavos, 0);
+      return { renglones, subtotalCentavos: total, ivaCentavos: 0, totalCentavos: total };
+    };
+    beforeAll(() => usarMedio('spei'));
+    afterAll(() => usarMedio('tarjeta'));
+    beforeEach(() => {
+      cobro.vistaPrevia.mockImplementation(vistaDe as never);
+      respuesta = { ok: true, valor: { id: 'trs1', estado: 'in_progress', url: null, spei: { clabe: '646180109400423323', banco: 'STP', referencia: '1', convenio: null } } };
+      // g1 debe dic (caso A); g2 debe oct-dic (caso B).
+      propuesta = { ...propuesta, renglones: [conAnual('g1', '2026-12', 1, null), conAnual('g2', '2026-10', 3, { desde: '2026-10', meses: 2 })] };
+    });
+    afterEach(() => cobro.vistaPrevia.mockImplementation(async () => ({ totalCentavos: 36000 })));
+
+    it('privada por casa: 422 ANUALIDAD_NO_DISPONIBLE en la vista previa y en el POST, sin calcular, sin fila ni cargo', async () => {
+      modalidad = 'por_unidad';
+      expect(await codigo(servicio().aPagar(sesion(), ['g1']))).toBe('422 ANUALIDAD_NO_DISPONIBLE');
+      expect(await codigo(servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g1']))).toBe('422 ANUALIDAD_NO_DISPONIBLE');
+      expect([pagos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0]);
+      // Sin anualidad, la misma privada paga igual; y no ofrece la opción.
+      expect((await servicio().aPagar(sesion())).renglones.map((r) => r.opcionAnual)).toEqual([null, null]);
+    });
+
+    it('la vista previa ofrece la anualidad de cada TAG elegible con lo que pagaría; sin elegir, nada cambia', async () => {
+      const v = await servicio().aPagar(sesion());
+      expect(v.renglones.map((r) => [r.tagId, r.tipo, r.opcionAnual])).toEqual([
+        ['g1', 'mensual', { elegida: false, vencidas: null, desde: '2026-12', hasta: '2027-11', importeCentavos: 12 * MES }],
+        ['g2', 'mensual', { elegida: false, vencidas: { desde: '2026-10', meses: 2 }, desde: '2026-12', hasta: '2027-11', importeCentavos: 14 * MES }],
+      ]);
+      expect([v.totalCentavos, v.division]).toEqual([4 * MES, [{ tagIds: ['g1', 'g2'], anual: [], cuotaCasa: false, totalCentavos: 4 * MES, cargoServicioCentavos: 600, importeCentavos: 4 * MES + 600 }]]);
+    });
+
+    it('Q1-A: dos anualidades pasan de $15,000.00: la vista previa da 2 pagos y el POST congela solo el primero (con su desglose)', async () => {
+      const v = await servicio().aPagar(sesion(), ['g1', 'g2']);
+      expect(v.division).toEqual([
+        { tagIds: ['g1'], anual: ['g1'], cuotaCasa: false, totalCentavos: 12 * MES, cargoServicioCentavos: 600, importeCentavos: 12 * MES + 600 },
+        { tagIds: ['g2'], anual: ['g2'], cuotaCasa: false, totalCentavos: 14 * MES, cargoServicioCentavos: 600, importeCentavos: 14 * MES + 600 },
+      ]);
+      expect(v.renglones.map((r) => [r.tagId, r.tipo, r.pago, r.opcionAnual?.elegida ?? null])).toEqual([['g1', 'anual', 1, true], ['g2', 'mensual', 2, null], ['g2', 'anual', 2, true]]);
+      // Los totales de arriba son los del pago 1 (lo que crea el POST).
+      expect([v.totalCentavos, v.cargoServicioCentavos, v.importeCentavos]).toEqual([12 * MES, 600, 12 * MES + 600]);
+      const r = await servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g1', 'g2']);
+      expect([r.totalCentavos, r.importeCentavos, llamadas.map((d) => d.importe)]).toEqual([12 * MES, 12 * MES + 600, ['12006.00']]);
+      expect(pagos[0].borrador).toEqual({ titularId: T.id, metodo: 'en_linea', renglones: [{ tagId: 'g1', esquema: 'anual' }] });
+      expect(pagos[0].desglose).toEqual({ version: 1, renglones: [{ tipo: 'anual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2027-11', meses: 12, importeCentavos: 12 * MES }] });
+      expect(r.conceptos).toEqual([{ tipo: 'anual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2027-11', meses: 12 }]);
+    });
+
+    it('cancelar: solo un pago propio abierto y con la sesión web; queda expirado con motivo CANCELADO y bitácora; deja pagar otra vez', async () => {
+      const r = await crear();
+      expect(await codigo(servicio().cancelar(sesion('app'), r.id))).toBe('403 PAGO_SOLO_WEB');
+      expect(await codigo(servicio().cancelar(sesion(), 'no-existe'))).toBe('404 NO_ENCONTRADO');
+      const c = await servicio().cancelar(sesion(), r.id);
+      expect([c.estado, c.motivo, c.spei, pagos[0].estado]).toEqual(['expirado', 'CANCELADO', null, 'expirado']);
+      expect(bitacora.at(-1)).toEqual({ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: r.id, accion: 'cancelar', despues: { estadoAnterior: 'pendiente', estado: 'expirado', motivo: 'CANCELADO' } });
+      expect(await codigo(servicio().cancelar(sesion(), r.id))).toBe('409 PAGO_NO_CANCELABLE');
+      // Ya no está en curso: otra llave crea otro pago.
+      expect((await crear(sesion(), 'otra')).id).not.toBe(r.id);
     });
   });
 });
@@ -407,7 +488,7 @@ describe('PagosEnLineaService con SPEI (spec 025, T-1)', () => {
     },
     bitacora: async () => undefined,
     aceptarTerminos: async () => undefined,
-    detalle: async (): Promise<DetallePago> => ({ periodo: '2027-01', borrador: {}, motivo: null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map(), unidadClave: null }),
+    detalle: async (): Promise<DetallePago> => ({ periodo: '2027-01', borrador: {}, desglose: null, motivo: null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map(), unidadClave: null }),
   };
   const cobro = {
     propuesta: async () => ({ titularId: T.id, nombre: T.nombre, avisos: [], renglones: [renglon('g1', 'MOROSO', '2026-11', 2)] }),
@@ -494,7 +575,7 @@ describe('vistaDePago (T-2b)', () => {
     expiraEn: new Date('2026-12-05T10:30:00Z'), creadoEn: new Date('2026-12-05T10:00:00Z'),
   });
   const detalle = (d: Partial<DetallePago> = {}): DetallePago => ({
-    periodo: '2027-01', borrador: { titularId: 't', metodo: 'en_linea', renglones: [{ tagId: 'g1', esquema: 'mensual', desde: '2026-11', meses: 2 }, { tagId: 'g9', esquema: 'mensual', desde: '2027-01', meses: 1 }], cuotaCasa: { desde: '2026-12', meses: 2 } },
+    periodo: '2027-01', desglose: null, borrador: { titularId: 't', metodo: 'en_linea', renglones: [{ tagId: 'g1', esquema: 'mensual', desde: '2026-11', meses: 2 }, { tagId: 'g9', esquema: 'mensual', desde: '2027-01', meses: 1 }], cuotaCasa: { desde: '2026-12', meses: 2 } },
     motivo: null, reembolsadoEn: null, folio: null, aplicadoEn: null, numeros: new Map([['g1', '10000001']]), unidadClave: 'UNO-A-101', ...d,
   });
 

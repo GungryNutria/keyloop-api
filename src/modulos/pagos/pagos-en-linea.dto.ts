@@ -1,6 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsDefined, Matches, ValidateNested } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsDefined, IsOptional, IsUUID, Matches, ValidateNested } from 'class-validator';
+
+/** Spec 025, T-2: a lo más tantos TAGs con anualidad en un Pagar. */
+export const MAX_TAGS_ANUAL = 50;
 
 /** La versión de los términos y condiciones y la política de reembolsos que el residente aceptó en el Pagar (T-2b). */
 export class TerminosAceptadosDto {
@@ -10,25 +13,47 @@ export class TerminosAceptadosDto {
 }
 
 /**
- * El cuerpo del Pagar (spec 020 F2): solo la aceptación de los términos (obligatoria). El monto, los meses y el titular los decide el
- * servidor (lo mismo que la caja y el aviso, `borradorAPagar` + `vistaPrevia`); cualquier otro campo (`totalCentavos`, `titularId`…)
- * responde 400 VALIDACION.
+ * El cuerpo del Pagar (spec 020 F2): la aceptación de los términos (obligatoria) y, desde la spec 025 (T-2), los TAGs que pagan anualidad.
+ * El monto, los meses, el titular y la división en pagos los decide el servidor (lo mismo que la caja y el aviso, `borradorAPagar` +
+ * `vistaPrevia`); cualquier otro campo (`totalCentavos`, `titularId`…) responde 400 VALIDACION.
  */
 export class CrearPagoEnLineaDto {
   @IsDefined()
   @ValidateNested()
   @Type(() => TerminosAceptadosDto)
   terminos!: TerminosAceptadosDto;
+
+  /**
+   * Spec 025, T-2: los TAGs (ids) que pagan la anualidad en lugar de la mensualidad (lo vencido + 12 meses, sin promo). La misma selección
+   * que la vista previa (`GET a-pagar?anual=`). 422 `ANUALIDAD_NO_DISPONIBLE` en una privada que cobra por casa o con un TAG de un titular
+   * que no es residente. Si la selección pasa del tope por pago, el POST crea solo el primer pago de `division`.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_TAGS_ANUAL)
+  @IsUUID('all', { each: true })
+  anual?: string[];
+}
+
+/** Spec 025, T-2: la consulta de la vista previa del Pagar. */
+export class ConsultaAPagarDto {
+  /** Los TAGs que pagarían anualidad (`?anual=<id>,<id>` o `?anual=<id>&anual=<id>`); los mismos que `anual` del POST. */
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.split(',').map((x) => x.trim()).filter((x) => x !== '') : value))
+  @IsArray()
+  @ArrayMaxSize(MAX_TAGS_ANUAL)
+  @IsUUID('all', { each: true })
+  anual?: string[];
 }
 
 /** Un concepto del pago, tal como se congeló (sin importes: lo congelado es el total). */
 export class ConceptoPagoEnLineaDto {
-  /** `mensual`: la mensualidad de un TAG; `cuota_unidad`: la cuota de la casa. */
-  @ApiProperty({ enum: ['mensual', 'cuota_unidad'] })
-  tipo!: 'mensual' | 'cuota_unidad';
-  /** Solo en `mensual`. */
+  /** `mensual`: la mensualidad de un TAG; `anual`: su anualidad (spec 025, T-2; 12 meses); `cuota_unidad`: la cuota de la casa. */
+  @ApiProperty({ enum: ['mensual', 'anual', 'cuota_unidad'] })
+  tipo!: 'mensual' | 'anual' | 'cuota_unidad';
+  /** En `mensual` y `anual`. */
   tagId!: string | null;
-  /** Solo en `mensual`; nulo también si el TAG ya no es del titular. */
+  /** En `mensual` y `anual`; nulo también si el TAG ya no es del titular. */
   numero!: string | null;
   /** Solo en `cuota_unidad`: la clave de la casa. */
   unidad!: string | null;
@@ -89,10 +114,10 @@ export class PagoEnLineaDto {
   folio!: number | null;
   /** AAAA-MM: el periodo que vencía cuando se creó el pago. */
   periodo!: string;
-  /** Lo que paga, congelado: las mensualidades de los TAGs y la cuota de la casa, con sus meses. */
+  /** Lo que paga, congelado: las mensualidades y anualidades de los TAGs y la cuota de la casa, con sus meses. */
   conceptos!: ConceptoPagoEnLineaDto[];
   /**
-   * Por qué no se aplicó, solo en `por_reembolsar`, `reembolsado` y `rechazado` (nulo en los demás o si no se sabe):
+   * Por qué no se aplicó, solo en `por_reembolsar`, `reembolsado` y `rechazado` (nulo en los demás o si no se sabe, salvo `CANCELADO`):
    * - un código del cobro, si ya no aplicaba al confirmar: `MES_YA_PAGADO` (lo pagaste en la caja), `TOTAL_CAMBIO` (cambió la tarifa),
    *   `TAG_SUSPENDIDO`, `CASA_SUSPENDIDA`, `TITULAR_EN_BAJA`, `MODALIDAD_CAMBIO`…;
    * - `MONTO_DISTINTO` o `CARGO_DISTINTO`: lo que cobró la pasarela no corresponde al pago;
@@ -100,6 +125,7 @@ export class PagoEnLineaDto {
    * - `TICKET_ANULADO`: la oficina anuló el ticket de este pago y se devuelve a la tarjeta (T-4);
    * - `PAGO_RECHAZADO`: Openpay o el banco no cobraron; `SIN_CARGO`: el pago nunca llegó a Openpay;
    * - `OTRO`.
+   * Spec 025, T-2: `CANCELADO` en un `expirado`: el residente canceló la referencia.
    */
   motivo!: string | null;
   /** ISO 8601. */
@@ -113,12 +139,36 @@ export class PagoEnLineaDto {
   reembolsadoEn!: string | null;
 }
 
+/** Lo vencido que va antes de la anualidad (REQ-59). */
+export class VencidasAnualDto {
+  /** AAAA-MM. */
+  desde!: string;
+  meses!: number;
+}
+
+/**
+ * Spec 025, T-2: la anualidad que se le ofrece a un TAG en el Pagar (Q3-A: en cualquier TAG con su mensualidad, deba o no; solo TAGs de
+ * residente y nunca en una privada que cobra por casa). Lo vencido va antes, como mensualidades, y la anualidad cubre el periodo siguiente
+ * a lo vencido más 11. En línea cobra siempre 12 meses (sin la promo del mes de regalo).
+ */
+export class OpcionAnualDto {
+  /** Si viene en la selección (`anual`) de esta vista previa. */
+  elegida!: boolean;
+  /** Lo vencido que se paga antes de la anualidad, o nulo. */
+  vencidas!: VencidasAnualDto | null;
+  /** AAAA-MM: el primer y el último mes de la anualidad. */
+  desde!: string;
+  hasta!: string;
+  /** Lo que paga ese TAG con anualidad: lo vencido + 12 meses (sin el cargo por servicio). */
+  importeCentavos!: number;
+}
+
 /** Un renglón de lo que se pagaría en línea ahora (T-2b). */
 export class RenglonAPagarDto {
-  /** `mensual`: la mensualidad de un TAG; `cuota_unidad`: la cuota de la casa (cobro por casa). */
-  @ApiProperty({ enum: ['mensual', 'cuota_unidad'] })
-  tipo!: 'mensual' | 'cuota_unidad';
-  /** Solo en `mensual`. */
+  /** `mensual`: la mensualidad de un TAG; `anual`: su anualidad (spec 025, T-2); `cuota_unidad`: la cuota de la casa (cobro por casa). */
+  @ApiProperty({ enum: ['mensual', 'anual', 'cuota_unidad'] })
+  tipo!: 'mensual' | 'anual' | 'cuota_unidad';
+  /** En `mensual` y `anual`. */
   tagId!: string | null;
   numero!: string | null;
   /** Solo en `cuota_unidad`: la clave de la casa (`UNO-B-204`). */
@@ -126,6 +176,7 @@ export class RenglonAPagarDto {
   /** AAAA-MM. */
   desdeMes!: string;
   hastaMes!: string;
+  /** Los meses que cobra (en `anual`, 12). */
   meses!: number;
   precioUnitarioCentavos!: number;
   importeCentavos!: number;
@@ -143,6 +194,27 @@ export class RenglonAPagarDto {
    * en SUSPENDER y SIN_PAGO. En `por_vencer`, el último día que cubre lo ya pagado (el `venceEl` del periodo anterior al que vence).
    */
   fechaLimite!: string | null;
+  /** Spec 025, T-2: en qué pago de `division` va el renglón (1 = el que crea el POST). */
+  pago!: number;
+  /** Spec 025, T-2: la anualidad que se le ofrece al TAG, en su último renglón (el `anual` si ya la eligió); nula en los demás. */
+  opcionAnual!: OpcionAnualDto | null;
+}
+
+/**
+ * Spec 025, T-2 (Q1-A): un pago de la división de una selección que pasa del tope por pago. Cada uno lleva su cargo por servicio. El POST
+ * crea solo el primero; cuando se aplica, la vista previa con la misma selección ofrece el siguiente.
+ */
+export class GrupoAPagarDto {
+  /** Los TAGs con algo en este pago (un TAG que solo pasa del tope sale en dos: sus vencidas en uno y su anualidad en el siguiente). */
+  tagIds!: string[];
+  /** Los TAGs cuya anualidad va en este pago. */
+  anual!: string[];
+  /** Si la cuota de la casa va en este pago. */
+  cuotaCasa!: boolean;
+  totalCentavos!: number;
+  cargoServicioCentavos!: number;
+  /** total + cargo: lo que se transfiere en este pago. */
+  importeCentavos!: number;
 }
 
 /** El pago abierto y vigente del titular, que el `POST` devolvería (con su total congelado) en lugar de crear otro. */
@@ -195,4 +267,9 @@ export class APagarDto {
   importeCentavos!: number;
   /** El pago abierto vigente del titular, o nulo. */
   pagoEnCurso!: PagoEnCursoDto | null;
+  /**
+   * Spec 025, T-2: los pagos en que se divide la selección (uno si cabe en el tope por pago; vacío con `pagoEnCurso`). `renglones` trae
+   * toda la selección (cada uno con su `pago`); los totales y el importe de arriba son los del primero, el que crea el POST.
+   */
+  division!: GrupoAPagarDto[];
 }

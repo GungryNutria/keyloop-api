@@ -114,6 +114,8 @@ export class ConfirmacionPagos {
     const a = await this.db.comoPasarela(ctx, async (m): Promise<PagoAConfirmar | 'sin_cambio' | 'en_espera'> => {
       const p = await this.db.paraConfirmar(m, u.pagoId);
       if (!p || !porConfirmar(p, origen, evento)) return 'sin_cambio';
+      // Spec 025, T-2 (ADR 0008 §6): Openpay no devuelve un SPEI; un SPEI `por_reembolsar` espera la devolución manual (T-3), sin /refund.
+      if (p.estado === 'por_reembolsar' && p.medio === 'spei') return 'en_espera';
       // B2 (review #92): el reintento de un reembolso se decide aquí, bajo el FOR UPDATE y con la hora de la base, nunca con la foto del
       // listado del barrido: quien pasó el pago a `por_reembolsar` puede tener su /refund en vuelo, y la espera lo cubre.
       if (p.estado === 'por_reembolsar' && !tocaReembolso(p.reembolsoIntentos, p.actualizadoEn, p.ahora)) return 'en_espera';
@@ -219,6 +221,16 @@ export class ConfirmacionPagos {
               ...ctx, pagoId: id, tipo: d.motivo as 'MONTO_DISTINTO' | 'CARGO_DISTINTO',
               detalle: { cargoId: cargo.id, medio: p.medio, totalCentavos: p.totalCentavos, importeCentavos: importeDelPago(p), cobradoCentavos: cargo.importeCentavos, moneda: cargo.moneda, metodo: cargo.metodo },
             });
+          }
+          if (p.medio === 'spei') {
+            // Spec 025, T-2 (ADR 0008 §6): Openpay no devuelve un SPEI (p. ej. una transferencia a una referencia cancelada que ya no
+            // procede): sin /refund, queda `por_reembolsar` con alerta para la devolución manual de la oficina (la registra la T-3).
+            this.log.error(`ALERTA pago ${id}: el SPEI ${cargo.id} no se aplica (${d.motivo}); se devuelve a mano.`);
+            await this.db.alertar(m, {
+              ...ctx, pagoId: id, tipo: 'REEMBOLSO_FALLIDO', variante: VARIANTE_SPEI_MANUAL,
+              detalle: { cargoId: cargo.id, motivo: d.motivo, totalCentavos: p.totalCentavos, importeCentavos: importeDelPago(p), cobradoCentavos: cargo.importeCentavos },
+            });
+            return { estado: 'por_reembolsar' };
           }
           // N2: se reembolsa el cargo guardado en el pago (ya adjunto en este mismo tramo si no lo tenía).
           return { estado: 'por_reembolsar', reembolsar: p.cargoId ?? cargo.id };
@@ -418,6 +430,12 @@ export class ConfirmacionPagos {
     });
   }
 }
+
+/**
+ * Spec 025, T-2: la variante de la alerta `REEMBOLSO_FALLIDO` de un SPEI que no se aplicó: no hay `/refund` (Openpay no devuelve SPEI) y
+ * la oficina lo devuelve a mano. TODO(spec 025, T-3): pasa a la alerta `DEVOLUCION_MANUAL` (migración `1797277800000`).
+ */
+export const VARIANTE_SPEI_MANUAL = 'spei_manual';
 
 /**
  * ¿La confirmación tiene algo que hacer con este pago? `pendiente` y `expirado` siempre (el regreso y el webhook también). `creando`

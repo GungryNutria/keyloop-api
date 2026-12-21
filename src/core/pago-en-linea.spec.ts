@@ -254,6 +254,9 @@ describe('motivoLegible (T-2b)', () => {
       ['aplicado', 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', null],
       ['expirado', 'SIN_CARGO', null],
       ['creando', 'X', null],
+      // Spec 025, T-2 (Q2-A): el residente canceló la referencia; solo en `expirado` (aplicado tarde, ya no).
+      ['expirado', 'CANCELADO', 'CANCELADO'],
+      ['aplicado', 'CANCELADO', null],
     ];
     for (const [estado, motivo, esperado] of casos) expect([estado, motivo, motivoLegible(estado, motivo)]).toEqual([estado, motivo, esperado]);
   });

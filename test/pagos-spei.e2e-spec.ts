@@ -59,8 +59,16 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     expect(enviado).toMatchObject({ medio: 'spei', ordenId: pago1, importe: '366.00' });
     expect(Math.abs((enviado?.venceEn?.getTime() ?? 0) - new Date(r.body.expiraEn).getTime())).toBeLessThan(1000);
     expect(cargo).toMatchObject({ metodo: 'bank_account', importeCentavos: 36600, estado: 'in_progress' });
+    // Spec 025, T-2: el desglose (los renglones de la vista previa) se congela en el INSERT.
     expect(await fila(pago1)).toMatchObject({
-      estado: 'pendiente', medio: 'spei', total: 36000, cargo: 600, desglose: null, url_pago: null, cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP',
+      estado: 'pendiente', medio: 'spei', total: 36000, cargo: 600, url_pago: null,
+      desglose: {
+        version: 1,
+        renglones: [
+          { tipo: 'mensual', numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1, importeCentavos: 9000 },
+          { tipo: 'mensual', numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-12', meses: 3, importeCentavos: 27000 },
+        ],
+      }, cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP',
       spei_referencia: ref.referencia, spei_convenio: ref.convenio, horas: 24,
     });
     // La bitácora del intento lleva el medio y el cargo.
