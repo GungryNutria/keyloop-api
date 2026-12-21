@@ -105,7 +105,7 @@ export function excedeLimite(enHora: number, enDia: number): boolean {
  */
 export const TOPES_PAGO: Record<MedioPago, { porPago: number; porDiaPrivada: number }> = {
   tarjeta: { porPago: 500_000, porDiaPrivada: 2_000_000 },
-  spei: { porPago: 1_500_000, porDiaPrivada: 6_000_000 },
+  spei: { porPago: 3_000_000, porDiaPrivada: 12_000_000 }, // spec 025, T-2 (Chief, mockups T-6): antes $15,000.00 y $60,000.00
 };
 
 /** S18: ¿el pago pasa el tope por pago de su medio? `importeCentavos`: cuotas + cargo. Justo en el tope, no. */
@@ -240,13 +240,15 @@ const MOTIVOS_PROPIOS = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSADO_FUERA'
 
 /**
  * T-2b: por qué un pago no se aplicó, como código legible para el residente, a partir de `pagos_en_linea.motivo` (interno). Solo en
- * `por_reembolsar`, `reembolsado` y `rechazado`; nulo en los demás estados o sin motivo:
+ * `por_reembolsar`, `reembolsado` y `rechazado` (y `CANCELADO` en un `expirado`, spec 025 T-2); nulo en los demás estados o sin motivo:
  * - `PAGO_YA_NO_APLICA:<codigo>` (el cobro ya no aplicaba al confirmar) → `<codigo>` (`MES_YA_PAGADO`, `TOTAL_CAMBIO`, `TAG_SUSPENDIDO`…);
  * - `MONTO_DISTINTO`, `CARGO_DISTINTO`, `REEMBOLSADO_FUERA`, `SIN_CARGO` y `TICKET_ANULADO` (T-4, Q4: la oficina anuló su ticket) → el mismo;
  * - `PASARELA:<detalle>` (Openpay o el banco no cobraron) → `PAGO_RECHAZADO`, sin el detalle técnico;
  * - cualquier otro → `OTRO`.
  */
 export function motivoLegible(estado: EstadoPago, motivo: string | null): string | null {
+  // Spec 025, T-2 (Q2-A): la referencia que canceló el residente.
+  if (estado === 'expirado' && motivo === 'CANCELADO') return 'CANCELADO';
   if (motivo === null || !['por_reembolsar', 'reembolsado', 'rechazado'].includes(estado)) return null;
   const conflicto = /^PAGO_YA_NO_APLICA:([A-Z][A-Z0-9_]{0,59})$/.exec(motivo);
   if (conflicto) return conflicto[1];

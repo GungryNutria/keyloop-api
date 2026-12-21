@@ -74,24 +74,24 @@ describe('pago en línea: límites (Q11) e importe', () => {
 });
 
 describe('pago en línea: topes (S18, decisión del Chief; spec 025 por medio)', () => {
-  it('tarjeta: $5,000.00 por pago y $20,000.00 al día por privada; SPEI: $15,000.00 y $60,000.00', () => {
-    expect(TOPES_PAGO).toEqual({ tarjeta: { porPago: 500000, porDiaPrivada: 2000000 }, spei: { porPago: 1500000, porDiaPrivada: 6000000 } });
+  it('tarjeta: $5,000.00 por pago y $20,000.00 al día por privada; SPEI: $30,000.00 y $120,000.00 (spec 025, T-2)', () => {
+    expect(TOPES_PAGO).toEqual({ tarjeta: { porPago: 500000, porDiaPrivada: 2000000 }, spei: { porPago: 3000000, porDiaPrivada: 12000000 } });
   });
 
   it('por pago: justo en el tope pasa; un centavo arriba, no', () => {
     expect([excedeTopePorPago('tarjeta', 1), excedeTopePorPago('tarjeta', 500000), excedeTopePorPago('tarjeta', 500001)]).toEqual([false, false, true]);
-    expect([excedeTopePorPago('spei', 500001), excedeTopePorPago('spei', 1500000), excedeTopePorPago('spei', 1500001)]).toEqual([false, false, true]);
+    expect([excedeTopePorPago('spei', 500001), excedeTopePorPago('spei', 3000000), excedeTopePorPago('spei', 3000001)]).toEqual([false, false, true]);
   });
 
   it('al día por privada: lo ya cobrado más este pago; justo en el tope pasa, un centavo arriba no', () => {
     expect([excedeTopeDelDia('tarjeta', 0, 500000), excedeTopeDelDia('tarjeta', 1500000, 500000), excedeTopeDelDia('tarjeta', 1500001, 500000), excedeTopeDelDia('tarjeta', 2000000, 1)]).toEqual([false, false, true, true]);
-    expect([excedeTopeDelDia('spei', 4500000, 1500000), excedeTopeDelDia('spei', 4500001, 1500000), excedeTopeDelDia('spei', 6000000, 1)]).toEqual([false, true, true]);
+    expect([excedeTopeDelDia('spei', 9000000, 3000000), excedeTopeDelDia('spei', 9000001, 3000000), excedeTopeDelDia('spei', 12000000, 1)]).toEqual([false, true, true]);
   });
 
-  it('H6: el tope se mide sobre el importe (cuotas + cargo): $14,994.00 de cuotas pasa con el cargo; $14,994.01 ya no', () => {
+  it('H6: el tope se mide sobre el importe (cuotas + cargo): $29,994.00 de cuotas pasa con el cargo; $29,994.01 ya no', () => {
     const importe = (cuotas: number) => importeDelPago({ totalCentavos: cuotas, cargoServicioCentavos: cargoServicio('spei') });
-    expect([excedeTopePorPago('spei', importe(1499400)), excedeTopePorPago('spei', importe(1499401))]).toEqual([false, true]);
-    expect(excedeTopeDelDia('spei', 6000000 - importe(1499400), importe(1499401))).toBe(true);
+    expect([excedeTopePorPago('spei', importe(2999400)), excedeTopePorPago('spei', importe(2999401))]).toEqual([false, true]);
+    expect(excedeTopeDelDia('spei', 12000000 - importe(2999400), importe(2999401))).toBe(true);
   });
 });
 
@@ -254,6 +254,9 @@ describe('motivoLegible (T-2b)', () => {
       ['aplicado', 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', null],
       ['expirado', 'SIN_CARGO', null],
       ['creando', 'X', null],
+      // Spec 025, T-2 (Q2-A): el residente canceló la referencia; solo en `expirado` (aplicado tarde, ya no).
+      ['expirado', 'CANCELADO', 'CANCELADO'],
+      ['aplicado', 'CANCELADO', null],
     ];
     for (const [estado, motivo, esperado] of casos) expect([estado, motivo, motivoLegible(estado, motivo)]).toEqual([estado, motivo, esperado]);
   });

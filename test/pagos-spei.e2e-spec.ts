@@ -52,15 +52,26 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     const ref = referenciaSandbox(cargo.id);
     expect(r.body).toMatchObject({
       estado: 'pendiente', medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, importeCentavos: 36600, url: null,
-      spei: { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: r.body.expiraEn, importeCentavos: 36600 },
+      spei: { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: r.body.expiraEn, importeCentavos: 36600, convenio: ref.convenio },
+      division: null,
     });
     expect(Math.abs(new Date(r.body.expiraEn).getTime() - Date.now() - 24 * 3_600_000)).toBeLessThan(60_000);
     const enviado = f.cargos.at(-1);
     expect(enviado).toMatchObject({ medio: 'spei', ordenId: pago1, importe: '366.00' });
     expect(Math.abs((enviado?.venceEn?.getTime() ?? 0) - new Date(r.body.expiraEn).getTime())).toBeLessThan(1000);
     expect(cargo).toMatchObject({ metodo: 'bank_account', importeCentavos: 36600, estado: 'in_progress' });
+    // Spec 025, T-2: el desglose (los renglones de la vista previa) se congela en el INSERT.
     expect(await fila(pago1)).toMatchObject({
-      estado: 'pendiente', medio: 'spei', total: 36000, cargo: 600, desglose: null, url_pago: null, cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP',
+      estado: 'pendiente', medio: 'spei', total: 36000, cargo: 600, url_pago: null,
+      desglose: {
+        version: 1,
+        renglones: [
+          { tipo: 'mensual', numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1, importeCentavos: 9000 },
+          { tipo: 'mensual', numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-12', meses: 3, importeCentavos: 27000 },
+        ],
+        // Q-3 B: sin anualidad ni división (un solo pago).
+        anual: [], division: { numero: 1, de: 1 },
+      }, cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP',
       spei_referencia: ref.referencia, spei_convenio: ref.convenio, horas: 24,
     });
     // La bitácora del intento lleva el medio y el cargo.
@@ -133,7 +144,7 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     expect(await fila(id)).toMatchObject({ estado: 'pendiente', cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP', spei_referencia: ref.referencia, motivo: null });
     // El residente ya tiene a dónde transferir (con el código anterior, `spei: null` durante las 24 h de la referencia).
     const vista = await p.web().get(`${R}/pagos/${id}`);
-    expect([vista.status, vista.body.estado, vista.body.spei]).toEqual([200, 'pendiente', { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: vista.body.expiraEn, importeCentavos: 36600 }]);
+    expect([vista.status, vista.body.estado, vista.body.spei]).toEqual([200, 'pendiente', { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: vista.body.expiraEn, importeCentavos: 36600, convenio: ref.convenio }]);
   });
 
   it('referencia de 24 h y barrido de 96 h: vencida sin pago pasa a expirado; si llega la transferencia dentro de la ventana, se aplica', async () => {
@@ -157,7 +168,7 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     expect((await fila(id)).estado).toBe('aplicado');
   });
 
-  it('el corte no suma los $6: el cierre guarda $360.00 en línea y el 012 da el cargo como renglón informativo fuera del granTotal', async () => {
+  it('AC-A9 (el corte; la Y de la proyección es de la T-4): el corte no suma los $6: el cierre guarda $360.00 en línea y el 012 da el cargo como renglón informativo fuera del granTotal', async () => {
     const DIA = '2026-12-04';
     const tz = (await p.e.admin.query('SELECT zona_horaria FROM privadas WHERE id = $1', [p.e.ids.privadas.norte])).rows[0].zona_horaria;
     await p.e.admin.query('UPDATE tickets SET creado_en = ($1::timestamp AT TIME ZONE $2) WHERE id = $3', [`${DIA} 12:00`, tz, ticket1]);

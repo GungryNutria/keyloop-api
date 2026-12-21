@@ -257,6 +257,27 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     expect([u.cobro.crear.mock.calls.length, u.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'MONTO_DISTINTO' }]]);
   });
 
+  it('spec 025, T-2 (discriminante): un SPEI que ya no aplica (p. ej. a una referencia cancelada) queda por_reembolsar SIN /refund, con alerta de devolución manual', async () => {
+    // Cancelado por el residente: `expirado`. Llega la transferencia y la caja ya cobró el mes.
+    const t = armar({ estado: 'expirado', medio: 'spei', cargoServicioCentavos: 600 });
+    t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36600 }));
+    t.cobro.crear.mockRejectedValue(new ErrorNegocio('MES_YA_PAGADO', 'ya pagado en caja'));
+    expect(await t.s.confirmar(ctxPago, 'webhook')).toBe('por_reembolsar');
+    expect(t.eventos).toEqual([['no_aplica', { motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO' }]]);
+    expect(t.f.reembolsos).toEqual([]);
+    expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([
+      { empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'REEMBOLSO_FALLIDO', variante: 'spei_manual', detalle: { cargoId: 'tr1', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', totalCentavos: 36000, importeCentavos: 36600, cobradoCentavos: 36600 } },
+    ]);
+    // Si todavía procede, se aplica aunque esté cancelado.
+    const u = armar({ estado: 'expirado', medio: 'spei', cargoServicioCentavos: 600 });
+    u.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36600 }));
+    expect(await u.s.confirmar(ctxPago, 'webhook')).toBe('aplicado');
+    // Y el barrido nunca reintenta un /refund de un SPEI por reembolsar (ni lo consulta).
+    const v = armar({ estado: 'por_reembolsar', medio: 'spei', cargoServicioCentavos: 600, actualizadoEn: new Date(0) });
+    expect(await v.s.confirmar(ctxPago, 'barrido')).toBe('en_espera');
+    expect([v.orden, v.f.reembolsos]).toEqual([[], []]);
+  });
+
   it('T-2b: con el Pagar apagado (`pagar = false`, producción con términos en borrador) se consulta y se aplica igual, y un conflicto se reembolsa', async () => {
     const t = armar({ estado: 'pendiente' }, SIN_PAGAR);
     t.f.remotos.set('tr1', cargoRemoto());

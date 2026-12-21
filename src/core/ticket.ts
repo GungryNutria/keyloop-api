@@ -47,7 +47,12 @@ export interface CuotaCasa {
  */
 export type RenglonCobro =
   | { esquema: 'mensual'; tag: TagCobro; desde: Mes; meses: number }
-  | { esquema: 'anual'; tag: TagCobro }
+  /**
+   * Spec 025, T-2 (review #102, B1): `desde`, solo en el borrador congelado de un pago en línea: el primer mes de la anualidad que vio y
+   * pagó el residente. Con él la anualidad empieza ahí y debe seguir a lo pagado (o a sus vencidas): si otro pago ya la cubrió,
+   * `MES_YA_PAGADO` (la transferencia tardía no se aplica como la anualidad del año siguiente). Sin él (la caja), `inicioAnualidad`.
+   */
+  | { esquema: 'anual'; tag: TagCobro; desde?: Mes }
   | { esquema: 'ciclo'; tag: TagCobro; vigenteHasta: Fecha; cicloId?: string };
 
 export type TipoExtra = 'nuevo_tag' | 'reposicion' | 'porta_tag';
@@ -241,7 +246,13 @@ function cobrarAnual(
   borrador: BorradorTicket,
   encadenada: Mes | null,
 ): RenglonCalculado {
-  const desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
+  let desde: Mes;
+  if (r.desde === undefined) {
+    desde = inicioAnualidad(r.tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
+  } else {
+    verificarConsecutivo(encadenada ?? r.tag.pagadoHasta, r.desde, { tagId: r.tag.tagId });
+    desde = normalizarMes(r.desde);
+  }
   // Spec 024: la anualidad cobra 12; con la promo del mes de regalo vigente, 11 en la caja (efectivo, transferencia y tarjeta). El
   // pago en línea nunca la lleva (sustituye a REQ-50, que dejaba sin el mes de regalo a la tarjeta).
   const cobrados = mesesCobradosAnualidad(borrador.metodo, ctx.mesRegalo);

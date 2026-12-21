@@ -50,6 +50,11 @@ export function piezas(f: Falso, medio: MedioPago = 'tarjeta') {
       };
     },
     web: () => e.web(maria, IP),
+    /** Spec 025, T-2: vuelve a iniciar la sesión web de María (p. ej. después de que la API la cerró por quedarse sin titulares). */
+    async reentrar() {
+      const r = await clienteResidenteWeb(e.app, undefined, IP).post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R });
+      maria = cookieResidente(r) as string;
+    },
     /** Pagar de María (cierra antes sus abiertos, le devuelve su adeudo original y libera el límite por hora); devuelve el id del pago. */
     async pagar(llave: string): Promise<string> {
       await e.admin.query("UPDATE pagos_en_linea SET estado = 'rechazado', actualizado_en = now() WHERE titular_id = $1 AND estado IN ('creando', 'pendiente')", [e.ids.titulares.maria]);

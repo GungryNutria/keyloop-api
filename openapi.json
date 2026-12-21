@@ -3718,7 +3718,28 @@
     "/api/v1/residente/pagos/a-pagar": {
       "get": {
         "operationId": "PagosEnLineaController_aPagar_v1",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "anual",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "sinAnual",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -3726,6 +3747,41 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/APagarDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "PagosEnLinea"
+        ]
+      }
+    },
+    "/api/v1/residente/pagos/{id}/cancelar": {
+      "post": {
+        "operationId": "PagosEnLineaController_cancelar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagoEnLineaDto"
                 }
               }
             }
@@ -6564,9 +6620,9 @@
           "motivo": {
             "type": "string",
             "enum": [
+              "CANCELADO",
               "SUSPENDIDO",
               "SIN_COBRO",
-              "CANCELADO",
               "PENDIENTE_ACTIVAR",
               "CUBIERTO_POR_CASA"
             ]
@@ -12079,6 +12135,13 @@
         "properties": {
           "terminos": {
             "$ref": "#/components/schemas/TerminosAceptadosDto"
+          },
+          "anual": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         },
         "required": [
@@ -12104,6 +12167,10 @@
           },
           "importeCentavos": {
             "type": "number"
+          },
+          "convenio": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -12111,7 +12178,8 @@
           "banco",
           "referencia",
           "venceEn",
-          "importeCentavos"
+          "importeCentavos",
+          "convenio"
         ]
       },
       "ConceptoPagoEnLineaDto": {
@@ -12120,6 +12188,7 @@
           "tipo": {
             "enum": [
               "mensual",
+              "anual",
               "cuota_unidad"
             ],
             "type": "string"
@@ -12154,6 +12223,21 @@
           "desdeMes",
           "hastaMes",
           "meses"
+        ]
+      },
+      "DivisionPagoDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "number"
+          },
+          "de": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "numero",
+          "de"
         ]
       },
       "PagoEnLineaDto": {
@@ -12223,6 +12307,15 @@
               "$ref": "#/components/schemas/ConceptoPagoEnLineaDto"
             }
           },
+          "division": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DivisionPagoDto"
+              }
+            ]
+          },
           "motivo": {
             "type": "string",
             "nullable": true
@@ -12253,10 +12346,63 @@
           "folio",
           "periodo",
           "conceptos",
+          "division",
           "motivo",
           "creadoEn",
           "aplicadoEn",
           "reembolsadoEn"
+        ]
+      },
+      "VencidasAnualDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "meses": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "desde",
+          "meses"
+        ]
+      },
+      "OpcionAnualDto": {
+        "type": "object",
+        "properties": {
+          "elegida": {
+            "type": "boolean"
+          },
+          "vencidas": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VencidasAnualDto"
+              }
+            ]
+          },
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          },
+          "importeCentavos": {
+            "type": "number"
+          },
+          "vencidasCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "elegida",
+          "vencidas",
+          "desde",
+          "hasta",
+          "importeCentavos",
+          "vencidasCentavos"
         ]
       },
       "RenglonAPagarDto": {
@@ -12265,6 +12411,7 @@
           "tipo": {
             "enum": [
               "mensual",
+              "anual",
               "cuota_unidad"
             ],
             "type": "string"
@@ -12316,6 +12463,18 @@
           "fechaLimite": {
             "type": "string",
             "nullable": true
+          },
+          "pago": {
+            "type": "number"
+          },
+          "opcionAnual": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OpcionAnualDto"
+              }
+            ]
           }
         },
         "required": [
@@ -12330,7 +12489,9 @@
           "meses",
           "precioUnitarioCentavos",
           "importeCentavos",
-          "fechaLimite"
+          "fechaLimite",
+          "pago",
+          "opcionAnual"
         ]
       },
       "PagoEnCursoDto": {
@@ -12366,6 +12527,47 @@
           "cargoServicioCentavos",
           "importeCentavos",
           "expiraEn"
+        ]
+      },
+      "GrupoAPagarDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "number"
+          },
+          "tagIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "anual": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cuotaCasa": {
+            "type": "boolean"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "cargoServicioCentavos": {
+            "type": "number"
+          },
+          "importeCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "numero",
+          "tagIds",
+          "anual",
+          "cuotaCasa",
+          "totalCentavos",
+          "cargoServicioCentavos",
+          "importeCentavos"
         ]
       },
       "APagarDto": {
@@ -12420,6 +12622,12 @@
                 "$ref": "#/components/schemas/PagoEnCursoDto"
               }
             ]
+          },
+          "division": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrupoAPagarDto"
+            }
           }
         },
         "required": [
@@ -12432,7 +12640,8 @@
           "totalCentavos",
           "cargoServicioCentavos",
           "importeCentavos",
-          "pagoEnCurso"
+          "pagoEnCurso",
+          "division"
         ]
       },
       "EstadoBarridoDto": {
