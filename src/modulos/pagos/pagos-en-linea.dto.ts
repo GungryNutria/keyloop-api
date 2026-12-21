@@ -78,6 +78,14 @@ export class ReferenciaSpeiDto {
   venceEn!: string;
   /** Lo que hay que transferir, exacto: el total más el cargo por servicio. Un monto distinto no se aplica y se devuelve. */
   importeCentavos!: number;
+  /** Spec 025, T-2 (Q-2): el convenio para pagar como servicio (BBVA), si Openpay lo da; nulo si no. */
+  convenio!: string | null;
+}
+
+/** Spec 025, T-2 (Q-3 B): el lugar de un pago en su división por tope (`numero` de `de`). */
+export class DivisionPagoDto {
+  numero!: number;
+  de!: number;
 }
 
 /** Un pago en línea del residente. Nunca trae datos de la tarjeta. */
@@ -116,6 +124,8 @@ export class PagoEnLineaDto {
   periodo!: string;
   /** Lo que paga, congelado: las mensualidades y anualidades de los TAGs y la cuota de la casa, con sus meses. */
   conceptos!: ConceptoPagoEnLineaDto[];
+  /** Spec 025, T-2 (Q-3 B): si la selección se dividió por el tope, qué pago es este («pago 2 de 2»); nulo si fue un solo pago. */
+  division!: DivisionPagoDto | null;
   /**
    * Por qué no se aplicó, solo en `por_reembolsar`, `reembolsado` y `rechazado` (nulo en los demás o si no se sabe, salvo `CANCELADO`):
    * - un código del cobro, si ya no aplicaba al confirmar: `MES_YA_PAGADO` (lo pagaste en la caja), `TOTAL_CAMBIO` (cambió la tarifa),
@@ -161,6 +171,8 @@ export class OpcionAnualDto {
   hasta!: string;
   /** Lo que paga ese TAG con anualidad: lo vencido + 12 meses (sin el cargo por servicio). */
   importeCentavos!: number;
+  /** De `importeCentavos`, lo vencido (0 sin vencidas); la anualidad es la diferencia. */
+  vencidasCentavos!: number;
 }
 
 /** Un renglón de lo que se pagaría en línea ahora (T-2b). */
@@ -194,7 +206,7 @@ export class RenglonAPagarDto {
    * en SUSPENDER y SIN_PAGO. En `por_vencer`, el último día que cubre lo ya pagado (el `venceEl` del periodo anterior al que vence).
    */
   fechaLimite!: string | null;
-  /** Spec 025, T-2: en qué pago de `division` va el renglón (1 = el que crea el POST). */
+  /** Spec 025, T-2: en qué pago de `division` va el renglón (su `numero`; el primero es el que crea el POST). */
   pago!: number;
   /** Spec 025, T-2: la anualidad que se le ofrece al TAG, en su último renglón (el `anual` si ya la eligió); nula en los demás. */
   opcionAnual!: OpcionAnualDto | null;
@@ -205,6 +217,8 @@ export class RenglonAPagarDto {
  * crea solo el primero; cuando se aplica, la vista previa con la misma selección ofrece el siguiente.
  */
 export class GrupoAPagarDto {
+  /** Su número en la división (1 = el que crea el POST, o el siguiente de una división ya empezada: «pago 2 de 2»). */
+  numero!: number;
   /** Los TAGs con algo en este pago (un TAG que solo pasa del tope sale en dos: sus vencidas en uno y su anualidad en el siguiente). */
   tagIds!: string[];
   /** Los TAGs cuya anualidad va en este pago. */
@@ -270,6 +284,8 @@ export class APagarDto {
   /**
    * Spec 025, T-2: los pagos en que se divide la selección (uno si cabe en el tope por pago; vacío con `pagoEnCurso`). `renglones` trae
    * toda la selección (cada uno con su `pago`); los totales y el importe de arriba son los del primero, el que crea el POST.
+   * Q-3 B: sin `?anual`, si el último pago aplicado del titular en el periodo fue parte de una división sin terminar, se sigue con su
+   * selección y la numeración sigue (el primero es «pago 2 de 2»); con `?anual`, gana la selección de la web.
    */
   division!: GrupoAPagarDto[];
 }

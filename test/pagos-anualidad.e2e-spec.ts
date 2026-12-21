@@ -77,19 +77,19 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
         [t2(), 'anual', '2026-12', '2027-11', 12, 108000, 1],
       ]);
       expect(v.body.renglones.map((r: { opcionAnual: unknown }) => r.opcionAnual)).toEqual([
-        { elegida: false, vencidas: null, desde: '2026-12', hasta: '2027-11', importeCentavos: 12 * 9000 },
+        { elegida: false, vencidas: null, desde: '2026-12', hasta: '2027-11', importeCentavos: 12 * 9000, vencidasCentavos: 0 },
         null,
-        { elegida: true, vencidas: { desde: '2026-10', meses: 2 }, desde: '2026-12', hasta: '2027-11', importeCentavos: 14 * 9000 },
+        { elegida: true, vencidas: { desde: '2026-10', meses: 2 }, desde: '2026-12', hasta: '2027-11', importeCentavos: 14 * 9000, vencidasCentavos: 2 * 9000 },
       ]);
       expect([v.body.totalCentavos, v.body.cargoServicioCentavos, v.body.importeCentavos]).toEqual([15 * 9000, 600, 15 * 9000 + 600]);
-      expect(v.body.division).toEqual([{ tagIds: [t1(), t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 15 * 9000, cargoServicioCentavos: 600, importeCentavos: 15 * 9000 + 600 }]);
+      expect(v.body.division).toEqual([{ numero: 1, tagIds: [t1(), t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 15 * 9000, cargoServicioCentavos: 600, importeCentavos: 15 * 9000 + 600 }]);
 
       const r = await pagar('an-1', [t2()]);
       expect([r.status, r.body.totalCentavos, r.body.importeCentavos, f.cargos.at(-1)?.importe]).toEqual([201, 135000, 135600, '1356.00']);
       // AC-A11: en `pendiente`, el regreso muestra la anualidad desde el desglose congelado en el INSERT.
       expect((await fila(r.body.id)).desglose.renglones.map((x: { tipo: string }) => x.tipo)).toEqual(['mensual', 'mensual', 'anual']);
       const regreso = await p.web().get(`${R}/pagos/${r.body.id}`);
-      expect([regreso.status, regreso.body.estado]).toEqual([200, 'pendiente']);
+      expect([regreso.status, regreso.body.estado, regreso.body.division]).toEqual([200, 'pendiente', null]);
       expect(regreso.body.conceptos).toEqual([
         { tipo: 'mensual', tagId: t1(), numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1 },
         { tipo: 'mensual', tagId: t2(), numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-11', meses: 2 },
@@ -131,66 +131,80 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
     expect(v.body.totalCentavos).toBe(13 * 9000);
   });
 
-  it('AC-A6 (Q1-A): dos anualidades de $12,000.00 y $14,000.00 pasan del tope: 2 pagos con su cargo; el POST crea el 1 y, aplicado, se ofrece el 2', async () => {
-    await tarifa(100_000);
+  it('AC-A6 (Q1-A, Q-3 B): dos anualidades de $24,000.00 y $28,000.00 pasan del tope ($30,000.00): 2 pagos con su cargo; el POST crea el 1 y, aplicado, sin parámetros se ofrece el 2 de 2', async () => {
+    await tarifa(200_000);
     const seleccion = [t1(), t2()];
     const v = await aPagar(seleccion);
     expect(v.status).toBe(200);
     expect(v.body.division).toEqual([
-      { tagIds: [t1()], anual: [t1()], cuotaCasa: false, totalCentavos: 1_200_000, cargoServicioCentavos: 600, importeCentavos: 1_200_600 },
-      { tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 1_400_000, cargoServicioCentavos: 600, importeCentavos: 1_400_600 },
+      { numero: 1, tagIds: [t1()], anual: [t1()], cuotaCasa: false, totalCentavos: 2_400_000, cargoServicioCentavos: 600, importeCentavos: 2_400_600 },
+      { numero: 2, tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 2_800_000, cargoServicioCentavos: 600, importeCentavos: 2_800_600 },
     ]);
-    expect([v.body.totalCentavos, v.body.importeCentavos]).toEqual([1_200_000, 1_200_600]);
+    expect([v.body.totalCentavos, v.body.importeCentavos]).toEqual([2_400_000, 2_400_600]);
     expect(v.body.renglones.map((r: { tagId: string; tipo: string; pago: number }) => [r.tagId, r.tipo, r.pago])).toEqual([[t1(), 'anual', 1], [t2(), 'mensual', 2], [t2(), 'anual', 2]]);
 
     const uno = await pagar('div-1', seleccion);
-    expect([uno.status, uno.body.totalCentavos, uno.body.importeCentavos, f.cargos.at(-1)?.importe]).toEqual([201, 1_200_000, 1_200_600, '12006.00']);
-    expect((await fila(uno.body.id)).borrador.renglones).toEqual([{ tagId: t1(), esquema: 'anual' }]);
+    expect([uno.status, uno.body.totalCentavos, uno.body.importeCentavos, uno.body.division, f.cargos.at(-1)?.importe]).toEqual([201, 2_400_000, 2_400_600, { numero: 1, de: 2 }, '24006.00']);
+    const congelado = await fila(uno.body.id);
+    expect(congelado.borrador.renglones).toEqual([{ tagId: t1(), esquema: 'anual' }]);
+    // Q-3 B: el desglose guarda la selección completa y el lugar del pago.
+    expect([congelado.desglose.anual, congelado.desglose.division]).toEqual([[...seleccion].sort(), { numero: 1, de: 2 }]);
     // Un pago abierto por titular: mientras el 1 espera, la vista previa da ese pago y otro POST lo devuelve.
     expect((await aPagar(seleccion)).body.pagoEnCurso.id).toBe(uno.body.id);
     expect((await pagar('div-1b', seleccion)).body.id).toBe(uno.body.id);
 
     await transferir(uno.body.id);
     expect((await fila(uno.body.id)).estado).toBe('aplicado');
-    // Con la misma selección (la web la conserva), queda el pago 2: 10000002 (lo vencido + su anualidad).
-    const v2 = await aPagar(seleccion);
-    expect(v2.body.division).toEqual([{ tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 1_400_000, cargoServicioCentavos: 600, importeCentavos: 1_400_600 }]);
-    const dos = await pagar('div-2', seleccion);
-    expect([dos.status, dos.body.totalCentavos, f.cargos.at(-1)?.importe]).toEqual([201, 1_400_000, '14006.00']);
+    // Q-3 B: sin `?anual` (el residente volvió horas después), el servidor sigue con la elección guardada: el pago 2 de 2, 10000002.
+    const v2 = await aPagar();
+    expect(v2.body.division).toEqual([{ numero: 2, tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 2_800_000, cargoServicioCentavos: 600, importeCentavos: 2_800_600 }]);
+    expect(v2.body.renglones.map((r: { tipo: string; pago: number; opcionAnual: { elegida: boolean } | null }) => [r.tipo, r.pago, r.opcionAnual?.elegida ?? null])).toEqual([['mensual', 2, null], ['anual', 2, true]]);
+    // Con `?anual` explícito gana la web: vacío, sin anualidad (solo lo vencido de 10000002) y la numeración empieza de nuevo.
+    const sinAnual = await p.web().get(`${R}/pagos/a-pagar?anual=`);
+    expect([sinAnual.status, sinAnual.body.division?.map((g: { numero: number; anual: string[] }) => [g.numero, g.anual])]).toEqual([200, [[1, []]]]);
+    const dos = await pagar('div-2');
+    expect([dos.status, dos.body.totalCentavos, dos.body.division, f.cargos.at(-1)?.importe]).toEqual([201, 2_800_000, { numero: 2, de: 2 }, '28006.00']);
     await transferir(dos.body.id);
     expect([await pagadoHasta(t1()), await pagadoHasta(t2())]).toEqual(['2027-11-01', '2027-11-01']);
+    // Terminada la división, ya no hay selección pendiente.
+    expect((await aPagar()).body.codigo).toBe('NADA_QUE_PAGAR');
   });
 
   it('AC-A7: un TAG que solo pasa del tope se parte: sus vencidas en el pago 1 (con el otro TAG) y su anualidad en el 2', async () => {
-    await tarifa(120_000);
+    await tarifa(240_000);
     const v = await aPagar([t2()]);
     expect(v.status).toBe(200);
     expect(v.body.division).toEqual([
-      { tagIds: [t1(), t2()], anual: [], cuotaCasa: false, totalCentavos: 360_000, cargoServicioCentavos: 600, importeCentavos: 360_600 },
-      { tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 1_440_000, cargoServicioCentavos: 600, importeCentavos: 1_440_600 },
+      { numero: 1, tagIds: [t1(), t2()], anual: [], cuotaCasa: false, totalCentavos: 720_000, cargoServicioCentavos: 600, importeCentavos: 720_600 },
+      { numero: 2, tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 2_880_000, cargoServicioCentavos: 600, importeCentavos: 2_880_600 },
     ]);
     const uno = await pagar('parte-1', [t2()]);
-    expect([uno.status, uno.body.totalCentavos]).toEqual([201, 360_000]);
+    expect([uno.status, uno.body.totalCentavos, uno.body.division]).toEqual([201, 720_000, { numero: 1, de: 2 }]);
     expect((await fila(uno.body.id)).borrador.renglones).toEqual([
       { tagId: t1(), esquema: 'mensual', desde: '2026-12', meses: 1 }, { tagId: t2(), esquema: 'mensual', desde: '2026-10', meses: 2 },
     ]);
     await transferir(uno.body.id);
     expect(await pagadoHasta(t2())).toBe('2026-11-01');
-    // Pagadas las vencidas, la anualidad va sola (dic-26..nov-27) en el pago 1, porque 10000002 todavía debe dic; la mensualidad de ene de
-    // 10000001 (por vencer junto al que debe) ya no cabe con ella y va en el 2.
+    // Pagadas las vencidas, sigue la anualidad (dic-26..nov-27) como pago 2; la mensualidad de ene de 10000001 (por vencer junto al que
+    // debe) ya no cabe con ella y va en el 3. La misma selección explícita sigue la numeración.
     const v2 = await aPagar([t2()]);
     expect(v2.body.division).toEqual([
-      { tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 1_440_000, cargoServicioCentavos: 600, importeCentavos: 1_440_600 },
-      { tagIds: [t1()], anual: [], cuotaCasa: false, totalCentavos: 120_000, cargoServicioCentavos: 600, importeCentavos: 120_600 },
+      { numero: 2, tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 2_880_000, cargoServicioCentavos: 600, importeCentavos: 2_880_600 },
+      { numero: 3, tagIds: [t1()], anual: [], cuotaCasa: false, totalCentavos: 240_000, cargoServicioCentavos: 600, importeCentavos: 240_600 },
     ]);
     expect(v2.body.renglones.map((r: { tagId: string; tipo: string; desdeMes: string; hastaMes: string; pago: number }) => [r.tagId, r.tipo, r.desdeMes, r.hastaMes, r.pago])).toEqual([
-      [t1(), 'mensual', '2027-01', '2027-01', 2], [t2(), 'anual', '2026-12', '2027-11', 1],
+      [t1(), 'mensual', '2027-01', '2027-01', 3], [t2(), 'anual', '2026-12', '2027-11', 2],
     ]);
+    // Para las pruebas siguientes (mismo titular y periodo): un pago sin anualidad (`anual: []`, 1 de 1) aplicado cierra la división.
+    const cierre = await pagar('parte-cierre', []);
+    expect([cierre.status, cierre.body.division]).toEqual([201, null]);
+    await transferir(cierre.body.id);
+    expect((await fila(cierre.body.id)).desglose).toMatchObject({ anual: [], division: { numero: 1, de: 1 } });
   });
 
   it('TOPE_EXCEDIDO solo si no se puede dividir: las vencidas solas pasan del tope', async () => {
-    // Tarifa de $7,500.00: las 2 vencidas de 10000002 suman $15,000.00, que con el cargo de $6.00 ya no caben en ningún pago.
-    await tarifa(750_000);
+    // Tarifa de $15,000.00: las 2 vencidas de 10000002 suman $30,000.00, que con el cargo de $6.00 ya no caben en ningún pago.
+    await tarifa(1_500_000);
     const r = await aPagar([t2()]);
     expect([r.status, r.body.codigo]).toEqual([422, 'TOPE_EXCEDIDO']);
     const n = f.cargos.length;

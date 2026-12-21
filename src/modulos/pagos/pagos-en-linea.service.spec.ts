@@ -68,6 +68,8 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     paraConfirmar: async (_m: unknown, id: string) => pagos.find((p) => p.id === id) ?? null,
     porLlave: async (_m: unknown, titularId: string, llave: string) => pagos.find((p) => p.titularId === titularId && p.llave === llave) ?? null,
     abiertos: async (_m: unknown, titularId: string) => pagos.filter((p) => p.titularId === titularId && ['creando', 'pendiente'].includes(p.estado)),
+    // Q-3 B: el desglose del último aplicado del titular en el periodo (el mock no filtra por periodo).
+    desgloseUltimoAplicado: jest.fn(async (_m: unknown, titularId: string) => [...pagos].reverse().find((p) => p.titularId === titularId && p.estado === 'aplicado')?.desglose ?? null),
     candadoCuenta: async () => void candados.push(`cuenta:${abierta}`),
     candadoPrivada: async (_m: unknown, privadaId: string) => void candados.push(`privada:${privadaId}:${abierta}`),
     montoDelDia: async (_m: unknown, privadaId: string, zona: string, medio: MedioPago) => {
@@ -152,7 +154,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     expect(r).toEqual({
       id: 'pago-1', estado: 'pendiente', medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, importeCentavos: 36000, url: URL_OK, spei: null, expiraEn: expect.any(String),
       ticketId: null, folio: null, periodo: '2027-01',
-      conceptos: [{ tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 }], motivo: null, creadoEn: expect.any(String),
+      conceptos: [{ tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 }], division: null, motivo: null, creadoEn: expect.any(String),
       aplicadoEn: null, reembolsadoEn: null,
     });
     expect(llamadas).toEqual([{
@@ -317,7 +319,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
           // Lo que vence: el último día que cubre lo pagado hasta 2026-12 (el día D del mes siguiente, inclusive).
           { tipo: 'mensual', tagId: 'g2', numero: 'G2', unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000, situacion: 'por_vencer', estadoCobranza: 'AVISAR', fechaLimite: '2027-01-01', pago: 1, opcionAnual: null },
         ],
-        division: [{ tagIds: ['g1', 'g2'], anual: [], cuotaCasa: false, totalCentavos: 27000, cargoServicioCentavos: 0, importeCentavos: 27000 }],
+        division: [{ numero: 1, tagIds: ['g1', 'g2'], anual: [], cuotaCasa: false, totalCentavos: 27000, cargoServicioCentavos: 0, importeCentavos: 27000 }],
       });
     });
 
@@ -372,11 +374,11 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   });
 
   /**
-   * Spec 025, T-2: la anualidad, la división por tope y cancelar la referencia, con SPEI. La vista previa falsa cobra $1,000.00 por mes
-   * (12 meses la anualidad, que en esta falsa arranca en 2026-12): con dos anualidades la selección pasa de $15,000.00.
+   * Spec 025, T-2: la anualidad, la división por tope y cancelar la referencia, con SPEI. La vista previa falsa cobra $2,000.00 por mes
+   * (12 meses la anualidad, que en esta falsa arranca en 2026-12): con dos anualidades la selección pasa del tope SPEI ($30,000.00).
    */
   describe('spec 025, T-2: anualidad, división y cancelar', () => {
-    const MES = 100_000;
+    const MES = 200_000;
     const conAnual = (tagId: string, desde: string, meses: number, vencidas: { desde: string; meses: number } | null) =>
       ({ ...renglon(tagId, 'MOROSO', desde, meses), anualidad: { vencidas, desde: '2026-12', hasta: '2027-11' } }) as PropuestaRenglonDto;
     const vistaDe = async (b: { renglones: { tagId: string; esquema: string; desde?: string; meses?: number }[] }) => {
@@ -409,26 +411,57 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     it('la vista previa ofrece la anualidad de cada TAG elegible con lo que pagaría; sin elegir, nada cambia', async () => {
       const v = await servicio().aPagar(sesion());
       expect(v.renglones.map((r) => [r.tagId, r.tipo, r.opcionAnual])).toEqual([
-        ['g1', 'mensual', { elegida: false, vencidas: null, desde: '2026-12', hasta: '2027-11', importeCentavos: 12 * MES }],
-        ['g2', 'mensual', { elegida: false, vencidas: { desde: '2026-10', meses: 2 }, desde: '2026-12', hasta: '2027-11', importeCentavos: 14 * MES }],
+        ['g1', 'mensual', { elegida: false, vencidas: null, desde: '2026-12', hasta: '2027-11', importeCentavos: 12 * MES, vencidasCentavos: 0 }],
+        // Para la web (T-8): lo vencido aparte de la anualidad.
+        ['g2', 'mensual', { elegida: false, vencidas: { desde: '2026-10', meses: 2 }, desde: '2026-12', hasta: '2027-11', importeCentavos: 14 * MES, vencidasCentavos: 2 * MES }],
       ]);
-      expect([v.totalCentavos, v.division]).toEqual([4 * MES, [{ tagIds: ['g1', 'g2'], anual: [], cuotaCasa: false, totalCentavos: 4 * MES, cargoServicioCentavos: 600, importeCentavos: 4 * MES + 600 }]]);
+      expect([v.totalCentavos, v.division]).toEqual([4 * MES, [{ numero: 1, tagIds: ['g1', 'g2'], anual: [], cuotaCasa: false, totalCentavos: 4 * MES, cargoServicioCentavos: 600, importeCentavos: 4 * MES + 600 }]]);
     });
 
-    it('Q1-A: dos anualidades pasan de $15,000.00: la vista previa da 2 pagos y el POST congela solo el primero (con su desglose)', async () => {
+    it('Q1-A: dos anualidades pasan de $30,000.00: la vista previa da 2 pagos y el POST congela solo el primero (con su desglose)', async () => {
       const v = await servicio().aPagar(sesion(), ['g1', 'g2']);
       expect(v.division).toEqual([
-        { tagIds: ['g1'], anual: ['g1'], cuotaCasa: false, totalCentavos: 12 * MES, cargoServicioCentavos: 600, importeCentavos: 12 * MES + 600 },
-        { tagIds: ['g2'], anual: ['g2'], cuotaCasa: false, totalCentavos: 14 * MES, cargoServicioCentavos: 600, importeCentavos: 14 * MES + 600 },
+        { numero: 1, tagIds: ['g1'], anual: ['g1'], cuotaCasa: false, totalCentavos: 12 * MES, cargoServicioCentavos: 600, importeCentavos: 12 * MES + 600 },
+        { numero: 2, tagIds: ['g2'], anual: ['g2'], cuotaCasa: false, totalCentavos: 14 * MES, cargoServicioCentavos: 600, importeCentavos: 14 * MES + 600 },
       ]);
       expect(v.renglones.map((r) => [r.tagId, r.tipo, r.pago, r.opcionAnual?.elegida ?? null])).toEqual([['g1', 'anual', 1, true], ['g2', 'mensual', 2, null], ['g2', 'anual', 2, true]]);
       // Los totales de arriba son los del pago 1 (lo que crea el POST).
       expect([v.totalCentavos, v.cargoServicioCentavos, v.importeCentavos]).toEqual([12 * MES, 600, 12 * MES + 600]);
       const r = await servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g1', 'g2']);
-      expect([r.totalCentavos, r.importeCentavos, llamadas.map((d) => d.importe)]).toEqual([12 * MES, 12 * MES + 600, ['12006.00']]);
+      expect([r.totalCentavos, r.importeCentavos, llamadas.map((d) => d.importe)]).toEqual([12 * MES, 12 * MES + 600, ['24006.00']]);
       expect(pagos[0].borrador).toEqual({ titularId: T.id, metodo: 'en_linea', renglones: [{ tagId: 'g1', esquema: 'anual' }] });
-      expect(pagos[0].desglose).toEqual({ version: 1, renglones: [{ tipo: 'anual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2027-11', meses: 12, importeCentavos: 12 * MES }] });
-      expect(r.conceptos).toEqual([{ tipo: 'anual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2027-11', meses: 12 }]);
+      // Q-3 B: el desglose congela además la selección completa y el lugar del pago en la división.
+      expect(pagos[0].desglose).toEqual({
+        version: 1, renglones: [{ tipo: 'anual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2027-11', meses: 12, importeCentavos: 12 * MES }],
+        anual: ['g1', 'g2'], division: { numero: 1, de: 2 },
+      });
+      expect([r.conceptos, r.division]).toEqual([[{ tipo: 'anual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2027-11', meses: 12 }], { numero: 1, de: 2 }]);
+    });
+
+    it('Q-3 B: aplicado el pago 1, sin `anual` se sigue con la selección guardada (pago 2 de 2); con `anual` distinto gana la web', async () => {
+      await servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g2', 'g1']);
+      pagos[0].estado = 'aplicado';
+      // g1 ya pagó su anualidad: solo queda g2 (lo vencido + su anualidad).
+      propuesta = { ...propuesta, renglones: [propuesta.renglones[1]] };
+      const v = await servicio().aPagar(sesion());
+      expect(v.division).toEqual([{ numero: 2, tagIds: ['g2'], anual: ['g2'], cuotaCasa: false, totalCentavos: 14 * MES, cargoServicioCentavos: 600, importeCentavos: 14 * MES + 600 }]);
+      expect(v.renglones.map((r) => [r.tagId, r.tipo, r.pago, r.opcionAnual?.elegida ?? null])).toEqual([['g2', 'mensual', 2, null], ['g2', 'anual', 2, true]]);
+      // La misma selección explícita también sigue la numeración; otra empieza de nuevo.
+      expect((await servicio().aPagar(sesion(), ['g1', 'g2'])).division.map((g) => g.numero)).toEqual([2]);
+      const otra = await servicio().aPagar(sesion(), []);
+      expect([otra.division.map((g) => [g.numero, g.anual]), otra.totalCentavos]).toEqual([[[1, []]], 3 * MES]);
+      const r = await servicio().crear(sesion(), 'llave-2', IP, VIGENTES);
+      expect([r.totalCentavos, r.division, pagos[1].desglose]).toEqual([14 * MES, { numero: 2, de: 2 }, expect.objectContaining({ anual: ['g1', 'g2'], division: { numero: 2, de: 2 } })]);
+      // Aplicado el 2 de 2, ya no hay división pendiente.
+      pagos[1].estado = 'aplicado';
+      expect((await servicio().aPagar(sesion())).division.map((g) => [g.numero, g.anual])).toEqual([[1, []]]);
+    });
+
+    it('Q-3 B: en una privada por casa no se sigue una selección guardada (ni da 422)', async () => {
+      await servicio().crear(sesion(), LLAVE, IP, VIGENTES, ['g1', 'g2']);
+      pagos[0].estado = 'aplicado';
+      modalidad = 'por_unidad';
+      expect((await servicio().aPagar(sesion())).division.map((g) => [g.numero, g.anual])).toEqual([[1, []]]);
     });
 
     it('cancelar: solo un pago propio abierto y con la sesión web; queda expirado con motivo CANCELADO y bitácora; deja pagar otra vez', async () => {
@@ -467,6 +500,7 @@ describe('PagosEnLineaService con SPEI (spec 025, T-1)', () => {
     pagarActivo: async () => true,
     porLlave: async (_m: unknown, _t: string, llave: string) => pagos.find((p) => (p as PagoEnLinea & { llave: string }).llave === llave) ?? null,
     abiertos: async () => pagos.filter((p) => ['creando', 'pendiente'].includes(p.estado)),
+    desgloseUltimoAplicado: async () => null,
     candadoCuenta: async () => undefined,
     candadoPrivada: async () => undefined,
     montoDelDia: jest.fn(async (_m: unknown, _p: string, _z: string, medio: MedioPago) =>
@@ -525,7 +559,7 @@ describe('PagosEnLineaService con SPEI (spec 025, T-1)', () => {
     expect((d.venceEn as Date).getTime() - antes).toBeGreaterThanOrEqual(24 * 3_600_000 - 1000);
     expect(r).toMatchObject({
       estado: 'pendiente', medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, importeCentavos: 36600, url: null,
-      spei: { clabe: REF.clabe, banco: 'STP', referencia: REF.referencia, venceEn: pagos[0].expiraEn.toISOString(), importeCentavos: 36600 },
+      spei: { clabe: REF.clabe, banco: 'STP', referencia: REF.referencia, venceEn: pagos[0].expiraEn.toISOString(), importeCentavos: 36600, convenio: REF.convenio },
     });
     expect(pagos[0]).toMatchObject({ cargoId: 'trspei1', urlPago: null, spei: REF });
   });
@@ -534,30 +568,30 @@ describe('PagosEnLineaService con SPEI (spec 025, T-1)', () => {
     expect(await servicio().aPagar(sesion())).toMatchObject({ medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, importeCentavos: 36600, pagoEnCurso: null });
   });
 
-  it('H6: el tope por pago es sobre el importe: $14,994.00 de cuotas + $6.00 pasa; $14,994.01 es 422 sin fila ni cargo', async () => {
-    total = 1_499_400;
-    expect((await crear('t1')).importeCentavos).toBe(1_500_000);
+  it('H6: el tope por pago es sobre el importe: $29,994.00 de cuotas + $6.00 pasa; $29,994.01 es 422 sin fila ni cargo', async () => {
+    total = 2_999_400;
+    expect((await crear('t1')).importeCentavos).toBe(3_000_000);
     pagos[0].estado = 'rechazado';
-    total = 1_499_401;
+    total = 2_999_401;
     expect(await codigo(crear('t2'))).toBe('422 TOPE_EXCEDIDO');
     expect(await codigo(servicio().aPagar(sesion()))).toBe('422 TOPE_EXCEDIDO');
     expect([pagos.length, llamadas.length]).toEqual([1, 1]);
   });
 
-  it('H6: el tope del día ($60,000.00) suma el importe con el cargo de cada pago SPEI; la tarjeta no cuenta para el de SPEI', async () => {
+  it('H6: el tope del día ($120,000.00) suma el importe con el cargo de cada pago SPEI; la tarjeta no cuenta para el de SPEI', async () => {
     const otro = (medio: MedioPago, totalCentavos: number, cargoServicioCentavos: number) =>
       pagos.push({ id: `o${pagos.length}`, empresaId: 'emp', privadaId: 'priv', titularId: 'tit-2', unidadId: null, estado: 'aplicado', medio, totalCentavos, cargoServicioCentavos, cargoId: 'x', urlPago: null, spei: null, ticketId: null, expiraEn: new Date(), creadoEn: new Date() });
-    // Ya van $55,006.00 de importe en el día (cuotas $54,982.00 + 4 cargos de $6.00).
+    // Ya van $110,006.00 de importe en el día (cuotas $109,982.00 + 4 cargos de $6.00).
     const dia = () => {
       pagos.length = 0;
-      for (let i = 0; i < 3; i++) otro('spei', 1_499_400, 600);
-      otro('spei', 1_000_000, 600);
+      for (let i = 0; i < 3; i++) otro('spei', 2_999_400, 600);
+      otro('spei', 2_000_000, 600);
     };
     dia();
-    total = 498_800; // + $6.00 = $4,994.00: justo $60,000.00
+    total = 998_800; // + $6.00 = $9,994.00: justo $120,000.00
     expect((await crear('d1')).estado).toBe('pendiente');
     dia();
-    total = 498_801; // un centavo arriba; sin los cargos de los pagos del día (como antes de H6) habría pasado
+    total = 998_801; // un centavo arriba; sin los cargos de los pagos del día (como antes de H6) habría pasado
     expect(await codigo(crear('d2'))).toBe('422 TOPE_EXCEDIDO');
     // Un pago con tarjeta del día no cuenta para el tope SPEI.
     pagos.length = 0;
@@ -589,7 +623,7 @@ describe('vistaDePago (T-2b)', () => {
         { tipo: 'mensual', tagId: 'g9', numero: null, unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1 },
         { tipo: 'cuota_unidad', tagId: null, numero: null, unidad: 'UNO-A-101', desdeMes: '2026-12', hastaMes: '2027-01', meses: 2 },
       ],
-      motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null,
+      division: null, motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null,
     });
     // Nada de la tarjeta ni del cargo.
     expect(Object.keys(v)).not.toEqual(expect.arrayContaining(['cargoId']));

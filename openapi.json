@@ -12159,6 +12159,10 @@
           },
           "importeCentavos": {
             "type": "number"
+          },
+          "convenio": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -12166,7 +12170,8 @@
           "banco",
           "referencia",
           "venceEn",
-          "importeCentavos"
+          "importeCentavos",
+          "convenio"
         ]
       },
       "ConceptoPagoEnLineaDto": {
@@ -12210,6 +12215,21 @@
           "desdeMes",
           "hastaMes",
           "meses"
+        ]
+      },
+      "DivisionPagoDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "number"
+          },
+          "de": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "numero",
+          "de"
         ]
       },
       "PagoEnLineaDto": {
@@ -12279,6 +12299,15 @@
               "$ref": "#/components/schemas/ConceptoPagoEnLineaDto"
             }
           },
+          "division": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DivisionPagoDto"
+              }
+            ]
+          },
           "motivo": {
             "type": "string",
             "nullable": true
@@ -12309,6 +12338,7 @@
           "folio",
           "periodo",
           "conceptos",
+          "division",
           "motivo",
           "creadoEn",
           "aplicadoEn",
@@ -12353,6 +12383,9 @@
           },
           "importeCentavos": {
             "type": "number"
+          },
+          "vencidasCentavos": {
+            "type": "number"
           }
         },
         "required": [
@@ -12360,7 +12393,8 @@
           "vencidas",
           "desde",
           "hasta",
-          "importeCentavos"
+          "importeCentavos",
+          "vencidasCentavos"
         ]
       },
       "RenglonAPagarDto": {
@@ -12490,6 +12524,9 @@
       "GrupoAPagarDto": {
         "type": "object",
         "properties": {
+          "numero": {
+            "type": "number"
+          },
           "tagIds": {
             "type": "array",
             "items": {
@@ -12516,6 +12553,7 @@
           }
         },
         "required": [
+          "numero",
           "tagIds",
           "anual",
           "cuotaCasa",

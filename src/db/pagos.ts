@@ -311,6 +311,15 @@ export class PagosDb {
     return f ? aPago(f) : null;
   }
 
+  /** Spec 025, T-2 (Q-3 B): el desglose del último pago aplicado del titular en el periodo (AAAA-MM), o nulo. */
+  async desgloseUltimoAplicado(m: EntityManager, titularId: string, periodo: string): Promise<unknown> {
+    const [f]: { desglose: unknown }[] = await m.query(
+      "SELECT desglose FROM pagos_en_linea WHERE titular_id = $1 AND periodo = $2 AND estado = 'aplicado' ORDER BY creado_en DESC LIMIT 1",
+      [titularId, `${periodo}-01`],
+    );
+    return f?.desglose ?? null;
+  }
+
   /** Los pagos abiertos del titular o de su casa (a lo más uno de cada uno). `bloquear`: FOR UPDATE (solo la pasarela). */
   async abiertos(m: EntityManager, titularId: string, unidadId: string | null, bloquear = false): Promise<PagoEnLinea[]> {
     const filas: Fila[] = await m.query(

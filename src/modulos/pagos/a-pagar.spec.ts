@@ -230,7 +230,7 @@ describe('conAnualidad (spec 025, T-2)', () => {
   });
 });
 
-/** Spec 025, T-2 (Q1-A): la división de un pago que pasa del tope por pago ($15,000.00, cada pago con su cargo de $6.00). */
+/** Spec 025, T-2 (Q1-A): la división de un pago que pasa del tope por pago (aquí uno de $15,000.00; `dividirPorTope` lo recibe), cada pago con su cargo de $6.00. */
 describe('dividirPorTope (spec 025, T-2)', () => {
   const TOPE = 1_500_000;
   const CARGO = 600;
@@ -278,8 +278,8 @@ describe('dividirPorTope (spec 025, T-2)', () => {
       renglones: [{ tagId: '1', esquema: 'mensual', desde: '2026-10', meses: 2 }, { tagId: '2', esquema: 'mensual', desde: '2027-01', meses: 1 }],
     });
     expect(borradorDelGrupo(b, g2)).toEqual({ titularId: 'tit', metodo: 'en_linea', renglones: [{ tagId: '1', esquema: 'anual' }] });
-    expect(grupoDto(g1, bloques, CARGO)).toEqual({ tagIds: ['1', '2'], anual: [], cuotaCasa: true, totalCentavos: 390_000, cargoServicioCentavos: 600, importeCentavos: 390_600 });
-    expect(grupoDto(g2, bloques, CARGO)).toEqual({ tagIds: ['1'], anual: ['1'], cuotaCasa: false, totalCentavos: 1_440_000, cargoServicioCentavos: 600, importeCentavos: 1_440_600 });
+    expect(grupoDto(g1, bloques, CARGO, 1)).toEqual({ numero: 1, tagIds: ['1', '2'], anual: [], cuotaCasa: true, totalCentavos: 390_000, cargoServicioCentavos: 600, importeCentavos: 390_600 });
+    expect(grupoDto(g2, bloques, CARGO, 2)).toEqual({ numero: 2, tagIds: ['1'], anual: ['1'], cuotaCasa: false, totalCentavos: 1_440_000, cargoServicioCentavos: 600, importeCentavos: 1_440_600 });
   });
 
   it('bloquesDeVista: por TAG (mensual y anual aparte) y la casa; nulo si los renglones no suman el total', () => {
@@ -305,7 +305,7 @@ describe('aPagarDeVista con anualidad (spec 025, T-2; H5)', () => {
         { tipo: 'anual', tagId: 'g', numero: '1', desdeMes: '2026-12', hastaMes: '2027-11', mesesCobrados: 12, precioUnitarioCentavos: 9000, importeCentavos: 108_000 },
       ],
     } as unknown as VistaPreviaDto;
-    const opcion = { elegida: true, vencidas: { desde: '2026-10', meses: 2 }, desde: '2026-12', hasta: '2027-11', importeCentavos: 126_000 };
+    const opcion = { elegida: true, vencidas: { desde: '2026-10', meses: 2 }, desde: '2026-12', hasta: '2027-11', importeCentavos: 126_000, vencidasCentavos: 18_000 };
     const r = aPagarDeVista('debe', '2027-01', v, '2027-01-01', () => ({ estadoCobranza: 'MOROSO', ultimoDiaPago: '2026-12-11' }), {
       grupos: [{ piezas: [{ tagId: 'g', parte: 'mensual' }], totalCentavos: 18_000 }, { piezas: [{ tagId: 'g', parte: 'anual' }], totalCentavos: 108_000 }], opciones: new Map([['g', opcion]]),
     });

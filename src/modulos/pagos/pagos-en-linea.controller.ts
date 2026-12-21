@@ -38,7 +38,7 @@ export class PagosEnLineaController {
   @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'La misma llave devuelve el mismo pago, sin otro cargo (hasta 100 caracteres).' })
   @ApiCreatedResponse({ type: PagoEnLineaDto })
   crear(@SesionDeResidente() s: SesionResidente, @Body() d: CrearPagoEnLineaDto, @Headers('idempotency-key') llave: string | undefined, @Ip() ip: string): Promise<PagoEnLineaDto> {
-    return this.pagos.crear(s, llave, ip, d.terminos, d.anual ?? []);
+    return this.pagos.crear(s, llave, ip, d.terminos, d.anual);
   }
 
   /**
@@ -52,7 +52,7 @@ export class PagosEnLineaController {
   @Get('a-pagar')
   @ApiOkResponse({ type: APagarDto })
   aPagar(@SesionDeResidente() s: SesionResidente, @Query() q: ConsultaAPagarDto): Promise<APagarDto> {
-    return this.pagos.aPagar(s, q.anual ?? []);
+    return this.pagos.aPagar(s, q.anual);
   }
 
   /**

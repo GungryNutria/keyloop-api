@@ -61,6 +61,9 @@ interface APagarAhora {
   /** El borrador del Pagar sin la anualidad (lo que se ofrece) y si la privada cobra por casa. */
   base: BorradorCon<'en_linea'>;
   porUnidad: boolean;
+  /** Q-3 B: la selección de anualidad con que se calculó (la de la web o la de una división pendiente) y los pagos ya hechos de esa división. */
+  anual: string[];
+  previos: number;
   propuesta: PropuestaDto;
   periodo: Mes;
   hoy: Fecha;
@@ -107,8 +110,10 @@ export class PagosEnLineaService {
    * Spec 025, T-2: `anual` cambia la mensualidad de esos TAGs por lo vencido + la anualidad (`conAnualidad`; 422 `ANUALIDAD_NO_DISPONIBLE` en
    * una privada que cobra por casa). Si la selección pasa del tope por pago, se divide (`dividirPorTope`) y lo que se congela es el primer
    * pago; `TOPE_EXCEDIDO` solo si no se puede dividir.
+   * Q-3 B: sin `anual` (`undefined`), si el último pago aplicado del titular en el periodo dejó una división sin terminar, se sigue con su
+   * selección (y su numeración); con `anual` explícito gana la web (la numeración sigue solo si es la misma selección).
    */
-  private calcular(m: EntityManager, t: TitularResidente, p: Privada, anual: readonly string[]): Promise<APagarAhora> {
+  private async calcular(m: EntityManager, t: TitularResidente, p: Privada, pedida: readonly string[] | undefined): Promise<APagarAhora> {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const periodo = periodoQueVence(hoy, p.diaInicioPeriodo);
     // ADR 0008 §2: la tarjeta está apagada en el portal; un pago nuevo sale con el primer medio que se ofrece.
@@ -117,7 +122,11 @@ export class PagosEnLineaService {
     const porUnidad = p.modalidadCobro === 'por_unidad';
     // Reglas del Chief (2026-12-21): solo en privadas que cobran por TAG. Por modalidad y no por la propuesta: en `por_unidad` un TAG que
     // no cubre la casa sí trae anualidad en la propuesta.
-    if (porUnidad && anual.length > 0) throw ANUALIDAD_NO_DISPONIBLE();
+    if (porUnidad && pedida && pedida.length > 0) throw ANUALIDAD_NO_DISPONIBLE();
+    // Con la RLS del residente, antes del contexto de sistema.
+    const pendiente = porUnidad ? null : divisionPendiente(await this.db.desgloseUltimoAplicado(m, t.id, periodo));
+    const anual = normalizarSeleccion(pedida ?? pendiente?.anual ?? []);
+    const previos = pendiente && mismaSeleccion(anual, pendiente.anual) ? pendiente.numero : 0;
     return this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
       const propuesta = await this.cobro.propuesta(t.id);
       const a = borradorAPagar(propuesta, periodo, 'en_linea', enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias));
@@ -139,7 +148,7 @@ export class PagosEnLineaService {
       }
       return {
         borrador: primero.borrador, medio, cargoServicioCentavos: cargo, variante: a.variante, vista: primero.vista, vistaCompleta, bloques, grupos, base: a.borrador, porUnidad,
-        propuesta, periodo, hoy,
+        anual, previos, propuesta, periodo, hoy,
       };
     });
   }
@@ -148,16 +157,16 @@ export class PagosEnLineaService {
    * Spec 025, T-2: la opción de anualidad de cada TAG elegible (`elegiblesAnualidad`), con lo que pagaría ese TAG con anualidad: la vista
    * previa de la caja con todos los elegibles en anualidad (la misma cuenta que el cobro). Corre en el contexto de sistema de `calcular`.
    */
-  private async opcionesAnual(m: EntityManager, t: TitularResidente, c: APagarAhora, anual: readonly string[]): Promise<Map<string, OpcionAnualDto>> {
+  private async opcionesAnual(m: EntityManager, t: TitularResidente, c: APagarAhora): Promise<Map<string, OpcionAnualDto>> {
     const elegibles = elegiblesAnualidad(c.base, c.propuesta, c.porUnidad);
     if (elegibles.length === 0) return new Map();
     const v = await this.contexto.ejecutarSistema(m, { empresaId: t.empresaId, privadaId: t.privadaId }, () => this.cobro.vistaPrevia(conAnualidad(c.base, c.propuesta, elegibles)));
-    const elegidos = new Set(anual);
+    const elegidos = new Set(c.anual);
     return new Map(
       elegibles.map((tagId) => {
         const a = c.propuesta.renglones.find((x) => x.tagId === tagId)?.anualidad as NonNullable<PropuestaDto['renglones'][number]['anualidad']>;
-        const importe = v.renglones.filter((r) => r.tagId === tagId && (r.tipo === 'mensual' || r.tipo === 'anual')).reduce((n, r) => n + r.importeCentavos, 0);
-        return [tagId, { elegida: elegidos.has(tagId), vencidas: a.vencidas, desde: a.desde, hasta: a.hasta, importeCentavos: importe }];
+        const suma = (tipos: readonly string[]) => v.renglones.filter((r) => r.tagId === tagId && tipos.includes(r.tipo)).reduce((n, r) => n + r.importeCentavos, 0);
+        return [tagId, { elegida: elegidos.has(tagId), vencidas: a.vencidas, desde: a.desde, hasta: a.hasta, importeCentavos: suma(['mensual', 'anual']), vencidasCentavos: suma(['mensual']) }];
       }),
     );
   }
@@ -180,7 +189,7 @@ export class PagosEnLineaService {
    * Solo el `POST` da `CORREO_REQUERIDO`, `PAGO_EN_CURSO` (el pago abierto de otro titular de la casa), `DEMASIADOS_INTENTOS` (429) y el tope
    * del día de la privada. Sin escrituras: también con el Bearer de la app.
    */
-  async aPagar(s: SesionResidente, anual: readonly string[] = []): Promise<APagarDto> {
+  async aPagar(s: SesionResidente, anual?: readonly string[]): Promise<APagarDto> {
     if (!this.config.pagosEnLinea.pagar) throw NO_DISPONIBLE();
     const t = s.titular as TitularResidente;
     return this.db.comoResidente(s, async (m) => {
@@ -202,7 +211,7 @@ export class PagosEnLineaService {
       const tags = await m.find(Tag, { where: { titularId: t.id } });
       const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
       const c = await this.calcular(m, t, p, anual);
-      const opciones = await this.opcionesAnual(m, t, c, anual);
+      const opciones = await this.opcionesAnual(m, t, c);
       const reglas = { hoy: c.hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       const vista = aPagarDeVista(c.variante, c.periodo, c.vistaCompleta, venceEl(sumarMeses(c.periodo, -1), p.diaInicioPeriodo), (tagId) => {
         // El estado es el de la propuesta (con la capa de reanudación); la fecha del MOROSO, la del adeudo del residente.
@@ -211,15 +220,16 @@ export class PagosEnLineaService {
         const fuente = tag ? { pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo } : unidad ? { pagadoHasta: unidad.pagadoHasta, sinCobro: false, reanudado: unidad.reanudadaPeriodo } : null;
         return { estadoCobranza: estado, ultimoDiaPago: estado === 'MOROSO' && fuente ? ultimoDiaPago(fuente, reglas) : null };
       }, { grupos: c.grupos, opciones });
-      // Spec 025, T-2: los renglones son toda la selección; los totales, los del primer pago (lo que congela el POST).
+      // Spec 025, T-2: los renglones son toda la selección; los totales, los del primer pago (lo que congela el POST). Q-3 B: los números
+      // siguen a los pagos ya hechos de la división.
       const division: GrupoAPagarDto[] = c.bloques.length > 0
-        ? c.grupos.map((g) => grupoDto(g, c.bloques, c.cargoServicioCentavos))
-        : [{ tagIds: [...new Set(c.borrador.renglones.flatMap((r) => (r.tagId ? [r.tagId] : [])))], anual: c.borrador.renglones.filter((r) => r.esquema === 'anual' && r.tagId).map((r) => r.tagId as string),
+        ? c.grupos.map((g, i) => grupoDto(g, c.bloques, c.cargoServicioCentavos, c.previos + i + 1))
+        : [{ numero: c.previos + 1, tagIds: [...new Set(c.borrador.renglones.flatMap((r) => (r.tagId ? [r.tagId] : [])))], anual: c.borrador.renglones.filter((r) => r.esquema === 'anual' && r.tagId).map((r) => r.tagId as string),
              cuotaCasa: c.borrador.cuotaCasa !== undefined, totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos,
              importeCentavos: importeDelPago({ totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos }) }];
       // Spec 025 (LFPC art. 7 Bis): el cargo por servicio se muestra antes de pagar, aparte del total, con el importe a transferir.
       return {
-        ...vista, subtotalCentavos: c.vista.subtotalCentavos, ivaCentavos: c.vista.ivaCentavos, totalCentavos: c.vista.totalCentavos, medio: c.medio,
+        ...vista, renglones: vista.renglones.map((r) => ({ ...r, pago: r.pago + c.previos })), subtotalCentavos: c.vista.subtotalCentavos, ivaCentavos: c.vista.ivaCentavos, totalCentavos: c.vista.totalCentavos, medio: c.medio,
         cargoServicioCentavos: c.cargoServicioCentavos, importeCentavos: importeDelPago({ totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos }), division,
       };
     });
@@ -230,7 +240,7 @@ export class PagosEnLineaService {
    * pago abierto vigente por titular y por casa (otra llave devuelve el del titular, con su total congelado; el de otro titular de la casa
    * es 409 `PAGO_EN_CURSO`). `ip`: la del residente, detrás de los proxies de confianza. `terminos`: la versión aceptada (T-2b).
    */
-  async crear(s: SesionResidente, llave: string | undefined, ip: string, terminos: { version: string }, anual: readonly string[] = []): Promise<PagoEnLineaDto> {
+  async crear(s: SesionResidente, llave: string | undefined, ip: string, terminos: { version: string }, anual?: readonly string[]): Promise<PagoEnLineaDto> {
     // S13: la app (Bearer sin vencimiento) queda fuera de la F2; solo la sesión web, que vence y pasa por OrigenGuard.
     if (s.canal !== 'web') throw new ErrorApi(403, 'PAGO_SOLO_WEB', 'El pago en línea se hace desde el portal web.');
     if (!llave || llave.length > 100) {
@@ -251,7 +261,7 @@ export class PagosEnLineaService {
       const c = await this.calcular(m, t, p, anual);
       return {
         calculo: {
-          borrador: c.borrador, desglose: desgloseDeVista(c.vista), medio: c.medio, totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, unidadId: c.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo,
+          borrador: c.borrador, desglose: { ...desgloseDeVista(c.vista), anual: c.anual, division: { numero: c.previos + 1, de: c.previos + c.grupos.length } }, medio: c.medio, totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, unidadId: c.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo,
           zonaHoraria: p.zonaHoraria,
         },
       };
@@ -414,7 +424,20 @@ function vigente(p: PagoEnLinea): boolean {
 export interface DesglosePago {
   version: 1;
   renglones: { tipo: 'mensual' | 'anual' | 'cuota_unidad'; tagId: string | null; numero: string | null; unidad: string | null; desdeMes: Mes; hastaMes: Mes; meses: number; importeCentavos: number }[];
+  /** Q-3 B: la selección completa de anualidad (ordenada) y el lugar de este pago en su división por tope. */
+  anual?: string[];
+  division?: { numero: number; de: number };
 }
+
+/** Q-3 B: la selección de una división sin terminar (el pago `numero` de `de` ya se aplicó), o nula. */
+export function divisionPendiente(desglose: unknown): { anual: string[]; numero: number } | null {
+  const d = desglose as DesglosePago | null;
+  if (!d?.division || !Array.isArray(d.anual) || d.division.numero >= d.division.de) return null;
+  return { anual: normalizarSeleccion(d.anual), numero: d.division.numero };
+}
+
+const normalizarSeleccion = (ids: readonly string[]): string[] => [...new Set(ids)].sort();
+const mismaSeleccion = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export function desgloseDeVista(v: VistaPreviaDto): DesglosePago {
   return {
@@ -453,7 +476,10 @@ export function vistaDePago(p: PagoEnLinea, d: DetallePago): PagoEnLineaDto {
   return {
     id: p.id, estado: p.estado, medio: p.medio, totalCentavos: p.totalCentavos, cargoServicioCentavos: p.cargoServicioCentavos, importeCentavos: importeDelPago(p),
     url: porPagar ? p.urlPago : null,
-    spei: porPagar && p.spei ? { clabe: p.spei.clabe, banco: p.spei.banco, referencia: p.spei.referencia, venceEn: p.expiraEn.toISOString(), importeCentavos: importeDelPago(p) } : null,
+    spei: porPagar && p.spei
+      ? { clabe: p.spei.clabe, banco: p.spei.banco, referencia: p.spei.referencia, venceEn: p.expiraEn.toISOString(), importeCentavos: importeDelPago(p), convenio: p.spei.convenio ?? null }
+      : null,
+    division: desglose?.division && desglose.division.de > 1 ? { numero: desglose.division.numero, de: desglose.division.de } : null,
     expiraEn: p.expiraEn.toISOString(), ticketId: p.ticketId,
     folio: p.ticketId ? d.folio : null, periodo: d.periodo, conceptos, motivo: motivoLegible(p.estado, d.motivo), creadoEn: p.creadoEn.toISOString(),
     aplicadoEn: p.ticketId && d.aplicadoEn ? d.aplicadoEn.toISOString() : null, reembolsadoEn: d.reembolsadoEn ? d.reembolsadoEn.toISOString() : null,

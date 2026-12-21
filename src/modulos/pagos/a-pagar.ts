@@ -255,8 +255,8 @@ export function borradorDelGrupo<M extends Metodo>(borrador: BorradorCon<M>, gru
 }
 
 /** Un grupo para el contrato (`APagarDto.division`). */
-export function grupoDto(g: GrupoPago, bloques: readonly BloquePago[], cargoCentavos: number): GrupoAPagarDto {
+export function grupoDto(g: GrupoPago, bloques: readonly BloquePago[], cargoCentavos: number, numero: number): GrupoAPagarDto {
   const tagIds = [...new Set(g.piezas.flatMap((p) => (p.tagId === null ? [] : [p.tagId])))];
   const anual = g.piezas.filter((p) => p.tagId !== null && (p.parte === 'anual' || (p.parte === 'todo' && (bloques.find((b) => b.tagId === p.tagId)?.anualCentavos ?? 0) > 0))).map((p) => p.tagId as string);
-  return { tagIds, anual, cuotaCasa: g.piezas.some((p) => p.tagId === null), totalCentavos: g.totalCentavos, cargoServicioCentavos: cargoCentavos, importeCentavos: g.totalCentavos + cargoCentavos };
+  return { numero, tagIds, anual, cuotaCasa: g.piezas.some((p) => p.tagId === null), totalCentavos: g.totalCentavos, cargoServicioCentavos: cargoCentavos, importeCentavos: g.totalCentavos + cargoCentavos };
 }

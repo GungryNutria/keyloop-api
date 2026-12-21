@@ -105,7 +105,7 @@ export function excedeLimite(enHora: number, enDia: number): boolean {
  */
 export const TOPES_PAGO: Record<MedioPago, { porPago: number; porDiaPrivada: number }> = {
   tarjeta: { porPago: 500_000, porDiaPrivada: 2_000_000 },
-  spei: { porPago: 1_500_000, porDiaPrivada: 6_000_000 },
+  spei: { porPago: 3_000_000, porDiaPrivada: 12_000_000 }, // spec 025, T-2 (Chief, mockups T-6): antes $15,000.00 y $60,000.00
 };
 
 /** S18: ¿el pago pasa el tope por pago de su medio? `importeCentavos`: cuotas + cargo. Justo en el tope, no. */

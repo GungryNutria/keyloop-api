@@ -52,7 +52,8 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     const ref = referenciaSandbox(cargo.id);
     expect(r.body).toMatchObject({
       estado: 'pendiente', medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, importeCentavos: 36600, url: null,
-      spei: { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: r.body.expiraEn, importeCentavos: 36600 },
+      spei: { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: r.body.expiraEn, importeCentavos: 36600, convenio: ref.convenio },
+      division: null,
     });
     expect(Math.abs(new Date(r.body.expiraEn).getTime() - Date.now() - 24 * 3_600_000)).toBeLessThan(60_000);
     const enviado = f.cargos.at(-1);
@@ -68,6 +69,8 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
           { tipo: 'mensual', numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1, importeCentavos: 9000 },
           { tipo: 'mensual', numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-12', meses: 3, importeCentavos: 27000 },
         ],
+        // Q-3 B: sin anualidad ni división (un solo pago).
+        anual: [], division: { numero: 1, de: 1 },
       }, cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP',
       spei_referencia: ref.referencia, spei_convenio: ref.convenio, horas: 24,
     });
