@@ -89,6 +89,13 @@ export class Ticket extends Operativa {
   @Column(centavos)
   totalCentavos!: number;
 
+  /**
+   * Spec 025: el cargo por servicio en línea (SPEI, $6.00 con IVA incluido), aparte del total: no es un renglón y no entra al corte, al 012
+   * (solo como renglón informativo), a la proyección ni a los reembolsos. 0 fuera de `en_linea` (CHECK `tickets_cargo_servicio_ck`).
+   */
+  @Column({ ...centavos, default: 0 })
+  cargoServicioCentavos!: number;
+
   @Column('text')
   idempotencyKey!: string;
 

@@ -33,6 +33,8 @@ export interface EntradaReporte {
   reembolsosPorDia?: readonly { fecha: Fecha; metodo: MetodoReembolsoReporte; centavos: Centavos }[];
   /** Spec 019: los reembolsos del día, para la sección "Reembolsos del día". */
   reembolsosDelDia?: readonly ReembolsoDelDiaDto[];
+  /** Spec 025: el cargo por servicio en línea por día local, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
+  cargoServicioPorDia?: readonly { fecha: Fecha; centavos: Centavos }[];
 }
 
 /** % en décimas, nulo si el total es 0 (se pinta "—"). */
@@ -58,6 +60,10 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
     return r;
   };
   // Spec 019: la fila "− Reembolsos" lleva los métodos con algún reembolso en el año, los mismos en los 3 periodos (T-0 019: y en línea).
+  // Spec 025: el renglón informativo del cargo por servicio, en los 3 periodos si hubo alguno en el año.
+  const porDiaCargo = e.cargoServicioPorDia ?? [];
+  const conCargo = porDiaCargo.some((x) => enRango(x.fecha, ytdDesde) && x.centavos > 0);
+  const cargo = (desde: Fecha): Centavos => porDiaCargo.reduce((s, x) => s + (enRango(x.fecha, desde) ? x.centavos : 0), 0);
   const metodosReembolso = METODOS_REEMBOLSO_REPORTE.filter((m) => porDiaReembolsos.some((x) => x.metodo === m && enRango(x.fecha, ytdDesde) && x.centavos > 0));
 
   // API-5: métodos del corte en el rango YTD. Los gastos son en efectivo: si los hay, la fila Efectivo va aunque esté inactivo.
@@ -80,6 +86,8 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
         granTotal: base.granTotal + total,
       };
     }
+    // Spec 025: informativo; no cambia `granTotal`.
+    if (conCargo) tabla = { ...tabla, cargoServicio: { centavos: cargo(desde) } };
     const fp = formaDePago(Object.fromEntries(metodos.map((m) => [m, ing[m]])));
     return {
       tabla,

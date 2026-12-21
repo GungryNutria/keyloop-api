@@ -46,6 +46,11 @@ export interface TicketImprimible {
   ciclo: CampoTicket[];
   importes: CampoTicket[];
   total: string;
+  /**
+   * Spec 025: «Cargo por servicio en línea» y «Total pagado» bajo el Total, solo si el ticket lleva cargo por servicio (pago SPEI). El
+   * cargo no es un importe del ticket: el Total sigue siendo el de las cuotas.
+   */
+  cargoServicio: { cargo: string; totalPagado: string } | null;
   /** Un renglón por TAG; con periodos distintos, cada uno con su periodo y año. */
   tarjetas: string[];
   observaciones: string[];
@@ -123,6 +128,8 @@ export interface EntradaTicket {
   ivaBp: number;
   ivaCentavos: number;
   totalCentavos: number;
+  /** Spec 025: `tickets.cargo_servicio_centavos` (0 o ausente: sin cargo). */
+  cargoServicioCentavos?: number;
   observaciones: string | null;
   cajero: string | null;
   agradecimiento: string | null;
@@ -277,6 +284,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     ciclo,
     importes,
     total: pesos(e.totalCentavos),
+    cargoServicio: e.cargoServicioCentavos ? { cargo: pesos(e.cargoServicioCentavos), totalPagado: pesos(e.totalCentavos + e.cargoServicioCentavos) } : null,
     tarjetas,
     observaciones,
     agradecimiento: e.agradecimiento?.trim() || '¡Muchas gracias por tu pago!',

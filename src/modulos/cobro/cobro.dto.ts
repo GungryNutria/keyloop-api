@@ -371,4 +371,9 @@ export class TicketDetalleDto extends VistaPreviaDto {
   /** Quién la autorizó; nulo si el ticket no está anulado. */
   anuladoAutorizoPor!: { id: string; nombre: string } | null;
   descuento!: DescuentoTicketDto | null;
+  /**
+   * Spec 025: el cargo por servicio en línea de un ticket `en_linea` pagado por SPEI ($6.00 con IVA incluido); 0 en los demás. No es un
+   * renglón ni parte de `totalCentavos`: lo pagado fue `totalCentavos` + `cargoServicioCentavos`.
+   */
+  cargoServicioCentavos!: number;
 }

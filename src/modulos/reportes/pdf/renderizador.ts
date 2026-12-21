@@ -264,6 +264,9 @@ function medirResultados(doc: Doc, r: ReporteImprimible): BloquePdf {
         ]
       : []),
     { celdas: ['Total', ...r.resultados.total], estilo: 'total' as const },
+    // Spec 025: el cargo por servicio en línea, informativo, después del Total y en gris: no se suma (lo cobra InnovAccess aparte del
+    // ticket). Etiqueta corta: la columna Método mide 80 pt y una más larga reduciría toda la tabla.
+    ...(r.resultados.cargoServicio ? [{ celdas: ['Cargo servicio', ...r.resultados.cargoServicio], estilo: 'gris' as const }] : []),
   ]);
   const hGrupo = 2 * altoLinea(doc, true, t.tam) + 4;
   const hTitulo = altoTitulo(doc);

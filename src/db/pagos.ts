@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import type { SesionResidente } from '../comun/sesion';
-import { transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type TipoAlertaPago } from '../core/pago-en-linea';
+import { transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type MedioPago, type TipoAlertaPago } from '../core/pago-en-linea';
 import { motivoRetenido, type CargoEnLinea } from '../core/reembolso';
 import { conContexto } from './contexto';
 import { ContextoSolicitud } from './contexto-solicitud';
@@ -18,12 +18,27 @@ export interface PagoEnLinea {
   titularId: string;
   unidadId: string | null;
   estado: EstadoPago;
+  /** Spec 025: `tarjeta` (F2) o `spei`. */
+  medio: MedioPago;
+  /** El total del ticket (cuotas), congelado. */
   totalCentavos: number;
+  /** Spec 025: el cargo por servicio en línea (0 con tarjeta). Lo que cobra la pasarela es `importeDelPago` = total + cargo. */
+  cargoServicioCentavos: number;
   cargoId: string | null;
   urlPago: string | null;
+  /** Spec 025: la referencia SPEI que dio Openpay al crear el cargo; nula con tarjeta o mientras no hay cargo. */
+  spei: ReferenciaSpei | null;
   ticketId: string | null;
   expiraEn: Date;
   creadoEn: Date;
+}
+
+/** Spec 025: la referencia de una transferencia SPEI (`payment_method` del cargo `bank_account`). */
+export interface ReferenciaSpei {
+  clabe: string;
+  banco: string | null;
+  referencia: string | null;
+  convenio: string | null;
 }
 
 /** T-2b: lo que el residente ve de un pago además de `PagoEnLinea` (`PagosDb.detalle`). */
@@ -52,7 +67,9 @@ export interface NuevoPago {
   cuentaId: string;
   llave: string;
   borrador: unknown;
+  medio: MedioPago;
   totalCentavos: number;
+  cargoServicioCentavos: number;
   /** AAAA-MM: el periodo que vence (`periodoQueVence`) cuando se creó. */
   periodo: string;
   ipCliente: string;
@@ -63,6 +80,8 @@ export interface NuevoPago {
 export interface CambiosPago {
   cargoId?: string;
   urlPago?: string | null;
+  /** Spec 025: la referencia SPEI, junto con el `cargo_id` (después ya no cambia: trigger `pagos_en_linea_congelado`). */
+  spei?: ReferenciaSpei | null;
   motivo?: string | null;
   /** T-3: al aplicar, el ticket y lo que se guarda del cargo (nada de la tarjeta, S16). */
   ticketId?: string;
@@ -171,7 +190,8 @@ export interface CambiosDevolucion {
   error?: string;
 }
 
-const COLUMNAS = `id, empresa_id, privada_id, titular_id, unidad_id, estado, total_centavos::text AS total_centavos, cargo_id, url_pago, ticket_id, expira_en, creado_en`;
+const COLUMNAS = `id, empresa_id, privada_id, titular_id, unidad_id, estado, medio, total_centavos::text AS total_centavos,
+  cargo_servicio_centavos::text AS cargo_servicio_centavos, cargo_id, url_pago, spei_clabe, spei_banco, spei_referencia, spei_convenio, ticket_id, expira_en, creado_en`;
 
 interface Fila {
   id: string;
@@ -180,17 +200,25 @@ interface Fila {
   titular_id: string;
   unidad_id: string | null;
   estado: EstadoPago;
+  medio: MedioPago;
   total_centavos: string;
+  cargo_servicio_centavos: string;
   cargo_id: string | null;
   url_pago: string | null;
+  spei_clabe: string | null;
+  spei_banco: string | null;
+  spei_referencia: string | null;
+  spei_convenio: string | null;
   ticket_id: string | null;
   expira_en: Date;
   creado_en: Date;
 }
 
 const aPago = (f: Fila): PagoEnLinea => ({
-  id: f.id, empresaId: f.empresa_id, privadaId: f.privada_id, titularId: f.titular_id, unidadId: f.unidad_id, estado: f.estado,
-  totalCentavos: Number(f.total_centavos), cargoId: f.cargo_id, urlPago: f.url_pago, ticketId: f.ticket_id, expiraEn: f.expira_en, creadoEn: f.creado_en,
+  id: f.id, empresaId: f.empresa_id, privadaId: f.privada_id, titularId: f.titular_id, unidadId: f.unidad_id, estado: f.estado, medio: f.medio,
+  totalCentavos: Number(f.total_centavos), cargoServicioCentavos: Number(f.cargo_servicio_centavos), cargoId: f.cargo_id, urlPago: f.url_pago,
+  spei: f.spei_clabe ? { clabe: f.spei_clabe, banco: f.spei_banco, referencia: f.spei_referencia, convenio: f.spei_convenio } : null,
+  ticketId: f.ticket_id, expiraEn: f.expira_en, creadoEn: f.creado_en,
 });
 
 /**
@@ -234,11 +262,11 @@ export class PagosDb {
     return f ? { pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id } : null;
   }
 
-  /** Lo que concilia el barrido (todas las privadas). */
-  async porConciliar(creandoMin: number, ventanaHoras: number): Promise<PagoPorConciliar[]> {
+  /** Lo que concilia el barrido (todas las privadas), con la ventana de cada medio (spec 025). */
+  async porConciliar(creandoMin: number, ventanaHoras: Record<MedioPago, number>): Promise<PagoPorConciliar[]> {
     const filas: { pago_id: string; empresa_id: string; privada_id: string; estado: EstadoPago; reembolso_intentos: number; actualizado_en: Date }[] = await this.ds.query(
-      'SELECT * FROM pagos_por_conciliar($1, $2)',
-      [creandoMin, ventanaHoras],
+      'SELECT * FROM pagos_por_conciliar($1, $2, $3)',
+      [creandoMin, ventanaHoras.tarjeta, ventanaHoras.spei],
     );
     return filas.map((f) => ({ pagoId: f.pago_id, empresaId: f.empresa_id, privadaId: f.privada_id, estado: f.estado, reembolsoIntentos: f.reembolso_intentos, actualizadoEn: f.actualizado_en }));
   }
@@ -302,17 +330,18 @@ export class PagosDb {
   }
 
   /**
-   * S18: lo que suman hoy (día local de la privada) sus pagos en línea que no terminaron rechazados ni expirados. La zona va en los
+   * S18: lo que suman hoy (día local de la privada) sus pagos en línea del `medio` que no terminaron rechazados ni expirados, medido sobre el
+   * importe (total + cargo por servicio; H6 del T-0 025). La zona va en los
    * límites (gotcha de `AGENTS.md`), así que usa el índice `(privada_id, creado_en)`. «Hoy» sale de `now()` y no de `hoyEnZona`: el tope
    * es del dinero real que entra hoy, y `KEYLOOP_HOY` (solo pruebas) no mueve el `creado_en` de los pagos.
    */
-  async montoDelDia(m: EntityManager, privadaId: string, zonaHoraria: string): Promise<number> {
+  async montoDelDia(m: EntityManager, privadaId: string, zonaHoraria: string, medio: MedioPago): Promise<number> {
     const [f]: { n: string }[] = await m.query(
-      `SELECT coalesce(sum(total_centavos), 0)::text AS n FROM pagos_en_linea
-       WHERE privada_id = $1 AND estado NOT IN ('rechazado', 'expirado')
+      `SELECT coalesce(sum(total_centavos + cargo_servicio_centavos), 0)::text AS n FROM pagos_en_linea
+       WHERE privada_id = $1 AND medio = $3 AND estado NOT IN ('rechazado', 'expirado')
          AND creado_en >= ((now() AT TIME ZONE $2)::date::timestamp AT TIME ZONE $2)
          AND creado_en < (((now() AT TIME ZONE $2)::date + 1)::timestamp AT TIME ZONE $2)`,
-      [privadaId, zonaHoraria],
+      [privadaId, zonaHoraria, medio],
     );
     return Number(f.n);
   }
@@ -329,9 +358,9 @@ export class PagosDb {
 
   async insertar(m: EntityManager, n: NuevoPago): Promise<PagoEnLinea> {
     const [f]: Fila[] = await m.query(
-      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, unidad_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, ip_cliente, expira_en)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(mins => $11)) RETURNING ${COLUMNAS}`,
-      [n.empresaId, n.privadaId, n.titularId, n.unidadId, n.cuentaId, n.llave, JSON.stringify(n.borrador), n.totalCentavos, `${n.periodo}-01`, n.ipCliente, n.vigenciaMin],
+      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, unidad_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, ip_cliente, expira_en, medio, cargo_servicio_centavos)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(mins => $11), $12, $13) RETURNING ${COLUMNAS}`,
+      [n.empresaId, n.privadaId, n.titularId, n.unidadId, n.cuentaId, n.llave, JSON.stringify(n.borrador), n.totalCentavos, `${n.periodo}-01`, n.ipCliente, n.vigenciaMin, n.medio, n.cargoServicioCentavos],
     );
     return aPago(f);
   }
@@ -353,13 +382,16 @@ export class PagosDb {
          reembolso_id = CASE WHEN $13 THEN $14 ELSE reembolso_id END,
          reembolso_error = CASE WHEN $15 THEN $16 WHEN $13 THEN NULL ELSE reembolso_error END,
          reembolso_intentos = reembolso_intentos + CASE WHEN $15 THEN 1 ELSE 0 END,
+         spei_clabe = CASE WHEN $17 THEN $18 ELSE spei_clabe END, spei_banco = CASE WHEN $17 THEN $19 ELSE spei_banco END,
+         spei_referencia = CASE WHEN $17 THEN $20 ELSE spei_referencia END, spei_convenio = CASE WHEN $17 THEN $21 ELSE spei_convenio END,
          reembolsado_en = CASE WHEN $2::text = 'reembolsado' THEN COALESCE(reembolsado_en, now()) ELSE reembolsado_en END,
          estado_desde = CASE WHEN estado IS DISTINCT FROM $2::text THEN now() ELSE estado_desde END, actualizado_en = now()
        WHERE id = $1 RETURNING ${COLUMNAS}`,
       [
         id, estado, cambios.cargoId ?? null, fijar('urlPago'), cambios.urlPago ?? null, fijar('motivo'), cambios.motivo ?? null, cambios.ticketId ?? null,
         fijar('autorizacion'), cambios.autorizacion ?? null, fijar('pagadoEn'), cambios.pagadoEn ?? null, fijar('reembolsoId'), cambios.reembolsoId ?? null,
-        fijar('reembolsoError'), cambios.reembolsoError ?? null,
+        fijar('reembolsoError'), cambios.reembolsoError ?? null, fijar('spei'), cambios.spei?.clabe ?? null, cambios.spei?.banco ?? null, cambios.spei?.referencia ?? null,
+        cambios.spei?.convenio ?? null,
       ],
     );
     return aPago(f);

@@ -1,6 +1,6 @@
 import {
   BARRIDO, centavosDeImporte, decidirConfirmacion, esperaReembolsoMin, FRENO_CONSULTA_S, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, type CargoVisto,
-  ALERTAS_PAGO, alertaDeAplicado, decidirDevolucion, varianteDevolucion, barridoAtrasado, enContracargo, eventoRevisaAplicado, reembolsoParcial, tocaRetenido, varianteContracargo, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+  ALERTAS_PAGO, alertaDeAplicado, decidirDevolucion, varianteDevolucion, barridoAtrasado, enContracargo, eventoRevisaAplicado, reembolsoParcial, tocaRetenido, varianteContracargo, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, CARGO_SERVICIO_CENTAVOS, cargoServicio, importeDelPago, MEDIOS_PAGAR, MEDIOS_PAGO, METODO_PASARELA, VIGENCIA_PAGO_MIN, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
 /** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
@@ -73,17 +73,44 @@ describe('pago en línea: límites (Q11) e importe', () => {
   });
 });
 
-describe('pago en línea: topes (S18, decisión del Chief)', () => {
-  it('son $5,000.00 por pago y $20,000.00 al día por privada', () => {
-    expect(TOPES_PAGO).toEqual({ porPago: 500000, porDiaPrivada: 2000000 });
+describe('pago en línea: topes (S18, decisión del Chief; spec 025 por medio)', () => {
+  it('tarjeta: $5,000.00 por pago y $20,000.00 al día por privada; SPEI: $15,000.00 y $60,000.00', () => {
+    expect(TOPES_PAGO).toEqual({ tarjeta: { porPago: 500000, porDiaPrivada: 2000000 }, spei: { porPago: 1500000, porDiaPrivada: 6000000 } });
   });
 
   it('por pago: justo en el tope pasa; un centavo arriba, no', () => {
-    expect([excedeTopePorPago(1), excedeTopePorPago(500000), excedeTopePorPago(500001)]).toEqual([false, false, true]);
+    expect([excedeTopePorPago('tarjeta', 1), excedeTopePorPago('tarjeta', 500000), excedeTopePorPago('tarjeta', 500001)]).toEqual([false, false, true]);
+    expect([excedeTopePorPago('spei', 500001), excedeTopePorPago('spei', 1500000), excedeTopePorPago('spei', 1500001)]).toEqual([false, false, true]);
   });
 
   it('al día por privada: lo ya cobrado más este pago; justo en el tope pasa, un centavo arriba no', () => {
-    expect([excedeTopeDelDia(0, 500000), excedeTopeDelDia(1500000, 500000), excedeTopeDelDia(1500001, 500000), excedeTopeDelDia(2000000, 1)]).toEqual([false, false, true, true]);
+    expect([excedeTopeDelDia('tarjeta', 0, 500000), excedeTopeDelDia('tarjeta', 1500000, 500000), excedeTopeDelDia('tarjeta', 1500001, 500000), excedeTopeDelDia('tarjeta', 2000000, 1)]).toEqual([false, false, true, true]);
+    expect([excedeTopeDelDia('spei', 4500000, 1500000), excedeTopeDelDia('spei', 4500001, 1500000), excedeTopeDelDia('spei', 6000000, 1)]).toEqual([false, true, true]);
+  });
+
+  it('H6: el tope se mide sobre el importe (cuotas + cargo): $14,994.00 de cuotas pasa con el cargo; $14,994.01 ya no', () => {
+    const importe = (cuotas: number) => importeDelPago({ totalCentavos: cuotas, cargoServicioCentavos: cargoServicio('spei') });
+    expect([excedeTopePorPago('spei', importe(1499400)), excedeTopePorPago('spei', importe(1499401))]).toEqual([false, true]);
+    expect(excedeTopeDelDia('spei', 6000000 - importe(1499400), importe(1499401))).toBe(true);
+  });
+});
+
+describe('pago en línea: medio, cargo por servicio y vigencia (spec 025, ADR 0008)', () => {
+  it('el portal ofrece solo SPEI; la tarjeta sigue en el catálogo de medios', () => {
+    expect(MEDIOS_PAGAR).toEqual(['spei']);
+    expect(MEDIOS_PAGO).toEqual(['tarjeta', 'spei']);
+  });
+
+  it('el cargo es de $6.00 (IVA incluido) solo en SPEI; el importe es total + cargo', () => {
+    expect(CARGO_SERVICIO_CENTAVOS).toBe(600);
+    expect([cargoServicio('spei'), cargoServicio('tarjeta')]).toEqual([600, 0]);
+    expect(importeDelPago({ totalCentavos: 36000, cargoServicioCentavos: 600 })).toBe(36600);
+  });
+
+  it('vigencia: 30 min la tarjeta y 24 h la referencia SPEI; barrido de 48 h y 96 h', () => {
+    expect(VIGENCIA_PAGO_MIN).toEqual({ tarjeta: 30, spei: 1440 });
+    expect(BARRIDO.ventanaHoras).toEqual({ tarjeta: 48, spei: 96 });
+    expect(METODO_PASARELA).toEqual({ tarjeta: 'card', spei: 'bank_account' });
   });
 });
 
@@ -110,7 +137,7 @@ describe('pago en línea: URL del formulario (S4)', () => {
 
 describe('pago en línea: decisión de la confirmación (T-3, B1, S22)', () => {
   const ID = '11111111-1111-4111-8111-111111111111';
-  const pendiente = { id: ID, estado: 'pendiente' as const, totalCentavos: 36000, vencido: false };
+  const pendiente = { id: ID, estado: 'pendiente' as const, medio: 'tarjeta' as const, totalCentavos: 36000, cargoServicioCentavos: 0, vencido: false };
   const cobrado: CargoVisto = { estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: ID, metodo: 'card', reembolsado: false };
 
   it('completed con monto, moneda, order_id y método iguales: aplicar (también desde expirado)', () => {
@@ -145,6 +172,33 @@ describe('pago en línea: decisión de la confirmación (T-3, B1, S22)', () => {
   });
 });
 
+describe('pago en línea: confirmación de un SPEI (spec 025, ADR 0008 §4)', () => {
+  const ID = '22222222-2222-4222-8222-222222222222';
+  const spei = { id: ID, estado: 'pendiente' as const, medio: 'spei' as const, totalCentavos: 36000, cargoServicioCentavos: 600, vencido: false };
+  const cobrado: CargoVisto = { estado: 'completed', importeCentavos: 36600, moneda: 'MXN', ordenId: ID, metodo: 'bank_account', reembolsado: false };
+
+  it('aplica con bank_account y el importe = total + cargo', () => {
+    expect(decidirConfirmacion(spei, cobrado)).toEqual({ tipo: 'aplicar' });
+    expect(decidirConfirmacion({ ...spei, estado: 'expirado', vencido: true }, cobrado)).toEqual({ tipo: 'aplicar' });
+  });
+
+  it('el total sin el cargo, de menos o de más es MONTO_DISTINTO', () => {
+    for (const importeCentavos of [36000, 36599, 36601, 72000]) {
+      expect([importeCentavos, decidirConfirmacion(spei, { ...cobrado, importeCentavos })]).toEqual([importeCentavos, { tipo: 'no_aplica', motivo: 'MONTO_DISTINTO' }]);
+    }
+  });
+
+  it('un cargo con tarjeta sobre un pago SPEI (o al revés) es CARGO_DISTINTO', () => {
+    expect(decidirConfirmacion(spei, { ...cobrado, metodo: 'card' })).toEqual({ tipo: 'no_aplica', motivo: 'CARGO_DISTINTO' });
+    expect(decidirConfirmacion({ ...spei, medio: 'tarjeta', cargoServicioCentavos: 0 }, { ...cobrado, importeCentavos: 36000 })).toEqual({ tipo: 'no_aplica', motivo: 'CARGO_DISTINTO' });
+  });
+
+  it('la referencia in_progress vencida pasa a expirado; si después se paga, aplica', () => {
+    expect(decidirConfirmacion({ ...spei, vencido: true }, { ...cobrado, estado: 'in_progress' })).toEqual({ tipo: 'vencer' });
+    expect(decidirConfirmacion({ ...spei, estado: 'expirado', vencido: true }, cobrado)).toEqual({ tipo: 'aplicar' });
+  });
+});
+
 describe('pago en línea: importe de la pasarela a centavos', () => {
   it('números y textos con hasta 2 decimales, exactos', () => {
     expect([360, 360.5, 0.29, 1234.56, '360.00', '0.29', '7', ' 12.3 '].map(centavosDeImporte)).toEqual([36000, 36050, 29, 123456, 36000, 29, 700, 1230]);
@@ -166,7 +220,7 @@ describe('pago en línea: freno, barrido y reintentos (T-3)', () => {
   });
 
   it('ventana del barrido y alerta de reembolsos', () => {
-    expect(BARRIDO).toEqual({ creandoTrasMin: 2, ventanaHoras: 48 });
+    expect(BARRIDO).toEqual({ creandoTrasMin: 2, ventanaHoras: { tarjeta: 48, spei: 96 } });
     expect(REEMBOLSO_ALERTA_INTENTOS).toBe(3);
   });
 

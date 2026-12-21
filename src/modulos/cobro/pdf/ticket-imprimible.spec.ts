@@ -149,3 +149,15 @@ describe('armarTicket: el pie con o sin cajero (spec 020)', () => {
     expect([t.pie, t.metodo]).toEqual(['Pago en línea · Demo Norte', 'En línea']);
   });
 });
+
+describe('armarTicket: cargo por servicio en línea (spec 025, T-1)', () => {
+  it('un ticket SPEI lleva «Cargo por servicio en línea» y «Total pagado» aparte; el Total y los importes siguen siendo las cuotas', () => {
+    const t = armarTicket({ ...base, metodo: 'en_linea', cajero: null, cargoServicioCentavos: 600 });
+    expect([t.total, t.cargoServicio]).toEqual(['$540.00', { cargo: '$6.00', totalPagado: '$546.00' }]);
+    expect(t.importes).toEqual(armarTicket(base).importes);
+  });
+
+  it('sin cargo (caja, tarjeta de la F2 o tickets viejos) no lleva el bloque', () => {
+    expect([armarTicket(base).cargoServicio, armarTicket({ ...base, cargoServicioCentavos: 0 }).cargoServicio]).toEqual([null, null]);
+  });
+});

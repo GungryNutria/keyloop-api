@@ -49,6 +49,8 @@ export class TicketResidenteDto {
   fecha!: string;
   metodo!: string;
   totalCentavos!: number;
+  /** Spec 025: el cargo por servicio en línea (SPEI), aparte del total; 0 en los demás. Lo pagado fue el total más el cargo. */
+  cargoServicioCentavos!: number;
 }
 
 export class PaginaTicketsResidenteDto {

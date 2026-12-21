@@ -44,6 +44,15 @@ export class ReembolsosResultadoDto {
   porMetodo!: ReembolsoMetodoDto[];
 }
 
+/**
+ * Spec 025: el renglón informativo «Cargo por servicio en línea» (SPEI). Lo cobra InnovAccess aparte del ticket: no es ingreso de la
+ * privada, así que no entra en `filas`, `totalesColumna` ni `granTotal`.
+ */
+export class CargoServicioResultadoDto {
+  /** Suma del periodo (tickets vigentes), en positivo. */
+  centavos!: number;
+}
+
 /** `TablaConTotales` de un periodo (D-10): fila y columna de total. Nunca hay un total entre periodos. */
 export class TablaResultadosDto {
   /** Una fila por método de `metodos`, en el orden efectivo, tarjeta, transferencia, en línea. */
@@ -55,6 +64,11 @@ export class TablaResultadosDto {
   reembolsos?: ReembolsosResultadoDto;
   /** `[ingresos, −gastos]` del periodo (no incluyen los reembolsos). */
   totalesColumna!: number[];
+  /**
+   * Spec 025: el cargo por servicio en línea del periodo, informativo y fuera del `granTotal`. Solo aparece si hubo cargos en el año (YTD), y
+   * entonces en los 3 periodos (con 0 donde no hubo); sin cargos la tabla es la de siempre.
+   */
+  cargoServicio?: CargoServicioResultadoDto;
   /** Total del periodo: ingresos − gastos − reembolsos (efectivo, transferencia y en línea). Sin reembolsos, el neto de siempre. */
   granTotal!: number;
 }
