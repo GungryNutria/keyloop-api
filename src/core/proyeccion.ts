@@ -14,8 +14,11 @@ import type { EstadoAdmin, Metodo, MetodoCaja } from './tipos';
  * aquí desde el historial: así el cálculo y su calibración no pueden divergir.
  */
 
-/** 2 desde la spec 024: la anualidad vale amc tarifas (11 con el mes de regalo, 12 sin él), sin la proporción de tarjeta de la D-3. */
-export const VERSION_MODELO = 2;
+/**
+ * 2 desde la spec 024: la anualidad vale amc tarifas (11 con el mes de regalo, 12 sin él), sin la proporción de tarjeta de la D-3.
+ * 3 desde la spec 025 (T-4): la anualidad en línea siempre cobra 12, así que vale amc + (12 − amc)·pAnualEnLinea; con p = 0 es la 2.
+ */
+export const VERSION_MODELO = 3;
 
 /** Probabilidad de pago inicial por grupo, sin historial (Q2). */
 export const P_INICIAL = { al_corriente: 0.94, atraso: 0.7 } as const;
@@ -67,6 +70,11 @@ export interface EntradaProyeccion {
    * resuelve quien llama (`promoVigente`); cambia la D-3 de la 014, que la mezclaba con la proporción de tarjeta.
    */
   anualidadMesesCobrados: number;
+  /**
+   * Spec 025 (T-4): anualidades (renglones `anual`) cobradas a residentes en la ventana que elige quien llama, y cuántas de ellas en
+   * línea (`metodo = 'en_linea'`, siempre 12 meses y sin promo). pAnualEnLinea = enLinea / total; sin anualidades, 0 (= modelo 2).
+   */
+  anualidades: { enLinea: number; total: number };
   /** Una fila por TAG (o casa); un id repetido es RangeError (la regla de la primera fila es de la importación, 015). */
   filas: readonly FilaProyeccion[];
   /**
@@ -133,6 +141,10 @@ export interface ResultadoProyeccion {
     avanceDecimas: number;
     exposicionDecimas: number;
     arranque: Mes | null;
+    /** Spec 025: proporción de anualidades pagadas en línea, en décimas (modelo 3; las corridas del modelo 2 no la traen). */
+    pAnualEnLineaDecimas: number;
+    /** Las anualidades de las que sale `pAnualEnLineaDecimas`. */
+    anualidades: { enLinea: number; total: number };
   };
 }
 
@@ -322,7 +334,10 @@ interface Patron {
   importe: number;
 }
 
-/** Meses de tarifa que cuesta un pago de `meses`; la anualidad (12, solo `por_tag`) = amc (spec 024; antes D-3 sumaba (12−amc)·pTarjeta). */
+/**
+ * Meses de tarifa que cuesta un pago de `meses`; la anualidad (12, solo `por_tag`) = amc + (12 − amc)·pAnualEnLinea (spec 025; la 024
+ * la dejó en amc y antes la D-3 sumaba (12−amc)·pTarjeta).
+ */
 type Tarifador = (meses: number) => number;
 
 function patron(historial: readonly number[], cuota: Tarifador): Patron {
@@ -503,6 +518,9 @@ function validar(e: EntradaProyeccion): void {
   if (!Number.isInteger(e.anualidadMesesCobrados) || e.anualidadMesesCobrados < 0 || e.anualidadMesesCobrados > 12) {
     throw new RangeError('anualidadMesesCobrados debe ser un entero de 0 a 12');
   }
+  enteroNoNegativo('anualidades.enLinea', e.anualidades.enLinea);
+  enteroNoNegativo('anualidades.total', e.anualidades.total);
+  if (e.anualidades.enLinea > e.anualidades.total) throw new RangeError('anualidades.enLinea no puede pasar de anualidades.total');
 }
 
 /**
@@ -565,8 +583,11 @@ export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
 
   const mz = elegirMezcla(e.mezcla);
   // Spec 024: la promo aplica igual con efectivo, transferencia y tarjeta; la cuota de la anualidad ya no depende de la mezcla.
+  // Spec 025: en línea la anualidad nunca lleva la promo; la parte de las anualidades que se paga así cobra los 12 meses.
   const amc = e.anualidadMesesCobrados;
-  const cuota: Tarifador = (q) => (q === 12 && e.modalidad === 'por_tag' ? amc : q);
+  const pAnual = e.anualidades.total > 0 ? e.anualidades.enLinea / e.anualidades.total : 0;
+  const anual = amc + (12 - amc) * pAnual;
+  const cuota: Tarifador = (q) => (q === 12 && e.modalidad === 'por_tag' ? anual : q);
 
   const ini = inicioPeriodo(mes, e.diaInicio);
   const avance = diasEntre(ini, e.fechaCorrida) / diasEntre(ini, inicioPeriodo(sumarMeses(mes, 1), e.diaInicio));
@@ -640,6 +661,8 @@ export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
       avanceDecimas: decimas(avance),
       exposicionDecimas: decimas(exposicion),
       arranque: e.historial.arranque,
+      pAnualEnLineaDecimas: decimas(pAnual),
+      anualidades: { enLinea: e.anualidades.enLinea, total: e.anualidades.total },
     },
   };
 }

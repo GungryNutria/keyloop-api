@@ -11603,6 +11603,21 @@
           "atraso"
         ]
       },
+      "AnualidadesProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "enLinea": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "enLinea",
+          "total"
+        ]
+      },
       "ParametrosProyeccionDto": {
         "type": "object",
         "properties": {
@@ -11628,6 +11643,12 @@
           "arranque": {
             "type": "string",
             "nullable": true
+          },
+          "pAnualEnLineaDecimas": {
+            "type": "number"
+          },
+          "anualidades": {
+            "$ref": "#/components/schemas/AnualidadesProyeccionDto"
           }
         },
         "required": [
@@ -11636,7 +11657,9 @@
           "origenes",
           "avanceDecimas",
           "exposicionDecimas",
-          "arranque"
+          "arranque",
+          "pAnualEnLineaDecimas",
+          "anualidades"
         ]
       },
       "ProyeccionPrivadaDto": {

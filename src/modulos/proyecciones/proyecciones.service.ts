@@ -22,7 +22,7 @@ import { conteosNormalizados, filasDeCorrida } from './corrida';
 import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from './pdf/proyeccion-imprimible';
 import { renderizarProyeccion } from './pdf/renderizador';
 import { supuestosDeResultado } from './supuestos';
-import { filasPorCasa, filasPorTag, mezclaMetodos, seriePorCasa, ticketsIngreso } from './consultas';
+import { anualidadesPorMetodo, filasPorCasa, filasPorTag, mezclaMetodos, seriePorCasa, ticketsIngreso } from './consultas';
 import type {
   ConsultaHistorialProyeccionesDto, CorrerProyeccionDto, FilaHistorialProyeccionDto, HistorialProyeccionesDto, MatrizProyeccionDto, PrivadaOmitidaDto,
   ProyeccionDto, ProyeccionPrivadaDto,
@@ -30,6 +30,11 @@ import type {
 
 /** Rango máximo del histórico: acota la lectura de tickets para lo cobrado real. */
 const MAX_MESES_HISTORIAL = 36;
+/**
+ * Spec 025 (T-4): periodos (M − 11 a M) de los que sale pAnualEnLinea. Un año completo ve una vez a cada quien paga anualidad, sin el
+ * sesgo de la temporada (las anualidades se juntan en diciembre y enero); más atrás diluiría el pago en línea, que empezó en la 025.
+ */
+const PERIODOS_ANUAL_EN_LINEA = 12;
 
 interface Corrida {
   privada: Privada;
@@ -119,14 +124,19 @@ export class ProyeccionesService {
     const historial = modalidad === 'por_unidad' ? await seriePorCasa(this.m, p.id) : await pagosPorPeriodo(this.m, p.id);
     const tickets = await ticketsIngreso(this.m, p.id, tz, inicio, fin);
     const mezcla = await mezclaMetodos(this.m, p.id, tz, fecha);
-    // Spec 024 (Q5): la anualidad vale 11 o 12 según la promo a la fecha de la corrida (como en la caja; el pago en línea no se separa).
+    // Spec 024 (Q5): en caja la anualidad vale 11 o 12 según la promo a la fecha de la corrida; la parte que se paga en línea cobra 12
+    // (spec 025, modelo 3). Por casa no hay anualidad: p queda en 0.
     const anualidadMesesCobrados = mesesCobradosAnualidad('efectivo', await mesRegaloVigente(this.m, p.id, fecha));
+    const anualidades = modalidad === 'por_tag'
+      ? await anualidadesPorMetodo(this.m, p.id, tz, inicioPeriodo(sumarMeses(mes, 1 - PERIODOS_ANUAL_EN_LINEA), dia), fin)
+      : { enLinea: 0, total: 0 };
     const resultado = proyectar({
       fechaCorrida: fecha,
       diaInicio: dia,
       modalidad,
       tarifaMensual,
       anualidadMesesCobrados,
+      anualidades,
       filas,
       historial,
       yCentavos: tickets.reduce((s, t) => s + servicioNeto(t.ticket), 0),

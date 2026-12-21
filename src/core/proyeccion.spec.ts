@@ -20,7 +20,8 @@ import {
  * Spec 014, T-1a. Los números esperados salen del oráculo: el port Python del VBA `Module4` (model.py del T-0) con las
  * desviaciones de la SPEC (D-1 estado exacto al origen, D-4 winsorización, Q2 p inicial, Q3 e_1, D-6 exposición al
  * origen). Ese oráculo reproduce a model.py al decimal en X, Z, probable y WAPE cuando las desviaciones no aplican. Desde la spec 024
- * la anualidad vale amc tarifas sin la proporción de tarjeta: los números salen del mismo oráculo con `pTarjeta = 0`.
+ * la anualidad vale amc tarifas sin la proporción de tarjeta: los números salen del mismo oráculo con `pTarjeta = 0`. Desde la 025 (T-4)
+ * el `pTarjeta` del oráculo es pAnualEnLinea: la fórmula es la misma, amc + (12 − amc)·p.
  * Cohortes sintéticas, sin datos del Excel. M = 2026-12, D = 10, corrida el 2026-12-15 (D + 5) y tarifa de $500.00.
  */
 
@@ -54,6 +55,7 @@ const entrada = (filas: FilaConPagos[], extra: Partial<EntradaProyeccion> = {}):
   modalidad: 'por_tag',
   tarifaMensual: TARIFA,
   anualidadMesesCobrados: 11,
+  anualidades: { enLinea: 0, total: 0 },
   filas: filas.map(({ pagos: _, ...f }) => f),
   historial: {
     arranque: null,
@@ -95,8 +97,8 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
 
     it('X, Z, probable, rango, error y confianza por horizonte coinciden con el oráculo', () => {
       expect(r.mes).toBe(M);
-      // Spec 024: la anualidad sin la proporción de tarjeta es otra fórmula de la D-3 ⇒ modelo 2.
-      expect(r.version).toBe(2);
+      // Spec 025: la anualidad mezcla la parte en línea (12) ⇒ modelo 3; sin anualidades en línea da lo mismo que el 2.
+      expect(r.version).toBe(3);
       expect(r.meses.map((m) => m.mes)).toEqual(['2026-12', '2027-01', '2027-02']);
       expect(valores(r)).toEqual([
         [1_450_000, 1_250_000, 1_242_941, 1_200_951, 1_250_000, 34, 541],
@@ -110,6 +112,8 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
         avanceDecimas: 161,
         exposicionDecimas: 440,
         arranque: null,
+        pAnualEnLineaDecimas: 0,
+        anualidades: { enLinea: 0, total: 0 },
       });
     });
 
@@ -354,6 +358,58 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
     expect(r.meses.slice(1).map((m) => m.xCentavos)).toEqual([0, 0]);
   });
 
+  describe('anualidad en línea (spec 025, T-4, AC-A10): cuota(12) = amc + (12 − amc)·pAnualEnLinea', () => {
+    // [X, Z, probable, error, confianza] por horizonte; los números salen del oráculo 014 con `pTarjeta` = p y amc = 11.
+    const cifras = (r: ResultadoProyeccion) => r.meses.map((m) => [m.xCentavos, m.zCentavos, m.probableCentavos, m.errorDecimas, m.confianzaDecimas]);
+    const COHORTE = [A, B, C, D, E, F, G, ...EXCLUIDOS];
+    const correr = (anualidades: EntradaProyeccion['anualidades'], extra: Partial<EntradaProyeccion> = {}) =>
+      proyectar(entrada(COHORTE, { yCentavos: Y_MAIN, anualidades, ...extra }));
+    const MODELO_2 = [
+      [1_450_000, 1_250_000, 1_242_941, 34, 541],
+      [151_967, 151_967, 147_625, 48, 486],
+      [150_003, 150_003, 145_665, 59, 437],
+    ];
+
+    it('p = 0 da lo mismo que el modelo 2, sin anualidades o con todas en caja', () => {
+      for (const anualidades of [{ enLinea: 0, total: 0 }, { enLinea: 0, total: 7 }]) {
+        const r = correr(anualidades);
+        expect(cifras(r)).toEqual(MODELO_2);
+        expect([r.version, r.parametros.pAnualEnLineaDecimas, r.parametros.anualidades]).toEqual([3, 0, anualidades]);
+      }
+    });
+
+    it('p = 1: la anualidad vale 12 tarifas aunque la promo esté vigente (el pago en línea no lleva promo)', () => {
+      const r = correr({ enLinea: 5, total: 5 });
+      expect(cifras(r)).toEqual([
+        [1_550_000, 1_350_000, 1_342_763, 33, 537],
+        [152_145, 152_145, 147_803, 47, 483],
+        [150_004, 150_004, 145_665, 58, 434],
+      ]);
+      expect(r.parametros.pAnualEnLineaDecimas).toBe(1000);
+      // Una sola anualidad de 12 y un mensual: con p = 1, 12 + 1 tarifas (con p = 0 serían 11 + 1).
+      const dos = [fila('U1', '2026-11', [p('2024-12', 12), p('2025-12', 12)]), fila('U2', '2026-11', mensual('2025-06', '2026-11'))];
+      expect(proyectar(entrada(dos, { anualidades: { enLinea: 3, total: 3 } })).meses[0].xCentavos).toBe(13 * TARIFA);
+      expect(proyectar(entrada(dos, { anualidades: { enLinea: 0, total: 3 } })).meses[0].xCentavos).toBe(12 * TARIFA);
+    });
+
+    it('p = 1/4 (1 de 4 en línea): la mezcla 11 + 1 × 0.25 del oráculo', () => {
+      const r = correr({ enLinea: 1, total: 4 });
+      expect(cifras(r)).toEqual([
+        [1_475_000, 1_275_000, 1_267_897, 34, 540],
+        [152_011, 152_011, 147_670, 48, 486],
+        [150_003, 150_003, 145_665, 58, 437],
+      ]);
+      expect(r.parametros.pAnualEnLineaDecimas).toBe(250);
+    });
+
+    it('sin la promo (amc = 12) y en por_unidad, p no cambia nada', () => {
+      const sinPromo = (anualidades: EntradaProyeccion['anualidades']) => cifras(correr(anualidades, { anualidadMesesCobrados: 12 }));
+      expect(sinPromo({ enLinea: 4, total: 4 })).toEqual(sinPromo({ enLinea: 0, total: 0 }));
+      const casas = (anualidades: EntradaProyeccion['anualidades']) => cifras(correr(anualidades, { modalidad: 'por_unidad' }));
+      expect(casas({ enLinea: 4, total: 4 })).toEqual(casas({ enLinea: 0, total: 0 }));
+    });
+  });
+
   describe('reparto por método (R-5, Q4)', () => {
     const pct = (r: ReturnType<typeof repartoPorMetodo>) => r.segmentos.map((s) => [s.metodo, s.porcentajeDecimas, s.centavos]);
 
@@ -420,6 +476,9 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
       { anualidadMesesCobrados: 13 },
       { anualidadMesesCobrados: -1 },
       { anualidadMesesCobrados: 1.5 },
+      { anualidades: { enLinea: -1, total: 0 } },
+      { anualidades: { enLinea: 0, total: 1.5 } },
+      { anualidades: { enLinea: 2, total: 1 } },
     ];
     for (const m of malas) expect(() => proyectar(entrada([A], m))).toThrow(RangeError);
     for (const meses of [0, 1.5, 1201]) expect(() => proyectar(entrada([fila('m', '2026-11', [p('2026-11', meses)])]))).toThrow('meses inválidos en m');
