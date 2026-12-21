@@ -62,6 +62,13 @@ describe('términos y condiciones (spec 025, T-5)', () => {
     }
   });
 
+  it('aviso y términos desactualizados a la vez → 409 AVISO_DESACTUALIZADO (primero el aviso), sin tocar la verificación', async () => {
+    const { s, db } = armar();
+    const e = await error(s.crearContrasena(dto({ avisoPrivacidad: { ...AVISO, version: '2020-01-01' }, terminos: { ...VIGENTES, version: '2020-01-01' } }), IP, 'web'));
+    expect([e.estado, e.codigo]).toEqual([409, 'AVISO_DESACTUALIZADO']);
+    expect(db.verificacionVigente).not.toHaveBeenCalled();
+  });
+
   it('con los dos vigentes, la aceptación de los términos (versión, hash e IP) va a fijarContrasena (misma transacción) y la sesión dice aceptados', async () => {
     const { s, db } = armar();
     const r = await s.crearContrasena(dto({ terminos: VIGENTES }), IP, 'web');
