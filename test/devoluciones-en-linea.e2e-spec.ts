@@ -332,7 +332,7 @@ describe('devolución por suspensión: casa pagada en línea y caja cerrada (T-0
     if (admin.res.body.requiereElegirPrivada) await admin.api.put(`${V}/sesion/privada`, { privadaId: e.ids.privadas.norte });
     const tarifa = await admin.api.post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+      ivaBp: 1600, mensualUnidad: 25000,
     });
     expect(tarifa.status).toBe(201);
     expect((await admin.api.patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);

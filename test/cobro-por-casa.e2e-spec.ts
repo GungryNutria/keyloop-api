@@ -32,7 +32,7 @@ async function preparar(usuarios: string[]) {
   const tarifaConCuota = async () => {
     const r = await e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: CUOTA,
+      ivaBp: 1600, mensualUnidad: CUOTA,
     });
     expect([r.status, r.body.mensualUnidad]).toEqual([201, CUOTA]);
   };

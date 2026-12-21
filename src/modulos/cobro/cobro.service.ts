@@ -9,6 +9,7 @@ import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
+import { mesesDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
@@ -19,6 +20,7 @@ import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
+import { mesRegaloVigente } from '../promos/promos.service';
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
@@ -34,9 +36,9 @@ const primerDia = (m: Mes): string => `${m}-01`;
 
 /**
  * Lo que se cobra: el DTO de la caja (3 métodos) o, desde la pasarela (spec 020 F2), el borrador congelado de un pago en línea con
- * método `en_linea`.
+ * método `en_linea` y (spec 025) su cargo por servicio, que va aparte del total.
  */
-export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo };
+export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo; cargoServicioCentavos?: number };
 
 /**
  * Spec 020 F2: `en_linea` es del sistema y solo del sistema (también lo exige `tickets_en_linea_ck`). El sistema cobra solo el borrador
@@ -46,6 +48,8 @@ export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo };
 function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
   if (autor.usuarioId !== null) {
     if (d.metodo === 'en_linea') throw invalido('metodo', 'La caja no puede cobrar en línea.');
+    // Spec 025: el cargo por servicio solo lo lleva un pago en línea (también lo exige `tickets_cargo_servicio_ck`).
+    if (d.cargoServicioCentavos) throw new Error('La caja no cobra el cargo por servicio en línea.');
     return;
   }
   if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste) {
@@ -110,12 +114,13 @@ export class CobroService {
 
   private async contextoCobro(): Promise<{ ctx: ContextoCobro; tarifaId: string; modalidad: ModalidadCobro }> {
     const [p, tarifa] = await Promise.all([this.privada(), this.tarifas.vigente()]);
+    const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     return {
       tarifaId: tarifa.id,
       modalidad: p.modalidadCobro as ModalidadCobro,
       ctx: {
         tarifa: { ...tarifa },
-        hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy),
+        hoy,
         mesesGracia: p.mesesGracia,
         diasAviso: p.diasAviso,
         // Spec 020 F2: `en_linea` nunca está en la configuración de la privada (`METODOS_CAJA`); fuera del panel (la pasarela y la
@@ -124,6 +129,8 @@ export class CobroService {
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
         diaInicio: p.diaInicioPeriodo,
         diasParaPagar: p.diasParaPagar,
+        // Spec 024: manda la fecha del cobro (hoy en la zona de la privada). Si cambia entre la vista previa y el ticket, 409 TOTAL_CAMBIO.
+        mesRegalo: await mesRegaloVigente(this.m, p.id, hoy),
       },
     };
   }
@@ -422,6 +429,7 @@ export class CobroService {
         hastaMes: l.hastaMes ?? null,
         mesesCubiertos: l.mesesCubiertos ?? null,
         mesesCobrados: l.mesesCobrados ?? null,
+        mesesRegalo: mesesDeRegalo(l),
         vigenteHasta: l.vigenteHasta ?? null,
         cantidad: l.cantidad,
         precioUnitarioCentavos: l.precioUnitarioCentavos,
@@ -541,7 +549,7 @@ export class CobroService {
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
         descuentoId: null, descuentoCentavos: calc.descuentoCentavos, descuentoMotivo: r.borrador.descuento?.motivo?.trim() ?? null, descuentoDetalle: this.detalleDescuento(r.borrador),
         subtotalCentavos: calc.subtotalCentavos, extrasCentavos: calc.extrasCentavos, baseIvaCentavos: calc.baseIvaCentavos, ivaBp: calc.ivaBp,
-        ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, idempotencyKey: llave,
+        ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, cargoServicioCentavos: d.cargoServicioCentavos ?? 0, idempotencyKey: llave,
       });
     } catch (e) {
       if (e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505') {

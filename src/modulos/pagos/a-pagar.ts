@@ -92,7 +92,7 @@ export type EstadoDeRenglon = (tagId: string | null) => { estadoCobranza: Renglo
  * T-2b: la vista previa del Pagar a partir de la vista previa de la caja del borrador que congelaría el POST (`v`): sus renglones con la
  * situación y la fecha límite, y sus totales tal cual. `venceElPeriodo`: el último día que cubre lo ya pagado (fecha de lo «por vencer»).
  */
-export function aPagarDeVista(variante: VarianteAPagar, periodo: Mes, v: VistaPreviaDto, venceElPeriodo: Fecha, estadoDe: EstadoDeRenglon): APagarDto {
+export function aPagarDeVista(variante: VarianteAPagar, periodo: Mes, v: VistaPreviaDto, venceElPeriodo: Fecha, estadoDe: EstadoDeRenglon): Omit<APagarDto, 'medio' | 'cargoServicioCentavos' | 'importeCentavos'> {
   const renglones = v.renglones.flatMap((r): RenglonAPagarDto[] => {
     if ((r.tipo !== 'mensual' && r.tipo !== 'cuota_unidad') || !r.desdeMes || !r.hastaMes) return [];
     const e = estadoDe(r.tipo === 'mensual' ? r.tagId : null);

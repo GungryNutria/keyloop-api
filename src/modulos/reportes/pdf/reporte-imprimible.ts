@@ -86,6 +86,8 @@ export interface ReporteImprimible {
     /** Spec 019: la fila "− Reembolsos" (solo en Neto) y su desglose por método; nula si en el año no hubo reembolsos. */
     reembolsos: { celdas: string[]; metodos: { metodo: string; celdas: string[] }[] } | null;
     total: string[];
+    /** Spec 025: el renglón informativo del cargo por servicio en línea (solo Neto), después del Total; nulo si en el año no hubo. */
+    cargoServicio: string[] | null;
   };
   pagos: PastelImprimible[];
   caja: { titulo: string; filas: { etiqueta: string; valor: string; total?: boolean }[] | null; sinCerrar: string | null };
@@ -170,6 +172,9 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
       filas: r.metodos.map((m) => ({ metodo: ETIQUETA_METODO[m], celdas: [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => celdasResultado(t, m)) })),
       reembolsos: filaReembolsos([r.resultados.dia, r.resultados.mtd, r.resultados.ytd]),
       total: [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => celdasResultado(t, null)),
+      cargoServicio: r.resultados.dia.cargoServicio
+        ? [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => [RAYA, RAYA, dinero(t.cargoServicio?.centavos ?? 0)])
+        : null,
     },
     pagos: [
       pastel(`DÍA · ${fechaCorta(r.fecha)}`, r.formaDePago.dia),

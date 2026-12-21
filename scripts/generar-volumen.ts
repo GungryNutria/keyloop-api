@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     await m.insert(SerieFolio, { privadaId, empresaId, serie: 'ticket', siguiente: TICKETS + 1 });
     await m.insert(Tarifa, {
       id: tarifaId, empresaId, privadaId, vigenteDesde: '2020-01-01', mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000,
-      nuevoTag: 20000, reposicion: 15000, portaTag: 3000, anualidadMesesCobrados: 12, ivaBp: 1600,
+      nuevoTag: 20000, reposicion: 15000, portaTag: 3000, ivaBp: 1600,
     });
     usuarios['admin.volumen'] = randomUUID();
     await m.insert(Usuario, { id: usuarios['admin.volumen'], empresaId, usuario: 'admin.volumen', nombre: 'Admin Volumen', rol: 'administrador', hash: hashPass });

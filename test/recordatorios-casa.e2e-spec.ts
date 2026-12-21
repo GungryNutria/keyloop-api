@@ -67,7 +67,7 @@ describe('recordatorios por casa (spec 021, T-3b)', () => {
     await api.put(`${V}/sesion/privada`, { privadaId: privadas.norte });
     const tarifa = await api.post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: CUOTA,
+      ivaBp: 1600, mensualUnidad: CUOTA,
     });
     expect(tarifa.status).toBe(201);
     expect((await api.patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);

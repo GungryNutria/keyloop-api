@@ -100,7 +100,7 @@ describe('reactivar en una privada por casa (spec 017, D-9)', () => {
     await db.connect();
     const tarifa = await e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+      ivaBp: 1600, mensualUnidad: 25000,
     });
     expect(tarifa.status).toBe(201);
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);

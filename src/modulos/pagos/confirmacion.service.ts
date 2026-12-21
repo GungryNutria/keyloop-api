@@ -4,7 +4,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsultado, type PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
 import {
-  ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, frenoLibre, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
+  ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, frenoLibre, importeDelPago, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
   tocaRetenido, urlDePagoValida, varianteContracargo, varianteDevolucion,
 } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -181,33 +181,43 @@ export class ConfirmacionPagos {
       let estado = p.estado;
       if (!p.cargoId && (estado === 'creando' || estado === 'expirado')) {
         const host = HOST_OPENPAY[this.config.pagosEnLinea.modo as 'sandbox' | 'produccion'];
-        const url = estado === 'creando' && urlDePagoValida(cargo.url, host) ? cargo.url : null;
-        estado = (await this.db.pasar(m, id, 'cargo_creado', { cargoId: cargo.id, ...(estado === 'creando' ? { urlPago: url } : {}) })).estado;
+        // Spec 025: un SPEI adoptado guarda su referencia (sin ella el residente no tiene a dónde transferir); con tarjeta, la URL (S4).
+        const adopta = estado === 'creando'
+          ? p.medio === 'spei'
+            ? { urlPago: null, spei: cargo.spei, ...(cargo.spei ? {} : { motivo: 'REFERENCIA_INVALIDA' }) }
+            : { urlPago: urlDePagoValida(cargo.url, host) ? cargo.url : null }
+          : {};
+        estado = (await this.db.pasar(m, id, 'cargo_creado', { cargoId: cargo.id, ...adopta })).estado;
       }
       if (estado !== 'pendiente' && estado !== 'expirado') return { estado: 'sin_cambio' };
 
       const d = conflicto
         ? ({ tipo: 'no_aplica', motivo: conflicto } as const)
-        : decidirConfirmacion({ id, estado, totalCentavos: p.totalCentavos, vencido: p.expiraEn.getTime() <= Date.now() }, cargo);
+        : decidirConfirmacion({ id, estado, medio: p.medio, totalCentavos: p.totalCentavos, cargoServicioCentavos: p.cargoServicioCentavos, vencido: p.expiraEn.getTime() <= Date.now() }, cargo);
       const bitacora = (accion: string, despues: object) => this.db.bitacoraSistema(m, { ...ctx, pagoId: id, accion, despues });
       switch (d.tipo) {
         case 'aplicar': {
           const borrador = p.borrador as BorradorCon<'en_linea'>;
+          // Spec 025: el cargo por servicio va aparte en el ticket (no es un renglón ni parte del total).
           const ticket = await this.contexto.ejecutarAutorSistema(m, { ...ctx, autor: 'pasarela' }, () =>
-            this.cobro.crear({ ...borrador, totalEsperadoCentavos: p.totalCentavos, referencia: cargo.id } as TicketACrear, `en_linea:${id}`),
+            this.cobro.crear({ ...borrador, totalEsperadoCentavos: p.totalCentavos, referencia: cargo.id, cargoServicioCentavos: p.cargoServicioCentavos } as TicketACrear, `en_linea:${id}`),
           );
           await this.db.pasar(m, id, 'cobrado', { ticketId: ticket.id, autorizacion: cargo.autorizacion, pagadoEn: cargo.pagadoEn });
-          await bitacora('aplicar', { ticketId: ticket.id, folio: ticket.folio, totalCentavos: p.totalCentavos, cargoId: cargo.id });
+          await bitacora('aplicar', { ticketId: ticket.id, folio: ticket.folio, totalCentavos: p.totalCentavos, ...(p.cargoServicioCentavos > 0 ? { cargoServicioCentavos: p.cargoServicioCentavos } : {}), cargoId: cargo.id });
           return { estado: 'aplicado' };
         }
         case 'no_aplica': {
           await this.db.pasar(m, id, 'no_aplica', { motivo: d.motivo });
-          await bitacora('no_aplica', { motivo: d.motivo, totalCentavos: p.totalCentavos, cargoId: cargo.id, ...(cargo.importeCentavos !== p.totalCentavos ? { cobradoCentavos: cargo.importeCentavos } : {}) });
+          await bitacora('no_aplica', {
+            motivo: d.motivo, totalCentavos: p.totalCentavos, ...(p.cargoServicioCentavos > 0 ? { cargoServicioCentavos: p.cargoServicioCentavos } : {}), cargoId: cargo.id,
+            ...(cargo.importeCentavos !== importeDelPago(p) ? { cobradoCentavos: cargo.importeCentavos } : {}),
+          });
           // S19 (§5.3): un monto, moneda, orden o método distintos llevan alerta (lista «Pagos en línea» del panel, T-4).
           if (!conflicto) {
             this.log.error(`ALERTA pago ${id}: el cargo ${cargo.id} no corresponde (${d.motivo}); se reembolsa.`);
             await this.db.alertar(m, {
-              ...ctx, pagoId: id, tipo: d.motivo as 'MONTO_DISTINTO' | 'CARGO_DISTINTO', detalle: { cargoId: cargo.id, totalCentavos: p.totalCentavos, cobradoCentavos: cargo.importeCentavos, moneda: cargo.moneda, metodo: cargo.metodo },
+              ...ctx, pagoId: id, tipo: d.motivo as 'MONTO_DISTINTO' | 'CARGO_DISTINTO',
+              detalle: { cargoId: cargo.id, medio: p.medio, totalCentavos: p.totalCentavos, importeCentavos: importeDelPago(p), cobradoCentavos: cargo.importeCentavos, moneda: cargo.moneda, metodo: cargo.metodo },
             });
           }
           // N2: se reembolsa el cargo guardado en el pago (ya adjunto en este mismo tramo si no lo tenía).
@@ -265,7 +275,7 @@ export class ConfirmacionPagos {
     return this.db.comoPasarela(ctx, async (m) => {
       const p = await this.db.paraConfirmar(m, id);
       if (p?.estado !== 'aplicado') return 'sin_cambio';
-      const alerta = alertaDeAplicado(cargo, evento, { centavos: p.devueltoCentavos, totalCentavos: p.totalCentavos });
+      const alerta = alertaDeAplicado(cargo, evento, { centavos: p.devueltoCentavos, totalCentavos: importeDelPago(p) });
       if (!alerta) return 'sin_cambio';
       const nueva = await this.db.alertar(m, {
         ...ctx, pagoId: id, ...alerta,
@@ -398,7 +408,7 @@ export class ConfirmacionPagos {
   private async reintentarReembolso(ctx: { empresaId: string; privadaId: string }, a: PagoAConfirmar, cargo: CargoConsultado): Promise<ResultadoConfirmacion> {
     if (enContracargo(cargo)) return this.retener(ctx, a.id, 'CONTRACARGO', varianteContracargo(cargo.estado), cargo);
     if (!cargo.reembolsado) return this.reembolsar(ctx, a.id, a.cargoId ?? cargo.id);
-    if (reembolsoParcial(cargo, a.totalCentavos)) return this.retener(ctx, a.id, 'REEMBOLSADO_FUERA', 'parcial', cargo);
+    if (reembolsoParcial(cargo, importeDelPago(a))) return this.retener(ctx, a.id, 'REEMBOLSADO_FUERA', 'parcial', cargo);
     return this.db.comoPasarela(ctx, async (m) => {
       const p = await this.db.paraConfirmar(m, a.id);
       if (p?.estado !== 'por_reembolsar') return 'sin_cambio';

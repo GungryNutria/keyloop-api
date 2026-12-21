@@ -59,9 +59,6 @@ export class Tarifa extends Operativa {
   @Column(centavos)
   portaTag!: number;
 
-  @Column({ type: 'int', default: 12 })
-  anualidadMesesCobrados!: number;
-
   @Column({ type: 'int', default: 1600 })
   ivaBp!: number;
 
@@ -99,4 +96,25 @@ export class Descuento extends Operativa {
 
   @Column({ type: 'boolean', default: true })
   activo!: boolean;
+}
+
+/**
+ * Promo de una privada (spec 024): una por privada y tipo (`promos_privada_tipo_uq`); por ahora solo `mes_regalo`. Sin fila = apagada.
+ * No hay trigger de `actualizado_en`: todo UPDATE lo fija a mano.
+ */
+@Entity('promos')
+export class Promo extends Operativa {
+  @Column('text')
+  tipo!: 'mes_regalo';
+
+  @Column({ type: 'boolean', default: false })
+  activa!: boolean;
+
+  /** Primer día en que aplica (AAAA-MM-DD, inclusive); nulo = sin límite. */
+  @Column({ type: 'date', nullable: true })
+  inicio!: string | null;
+
+  /** Último día en que aplica (inclusive); nulo = sin límite. */
+  @Column({ type: 'date', nullable: true })
+  fin!: string | null;
 }

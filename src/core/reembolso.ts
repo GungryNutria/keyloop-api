@@ -11,7 +11,7 @@ import type { Metodo } from './tipos';
  * - Lo pagado por mes de un renglón = su importe, neto de su parte del descuento, con IVA si el ticket lo cobró, entre
  *   `meses_cubiertos`, redondeado hacia abajo. Así cuentan los renglones (verificado contra `core/ticket.ts`):
  *   · `mensual` y `cuota_unidad`: importe = precio × meses y cubiertos = meses: el precio mensual.
- *   · `anual`: cubre 12 meses y cobra `anualidad_meses_cobrados` (11 con la bonificación; 12 con tarjeta): el mes bonificado se
+ *   · `anual`: cubre 12 meses y cobra `meses_cobrados` (11 con la promo del mes de regalo, spec 024; 12 sin ella o en línea): el mes de regalo se
  *     reparte entre los 12 (importe / 12), no se devuelve un mes que no se pagó.
  *   · `ciclo`: precio fijo por todo el rango `desde..hasta` (cobrados = 1): importe / meses cubiertos.
  * - Parte del descuento (spec 006): `alcance: 'tags'` reparte el descuento del TAG entre sus renglones del ticket en proporción a su

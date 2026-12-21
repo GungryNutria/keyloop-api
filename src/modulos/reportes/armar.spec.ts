@@ -244,3 +244,36 @@ describe('pagos en línea (spec 020 F2, AC-20)', () => {
     expect(imprimibleSin.recaudacion.filas[13]).toHaveLength(6);
   });
 });
+
+describe('cargo por servicio en línea (spec 025, T-1): renglón informativo fuera del granTotal', () => {
+  const meta = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
+  const base = entradaF1();
+  const enLinea = { fecha: FECHA, metodo: 'en_linea' as const, centavos: 18_000, tickets: 1 };
+  const mes = `${FECHA.slice(0, 7)}-01`;
+  const anio = `${FECHA.slice(0, 4)}-01-01`;
+  const conLinea = { ...base, ingresosPorDia: [...base.ingresosPorDia, enLinea] };
+  const v = armarReporte({ ...conLinea, cargoServicioPorDia: [{ fecha: anio, centavos: 1200 }, { fecha: mes, centavos: 600 }, { fecha: FECHA, centavos: 600 }] });
+  const sinCargo = armarReporte(conLinea);
+
+  it('DÍA, MTD y YTD llevan su suma; el granTotal, las filas y los pasteles son los mismos que sin el cargo', () => {
+    expect([v.resultados.dia.cargoServicio, v.resultados.mtd.cargoServicio, v.resultados.ytd.cargoServicio]).toEqual([{ centavos: 600 }, { centavos: 1200 }, { centavos: 2400 }]);
+    for (const p of ['dia', 'mtd', 'ytd'] as const) {
+      expect(v.resultados[p].granTotal).toBe(sinCargo.resultados[p].granTotal);
+      expect(v.resultados[p].filas).toEqual(sinCargo.resultados[p].filas);
+      expect(v.resultados[p].totalesColumna).toEqual(sinCargo.resultados[p].totalesColumna);
+      expect(v.formaDePago[p]).toEqual(sinCargo.formaDePago[p]);
+    }
+    expect(v.recaudacionDiaria).toEqual(sinCargo.recaudacionDiaria);
+  });
+
+  it('sin cargos en el año la tabla es la de siempre (sin la clave); con cargos solo fuera del día, el DÍA va en 0', () => {
+    for (const p of ['dia', 'mtd', 'ytd'] as const) expect('cargoServicio' in sinCargo.resultados[p]).toBe(false);
+    const soloEnero = armarReporte({ ...conLinea, cargoServicioPorDia: [{ fecha: anio, centavos: 600 }] });
+    expect(soloEnero.resultados.dia.cargoServicio).toEqual({ centavos: 0 });
+  });
+
+  it('PDF: el renglón va con rayas en Ingresos y Gastos y el monto en Neto; sin cargos, nulo', () => {
+    expect(reporteImprimible(v, meta).resultados.cargoServicio).toEqual(['—', '—', '$6.00', '—', '—', '$12.00', '—', '—', '$24.00']);
+    expect(reporteImprimible(sinCargo, meta).resultados.cargoServicio).toBeNull();
+  });
+});

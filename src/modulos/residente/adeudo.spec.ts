@@ -56,7 +56,7 @@ describe('adeudoDeVista (spec 020)', () => {
   });
 
   it('pasa los conceptos mensuales y la cuota de la casa con sus importes y los totales de la vista previa', () => {
-    const base = { sinNumero: false, mesesCubiertos: 2, vigenteHasta: null, cantidad: 1 };
+    const base = { sinNumero: false, mesesCubiertos: 2, mesesRegalo: 0, vigenteHasta: null, cantidad: 1 };
     const v = {
       renglones: [
         { ...base, tipo: 'mensual', tagId: 'a', numero: '10000001', desdeMes: '2026-11', hastaMes: '2026-12', mesesCobrados: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000 },

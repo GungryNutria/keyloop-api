@@ -105,7 +105,7 @@ describe('residente: adeudo, tickets y PDF (spec 020, AC-18 a AC-21)', () => {
     expect(body).toMatchObject({ cantidad: 2, pagina: 1, tamano: 20 });
     const filas = body.items.map((t: { id: string; folio: number; estado: string }) => [t.id, t.folio, t.estado] as const);
     expect([...filas].sort((x, y) => x[1] - y[1])).toEqual([[vigente, 70001, 'vigente'], [anulado, 70002, 'anulado']]);
-    expect(body.items[0]).toEqual({ id: expect.any(String), folio: expect.any(Number), estado: expect.any(String), fecha: expect.any(String), metodo: 'efectivo', totalCentavos: 9000 });
+    expect(body.items[0]).toEqual({ id: expect.any(String), folio: expect.any(Number), estado: expect.any(String), fecha: expect.any(String), metodo: 'efectivo', totalCentavos: 9000, cargoServicioCentavos: 0 });
     expect(JSON.stringify(body)).not.toMatch(/cajero/i);
     const pag = (await e.api(maria).get(`${R}/tickets?tamano=1&pagina=2`)).body;
     expect([pag.cantidad, pag.items.length, pag.tamano]).toEqual([2, 1, 1]);

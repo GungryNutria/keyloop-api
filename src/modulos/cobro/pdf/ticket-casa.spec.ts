@@ -3,11 +3,11 @@ import { armarTicket, EntradaTicket } from './ticket-imprimible';
 
 /** Spec 008 (R-8, P-17): el ticket de la cuota de la casa lleva "N cuotas de la casa <clave>", la cuadrícula y solo los plásticos vendidos. */
 const cuota = (desde: string, hasta: string, meses: number): RenglonVistaDto => ({
-  tipo: 'cuota_unidad', tagId: null, numero: null, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, vigenteHasta: null,
+  tipo: 'cuota_unidad', tagId: null, numero: null, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, mesesRegalo: 0, vigenteHasta: null,
   cantidad: 1, precioUnitarioCentavos: 25000, importeCentavos: 25000 * meses, unidadId: 'u', unidadClave: 'UNO-B-204',
 });
 const nuevoTag = (cantidad: number): RenglonVistaDto => ({
-  tipo: 'nuevo_tag', tagId: null, numero: null, sinNumero: false, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, vigenteHasta: null,
+  tipo: 'nuevo_tag', tagId: null, numero: null, sinNumero: false, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, mesesRegalo: 0, vigenteHasta: null,
   cantidad, precioUnitarioCentavos: 20000, importeCentavos: 20000 * cantidad,
 });
 

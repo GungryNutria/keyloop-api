@@ -38,6 +38,23 @@ export class ConceptoPagoEnLineaDto {
   meses!: number;
 }
 
+/**
+ * Spec 025: la referencia para transferir por SPEI (la que dio Openpay al crear el cargo). Va en el pago solo mientras está `pendiente` y
+ * vigente.
+ */
+export class ReferenciaSpeiDto {
+  /** La CLABE de 18 dígitos a la que se transfiere. */
+  clabe!: string;
+  /** El banco de esa CLABE (como lo da Openpay), o nulo. */
+  banco!: string | null;
+  /** La referencia que va en el concepto de la transferencia, o nula. */
+  referencia!: string | null;
+  /** ISO 8601: hasta cuándo vale la referencia (24 h). Una transferencia después puede no aplicarse y se devuelve. */
+  venceEn!: string;
+  /** Lo que hay que transferir, exacto: el total más el cargo por servicio. Un monto distinto no se aplica y se devuelve. */
+  importeCentavos!: number;
+}
+
 /** Un pago en línea del residente. Nunca trae datos de la tarjeta. */
 export class PagoEnLineaDto {
   id!: string;
@@ -48,14 +65,23 @@ export class PagoEnLineaDto {
    */
   @ApiProperty({ enum: ['creando', 'pendiente', 'expirado', 'aplicado', 'por_reembolsar', 'reembolsado', 'rechazado'] })
   estado!: 'creando' | 'pendiente' | 'expirado' | 'aplicado' | 'por_reembolsar' | 'reembolsado' | 'rechazado';
-  /** El total congelado al crear el pago: lo que cobra la pasarela. */
+  /** Spec 025: `spei` (transferencia, el único que ofrece el portal) o `tarjeta` (pagos de la F2). */
+  @ApiProperty({ enum: ['tarjeta', 'spei'] })
+  medio!: 'tarjeta' | 'spei';
+  /** El total congelado al crear el pago: lo que paga de cuotas (el total del ticket). */
   totalCentavos!: number;
+  /** Spec 025: el cargo por servicio en línea ($6.00 con IVA incluido en SPEI; 0 con tarjeta). No es parte del total del ticket. */
+  cargoServicioCentavos!: number;
+  /** Lo que cobra la pasarela: `totalCentavos` + `cargoServicioCentavos`. */
+  importeCentavos!: number;
   /**
-   * El formulario de pago de Openpay (`https:` y el host de Openpay del ambiente). Solo mientras el pago está `pendiente` y vigente; si no,
-   * nulo. La web navega solo a una URL así (S4).
+   * El formulario de pago de Openpay (`https:` y el host de Openpay del ambiente). Solo con tarjeta, mientras el pago está `pendiente` y
+   * vigente; si no, nulo. La web navega solo a una URL así (S4).
    */
   url!: string | null;
-  /** ISO 8601: hasta cuándo se puede pagar este intento (30 min). */
+  /** Spec 025: la referencia SPEI, solo mientras el pago está `pendiente` y vigente; si no (o con tarjeta), nula. */
+  spei!: ReferenciaSpeiDto | null;
+  /** ISO 8601: hasta cuándo se puede pagar este intento (30 min con tarjeta, 24 h con SPEI). */
   expiraEn!: string;
   /** El ticket que generó (solo `aplicado`, o `por_reembolsar` tras anularlo). */
   ticketId!: string | null;
@@ -122,8 +148,14 @@ export class RenglonAPagarDto {
 /** El pago abierto y vigente del titular, que el `POST` devolvería (con su total congelado) en lugar de crear otro. */
 export class PagoEnCursoDto {
   id!: string;
-  /** El total congelado al crearlo: lo que cobra la pasarela, aunque la caja haya cobrado después. */
+  @ApiProperty({ enum: ['tarjeta', 'spei'] })
+  medio!: 'tarjeta' | 'spei';
+  /** El total congelado al crearlo (cuotas), aunque la caja haya cobrado después. */
   totalCentavos!: number;
+  /** Spec 025: su cargo por servicio. */
+  cargoServicioCentavos!: number;
+  /** Lo que cobra la pasarela: total + cargo por servicio. */
+  importeCentavos!: number;
   /** ISO 8601: hasta cuándo se puede pagar ese intento. */
   expiraEn!: string;
 }
@@ -149,8 +181,18 @@ export class APagarDto {
   renglones!: RenglonAPagarDto[];
   subtotalCentavos!: number;
   ivaCentavos!: number;
-  /** Lo que cobraría la pasarela con un pago nuevo (0 con `pagoEnCurso`: entonces cobra `pagoEnCurso.totalCentavos`). */
+  /** El total de las cuotas de un pago nuevo, el del ticket (0 con `pagoEnCurso`). */
   totalCentavos!: number;
+  /** Spec 025: el medio con que se crearía el pago (`spei`); nulo con `pagoEnCurso`. */
+  @ApiProperty({ enum: ['tarjeta', 'spei'], nullable: true })
+  medio!: 'tarjeta' | 'spei' | null;
+  /**
+   * Spec 025 (LFPC art. 7 Bis): el cargo por servicio en línea, «Cargo por servicio en línea $6.00» con IVA incluido; se muestra aparte del
+   * total antes de pagar (0 con `pagoEnCurso`).
+   */
+  cargoServicioCentavos!: number;
+  /** Lo que cobraría la pasarela con un pago nuevo: total + cargo (0 con `pagoEnCurso`: entonces cobra `pagoEnCurso.importeCentavos`). */
+  importeCentavos!: number;
   /** El pago abierto vigente del titular, o nulo. */
   pagoEnCurso!: PagoEnCursoDto | null;
 }

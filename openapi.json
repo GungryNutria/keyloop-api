@@ -3967,6 +3967,58 @@
           "PagosPanel"
         ]
       }
+    },
+    "/api/v1/promos": {
+      "get": {
+        "operationId": "PromosController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromosDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Promos"
+        ]
+      }
+    },
+    "/api/v1/promos/mes_regalo": {
+      "put": {
+        "operationId": "PromosController_guardarMesRegalo_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarPromoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Promos"
+        ]
+      }
     }
   },
   "info": {
@@ -4416,6 +4468,13 @@
       "TarifaDto": {
         "type": "object",
         "properties": {
+          "anualidadMesesCobrados": {
+            "type": "number",
+            "deprecated": true,
+            "enum": [
+              12
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -4443,9 +4502,6 @@
           "portaTag": {
             "type": "number"
           },
-          "anualidadMesesCobrados": {
-            "type": "number"
-          },
           "ivaBp": {
             "type": "number"
           },
@@ -4454,6 +4510,7 @@
           }
         },
         "required": [
+          "anualidadMesesCobrados",
           "id",
           "vigenteDesde",
           "mensualResidente",
@@ -4463,7 +4520,6 @@
           "nuevoTag",
           "reposicion",
           "portaTag",
-          "anualidadMesesCobrados",
           "ivaBp",
           "mensualUnidad"
         ]
@@ -4471,6 +4527,12 @@
       "CrearTarifaDto": {
         "type": "object",
         "properties": {
+          "anualidadMesesCobrados": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 12,
+            "deprecated": true
+          },
           "mensualResidente": {
             "type": "number",
             "minimum": 0,
@@ -4506,11 +4568,6 @@
             "minimum": 0,
             "maximum": 10000000
           },
-          "anualidadMesesCobrados": {
-            "type": "number",
-            "minimum": 1,
-            "maximum": 12
-          },
           "ivaBp": {
             "type": "number",
             "minimum": 0,
@@ -4533,7 +4590,6 @@
           "nuevoTag",
           "reposicion",
           "portaTag",
-          "anualidadMesesCobrados",
           "ivaBp"
         ]
       },
@@ -6939,6 +6995,9 @@
             "type": "number",
             "nullable": true
           },
+          "mesesRegalo": {
+            "type": "number"
+          },
           "vigenteHasta": {
             "type": "string",
             "nullable": true
@@ -6972,6 +7031,7 @@
           "hastaMes",
           "mesesCubiertos",
           "mesesCobrados",
+          "mesesRegalo",
           "vigenteHasta",
           "cantidad",
           "precioUnitarioCentavos",
@@ -7673,6 +7733,9 @@
                 "$ref": "#/components/schemas/DescuentoTicketDto"
               }
             ]
+          },
+          "cargoServicioCentavos": {
+            "type": "number"
           }
         },
         "required": [
@@ -7700,7 +7763,8 @@
           "anuladoMotivo",
           "anuladoPor",
           "anuladoAutorizoPor",
-          "descuento"
+          "descuento",
+          "cargoServicioCentavos"
         ]
       },
       "VistaPreviaTicketDto": {
@@ -7927,8 +7991,8 @@
           "metodo": {
             "type": "string",
             "enum": [
-              "efectivo",
               "tarjeta",
+              "efectivo",
               "transferencia",
               "en_linea"
             ]
@@ -10019,6 +10083,9 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "cargoServicioCentavos": {
+            "type": "number"
           }
         },
         "required": [
@@ -10027,7 +10094,8 @@
           "estado",
           "fecha",
           "metodo",
-          "totalCentavos"
+          "totalCentavos",
+          "cargoServicioCentavos"
         ]
       },
       "PaginaTicketsResidenteDto": {
@@ -10413,8 +10481,8 @@
             "type": "string",
             "nullable": true,
             "enum": [
-              "efectivo",
               "tarjeta",
+              "efectivo",
               "transferencia",
               "en_linea"
             ]
@@ -10650,8 +10718,8 @@
           "etiqueta": {
             "type": "string",
             "enum": [
-              "efectivo",
               "tarjeta",
+              "efectivo",
               "transferencia",
               "en_linea"
             ]
@@ -10710,6 +10778,17 @@
           "porMetodo"
         ]
       },
+      "CargoServicioResultadoDto": {
+        "type": "object",
+        "properties": {
+          "centavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "centavos"
+        ]
+      },
       "TablaResultadosDto": {
         "type": "object",
         "properties": {
@@ -10727,6 +10806,9 @@
             "items": {
               "type": "number"
             }
+          },
+          "cargoServicio": {
+            "$ref": "#/components/schemas/CargoServicioResultadoDto"
           },
           "granTotal": {
             "type": "number"
@@ -10763,8 +10845,8 @@
           "metodo": {
             "type": "string",
             "enum": [
-              "efectivo",
               "tarjeta",
+              "efectivo",
               "transferencia",
               "en_linea"
             ]
@@ -11169,8 +11251,8 @@
             "items": {
               "type": "string",
               "enum": [
-                "efectivo",
                 "tarjeta",
+                "efectivo",
                 "transferencia",
                 "en_linea"
               ]
@@ -11249,8 +11331,8 @@
           "metodo": {
             "type": "string",
             "enum": [
-              "efectivo",
               "tarjeta",
+              "efectivo",
               "transferencia",
               "sin_metodo"
             ]
@@ -11342,8 +11424,8 @@
           "metodo": {
             "type": "string",
             "enum": [
-              "efectivo",
               "tarjeta",
+              "efectivo",
               "transferencia",
               "sin_metodo"
             ]
@@ -12003,6 +12085,35 @@
           "terminos"
         ]
       },
+      "ReferenciaSpeiDto": {
+        "type": "object",
+        "properties": {
+          "clabe": {
+            "type": "string"
+          },
+          "banco": {
+            "type": "string",
+            "nullable": true
+          },
+          "referencia": {
+            "type": "string",
+            "nullable": true
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "importeCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "clabe",
+          "banco",
+          "referencia",
+          "venceEn",
+          "importeCentavos"
+        ]
+      },
       "ConceptoPagoEnLineaDto": {
         "type": "object",
         "properties": {
@@ -12060,15 +12171,37 @@
             ],
             "type": "string"
           },
+          "medio": {
+            "enum": [
+              "tarjeta",
+              "spei"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
           "totalCentavos": {
             "type": "number"
           },
+          "cargoServicioCentavos": {
+            "type": "number"
+          },
+          "importeCentavos": {
+            "type": "number"
+          },
           "url": {
             "type": "string",
             "nullable": true
+          },
+          "spei": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReferenciaSpeiDto"
+              }
+            ]
           },
           "expiraEn": {
             "type": "string"
@@ -12108,9 +12241,13 @@
         },
         "required": [
           "estado",
+          "medio",
           "id",
           "totalCentavos",
+          "cargoServicioCentavos",
+          "importeCentavos",
           "url",
+          "spei",
           "expiraEn",
           "ticketId",
           "folio",
@@ -12199,10 +12336,23 @@
       "PagoEnCursoDto": {
         "type": "object",
         "properties": {
+          "medio": {
+            "enum": [
+              "tarjeta",
+              "spei"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
           "totalCentavos": {
+            "type": "number"
+          },
+          "cargoServicioCentavos": {
+            "type": "number"
+          },
+          "importeCentavos": {
             "type": "number"
           },
           "expiraEn": {
@@ -12210,8 +12360,11 @@
           }
         },
         "required": [
+          "medio",
           "id",
           "totalCentavos",
+          "cargoServicioCentavos",
+          "importeCentavos",
           "expiraEn"
         ]
       },
@@ -12224,6 +12377,14 @@
               "debe",
               "por_vencer",
               "al_corriente"
+            ],
+            "type": "string"
+          },
+          "medio": {
+            "nullable": true,
+            "enum": [
+              "tarjeta",
+              "spei"
             ],
             "type": "string"
           },
@@ -12245,6 +12406,12 @@
           "totalCentavos": {
             "type": "number"
           },
+          "cargoServicioCentavos": {
+            "type": "number"
+          },
+          "importeCentavos": {
+            "type": "number"
+          },
           "pagoEnCurso": {
             "nullable": true,
             "type": "object",
@@ -12257,11 +12424,14 @@
         },
         "required": [
           "variante",
+          "medio",
           "periodo",
           "renglones",
           "subtotalCentavos",
           "ivaCentavos",
           "totalCentavos",
+          "cargoServicioCentavos",
+          "importeCentavos",
           "pagoEnCurso"
         ]
       },
@@ -12681,6 +12851,75 @@
           "privadaId",
           "activo",
           "pagarDisponible"
+        ]
+      },
+      "PromoDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "mes_regalo"
+            ]
+          },
+          "activa": {
+            "type": "boolean"
+          },
+          "inicio": {
+            "type": "string",
+            "nullable": true
+          },
+          "fin": {
+            "type": "string",
+            "nullable": true
+          },
+          "aplicaHoy": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tipo",
+          "activa",
+          "inicio",
+          "fin",
+          "aplicaHoy"
+        ]
+      },
+      "PromosDto": {
+        "type": "object",
+        "properties": {
+          "hoy": {
+            "type": "string"
+          },
+          "promos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PromoDto"
+            }
+          }
+        },
+        "required": [
+          "hoy",
+          "promos"
+        ]
+      },
+      "GuardarPromoDto": {
+        "type": "object",
+        "properties": {
+          "activa": {
+            "type": "boolean"
+          },
+          "inicio": {
+            "type": "string",
+            "nullable": true
+          },
+          "fin": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "activa"
         ]
       }
     }

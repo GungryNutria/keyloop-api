@@ -70,7 +70,7 @@ export class ResidentePagosService {
       take: tamano,
     });
     const items = filas.map((t): TicketResidenteDto => ({
-      id: t.id, folio: t.folio as number, estado: t.estado as TicketResidenteDto['estado'], fecha: t.creadoEn.toISOString(), metodo: t.metodo, totalCentavos: t.totalCentavos,
+      id: t.id, folio: t.folio as number, estado: t.estado as TicketResidenteDto['estado'], fecha: t.creadoEn.toISOString(), metodo: t.metodo, totalCentavos: t.totalCentavos, cargoServicioCentavos: t.cargoServicioCentavos,
     }));
     return { items, cantidad, pagina, tamano };
   }

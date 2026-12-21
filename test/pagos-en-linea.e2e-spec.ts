@@ -72,7 +72,8 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     expect(r.status).toBe(201);
     pagoId = r.body.id;
     expect(r.body).toEqual({
-      id: expect.any(String), estado: 'pendiente', totalCentavos: adeudo.totalCentavos, url: urlSandbox('trprueba0001'), expiraEn: expect.any(String), ticketId: null,
+      id: expect.any(String), estado: 'pendiente', medio: 'tarjeta', totalCentavos: adeudo.totalCentavos, cargoServicioCentavos: 0, importeCentavos: adeudo.totalCentavos,
+      url: urlSandbox('trprueba0001'), spei: null, expiraEn: expect.any(String), ticketId: null,
       // T-2b: lo congelado con sus TAGs, sin folio ni motivo ni fechas de aplicación o reembolso; nada de la tarjeta.
       folio: null, periodo: '2027-01', motivo: null, creadoEn: expect.any(String), aplicadoEn: null, reembolsadoEn: null,
       conceptos: [
@@ -82,7 +83,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     });
     expect(adeudo.totalCentavos).toBe(36000);
     expect(falso.cargos).toEqual([{
-      ordenId: pagoId, importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria.ejemplo@example.com' },
+      medio: 'tarjeta', ordenId: pagoId, importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria.ejemplo@example.com' },
       urlRegreso: `http://localhost:5173/residente/pagos/${pagoId}`, ipCliente: IP,
     }]);
     expect(falso.cargos[0].descripcion).not.toMatch(/María|8710000001/);
@@ -98,7 +99,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     });
     // La bitácora la firma la cuenta del residente.
     expect((await e.admin.query("SELECT accion, usuario_id, autor_sistema, cuenta_residente_id IS NOT NULL AS cuenta, despues FROM bitacora WHERE entidad = 'pago' AND entidad_id = $1", [pagoId])).rows)
-      .toEqual([{ accion: 'crear', usuario_id: null, autor_sistema: null, cuenta: true, despues: { totalCentavos: 36000, periodo: '2027-01' } }]);
+      .toEqual([{ accion: 'crear', usuario_id: null, autor_sistema: null, cuenta: true, despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01' } }]);
   });
 
   it('AC-2 / T-2b: el cuerpo no lleva montos ni titular (400), los términos son obligatorios (400) y sin Idempotency-Key tampoco; ninguno llega a Openpay', async () => {
@@ -170,7 +171,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
 
   it('S4: una URL de pago fuera del host de Openpay no se entrega; el pago queda abierto con su cargo', async () => {
     await cerrarAbiertos();
-    falso.responder = () => ({ ok: true, valor: { id: 'trajeno', estado: 'charge_pending', url: 'https://otro.example/v1/x/charges/trajeno/card_capture' } });
+    falso.responder = () => ({ ok: true, valor: { id: 'trajeno', estado: 'charge_pending', url: 'https://otro.example/v1/x/charges/trajeno/card_capture', spei: null } });
     const r = await pagar(maria, 'k-s4');
     expect([r.status, r.body.estado, r.body.url]).toEqual([201, 'pendiente', null]);
     expect((await e.admin.query('SELECT cargo_id, url_pago, motivo FROM pagos_en_linea WHERE id = $1', [r.body.id])).rows).toEqual([{ cargo_id: 'trajeno', url_pago: null, motivo: 'URL_PAGO_INVALIDA' }]);
@@ -313,7 +314,7 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
     if (panel.res.body.requiereElegirPrivada) await panel.api.put('/api/v1/sesion/privada', { privadaId: privadas.norte });
     const tarifa = await panel.api.post('/api/v1/tarifas', {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+      ivaBp: 1600, mensualUnidad: 25000,
     });
     expect(tarifa.status).toBe(201);
     expect((await panel.api.patch('/api/v1/configuracion', { modalidadCobro: 'por_unidad' })).status).toBe(200);
@@ -378,7 +379,7 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
   const tarifa = async (mensual: number) => {
     const r = await panel.api.post('/api/v1/tarifas', {
       mensualResidente: mensual, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600,
+      ivaBp: 1600,
     });
     expect(r.status).toBe(201);
     // Sin esto la prueba no probaría el borde: el total del Pagar es el del adeudo.

@@ -10,7 +10,8 @@ const DEBE = new Set(['MOROSO', 'SUSPENDER', 'SIN_PAGO']);
  * La propuesta ya deja fuera los TAGs y la casa con suspensión vigente (spec 019). Nulo si no debe nada.
  *
  * `metodo`: el de omisión de la privada, que siempre es uno de sus activos (REQ-124, `validarConfigMetodos`), así que la vista previa no
- * responde METODO_INACTIVO. Sin anualidad, el método no cambia ningún importe (solo la anualidad con tarjeta cobra distinto, REQ-50).
+ * responde METODO_INACTIVO. Sin anualidad, el método no cambia ningún importe (solo la anualidad depende del método: con la promo del mes
+ * de regalo, spec 024, cobra 11 en la caja y 12 en línea).
  */
 export function borradorDeAdeudo<M extends Metodo>(p: PropuestaDto, metodo: M): BorradorCon<M> | null {
   const renglones = p.renglones

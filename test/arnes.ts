@@ -7,6 +7,7 @@ import request from 'supertest';
 import { DataSource, EntityManager } from 'typeorm';
 import { configurarApp } from '../src/app';
 import { AVISO_PRIVACIDAD_VIGENTE } from '../src/core/aviso-privacidad';
+import { MEDIOS_PAGAR, type MedioPago } from '../src/core/pago-en-linea';
 import { TERMINOS_PAGO_VIGENTES } from '../src/core/terminos-pago';
 import { AppModule } from '../src/app.module';
 import { CELULARES_F1R, sembrarF1R } from '../src/db/semillas-f1r';
@@ -184,11 +185,21 @@ export const OPENPAY_PRUEBA = {
 };
 
 /**
- * Con un enviador falso que guarda los códigos; `RESIDENTES_HABILITADO` y la IP detrás de un proxy como en dev. `pasarela` (spec 020 F2):
- * enciende el pago en línea en modo sandbox con ese falso en lugar de Openpay; sin ella, el modo queda apagado. `poolMax`: el tamaño del
- * pool de la app (AC-27).
+ * Spec 025 (ADR 0008 §2): el medio con que el Pagar crea los pagos nuevos en este archivo de pruebas. En producción es `MEDIOS_PAGAR`
+ * (`['spei']`, la tarjeta apagada); las pruebas de la tarjeta de la F2 siguen vivas con `tarjeta`. Cada archivo e2e tiene su propio
+ * registro de módulos, así que el cambio no cruza archivos.
  */
-export async function appResidente(urlApp: string, opciones: { habilitado?: boolean; pasarela?: PasarelaPagos; poolMax?: number } = {}) {
+export function medioDelPagar(medio: MedioPago): void {
+  (MEDIOS_PAGAR as MedioPago[])[0] = medio;
+}
+
+/**
+ * Con un enviador falso que guarda los códigos; `RESIDENTES_HABILITADO` y la IP detrás de un proxy como en dev. `pasarela` (spec 020 F2):
+ * enciende el pago en línea en modo sandbox con ese falso en lugar de Openpay; sin ella, el modo queda apagado. `medio` (spec 025): el del
+ * Pagar con la pasarela (por omisión `tarjeta`, el de las pruebas de la F2). `poolMax`: el tamaño del pool de la app (AC-27).
+ */
+export async function appResidente(urlApp: string, opciones: { habilitado?: boolean; pasarela?: PasarelaPagos; poolMax?: number; medio?: MedioPago } = {}) {
+  if (opciones.pasarela) medioDelPagar(opciones.medio ?? 'tarjeta');
   Object.assign(process.env, {
     APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05',
     RESIDENTES_HABILITADO: opciones.habilitado === false ? 'false' : 'true', CONFIAR_PROXIES: '1',
@@ -264,7 +275,7 @@ export const AVISO_VIGENTE = { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256
 export const CUERPO_PAGAR = { terminos: { version: TERMINOS_PAGO_VIGENTES.version } };
 
 /** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
-export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos } = {}) {
+export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos; medio?: MedioPago } = {}) {
   const base = await baseAislada();
   const ds = crearDs(base.urlApp, 2);
   await ds.initialize();

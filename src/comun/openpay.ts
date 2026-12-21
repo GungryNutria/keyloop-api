@@ -4,7 +4,7 @@
  * `Authorization`, el cuerpo ni los datos del cliente; el llamador decide qué hacer con un fallo.
  */
 
-import { centavosDeImporte, importePasarela, type CargoVisto } from '../core/pago-en-linea';
+import { centavosDeImporte, importePasarela, METODO_PASARELA, type CargoVisto, type MedioPago } from '../core/pago-en-linea';
 
 /** `apagado` (por omisión) no crea cargos; `sandbox` y `produccion` fijan la URL base: no hay variable de host libre (S2). */
 export type ModoPagos = 'apagado' | 'sandbox' | 'produccion';
@@ -24,8 +24,13 @@ export interface CredencialesOpenpay {
 /** Openpay no siempre responde a tiempo; pasado esto, la llamada se corta. Un POST cortado deja el pago en `creando` (lo busca el barrido). */
 export const TIMEOUT_OPENPAY_MS = 10_000;
 
-/** Lo que el servicio manda para crear un cargo con redirección (checkout hospedado). */
+/**
+ * Lo que el servicio manda para crear un cargo: con tarjeta, con redirección al checkout hospedado (F2); con SPEI (spec 025), una
+ * referencia de transferencia (`bank_account`) que vence en `venceEn`.
+ */
 export interface DatosCargo {
+  /** Spec 025: el medio del pago; decide el `method` del cargo. */
+  medio: MedioPago;
   /** `pagos_en_linea.id`: único entre todas las transacciones de la cuenta, así que repetirlo da 1006/409 en lugar de otro cargo. */
   ordenId: string;
   /** Texto exacto con 2 decimales (`importePasarela`). */
@@ -33,10 +38,24 @@ export interface DatosCargo {
   /** Sin datos personales (S17). */
   descripcion: string;
   cliente: { nombre: string; correo: string };
-  /** `APP_ORIGEN` + la ruta de regreso del portal (nunca desde `Host`). */
+  /** `APP_ORIGEN` + la ruta de regreso del portal (nunca desde `Host`). Solo con tarjeta: SPEI no redirige. */
   urlRegreso: string;
+  /** Solo SPEI: el `due_date` de la referencia (la vigencia del pago, 24 h). */
+  venceEn?: Date;
   /** La IP del residente: Openpay la exige en `X-Forwarded-For` (antifraude). */
   ipCliente: string;
+}
+
+/** Spec 025: la referencia SPEI del cargo (`payment_method` de un `bank_account`). */
+export interface ReferenciaSpeiOpenpay {
+  /** `payment_method.clabe`: la CLABE a la que transfiere el residente. */
+  clabe: string;
+  /** `payment_method.bank`. */
+  banco: string | null;
+  /** `payment_method.name`: la referencia (va en el concepto de la transferencia). */
+  referencia: string | null;
+  /** `payment_method.agreement`: el convenio CIE. */
+  convenio: string | null;
 }
 
 /** Lo que se guarda del cargo creado: nada de la tarjeta ni del cliente. */
@@ -45,6 +64,8 @@ export interface CargoCreado {
   estado: string;
   /** `payment_method.url`; el servicio la valida contra el host del modo antes de dársela al residente. */
   url: string | null;
+  /** Spec 025: la referencia de un cargo SPEI; nula con tarjeta o si Openpay no trajo la CLABE. */
+  spei: ReferenciaSpeiOpenpay | null;
 }
 
 export type ResultadoOpenpay<T> =
@@ -61,6 +82,11 @@ export interface CargoConsultado extends CargoVisto {
   pagadoEn: Date | null;
   /** `payment_method.url`, si vino (el barrido la valida antes de guardarla, S4). */
   url: string | null;
+  /**
+   * Spec 025: la referencia de un cargo `bank_account` (CLABE de 18 dígitos), para cuando el barrido adopta un SPEI que se quedó en
+   * `creando` (el POST se cortó); nula con tarjeta o sin CLABE válida.
+   */
+  spei: ReferenciaSpeiOpenpay | null;
 }
 
 /** El reembolso hecho: su id en la pasarela. */
@@ -107,9 +133,16 @@ async function pedirOpenpay(
   }
 }
 
+const texto = (x: unknown): string | null => (typeof x === 'string' && x ? x : null);
+
 /**
- * Crea el cargo con redirección: `method: card`, `confirm: false` (Openpay responde `charge_pending` con la URL de su formulario),
- * `send_email: false` (S17: el comprobante es el ticket de keyloop) y `redirect_url`. Un 2xx sin `id` es un fallo `http`.
+ * Crea el cargo.
+ * - Tarjeta (F2): `method: card`, `confirm: false` (Openpay responde `charge_pending` con la URL de su formulario), `send_email: false` (S17:
+ *   el comprobante es el ticket de keyloop) y `redirect_url`.
+ * - SPEI (spec 025): `method: bank_account`, `due_date` (la vigencia de la referencia) y `send_email: false`; Openpay responde
+ *   `in_progress` con `payment_method{clabe, bank, name, agreement}`. TODO: Verify en el sandbox SPEI (T-10 de la 025): la forma de
+ *   `due_date` que acepta y el `payment_method` de la respuesta.
+ * Un 2xx sin `id` es un fallo `http`; un SPEI sin CLABE también (no hay a dónde transferir).
  * `amount` va como texto JSON exacto (`"360.00"`, sin flotantes): el sandbox lo aceptó (200 `charge_pending`, 2026-12-19) y devuelve
  * `payment_method.url` en `https://sandbox-api.openpay.mx/v1/<merchant>/charges/<cargo>/card_capture` (el host que valida S4).
  */
@@ -117,18 +150,34 @@ export async function crearCargo(c: CredencialesOpenpay, d: DatosCargo, pedir: t
   const r = await pedirOpenpay(c, '/charges', {
     method: 'POST',
     ip: d.ipCliente,
-    cuerpo: {
-      method: 'card', amount: d.importe, currency: 'MXN', description: d.descripcion, order_id: d.ordenId, confirm: false, send_email: false,
-      redirect_url: d.urlRegreso, customer: { name: d.cliente.nombre, email: d.cliente.correo },
-    },
+    cuerpo: cuerpoCargo(d),
   }, pedir);
   if (!r.ok) return r;
-  const v = r.valor as { id?: unknown; status?: unknown; payment_method?: { url?: unknown } } | null;
+  const v = r.valor as { id?: unknown; status?: unknown; payment_method?: Record<string, unknown> } | null;
   if (typeof v?.id !== 'string' || !v.id) return { ok: false, motivo: 'http', estado: null, codigo: null };
-  return { ok: true, valor: { id: v.id, estado: typeof v.status === 'string' ? v.status : '', url: typeof v.payment_method?.url === 'string' ? v.payment_method.url : null } };
+  const pm = typeof v.payment_method === 'object' && v.payment_method !== null ? v.payment_method : {};
+  const spei = d.medio === 'spei' ? referenciaSpei(pm) : null;
+  if (d.medio === 'spei' && !spei) return { ok: false, motivo: 'http', estado: null, codigo: null };
+  return { ok: true, valor: { id: v.id, estado: typeof v.status === 'string' ? v.status : '', url: d.medio === 'tarjeta' ? texto(pm.url) : null, spei } };
 }
 
-const texto = (x: unknown): string | null => (typeof x === 'string' && x ? x : null);
+function cuerpoCargo(d: DatosCargo): Record<string, unknown> {
+  const comun = { method: METODO_PASARELA[d.medio], amount: d.importe, currency: 'MXN', description: d.descripcion, order_id: d.ordenId, send_email: false, customer: { name: d.cliente.nombre, email: d.cliente.correo } };
+  if (d.medio === 'tarjeta') return { ...comun, confirm: false, redirect_url: d.urlRegreso };
+  if (!d.venceEn) throw new Error('Un cargo SPEI necesita su vencimiento (due_date).');
+  return { ...comun, due_date: d.venceEn.toISOString() };
+}
+
+/** La referencia SPEI de `payment_method`; nula sin una CLABE de 18 dígitos. Solo texto corto: lo que manda Openpay no llega crudo. */
+function referenciaSpei(pm: Record<string, unknown>): ReferenciaSpeiOpenpay | null {
+  const clabe = texto(pm.clabe);
+  if (!clabe || !/^\d{18}$/.test(clabe)) return null;
+  const corto = (x: unknown) => {
+    const t = texto(x);
+    return t && t.length <= 100 ? t : null;
+  };
+  return { clabe, banco: corto(pm.bank), referencia: corto(pm.name), convenio: corto(pm.agreement) };
+}
 
 /**
  * Normaliza una transacción de Openpay a lo que keyloop usa. Se queda solo con estos campos: nada de `card`, `customer` ni `holder_name`
@@ -151,6 +200,7 @@ export function cargoConsultado(v: unknown): CargoConsultado | null {
     id, estado, importeCentavos: centavosDeImporte(t.amount), moneda: (texto(t.currency) ?? '').toUpperCase(), ordenId: texto(t.order_id), metodo: texto(t.method) ?? '',
     reembolsado, ...(reembolsadoCentavos !== null ? { reembolsadoCentavos } : {}),
     autorizacion: texto(t.authorization), pagadoEn, url: texto(metodoDePago.url),
+    spei: texto(t.method) === METODO_PASARELA.spei ? referenciaSpei(metodoDePago) : null,
   };
 }
 

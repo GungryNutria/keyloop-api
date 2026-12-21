@@ -176,6 +176,11 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   for (const i of t.importes) campo(i.etiqueta, i.valor, { align: 'right' });
   const tamTotal = ajustar(t.total, p.grande, wCaja - 2 * padX({ grosor: p.grosorFuerte }) - 2);
   campo('Total', t.total, { align: 'right', negrita: true, tam: tamTotal, grosor: p.grosorFuerte, etiquetaNegrita: true, etiquetaTam: p.texto + 3 });
+  // Spec 025: el cargo por servicio va después del Total (no es un importe del ticket) y luego lo que pagó el residente.
+  if (t.cargoServicio) {
+    campo('Cargo por servicio en línea', t.cargoServicio.cargo, { align: 'right' });
+    campo('Total pagado', t.cargoServicio.totalPagado, { align: 'right', negrita: true, etiquetaNegrita: true });
+  }
 
   // 7. Tarjetas que paga
   if (t.tarjetas.length > 0) {

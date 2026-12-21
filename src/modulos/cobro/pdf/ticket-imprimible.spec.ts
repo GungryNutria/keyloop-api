@@ -2,7 +2,7 @@ import type { RenglonVistaDto } from '../cobro.dto';
 import { armarTicket, EntradaTicket, rangoMeses, telefonoLegible } from './ticket-imprimible';
 
 const mensual = (tagId: string, numero: string, desde: string, hasta: string, meses: number): RenglonVistaDto => ({
-  tipo: 'mensual', tagId, numero, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000 * meses,
+  tipo: 'mensual', tagId, numero, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, mesesRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000 * meses,
 });
 const anual = (tagId: string, numero: string): RenglonVistaDto => ({ ...mensual(tagId, numero, '2027-01', '2027-12', 12), tipo: 'anual', importeCentavos: 99000 });
 
@@ -84,7 +84,7 @@ describe('armarTicket: variantes y regla de la cuadrícula (FX-9, REQ-31 a REQ-3
   });
 
   it('reposición: los meses del TAG anterior se imprimen con el número nuevo, sin repetir', () => {
-    const repo: RenglonVistaDto = { tipo: 'reposicion', tagId: 'n', numero: '10000778', sinNumero: false, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 15000, importeCentavos: 15000 };
+    const repo: RenglonVistaDto = { tipo: 'reposicion', tagId: 'n', numero: '10000778', sinNumero: false, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, mesesRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 15000, importeCentavos: 15000 };
     const t = armarTicket({ ...base, renglones: [mensual('a', '10000001', '2026-12', '2026-12', 1), repo], reemplazos: new Map([['a', '10000778']]), creados: ['10000778'], totalCentavos: 24000 });
     expect([t.tarjetas, t.numeroDeTags, t.importes.map((i) => i.etiqueta)]).toEqual([['10000778 · Versa gris'], 1, ['1 mensualidad', 'Reposición']]);
   });
@@ -147,5 +147,17 @@ describe('armarTicket: el pie con o sin cajero (spec 020)', () => {
   it('F2: un ticket cobrado en línea (sin cajero) dice «Pago en línea» en el pie y «En línea» como método, en las dos variantes', () => {
     const t = armarTicket({ ...base, metodo: 'en_linea', referencia: null, cajero: null });
     expect([t.pie, t.metodo]).toEqual(['Pago en línea · Demo Norte', 'En línea']);
+  });
+});
+
+describe('armarTicket: cargo por servicio en línea (spec 025, T-1)', () => {
+  it('un ticket SPEI lleva «Cargo por servicio en línea» y «Total pagado» aparte; el Total y los importes siguen siendo las cuotas', () => {
+    const t = armarTicket({ ...base, metodo: 'en_linea', cajero: null, cargoServicioCentavos: 600 });
+    expect([t.total, t.cargoServicio]).toEqual(['$540.00', { cargo: '$6.00', totalPagado: '$546.00' }]);
+    expect(t.importes).toEqual(armarTicket(base).importes);
+  });
+
+  it('sin cargo (caja, tarjeta de la F2 o tickets viejos) no lleva el bloque', () => {
+    expect([armarTicket(base).cargoServicio, armarTicket({ ...base, cargoServicioCentavos: 0 }).cargoServicio]).toEqual([null, null]);
   });
 });
