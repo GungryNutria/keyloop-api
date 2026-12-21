@@ -144,7 +144,7 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     expect(await fila(id)).toMatchObject({ estado: 'pendiente', cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP', spei_referencia: ref.referencia, motivo: null });
     // El residente ya tiene a dónde transferir (con el código anterior, `spei: null` durante las 24 h de la referencia).
     const vista = await p.web().get(`${R}/pagos/${id}`);
-    expect([vista.status, vista.body.estado, vista.body.spei]).toEqual([200, 'pendiente', { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: vista.body.expiraEn, importeCentavos: 36600 }]);
+    expect([vista.status, vista.body.estado, vista.body.spei]).toEqual([200, 'pendiente', { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: vista.body.expiraEn, importeCentavos: 36600, convenio: ref.convenio }]);
   });
 
   it('referencia de 24 h y barrido de 96 h: vencida sin pago pasa a expirado; si llega la transferencia dentro de la ventana, se aplica', async () => {
