@@ -59,6 +59,45 @@ describe('supuestosDeCorrida (spec 014, R-8)', () => {
     expect(supuestosDeCorrida([fila({ origenes })], false)[4]).toContain(`Confianza medida ${texto} baja en cada mes siguiente.`);
   });
 
+  describe('anualidad en línea (spec 025, T-4, modelo 3)', () => {
+    const v3 = (o: { modalidad?: 'por_tag' | 'por_unidad'; amc?: number; enLinea?: number; total?: number } = {}): FilaSupuestos => {
+      const base = fila({ modalidad: o.modalidad });
+      const enLinea = o.enLinea ?? 1;
+      const total = o.total ?? 4;
+      return {
+        ...base,
+        parametros: { ...base.parametros, anualidadMesesCobrados: o.amc ?? 11, pAnualEnLineaDecimas: total === 0 ? 0 : Math.round((1000 * enLinea) / total), anualidades: { enLinea, total } },
+      };
+    };
+
+    it('una privada por TAG: el séptimo supuesto da la proporción en línea y de dónde sale', () => {
+      const r = supuestosDeCorrida([v3()], false);
+      expect(r).toHaveLength(7);
+      expect(r.slice(0, 6)).toEqual(supuestosDeCorrida([fila()], false));
+      expect(r[6]).toBe('Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. Se supone que el 25.0 % se paga en línea (1 de 4 en los últimos 12 periodos).');
+      expect(supuestosDeCorrida([v3({ amc: 12, enLinea: 3, total: 3 })], false)[6]).toBe(
+        'Anualidad: en caja vale 12 meses y en línea siempre 12, sin promo. Se supone que el 100.0 % se paga en línea (3 de 3 en los últimos 12 periodos).',
+      );
+    });
+
+    it('sin anualidades en la ventana, p = 0 y lo dice', () => {
+      expect(supuestosDeCorrida([v3({ enLinea: 0, total: 0 })], false)[6]).toBe(
+        'Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. No hubo anualidades en los últimos 12 periodos: se suponen todas en caja.',
+      );
+    });
+
+    it('"Todas": sin cifras de una sola privada; basta una por TAG del modelo 3', () => {
+      const r = supuestosDeCorrida([v3({ modalidad: 'por_unidad' }), v3()], true);
+      expect(r[6]).toBe('Anualidad: en línea vale siempre 12 meses, sin promo; la parte que se paga en línea se mide en cada privada con sus anualidades de los últimos 12 periodos.');
+    });
+
+    it('por casa no hay anualidad, y una corrida del modelo 2 (sin pAnualEnLinea) se reimprime con sus 6 supuestos de entonces', () => {
+      expect(supuestosDeCorrida([v3({ modalidad: 'por_unidad' })], false)).toHaveLength(6);
+      expect(supuestosDeCorrida([v3({ modalidad: 'por_unidad' }), fila()], true)).toHaveLength(6);
+      expect(supuestosDeCorrida([fila()], false)).toHaveLength(6);
+    });
+  });
+
   it('sin privadas no hay supuestos que armar', () => {
     expect(() => supuestosDeCorrida([], false)).toThrow(RangeError);
   });

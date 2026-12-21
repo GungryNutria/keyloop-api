@@ -39,7 +39,7 @@ async function supuestosDelPdf(db: Client, corridaId: string): Promise<string[]>
 }
 
 interface Renglon {
-  tipo: 'mensual' | 'cuota_unidad';
+  tipo: 'mensual' | 'anual' | 'cuota_unidad';
   tagId?: string;
   unidadId?: string;
   meses: number;
@@ -56,21 +56,23 @@ async function preparar() {
   /** Un ticket con sus renglones de servicio (montos sin IVA; el total lleva el IVA y resta el descuento). */
   const ticket = async (
     titular: string, creadoEn: string, renglones: Renglon[],
-    o: { metodo?: string; estado?: string; descuento?: number; detalle?: object | null; iva?: number } = {},
+    o: { metodo?: string; estado?: string; descuento?: number; detalle?: object | null; iva?: number; cargoServicio?: number } = {},
   ) => {
+    // En línea (spec 020 F2): sin cajero, firmado por la pasarela; spec 025: el cargo por servicio va fuera del total.
+    const enLinea = o.metodo === 'en_linea';
     const bruto = renglones.reduce((s, r) => s + r.importe, 0);
     const descuento = o.descuento ?? 0;
     const base = bruto - descuento;
     const iva = o.iva ?? 0;
     const [t] = (await db.query(
       `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, tarifa_id, metodo, descuento_centavos, descuento_motivo, descuento_detalle,
-         subtotal_centavos, extras_centavos, base_iva_centavos, iva_bp, iva_centavos, total_centavos, idempotency_key, creado_en)
+         subtotal_centavos, extras_centavos, base_iva_centavos, iva_bp, iva_centavos, total_centavos, idempotency_key, creado_en, autor_sistema, cargo_servicio_centavos)
        SELECT ti.empresa_id, ti.privada_id, $2, $3, ti.id, $4, (SELECT id FROM tarifas WHERE privada_id = ti.privada_id ORDER BY vigente_desde LIMIT 1), $5, $6, $7, $8,
-         $9, 0, $9, $10, $11, $12, gen_random_uuid()::text, $13::timestamptz
+         $9, 0, $9, $10, $11, $12, gen_random_uuid()::text, $13::timestamptz, $14, $15
        FROM titulares ti WHERE ti.id = $1 RETURNING id, empresa_id, privada_id`,
       [
-        e.ids.titulares[titular], folio++, o.estado ?? 'vigente', e.ids.usuarios['caja.norte'], o.metodo ?? 'efectivo', descuento, descuento > 0 ? 'Prueba' : null,
-        o.detalle ? JSON.stringify(o.detalle) : null, base, iva > 0 ? 1600 : 0, iva, base + iva, creadoEn,
+        e.ids.titulares[titular], folio++, o.estado ?? 'vigente', enLinea ? null : e.ids.usuarios['caja.norte'], o.metodo ?? 'efectivo', descuento, descuento > 0 ? 'Prueba' : null,
+        o.detalle ? JSON.stringify(o.detalle) : null, base, iva > 0 ? 1600 : 0, iva, base + iva, creadoEn, enLinea ? 'pasarela' : null, o.cargoServicio ?? 0,
       ],
     )).rows;
     for (const r of renglones) {
@@ -147,8 +149,10 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect([r.body.alcance, r.body.total, r.body.privadas.length, r.body.omitidas]).toEqual(['privada', null, 1, []]);
     // B4: los supuestos de la respuesta son los del PDF de la corrida, frase por frase.
     expect(r.body.supuestos).toEqual(await supuestosDelPdf(x.db, r.body.corridaId));
-    expect(r.body.supuestos).toHaveLength(6);
+    expect(r.body.supuestos).toHaveLength(7);
     expect(r.body.supuestos[5]).toBe('Cada mes es el periodo de cobro que inicia el día 1.');
+    // Spec 025 (modelo 3): sin anualidades en los últimos 12 periodos, p = 0 y el supuesto lo dice.
+    expect(r.body.supuestos[6]).toBe('Anualidad: en caja vale 12 meses y en línea siempre 12, sin promo. No hubo anualidades en los últimos 12 periodos: se suponen todas en caja.');
     const p = r.body.privadas[0];
     expect(p).toMatchObject({ nombre: 'Demo Norte', modalidad: 'por_tag', fechaCorrida: '2026-12-05', diaInicioPeriodo: 1, mes: '2026-12', tarifaMensualCentavos: 9000 });
     expect(p.conteos).toMatchObject({
@@ -204,7 +208,7 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect(propias[0]).toMatchObject({ fechaCorrida: '2026-12-05', xCentavos: 27000, yCentavos: 35000, zCentavos: 18000, estimadoCentavos: r.body.privadas[0].meses[0].estimadoCentavos });
     const guardadas = (await x.db.query('SELECT parametros, mezcla FROM proyecciones_historial WHERE corrida_id = $1 ORDER BY mes_objetivo', [r.body.corridaId])).rows;
     expect(guardadas).toHaveLength(3);
-    expect(guardadas[0].parametros).toMatchObject({ version: 1, modelo: 2, mes: '2026-12', diaInicioPeriodo: 1, modalidad: 'por_tag', tarifaMensualCentavos: 9000 });
+    expect(guardadas[0].parametros).toMatchObject({ version: 1, modelo: 3, mes: '2026-12', diaInicioPeriodo: 1, modalidad: 'por_tag', tarifaMensualCentavos: 9000 });
     expect(guardadas[0].mezcla).toMatchObject({ fuente: 'ytd', ytd: { efectivo: 74500, tarjeta: 9280 } });
     for (const q of ['?desde=2027-01&hasta=2026-12', '?desde=2023-12&hasta=2026-12']) {
       const mal = await x.e.api('super.norte').get(`${V}/proyecciones/historial${q}`);
@@ -389,5 +393,83 @@ describe('proyección de ingresos por casa (spec 014, T-1b, AC-7)', () => {
       { clave: 'UNO-A-101', unidad: 'UNO-A-101', grupo: 'al_corriente', pagadoInicio: '2026-11', meses: [...cero.slice(0, 9), 1, 1, 2] },
       { clave: 'UNO-B-204', unidad: 'UNO-B-204', grupo: 'atraso', pagadoInicio: '2026-10', meses: cero },
     ]);
+  });
+});
+
+describe('proyección v3: anualidades en línea (spec 025, T-4, AC-A9 y AC-A10)', () => {
+  /*
+   * Demo Norte con la promo del mes de regalo (amc = 11). Ventana de pAnualEnLinea: periodos 2026-01 a 2026-12 (D = 1).
+   * - 10000001 (María): su única anualidad, en caja el 2025-12-10 (fuera de la ventana); pagado nov ⇒ vence en M con patrón de 12.
+   * - 10000002 (María): anualidad en caja el 2026-06-10 ⇒ pagado hasta 2027-05, no vence en M..M+2.
+   * - 10000003 (Ana): anualidad en línea el 2026-03-05 (con sus $6) ⇒ pagado hasta 2027-02, no vence en M..M+2. Se agrega en la prueba.
+   * - 10000004 (José): 2+ de atraso (fuera de la cohorte); en M paga 1 mes por SPEI con $6 de cargo ⇒ Y = $90.00, no $96.00.
+   */
+  let x: Awaited<ReturnType<typeof preparar>>;
+  const anual = (tagId: string, anterior: string): Renglon[] => [{ tipo: 'anual', tagId, meses: 12, importe: 99000, anterior }];
+  beforeAll(async () => {
+    x = await preparar();
+    const { db, tag, ticket } = x;
+    expect((await x.e.api('admin.demo').put(`${V}/promos/mes_regalo`, { activa: true })).status).toBe(200);
+    await ticket('maria', '2025-12-10T12:00:00-06:00', anual(tag('10000001'), '2025-11-01'));
+    await ticket('maria', '2026-06-10T12:00:00-06:00', anual(tag('10000002'), '2026-05-01'));
+    await ticket('jose', '2026-12-03T10:00:00-06:00', [{ tipo: 'mensual', tagId: tag('10000004'), meses: 1, importe: 9000, anterior: '2026-07-01' }], { metodo: 'en_linea', cargoServicio: 600 });
+    await db.query(
+      "UPDATE tags SET pagado_hasta = v.hasta::date FROM (VALUES ($1::uuid, '2026-11-01'), ($2::uuid, '2027-05-01'), ($3::uuid, '2027-02-01'), ($4::uuid, '2026-08-01')) v(id, hasta) WHERE tags.id = v.id",
+      [tag('10000001'), tag('10000002'), tag('10000003'), tag('10000004')],
+    );
+  });
+  afterAll(async () => {
+    await x.db.end();
+    await x.e.cerrar();
+  });
+
+  const correr = async () => {
+    const r = await x.e.api('super.norte').post(`${V}/proyecciones`, {});
+    expect(r.status).toBe(201);
+    return r.body;
+  };
+
+  it('AC-A10: con p = 0 la anualidad vale amc (= modelo 2); con 1 de 2 en línea, amc + (12 − amc)·½; los supuestos lo dicen', async () => {
+    const antes = await correr();
+    const [p0] = antes.privadas;
+    expect([p0.version, p0.parametros.pAnualEnLineaDecimas, p0.parametros.anualidades]).toEqual([3, 0, { enLinea: 0, total: 1 }]);
+    expect(p0.meses[0].xCentavos).toBe(11 * 9000);
+    expect(antes.supuestos[6]).toBe('Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. Se supone que el 0.0 % se paga en línea (0 de 1 en los últimos 12 periodos).');
+
+    await x.ticket('ana', '2026-03-05T12:00:00-06:00', anual(x.tag('10000003'), '2026-02-01'), { metodo: 'en_linea', cargoServicio: 600 });
+    const r = await correr();
+    const [p] = r.privadas;
+    expect([p.parametros.pAnualEnLineaDecimas, p.parametros.anualidades]).toEqual([500, { enLinea: 1, total: 2 }]);
+    // 10000001 vence en M con patrón de 12: (11 + 1 × 0.5) tarifas de $90.00.
+    expect(p.meses[0].xCentavos).toBe(103_500);
+    expect(r.supuestos[6]).toBe('Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. Se supone que el 50.0 % se paga en línea (1 de 2 en los últimos 12 periodos).');
+    expect(r.supuestos).toEqual(await supuestosDelPdf(x.db, r.corridaId));
+    const guardada = (await x.db.query('SELECT parametros FROM proyecciones_historial WHERE corrida_id = $1 AND horizonte = 1', [r.corridaId])).rows[0].parametros;
+    expect(guardada).toMatchObject({ version: 1, modelo: 3, anualidadMesesCobrados: 11, pAnualEnLineaDecimas: 500, anualidades: { enLinea: 1, total: 2 } });
+  });
+
+  it('AC-A9: la Y y lo cobrado del histórico no traen los $6 del SPEI', async () => {
+    const r = await correr();
+    expect(r.privadas[0].meses[0].yCentavos).toBe(9000);
+    const h = await x.e.api('super.norte').get(`${V}/proyecciones/historial`);
+    const fila = h.body.filas.find((f: { corridaId: string; horizonte: number }) => f.corridaId === r.corridaId && f.horizonte === 1);
+    expect([fila.yCentavos, fila.realCentavos]).toEqual([9000, 9000]);
+  });
+
+  it('una corrida del modelo 2 guardada se sigue leyendo con sus supuestos de entonces (sin la anualidad en línea) y se imprime', async () => {
+    const r = await correr();
+    await x.db.query(
+      `UPDATE proyecciones_historial SET parametros = (parametros - 'pAnualEnLineaDecimas' - 'anualidades') || '{"modelo": 2}' WHERE corrida_id = $1`,
+      [r.corridaId],
+    );
+    const supuestos = await supuestosDelPdf(x.db, r.corridaId);
+    expect(supuestos).toEqual(r.supuestos.slice(0, 6));
+    const d = await x.e.api('super.norte').get(`${V}/proyecciones/${r.corridaId}/pdf`).buffer(true).parse((res, cb) => {
+      const trozos: Buffer[] = [];
+      res.on('data', (c: Buffer) => trozos.push(c));
+      res.on('end', () => cb(null, Buffer.concat(trozos)));
+    });
+    expect(d.status).toBe(200);
+    expect(paginasPdf(d.body as Buffer).map((pg) => pg.texto).join('\n')).not.toContain('Anualidad:');
   });
 });

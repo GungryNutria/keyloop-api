@@ -95,6 +95,13 @@ export class PGrupoDto {
   atraso!: number;
 }
 
+/** Spec 025 (T-4): anualidades de residentes de los periodos M − 11 a M; en `por_unidad` siempre 0 y 0. */
+export class AnualidadesProyeccionDto {
+  /** Las cobradas en línea (`metodo = 'en_linea'`): siempre 12 meses, sin promo. */
+  enLinea!: number;
+  total!: number;
+}
+
 export class ParametrosProyeccionDto {
   /** Probabilidad de pago por grupo, en décimas (D-23). */
   pGrupoDecimas!: PGrupoDto;
@@ -109,6 +116,9 @@ export class ParametrosProyeccionDto {
   exposicionDecimas!: number;
   /** Periodo del primer ticket de servicio (spec 015); nulo si aún no hay. */
   arranque!: string | null;
+  /** Spec 025 (modelo 3): proporción de anualidades pagadas en línea, en décimas; la anualidad vale amc + (12 − amc)·p tarifas. */
+  pAnualEnLineaDecimas!: number;
+  anualidades!: AnualidadesProyeccionDto;
 }
 
 /** La proyección de una privada. */
