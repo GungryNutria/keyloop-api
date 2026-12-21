@@ -19,9 +19,13 @@ export function supuestosDeCorrida(primeras: FilaSupuestos[], varias: boolean): 
   const porCasa = primeras.some((f) => f.parametros.modalidad === 'por_unidad');
   const quienes = porCasa ? (varias ? 'los TAGs (o casas, donde se cobra por casa)' : 'las casas') : 'los TAGs';
   const anual = supuestoAnualidad(primeras, varias);
+  // Spec 025 (modelo 3): Y siempre sumó también los tickets en línea, nunca el cargo por servicio; las corridas anteriores conservan su texto.
+  const y = primeras.every((f) => (f.parametros.modelo ?? 0) >= 3)
+    ? 'Y es lo cobrado en caja y en línea en el periodo, sin IVA, sin el cargo por servicio y neto de descuentos.'
+    : 'Y es lo cobrado en caja en el periodo, sin IVA y neto de descuentos.';
   return [
     `Solo residentes. Entran ${quienes} al corriente o con 1 periodo de atraso al inicio de cada periodo; quedan fuera los sacados, cancelados, por activar, sin cobro, sin pagos y con 2 o más periodos de atraso. No se suponen altas ni bajas.`,
-    'X es lo que esa cohorte paga habitualmente (el patrón de sus últimos pagos por la tarifa vigente). Y es lo cobrado en caja en el periodo, sin IVA y neto de descuentos. Z es la parte de X de quienes aún no pagan en el periodo: no es X menos Y.',
+    `X es lo que esa cohorte paga habitualmente (el patrón de sus últimos pagos por la tarifa vigente). ${y} Z es la parte de X de quienes aún no pagan en el periodo: no es X menos Y.`,
     'Estimado = Y + lo probable de Z; el rango sale del error de los meses anteriores. Con adelantos o anualidades Y puede pasar de X, y con ello el estimado.',
     `Reparto de lo pendiente: 50 % por transferencia fijo y el otro 50 % ${mezcla}.`,
     varias

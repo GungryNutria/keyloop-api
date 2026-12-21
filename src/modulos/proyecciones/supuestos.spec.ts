@@ -66,14 +66,17 @@ describe('supuestosDeCorrida (spec 014, R-8)', () => {
       const total = o.total ?? 4;
       return {
         ...base,
-        parametros: { ...base.parametros, anualidadMesesCobrados: o.amc ?? 11, pAnualEnLineaDecimas: total === 0 ? 0 : Math.round((1000 * enLinea) / total), anualidades: { enLinea, total } },
+        parametros: { ...base.parametros, modelo: 3, anualidadMesesCobrados: o.amc ?? 11, pAnualEnLineaDecimas: total === 0 ? 0 : Math.round((1000 * enLinea) / total), anualidades: { enLinea, total } },
       };
     };
 
     it('una privada por TAG: el séptimo supuesto da la proporción en línea y de dónde sale', () => {
       const r = supuestosDeCorrida([v3()], false);
       expect(r).toHaveLength(7);
-      expect(r.slice(0, 6)).toEqual(supuestosDeCorrida([fila()], false));
+      expect(r.slice(2, 6)).toEqual(supuestosDeCorrida([fila()], false).slice(2));
+      expect(r[1]).toBe(
+        'X es lo que esa cohorte paga habitualmente (el patrón de sus últimos pagos por la tarifa vigente). Y es lo cobrado en caja y en línea en el periodo, sin IVA, sin el cargo por servicio y neto de descuentos. Z es la parte de X de quienes aún no pagan en el periodo: no es X menos Y.',
+      );
       expect(r[6]).toBe('Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. Se supone que el 25.0 % se paga en línea (1 de 4 en los últimos 12 periodos).');
       expect(supuestosDeCorrida([v3({ amc: 12, enLinea: 3, total: 3 })], false)[6]).toBe(
         'Anualidad: en caja vale 12 meses y en línea siempre 12, sin promo. Se supone que el 100.0 % se paga en línea (3 de 3 en los últimos 12 periodos).',
@@ -89,6 +92,11 @@ describe('supuestosDeCorrida (spec 014, R-8)', () => {
     it('"Todas": sin cifras de una sola privada; basta una por TAG del modelo 3', () => {
       const r = supuestosDeCorrida([v3({ modalidad: 'por_unidad' }), v3()], true);
       expect(r[6]).toBe('Anualidad: en línea vale siempre 12 meses, sin promo; la parte que se paga en línea se mide en cada privada con sus anualidades de los últimos 12 periodos.');
+    });
+
+    it('"Todas" con una corrida del modelo 2 de por medio conserva el texto viejo de Y', () => {
+      expect(supuestosDeCorrida([v3(), fila()], true)[1]).toBe(supuestosDeCorrida([fila()], false)[1]);
+      expect(supuestosDeCorrida([v3(), v3()], true)[1]).toBe(supuestosDeCorrida([v3()], false)[1]);
     });
 
     it('por casa no hay anualidad, y una corrida del modelo 2 (sin pAnualEnLinea) se reimprime con sus 6 supuestos de entonces', () => {

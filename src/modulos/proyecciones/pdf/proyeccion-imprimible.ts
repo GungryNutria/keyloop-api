@@ -32,6 +32,8 @@ export interface FilaGuardada {
     modalidad: 'por_tag' | 'por_unidad';
     origenes: number;
     pGrupoDecimas: { al_corriente: number; atraso: number };
+    /** Versión del modelo (`VERSION_MODELO`); las corridas de antes de la 024 pueden no traerla. */
+    modelo?: number;
     /** Spec 024; las corridas anteriores no lo traen. */
     anualidadMesesCobrados?: number;
     /** Spec 025 (modelo 3); las corridas del modelo 2 no lo traen y se imprimen sin ese supuesto. */
