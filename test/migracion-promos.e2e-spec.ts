@@ -7,14 +7,17 @@ import { escenarioHttp } from './arnes';
 /**
  * Spec 024 (T-0, Q1/Q2/Q6): migración promos. Se baja (vuelve `tarifas.anualidad_meses_cobrados`), se dejan tarifas con 10, 11 y 12 en
  * versiones vigentes, viejas y futuras, y se sube otra vez. Las fechas de las tarifas son relativas al reloj de la base: la migración
- * decide la vigente con `now()` en la zona de cada privada.
+ * decide la vigente con `now()` en la zona de cada privada. `up`/`down` corren como el dueño (`keyloop_owner`, sin BYPASSRLS), igual que
+ * las migraciones reales: con FORCE el dueño no ve filas, así que sin los `NO FORCE` la migración no vería las tarifas ni las privadas y
+ * no activaría ninguna promo. El superusuario (`db`) solo siembra y lee (como `migracion-gastos`).
  */
 const V = '/api/v1';
 
 describe('migración promos (spec 024)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
-  const qr = () => ({ query: (sql: string, params?: unknown[]) => db.query(sql, params) }) as unknown as QueryRunner;
+  let owner: Client;
+  const qr = () => ({ query: (sql: string, params?: unknown[]) => owner.query(sql, params) }) as unknown as QueryRunner;
   const migracion = new Promos1797277500000();
   const tercera = randomUUID();
   const cuarta = randomUUID();
@@ -35,6 +38,8 @@ describe('migración promos (spec 024)', () => {
     e = await escenarioHttp(['admin.demo', 'caja.norte']);
     db = new Client({ connectionString: e.base.urlAdmin });
     await db.connect();
+    owner = new Client({ connectionString: e.base.urlOwner });
+    await owner.connect();
     const { norte, sur } = e.ids.privadas;
     await migracion.down(qr());
     for (const id of [tercera, cuarta]) {
@@ -51,6 +56,7 @@ describe('migración promos (spec 024)', () => {
     await migracion.up(qr());
   });
   afterAll(async () => {
+    await owner.end();
     await db.end();
     await e.cerrar();
   });

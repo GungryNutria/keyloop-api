@@ -14,7 +14,8 @@ import type { EstadoAdmin, Metodo, MetodoCaja } from './tipos';
  * aquí desde el historial: así el cálculo y su calibración no pueden divergir.
  */
 
-export const VERSION_MODELO = 1;
+/** 2 desde la spec 024: la anualidad vale amc tarifas (11 con el mes de regalo, 12 sin él), sin la proporción de tarjeta de la D-3. */
+export const VERSION_MODELO = 2;
 
 /** Probabilidad de pago inicial por grupo, sin historial (Q2). */
 export const P_INICIAL = { al_corriente: 0.94, atraso: 0.7 } as const;

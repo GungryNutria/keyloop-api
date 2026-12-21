@@ -95,6 +95,8 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
 
     it('X, Z, probable, rango, error y confianza por horizonte coinciden con el oráculo', () => {
       expect(r.mes).toBe(M);
+      // Spec 024: la anualidad sin la proporción de tarjeta es otra fórmula de la D-3 ⇒ modelo 2.
+      expect(r.version).toBe(2);
       expect(r.meses.map((m) => m.mes)).toEqual(['2026-12', '2027-01', '2027-02']);
       expect(valores(r)).toEqual([
         [1_450_000, 1_250_000, 1_242_941, 1_200_951, 1_250_000, 34, 541],

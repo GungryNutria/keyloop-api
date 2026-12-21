@@ -51,7 +51,8 @@ export class PromosService {
 
   /**
    * Guarda el mes de regalo. La fila se crea apagada si no existía (sin fila = apagada, así que el "antes" es exacto) y se bloquea
-   * FOR UPDATE antes de cambiarla: dos administradores a la vez no se pisan la bitácora. Sin cambios no escribe nada.
+   * FOR UPDATE antes de cambiarla: dos administradores a la vez no se pisan la bitácora. Si lo pedido es igual a lo que había no hay
+   * bitácora ni UPDATE; en particular, apagar una promo sin fila deja la fila apagada creada, sin entrada en la bitácora (no cambió nada).
    */
   async guardarMesRegalo(d: GuardarPromoDto): Promise<PromoDto> {
     const inicio = d.inicio ?? null;
