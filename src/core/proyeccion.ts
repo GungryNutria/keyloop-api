@@ -61,6 +61,10 @@ export interface EntradaProyeccion {
   modalidad: ModalidadCobro;
   /** `mensual_residente` en `por_tag`, `mensual_unidad` en `por_unidad` (D-3, D-8). */
   tarifaMensual: Centavos;
+  /**
+   * Meses que cobra la anualidad a la fecha de la corrida (spec 024, Q5): 11 con la promo del mes de regalo vigente, 12 sin ella. Lo
+   * resuelve quien llama (`promoVigente`); cambia la D-3 de la 014, que la mezclaba con la proporción de tarjeta.
+   */
   anualidadMesesCobrados: number;
   /** Una fila por TAG (o casa); un id repetido es RangeError (la regla de la primera fila es de la importación, 015). */
   filas: readonly FilaProyeccion[];
@@ -317,7 +321,7 @@ interface Patron {
   importe: number;
 }
 
-/** Meses de tarifa que cuesta un pago de `meses`; la anualidad (12, solo `por_tag`) = amc + (12−amc)·pTarjeta (D-3). */
+/** Meses de tarifa que cuesta un pago de `meses`; la anualidad (12, solo `por_tag`) = amc (spec 024; antes D-3 sumaba (12−amc)·pTarjeta). */
 type Tarifador = (meses: number) => number;
 
 function patron(historial: readonly number[], cuota: Tarifador): Patron {
@@ -559,9 +563,9 @@ export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
   }
 
   const mz = elegirMezcla(e.mezcla);
-  const pTarjeta = mz.total === 0 ? 0 : mz.tarjeta / (2 * mz.total);
+  // Spec 024: la promo aplica igual con efectivo, transferencia y tarjeta; la cuota de la anualidad ya no depende de la mezcla.
   const amc = e.anualidadMesesCobrados;
-  const cuota: Tarifador = (q) => (q === 12 && e.modalidad === 'por_tag' ? amc + (12 - amc) * pTarjeta : q);
+  const cuota: Tarifador = (q) => (q === 12 && e.modalidad === 'por_tag' ? amc : q);
 
   const ini = inicioPeriodo(mes, e.diaInicio);
   const avance = diasEntre(ini, e.fechaCorrida) / diasEntre(ini, inicioPeriodo(sumarMeses(mes, 1), e.diaInicio));

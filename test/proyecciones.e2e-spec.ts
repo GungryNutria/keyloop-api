@@ -351,7 +351,7 @@ describe('proyección de ingresos por casa (spec 014, T-1b, AC-7)', () => {
     const { e, db, ticket } = x;
     const tarifa = await e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: CUOTA,
+      ivaBp: 1600, mensualUnidad: CUOTA,
     });
     expect(tarifa.status).toBe(201);
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);

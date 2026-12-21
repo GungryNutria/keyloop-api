@@ -142,8 +142,8 @@ export class PdfService {
       metodo: 'efectivo',
       referencia: null,
       renglones: [
-        { tipo: 'mensual', tagId: 'a', numero: '10000001', sinNumero: false, desdeMes: '2026-12', hastaMes: '2027-02', mesesCubiertos: 3, mesesCobrados: 3, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 27000 },
-        { tipo: 'mensual', tagId: 'b', numero: '10000002', sinNumero: false, desdeMes: '2026-12', hastaMes: '2027-02', mesesCubiertos: 3, mesesCobrados: 3, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 27000 },
+        { tipo: 'mensual', tagId: 'a', numero: '10000001', sinNumero: false, desdeMes: '2026-12', hastaMes: '2027-02', mesesCubiertos: 3, mesesCobrados: 3, mesesRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 27000 },
+        { tipo: 'mensual', tagId: 'b', numero: '10000002', sinNumero: false, desdeMes: '2026-12', hastaMes: '2027-02', mesesCubiertos: 3, mesesCobrados: 3, mesesRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 27000 },
       ],
       reemplazos: new Map(),
       creados: [],

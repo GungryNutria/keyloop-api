@@ -8,6 +8,7 @@ import type { ModalidadCobro } from '../../core/casa';
 import { nivel } from '../../core/matriz';
 import { compararMeses, diferenciaMeses, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, sumarMeses } from '../../core/meses';
 import { type Tarifa as TarifaVigente, tarifaVigente } from '../../core/precios';
+import { mesesCobradosAnualidad } from '../../core/promos';
 import {
   celdasMatriz, clasificarCohorte, columnasMatriz, etiquetaConfianza, type MontosPorMetodo, proyectar, type ResultadoProyeccion, servicioNeto, totalDePrivadas,
 } from '../../core/proyeccion';
@@ -15,6 +16,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, ProyeccionHistorial, Tarifa, Usuario } from '../../db/entidades';
 import { pagosPorPeriodo } from '../importacion/historial-pagos';
+import { mesRegaloVigente } from '../promos/promos.service';
 import { slug } from '../reportes/reportes.service';
 import { conteosNormalizados, filasDeCorrida } from './corrida';
 import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from './pdf/proyeccion-imprimible';
@@ -117,12 +119,14 @@ export class ProyeccionesService {
     const historial = modalidad === 'por_unidad' ? await seriePorCasa(this.m, p.id) : await pagosPorPeriodo(this.m, p.id);
     const tickets = await ticketsIngreso(this.m, p.id, tz, inicio, fin);
     const mezcla = await mezclaMetodos(this.m, p.id, tz, fecha);
+    // Spec 024 (Q5): la anualidad vale 11 o 12 según la promo a la fecha de la corrida (como en la caja; el pago en línea no se separa).
+    const anualidadMesesCobrados = mesesCobradosAnualidad('efectivo', await mesRegaloVigente(this.m, p.id, fecha));
     const resultado = proyectar({
       fechaCorrida: fecha,
       diaInicio: dia,
       modalidad,
       tarifaMensual,
-      anualidadMesesCobrados: tarifa.anualidadMesesCobrados,
+      anualidadMesesCobrados,
       filas,
       historial,
       yCentavos: tickets.reduce((s, t) => s + servicioNeto(t.ticket), 0),
@@ -142,7 +146,7 @@ export class ProyeccionesService {
         filas: cohorte.map(({ f, grupo }, i) => ({ clave: f.clave, unidad: f.unidad, grupo, pagadoInicio: f.pagadoInicio as Mes, meses: celdas[i] })),
       };
     }
-    return { privada: p, fecha, mes, tarifaMensual, anualidadMesesCobrados: tarifa.anualidadMesesCobrados, mezcla, resultado, matriz };
+    return { privada: p, fecha, mes, tarifaMensual, anualidadMesesCobrados, mezcla, resultado, matriz };
   }
 
   private aDto(c: Corrida): ProyeccionPrivadaDto {

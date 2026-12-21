@@ -6,6 +6,7 @@ import { hoyEnZona } from '../../comun/hoy';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
 import { puede } from '../../core/matriz';
+import { mesesDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
@@ -70,6 +71,7 @@ export class TicketsService {
       hastaMes: r.hastaMes ? normalizarMes(r.hastaMes) : null,
       mesesCubiertos: r.mesesCubiertos,
       mesesCobrados: r.mesesCobrados,
+      mesesRegalo: mesesDeRegalo(r),
       vigenteHasta: r.vigenteHasta,
       cantidad: r.cantidad,
       precioUnitarioCentavos: r.precioUnitarioCentavos,

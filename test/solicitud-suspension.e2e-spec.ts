@@ -245,7 +245,7 @@ describe('solicitud de suspensión de una casa (spec 019, T-0 complementario: pr
     x = await preparar();
     const t = await x.e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+      ivaBp: 1600, mensualUnidad: 25000,
     });
     expect(t.status).toBe(201);
     expect((await x.e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);

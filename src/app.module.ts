@@ -26,9 +26,10 @@ import { ReportesModule } from './modulos/reportes/reportes.controller';
 import { ProyeccionesModule } from './modulos/proyecciones/proyecciones.controller';
 import { RecordatoriosModule } from './modulos/recordatorios/recordatorios.controller';
 import { PagosEnLineaModule } from './modulos/pagos/pagos-en-linea.controller';
+import { PromosModule } from './modulos/promos/promos.controller';
 
 @Module({
-  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule, PagosEnLineaModule],
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule, PagosEnLineaModule, PromosModule],
   providers: [
     // El orden importa: origen (CSRF), sesión y permiso del panel (las rutas @Residente() y @Pasarela() se los saltan), guard de residente,
     // guard de la pasarela (Basic del webhook); después la transacción con el contexto de RLS.

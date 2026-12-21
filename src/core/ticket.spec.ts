@@ -11,6 +11,7 @@ const ctx: ContextoCobro = {
   topeVigenciaEscolarMeses: 12,
   diaInicio: 1,
   diasParaPagar: 0,
+  mesRegalo: false,
 };
 const maria1 = tag('10000001', 'maria', 'residente', '2026-11');
 const maria2 = tag('10000002', 'maria', 'residente', '2026-09');
@@ -69,38 +70,44 @@ describe('ticket', () => {
     expect(calcularTicket({ ...anual, metodo: 'transferencia' }, { ...ctx, metodosActivos: ['transferencia'] }).totalCentavos).toBe(108000);
   });
 
-  it('AC-49: con la tarifa en 11 meses, la anualidad cubre 12 y cobra $990.00 en efectivo o transferencia y $1,080.00 con tarjeta', () => {
+  it('spec 024 (a): con el mes de regalo vigente la anualidad cubre 12 y cobra 11 ($990.00) en efectivo, transferencia y tarjeta', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
-    const c11 = { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 11 }, metodosActivos: ['efectivo', 'tarjeta', 'transferencia'] as const };
+    const promo: ContextoCobro = { ...ctx, mesRegalo: true, metodosActivos: ['efectivo', 'tarjeta', 'transferencia'] };
     const r = (metodo: 'efectivo' | 'tarjeta' | 'transferencia') => {
-      const t = calcularTicket({ ...anual, metodo }, { ...c11, metodosActivos: [...c11.metodosActivos] });
+      const t = calcularTicket({ ...anual, metodo }, promo);
       return [t.totalCentavos, t.renglones[0].mesesCobrados, t.renglones[0].mesesCubiertos];
     };
     expect(r('efectivo')).toEqual([99000, 11, 12]);
     expect(r('transferencia')).toEqual([99000, 11, 12]);
-    expect(r('tarjeta')).toEqual([108000, 12, 12]);
+    // Discriminante: con la regla vieja (REQ-50) la tarjeta no llevaba el mes de regalo y cobraba $1,080.00.
+    expect(r('tarjeta')).toEqual([99000, 11, 12]);
   });
 
-  it('AC-21 (spec 020 F2, P2 del Chief): la anualidad pagada en línea cobra 12 meses, sin el mes de regalo (REQ-50 como tarjeta)', () => {
+  it('spec 024 (b): la anualidad pagada en línea cobra siempre 12 meses, aunque la promo esté vigente', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
-    const c11 = { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 11 }, metodosActivos: ['efectivo', 'en_linea'] as ContextoCobro['metodosActivos'] };
-    const enLinea = calcularTicket({ ...anual, metodo: 'en_linea' }, c11);
-    // Discriminante: con la regla vieja (`metodo === 'tarjeta'`) en_linea llevaría el regalo y cobraría $990.00 por 11 meses.
+    const promo: ContextoCobro = { ...ctx, mesRegalo: true, metodosActivos: ['efectivo', 'en_linea'] };
+    const enLinea = calcularTicket({ ...anual, metodo: 'en_linea' }, promo);
     expect([enLinea.totalCentavos, enLinea.renglones[0].mesesCobrados, enLinea.renglones[0].mesesCubiertos]).toEqual([108000, 12, 12]);
-    expect(calcularTicket({ ...anual, metodo: 'efectivo' }, c11).totalCentavos).toBe(99000);
+    expect(calcularTicket({ ...anual, metodo: 'efectivo' }, promo).totalCentavos).toBe(99000);
   });
 
-  it('AC-49: las mensualidades no cambian con el método aunque la tarifa tenga 11 meses de anualidad', () => {
-    const c11 = { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 11 } };
-    const mens = base({ renglones: [{ esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 2 }] });
-    expect(calcularTicket(mens, c11).totalCentavos).toBe(18000);
-    expect(calcularTicket({ ...mens, metodo: 'tarjeta' }, c11).totalCentavos).toBe(18000);
-  });
-
-  it('REQ-59: los meses que se cobran en la anualidad son configurables', () => {
+  it('spec 024 (c): sin la promo vigente la anualidad cobra 12 con cualquier método', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
-    const t = calcularTicket(anual, { ...ctx, tarifa: { ...TARIFA_NORTE, anualidadMesesCobrados: 10 } });
-    expect([t.totalCentavos, t.renglones[0].mesesCobrados, t.renglones[0].mesesCubiertos]).toEqual([90000, 10, 12]);
+    const sin: ContextoCobro = { ...ctx, mesRegalo: false, metodosActivos: ['efectivo', 'tarjeta', 'transferencia', 'en_linea'] };
+    for (const metodo of ['efectivo', 'tarjeta', 'transferencia', 'en_linea'] as const) {
+      const t = calcularTicket({ ...anual, metodo }, sin);
+      expect([metodo, t.totalCentavos, t.renglones[0].mesesCobrados]).toEqual([metodo, 108000, 12]);
+    }
+  });
+
+  it('spec 024: la promo solo toca el renglón anual; las mensualidades no cambian', () => {
+    const promo: ContextoCobro = { ...ctx, mesRegalo: true };
+    const mens = base({ renglones: [{ esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 2 }] });
+    expect(calcularTicket(mens, promo).totalCentavos).toBe(18000);
+    expect(calcularTicket({ ...mens, metodo: 'tarjeta' }, promo).totalCentavos).toBe(18000);
+    // Mensualidades vencidas + anualidad: solo la anualidad lleva el regalo.
+    const t = calcularTicket(base({ renglones: [{ esquema: 'mensual', tag: maria2, desde: '2026-10', meses: 2 }, { esquema: 'anual', tag: maria2 }] }), promo);
+    expect(t.renglones.map((x) => [x.tipo, x.mesesCubiertos, x.mesesCobrados])).toEqual([['mensual', 2, 2], ['anual', 12, 11]]);
   });
 
   it('AC-42: Jardines paga 3 meses: $345.00 y queda en feb 2027; una tarifa nueva no toca el ticket emitido', () => {

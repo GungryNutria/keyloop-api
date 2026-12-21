@@ -14,7 +14,6 @@ export const TARIFA_NORTE: Tarifa = {
   nuevoTag: 20000,
   reposicion: 15000,
   portaTag: 3000,
-  anualidadMesesCobrados: 12,
   ivaBp: 1600,
 };
 

@@ -168,7 +168,7 @@ describe('pago en línea: conflictos, reembolsos y barrido (spec 020 F2, T-3)', 
   it('AC-12: cambió la tarifa: TOTAL_CAMBIO, reembolso y ningún ticket con el total nuevo (nunca se recalcula)', async () => {
     const id = await p.pagar('k-2');
     const tarifa = await panel.api.post('/api/v1/tarifas', {
-      mensualResidente: 25000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000, anualidadMesesCobrados: 12, ivaBp: 1600,
+      mensualResidente: 25000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000, ivaBp: 1600,
     });
     expect(tarifa.status).toBe(201);
     const cargo = f.cobrar(id);

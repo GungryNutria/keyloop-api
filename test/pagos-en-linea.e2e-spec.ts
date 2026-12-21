@@ -313,7 +313,7 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
     if (panel.res.body.requiereElegirPrivada) await panel.api.put('/api/v1/sesion/privada', { privadaId: privadas.norte });
     const tarifa = await panel.api.post('/api/v1/tarifas', {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+      ivaBp: 1600, mensualUnidad: 25000,
     });
     expect(tarifa.status).toBe(201);
     expect((await panel.api.patch('/api/v1/configuracion', { modalidadCobro: 'por_unidad' })).status).toBe(200);
@@ -378,7 +378,7 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
   const tarifa = async (mensual: number) => {
     const r = await panel.api.post('/api/v1/tarifas', {
       mensualResidente: mensual, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600,
+      ivaBp: 1600,
     });
     expect(r.status).toBe(201);
     // Sin esto la prueba no probaría el borde: el total del Pagar es el del adeudo.

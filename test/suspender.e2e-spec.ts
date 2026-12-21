@@ -215,7 +215,7 @@ describe('suspender y reanudar una casa (spec 019, privada por casa)', () => {
     x = await preparar();
     const t = await x.e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+      ivaBp: 1600, mensualUnidad: 25000,
     });
     expect(t.status).toBe(201);
     expect((await x.e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
@@ -356,7 +356,7 @@ describe('después del corte (spec 019, reglas del Chief del 2026-12-18): hoy 20
   it('casa reanudada pasado el corte: MOROSO sin etiqueta en la ficha y en el cobro, y sus TAGs entran a la carga', async () => {
     const t = await x.e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
-      anualidadMesesCobrados: 12, ivaBp: 1600, mensualUnidad: 25000,
+      ivaBp: 1600, mensualUnidad: 25000,
     });
     expect(t.status).toBe(201);
     await configurar({ modalidadCobro: 'por_unidad' });

@@ -9,6 +9,7 @@ import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
+import { mesesDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
@@ -19,6 +20,7 @@ import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
+import { mesRegaloVigente } from '../promos/promos.service';
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
@@ -110,12 +112,13 @@ export class CobroService {
 
   private async contextoCobro(): Promise<{ ctx: ContextoCobro; tarifaId: string; modalidad: ModalidadCobro }> {
     const [p, tarifa] = await Promise.all([this.privada(), this.tarifas.vigente()]);
+    const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     return {
       tarifaId: tarifa.id,
       modalidad: p.modalidadCobro as ModalidadCobro,
       ctx: {
         tarifa: { ...tarifa },
-        hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy),
+        hoy,
         mesesGracia: p.mesesGracia,
         diasAviso: p.diasAviso,
         // Spec 020 F2: `en_linea` nunca está en la configuración de la privada (`METODOS_CAJA`); fuera del panel (la pasarela y la
@@ -124,6 +127,8 @@ export class CobroService {
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
         diaInicio: p.diaInicioPeriodo,
         diasParaPagar: p.diasParaPagar,
+        // Spec 024: manda la fecha del cobro (hoy en la zona de la privada). Si cambia entre la vista previa y el ticket, 409 TOTAL_CAMBIO.
+        mesRegalo: await mesRegaloVigente(this.m, p.id, hoy),
       },
     };
   }
@@ -422,6 +427,7 @@ export class CobroService {
         hastaMes: l.hastaMes ?? null,
         mesesCubiertos: l.mesesCubiertos ?? null,
         mesesCobrados: l.mesesCobrados ?? null,
+        mesesRegalo: mesesDeRegalo(l),
         vigenteHasta: l.vigenteHasta ?? null,
         cantidad: l.cantidad,
         precioUnitarioCentavos: l.precioUnitarioCentavos,

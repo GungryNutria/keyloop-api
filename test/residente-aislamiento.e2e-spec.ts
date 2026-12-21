@@ -85,7 +85,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
       'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos',
       'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
-      'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones',
+      'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
@@ -141,8 +141,10 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
         [innovaccess, norte, 'a'.repeat(64)],
       );
       await m.query("SELECT set_config('app.rol', 'administrador', true)");
+      // Spec 024: la promo del mes de regalo de la privada de Ana, que el residente tampoco debe ver.
+      await m.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa) VALUES ($1, $2, 'mes_regalo', true)", [innovaccess, norte]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });
@@ -163,6 +165,8 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     const comoAna = (sql: string) => probarResidente(ids.titulares.ana, (m) => m.query(sql, [innovaccess, norte]));
     await expect(comoAna("INSERT INTO tarifas (empresa_id, privada_id, vigente_desde, mensual_residente, mensual_proveedor, mensual_personal_especial, ciclo_escolar, nuevo_tag, reposicion, porta_tag) VALUES ($1, $2, '2027-01-01', 1, 1, 1, 1, 1, 1, 1)")).rejects.toThrow(/row-level security/);
     await expect(comoAna("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre) VALUES ($1, $2, 'proveedor', 'Intruso')")).rejects.toThrow(/row-level security/);
+    // Spec 024: tampoco se regala la promo del mes de regalo.
+    await expect(comoAna("INSERT INTO promos (empresa_id, privada_id, tipo, activa) VALUES ($1, $2, 'mes_regalo', true)")).rejects.toThrow(/row-level security/);
     await probar(ds, admin, async (m) => {
       await comoResidente(m, ids.titulares.maria);
       expect((await m.query("UPDATE vehiculos SET marca_modelo = 'Auto Nuevo'"))[1]).toBe(1);
