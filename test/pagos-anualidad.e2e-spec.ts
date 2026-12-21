@@ -176,10 +176,16 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
     ]);
     await transferir(uno.body.id);
     expect(await pagadoHasta(t2())).toBe('2026-11-01');
-    // Pagadas las vencidas, la anualidad va sola (dic-26..nov-27).
+    // Pagadas las vencidas, la anualidad va sola (dic-26..nov-27) en el pago 1, porque 10000002 todavía debe dic; la mensualidad de ene de
+    // 10000001 (por vencer junto al que debe) ya no cabe con ella y va en el 2.
     const v2 = await aPagar([t2()]);
-    expect(v2.body.division).toEqual([{ tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 1_440_000, cargoServicioCentavos: 600, importeCentavos: 1_440_600 }]);
-    expect(v2.body.renglones.map((r: { tipo: string; desdeMes: string; hastaMes: string }) => [r.tipo, r.desdeMes, r.hastaMes])).toEqual([['anual', '2026-12', '2027-11']]);
+    expect(v2.body.division).toEqual([
+      { tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 1_440_000, cargoServicioCentavos: 600, importeCentavos: 1_440_600 },
+      { tagIds: [t1()], anual: [], cuotaCasa: false, totalCentavos: 120_000, cargoServicioCentavos: 600, importeCentavos: 120_600 },
+    ]);
+    expect(v2.body.renglones.map((r: { tagId: string; tipo: string; desdeMes: string; hastaMes: string; pago: number }) => [r.tagId, r.tipo, r.desdeMes, r.hastaMes, r.pago])).toEqual([
+      [t1(), 'mensual', '2027-01', '2027-01', 2], [t2(), 'anual', '2026-12', '2027-11', 1],
+    ]);
   });
 
   it('TOPE_EXCEDIDO solo si no se puede dividir: las vencidas solas pasan del tope', async () => {
@@ -193,18 +199,19 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
   });
 
   describe('AC-A4 y AC-A5: la anualidad no se ofrece', () => {
-    it('AC-A5: TAG de un titular que no es residente: 422 ANUALIDAD_NO_DISPONIBLE (vista previa y POST, sin cargo) y sin opción', async () => {
+    it('AC-A5: un titular que no es residente no llega al Pagar (el portal solo admite residentes: 401 SIN_TITULARES) y no hay cargo', async () => {
+      // El 422 ANUALIDAD_NO_DISPONIBLE de un TAG sin anualidad (`conAnualidad`) queda como defensa; lo prueban las unitarias.
       await p.e.admin.query("UPDATE titulares SET tipo = 'proveedor' WHERE id = $1", [maria()]);
       try {
         const n = f.cargos.length;
         const v = await aPagar([t1()]);
-        expect([v.status, v.body.codigo]).toEqual([422, 'ANUALIDAD_NO_DISPONIBLE']);
-        expect((await pagar('prov-1', [t1()])).body.codigo).toBe('ANUALIDAD_NO_DISPONIBLE');
+        expect([v.status, v.body.codigo]).toEqual([401, 'SIN_TITULARES']);
         expect(f.cargos.length).toBe(n);
-        expect((await aPagar()).body.renglones.map((r: { opcionAnual: unknown }) => r.opcionAnual)).toEqual([null, null]);
       } finally {
         await p.e.admin.query("UPDATE titulares SET tipo = 'residente' WHERE id = $1", [maria()]);
+        await p.reentrar();
       }
+      expect((await aPagar()).status).toBe(200);
     });
 
     it('AC-A4 (discriminante): privada por casa con un TAG de residente sin casa (no lo cubre la casa y sí trae anualidad): 422 y 0 cargos', async () => {
