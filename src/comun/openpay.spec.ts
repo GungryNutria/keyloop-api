@@ -130,7 +130,7 @@ describe('cliente de Openpay: confirmación y reembolso (spec 020 F2, T-3)', () 
       ok: true,
       valor: {
         id: COBRADO.id, estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: D.ordenId, metodo: 'card', reembolsado: false,
-        autorizacion: '801585', pagadoEn: new Date('2026-12-19T18:01:05Z'), url: null,
+        autorizacion: '801585', pagadoEn: new Date('2026-12-19T18:01:05Z'), url: null, spei: null,
       },
     });
     expect(pedir.mock.calls[0][0]).toBe(`https://sandbox-api.openpay.mx/v1/mzdtln0bmtms6o3kck8f/charges/${COBRADO.id}`);
@@ -158,6 +158,13 @@ describe('cliente de Openpay: confirmación y reembolso (spec 020 F2, T-3)', () 
     expect(cargoConsultado({ ...COBRADO, refund: { status: 'completed', amount: 'x' } })).not.toHaveProperty('reembolsadoCentavos');
     expect(cargoConsultado({ ...COBRADO, amount: '360.001', operation_date: 'no', payment_method: { url: 'https://x' } })).toMatchObject({ importeCentavos: null, pagadoEn: null, url: 'https://x' });
     for (const malo of [null, 'x', 42, {}, { id: '' }]) expect(cargoConsultado(malo)).toBeNull();
+  });
+
+  it('cargoConsultado (spec 025): la referencia SPEI solo de un bank_account con CLABE de 18 dígitos; con tarjeta, nula', () => {
+    const pm = { type: 'bank_transfer', clabe: '646180109400423323', bank: 'STP', name: 'REF1', agreement: '1411217' };
+    expect(cargoConsultado({ ...COBRADO, method: 'bank_account', payment_method: pm })?.spei).toEqual({ clabe: '646180109400423323', banco: 'STP', referencia: 'REF1', convenio: '1411217' });
+    expect(cargoConsultado({ ...COBRADO, method: 'bank_account', payment_method: { ...pm, clabe: '123' } })?.spei).toBeNull();
+    expect(cargoConsultado({ ...COBRADO, method: 'card', payment_method: pm })?.spei).toBeNull();
   });
 
   it('buscarCargoPorOrden: GET con order_id codificado; el de esa orden o nulo; una respuesta que no es lista es fallo', async () => {

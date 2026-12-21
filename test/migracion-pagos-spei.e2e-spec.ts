@@ -71,7 +71,9 @@ describe('migración pagos SPEI (spec 025, T-1)', () => {
       medio: 'tarjeta', spei_clabe: null, spei_banco: null, spei_referencia: null, spei_convenio: null, cargo_servicio_centavos: 0, desglose: null,
     });
     expect((await db.query('SELECT count(*)::int AS n, count(*) FILTER (WHERE cargo_servicio_centavos = 0)::int AS sin FROM tickets')).rows[0]).toEqual({ n: ticketsAntes, sin: ticketsAntes });
-    expect(await funciones()).toEqual([3]);
+    // N3: la de dos argumentos sigue, como envoltura (la api anterior durante el rollout).
+    expect(await funciones()).toEqual([2, 3]);
+    expect((await db.query('SELECT count(*)::int AS n FROM pagos_por_conciliar(2, 48)')).rows[0].n).toBe((await db.query('SELECT count(*)::int AS n FROM pagos_por_conciliar(2, 48, 96)')).rows[0].n);
     // FORCE sigue en las dos tablas (el `down` lo quita y lo regresa).
     expect((await db.query("SELECT relname FROM pg_class WHERE relname IN ('pagos_en_linea', 'tickets') AND NOT relforcerowsecurity")).rows).toEqual([]);
 
@@ -95,6 +97,8 @@ describe('migración pagos SPEI (spec 025, T-1)', () => {
     expect(await codigo(otro('medio', "'paypal'"))).toEqual(['23514', 'pagos_en_linea_medio_ck']);
     expect(await codigo(otro('medio, spei_clabe', "'tarjeta', '646180109400000001'"))).toEqual(['23514', 'pagos_en_linea_spei_ck']);
     expect(await codigo(otro('medio, cargo_servicio_centavos', "'spei', -1"))).toEqual(['23514', 'pagos_en_linea_cargo_servicio_ck']);
+    // N2: el cargo solo con SPEI.
+    expect(await codigo(otro('medio, cargo_servicio_centavos', "'tarjeta', 600"))).toEqual(['23514', 'pagos_en_linea_cargo_servicio_ck']);
     const ticket = (cargo: number) =>
       db.query(
         `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, autor_sistema, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key, cargo_servicio_centavos)
@@ -102,6 +106,14 @@ describe('migración pagos SPEI (spec 025, T-1)', () => {
         [empresas.innovaccess, privadas.norte, titulares.ana, cargo],
       );
     expect(await codigo(ticket(-1))).toEqual(['23514', 'tickets_cargo_servicio_ck']);
+    // N1: un ticket de la caja (efectivo, con cajero; los demás CHECKs se cumplen) no puede llevar el cargo.
+    const efectivo = db.query(
+      `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, autor_sistema, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key, cargo_servicio_centavos)
+       SELECT $1, $2, 990002, 'vigente', $3, (SELECT u.id FROM usuarios u WHERE u.empresa_id = $1 ORDER BY u.id LIMIT 1), NULL, t.id, 'efectivo', 9000, 0, 9000, 0, 9000, 'caja:prueba-025', 600
+         FROM tarifas t WHERE t.privada_id = $2 LIMIT 1`,
+      [empresas.innovaccess, privadas.norte, titulares.ana],
+    );
+    expect(await codigo(efectivo)).toEqual(['23514', 'tickets_cargo_servicio_ck']);
     // Un ticket en línea sí lo lleva (se revierte); el CHECK lo limita a `en_linea`.
     await db.query('BEGIN');
     expect((await ticket(600)).rowCount).toBe(1);

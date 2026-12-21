@@ -13,8 +13,10 @@ import { comoAcceso, definer } from '../sql-residente';
  * - El trigger `pagos_en_linea_congelado` congela también `medio`, `cargo_servicio_centavos` y `desglose`, y las `spei_*` una vez fijadas.
  * - GRANT por columnas (N6 de `1797277300000-pagos-alertas`): `keyloop_app` actualiza las `spei_*` (las fija `PagosDb.pasar` con
  *   `cargo_creado`); `keyloop_acceso` lee `medio` para el barrido.
- * - `pagos_por_conciliar(creando_min, ventana_tarjeta, ventana_spei)` reemplaza a la de dos argumentos: la ventana del barrido va por medio
- *   (48 h la tarjeta, 96 h SPEI).
+ * - `pagos_por_conciliar(creando_min, ventana_tarjeta, ventana_spei)`: la ventana del barrido va por medio (48 h la tarjeta, 96 h SPEI). La
+ *   de dos argumentos queda como envoltura (con 96 h para SPEI) para que una api anterior no rompa su barrido durante un rollout mixto (N3,
+ *   review #100); se quita cuando ya no haya api anterior.
+ * - `pagos_en_linea_cargo_servicio_ck`: el cargo nunca es negativo y solo existe con SPEI (N2, review #100).
  * `down` se niega (55000) si ya hay pagos SPEI o tickets con cargo: son comprobantes de dinero cobrado o por cobrar.
  */
 const POR_CONCILIAR_2 = 'pagos_por_conciliar(integer, integer)';
@@ -59,7 +61,7 @@ export class PagosSpei1797277600000 implements MigrationInterface {
     for (const c of ['medio', 'spei', 'cargo_servicio']) await q.query(`ALTER TABLE pagos_en_linea DROP CONSTRAINT IF EXISTS pagos_en_linea_${c}_ck`);
     await q.query("ALTER TABLE pagos_en_linea ADD CONSTRAINT pagos_en_linea_medio_ck CHECK (medio IN ('tarjeta', 'spei'))");
     await q.query(`ALTER TABLE pagos_en_linea ADD CONSTRAINT pagos_en_linea_spei_ck CHECK (medio = 'spei' OR num_nonnulls(${SPEI.join(', ')}) = 0)`);
-    await q.query('ALTER TABLE pagos_en_linea ADD CONSTRAINT pagos_en_linea_cargo_servicio_ck CHECK (cargo_servicio_centavos >= 0)');
+    await q.query("ALTER TABLE pagos_en_linea ADD CONSTRAINT pagos_en_linea_cargo_servicio_ck CHECK (cargo_servicio_centavos >= 0 AND (medio = 'spei' OR cargo_servicio_centavos = 0))");
 
     await q.query('ALTER TABLE tickets ADD COLUMN IF NOT EXISTS cargo_servicio_centavos bigint NOT NULL DEFAULT 0');
     await q.query('ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_cargo_servicio_ck');
@@ -71,7 +73,6 @@ export class PagosSpei1797277600000 implements MigrationInterface {
     await q.query('GRANT SELECT (medio) ON pagos_en_linea TO keyloop_acceso');
 
     await comoAcceso(q, async () => {
-      await q.query(`DROP FUNCTION IF EXISTS ${POR_CONCILIAR_2}`);
       await q.query(`DROP FUNCTION IF EXISTS ${POR_CONCILIAR_3}`);
       await q.query(`CREATE FUNCTION pagos_por_conciliar(p_creando_min integer, p_ventana_tarjeta integer, p_ventana_spei integer)
         RETURNS TABLE (pago_id uuid, empresa_id uuid, privada_id uuid, estado text, reembolso_intentos integer, actualizado_en timestamptz) STABLE ${definer} AS $$
@@ -83,9 +84,17 @@ export class PagosSpei1797277600000 implements MigrationInterface {
                    AND (p.estado <> 'creando' OR p.creado_en < now() - make_interval(mins => p_creando_min)))
             ORDER BY p.creado_en, p.id;
         END $$`);
+      // N3: la envoltura para la api anterior (su ventana para la tarjeta; SPEI con la suya de 96 h).
+      await q.query(`CREATE OR REPLACE FUNCTION pagos_por_conciliar(p_creando_min integer, p_ventana_horas integer)
+        RETURNS TABLE (pago_id uuid, empresa_id uuid, privada_id uuid, estado text, reembolso_intentos integer, actualizado_en timestamptz) STABLE ${definer} AS $$
+        BEGIN
+          RETURN QUERY SELECT * FROM pagos_por_conciliar(p_creando_min, p_ventana_horas, 96);
+        END $$`);
     });
-    await q.query(`REVOKE ALL ON FUNCTION ${POR_CONCILIAR_3} FROM PUBLIC`);
-    await q.query(`GRANT EXECUTE ON FUNCTION ${POR_CONCILIAR_3} TO keyloop_app`);
+    for (const f of [POR_CONCILIAR_3, POR_CONCILIAR_2]) {
+      await q.query(`REVOKE ALL ON FUNCTION ${f} FROM PUBLIC`);
+      await q.query(`GRANT EXECUTE ON FUNCTION ${f} TO keyloop_app`);
+    }
   }
 
   /** Falla con 55000 si ya hay pagos SPEI o tickets con cargo por servicio. */

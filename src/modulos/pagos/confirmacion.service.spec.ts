@@ -144,7 +144,7 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
   const ctxPago = { pagoId: PAGO, empresaId: 'e', privadaId: 'p' };
   const config = { pagosEnLinea: { modo: 'sandbox', openpay: { modo: 'sandbox', merchantId: 'm', llavePrivada: 'sk_x' }, webhook: null, pagar: true } } as unknown as Config;
   const cargoRemoto = (cambios: Partial<CargoConsultado> = {}): CargoConsultado => ({
-    id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, ...cambios,
+    id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, spei: null, ...cambios,
   });
   const armar = (
     pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean; devueltoCentavos?: number; medio?: 'tarjeta' | 'spei'; cargoServicioCentavos?: number },
@@ -182,6 +182,30 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
   let silencio: jest.SpyInstance[];
   beforeEach(() => (silencio = (['log', 'warn', 'error'] as const).map((n) => jest.spyOn(Logger.prototype, n).mockImplementation())));
   afterEach(() => silencio.forEach((x) => x.mockRestore()));
+
+  describe('B1 (review #100, spec 025): el barrido adopta un SPEI que se quedó en creando', () => {
+    const REF = { clabe: '646180109400000001', banco: 'STP', referencia: 'REF1', convenio: '1411217' };
+    const adoptar = async (spei: typeof REF | null) => {
+      const t = armar({ estado: 'creando', cargoId: null, medio: 'spei', cargoServicioCentavos: 600 });
+      t.f.remotos.set('tr9', cargoRemoto({ id: 'tr9', estado: 'in_progress', importeCentavos: 36600, metodo: 'bank_account', autorizacion: null, pagadoEn: null, spei }));
+      expect(await t.s.confirmar(ctxPago, 'barrido')).toBe('pendiente');
+      return t;
+    };
+    it('guarda la referencia junto con el cargo (sin ella el residente no tiene a dónde transferir)', async () => {
+      const t = await adoptar(REF);
+      expect(t.eventos).toEqual([['cargo_creado', { cargoId: 'tr9', urlPago: null, spei: REF }]]);
+    });
+    it('sin CLABE válida queda pendiente con el motivo REFERENCIA_INVALIDA', async () => {
+      const t = await adoptar(null);
+      expect(t.eventos).toEqual([['cargo_creado', { cargoId: 'tr9', urlPago: null, spei: null, motivo: 'REFERENCIA_INVALIDA' }]]);
+    });
+    it('con tarjeta no cambia: solo la URL validada (S4)', async () => {
+      const t = armar({ estado: 'creando', cargoId: null });
+      t.f.remotos.set('tr9', cargoRemoto({ id: 'tr9', estado: 'charge_pending', autorizacion: null, pagadoEn: null, url: 'https://evil.example/x', spei: REF }));
+      await t.s.confirmar(ctxPago, 'barrido');
+      expect(t.eventos).toEqual([['cargo_creado', { cargoId: 'tr9', urlPago: null }]]);
+    });
+  });
 
   it('M1 (confiar en el cuerpo del webhook): un charge.succeeded con el cargo aún charge_pending en Openpay no aplica nada', async () => {
     const t = armar({ estado: 'pendiente' });
@@ -525,7 +549,7 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
   const FALLA = () => ({ ok: false as const, motivo: 'http' as const, estado: 402, codigo: 4001 });
   const armar = (d: Partial<DevolucionADevolver> = {}, cargo: Partial<CargoConsultado> = {}) => {
     const f = openpayFalso();
-    f.remotos.set('tr1', { id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: null, ...cargo });
+    f.remotos.set('tr1', { id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: null, spei: null, ...cargo });
     const fila: DevolucionADevolver = {
       id: 'dev-1', pagoId: PAGO, ticketId: 'ticket-1', solicitudId: 'sol-1', cargoId: 'tr1', totalCentavos: 36000, montoCentavos: 9000, estado: 'pendiente', intentos: 0,
       estadoDesde: ahora, actualizadoEn: ahora, ahora, hechasCentavos: 0, otrasPendientes: false, ...d,

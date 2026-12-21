@@ -115,6 +115,27 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     expect(alerta.detalle).toMatchObject({ medio: 'spei', totalCentavos: 36000, importeCentavos: 36600, cobradoCentavos: 36000, metodo: 'bank_account' });
   });
 
+  it('B1 (review #100): el POST a Openpay se corta después de crear el cargo; el barrido lo adopta con su CLABE y el residente la ve', async () => {
+    await p.e.admin.query("UPDATE pagos_en_linea SET estado = 'rechazado', actualizado_en = now() WHERE titular_id = $1 AND estado IN ('creando', 'pendiente')", [p.e.ids.titulares.maria]);
+    await p.restaurarAdeudo();
+    await p.liberarLimite();
+    // Openpay creó el cargo (con su referencia), pero la respuesta nunca llegó: el Pagar responde 502 y el pago queda en `creando`.
+    f.responder = (_d, normal) => (normal(), { ok: false, motivo: 'timeout', estado: null, codigo: null });
+    const r = await p.web().post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 's-corte');
+    expect(r.status).toBe(502);
+    const [{ id }] = (await p.e.admin.query("SELECT id FROM pagos_en_linea WHERE titular_id = $1 AND llave = 's-corte'", [p.e.ids.titulares.maria])).rows;
+    expect(await fila(id)).toMatchObject({ estado: 'creando', cargo_id: null, spei_clabe: null });
+    // El barrido adopta el `creando` de más de 2 minutos (lo busca por `order_id`).
+    await p.sinTrigger("UPDATE pagos_en_linea SET creado_en = now() - interval '3 minutes' WHERE id = $1", [id]);
+    await p.e.app.get(BarridoPagos).correr();
+    const cargo = f.cargoDe(id);
+    const ref = referenciaSandbox(cargo.id);
+    expect(await fila(id)).toMatchObject({ estado: 'pendiente', cargo_id: cargo.id, spei_clabe: ref.clabe, spei_banco: 'STP', spei_referencia: ref.referencia, motivo: null });
+    // El residente ya tiene a dónde transferir (con el código anterior, `spei: null` durante las 24 h de la referencia).
+    const vista = await p.web().get(`${R}/pagos/${id}`);
+    expect([vista.status, vista.body.estado, vista.body.spei]).toEqual([200, 'pendiente', { clabe: ref.clabe, banco: 'STP', referencia: ref.referencia, venceEn: vista.body.expiraEn, importeCentavos: 36600 }]);
+  });
+
   it('referencia de 24 h y barrido de 96 h: vencida sin pago pasa a expirado; si llega la transferencia dentro de la ventana, se aplica', async () => {
     const id = await p.pagar('s-3');
     // 30 h después: la referencia (24 h) ya venció, pero el pago sigue en la ventana SPEI (96 h; la de la tarjeta es de 48 h).

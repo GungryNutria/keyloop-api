@@ -181,8 +181,13 @@ export class ConfirmacionPagos {
       let estado = p.estado;
       if (!p.cargoId && (estado === 'creando' || estado === 'expirado')) {
         const host = HOST_OPENPAY[this.config.pagosEnLinea.modo as 'sandbox' | 'produccion'];
-        const url = estado === 'creando' && urlDePagoValida(cargo.url, host) ? cargo.url : null;
-        estado = (await this.db.pasar(m, id, 'cargo_creado', { cargoId: cargo.id, ...(estado === 'creando' ? { urlPago: url } : {}) })).estado;
+        // Spec 025: un SPEI adoptado guarda su referencia (sin ella el residente no tiene a dónde transferir); con tarjeta, la URL (S4).
+        const adopta = estado === 'creando'
+          ? p.medio === 'spei'
+            ? { urlPago: null, spei: cargo.spei, ...(cargo.spei ? {} : { motivo: 'REFERENCIA_INVALIDA' }) }
+            : { urlPago: urlDePagoValida(cargo.url, host) ? cargo.url : null }
+          : {};
+        estado = (await this.db.pasar(m, id, 'cargo_creado', { cargoId: cargo.id, ...adopta })).estado;
       }
       if (estado !== 'pendiente' && estado !== 'expirado') return { estado: 'sin_cambio' };
 

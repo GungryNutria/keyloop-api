@@ -40,6 +40,7 @@ export function openpayFalso() {
     const url = spei ? null : urlSandbox(id);
     remotos.set(id, {
       id, estado, importeCentavos: centavos(d.importe), moneda: 'MXN', ordenId: d.ordenId, metodo: METODO_PASARELA[d.medio], reembolsado: false, autorizacion: null, pagadoEn: null, url,
+      spei: spei ? referenciaSandbox(id) : null,
     });
     return { ok: true, valor: { id, estado, url, spei: spei ? referenciaSandbox(id) : null } };
   };

@@ -82,6 +82,11 @@ export interface CargoConsultado extends CargoVisto {
   pagadoEn: Date | null;
   /** `payment_method.url`, si vino (el barrido la valida antes de guardarla, S4). */
   url: string | null;
+  /**
+   * Spec 025: la referencia de un cargo `bank_account` (CLABE de 18 dígitos), para cuando el barrido adopta un SPEI que se quedó en
+   * `creando` (el POST se cortó); nula con tarjeta o sin CLABE válida.
+   */
+  spei: ReferenciaSpeiOpenpay | null;
 }
 
 /** El reembolso hecho: su id en la pasarela. */
@@ -195,6 +200,7 @@ export function cargoConsultado(v: unknown): CargoConsultado | null {
     id, estado, importeCentavos: centavosDeImporte(t.amount), moneda: (texto(t.currency) ?? '').toUpperCase(), ordenId: texto(t.order_id), metodo: texto(t.method) ?? '',
     reembolsado, ...(reembolsadoCentavos !== null ? { reembolsadoCentavos } : {}),
     autorizacion: texto(t.authorization), pagadoEn, url: texto(metodoDePago.url),
+    spei: texto(t.method) === METODO_PASARELA.spei ? referenciaSpei(metodoDePago) : null,
   };
 }
 
