@@ -18,7 +18,7 @@ import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
-import { altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
+import { accesoPadresSuspendido, altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
   AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
@@ -37,7 +37,7 @@ export interface AutorResidente {
 
 /** Datos que se pueden completar y a qué tipos de titular aplican (REQ-126; el correo, a todos). */
 const COMPLETABLES: Record<keyof CompletarTitularDto, TipoTitularDto[] | null> = {
-  celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
+  celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], puesto: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
 };
 
 const TELEFONO_DE_10 = 'Escriba un teléfono de 10 dígitos';
@@ -323,7 +323,7 @@ export class TitularesService {
       alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios, nota: t.nota,
       unidad: unidad ? { id: unidad.id, clave: unidad.clave } : null,
       vehiculos: vehiculos.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas, marbete: marbetes.find((x) => x.vehiculoId === v.id)?.folio ?? null })),
-      tags: tags.map((x) => vistaTag(x, ce, vehiculos, tags, cubre(x), anulados)),
+      tags: tags.map((x) => vistaTag(x, t, ce, vehiculos, tags, cubre(x), anulados)),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
       datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
       alta: {
@@ -332,6 +332,7 @@ export class TitularesService {
         importacion: importacion ? { id: importacion.id, en: (importacion.confirmadaEn ?? importacion.creadoEn).toISOString() } : null,
       },
       avisosWhatsapp: vistaAviso(aviso, t.celular),
+      accesoPadresSuspendido: tags.some((x) => accesoPadresSuspendido(x, t, ce)),
       ...(casa ? { casa } : {}),
     };
   }
@@ -698,7 +699,8 @@ export class TitularesService {
     const actualizado = await this.m.findOneByOrFail(Tag, { id });
     const vehiculo = actualizado.vehiculoId ? await this.m.find(Vehiculo, { where: { id: actualizado.vehiculoId } }) : [];
     const delTitular = await this.m.find(Tag, { where: { titularId: actualizado.titularId } });
-    return vistaTag(actualizado, await contextoEstado(this.m, this.privadaId, this.config), vehiculo, delTitular, undefined, await altasAnuladas(this.m, [actualizado]));
+    const titular = await this.titular(actualizado.titularId);
+    return vistaTag(actualizado, titular, await contextoEstado(this.m, this.privadaId, this.config), vehiculo, delTitular, undefined, await altasAnuladas(this.m, [actualizado]));
   }
 
   /**

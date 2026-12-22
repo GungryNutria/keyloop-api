@@ -6,6 +6,7 @@ import type { Config } from '../../comun/config';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { fueraPorAccesoPadres, motivoEntrada } from '../../core/acceso-padres';
 import { armarCarga, CATEGORIAS_POR_OMISION, CategoriasCarga, TAGS_POR_FILA, TagDeCarga } from '../../core/carga-panel';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { estadoConReanudacion, reanudadoVigente, suspendidoVigente } from '../../core/suspendido';
@@ -15,16 +16,10 @@ import { CargaPanel, CargaPanelTag, PanelPersona, Privada, Tag, Titular, Usuario
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { CambioCargaDto, CargaDto, CargaGeneradaDto, ResumenCargaDto, TotalOrganizacionDto } from './carga-panel.dto';
 import { escribirCarga, EXTENSION_CARGA, TIPO_ARCHIVO_CARGA } from './escritor-xlsx';
+import { instanteDeLaBase, modalidadBloqueada } from '../unidades/casa';
+import { tagsVigentes } from './tags-vigentes';
 
 const LOTE = 2000;
-
-interface FilaTag {
-  id: string;
-  numero: string;
-  titular_id: string;
-  tipo: TagDeCarga['tipo'];
-  nombre: string;
-}
 
 /** Carga al panel de acceso (REQ-68 a REQ-71): se genera sola, desde los datos de TAGs y titulares de la privada activa. */
 @Injectable()
@@ -45,19 +40,8 @@ export class CargaPanelService {
   private async calcular() {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    // Entran los TAGs activos en OK, AVISAR o MOROSO: la función SQL (7 argumentos, con el día de inicio y los días para pagar; spec 017) es la misma regla que `core/estado-cobranza`.
-    // Spec 019: sin suspensión vigente (`suspendido_vigente` = `core/suspendido#suspendidoVigente`); un reanudado en su periodo entra
-    // aunque haya pasado el corte (`reanudado_vigente` = `reanudadoVigente`: SUSPENDER cuenta como la ventana de pago).
-    const tags: FilaTag[] = await this.m.query(
-      `SELECT g.id, g.numero, g.titular_id, t.tipo, t.nombre FROM tags g JOIN titulares t ON t.id = g.titular_id
-       WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND t.estado = 'activo'
-         AND (estado_cobranza(g.pagado_hasta, g.sin_cobro, $2::date, $3, $4, $5, $6) IN ('OK', 'AVISAR', 'MOROSO')
-              OR reanudado_vigente(g.reanudado_periodo, g.pagado_hasta, $2::date, $5))
-         AND NOT suspendido_vigente(g.suspendido_desde, $2::date, $5)
-       ORDER BY CASE t.tipo WHEN 'residente' THEN 1 WHEN 'proveedor' THEN 2 WHEN 'escolar' THEN 3 WHEN 'visita_programada' THEN 4 ELSE 5 END,
-                t.nombre, t.id, g.numero`,
-      [this.privadaId, hoy, p.mesesGracia, p.diasAviso, p.diaInicioPeriodo, p.diasParaPagar],
-    );
+    // Spec 028: con el switch de padres encendido, los padres vigentes salen; la regla de cobranza no cambia.
+    const tags = (await tagsVigentes(this.m, p, hoy)).filter((x) => !fueraPorAccesoPadres(p.padresSuspendidos, x));
     const personas = await this.m.find(PanelPersona, { where: { privadaId: this.privadaId } });
     const guardadas = p.categoriasCarga as Partial<CategoriasCarga>;
     const categorias: CategoriasCarga = {
@@ -74,7 +58,7 @@ export class CargaPanelService {
       return { tipo, organizacion: categorias.organizacion[tipo], filas: numeros.reduce((a, n) => a + Math.ceil(n / TAGS_POR_FILA), 0), tags: numeros.reduce((a, n) => a + n, 0) };
     });
 
-    const anterior = await this.m.findOne(CargaPanel, { where: { privadaId: this.privadaId }, order: { generadaEn: 'DESC', id: 'DESC' }, select: { id: true, generadaEn: true } });
+    const anterior = await this.m.findOne(CargaPanel, { where: { privadaId: this.privadaId }, order: { generadaEn: 'DESC', id: 'DESC' }, select: { id: true, generadaEn: true, padresSuspendidos: true } });
     const previos = anterior ? await this.m.find(CargaPanelTag, { where: { cargaId: anterior.id } }) : [];
     const ahora = new Set(tags.map((x) => x.id));
     const antes = new Set(previos.map((x) => x.tagId));
@@ -83,23 +67,25 @@ export class CargaPanelService {
 
     const datosNuevos = nuevosIds.length ? await this.m.find(Tag, { where: { id: In(nuevosIds) } }) : [];
     const datosSalen = salenIds.length ? await this.m.find(Tag, { where: { id: In(salenIds) } }) : [];
-    const titulares = await this.m.find(Titular, { where: { id: In([...new Set([...datosNuevos, ...datosSalen].map((x) => x.titularId))]) }, select: { id: true, nombre: true } });
-    const nombre = (id: string) => titulares.find((x) => x.id === id)?.nombre ?? null;
+    const titulares = await this.m.find(Titular, { where: { id: In([...new Set([...datosNuevos, ...datosSalen].map((x) => x.titularId))]) }, select: { id: true, nombre: true, tipo: true, puesto: true } });
+    const porId = new Map(titulares.map((x) => [x.id, x]));
+    const nombre = (id: string) => porId.get(id)?.nombre ?? null;
 
     // Un TAG cancelado por reposición sale con el número del que lo reemplazó (003/REQ-27).
     const reemplazos = salenIds.length ? await this.m.find(Tag, { where: { reponeATagId: In(salenIds) }, select: { id: true, numero: true, reponeATagId: true } }) : [];
-    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: anterior && t.creadoEn <= anterior.generadaEn ? 'pagó' : 'nuevo', suspension: null, reemplazadoPor: null }));
+    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: motivoEntrada(t.creadoEn, porId.get(t.titularId) as Titular, anterior), suspension: null, reemplazadoPor: null }));
     const salen: CambioCargaDto[] = datosSalen.map((t) => {
       const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       const estado = estadoConReanudacion(estadoCobranza(entrada), reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo));
       const reemplazo = t.estadoAdmin === 'cancelado' && t.motivoEstado === 'reposición' ? reemplazos.find((x) => x.reponeATagId === t.id) : undefined;
       const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR'
-        : suspendidoVigente(t.suspendidoDesde, hoy, p.diaInicioPeriodo) ? 'SUSPENDIDO' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER' : 'otro';
+        : suspendidoVigente(t.suspendidoDesde, hoy, p.diaInicioPeriodo) ? 'SUSPENDIDO' : estado === 'SUSPENDER' || estado === 'SIN_PAGO' ? 'SUSPENDER'
+          : fueraPorAccesoPadres(p.padresSuspendidos, porId.get(t.titularId) as Titular) ? 'ACCESO_PADRES' : 'otro';
       // La etiqueta solo acompaña a la salida por SUSPENDER (no a SIN_PAGO, que comparte el motivo, ni a las administrativas).
       return { tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo, suspension: motivo === 'SUSPENDER' ? suspension(entrada) : null, reemplazadoPor: reemplazo ? { tagId: reemplazo.id, numero: reemplazo.numero } : null };
     });
     const porNumero = (a: CambioCargaDto, b: CambioCargaDto) => a.numero.localeCompare(b.numero);
-    return { filas, tags, porOrganizacion, personasNuevas, anteriorId: anterior?.id ?? null, entran: entran.sort(porNumero), salen: salen.sort(porNumero) };
+    return { filas, tags, porOrganizacion, personasNuevas, padresSuspendidos: p.padresSuspendidos, anteriorId: anterior?.id ?? null, entran: entran.sort(porNumero), salen: salen.sort(porNumero) };
   }
 
   /** El resumen de altas y bajas respecto a la carga anterior, antes de descargar (REQ-71). */
@@ -110,6 +96,9 @@ export class CargaPanelService {
 
   async generar(): Promise<CargaGeneradaDto> {
     const s = this.contexto.sesion();
+    // Spec 028: la privada FOR SHARE primero; un cambio del switch de padres queda completo antes o después de esta carga.
+    await modalidadBloqueada(this.m, this.privadaId);
+    const generadaEn = await instanteDeLaBase(this.m);
     const c = await this.calcular();
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId };
     if (c.personasNuevas.length) {
@@ -117,7 +106,7 @@ export class CargaPanelService {
       for (let i = 0; i < c.personasNuevas.length; i += LOTE) await this.m.insert(PanelPersona, c.personasNuevas.slice(i, i + LOTE).map((x) => ({ ...base, ...x })));
     }
     const archivo = await escribirCarga(c.filas);
-    const id = (await this.m.insert(CargaPanel, { ...base, generadaPor: s.usuarioId, filas: c.filas.length, tags: c.tags.length, archivo, creadoPor: s.usuarioId })).identifiers[0].id as string;
+    const id = (await this.m.insert(CargaPanel, { ...base, generadaEn, generadaPor: s.usuarioId, filas: c.filas.length, tags: c.tags.length, padresSuspendidos: c.padresSuspendidos, archivo, creadoPor: s.usuarioId })).identifiers[0].id as string;
     for (let i = 0; i < c.tags.length; i += LOTE) {
       await this.m.insert(CargaPanelTag, c.tags.slice(i, i + LOTE).map((x) => ({ ...base, cargaId: id, tagId: x.id, numero: x.numero })));
     }

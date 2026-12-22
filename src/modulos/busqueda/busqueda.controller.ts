@@ -9,7 +9,7 @@ import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad } from '../../db/entidades';
-import { contextoEstado } from '../titulares/estado-tags';
+import { accesoPadresSuspendido, contextoEstado } from '../titulares/estado-tags';
 import { ConsultaBusquedaDto, EstadoBusqueda, RespuestaBusquedaDto, ResultadoBusquedaDto, TipoResultado } from './busqueda.dto';
 import { sqlSuspension } from './suspension-sql';
 
@@ -204,6 +204,7 @@ export class BusquedaService {
         tagsEnSuspender: enSuspender.length,
         tagsMorosos: enSuspender.filter((e) => suspension(e) === 'MOROSO').length,
         tagsSuspendidos: suspendidos.length,
+        accesoPadresSuspendido: t !== undefined && activos.some((x) => accesoPadresSuspendido(x, t, ce)),
       };
     });
   }

@@ -55,6 +55,16 @@ export async function bloquearPrivada(m: EntityManager, privadaId: string): Prom
   return fila.modalidad_cobro;
 }
 
+/**
+ * El instante de la base, para pedirlo ya con la privada bloqueada (spec 028): el cambio del switch de padres (FOR NO KEY UPDATE) y la
+ * generación de la carga (FOR SHARE) no se cruzan, así que comparar sus instantes dice si la carga ya lo trae. `now()` no sirve: es el
+ * inicio de la transacción, antes de esperar el candado.
+ */
+export async function instanteDeLaBase(m: EntityManager): Promise<Date> {
+  const [{ ahora }]: { ahora: Date }[] = await m.query('SELECT clock_timestamp() AS ahora');
+  return ahora;
+}
+
 /** Los TAGs cubiertos por las casas, por id; con `bloquear`, FOR UPDATE (solo las filas de `tags`). */
 export async function tagsCubiertos(m: EntityManager, privadaId: string, unidadIds: string[], bloquear = false): Promise<TagCubierto[]> {
   if (unidadIds.length === 0) return [];
