@@ -4,7 +4,7 @@ import { leerArchivo } from '../src/modulos/importacion/plantilla';
 import ExcelJS from 'exceljs';
 import { construirLibro } from '../test/fixtures/construir-inovaccess-ficticio';
 import { pagadoHastaDesdeColumnas } from '../src/core/precalculo-inovaccess';
-import { claveExterna, convertir, csvCorrecciones, leerCeldaMeses } from './convertir-inovaccess';
+import { claveExterna, convertir, csvCorrecciones, leerCeldaMeses, leerEspeciales } from './convertir-inovaccess';
 import { interpretarVehiculo, interpretarVehiculos } from './vehiculos-mx';
 
 const FIXTURE = join(__dirname, '..', 'test', 'fixtures', 'inovaccess-ficticio.xlsx');
@@ -628,7 +628,7 @@ describe('celdas de mes con varios valores (2026-12-22)', () => {
       escolares: { escolarSinCicloFin: 1, escolarCancelado: 1 },
     });
     expect(reporte.conCeldasIlegibles).toEqual({ residentes: 2, proveedores: 2, escolares: 0 });
-    expect(reporte.cargaPanel).toEqual({ tarjetas: 5, noLeidas: 1, sinPago: { residentes: 0, proveedores: 2, escolares: 0 }, noConvertidas: 1 });
+    expect(reporte.cargaPanel).toEqual({ tarjetas: 5, noLeidas: 1, sinPago: { residentes: 0, proveedores: 2, escolares: 0 }, sinCobro: 0, noConvertidas: 1 });
     // Sin la hoja no hay cruce.
     expect((await convertir(readFileSync(FIXTURE), { cicloFin: '2027-07' })).reporte.cargaPanel).toBeNull();
   });
@@ -661,5 +661,66 @@ describe('celdas de mes con varios valores (2026-12-22)', () => {
     const { reporte } = await convertir(Buffer.from(await l.xlsx.writeBuffer()));
     expect(reporte.cargaPanel).toEqual({ sinColumnaCardNo: true });
     expect(reporte.advertencias).toEqual([{ hoja: 'CARGA PANEL VIGENTE', fila: 0, motivo: expect.stringContaining('No se encontró la columna Card No.') }]);
+  });
+});
+
+describe('personal especial en proveedores (--especiales, 2026-12-22)', () => {
+  /** `orden`: las filas pueden cambiar de lugar entre versiones del Excel. */
+  async function libro(orden: number[] = [0, 1, 2, 3]): Promise<Buffer> {
+    const l = new ExcelJS.Workbook();
+    const p = l.addWorksheet('proveedores');
+    p.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'ESTATUS', '2026-01']);
+    const filas = [
+      ['Servicio Demo', '8710000401', 'Calle Uno', '81000001;81000002', 'OK', null],
+      ['Sin Meses Demo', '8710000402', 'Calle Uno', '81000003', 'OK', null], // tampoco trae meses, pero nadie la marcó
+      ['Paga Demo', '8710000403', 'Calle Uno', '81000004', 'OK', 1],
+      ['Servicio Con Mes Demo', '8710000404', 'Calle Uno', '81000005', 'OK', 2],
+    ];
+    orden.forEach((i) => p.addRow(filas[i]));
+    const c = l.addWorksheet('CARGA PANEL VIGENTE');
+    c.addRow(['Card No.']);
+    c.addRow(['81000001;81000003;81000004']);
+    return Buffer.from(await l.xlsx.writeBuffer());
+  }
+  const tiposPorTag = async (plantilla: Buffer): Promise<Record<string, string>> => {
+    const filas = await leerArchivo(plantilla, 'p.xlsx');
+    const tipo = Object.fromEntries(filas.filter((f) => f.hoja === 'Titulares').map((f) => [f.v.clave_externa, f.v.tipo]));
+    return Object.fromEntries(filas.filter((f) => f.hoja === 'Tags').map((f) => [f.v.numero, tipo[f.v.titular]]));
+  };
+
+  it('sin la lista nada se infiere; con ella salen como personal especial, en `sinCobro` y no en `sinPago`, aunque cambien de fila', async () => {
+    const sin = await convertir(await libro());
+    expect(new Set(Object.values(await tiposPorTag(sin.plantilla)))).toEqual(new Set(['proveedor']));
+    expect(sin.reporte).toMatchObject({ filasSinPagos: 2, sinPago: { proveedores: { sinMeses: 3 } }, sinCobro: { titulares: 0, tags: 0 }, cargaPanel: { sinPago: { proveedores: 2 }, sinCobro: 0 } });
+
+    for (const orden of [[0, 1, 2, 3], [3, 2, 1, 0]]) {
+      const { plantilla, reporte } = await convertir(await libro(orden), { especiales: ['81000001', '81000002'] });
+      expect(await tiposPorTag(plantilla)).toEqual({ 81000001: 'personal_especial', 81000002: 'personal_especial', 81000003: 'proveedor', 81000004: 'proveedor', 81000005: 'proveedor' });
+      expect(reporte.filasSinPagos).toBe(1);
+      expect(reporte.sinPago.proveedores).toEqual({ sinMeses: 1 });
+      expect(reporte.sinCobro).toEqual({ titulares: 1, tags: 2, tagsConMeses: 0, tagsNoEncontrados: 0 });
+      expect(reporte.cargaPanel).toMatchObject({ sinPago: { proveedores: 1 }, sinCobro: 1 });
+    }
+  });
+
+  it('conserva la clave externa del proveedor, para que reimportar reconozca al titular', async () => {
+    const { plantilla } = await convertir(await libro(), { especiales: ['81000001', '81000002'] });
+    expect((await leerArchivo(plantilla, 'p.xlsx')).find((f) => f.v.nombre === 'Servicio Demo')?.v).toMatchObject({ tipo: 'personal_especial', clave_externa: claveExterna('P', 'Servicio Demo', '8710000401') });
+  });
+
+  it('una lista con solo parte de los TAGs del titular aborta con la fila, sin números de TAG', async () => {
+    await expect(convertir(await libro(), { especiales: ['81000001'] })).rejects.toThrow('--especiales no trae todos los TAGs del titular en proveedores, fila 2: agrega los que faltan o quita los que sobran.');
+  });
+
+  it('cuenta los TAGs que no están en proveedores y advierte si el marcado trae meses pagados', async () => {
+    const { reporte } = await convertir(await libro(), { especiales: ['81000005', '89999999'] });
+    expect(reporte.sinCobro).toEqual({ titulares: 1, tags: 1, tagsConMeses: 1, tagsNoEncontrados: 1 });
+    expect(reporte.advertencias).toContainEqual({ hoja: 'proveedores', fila: 5, motivo: expect.stringContaining('trae celdas de mes') });
+  });
+
+  it('el archivo de la lista: 8 dígitos con cualquier separador; vacío o con otro valor es error', () => {
+    expect(leerEspeciales('﻿81000001, 81000002\r\n81000003;\n')).toEqual(['81000001', '81000002', '81000003']);
+    expect(() => leerEspeciales('81000001 17')).toThrow('1 valores no son un TAG de 8 dígitos');
+    expect(() => leerEspeciales('\n')).toThrow('no trae TAGs');
   });
 });

@@ -8,12 +8,16 @@ import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular
 import { coincideEstatusExcel, estadoCobranza, estadoParaTotales, suspension } from '../../core/estado-cobranza';
 import { CONSERVAR, MotivoOmision, PlanHistorial, planearHistorial, rangoHistorial, validarHistorial } from '../../core/historial-pagos';
 import { compararMeses, Mes, normalizarMes, sumarMeses } from '../../core/meses';
+import { sinCobroDeTipo } from '../../core/precios';
 import { estadoAdminDesdeEstatus, motivoDesdeEstatus } from '../../core/precalculo-inovaccess';
+import type { TipoTitular } from '../../core/tipos';
 import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { TarifasService } from '../catalogos/catalogos.service';
+import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
 import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
@@ -21,7 +25,7 @@ import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 const LOTE = 1000;
 /** Tope de números de TAG inexistentes en la respuesta (AC-14: respuestas acotadas). */
 const TOPE_INEXISTENTES = 100;
-const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
+const TIPOS: string[] = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'] satisfies TipoTitular[];
 const NIVELES = ['kinder', 'primaria', 'secundaria'];
 const PUESTOS = ['padre de familia', 'docente'];
 
@@ -135,6 +139,7 @@ export class ImportacionService {
     private readonly contexto: ContextoSolicitud,
     private readonly bitacora: BitacoraService,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly tarifas: TarifasService,
   ) {}
 
   private get m() {
@@ -169,11 +174,24 @@ export class ImportacionService {
     return filas.map((i) => ({ id: i.id, estado: i.estado, archivoNombre: i.archivoNombre, creadaEn: i.creadoEn.toISOString(), creadaPor: i.creadaPor, conteos: i.conteos as unknown as ConteosResumen }));
   }
 
+  /**
+   * Tipos cuyos TAGs quedan sin cobro con la tarifa vigente: la misma regla del alta en caja (`sinCobroDeTipo`). Sin tarifa vigente
+   * la importación no se detiene: el personal especial entra con cobro, como si tuviera precio.
+   */
+  private async tiposSinCobro(): Promise<Set<string>> {
+    const tarifa = await this.tarifas.vigente().catch((e: unknown) => {
+      if (e instanceof ErrorApi) return null;
+      throw e;
+    });
+    return new Set(TIPOS.filter((t) => sinCobroDeTipo(t as TipoTitular, tarifa)));
+  }
+
   // --- análisis (no escribe nada) ---
 
   private async analizar(filas: FilaLeida[]): Promise<{ resumen: Resumen; plan: Plan }> {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    const tiposSinCobro = await this.tiposSinCobro();
     const errores: ErrorFila[] = [];
     const advertencias: ErrorFila[] = [];
     const porHoja: Record<string, Conteos> = {};
@@ -244,7 +262,7 @@ export class ImportacionService {
     const clavesVistas = new Set<string>();
     const titularesUsados = new Set<string>();
     const unidadesNuevas = new Map<string, PlanUnidad>();
-    const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo y titular de Keyloop
+    const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo que tendrá y titular de Keyloop
     for (const f of por('Titulares')) {
       const v = f.v;
       const claveExterna = vacio(v.clave_externa) as string;
@@ -315,6 +333,8 @@ export class ImportacionService {
       if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en el sistema.`);
       if (errores.length > antes) { contar(f.hoja, 'conError'); continue; }
       if (previo) titularesUsados.add(previo.id);
+      // El tipo de un titular que ya existe no cambia al importar: la conversión (spec 005) lleva motivo y se hace en su ficha.
+      if (previo && previo.tipo !== tipo) avisa(f, 'tipo', `El archivo dice ${tipo} y en el sistema es ${previo.tipo}: importar no cambia su tipo ni si sus TAGs se cobran. Si el archivo es correcto, cambia el tipo en su ficha.`);
       if (exige && celular === null) {
         const yaTiene = celularVisible(previo?.celular) !== null;
         if (!yaTiene) avisa(f, 'celular', `Teléfono: ${malCelular ?? 'vacío'}. Se importa con teléfono provisional.`);
@@ -344,7 +364,7 @@ export class ImportacionService {
         fila.accion = igual ? 'sinCambios' : 'actualizada';
       }
       cuenta(f, fila.accion);
-      titularesValidos.set(claveExterna, { tipo, existenteId: previo?.id ?? null });
+      titularesValidos.set(claveExterna, { tipo: previo?.tipo ?? tipo, existenteId: previo?.id ?? null });
       plan.titulares.push(fila);
     }
     plan.unidades = [...unidadesNuevas.values()];
@@ -434,17 +454,21 @@ export class ImportacionService {
       const estadoAdminArchivo = estatus ? estadoAdminDesdeEstatus(estatus) : (previo?.estadoAdmin as 'activo' | 'cancelado' | undefined) ?? 'activo';
       const previoPagado = previo?.pagadoHasta?.slice(0, 7) ?? null;
       const cambiaCobro = previo !== undefined && (previoPagado !== pagadoHasta || previo.estadoAdmin !== estadoAdminArchivo);
+      const conCobros = previo !== undefined && tagsConCobros.has(previo.id);
+      // Un TAG existente solo puede pasar a sin cobro (mismas condiciones que `marcarSinCobro`); nunca vuelve a cobrarse por importar.
+      const tipoSinCobro = tiposSinCobro.has(tipoTitular(titular));
+      const pasaASinCobro = previo !== undefined && !previo.sinCobro && tipoSinCobro && !conCobros && estadoAdminArchivo !== 'cancelado';
       let accion: AccionTag;
       if (!previo) accion = 'nueva';
-      else if (cambiaCobro && tagsConCobros.has(previo.id)) accion = 'conservado'; // tiene cobros en Keyloop: manda Keyloop (P-OPC-7)
-      else accion = !cambiaCobro && (previo.estatusExcel ?? null) === estatus && !(previo.vehiculoId === null && vehiculoLiga) ? 'sinCambios' : 'actualizada';
+      else if (cambiaCobro && conCobros) accion = 'conservado'; // tiene cobros en Keyloop: manda Keyloop (P-OPC-7)
+      else accion = !cambiaCobro && !pasaASinCobro && (previo.estatusExcel ?? null) === estatus && !(previo.vehiculoId === null && vehiculoLiga) ? 'sinCambios' : 'actualizada';
       const conservado = accion === 'conservado';
       const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'cancelado') : estadoAdminArchivo;
       const pagadoFinal = conservado ? previoPagado : pagadoHasta;
       cuenta(f, accion);
       plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
-      const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: ['visita_programada', 'personal_especial'].includes(tipoTitular(titular)), hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+      const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: previo ? previo.sinCobro || pasaASinCobro : tipoSinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       const estadoKeyloop = estadoCobranza(entradaEstado);
       const comparable = estatus !== null && ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER'].includes(estatus);
       const etiqueta = suspension(entradaEstado);
@@ -566,6 +590,12 @@ export class ImportacionService {
     );
     const titularesPrivada = await this.m.find(Titular, { where: { privadaId: this.privadaId } });
     const idsTitular = new Map(titularesPrivada.filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t.id]));
+    // El tipo real del titular decide `sin_cobro`, no el del archivo; FOR SHARE (como el alta de TAGs) para que una conversión en curso no se cuele.
+    const tiposSinCobro = await this.tiposSinCobro();
+    const conTags = [...new Set(plan.tags.map((t) => idsTitular.get(t.titular) as string))];
+    const tipoDe = new Map(
+      ((await this.m.query('SELECT id, tipo FROM titulares WHERE privada_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR SHARE', [this.privadaId, conTags])) as { id: string; tipo: string }[]).map((t) => [t.id, t.tipo]),
+    );
     // Spec 008 (P-14, R-7): en una privada por casa, las casas de los titulares del archivo se bloquean (por id) después de los
     // titulares y antes que los TAGs; al final arrancan con el pagado más reciente de sus TAGs, como al activar el cobro por casa.
     const delArchivo = new Set([...plan.titulares.map((t) => t.claveExterna), ...plan.tags.map((t) => t.titular)]);
@@ -606,11 +636,11 @@ export class ImportacionService {
     await lotes(plan.tags.filter((t) => t.accion === 'nueva' || t.accion === 'actualizada'), (parte) =>
       upsert(
         'tags',
-        ['empresa_id', 'privada_id', 'numero', 'titular_id', 'vehiculo_id', 'pagado_hasta', 'pagado_hasta_importado', 'estado_admin', 'motivo_estado', 'estatus_excel', 'creado_por'],
+        ['empresa_id', 'privada_id', 'numero', 'titular_id', 'vehiculo_id', 'pagado_hasta', 'pagado_hasta_importado', 'estado_admin', 'motivo_estado', 'estatus_excel', 'sin_cobro', 'creado_por'],
         parte.map((t) => {
           const titularId = idsTitular.get(t.titular) as string;
           const a = adminDe(t);
-          return [base.empresaId, base.privadaId, t.numero, titularId, vehiculoDe(t, titularId), t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.pagadoHasta ? `${t.pagadoHasta}-01` : null, a.estadoAdmin, a.motivoEstado, t.estatus, s.usuarioId];
+          return [base.empresaId, base.privadaId, t.numero, titularId, vehiculoDe(t, titularId), t.pagadoHasta ? `${t.pagadoHasta}-01` : null, t.pagadoHasta ? `${t.pagadoHasta}-01` : null, a.estadoAdmin, a.motivoEstado, t.estatus, tiposSinCobro.has(tipoDe.get(titularId) as string), s.usuarioId];
         }),
         'privada_id, numero',
         // Se vuelve a mirar al confirmar: si el TAG ya tiene un ticket vigente (aunque la vista previa fuera anterior al cobro), no cambia su pagado hasta ni su estado (P-OPC-7).
@@ -625,6 +655,8 @@ export class ImportacionService {
       await this.m.query('UPDATE tags SET estatus_excel = $1, vehiculo_id = COALESCE(vehiculo_id, $2) WHERE privada_id = $3 AND numero = $4', [t.estatus, vehiculoDe(t, idsTitular.get(t.titular) as string), this.privadaId, t.numero]);
     }
 
+    await this.marcarSinCobro(plan.tags.map((t) => t.numero), tiposSinCobro);
+
     if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true);
 
     // 6. Historial (spec 015): al final, ordenado por tag_id y mes, sin tomar `tags` para escritura (D-4, Q-7).
@@ -636,6 +668,29 @@ export class ImportacionService {
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}) } });
     return { id, estado: 'confirmada', conteos };
+  }
+
+  /**
+   * TAGs del archivo que ya existían con cobro y cuyo titular es de un tipo sin cobro: dejan de cobrarse como en la conversión de
+   * tipo (spec 005): `sin_cobro_desde` hoy y `pagado_hasta` intacto. Los cancelados y los que ya tienen cobros en Keyloop no cambian.
+   */
+  private async marcarSinCobro(numeros: string[], tipos: Set<string>): Promise<void> {
+    const s = this.contexto.sesion();
+    const { hoy } = await contextoEstado(this.m, this.privadaId, this.config);
+    const [cambiados]: [{ id: string; numero: string }[], number] = await this.m.query(
+      `UPDATE tags SET sin_cobro = true, sin_cobro_desde = $3, actualizado_en = now(), actualizado_por = $4
+       FROM titulares ti
+       WHERE ti.id = tags.titular_id AND ti.tipo = ANY ($5) AND tags.privada_id = $1 AND tags.numero = ANY ($2)
+         AND NOT tags.sin_cobro AND tags.estado_admin <> 'cancelado' AND NOT ${CON_COBROS}
+       RETURNING tags.id, tags.numero`,
+      [this.privadaId, numeros, hoy, s.usuarioId, [...tipos]],
+    );
+    for (const t of cambiados) {
+      await this.bitacora.registrar({
+        entidad: 'tag', entidadId: t.id, privadaId: this.privadaId, accion: 'importar_sin_cobro',
+        antes: { sinCobro: false, sinCobroDesde: null }, despues: { numero: t.numero, sinCobro: true, sinCobroDesde: hoy },
+      });
+    }
   }
 
   /**
