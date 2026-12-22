@@ -485,6 +485,56 @@
         ]
       }
     },
+    "/api/v1/ciclos/actual": {
+      "get": {
+        "operationId": "CiclosController_actual_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CicloActualDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ciclos"
+        ]
+      },
+      "put": {
+        "operationId": "CiclosController_guardarActual_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarCicloDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CicloActualDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ciclos"
+        ]
+      }
+    },
     "/api/v1/ciclos/{id}": {
       "patch": {
         "operationId": "CiclosController_editar_v1",
@@ -4758,6 +4808,38 @@
         "required": [
           "id",
           "nombre",
+          "inicio",
+          "fin"
+        ]
+      },
+      "CicloActualDto": {
+        "type": "object",
+        "properties": {
+          "ciclo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CicloDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ciclo"
+        ]
+      },
+      "GuardarCicloDto": {
+        "type": "object",
+        "properties": {
+          "inicio": {
+            "type": "string"
+          },
+          "fin": {
+            "type": "string"
+          }
+        },
+        "required": [
           "inicio",
           "fin"
         ]

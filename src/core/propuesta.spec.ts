@@ -56,7 +56,11 @@ describe('propuesta de cobro', () => {
   it('AC-85: "Vigente hasta" se precarga con el fin del ciclo que contiene el inicio de la nueva vigencia, con su rango', () => {
     const sinPago = proponerCobro([t('21', 'o', 'escolar', null)], ctx)[0];
     expect([sinPago.esquema, sinPago.vigenteHastaSugerida, sinPago.rango]).toEqual(['ciclo', '2027-07-31', { min: '2026-12-06', max: '2027-12-05' }]);
-    const pagado = proponerCobro([t('20', 'l', 'escolar', '2027-07')], { ...ctx, hoy: '2027-06-10' })[0];
+    const renueva = (hoy: string, ciclos = ctx.ciclos) => proponerCobro([t('20', 'l', 'escolar', '2027-07')], { ...ctx, hoy, ciclos })[0];
+    // Spec 028 (S10): el ciclo de la privada es el 2026-2027 hasta que termina; la renovación empieza después de su fin y no trae sugerencia.
+    expect([renueva('2027-06-10').vigenteHastaSugerida, renueva('2027-06-10').rango]).toEqual([null, { min: '2027-08-02', max: '2028-08-02' }]);
+    // Con el ciclo ya actualizado por el administrador, sí.
+    const pagado = renueva('2027-06-10', [ctx.ciclos[1]]);
     // spec 007 (D-8): jul 2027 cubre hasta el 1 de ago, así que el rango arranca el 2 (antes el 1)
     expect([pagado.vigenteHastaSugerida, pagado.rango]).toEqual(['2028-07-31', { min: '2027-08-02', max: '2028-08-02' }]);
   });

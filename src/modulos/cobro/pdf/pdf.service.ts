@@ -57,10 +57,11 @@ export class PdfService {
     const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
     const calle = unidad ? await m.findOneBy(Calle, { id: unidad.calleId }) : null;
     const fiscal = titular.tipo === 'proveedor' || ticket.ivaCentavos > 0 ? await m.findOneBy(DatosFiscales, { titularId: titular.id }) : null;
-    // El ciclo del renglón: el que guardó, o el que contiene su "Vigente hasta".
+    // El ciclo del renglón: el que guardó, o el que contiene su "Vigente hasta". Spec 028: de los que no estaban retirados al emitirse el
+    // ticket, el más antiguo; así guardar otras fechas no cambia una reimpresión.
     const renglonCiclo = renglones.find((r) => r.tipo === 'ciclo');
-    const ciclos = renglonCiclo ? await m.find(CicloEscolar, { where: { privadaId: ticket.privadaId } }) : [];
-    const ciclo = ciclos.find((c) => c.id === renglonCiclo?.cicloId) ?? ciclos.find((c) => !!renglonCiclo?.vigenteHasta && c.inicio <= renglonCiclo.vigenteHasta && renglonCiclo.vigenteHasta <= c.fin) ?? null;
+    const ciclos = renglonCiclo ? await m.find(CicloEscolar, { where: { privadaId: ticket.privadaId }, order: { creadoEn: 'ASC', id: 'ASC' } }) : [];
+    const ciclo = ciclos.find((c) => c.id === renglonCiclo?.cicloId) ?? ciclos.find((c) => (!c.retiradoEn || c.retiradoEn > ticket.creadoEn) && !!renglonCiclo?.vigenteHasta && c.inicio <= renglonCiclo.vigenteHasta && renglonCiclo.vigenteHasta <= c.fin) ?? null;
 
     // Reposición: los meses van sobre el TAG anterior, pero el ticket imprime el número nuevo (plan.md §Fase C).
     // Se arma con la bitácora `tag/crear` (que guarda `reponeA`) y no con `reponeATagId`: la anulación lo borra y la reimpresión debe ser idéntica (REQ-35).

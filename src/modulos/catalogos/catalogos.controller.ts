@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CiclosService, DescuentosService, TarifasService } from './catalogos.service';
 import {
-  CicloDto, CrearCicloDto, CrearDescuentoDto, CrearTarifaDto, DescuentoDto, EditarCicloDto, EditarDescuentoDto, TarifaDto,
+  CicloActualDto, CicloDto, CrearCicloDto, CrearDescuentoDto, CrearTarifaDto, DescuentoDto, EditarCicloDto, EditarDescuentoDto, GuardarCicloDto, TarifaDto,
 } from './catalogos.dto';
 
 /** Leen todos los que cobran (C S A); cambia el administrador. */
@@ -43,6 +43,22 @@ export class CiclosController {
   @ApiOkResponse({ type: [CicloDto] })
   listar(): Promise<CicloDto[]> {
     return this.ciclos.listar();
+  }
+
+  /** Spec 028: el único ciclo escolar que usa la privada. */
+  @Get('actual')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: CicloActualDto })
+  actual(): Promise<CicloActualDto> {
+    return this.ciclos.actual();
+  }
+
+  /** Spec 028: crea o cambia el ciclo de la privada. No toca tickets ni lo pagado; nunca choca con un ciclo anterior. */
+  @Put('actual')
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: CicloActualDto })
+  guardarActual(@Body() dto: GuardarCicloDto): Promise<CicloActualDto> {
+    return this.ciclos.guardarActual(dto);
   }
 
   @Post()

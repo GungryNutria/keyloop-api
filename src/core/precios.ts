@@ -60,6 +60,21 @@ export function cicloQueContiene(ciclos: readonly Ciclo[], fecha: Fecha): Ciclo 
   return ciclos.find((c) => c.inicio <= fecha && fecha <= c.fin);
 }
 
+/**
+ * El ciclo escolar de la privada (spec 028, S11): el que contiene hoy; si no, el próximo; si no, el último. Nulo si no hay ninguno.
+ * Es la única regla: la usan `GET /ciclos/actual` y la sugerencia de «Vigente hasta».
+ */
+export function cicloDeLaPrivada<C extends Pick<Ciclo, 'inicio' | 'fin'>>(ciclos: readonly C[], hoy: Fecha): C | null {
+  const orden = [...ciclos].sort((a, b) => a.inicio.localeCompare(b.inicio));
+  return orden.find((c) => c.fin >= hoy) ?? orden[orden.length - 1] ?? null;
+}
+
+/** «2026-2027», o «2026» si empieza y termina el mismo año: el nombre que imprime el ticket. */
+export function nombreDeCiclo(inicio: Fecha, fin: Fecha): string {
+  const [a, b] = [inicio.slice(0, 4), fin.slice(0, 4)];
+  return a === b ? a : `${a}-${b}`;
+}
+
 export interface RangoVigencia {
   /** Inicio de la nueva vigencia: el día siguiente al pagado hasta, u hoy si no tiene pago o ya venció. */
   inicio: Fecha;

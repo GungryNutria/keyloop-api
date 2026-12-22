@@ -1,14 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { QueryFailedError } from 'typeorm';
+import { IsNull, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { esFecha } from '../../core/meses';
+import { cicloDeLaPrivada, nombreDeCiclo } from '../../core/precios';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, Descuento, Privada, Ticket, Tarifa } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import type { CicloDto, CrearCicloDto, CrearDescuentoDto, CrearTarifaDto, DescuentoDto, EditarCicloDto, EditarDescuentoDto, TarifaDto, TipoDescuento, AplicaA } from './catalogos.dto';
+import { bloquearPrivada, instanteDeLaBase } from '../unidades/casa';
+import type { CicloActualDto, CicloDto, CrearCicloDto, CrearDescuentoDto, CrearTarifaDto, DescuentoDto, EditarCicloDto, EditarDescuentoDto, GuardarCicloDto, TarifaDto, TipoDescuento, AplicaA } from './catalogos.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const invalido = (campo: string, mensaje: string) =>
@@ -98,11 +100,58 @@ export class CiclosService {
   constructor(
     private readonly contexto: ContextoSolicitud,
     private readonly bitacora: BitacoraService,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
+  /** Los no retirados (spec 028). */
+  private vigentes(): Promise<CicloEscolar[]> {
+    return this.contexto.manager().find(CicloEscolar, { where: { privadaId: this.contexto.sesion().privadaActivaId as string, retiradoEn: IsNull() }, order: { inicio: 'ASC' } });
+  }
+
   async listar(): Promise<CicloDto[]> {
-    const filas = await this.contexto.manager().find(CicloEscolar, { where: { privadaId: this.contexto.sesion().privadaActivaId as string }, order: { inicio: 'ASC' } });
-    return filas.map(cicloDto);
+    return (await this.vigentes()).map(cicloDto);
+  }
+
+  private async elActual(vigentes: CicloEscolar[]): Promise<CicloEscolar | null> {
+    const p = await this.contexto.manager().findOneByOrFail(Privada, { id: this.contexto.sesion().privadaActivaId as string });
+    return cicloDeLaPrivada(vigentes, hoyEnZona(p.zonaHoraria, this.config.keyloopHoy));
+  }
+
+  async actual(): Promise<CicloActualDto> {
+    const c = await this.elActual(await this.vigentes());
+    return { ciclo: c && cicloDto(c) };
+  }
+
+  /**
+   * Spec 028 (S9 a S11): deja un solo ciclo vigente, con estas fechas. No cambia la fila anterior: la retira, junto con cualquier otra,
+   * e inserta la nueva. Así un ciclo que ya no se muestra no causa `CICLO_TRASLAPADO` ni le gana al recién guardado, y los tickets se
+   * reimprimen con el ciclo de cuando se emitieron. Repetir las mismas fechas no escribe nada si ya es el único.
+   */
+  async guardarActual(dto: GuardarCicloDto): Promise<CicloActualDto> {
+    this.validarFechas(dto.inicio, dto.fin);
+    if (dto.fin === dto.inicio) throw invalido('fin', 'El fin debe ser posterior al inicio.');
+    const m = this.contexto.manager();
+    const s = this.contexto.sesion();
+    const privadaId = s.privadaActivaId as string;
+    // Dos guardados a la vez se forman aquí.
+    await bloquearPrivada(m, privadaId);
+    const vigentes = await this.vigentes();
+    const actual = await this.elActual(vigentes);
+    const mismas = actual?.inicio === dto.inicio && actual.fin === dto.fin;
+    if (mismas && vigentes.length === 1) return { ciclo: cicloDto(actual) };
+
+    const ahora = await instanteDeLaBase(m);
+    if (vigentes.length > 0) await m.update(CicloEscolar, { privadaId, retiradoEn: IsNull() }, { retiradoEn: ahora, actualizadoEn: ahora, actualizadoPor: s.usuarioId });
+    const id = await this.guardar(() =>
+      m.insert(CicloEscolar, { nombre: mismas ? actual.nombre : nombreDeCiclo(dto.inicio, dto.fin), inicio: dto.inicio, fin: dto.fin, creadoEn: ahora, empresaId: s.empresaId as string, privadaId, creadoPor: s.usuarioId })
+        .then((r) => r.identifiers[0].id as string),
+    );
+    const nuevo = cicloDto(await m.findOneByOrFail(CicloEscolar, { id }));
+    await this.bitacora.registrar({
+      entidad: 'ciclo', entidadId: id, privadaId, accion: actual ? 'editar' : 'crear',
+      ...(actual ? { antes: cicloDto(actual) } : {}), despues: { ...nuevo, retirados: vigentes.map((c) => c.id) },
+    });
+    return { ciclo: nuevo };
   }
 
   async crear(dto: CrearCicloDto): Promise<CicloDto> {
@@ -119,7 +168,7 @@ export class CiclosService {
   async editar(id: string, dto: EditarCicloDto): Promise<CicloDto> {
     const m = this.contexto.manager();
     const s = this.contexto.sesion();
-    const actual = await m.findOneBy(CicloEscolar, { id, privadaId: s.privadaActivaId as string });
+    const actual = await m.findOneBy(CicloEscolar, { id, privadaId: s.privadaActivaId as string, retiradoEn: IsNull() });
     if (!actual) throw NO_ENCONTRADO();
     const nuevo = { nombre: dto.nombre ?? actual.nombre, inicio: dto.inicio ?? actual.inicio, fin: dto.fin ?? actual.fin };
     this.validarFechas(nuevo.inicio, nuevo.fin);
