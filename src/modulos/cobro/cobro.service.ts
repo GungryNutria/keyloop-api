@@ -4,6 +4,7 @@ import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
 import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../core/casa';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
@@ -80,6 +81,10 @@ interface Resuelto {
   casa: { unidad: Unidad; tags: TagCubierto[] } | null;
   /** Spec 019: periodo de reanudación de cada TAG existente (`tags.reanudado_periodo`), para el estado actual con la capa de reanudación. */
   reanudados: Map<string, string | null>;
+  /** Spec 026: TAGs nuevos que da de alta el ticket a un titular existente (0 en el alta de un titular nuevo). */
+  altasDeExistente: number;
+  /** Spec 026: lo que cobra el titular (sus TAGs cobrables y su casa) con su estado de hoy; solo si hay altas de un titular existente. */
+  vencibles: CuentaVencible[];
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -208,10 +213,16 @@ export class CobroService {
 
   // --- borrador -> núcleo ---
 
-  /** Bloquea las filas de los TAGs del borrador (REQ-61: dos cajas no cobran el mismo mes). */
-  private async bloquear(ids: string[]): Promise<void> {
-    if (ids.length === 0 || !this.bloquea) return;
-    await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids) AND t.privadaId = :p', { ids, p: this.privadaId }).getMany();
+  /**
+   * Bloquea las filas de los TAGs del borrador (REQ-61: dos cajas no cobran el mismo mes) y, si se le da (spec 026: alta de TAG a un
+   * titular existente), todos los TAGs del titular, para que su adeudo no cambie (anulación, suspensión) entre la revisión y el
+   * ticket. Una sola sentencia ordenada por id.
+   */
+  private async bloquear(ids: string[], titularId: string | null = null): Promise<void> {
+    if ((ids.length === 0 && titularId === null) || !this.bloquea) return;
+    const q = this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write');
+    const filtro = [...(ids.length ? ['t.id IN (:...ids)'] : []), ...(titularId ? ['t.titularId = :titular'] : [])].join(' OR ');
+    await q.where(`(${filtro}) AND t.privadaId = :p`, { ids, titular: titularId, p: this.privadaId }).orderBy('t.id').getMany();
   }
 
   /** Spec 020: la casa y sus TAGs cubiertos como los deja `bloquearCasa(..., 'escribir')`, pero sin bloquear (contexto de sistema). */
@@ -266,7 +277,12 @@ export class CobroService {
     const titularCasa = existente ?? { tipo: d.alta?.titular?.tipo ?? '', estado: 'activo', unidadId: d.alta?.titular?.unidadId ?? null };
     const casaId = modalidad === 'por_unidad' && titularCasa.tipo === 'residente' && titularCasa.estado === 'activo' ? titularCasa.unidadId : null;
     const casa = casaId ? await (this.bloquea ? bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : this.casaSinBloquear(casaId)) : null;
-    await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
+    // Spec 026: con altas a un titular existente se bloquean también todos sus TAGs (su adeudo decide si procede el alta).
+    const altasDeExistente = d.titularId ? alta.tags.length : 0;
+    await this.bloquear(
+      [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))],
+      altasDeExistente > 0 ? (d.titularId as string) : null,
+    );
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -385,7 +401,44 @@ export class CobroService {
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
     const reanudados = new Map(existentes.map((t) => [t.id, t.reanudadoPeriodo]));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados };
+    const vencibles = altasDeExistente > 0 ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles };
+  }
+
+  /**
+   * Spec 026: lo que cobra el titular, con su estado de hoy (con la reanudación, spec 019): sus TAGs activos que pagan por TAG (sin
+   * los suspendidos, sin cobro o cubiertos por su casa) y, en cobro por casa, la cuota de su casa si no está suspendida. Los TAGs ya
+   * están bloqueados (`bloquear`) y la casa también (`bloquearCasa`). Los TAGs que el ticket acaba de dar de alta no cuentan.
+   */
+  private async vencibles(titular: Titular, modalidad: ModalidadCobro, casa: Resuelto['casa'], ctx: ContextoCobro, deEsteTicket: Set<string>): Promise<CuentaVencible[]> {
+    const tipo = titular.tipo as TipoTitular;
+    const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });
+    const estado = (pagadoHasta: string | null, reanudado: string | null) =>
+      estadoConReanudacion(estadoCobranza(entrada(pagadoHasta)), reanudadoVigente(reanudado, pagadoHasta, ctx.hoy, ctx.diaInicio));
+    const cuentas: CuentaVencible[] = [];
+    if (tipo !== 'visita_programada') {
+      const tags = await this.m.find(Tag, { where: { titularId: titular.id, privadaId: this.privadaId }, order: { id: 'ASC' } });
+      for (const t of tags) {
+        if (deEsteTicket.has(t.id)) continue;
+        const suspendido = suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio);
+        if (!tagVencible({ estadoAdmin: t.estadoAdmin as TagCobro['estadoAdmin'], sinCobro: t.sinCobro, suspendido, cubiertoPorCasa: this.cubierto(modalidad, t, titular) })) continue;
+        cuentas.push({ tipo: 'tag', id: t.id, etiqueta: t.numero, pagadoHasta: t.pagadoHasta, estado: estado(t.pagadoHasta, t.reanudadoPeriodo) });
+      }
+    }
+    if (casa && !suspendidoVigente(casa.unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio)) {
+      const u = casa.unidad;
+      cuentas.push({ tipo: 'casa', id: u.id, etiqueta: u.clave, pagadoHasta: u.pagadoHasta, estado: estado(u.pagadoHasta, u.reanudadaPeriodo) });
+    }
+    return cuentas;
+  }
+
+  /** Spec 026 (R1): con altas de TAG, el ticket paga todo lo vencido del titular; si no, 422 `ADEUDO_VENCIDO`. También en la vista previa. */
+  private candadoVencidos(calc: TicketCalculado, r: Resuelto): void {
+    const cuentas = r.vencibles.map((c): CuentaVencible => {
+      const pagado = c.tipo === 'tag' ? calc.tags.find((t) => t.tagId === c.id) : calc.casa?.unidadId === c.id ? calc.casa : undefined;
+      return pagado ? { ...c, trasCobro: { pagadoHasta: pagado.pagadoHastaNuevo, estado: pagado.estadoNuevo } } : c;
+    });
+    verificarAltaSinVencidos(r.altasDeExistente, cuentas, { hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar });
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
@@ -509,7 +562,9 @@ export class CobroService {
    */
   async vistaPrevia(d: BorradorACobrar): Promise<VistaPreviaDto> {
     const r = await this.resolver(d, false);
-    return this.vista(this.calcular(r), r);
+    const calc = this.calcular(r);
+    this.candadoVencidos(calc, r);
+    return this.vista(calc, r);
   }
 
   // --- ticket ---
@@ -527,6 +582,7 @@ export class CobroService {
 
     const r = await this.resolver(d, true);
     const calc = this.calcular(r);
+    this.candadoVencidos(calc, r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
       throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: (await this.vista(calc, r)) as unknown as Record<string, unknown> } });
     }
