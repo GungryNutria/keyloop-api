@@ -121,9 +121,11 @@ describe('vehículos: marca, modelo y placas (datos ficticios)', () => {
 
     expect(reporte).toMatchObject({ vehiculos: 5, vehiculosConMarca: 3, vehiculosMarcaInferida: 1, vehiculosModeloIgualMarca: 1, vehiculosSinIdentificar: 1, vehiculosSinPlacas: 1 });
     expect(reporte.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining([
-      expect.stringContaining('No se identificó la marca del vehículo "Vehiculo raro"'),
-      expect.stringContaining('se cargó con las placas vacías'),
+      'No se identificó la marca de un vehículo: se cargó con el texto original.',
+      'Un vehículo no trae placas reconocibles: se cargó con las placas vacías.',
     ]));
+    // La consola imprime las advertencias: sin el texto del vehículo ni placas.
+    expect(JSON.stringify(reporte.advertencias)).not.toMatch(/Vehiculo raro|JKL-012-D|Honda|ABC-123-A/);
     const filas = await leerArchivo(plantilla, 'p.xlsx');
     expect(filas.filter((f) => f.hoja === 'Vehiculos').map((f) => [f.v.marca_modelo, f.v.placas])).toEqual([
       ['Nissan Versa', 'ABC-123-A'], ['Nissan Tsuru', 'DEF-456-B'], ['Toyota', 'GHI-789-C'], ['Vehiculo raro', 'JKL-012-D'], ['Honda Civic', ''],
@@ -226,17 +228,20 @@ describe('lista de correcciones para Aron', () => {
     ws.addRow(['Gus Secreto', '8710000007', 'Calle Uno', '50000301', 'Kia DEF-456-B']);
     ws.addRow(['Hugo Secreto', '8710000008', 'Calle Uno', '50000301', 'Kia GHI-789-C']); // TAG repetido
     ws.addRow(['Iris Secreto', '8710000009', 'Calle Uno', '', 'Kia JKL-012-D']); // sin TAG
+    ws.addRow(['Jose Secreto', '8710000010', 'Calle Uno', 'PENDIENTE Recado', 'Kia MNO-345-E']); // texto libre en la celda TAG
     const { reporte } = await convertir(Buffer.from(await libro.xlsx.writeBuffer()));
     const csv = csvCorrecciones(reporte.correcciones);
     const filas = csv.trim().split('\r\n');
     expect(filas[0]).toBe('hoja,fila,motivo,tag');
     expect(filas).toEqual(expect.arrayContaining([
       '"RESIDENTES",2,"Celular vacío o inválido (no tiene 10 dígitos).",""',
-      '"RESIDENTES",2,"El TAG no tiene 8 dígitos y no se convirtió.","5000030"',
+      '"RESIDENTES",2,"El TAG no tiene 8 dígitos y no se convirtió.",""', // la columna tag solo lleva TAGs de 8 dígitos
       '"RESIDENTES",4,"El TAG ya apareció en otra fila y se omitió.","50000301"',
       '"RESIDENTES",5,"La fila no tiene TAG: el titular se importa sin TAG.",""',
     ]));
-    expect(csv).not.toMatch(/Secreto|871000|12345/);
+    expect(filas.filter((f) => f.startsWith('"RESIDENTES",6,'))).toEqual(Array(2).fill('"RESIDENTES",6,"El TAG no tiene 8 dígitos y no se convirtió.",""'));
+    expect(csv).not.toMatch(/Secreto|871000|12345|\b5000030\b|PENDIENTE|Recado/);
+    expect(JSON.stringify(reporte.advertencias)).not.toMatch(/\b5000030\b|PENDIENTE|Recado/);
   });
 });
 
@@ -501,8 +506,12 @@ describe('hoja Historial (spec 015)', () => {
     const motivos = reporte.correcciones.filter((c) => c.tag === '71000003').map((c) => c.motivo);
     expect(motivos).toHaveLength(4);
     expect(motivos[0]).toMatch(/2023-01 no es un número: no cuenta para el pagado hasta ni entra al historial/); // ilegible: una sola línea
-    expect(motivos[1]).toMatch(/2023-03 es negativo/);
-    expect(motivos[2]).toMatch(/2023-02 no es un entero de 1 a 120/);
+    // Decimal y más de 120 son ilegibles desde 2026-12-22: tampoco cuentan para el pagado hasta.
+    expect(motivos.slice(1)).toEqual([
+      'La celda de 2023-02 no es un entero: no cuenta para el pagado hasta ni entra al historial.',
+      'La celda de 2023-03 es negativo: no cuenta para el pagado hasta ni entra al historial.',
+      'La celda de 2023-04 pasa de 120 meses: no cuenta para el pagado hasta ni entra al historial.',
+    ]);
     expect(JSON.stringify(reporte.correcciones)).not.toMatch(/pagó|Sintetico/);
   });
 
@@ -536,6 +545,18 @@ describe('celdas de mes con varios valores (2026-12-22)', () => {
     expect(leerCeldaMeses('pagó')).toEqual({ ilegible: 'no es un número' });
     expect(leerCeldaMeses('1;;1')).toEqual({ ilegible: 'no es un número' });
     expect(leerCeldaMeses(-1)).toEqual({ ilegible: 'es negativo' });
+    // Decimales y más de 120 (antes daban "2026-1.5" o "5859-04" sin aviso).
+    expect(leerCeldaMeses(1.5)).toEqual({ ilegible: 'no es un entero' });
+    expect(leerCeldaMeses('1.5;1.5')).toEqual({ ilegible: 'no es un entero' });
+    expect(leerCeldaMeses(46000)).toEqual({ ilegible: 'pasa de 120 meses' });
+    expect(leerCeldaMeses('121;121')).toEqual({ ilegible: 'pasa de 120 meses' });
+    expect(leerCeldaMeses('120')).toEqual({ meses: 120 });
+    // Errores de Excel (antes se leían como celda vacía).
+    expect(leerCeldaMeses({ error: '#N/A' } as never)).toEqual({ ilegible: 'trae un error de Excel' });
+    expect(leerCeldaMeses({ formula: 'A1', result: { error: '#REF!' } } as never)).toEqual({ ilegible: 'trae un error de Excel' });
+    expect(leerCeldaMeses({ formula: 'A1' } as never)).toEqual({ ilegible: 'es una fórmula sin resultado guardado' });
+    expect(leerCeldaMeses({ sharedFormula: 'F2', result: 2 } as never)).toEqual({ meses: 2 });
+    expect(leerCeldaMeses({ formula: 'A1', result: '' } as never)).toBeNull();
     for (const vacia of [null, undefined, '', '  ', 0, '0', '0;0', '-']) expect(leerCeldaMeses(vacia)).toBeNull();
   });
 
@@ -610,5 +631,35 @@ describe('celdas de mes con varios valores (2026-12-22)', () => {
     expect(reporte.cargaPanel).toEqual({ tarjetas: 5, noLeidas: 1, sinPago: { residentes: 0, proveedores: 2, escolares: 0 }, noConvertidas: 1 });
     // Sin la hoja no hay cruce.
     expect((await convertir(readFileSync(FIXTURE), { cicloFin: '2027-07' })).reporte.cargaPanel).toBeNull();
+  });
+
+  it('decimales, más de 120 y errores de Excel en el libro: la celda no cuenta y va a correcciones', async () => {
+    const l = new ExcelJS.Workbook();
+    const p = l.addWorksheet('proveedores');
+    p.addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG', 'ESTATUS', '2026-01', '2026-02']);
+    p.addRow(['Prov Diez', '8710000110', 'Calle Uno', '80000301', 'OK', 1.5, '1.5;1.5']);
+    p.addRow(['Prov Once', '8710000111', 'Calle Uno', '80000302', 'OK', 46000, null]);
+    p.addRow(['Prov Doce', '8710000112', 'Calle Uno', '80000303', 'OK', { error: '#N/A' }, { formula: 'Z1', result: { error: '#REF!' } }]);
+    p.addRow(['Prov Trece', '8710000113', 'Calle Uno', '80000304', 'OK', { formula: 'Z2' }, 2]);
+    const { plantilla, reporte } = await convertir(Buffer.from(await l.xlsx.writeBuffer()));
+    const pagado = Object.fromEntries((await leerArchivo(plantilla, 'p.xlsx')).filter((f) => f.hoja === 'Tags').map((f) => [f.v.numero, f.v.pagado_hasta]));
+    expect(pagado).toEqual({ 80000301: '', 80000302: '', 80000303: '', 80000304: '2026-03' });
+    expect(reporte.correcciones.map((c) => [c.fila, c.motivo.replace(/: no cuenta.*/, ''), c.tag])).toEqual([
+      [2, 'La celda de 2026-01 no es un entero', '80000301'], [2, 'La celda de 2026-02 no es un entero', '80000301'],
+      [3, 'La celda de 2026-01 pasa de 120 meses', '80000302'],
+      [4, 'La celda de 2026-01 trae un error de Excel', '80000303'], [4, 'La celda de 2026-02 trae un error de Excel', '80000303'],
+      [5, 'La celda de 2026-01 es una fórmula sin resultado guardado', '80000304'],
+    ]);
+    expect(reporte.sinPago.proveedores).toEqual({ celdasIlegibles: 3 });
+    expect(reporte.conCeldasIlegibles.proveedores).toBe(1);
+  });
+
+  it('si CARGA PANEL VIGENTE no trae la columna Card No., avisa en lugar de dar el cruce en ceros', async () => {
+    const l = new ExcelJS.Workbook();
+    l.addWorksheet('RESIDENTES').addRow(['NOMBRE', 'TELEFONO', 'CALLE', 'TAG']);
+    l.addWorksheet('CARGA PANEL VIGENTE').addRow(['*Person ID', 'Tarjeta']);
+    const { reporte } = await convertir(Buffer.from(await l.xlsx.writeBuffer()));
+    expect(reporte.cargaPanel).toEqual({ sinColumnaCardNo: true });
+    expect(reporte.advertencias).toEqual([{ hoja: 'CARGA PANEL VIGENTE', fila: 0, motivo: expect.stringContaining('No se encontró la columna Card No.') }]);
   });
 });
