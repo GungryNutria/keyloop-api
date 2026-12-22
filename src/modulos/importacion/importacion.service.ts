@@ -14,7 +14,6 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { quitarSuspensionAutomatica, quitarSuspensionAutomaticaCasas, suspenderSinPagos } from '../titulares/suspension';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
 import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
@@ -600,21 +599,6 @@ export class ImportacionService {
       ? await this.m.query(`SELECT numero, pagado_hasta::text AS pagado_hasta, estado_admin FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND ${CON_COBROS}`, [this.privadaId, aActualizar.map((t) => t.numero)])
       : [];
     const porNumero = new Map(aActualizar.map((t) => [t.numero, t]));
-    // Spec 027 (P4): las suspensiones automáticas (suspendido sin pagos) de los TAGs del archivo y de sus casas, leídas ANTES de escribir
-    // el pagado hasta: después ya no se distinguen de una manual. Si el Excel les pone fecha de pago, se les quita; las manuales no se tocan.
-    const numerosArchivo = plan.tags.map((t) => t.numero);
-    const automaticos: string[] = numerosArchivo.length
-      ? ((await this.m.query(
-          'SELECT id FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND suspendido_desde IS NOT NULL AND pagado_hasta IS NULL ORDER BY id',
-          [this.privadaId, numerosArchivo],
-        )) as { id: string }[]).map((f) => f.id)
-      : [];
-    const casasAutomaticas: string[] = casas.length
-      ? ((await this.m.query(
-          'SELECT id FROM unidades WHERE privada_id = $1 AND id = ANY ($2::uuid[]) AND suspendida_desde IS NOT NULL AND pagado_hasta IS NULL ORDER BY id',
-          [this.privadaId, casas],
-        )) as { id: string }[]).map((f) => f.id)
-      : [];
     const nuevosConservados = cobrados.filter((c) => {
       const t = porNumero.get(c.numero) as PlanTag;
       return (c.pagado_hasta?.slice(0, 7) ?? null) !== t.pagadoHasta || c.estado_admin !== adminDe(t).estadoAdmin;
@@ -642,7 +626,6 @@ export class ImportacionService {
     }
 
     if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true);
-    await this.suspensionSinPagos(id, numerosArchivo, automaticos, casasAutomaticas, s.usuarioId);
 
     // 6. Historial (spec 015): al final, ordenado por tag_id y mes, sin tomar `tags` para escritura (D-4, Q-7).
     const omitidasPrevia = (imp.resultado as unknown as { resumen: Resumen }).resumen.historial?.omitidas;
@@ -653,25 +636,6 @@ export class ImportacionService {
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}) } });
     return { id, estado: 'confirmada', conteos };
-  }
-
-  /**
-   * Spec 027, en la transacción de `confirmar`, después del upsert de los TAGs y de `inicializarCasas`:
-   * - P4: a los TAGs y casas que tenían suspensión automática y ahora tienen fecha de pago (o el TAG quedó cancelado) se les quita;
-   * - R2: los TAGs del archivo que quedan sin ningún pago nacen suspendidos (o su casa, en una privada por casa). P5: los de visita y
-   *   personal especial importados no (su `sin_cobro` se corrige en otra SPEC), ni los `sin_cobro`.
-   */
-  private async suspensionSinPagos(importacionId: string, numeros: string[], automaticos: string[], casasAutomaticas: string[], usuarioId: string): Promise<void> {
-    const motivo = `La importación trae fecha de pago (importación ${importacionId})`;
-    await quitarSuspensionAutomatica(this.m, this.bitacora, this.privadaId, automaticos, usuarioId, motivo);
-    await quitarSuspensionAutomaticaCasas(this.m, this.bitacora, this.privadaId, casasAutomaticas, usuarioId, motivo);
-    if (numeros.length === 0) return;
-    const ids = ((await this.m.query(
-      `SELECT g.id FROM tags g JOIN titulares t ON t.id = g.titular_id
-       WHERE g.privada_id = $1 AND g.numero = ANY ($2) AND t.tipo NOT IN ('visita_programada', 'personal_especial') ORDER BY g.id`,
-      [this.privadaId, numeros],
-    )) as { id: string }[]).map((f) => f.id);
-    await suspenderSinPagos(this.m, this.bitacora, this.config, this.privadaId, ids, usuarioId);
   }
 
   /**

@@ -5385,16 +5385,12 @@
                 "$ref": "#/components/schemas/AdeudoPrevioDto"
               }
             ]
-          },
-          "automatica": {
-            "type": "boolean"
           }
         },
         "required": [
           "desde",
           "vigente",
-          "adeudoPrevio",
-          "automatica"
+          "adeudoPrevio"
         ]
       },
       "TagVistaDto": {
@@ -6637,9 +6633,6 @@
               "desde",
               "hasta"
             ]
-          },
-          "reactivaSuspension": {
-            "type": "boolean"
           }
         },
         "required": [
@@ -6772,9 +6765,6 @@
             "items": {
               "$ref": "#/components/schemas/TagCubiertoDto"
             }
-          },
-          "reactivaSuspension": {
-            "type": "boolean"
           }
         },
         "required": [
@@ -7261,12 +7251,6 @@
       "VistaPreviaDto": {
         "type": "object",
         "properties": {
-          "tagsNacenSuspendidos": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "renglones": {
             "type": "array",
             "items": {
@@ -7308,7 +7292,6 @@
           }
         },
         "required": [
-          "tagsNacenSuspendidos",
           "renglones",
           "tags",
           "subtotalCentavos",
@@ -7471,34 +7454,6 @@
       "TicketCreadoDto": {
         "type": "object",
         "properties": {
-          "id": {
-            "type": "string"
-          },
-          "folio": {
-            "type": "number"
-          },
-          "estado": {
-            "type": "string"
-          },
-          "tagsCreados": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TagCreadoDto"
-            }
-          },
-          "descuento": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/DescuentoTicketDto"
-              }
-            ]
-          },
-          "solicitudDescuentoId": {
-            "type": "string",
-            "nullable": true
-          },
           "renglones": {
             "type": "array",
             "items": {
@@ -7537,15 +7492,37 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "tagsCreados": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagCreadoDto"
+            }
+          },
+          "descuento": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DescuentoTicketDto"
+              }
+            ]
+          },
+          "solicitudDescuentoId": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
-          "id",
-          "folio",
-          "estado",
-          "tagsCreados",
-          "descuento",
-          "solicitudDescuentoId",
           "renglones",
           "tags",
           "subtotalCentavos",
@@ -7555,7 +7532,13 @@
           "totalSinIvaCentavos",
           "ivaBp",
           "ivaCentavos",
-          "totalCentavos"
+          "totalCentavos",
+          "id",
+          "folio",
+          "estado",
+          "tagsCreados",
+          "descuento",
+          "solicitudDescuentoId"
         ]
       },
       "TicketFilaDto": {
@@ -7706,6 +7689,45 @@
       "TicketDetalleDto": {
         "type": "object",
         "properties": {
+          "renglones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenglonVistaDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagResultadoDto"
+            }
+          },
+          "casa": {
+            "$ref": "#/components/schemas/CasaResultadoDto"
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          },
+          "ajusteCentavos": {
+            "type": "number"
+          },
+          "descuentoCentavos": {
+            "type": "number"
+          },
+          "extrasCentavos": {
+            "type": "number"
+          },
+          "totalSinIvaCentavos": {
+            "type": "number"
+          },
+          "ivaBp": {
+            "type": "number"
+          },
+          "ivaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
           "id": {
             "type": "string"
           },
@@ -7810,48 +7832,19 @@
           },
           "cargoServicioCentavos": {
             "type": "number"
-          },
-          "renglones": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RenglonVistaDto"
-            }
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TagResultadoDto"
-            }
-          },
-          "casa": {
-            "$ref": "#/components/schemas/CasaResultadoDto"
-          },
-          "subtotalCentavos": {
-            "type": "number"
-          },
-          "ajusteCentavos": {
-            "type": "number"
-          },
-          "descuentoCentavos": {
-            "type": "number"
-          },
-          "extrasCentavos": {
-            "type": "number"
-          },
-          "totalSinIvaCentavos": {
-            "type": "number"
-          },
-          "ivaBp": {
-            "type": "number"
-          },
-          "ivaCentavos": {
-            "type": "number"
-          },
-          "totalCentavos": {
-            "type": "number"
           }
         },
         "required": [
+          "renglones",
+          "tags",
+          "subtotalCentavos",
+          "ajusteCentavos",
+          "descuentoCentavos",
+          "extrasCentavos",
+          "totalSinIvaCentavos",
+          "ivaBp",
+          "ivaCentavos",
+          "totalCentavos",
           "id",
           "folio",
           "estado",
@@ -7867,17 +7860,7 @@
           "anuladoPor",
           "anuladoAutorizoPor",
           "descuento",
-          "cargoServicioCentavos",
-          "renglones",
-          "tags",
-          "subtotalCentavos",
-          "ajusteCentavos",
-          "descuentoCentavos",
-          "extrasCentavos",
-          "totalSinIvaCentavos",
-          "ivaBp",
-          "ivaCentavos",
-          "totalCentavos"
+          "cargoServicioCentavos"
         ]
       },
       "VistaPreviaTicketDto": {
