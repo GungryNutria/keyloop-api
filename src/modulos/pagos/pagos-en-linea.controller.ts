@@ -11,7 +11,9 @@ import { APagarDto, ConsultaAPagarDto, CrearPagoEnLineaDto, PagoEnLineaDto } fro
 import { BarridoPagos } from './barrido';
 import { ConfirmacionPagos } from './confirmacion.service';
 import { PagosEnLineaService } from './pagos-en-linea.service';
-import { ActivacionPagosEnLineaDto, ActivacionPagosEnLineaRespuestaDto, AlertaPagoDto, ConsultaPagosEnLineaDto, ListaPagosEnLineaDto, ResolverAlertaDto } from './pagos-panel.dto';
+import {
+  ActivacionPagosEnLineaDto, ActivacionPagosEnLineaRespuestaDto, AlertaPagoDto, ConsultaPagosEnLineaDto, DevolucionManualDto, DevolucionManualRespuestaDto, ListaPagosEnLineaDto, ResolverAlertaDto,
+} from './pagos-panel.dto';
 import { PagosPanelService } from './pagos-panel.service';
 
 /**
@@ -135,6 +137,21 @@ export class PagosPanelController {
   @ApiOkResponse({ type: AlertaPagoDto })
   resolver(@Param('id', ParseUUIDPipe) id: string, @Body() d: ResolverAlertaDto): Promise<AlertaPagoDto> {
     return this.panel.resolver(id, d.motivo);
+  }
+
+  /**
+   * Spec 025, T-3 (ADR 0008 §6, Q-4): registra la devolución manual de un SPEI (Openpay no devuelve SPEI): la oficina pidió la CLABE por
+   * teléfono (no se manda ni se guarda), transfirió y aquí registra la clave de rastreo. Supervisor y administrador (`pago.resolverAlerta`).
+   * Sin `devolucionId`, el pago `por_reembolsar` pasa a `reembolsado`; con él, esa devolución por suspensión `manual` queda `hecha`. Cierra
+   * su alerta `DEVOLUCION_MANUAL` y queda en la bitácora del pago. 404 `NO_ENCONTRADO` (no existe o es de otra privada); 409
+   * `PAGO_NO_SPEI`, `PAGO_NO_POR_REEMBOLSAR`, `DEVOLUCION_NO_MANUAL` o `DEVOLUCION_NO_PENDIENTE`.
+   */
+  @Post(':id/devolucion-manual')
+  @HttpCode(200)
+  @Permiso('pago.resolverAlerta')
+  @ApiOkResponse({ type: DevolucionManualRespuestaDto })
+  devolucionManual(@Param('id', ParseUUIDPipe) id: string, @Body() d: DevolucionManualDto): Promise<DevolucionManualRespuestaDto> {
+    return this.panel.devolucionManual(id, d);
   }
 
   /** Enciende o apaga el Pagar del portal en la privada activa (piloto; solo el administrador). Nunca corta las confirmaciones (S1). Bitácora. */

@@ -19,6 +19,17 @@ describe('anualidad y la promo del mes de regalo según el método (spec 024)', 
   });
   afterAll(() => e.cerrar());
 
+  it('spec 025, review #102 (B1-c): la caja ignora un `desde` en la anualidad y usa el inicio de la anualidad (solo el borrador en línea lo congela)', async () => {
+    const vista = async (renglon: object) => {
+      const r = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, { ...borrador(), renglones: [{ ...borrador().renglones[0], ...renglon }], metodo: 'efectivo' });
+      return [r.status, r.body.codigo, r.body.totalCentavos, r.body.renglones?.[0]?.desdeMes, r.body.renglones?.[0]?.hastaMes];
+    };
+    const sinDesde = await vista({});
+    expect(sinDesde[0]).toBe(200);
+    // Mutante B1-c (pasar `desde` también en la caja): un inicio que no sigue a lo pagado daría MES_YA_PAGADO o un hueco, o movería el año.
+    for (const desde of ['2020-01', '2031-06']) expect([desde, await vista({ desde })]).toEqual([desde, sinDesde]);
+  });
+
   it('(c) sin la promo la anualidad cobra 12 ($1,080.00) con efectivo, transferencia y tarjeta', async () => {
     expect([await previa('efectivo'), await previa('transferencia'), await previa('tarjeta')]).toEqual([[108000, 12, 0], [108000, 12, 0], [108000, 12, 0]]);
   });
