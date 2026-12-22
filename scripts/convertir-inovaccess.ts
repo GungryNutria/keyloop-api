@@ -40,6 +40,14 @@
  *   texto, decimal, negativo o mayor que 120 no entra y va a la lista de correcciones. Con celdas válidas, el pagado hasta que
  *   `pagadoHastaDesdeColumnas` saca del historial del TAG es el de su fila en `Tags` (una sola interpretación de las columnas).
  *   `--solo-historial` escribe solo esa hoja (en producción los TAGs ya están importados).
+ * - Celdas de mes (2026-12-22, `leerCeldaMeses`): un número (nativo o texto) vale ese número. Una fila con varios TAGs puede
+ *   traer "a;a;…;a" (un valor por TAG; en el R9, 1,533 de 1,534 celdas así repiten el valor): todos iguales valen a meses por
+ *   TAG, con espacios y un ; final tolerados. La cantidad de valores no siempre es la de TAGs, así que no se lee por posición.
+ *   Valores distintos ("1;2") o texto que no es número: la celda no cuenta, con advertencia y corrección (hoja, fila, mes,
+ *   motivo, TAGs; nunca el texto de la celda). Ninguna celda con dato se descarta sin rastro. Historial usa la misma lectura.
+ * - Reporte `sinPago` (obligatorio antes de cada importación): TAGs que salen con pagado hasta vacío, por hoja y motivo, más
+ *   los que salen con fecha pero con alguna celda ilegible. Si el libro trae `CARGA PANEL VIGENTE` (columna Card No.), el
+ *   reporte `cargaPanel` cruza sus tarjetas contra la plantilla. Solo conteos.
  */
 import ExcelJS from 'exceljs';
 import { createHash } from 'node:crypto';
@@ -94,8 +102,31 @@ export interface Reporte {
   filasSinPagos: number;
   /** Hoja Historial (spec 015): filas escritas, TAGs con historial, celdas que no entraron y celdas anteriores a marzo 2022. */
   historial: { filas: number; tags: number; celdasInvalidas: number; anterioresA2022: number };
+  /** Celdas de mes con dato que no se pudieron leer (no cuentan para el pagado hasta). */
+  celdasMesIlegibles: number;
+  /** TAGs de la plantilla con pagado hasta vacío, por hoja y motivo. */
+  sinPago: Record<HojaOrigen, Partial<Record<MotivoSinPago, number>>>;
+  /** TAGs con pagado hasta pero con alguna celda de mes ilegible en su fila (la fecha puede salir corta). */
+  conCeldasIlegibles: Record<HojaOrigen, number>;
+  /** Cruce con CARGA PANEL VIGENTE; null si el libro no trae esa hoja. */
+  cargaPanel: CruceCargaPanel | null;
   advertencias: Advertencia[];
   correcciones: Correccion[];
+}
+
+/** Por qué un TAG sale con pagado hasta vacío. */
+export type MotivoSinPago = 'sinMeses' | 'celdasIlegibles' | 'escolarSinCicloFin' | 'escolarCancelado';
+export type HojaOrigen = 'residentes' | 'proveedores' | 'escolares';
+
+export interface CruceCargaPanel {
+  /** Tarjetas de 8 dígitos (distintas) en la columna Card No. de CARGA PANEL VIGENTE. */
+  tarjetas: number;
+  /** Valores de la columna que no son un TAG de 8 dígitos (no se cruzan). */
+  noLeidas: number;
+  /** De las tarjetas: salen en la plantilla con pagado hasta vacío, por hoja de origen. */
+  sinPago: Record<HojaOrigen, number>;
+  /** De las tarjetas: no salen en la hoja Tags de la plantilla. */
+  noConvertidas: number;
 }
 
 export interface RangoMeses {
@@ -133,6 +164,26 @@ const NOMBRES_MES: Record<string, number> = {
   enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8,
   septiembre: 9, setiembre: 9, sept: 9, sep: 9, octubre: 10, noviembre: 11, diciembre: 12,
 };
+
+/** Lectura de una celda de mes: vacía (null), meses por TAG o ilegible con su razón (sin el texto de la celda). */
+export type LecturaMeses = null | { meses: number } | { ilegible: string };
+
+/**
+ * Celda de mes de RESIDENTES, proveedores o Historial: un número (nativo o texto) vale ese número; "a;a;…;a" con todos los
+ * valores iguales vale a meses por TAG (espacios y un ; final tolerados). Valores distintos o texto no numérico: ilegible.
+ */
+export function leerCeldaMeses(v: Valor): LecturaMeses {
+  const crudo = texto(v);
+  if (crudo === '' || esMarcadorVacio(crudo)) return null;
+  const partes = crudo.split(';').map((p) => p.trim());
+  if (partes.length > 1 && partes[partes.length - 1] === '') partes.pop();
+  const numeros = partes.map((p) => (p === '' ? NaN : Number(p)));
+  if (numeros.some((n) => !Number.isFinite(n))) return { ilegible: 'no es un número' };
+  if (numeros.some((n) => n !== numeros[0])) return { ilegible: 'trae valores distintos por TAG' };
+  if (numeros[0] === 0) return null; // "0;0" es "0" por TAG: sin pago, como la celda "0"
+  if (numeros[0] < 0) return { ilegible: 'es negativo' };
+  return { meses: numeros[0] };
+}
 
 interface Hoja {
   filas: { numero: number; v: Record<string, Valor> }[];
@@ -229,7 +280,11 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
 
   const reporte: Reporte = {
     filasLeidas: { residentes: residentes.filas.length, proveedores: proveedores.filas.length, escolares: escolares.filas.length },
-    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, correosInvalidos: 0, filasConMesesAnterior: 0, mesesDetectados: { residentes: rango(residentes), proveedores: rango(proveedores), escolares: rango(escolares) }, filasSinPagos: 0, historial: { filas: 0, tags: 0, celdasInvalidas: 0, anterioresA2022: 0 }, advertencias: [], correcciones: [],
+    titulares: 0, tags: 0, vehiculos: 0, vehiculosConMarca: 0, vehiculosMarcaInferida: 0, vehiculosModeloIgualMarca: 0, vehiculosSinIdentificar: 0, vehiculosSinPlacas: 0, calles: 0, filasSinTag: 0, tagsRepetidos: 0, telefonosInvalidos: 0, correosInvalidos: 0, filasConMesesAnterior: 0, mesesDetectados: { residentes: rango(residentes), proveedores: rango(proveedores), escolares: rango(escolares) }, filasSinPagos: 0, historial: { filas: 0, tags: 0, celdasInvalidas: 0, anterioresA2022: 0 },
+    celdasMesIlegibles: 0, sinPago: { residentes: {}, proveedores: {}, escolares: {} }, conCeldasIlegibles: { residentes: 0, proveedores: 0, escolares: 0 }, cargaPanel: null, advertencias: [], correcciones: [],
+  };
+  const contarSinPago = (origen: HojaOrigen, motivo: MotivoSinPago, n: number) => {
+    reporte.sinPago[origen][motivo] = (reporte.sinPago[origen][motivo] ?? 0) + n;
   };
   const avisar = (h: string, fila: number, motivo: string) => reporte.advertencias.push({ hoja: h, fila, motivo });
   const corregir = (h: string, fila: number, motivo: string, tag = '') => {
@@ -258,6 +313,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   const historialFilas: (string | number)[][] = [];
   const titularDe = new Map<string, string>(); // clave de agrupación -> clave externa
   const numerosVistos = new Set<string>();
+  const origenTag = new Map<string, HojaOrigen>();
   const placasVistas = new Set<string>();
   const sinPlacasEscritos = new Map<string, number>(); // titular|marca -> vehículos sin placas ya escritos
 
@@ -313,6 +369,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
       if (nombreHoja === 'RESIDENTES' && tagsDeProveedores.has(n)) { reporte.tagsRepetidos++; corregir(nombreHoja, numeroFila, 'El TAG también está en proveedores; se queda con el proveedor.', n); continue; }
       if (numerosVistos.has(n)) { reporte.tagsRepetidos++; corregir(nombreHoja, numeroFila, 'El TAG ya apareció en otra fila y se omitió.', n); continue; }
       numerosVistos.add(n);
+      origenTag.set(n, nombreHoja === 'RESIDENTES' ? 'residentes' : nombreHoja === 'proveedores' ? 'proveedores' : 'escolares');
       tagsFilas.push([n, titular, lista.length === 1 ? placas : '', pagadoHasta ?? '', estatus, lista.length === 1 ? marcaDelTag : '']);
       reporte.tags++;
       entraron.push(n);
@@ -323,10 +380,12 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
   const historialDe = (numeroFila: number, v: Record<string, Valor>, tags: string[]): [string, number][] => {
     const celdas: [string, number][] = [];
     for (const mes of residentes.meses) {
-      const crudo = texto(v[mes]);
-      if (crudo === '' || esMarcadorVacio(crudo)) continue;
-      const n = Number(crudo);
-      if (!/^\d+$/.test(crudo) || n < 1 || n > MAX_MESES_CELDA) {
+      const lectura = leerCeldaMeses(v[mes]);
+      if (lectura === null) continue;
+      // Una celda ilegible ya va a correcciones desde `mesesDe` (una sola línea por celda): aquí solo se cuenta.
+      if ('ilegible' in lectura) { reporte.historial.celdasInvalidas++; continue; }
+      const n = lectura.meses;
+      if (!Number.isInteger(n) || n < 1 || n > MAX_MESES_CELDA) {
         reporte.historial.celdasInvalidas++;
         for (const t of tags) corregir('RESIDENTES', numeroFila, `La celda de ${mes} no es un entero de 1 a ${MAX_MESES_CELDA}: no entra al historial.`, t);
         continue;
@@ -367,8 +426,31 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
       if (v.marca !== null && v.modelo === v.marca) reporte.vehiculosModeloIgualMarca++;
     }
   };
-  const mesesDe = (h: Hoja, v: Record<string, Valor>): Record<string, number> =>
-    Object.fromEntries(h.meses.map((m) => [m, Number(texto(v[m]) || 0)]).filter(([, n]) => Number.isFinite(n) && (n as number) > 0));
+  /** Meses pagados por columna (`leerCeldaMeses`), si la fila trae alguna celda con dato, y las celdas ilegibles con su razón. */
+  const mesesDe = (h: Hoja, v: Record<string, Valor>) => {
+    const pagos: Record<string, number> = {};
+    const ilegibles: { mes: string; razon: string }[] = [];
+    let conDato = 0;
+    for (const m of h.meses) {
+      const lectura = leerCeldaMeses(v[m]);
+      if (lectura === null) continue;
+      conDato++;
+      if ('meses' in lectura) pagos[m] = lectura.meses;
+      else ilegibles.push({ mes: m, razon: lectura.ilegible });
+    }
+    return { pagos, ilegibles, conDato };
+  };
+  /** Avisa y corrige cada celda ilegible (sin su texto) y cuenta los TAGs que entraron como sin pago o con celdas ilegibles. */
+  const registrarPagos = (nombreHoja: 'RESIDENTES' | 'proveedores', origen: HojaOrigen, numeroFila: number, celdaTag: string, entraron: string[], lectura: ReturnType<typeof mesesDe>, pagadoHasta: string | null) => {
+    const tags = (entraron.length > 0 ? entraron : separarTags(celdaTag)).join('/');
+    for (const { mes, razon } of lectura.ilegibles) {
+      reporte.celdasMesIlegibles++;
+      corregir(nombreHoja, numeroFila, `La celda de ${mes} ${razon}: no cuenta para el pagado hasta${nombreHoja === 'RESIDENTES' ? ' ni entra al historial' : ''}.`, tags);
+    }
+    if (entraron.length === 0) return;
+    if (pagadoHasta === null) contarSinPago(origen, lectura.conDato === 0 ? 'sinMeses' : 'celdasIlegibles', entraron.length);
+    else if (lectura.ilegibles.length > 0) reporte.conCeldasIlegibles[origen] += entraron.length;
+  };
 
   // RESIDENTES: una fila por TAG; se agrupan por nombre y teléfono.
   for (const { numero, v } of residentes.filas) {
@@ -383,11 +465,12 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
       'residente', nombre, tel ?? '', correoDe('RESIDENTES', numero, primero(v, 'correo', 'email')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), primero(v, 'tenencia'), '', '', '', '', '', '', '', '',
     ]);
     if (Number(texto(v['meses anterior']) || 0) > 0) reporte.filasConMesesAnterior++;
-    const pagos = mesesDe(residentes, v);
-    const pagadoHasta = pagadoHastaDesdeColumnas(pagos);
+    const lectura = mesesDe(residentes, v);
+    const pagadoHasta = pagadoHastaDesdeColumnas(lectura.pagos);
     if (pagadoHasta === null) reporte.filasSinPagos++;
     agregarVehiculos('RESIDENTES', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
     const entraron = agregarTags('RESIDENTES', numero, titular, primero(v, 'tag'), pagadoHasta, estatusDe('RESIDENTES', numero, primero(v, 'estatus')), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    registrarPagos('RESIDENTES', 'residentes', numero, primero(v, 'tag'), entraron, lectura, pagadoHasta);
     // Spec 015: solo los TAGs que entraron a Tags desde esta fila; los mismos conteos a cada uno.
     const celdas = entraron.length > 0 ? historialDe(numero, v, entraron) : [];
     for (const t of entraron) for (const [mes, n] of celdas) historialFilas.push([t, mes, n]);
@@ -407,10 +490,12 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const titular = nuevoTitular('P', claveAgrupacionTitular(nombre, primero(v, 'telefono')), [
       'proveedor', nombre, tel ?? '', correoDe('proveedores', numero, primero(v, 'email', 'correo')), calle, primero(v, 'edificio'), primero(v, 'depto casa', 'depto'), '', primero(v, 'gap'), factura.startsWith('con') ? 'si' : 'no', '', '', '', '', '', '',
     ]);
-    const pagadoHasta = pagadoHastaDesdeColumnas(mesesDe(proveedores, v));
+    const lectura = mesesDe(proveedores, v);
+    const pagadoHasta = pagadoHastaDesdeColumnas(lectura.pagos);
     if (pagadoHasta === null) reporte.filasSinPagos++;
     agregarVehiculos('proveedores', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
-    agregarTags('proveedores', numero, titular, primero(v, 'tag'), pagadoHasta, estatusDe('proveedores', numero, primero(v, 'estatus')), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    const entraron = agregarTags('proveedores', numero, titular, primero(v, 'tag'), pagadoHasta, estatusDe('proveedores', numero, primero(v, 'estatus')), primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    registrarPagos('proveedores', 'proveedores', numero, primero(v, 'tag'), entraron, lectura, pagadoHasta);
   }
 
   // ESCOLAR 2026: sin columnas de mes.
@@ -430,8 +515,10 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     const pagadoHasta = activo && opciones.cicloFin ? normalizarMes(opciones.cicloFin) : null;
     if (activo && !opciones.cicloFin) avisar('ESCOLAR 2026', numero, 'No se indicó --ciclo-fin: el TAG queda sin pagado hasta.');
     agregarVehiculos('ESCOLAR 2026', numero, titular, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
-    agregarTags('ESCOLAR 2026', numero, titular, primero(v, 'tag'), pagadoHasta, estatus, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    const entraron = agregarTags('ESCOLAR 2026', numero, titular, primero(v, 'tag'), pagadoHasta, estatus, primero(v, 'vehiculo s', 'vehiculos', 'vehiculo'));
+    if (pagadoHasta === null) contarSinPago('escolares', activo ? 'escolarSinCicloFin' : 'escolarCancelado', entraron.length);
   }
+  reporte.cargaPanel = cruzarCargaPanel(hoja('CARGA PANEL VIGENTE'), tagsFilas, origenTag);
 
   const usadas = new Set<string>();
   const callesFilas = [...calles.values()].sort((a, b) => a.localeCompare(b)).map((n) => [n, claveCorta(n, usadas)]);
@@ -446,6 +533,37 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
     datos[h].forEach((f) => ws.addRow(f));
   }
   return { plantilla: Buffer.from(await salida.xlsx.writeBuffer()), reporte };
+}
+
+/**
+ * Cruce con CARGA PANEL VIGENTE (lo que hoy está cargado en la pluma): de sus tarjetas, cuántas salen sin pagado hasta y
+ * cuántas no salen en la plantilla. Lee la columna Card No. (varias tarjetas por celda, separadas por ;). Solo conteos.
+ */
+function cruzarCargaPanel(ws: ExcelJS.Worksheet | undefined, tagsFilas: string[][], origenTag: Map<string, HojaOrigen>): CruceCargaPanel | null {
+  if (!ws) return null;
+  const cruce: CruceCargaPanel = { tarjetas: 0, noLeidas: 0, sinPago: { residentes: 0, proveedores: 0, escolares: 0 }, noConvertidas: 0 };
+  let cabecera = 0;
+  let columna = 0;
+  for (let n = 1; n <= Math.min(20, ws.rowCount) && !cabecera; n++) {
+    ws.getRow(n).eachCell({ includeEmpty: false }, (celda, col) => {
+      if (!columna && clave(texto(celda.value)) === 'card no') { cabecera = n; columna = col; }
+    });
+  }
+  if (!cabecera) return cruce;
+  const tarjetas = new Set<string>();
+  for (let n = cabecera + 1; n <= ws.rowCount; n++) {
+    for (const t of texto(ws.getRow(n).getCell(columna).value).split(/[;,/\s]+/).filter(Boolean)) {
+      if (/^\d{8}$/.test(t)) tarjetas.add(t);
+      else cruce.noLeidas++;
+    }
+  }
+  const pagado = new Map(tagsFilas.map((f) => [f[0], f[3]]));
+  cruce.tarjetas = tarjetas.size;
+  for (const t of tarjetas) {
+    if (!pagado.has(t)) cruce.noConvertidas++;
+    else if (pagado.get(t) === '') cruce.sinPago[origenTag.get(t) as HojaOrigen]++;
+  }
+  return cruce;
 }
 
 /** CSV con hoja, fila, motivo y TAG de lo que Aron debe corregir (sin nombres ni celulares). */
@@ -466,9 +584,14 @@ async function main(): Promise<void> {
   writeFileSync(salida, plantilla);
   const j = resto.indexOf('--lista-correcciones');
   if (j >= 0 && resto[j + 1]) writeFileSync(resto[j + 1], csvCorrecciones(reporte.correcciones));
-  const { advertencias, correcciones, ...cuentas } = reporte;
+  const { advertencias, correcciones, sinPago, conCeldasIlegibles, cargaPanel, ...cuentas } = reporte;
   console.log(`${correcciones.length} correcciones para Aron${j >= 0 ? ` (en ${resto[j + 1]})` : ' (usa --lista-correcciones <archivo.csv> para guardarlas)'}.`);
   console.log(JSON.stringify(cuentas, null, 2));
+  // Reporte obligatorio antes de importar: un TAG sin pagado hasta queda fuera de la carga a la pluma.
+  console.log('TAGs con pagado hasta vacío, por hoja y motivo:');
+  for (const [h, motivos] of Object.entries(sinPago)) console.log(`  ${h}: ${JSON.stringify(motivos)}`);
+  console.log(`TAGs con pagado hasta pero con alguna celda de mes ilegible: ${JSON.stringify(conCeldasIlegibles)}`);
+  console.log(cargaPanel ? `Cruce con CARGA PANEL VIGENTE: ${JSON.stringify(cargaPanel)}` : 'El libro no trae CARGA PANEL VIGENTE: sin cruce.');
   console.log(`${advertencias.length} advertencias (se muestran las primeras 20):`);
   for (const a of advertencias.slice(0, 20)) console.log(`  ${a.hoja} fila ${a.fila}: ${a.motivo}`);
 }
