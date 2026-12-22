@@ -71,9 +71,11 @@ export class CargaPanelService {
     const porId = new Map(titulares.map((x) => [x.id, x]));
     const nombre = (id: string) => porId.get(id)?.nombre ?? null;
 
+    const puestosAntes = anterior?.padresSuspendidos ? await this.puestosEn(anterior.generadaEn, datosNuevos.map((x) => x.titularId)) : new Map<string, string | null>();
+
     // Un TAG cancelado por reposición sale con el número del que lo reemplazó (003/REQ-27).
     const reemplazos = salenIds.length ? await this.m.find(Tag, { where: { reponeATagId: In(salenIds) }, select: { id: true, numero: true, reponeATagId: true } }) : [];
-    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: motivoEntrada(t.creadoEn, porId.get(t.titularId) as Titular, anterior), suspension: null, reemplazadoPor: null }));
+    const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: motivoEntrada(t.creadoEn, porId.get(t.titularId) as Titular, anterior, puestosAntes.get(t.titularId)), suspension: null, reemplazadoPor: null }));
     const salen: CambioCargaDto[] = datosSalen.map((t) => {
       const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       const estado = estadoConReanudacion(estadoCobranza(entrada), reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo));
@@ -86,6 +88,22 @@ export class CargaPanelService {
     });
     const porNumero = (a: CambioCargaDto, b: CambioCargaDto) => a.numero.localeCompare(b.numero);
     return { filas, tags, porOrganizacion, personasNuevas, padresSuspendidos: p.padresSuspendidos, anteriorId: anterior?.id ?? null, entran: entran.sort(porNumero), salen: salen.sort(porNumero) };
+  }
+
+  /**
+   * Spec 028: el puesto que tenían en ese momento los titulares a los que se les cambió después (los demás no aparecen): el `antes` de su
+   * primer cambio en la bitácora. Editar otros datos no cuenta.
+   */
+  private async puestosEn(momento: Date, titularIds: string[]): Promise<Map<string, string | null>> {
+    if (titularIds.length === 0) return new Map();
+    const filas: { titular_id: string; puesto: string | null }[] = await this.m.query(
+      `SELECT DISTINCT ON (entidad_id) entidad_id AS titular_id, antes->>'puesto' AS puesto FROM bitacora
+       WHERE privada_id = $1 AND entidad = 'titular' AND entidad_id = ANY ($2::text[]) AND accion IN ('editar', 'completar') AND en > $3
+         AND antes->>'puesto' IS DISTINCT FROM despues->>'puesto'
+       ORDER BY entidad_id, en, id`,
+      [this.privadaId, [...new Set(titularIds)], momento],
+    );
+    return new Map(filas.map((f) => [f.titular_id, f.puesto]));
   }
 
   /** El resumen de altas y bajas respecto a la carga anterior, antes de descargar (REQ-71). */

@@ -22,13 +22,20 @@ export function fueraPorAccesoPadres(padresSuspendidos: boolean, t: TitularPuest
   return padresSuspendidos && esPadreDeFamilia(t);
 }
 
-export type MotivoEntrada = 'nuevo' | 'pagó' | 'acceso de padres reabierto';
+export type MotivoEntrada = 'nuevo' | 'pagó' | 'acceso de padres reabierto' | 'marcado como personal escolar';
+
+export interface CargaAnterior {
+  generadaEn: Date;
+  /** El switch con el que se generó. */
+  padresSuspendidos: boolean;
+}
 
 /**
- * Por qué entra un TAG que no estaba en la carga anterior. `anterior`: nulo si no hay; `padresSuspendidos` es el switch con el que
- * se generó, así que un padre que vuelve estaba fuera por el switch (haya pagado o no mientras tanto).
+ * Por qué entra un TAG que no estaba en la carga anterior (nula si no hay). `puestoAnterior` es el puesto que tenía el titular al
+ * generarse esa carga: si entonces quedó fuera por el switch, vuelve porque se reabrió o porque lo marcaron como docente, no porque pagó.
  */
-export function motivoEntrada(tagCreadoEn: Date, titular: TitularPuesto, anterior: { generadaEn: Date; padresSuspendidos: boolean } | null): MotivoEntrada {
+export function motivoEntrada(tagCreadoEn: Date, titular: TitularPuesto, anterior: CargaAnterior | null, puestoAnterior: string | null = titular.puesto): MotivoEntrada {
   if (!anterior || tagCreadoEn > anterior.generadaEn) return 'nuevo';
-  return fueraPorAccesoPadres(anterior.padresSuspendidos, titular) ? 'acceso de padres reabierto' : 'pagó';
+  if (!fueraPorAccesoPadres(anterior.padresSuspendidos, { tipo: titular.tipo, puesto: puestoAnterior })) return 'pagó';
+  return esPadreDeFamilia(titular) ? 'acceso de padres reabierto' : 'marcado como personal escolar';
 }

@@ -168,6 +168,8 @@ export class CiclosService {
   async editar(id: string, dto: EditarCicloDto): Promise<CicloDto> {
     const m = this.contexto.manager();
     const s = this.contexto.sesion();
+    // Spec 028: si se cruza con `guardarActual`, espera y ya lo encuentra retirado (404): un retirado no cambia, por los tickets.
+    await bloquearPrivada(m, s.privadaActivaId as string);
     const actual = await m.findOneBy(CicloEscolar, { id, privadaId: s.privadaActivaId as string, retiradoEn: IsNull() });
     if (!actual) throw NO_ENCONTRADO();
     const nuevo = { nombre: dto.nombre ?? actual.nombre, inicio: dto.inicio ?? actual.inicio, fin: dto.fin ?? actual.fin };

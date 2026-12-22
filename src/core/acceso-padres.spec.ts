@@ -36,5 +36,14 @@ describe('acceso de padres de familia (spec 028)', () => {
       expect(motivoEntrada(antes, padre, { generadaEn, padresSuspendidos: false })).toBe('pagó');
       expect(motivoEntrada(antes, { tipo: 'residente', puesto: null }, { generadaEn, padresSuspendidos: true })).toBe('pagó');
     });
+
+    it('el que era padre (o sin puesto) en la carga anterior y ahora es docente vuelve por la marca; el que ya era docente, porque pagó', () => {
+      const conSwitch = { generadaEn, padresSuspendidos: true };
+      expect(motivoEntrada(antes, docente, conSwitch, null)).toBe('marcado como personal escolar');
+      expect(motivoEntrada(antes, docente, conSwitch, 'padre de familia')).toBe('marcado como personal escolar');
+      expect(motivoEntrada(antes, docente, conSwitch)).toBe('pagó');
+      expect(motivoEntrada(antes, docente, { generadaEn, padresSuspendidos: false }, null)).toBe('pagó');
+      expect(motivoEntrada(antes, padre, conSwitch, 'docente')).toBe('pagó'); // entonces no estaba fuera por el switch
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { CicloUnico1797278200000 } from '../src/db/migraciones/1797278200000-ciclo-unico';
-import { escenarioHttp, textoPdf } from './arnes';
+import { escenarioHttp, esperarBloqueo, textoPdf } from './arnes';
 
 /** Spec 028 (S9 a S11): un solo ciclo escolar por privada, con inicio y fin configurables. F1 trae 2026-2027 y 2027-2028; hoy es 2026-12-05. */
 const V = '/api/v1';
@@ -112,6 +112,33 @@ describe('ciclo escolar único (spec 028)', () => {
     expect([log.length, log[n].accion, log[n].antes]).toEqual([n + 1, 'crear', null]);
     await e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: e.ids.privadas.norte });
     expect(await actual()).toMatchObject({ inicio: '2029-07-01' }); // la otra privada no cambió
+  });
+
+  it('B1: un ticket cuya fecha no cubría ningún ciclo se reimprime idéntico aunque después se guarde uno que sí la cubre', async () => {
+    const id = await cobrar('2030-07-31', 'ciclo-3'); // el ciclo termina el 2030-07-05
+    const antesPdf = await pdf(id);
+    expect(antesPdf).toContain('Vigente hasta');
+    await guardar('2029-08-01', '2030-08-09');
+    expect(await pdf(id)).toBe(antesPdf);
+  });
+
+  it('L1: un PATCH que se cruza con el guardado lo espera y responde 404: el ciclo retirado no cambia', async () => {
+    const id = (await actual()).id as string;
+    const otra = new Client({ connectionString: e.base.urlAdmin });
+    await otra.connect();
+    try {
+      await otra.query('BEGIN');
+      await otra.query('SELECT 1 FROM privadas WHERE id = $1 FOR NO KEY UPDATE', [e.ids.privadas.norte]);
+      const patch = e.api('admin.demo').patch(`${V}/ciclos/${id}`, { nombre: 'Otro' }).then((r) => r);
+      await esperarBloqueo(db);
+      await otra.query('UPDATE ciclos_escolares SET retirado_en = clock_timestamp() WHERE id = $1', [id]);
+      await otra.query('COMMIT');
+      expect((await patch).status).toBe(404);
+    } finally {
+      await otra.end();
+    }
+    expect((await db.query('SELECT nombre FROM ciclos_escolares WHERE id = $1', [id])).rows).toEqual([{ nombre: '2029-2030' }]);
+    await guardar('2029-08-01', '2030-08-09');
   });
 
   it('migración: down y up; el down quita los retirados y regresa la regla de traslape completa', async () => {

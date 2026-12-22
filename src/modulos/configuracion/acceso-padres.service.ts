@@ -28,13 +28,13 @@ export class AccesoPadresService {
   async leer(): Promise<AccesoPadresDto> {
     const m = this.contexto.manager();
     const p = await this.privada();
-    const ultima = await m.findOne(CargaPanel, { where: { privadaId: p.id }, order: { generadaEn: 'DESC', id: 'DESC' }, select: { id: true, generadaEn: true } });
+    const ultima = await m.findOne(CargaPanel, { where: { privadaId: p.id }, order: { generadaEn: 'DESC', id: 'DESC' }, select: { id: true, padresSuspendidos: true } });
     const autor = p.padresCambioPor ? await m.findOne(Usuario, { where: { id: p.padresCambioPor }, select: { id: true, nombre: true } }) : null;
     return {
       suspendido: p.padresSuspendidos,
       cambiadoEn: p.padresCambioEn?.toISOString() ?? null,
       cambiadoPor: p.padresCambioPor ? { id: p.padresCambioPor, nombre: autor?.nombre ?? '' } : null,
-      cargaPendiente: p.padresCambioEn !== null && (!ultima || p.padresCambioEn > ultima.generadaEn),
+      cargaPendiente: p.padresSuspendidos !== (ultima?.padresSuspendidos ?? false),
       afecta: puede('panel.exportar', this.contexto.sesion().rol) ? await this.afecta(p) : null,
     };
   }

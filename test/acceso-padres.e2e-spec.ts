@@ -104,13 +104,13 @@ describe('switch de acceso de padres: carga al panel (spec 028)', () => {
     expect(await x.cobranza()).toEqual(antes);
   });
 
-  it('S7: «falta la carga» compara instantes: cambia el mismo día, después de la carga, y sigue pendiente hasta generar otra', async () => {
+  it('S7: suspender y reabrir sin generar una carga en medio no deja nada pendiente: el panel ya está así', async () => {
     expect((await x.cambiar('admin.demo', true)).body.cargaPendiente).toBe(true);
-    expect((await x.cambiar('admin.demo', false)).body.cargaPendiente).toBe(true); // también cambió después de la última carga
-    const p = await x.previa(); // la vista previa no cuenta como carga
-    expect([p.entran, p.salen, (await x.leer()).cargaPendiente]).toEqual([[], [], true]);
-    await x.generar();
-    expect((await x.leer()).cargaPendiente).toBe(false);
+    await x.previa(); // la vista previa no cuenta como carga
+    expect((await x.leer()).cargaPendiente).toBe(true);
+    expect((await x.cambiar('admin.demo', false)).body.cargaPendiente).toBe(false);
+    const p = await x.previa();
+    expect([p.entran, p.salen]).toEqual([[], []]);
   });
 
   it('S7: una carga que se cruza con el cambio lo espera, y queda aplicada y sin pendiente', async () => {
@@ -158,6 +158,25 @@ describe('switch de acceso de padres: carga al panel (spec 028)', () => {
     // Cuando paga, con el switch abierto en la carga anterior, sí dice «pagó».
     await poner('20000003', "pagado_hasta = '2027-07-01'");
     expect(x.pares((await x.generar()).entran)).toEqual([['20000003', 'pagó']]);
+  });
+
+  it('M2: con el acceso suspendido, el marcado como docente vuelve con su motivo y el historial dice el valor; el docente que solo pagó, «pagó»', async () => {
+    const poner = (numero: string, pagado: string) => x.db.query('UPDATE tags SET pagado_hasta = $3 WHERE privada_id = $1 AND numero = $2', [x.norte, numero, pagado]);
+    const editar = (clave: string, puesto: string) => x.e.api('super.norte').patch(`${V}/titulares/${x.titulares[clave]}`, { puesto });
+    await x.cambiar('admin.demo', true);
+    await poner('20000002', '2026-07-01');
+    await x.generar(); // fuera: los padres por el switch y el docente por falta de pago
+    const c = await x.e.api('caja.norte').post(`${V}/titulares/${x.titulares.nulo}/completar`, { puesto: 'docente' });
+    expect([c.status, (await editar('vence', 'docente')).status]).toEqual([200, 200]);
+    await poner('20000002', '2027-07-01');
+    // Ni editar otro dato ni reenviar el mismo puesto es marcarlo.
+    expect((await x.e.api('super.norte').patch(`${V}/titulares/${x.titulares.docente}`, { comentarios: 'Otro dato' })).status).toBe(200);
+    expect((await editar('docente', 'docente')).status).toBe(200);
+    const carga = await x.generar();
+    expect(x.pares(carga.entran)).toEqual([['20000001', 'marcado como personal escolar'], ['20000002', 'pagó'], ['20000003', 'marcado como personal escolar']]);
+    const frases = async (clave: string) => (await x.e.api('super.norte').get(`${V}/titulares/${x.titulares[clave]}/historial`)).body.items.map((i: { frase: string }) => i.frase);
+    expect(await frases('nulo')).toContain('Dato completado: puesto (Personal escolar)');
+    expect(await frases('vence')).toContain('Cambio de datos: puesto (Personal escolar)');
   });
 });
 

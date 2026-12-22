@@ -170,7 +170,10 @@ export class AccesoPadresDto {
   /** Instante del último cambio (ISO); con `suspendido`, desde cuándo lo está. Nulo si nunca se ha cambiado. */
   cambiadoEn!: string | null;
   cambiadoPor!: AutorAccesoPadresDto | null;
-  /** «Falta generar la carga»: el switch cambió después de la última carga generada (se comparan los instantes) o no hay ninguna. */
+  /**
+   * «Falta generar la carga»: el switch no está como en la última carga generada (sin cargas, si está suspendido). Suspender y
+   * reabrir sin generar una en medio no deja nada pendiente.
+   */
   cargaPendiente!: boolean;
   /** Nulo para quien no ve la carga al panel (el cajero). */
   afecta!: AfectaAccesoPadresDto | null;

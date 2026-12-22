@@ -28,7 +28,11 @@ export class CicloUnico1797278200000 implements MigrationInterface {
     await parcharCopia(q, COPIA, COPIA_VIGENTES);
   }
 
-  /** Los retirados que ningún ticket referencia por id se borran. Si alguno referenciado se traslapa, el `ADD CONSTRAINT` falla a la vista. */
+  /**
+   * Los retirados que ningún ticket referencia por id se borran. Si alguno referenciado se traslapa, el `ADD CONSTRAINT` falla a la vista.
+   * Ojo: tras un rollback cambian reimpresiones. La web no manda `cicloId`, así que un ticket cobrado con un ciclo ya retirado lo buscaba
+   * por su «Vigente hasta»: al borrarse, su PDF sale sin el nombre del ciclo (o con el de otro que contenga la fecha).
+   */
   public async down(q: QueryRunner): Promise<void> {
     await parcharCopia(q, COPIA_VIGENTES, COPIA);
     // El dueño no tiene política: con FORCE no vería ninguna fila.
