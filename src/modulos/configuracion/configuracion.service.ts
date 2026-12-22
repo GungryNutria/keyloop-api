@@ -115,19 +115,9 @@ export class ConfiguracionService {
       // Spec 019: `inicializarCasas`/`espejarCasa` copian la suspensión de la casa (nula) a los TAGs cubiertos y borrarían la de cada
       // TAG sin aplicar `pagadoHastaAlReanudar`: con TAGs suspendidos no se cambia a por casa (se reanudan antes).
       if (dto.modalidadCobro === 'por_unidad') {
-        // Spec 027: los automáticos (sin ningún pago) no se reanudan: se cobran en la caja o se cancelan.
-        const [{ n, automaticos }]: { n: number; automaticos: number }[] = await m.query(
-          'SELECT count(*)::int AS n, (count(*) FILTER (WHERE pagado_hasta IS NULL))::int AS automaticos FROM tags WHERE privada_id = $1 AND suspendido_desde IS NOT NULL', [actual.id],
-        );
+        const [{ n }]: { n: number }[] = await m.query('SELECT count(*)::int AS n FROM tags WHERE privada_id = $1 AND suspendido_desde IS NOT NULL', [actual.id]);
         if (n > 0) {
-          const manuales = n - automaticos;
-          const partes = [
-            ...(manuales > 0 ? [`${manuales} suspendido(s) a mano: reanúdalos`] : []),
-            ...(automaticos > 0 ? [`${automaticos} suspendido(s) por no tener pagos: cóbralos o cancélalos`] : []),
-          ];
-          throw new ErrorApi(422, 'HAY_TAGS_SUSPENDIDOS', `Hay ${n} TAG(s) suspendidos (${partes.join('; ')}) antes de cambiar al cobro por casa.`, {
-            detalles: { tagsSuspendidos: n, automaticos },
-          });
+          throw new ErrorApi(422, 'HAY_TAGS_SUSPENDIDOS', `Hay ${n} TAG(s) suspendidos: reanúdalos antes de cambiar al cobro por casa.`, { detalles: { tagsSuspendidos: n } });
         }
       }
       const unidades = await bloquearUnidades(m, actual.id);

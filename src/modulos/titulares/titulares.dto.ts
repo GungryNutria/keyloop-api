@@ -170,11 +170,6 @@ export class SuspendidoDto {
   vigente!: boolean;
   /** Lo que debía al suspenderse (de pagado hasta + 1 al periodo anterior a `desde`): se conserva al reanudar; nulo si nada. */
   adeudoPrevio!: AdeudoPrevioDto | null;
-  /**
-   * Spec 027: suspensión automática (sin ningún pago registrado). No se reanuda («Reanudar» da 422 `REACTIVAR_COBRANDO`): se quita
-   * con el ticket que cobra el mes en curso, que la caja propone.
-   */
-  automatica!: boolean;
 }
 
 export class TagVistaDto {

@@ -199,7 +199,7 @@ describe('suspender y reanudar un TAG (spec 019, privada por TAG)', () => {
   it('B1: con TAGs suspendidos no se cambia a cobro por casa (422 HAY_TAGS_SUSPENDIDOS) y la modalidad no cambia', async () => {
     expect((await x.estado('super.norte', x.tag('10000003'), { accion: 'suspender', motivo: 'Otra vez' })).status).toBe(200);
     const r = await x.e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' });
-    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([422, 'HAY_TAGS_SUSPENDIDOS', { tagsSuspendidos: 1, automaticos: 0 }]);
+    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([422, 'HAY_TAGS_SUSPENDIDOS', { tagsSuspendidos: 1 }]);
     expect((await x.db.query('SELECT modalidad_cobro FROM privadas WHERE id = $1', [x.e.ids.privadas.norte])).rows[0].modalidad_cobro).toBe('por_tag');
     expect(await x.fila('10000003')).toMatchObject({ s: '2026-12' });
     // discriminante: al reanudarlo, el cambio sí procede
