@@ -290,4 +290,26 @@ describe('spec 027: suspensión automática sin pagos (por casa, P2)', () => {
     expect(await casaDe(c2)).toEqual({ s: H, pagado_hasta: null });
     expect(await x.tag('10000010')).toMatchObject({ suspendido: H, pagado: null });
   });
+
+  it('P4 (d2): la importación con fecha de pago le quita la suspensión automática a la casa; (e) una casa sin TAGs cubiertos no se suspende', async () => {
+    const calleId = (await x.db.query("SELECT id FROM calles WHERE privada_id = $1 AND clave_corta = 'UNO'", [x.e.ids.privadas.norte])).rows[0].id;
+    const vacia = await x.e.api('admin.demo').post(`${V}/unidades`, { calleId, edificio: 'C', interior: '399' });
+    expect(vacia.status).toBe(201);
+    const casaDe = async (interior: string) =>
+      (await x.db.query("SELECT id, to_char(suspendida_desde, 'YYYY-MM') AS s, to_char(pagado_hasta, 'YYYY-MM') AS p FROM unidades WHERE privada_id = $1 AND interior = $2", [x.e.ids.privadas.norte, interior])).rows[0];
+    const titulares: Fila[] = [['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia'], ['R-28', 'residente', 'Residente 028', '8710000274', 'Calle Uno', '', '928', 'propietario']];
+
+    await x.importar({ Titulares: titulares, Tags: [['numero', 'titular', 'pagado_hasta'], ['30000040', 'R-28', '']] });
+    const antes = await casaDe('928');
+    expect([antes.s, antes.p]).toEqual([H, null]);
+    expect(await casaDe('399')).toMatchObject({ s: null, p: null }); // sin TAGs cubiertos: ni cuenta en el conteo ni se suspende
+
+    await x.importar({ Titulares: titulares, Tags: [['numero', 'titular', 'pagado_hasta'], ['30000040', 'R-28', '2026-12']] });
+    expect(await casaDe('928')).toMatchObject({ s: null, p: H });
+    expect(await x.tag('30000040')).toMatchObject({ suspendido: null, pagado: H });
+    const ultima = (await x.bitacora('unidad', antes.id)).pop();
+    expect(ultima).toMatchObject({ accion: 'reanudar', usuario_id: x.e.ids.usuarios['admin.demo'], despues: { suspendidaDesde: null, pagadoHasta: H, automatica: true } });
+    expect(ultima?.motivo).toContain('La importación trae fecha de pago');
+    expect(await casaDe('399')).toMatchObject({ s: null, p: null });
+  });
 });
