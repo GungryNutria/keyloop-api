@@ -2,6 +2,7 @@ import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { ConversionTipo1797274900000 } from '../src/db/migraciones/1797274900000-conversion-tipo';
 import { escenarioHttp } from './arnes';
+import { pendientesSinPagos } from './conteo-sin-pagos';
 
 /** Cambio de tipo del titular (spec 005: R-1 a R-8, R-11; AC-1 a AC-8, AC-13 a AC-15). Hoy es 2026-12-05 (`KEYLOOP_HOY`), gracia 1. */
 describe('conversión de tipo del titular (spec 005)', () => {
@@ -16,6 +17,9 @@ describe('conversión de tipo del titular (spec 005)', () => {
   afterAll(async () => {
     await db.end();
     await e.cerrar();
+  });
+  afterEach(async () => {
+    expect(await pendientesSinPagos(e.base.urlAdmin)).toBe(0); // spec 027 (AC-9)
   });
 
   type TagVista = Record<string, unknown> & { id: string; numero: string };

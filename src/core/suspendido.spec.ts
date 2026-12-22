@@ -1,7 +1,9 @@
 import { pagadoHastaAlReanudar } from './conversion';
 import { entraEnCarga } from './estado-cobranza';
 import { diferenciaMeses } from './meses';
-import { adeudoAlSuspender, estadoConReanudacion, reanudadoVigente, rechazoSuspension, suspendidoVigente, suspensionConReanudacion, tieneAdeudo, vistaSuspendido } from './suspendido';
+import {
+  adeudoAlSuspender, estadoConReanudacion, naceSuspendido, reanudadoVigente, rechazoSuspension, suspendidoVigente, suspensionAutomatica, suspensionConReanudacion, tieneAdeudo, vistaSuspendido,
+} from './suspendido';
 import { estadoCobranza } from './estado-cobranza';
 
 describe('suspender y reanudar (spec 019)', () => {
@@ -65,7 +67,19 @@ describe('suspender y reanudar (spec 019)', () => {
 
   it('vistaSuspendido', () => {
     expect(vistaSuspendido(null, '2026-05', '2026-12-18', 1)).toBeNull();
-    expect(vistaSuspendido('2026-12-01', '2026-10-01', '2026-12-18', 1)).toEqual({ desde: '2026-12', vigente: true, adeudoPrevio: { desde: '2026-11', hasta: '2026-11', meses: 1 } });
+    expect(vistaSuspendido('2026-12-01', '2026-10-01', '2026-12-18', 1)).toEqual({ desde: '2026-12', vigente: true, adeudoPrevio: { desde: '2026-11', hasta: '2026-11', meses: 1 }, automatica: false });
+    // Spec 027: sin ningún pago registrado es la suspensión automática.
+    expect(vistaSuspendido('2026-12-01', null, '2026-12-18', 1)).toEqual({ desde: '2026-12', vigente: true, adeudoPrevio: null, automatica: true });
+  });
+
+  it('spec 027: suspensión automática = suspendido sin pagos; nace suspendido el TAG activo, con cobro, sin pagos ni suspensión', () => {
+    expect([suspensionAutomatica('2026-12-01', null), suspensionAutomatica('2026-12', '2026-11'), suspensionAutomatica(null, null)]).toEqual([true, false, false]);
+    const t = { estadoAdmin: 'activo', sinCobro: false, pagadoHasta: null, suspendidoDesde: null };
+    expect(naceSuspendido(t)).toBe(true);
+    expect([
+      naceSuspendido({ ...t, estadoAdmin: 'cancelado' }), naceSuspendido({ ...t, estadoAdmin: 'pendiente_activar' }), naceSuspendido({ ...t, sinCobro: true }),
+      naceSuspendido({ ...t, pagadoHasta: '2026-11' }), naceSuspendido({ ...t, suspendidoDesde: '2026-12' }),
+    ]).toEqual([false, false, false, false, false]);
   });
 
   describe('rechazoSuspension', () => {
@@ -89,7 +103,8 @@ describe('suspender y reanudar (spec 019)', () => {
       expect(rechazoSuspension({ ...base, pagadoHasta: '2026-11' })).toBeNull();
       expect(rechazoSuspension({ ...base, pagadoHasta: '2027-04' })).toBeNull();
       // reanudar no revisa el adeudo
-      expect(rechazoSuspension({ ...base, accion: 'reanudar', desdeActual: '2026-12-01', pagadoHasta: null })).toBeNull();
+      // (spec 027: con P nulo la suspensión es automática y no se reanuda: ver abajo)
+      expect(rechazoSuspension({ ...base, accion: 'reanudar', desdeActual: '2026-12-01', pagadoHasta: '2026-05-01' })).toBeNull();
       expect([tieneAdeudo('2026-10-01', '2026-12', 'SUSPENDER'), tieneAdeudo('2026-11-01', '2026-12', 'MOROSO'), tieneAdeudo('2026-12', '2027-01', 'AVISAR')]).toEqual([true, false, false]);
     });
 
@@ -105,6 +120,12 @@ describe('suspender y reanudar (spec 019)', () => {
     it('transiciones inválidas', () => {
       expect(rechazoSuspension({ ...base, desdeActual: '2026-12-01' })?.codigo).toBe('TRANSICION_INVALIDA');
       expect(rechazoSuspension({ ...base, accion: 'reanudar' })?.codigo).toBe('TRANSICION_INVALIDA');
+    });
+
+    it('spec 027 (P1): la suspensión automática no se reanuda (se reactiva cobrando); la manual sí', () => {
+      const reanudar = { ...base, accion: 'reanudar' as const, desdeActual: '2026-12-01' };
+      expect(rechazoSuspension({ ...reanudar, pagadoHasta: null })).toEqual(expect.objectContaining({ estado: 422, codigo: 'REACTIVAR_COBRANDO' }));
+      expect(rechazoSuspension(reanudar)).toBeNull();
     });
   });
 

@@ -4,7 +4,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsultado, type PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
 import {
-  ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, frenoLibre, importeDelPago, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
+  aDevolverSpei, ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, formaDevolucion, frenoLibre, importeDelPago, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
   tocaRetenido, urlDePagoValida, varianteContracargo, varianteDevolucion,
 } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -114,6 +114,12 @@ export class ConfirmacionPagos {
     const a = await this.db.comoPasarela(ctx, async (m): Promise<PagoAConfirmar | 'sin_cambio' | 'en_espera'> => {
       const p = await this.db.paraConfirmar(m, u.pagoId);
       if (!p || !porConfirmar(p, origen, evento)) return 'sin_cambio';
+      // Spec 025 (ADR 0008 §6): Openpay no devuelve un SPEI; un SPEI `por_reembolsar` espera la devolución manual de la oficina, sin /refund
+      // ni GET. T-3: si le falta su alerta `DEVOLUCION_MANUAL` (lo dejó así una api anterior o la T-2), el barrido la crea.
+      if (p.estado === 'por_reembolsar' && p.medio === 'spei') {
+        if (await this.db.alertar(m, alertaDevolucionManual(ctx, p, p.cargoId))) this.log.error(`ALERTA pago ${p.id}: SPEI por devolver a mano.`);
+        return 'en_espera';
+      }
       // B2 (review #92): el reintento de un reembolso se decide aquí, bajo el FOR UPDATE y con la hora de la base, nunca con la foto del
       // listado del barrido: quien pasó el pago a `por_reembolsar` puede tener su /refund en vuelo, y la espera lo cubre.
       if (p.estado === 'por_reembolsar' && !tocaReembolso(p.reembolsoIntentos, p.actualizadoEn, p.ahora)) return 'en_espera';
@@ -202,12 +208,12 @@ export class ConfirmacionPagos {
           const ticket = await this.contexto.ejecutarAutorSistema(m, { ...ctx, autor: 'pasarela' }, () =>
             this.cobro.crear({ ...borrador, totalEsperadoCentavos: p.totalCentavos, referencia: cargo.id, cargoServicioCentavos: p.cargoServicioCentavos } as TicketACrear, `en_linea:${id}`),
           );
-          await this.db.pasar(m, id, 'cobrado', { ticketId: ticket.id, autorizacion: cargo.autorizacion, pagadoEn: cargo.pagadoEn });
+          await this.db.pasar(m, id, 'cobrado', { ticketId: ticket.id, autorizacion: cargo.autorizacion, pagadoEn: cargo.pagadoEn, ...recibido(p.medio, cargo) });
           await bitacora('aplicar', { ticketId: ticket.id, folio: ticket.folio, totalCentavos: p.totalCentavos, ...(p.cargoServicioCentavos > 0 ? { cargoServicioCentavos: p.cargoServicioCentavos } : {}), cargoId: cargo.id });
           return { estado: 'aplicado' };
         }
         case 'no_aplica': {
-          await this.db.pasar(m, id, 'no_aplica', { motivo: d.motivo });
+          const pago = await this.db.pasar(m, id, 'no_aplica', { motivo: d.motivo, ...recibido(p.medio, cargo) });
           await bitacora('no_aplica', {
             motivo: d.motivo, totalCentavos: p.totalCentavos, ...(p.cargoServicioCentavos > 0 ? { cargoServicioCentavos: p.cargoServicioCentavos } : {}), cargoId: cargo.id,
             ...(cargo.importeCentavos !== importeDelPago(p) ? { cobradoCentavos: cargo.importeCentavos } : {}),
@@ -219,6 +225,13 @@ export class ConfirmacionPagos {
               ...ctx, pagoId: id, tipo: d.motivo as 'MONTO_DISTINTO' | 'CARGO_DISTINTO',
               detalle: { cargoId: cargo.id, medio: p.medio, totalCentavos: p.totalCentavos, importeCentavos: importeDelPago(p), cobradoCentavos: cargo.importeCentavos, moneda: cargo.moneda, metodo: cargo.metodo },
             });
+          }
+          if (p.medio === 'spei') {
+            // Spec 025 (ADR 0008 §6): Openpay no devuelve un SPEI (un monto distinto, un pago que ya no aplica, una transferencia a una
+            // referencia cancelada o vencida que ya no procede): sin /refund, queda `por_reembolsar` con la alerta `DEVOLUCION_MANUAL` (T-3).
+            this.log.error(`ALERTA pago ${id}: el SPEI ${cargo.id} no se aplica (${d.motivo}); se devuelve a mano.`);
+            await this.db.alertar(m, alertaDevolucionManual(ctx, pago, cargo.id));
+            return { estado: 'por_reembolsar' };
           }
           // N2: se reembolsa el cargo guardado en el pago (ya adjunto en este mismo tramo si no lo tenía).
           return { estado: 'por_reembolsar', reembolsar: p.cargoId ?? cargo.id };
@@ -309,7 +322,8 @@ export class ConfirmacionPagos {
     // (A)
     const a = await this.db.comoPasarela(ctx, async (m): Promise<DevolucionADevolver | 'sin_cambio' | 'en_espera'> => {
       const d = await this.db.paraDevolver(m, u.devolucionId);
-      if (d?.estado !== 'pendiente' || !d.cargoId) return 'sin_cambio';
+      // Spec 025, T-3 (M7): una devolución `manual` o de un cargo que no es con tarjeta (SPEI) nunca va al /refund: la registra la oficina.
+      if (d?.estado !== 'pendiente' || !d.cargoId || d.forma === 'manual' || formaDevolucion(d.medio) === 'manual') return 'sin_cambio';
       if (d.ahora.getTime() - d.estadoDesde.getTime() > ALERTAS_PAGO.sinConciliarHoras * 3_600_000) {
         if (await alertar(m, d, { tipo: 'SIN_CONCILIAR', variante: varianteDevolucion(d.id) }, { desde: d.estadoDesde.toISOString() })) {
           this.log.error(`ALERTA devolución ${d.id}: lleva más de ${ALERTAS_PAGO.sinConciliarHoras} h pendiente; revisión manual.`);
@@ -417,6 +431,29 @@ export class ConfirmacionPagos {
       return 'reembolsado';
     });
   }
+}
+
+/** Spec 025, T-3: lo que llegó de un cargo SPEI (para la devolución manual); con tarjeta, nada. */
+function recibido(medio: PagoAConfirmar['medio'], cargo: CargoConsultado): { recibidoCentavos?: number } {
+  return medio === 'spei' && cargo.importeCentavos !== null ? { recibidoCentavos: cargo.importeCentavos } : {};
+}
+
+/**
+ * Spec 025, T-3 (ADR 0008 §6): la alerta `DEVOLUCION_MANUAL` de un SPEI `por_reembolsar` (variante vacía: el pago entero), con lo que la
+ * oficina necesita para devolverlo: el motivo, lo que llegó y lo que hay que devolver (`aDevolverSpei`). Sin datos personales.
+ */
+export function alertaDevolucionManual(
+  ctx: { empresaId: string; privadaId: string },
+  p: Pick<PagoAConfirmar, 'id' | 'medio' | 'estado' | 'motivo' | 'totalCentavos' | 'cargoServicioCentavos' | 'recibidoCentavos'>,
+  cargoId: string | null,
+): NuevaAlerta {
+  return {
+    ...ctx, pagoId: p.id, tipo: 'DEVOLUCION_MANUAL',
+    detalle: {
+      cargoId, motivo: p.motivo ?? null, totalCentavos: p.totalCentavos, importeCentavos: importeDelPago(p), recibidoCentavos: p.recibidoCentavos ?? null,
+      aDevolverCentavos: aDevolverSpei({ ...p, motivo: p.motivo ?? null, recibidoCentavos: p.recibidoCentavos ?? null }),
+    },
+  };
 }
 
 /**

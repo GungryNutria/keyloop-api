@@ -105,7 +105,7 @@ export function excedeLimite(enHora: number, enDia: number): boolean {
  */
 export const TOPES_PAGO: Record<MedioPago, { porPago: number; porDiaPrivada: number }> = {
   tarjeta: { porPago: 500_000, porDiaPrivada: 2_000_000 },
-  spei: { porPago: 1_500_000, porDiaPrivada: 6_000_000 },
+  spei: { porPago: 3_000_000, porDiaPrivada: 12_000_000 }, // spec 025, T-2 (Chief, mockups T-6): antes $15,000.00 y $60,000.00
 };
 
 /** S18: ¿el pago pasa el tope por pago de su medio? `importeCentavos`: cuotas + cargo. Justo en el tope, no. */
@@ -240,13 +240,15 @@ const MOTIVOS_PROPIOS = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSADO_FUERA'
 
 /**
  * T-2b: por qué un pago no se aplicó, como código legible para el residente, a partir de `pagos_en_linea.motivo` (interno). Solo en
- * `por_reembolsar`, `reembolsado` y `rechazado`; nulo en los demás estados o sin motivo:
+ * `por_reembolsar`, `reembolsado` y `rechazado` (y `CANCELADO` en un `expirado`, spec 025 T-2); nulo en los demás estados o sin motivo:
  * - `PAGO_YA_NO_APLICA:<codigo>` (el cobro ya no aplicaba al confirmar) → `<codigo>` (`MES_YA_PAGADO`, `TOTAL_CAMBIO`, `TAG_SUSPENDIDO`…);
  * - `MONTO_DISTINTO`, `CARGO_DISTINTO`, `REEMBOLSADO_FUERA`, `SIN_CARGO` y `TICKET_ANULADO` (T-4, Q4: la oficina anuló su ticket) → el mismo;
  * - `PASARELA:<detalle>` (Openpay o el banco no cobraron) → `PAGO_RECHAZADO`, sin el detalle técnico;
  * - cualquier otro → `OTRO`.
  */
 export function motivoLegible(estado: EstadoPago, motivo: string | null): string | null {
+  // Spec 025, T-2 (Q2-A): la referencia que canceló el residente.
+  if (estado === 'expirado' && motivo === 'CANCELADO') return 'CANCELADO';
   if (motivo === null || !['por_reembolsar', 'reembolsado', 'rechazado'].includes(estado)) return null;
   const conflicto = /^PAGO_YA_NO_APLICA:([A-Z][A-Z0-9_]{0,59})$/.exec(motivo);
   if (conflicto) return conflicto[1];
@@ -267,11 +269,17 @@ export function motivoLegible(estado: EstadoPago, motivo: string | null): string
  *   (fuera de la ventana del barrido o con el reembolso atorado): revisión manual;
  * - `ATORADO` (N3): el barrido no pudo conciliar el pago por un error que no es de negocio (la base, un bug): el dinero puede estar cobrado
  *   sin ticket ni reembolso;
- * - `TICKET_ANULADO` (Q4): la oficina anuló el ticket de un pago en línea y el pago pasó a reembolsarse.
+ * - `TICKET_ANULADO` (Q4): la oficina anuló el ticket de un pago en línea y el pago pasó a reembolsarse;
+ * - `DEVOLUCION_MANUAL` (spec 025, T-3; ADR 0008 §6): dinero SPEI que hay que devolver a mano (Openpay no devuelve SPEI). Variante vacía:
+ *   el pago entero `por_reembolsar` (`MONTO_DISTINTO`, `PAGO_YA_NO_APLICA`, `TICKET_ANULADO`, la llegada tras cancelar o vencer);
+ *   `devolucion:<id>`: una devolución por suspensión (019) sobre un cargo SPEI. Se cierra al registrar la devolución con su clave de rastreo.
  * Cada alerta se crea una sola vez por pago, tipo y variante, y la cierra a mano un supervisor o administrador, con motivo.
  */
-export type TipoAlertaPago = 'MONTO_DISTINTO' | 'CARGO_DISTINTO' | 'REEMBOLSO_FALLIDO' | 'REEMBOLSADO_FUERA' | 'CONTRACARGO' | 'SIN_CONCILIAR' | 'ATORADO' | 'TICKET_ANULADO';
-export const TIPOS_ALERTA_PAGO: readonly TipoAlertaPago[] = ['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSO_FALLIDO', 'REEMBOLSADO_FUERA', 'CONTRACARGO', 'SIN_CONCILIAR', 'ATORADO', 'TICKET_ANULADO'];
+export type TipoAlertaPago =
+  | 'MONTO_DISTINTO' | 'CARGO_DISTINTO' | 'REEMBOLSO_FALLIDO' | 'REEMBOLSADO_FUERA' | 'CONTRACARGO' | 'SIN_CONCILIAR' | 'ATORADO' | 'TICKET_ANULADO' | 'DEVOLUCION_MANUAL';
+export const TIPOS_ALERTA_PAGO: readonly TipoAlertaPago[] = [
+  'MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSO_FALLIDO', 'REEMBOLSADO_FUERA', 'CONTRACARGO', 'SIN_CONCILIAR', 'ATORADO', 'TICKET_ANULADO', 'DEVOLUCION_MANUAL',
+];
 
 /** Umbrales de las alertas (S19, T-4): el barrido corre cada 15 min, así que 45 sin corrida son tres corridas perdidas. */
 export const ALERTAS_PAGO = { sinConciliarHoras: 48, latidoMaxMin: 45, retenidoHoras: 24 } as const;
@@ -414,4 +422,39 @@ export function decidirDevolucion(
   if (visto === d.hechasCentavos) return { tipo: 'reembolsar' };
   if (visto === d.hechasCentavos + d.montoCentavos && !d.otrasPendientes) return { tipo: 'hecha' };
   return fuera;
+}
+
+/**
+ * Spec 025, T-3 (ADR 0008 §6): cómo sale una devolución por suspensión (`pagos_en_linea_devoluciones.forma`). `openpay`: el barrido hace el
+ * `/refund` parcial a la tarjeta (019). `manual`: un cargo SPEI (Openpay no devuelve SPEI); la oficina transfiere y registra la clave de
+ * rastreo. La decide la base al insertar, por el medio del pago.
+ */
+export type FormaDevolucion = 'openpay' | 'manual';
+export const FORMAS_DEVOLUCION: readonly FormaDevolucion[] = ['openpay', 'manual'];
+
+/**
+ * La forma de devolver lo de un pago de ese medio, como el trigger `pagos_en_linea_devoluciones_forma`: falla cerrado, solo la tarjeta va
+ * a Openpay; SPEI (o cualquier otro medio) a mano. La usa el barrido (`devolver()`) como segunda guarda, diga lo que diga la fila.
+ */
+export function formaDevolucion(medio: MedioPago | string): FormaDevolucion {
+  return medio === 'tarjeta' ? 'openpay' : 'manual';
+}
+
+/** Q-4 de los mockups 025: la clave de rastreo de la transferencia de la devolución manual (alfanumérica, de 1 a 30). */
+export const CLAVE_RASTREO = /^[A-Za-z0-9]{1,30}$/;
+
+/**
+ * Spec 025, T-3 (ADR 0008 §6, T-0 «reglas de los $6»): cuánto se le devuelve a mano al residente de un pago SPEI que no se aplicó
+ * (`por_reembolsar` o ya `reembolsado`), en centavos:
+ * - `MONTO_DISTINTO` / `CARGO_DISTINTO`: lo que llegó (`recibidoCentavos`; nulo si no se sabe): no corresponde al pago, se devuelve tal cual;
+ * - cualquier otro motivo (`PAGO_YA_NO_APLICA:<codigo>`, `TICKET_ANULADO`, la llegada tras cancelar o vencer que ya no procede): el importe
+ *   (total + el cargo de $6), porque la causa no es del residente.
+ * Nulo con tarjeta (la devuelve Openpay) o en otro estado. La devolución por suspensión no pasa por aquí: es lo aprobado, sin los $6.
+ */
+export function aDevolverSpei(p: { medio: MedioPago; estado: EstadoPago; motivo: string | null; totalCentavos: number; cargoServicioCentavos: number; recibidoCentavos: number | null }): number | null {
+  if (p.medio !== 'spei' || (p.estado !== 'por_reembolsar' && p.estado !== 'reembolsado')) return null;
+  if (p.motivo === 'MONTO_DISTINTO' || p.motivo === 'CARGO_DISTINTO') return p.recibidoCentavos;
+  // Un SPEI que Openpay marcó reembolsado fuera de keyloop no se devuelve a mano.
+  if (p.motivo === 'REEMBOLSADO_FUERA') return null;
+  return importeDelPago(p);
 }

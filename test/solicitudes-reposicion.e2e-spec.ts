@@ -32,7 +32,8 @@ describe('sin PENDIENTE DE ACTIVAR ni solicitudes de activación (003, AC-26, RE
     await cobrar('caja.norte', { titularId: maria, renglones: [], extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000002'], numeroNuevo: '10000777' }] } }, 15000);
     await cobrar('super.norte', { titularId: ana, renglones: [], extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000003'], numeroNuevo: '10000778' }] } }, 15000);
     await cobrar('admin.demo', { titularId: jose, renglones: [], extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000004'], numeroNuevo: '10000779' }] } }, 15000);
-    await cobrar('caja.norte', { titularId: maria, alta: { tags: [{ numero: '10000888' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } }, 29000);
+    // Spec 026: María debe vencidos (10000777 hereda sep de 10000002) y no da de alta otro TAG sin pagarlos; el TAG nuevo va a Ana.
+    await cobrar('caja.norte', { titularId: ana, alta: { tags: [{ numero: '10000888' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } }, 29000);
     await cobrar('caja.norte', {
       alta: { titular: { tipo: 'proveedor', nombre: 'Proveedor Con Tag', celular: '8710000080', razonSocial: 'PCT SA' }, tags: [{ numero: '10000900' }] },
       renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 },

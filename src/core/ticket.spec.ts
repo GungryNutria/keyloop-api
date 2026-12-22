@@ -100,6 +100,23 @@ describe('ticket', () => {
     }
   });
 
+  it('spec 025, T-2 (review #102, B1): la anualidad en línea con su inicio congelado no se corre al año siguiente si otro pago ya la cubrió', () => {
+    const enLinea: ContextoCobro = { ...ctx, metodosActivos: ['en_linea'] };
+    const anual = (t: typeof maria1, desde?: string, previa?: { desde: string; meses: number }) =>
+      calcularTicket({ metodo: 'en_linea', renglones: [...(previa ? [{ esquema: 'mensual' as const, tag: t, ...previa }] : []), { esquema: 'anual', tag: t, ...(desde ? { desde } : {}) }] }, enLinea);
+    // Como se congeló: dic-26..nov-27.
+    expect(anual(maria1, '2026-12').renglones.map((x) => [x.tipo, x.desdeMes, x.hastaMes, x.importeCentavos])).toEqual([['anual', '2026-12', '2027-11', 108000]]);
+    // Otro pago (la referencia B, o la caja) ya la cubrió: sin el inicio congelado, la misma transferencia compraba dic-27..nov-28.
+    const cubierto = tag('10000001', 'maria', 'residente', '2027-11');
+    expect(anual(cubierto).renglones.map((x) => [x.desdeMes, x.hastaMes])).toEqual([['2027-12', '2028-11']]);
+    expect(codigo(() => anual(cubierto, '2026-12'))).toBe('MES_YA_PAGADO');
+    // Mensualidad → anualidad: alguien pagó dic con mensualidad; la anualidad de dic ya no aplica.
+    expect(codigo(() => anual(tag('10000001', 'maria', 'residente', '2026-12'), '2026-12'))).toBe('MES_YA_PAGADO');
+    // Con sus vencidas: sigue a ellas (oct-nov + dic-26..nov-27); un hueco es ESQUEMA_INVALIDO.
+    expect(anual(maria2, '2026-12', { desde: '2026-10', meses: 2 }).renglones.map((x) => [x.tipo, x.desdeMes, x.hastaMes])).toEqual([['mensual', '2026-10', '2026-11'], ['anual', '2026-12', '2027-11']]);
+    expect(codigo(() => anual(maria1, '2027-02'))).toBe('ESQUEMA_INVALIDO');
+  });
+
   it('spec 024: la promo solo toca el renglón anual; las mensualidades no cambian', () => {
     const promo: ContextoCobro = { ...ctx, mesRegalo: true };
     const mens = base({ renglones: [{ esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 2 }] });

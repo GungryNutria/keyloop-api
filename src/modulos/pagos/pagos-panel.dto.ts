@@ -1,7 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsDefined, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
-import { ESTADOS_DEVOLUCION, ESTADOS_PAGO, TIPOS_ALERTA_PAGO, type EstadoDevolucion, type EstadoPago, type TipoAlertaPago } from '../../core/pago-en-linea';
+import {
+  CLAVE_RASTREO, ESTADOS_DEVOLUCION, ESTADOS_PAGO, FORMAS_DEVOLUCION, MEDIOS_PAGO, TIPOS_ALERTA_PAGO, type EstadoDevolucion, type EstadoPago, type FormaDevolucion, type MedioPago,
+  type TipoAlertaPago,
+} from '../../core/pago-en-linea';
 
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -43,6 +46,41 @@ export class ResolverAlertaDto {
   motivo!: string;
 }
 
+/**
+ * `POST /pagos-en-linea/:id/devolucion-manual` (spec 025, T-3; Q-4): la oficina ya transfirió a la CLABE que le dio el residente por
+ * teléfono y registra la transferencia. La CLABE del residente no se manda ni se guarda.
+ */
+export class DevolucionManualDto {
+  /** La clave de rastreo de la transferencia SPEI de la devolución: alfanumérica, de 1 a 30 caracteres. */
+  @IsDefined()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @Matches(CLAVE_RASTREO, { context: { mensaje: 'La clave de rastreo es de 1 a 30 letras o números, sin espacios ni signos.' } })
+  @ApiProperty({ pattern: CLAVE_RASTREO.source, minLength: 1, maxLength: 30 })
+  claveRastreo!: string;
+
+  /**
+   * Solo para una devolución por suspensión (019) sobre un cargo SPEI: su id (`PagoPanelDto.devoluciones[].id`, forma `manual`). Sin él se
+   * registra la devolución del pago entero (`por_reembolsar`).
+   */
+  @IsOptional() @IsUUID() devolucionId?: string;
+}
+
+/** Respuesta de `POST /pagos-en-linea/:id/devolucion-manual`. */
+export class DevolucionManualRespuestaDto {
+  pagoId!: string;
+  /** La devolución por suspensión que se registró; nula si fue la del pago entero. */
+  devolucionId!: string | null;
+  /** Lo que se devolvió (el `aDevolverCentavos` del pago o el monto aprobado de la devolución); nulo si no se sabe lo que llegó. */
+  montoCentavos!: number | null;
+  claveRastreo!: string;
+  /** ISO 8601: cuándo se registró (el día del reporte 012 para una devolución por suspensión). */
+  registradaEn!: string;
+  usuarioId!: string;
+  /** Las alertas `DEVOLUCION_MANUAL` que se cerraron. */
+  alertasResueltas!: string[];
+}
+
 /** `PUT /pagos-en-linea/activacion` (solo administrador). */
 export class ActivacionPagosEnLineaDto {
   /** Enciende (`true`) o apaga (`false`) el Pagar del portal en la privada activa (piloto, Q7). Apagarla nunca corta las confirmaciones (S1). */
@@ -70,7 +108,9 @@ export class AlertaPagoDto {
    * `MONTO_DISTINTO` / `CARGO_DISTINTO` (lo cobrado no corresponde; se reembolsa solo), `REEMBOLSO_FALLIDO` (3 intentos o más),
    * `REEMBOLSADO_FUERA` (S25: pago aplicado reembolsado en el dashboard de Openpay; el ticket sigue vigente), `CONTRACARGO` (el ticket sigue
    * vigente), `SIN_CONCILIAR` (más de 48 h sin moverse en `creando`, `pendiente` o `por_reembolsar`), `ATORADO` (el barrido no pudo
-   * conciliarlo por un error que no es de negocio), `TICKET_ANULADO` (la oficina anuló su ticket y se reembolsa).
+   * conciliarlo por un error que no es de negocio), `TICKET_ANULADO` (la oficina anuló su ticket y se reembolsa), `DEVOLUCION_MANUAL`
+   * (spec 025, T-3: un SPEI que se devuelve a mano; variante vacía, el pago entero; `devolucion:<id>`, una devolución por suspensión; se
+   * cierra con `POST /pagos-en-linea/:id/devolucion-manual`).
    */
   @ApiProperty({ enum: TIPOS_ALERTA_PAGO })
   tipo!: TipoAlertaPago;
@@ -105,6 +145,11 @@ export class ReembolsoPagoPanelDto {
 /** T-0 019: una devolución parcial a la tarjeta por suspensión, sobre este pago. */
 export class DevolucionPagoPanelDto {
   id!: string;
+  /** Spec 025, T-3: `openpay` (el barrido hace el `/refund` a la tarjeta) o `manual` (cargo SPEI: la oficina transfiere y registra la clave de rastreo). */
+  @ApiProperty({ enum: FORMAS_DEVOLUCION })
+  forma!: FormaDevolucion;
+  /** Spec 025, T-3: la clave de rastreo de una `manual` ya `hecha`; nula en las demás. */
+  claveRastreo!: string | null;
   /** La solicitud de suspensión que la aprobó. */
   solicitudId!: string;
   /** El ticket en línea del que sale (el del pago) y su folio (nulo si la base no lo da: nunca se inventa un 0). */
@@ -143,6 +188,30 @@ export class PagoPanelDto {
   periodo!: string;
   /** El id del cargo en Openpay (para buscarlo en su dashboard); nulo si nunca llegó a Openpay. */
   cargoId!: string | null;
+  /** Spec 025, T-3: `spei` (transferencia) o `tarjeta` (F2). */
+  @ApiProperty({ enum: MEDIOS_PAGO })
+  medio!: MedioPago;
+  /** Spec 025, T-3: la referencia SPEI completa (la que dicta el residente al llamar); nula con tarjeta o si nunca hubo cargo. */
+  referencia!: string | null;
+  /** Spec 025, T-3: el cargo por servicio en línea ($6.00 en SPEI; 0 con tarjeta), aparte de `totalCentavos`. */
+  cargoServicioCentavos!: number;
+  /** Spec 025, T-3: ISO 8601, hasta cuándo se podía pagar el intento (24 h en SPEI, 30 min con tarjeta). */
+  expiraEn!: string;
+  /** Spec 025, T-3: lo que llegó de un SPEI (el importe del cargo al confirmarlo); nulo si no ha llegado o con tarjeta. */
+  recibidoCentavos!: number | null;
+  /**
+   * Spec 025, T-3: lo que hay que devolver a mano de un SPEI `por_reembolsar` (o lo que se devolvió, ya `reembolsado`): con
+   * `MONTO_DISTINTO` lo que llegó; con `PAGO_YA_NO_APLICA` o `TICKET_ANULADO`, el total más los $6. Nulo con tarjeta o en otro estado. Lo
+   * de una devolución por suspensión es su `montoCentavos` (sin los $6).
+   */
+  aDevolverCentavos!: number | null;
+  /**
+   * Spec 025, T-3: el celular del titular, para pedirle la CLABE por teléfono. Solo mientras hay una devolución manual pendiente (SPEI
+   * `por_reembolsar` o con una devolución por suspensión `manual` pendiente); nulo en los demás o si no tiene.
+   */
+  titularCelular!: string | null;
+  /** Spec 025, T-3: la clave de rastreo de la devolución manual del pago, ya `reembolsado`; nula si no. */
+  claveRastreo!: string | null;
   /** El motivo interno, tal cual: `PAGO_YA_NO_APLICA:<codigo>`, `MONTO_DISTINTO`, `CARGO_DISTINTO`, `REEMBOLSADO_FUERA`, `SIN_CARGO`, `TICKET_ANULADO`, `PASARELA:<detalle>`. */
   motivo!: string | null;
   ticket!: TicketPagoPanelDto | null;

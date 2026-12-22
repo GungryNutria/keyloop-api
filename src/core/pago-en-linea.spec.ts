@@ -1,6 +1,6 @@
 import {
   BARRIDO, centavosDeImporte, decidirConfirmacion, esperaReembolsoMin, FRENO_CONSULTA_S, frenoLibre, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso, type CargoVisto,
-  ALERTAS_PAGO, alertaDeAplicado, decidirDevolucion, varianteDevolucion, barridoAtrasado, enContracargo, eventoRevisaAplicado, reembolsoParcial, tocaRetenido, varianteContracargo, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, CARGO_SERVICIO_CENTAVOS, cargoServicio, importeDelPago, MEDIOS_PAGAR, MEDIOS_PAGO, METODO_PASARELA, VIGENCIA_PAGO_MIN, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
+  ALERTAS_PAGO, alertaDeAplicado, decidirDevolucion, varianteDevolucion, barridoAtrasado, aDevolverSpei, CLAVE_RASTREO, formaDevolucion, enContracargo, eventoRevisaAplicado, reembolsoParcial, tocaRetenido, varianteContracargo, ESTADOS_SIN_CONCILIAR, TIPOS_ALERTA_PAGO, esAbierto, esTerminal, ESTADOS_PAGO, motivoLegible, EVENTOS_PAGO, excedeLimite, excedeTopeDelDia, excedeTopePorPago, importePasarela, LIMITES_PAGO, TOPES_PAGO, CARGO_SERVICIO_CENTAVOS, cargoServicio, importeDelPago, MEDIOS_PAGAR, MEDIOS_PAGO, METODO_PASARELA, VIGENCIA_PAGO_MIN, transicion, urlDePagoValida, type EstadoPago, type EventoPago,
 } from './pago-en-linea';
 
 /** AC-1 (spec 020 F2): la matriz completa de transiciones del pago en línea; las inválidas truenan. */
@@ -74,24 +74,24 @@ describe('pago en línea: límites (Q11) e importe', () => {
 });
 
 describe('pago en línea: topes (S18, decisión del Chief; spec 025 por medio)', () => {
-  it('tarjeta: $5,000.00 por pago y $20,000.00 al día por privada; SPEI: $15,000.00 y $60,000.00', () => {
-    expect(TOPES_PAGO).toEqual({ tarjeta: { porPago: 500000, porDiaPrivada: 2000000 }, spei: { porPago: 1500000, porDiaPrivada: 6000000 } });
+  it('tarjeta: $5,000.00 por pago y $20,000.00 al día por privada; SPEI: $30,000.00 y $120,000.00 (spec 025, T-2)', () => {
+    expect(TOPES_PAGO).toEqual({ tarjeta: { porPago: 500000, porDiaPrivada: 2000000 }, spei: { porPago: 3000000, porDiaPrivada: 12000000 } });
   });
 
   it('por pago: justo en el tope pasa; un centavo arriba, no', () => {
     expect([excedeTopePorPago('tarjeta', 1), excedeTopePorPago('tarjeta', 500000), excedeTopePorPago('tarjeta', 500001)]).toEqual([false, false, true]);
-    expect([excedeTopePorPago('spei', 500001), excedeTopePorPago('spei', 1500000), excedeTopePorPago('spei', 1500001)]).toEqual([false, false, true]);
+    expect([excedeTopePorPago('spei', 500001), excedeTopePorPago('spei', 3000000), excedeTopePorPago('spei', 3000001)]).toEqual([false, false, true]);
   });
 
   it('al día por privada: lo ya cobrado más este pago; justo en el tope pasa, un centavo arriba no', () => {
     expect([excedeTopeDelDia('tarjeta', 0, 500000), excedeTopeDelDia('tarjeta', 1500000, 500000), excedeTopeDelDia('tarjeta', 1500001, 500000), excedeTopeDelDia('tarjeta', 2000000, 1)]).toEqual([false, false, true, true]);
-    expect([excedeTopeDelDia('spei', 4500000, 1500000), excedeTopeDelDia('spei', 4500001, 1500000), excedeTopeDelDia('spei', 6000000, 1)]).toEqual([false, true, true]);
+    expect([excedeTopeDelDia('spei', 9000000, 3000000), excedeTopeDelDia('spei', 9000001, 3000000), excedeTopeDelDia('spei', 12000000, 1)]).toEqual([false, true, true]);
   });
 
-  it('H6: el tope se mide sobre el importe (cuotas + cargo): $14,994.00 de cuotas pasa con el cargo; $14,994.01 ya no', () => {
+  it('H6: el tope se mide sobre el importe (cuotas + cargo): $29,994.00 de cuotas pasa con el cargo; $29,994.01 ya no', () => {
     const importe = (cuotas: number) => importeDelPago({ totalCentavos: cuotas, cargoServicioCentavos: cargoServicio('spei') });
-    expect([excedeTopePorPago('spei', importe(1499400)), excedeTopePorPago('spei', importe(1499401))]).toEqual([false, true]);
-    expect(excedeTopeDelDia('spei', 6000000 - importe(1499400), importe(1499401))).toBe(true);
+    expect([excedeTopePorPago('spei', importe(2999400)), excedeTopePorPago('spei', importe(2999401))]).toEqual([false, true]);
+    expect(excedeTopeDelDia('spei', 12000000 - importe(2999400), importe(2999401))).toBe(true);
   });
 });
 
@@ -254,14 +254,17 @@ describe('motivoLegible (T-2b)', () => {
       ['aplicado', 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', null],
       ['expirado', 'SIN_CARGO', null],
       ['creando', 'X', null],
+      // Spec 025, T-2 (Q2-A): el residente canceló la referencia; solo en `expirado` (aplicado tarde, ya no).
+      ['expirado', 'CANCELADO', 'CANCELADO'],
+      ['aplicado', 'CANCELADO', null],
     ];
     for (const [estado, motivo, esperado] of casos) expect([estado, motivo, motivoLegible(estado, motivo)]).toEqual([estado, motivo, esperado]);
   });
 });
 
 describe('pago en línea: alertas (T-4, S19, S25, Q5)', () => {
-  it('8 tipos; umbrales de 48 h y 45 min; los estados quietos que alertan', () => {
-    expect(TIPOS_ALERTA_PAGO).toEqual(['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSO_FALLIDO', 'REEMBOLSADO_FUERA', 'CONTRACARGO', 'SIN_CONCILIAR', 'ATORADO', 'TICKET_ANULADO']);
+  it('9 tipos (spec 025, T-3: DEVOLUCION_MANUAL); umbrales de 48 h y 45 min; los estados quietos que alertan', () => {
+    expect(TIPOS_ALERTA_PAGO).toEqual(['MONTO_DISTINTO', 'CARGO_DISTINTO', 'REEMBOLSO_FALLIDO', 'REEMBOLSADO_FUERA', 'CONTRACARGO', 'SIN_CONCILIAR', 'ATORADO', 'TICKET_ANULADO', 'DEVOLUCION_MANUAL']);
     expect(ALERTAS_PAGO).toEqual({ sinConciliarHoras: 48, latidoMaxMin: 45, retenidoHoras: 24 });
     expect(ESTADOS_SIN_CONCILIAR).toEqual(['creando', 'pendiente', 'por_reembolsar']);
   });
@@ -390,5 +393,38 @@ describe('pago en línea: alertas (T-4, S19, S25, Q5)', () => {
     const id = '0f8c2a4e-1b2c-4d5e-8f90-123456789abc';
     expect(varianteDevolucion(id)).toBe(`devolucion:${id}`);
     expect(varianteDevolucion(id).length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('spec 025, T-3: devolución manual de SPEI (ADR 0008 §6)', () => {
+  const spei = { medio: 'spei' as const, estado: 'por_reembolsar' as const, totalCentavos: 36_000, cargoServicioCentavos: 600, recibidoCentavos: 36_000 };
+
+  it('SPEI siempre a mano; la tarjeta por Openpay', () => {
+    // Falla cerrado (B1 del review #105): lo que no sea tarjeta, a mano.
+    expect([formaDevolucion('spei'), formaDevolucion('tarjeta'), formaDevolucion('paypal')]).toEqual(['manual', 'openpay', 'manual']);
+  });
+
+  it('MONTO_DISTINTO (y CARGO_DISTINTO): se devuelve lo que llegó, no el importe', () => {
+    expect(aDevolverSpei({ ...spei, motivo: 'MONTO_DISTINTO' })).toBe(36_000);
+    expect(aDevolverSpei({ ...spei, motivo: 'MONTO_DISTINTO', recibidoCentavos: 50_000 })).toBe(50_000);
+    expect(aDevolverSpei({ ...spei, motivo: 'CARGO_DISTINTO', recibidoCentavos: 12_345 })).toBe(12_345);
+    expect(aDevolverSpei({ ...spei, motivo: 'MONTO_DISTINTO', recibidoCentavos: null })).toBeNull();
+  });
+
+  it('PAGO_YA_NO_APLICA y TICKET_ANULADO: el total más los $6 (la causa no es del residente), también ya reembolsado', () => {
+    expect(aDevolverSpei({ ...spei, motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO' })).toBe(36_600);
+    expect(aDevolverSpei({ ...spei, motivo: 'TICKET_ANULADO' })).toBe(36_600);
+    expect(aDevolverSpei({ ...spei, estado: 'reembolsado', motivo: 'TICKET_ANULADO' })).toBe(36_600);
+  });
+
+  it('nulo con tarjeta, en otro estado o reembolsado fuera de keyloop', () => {
+    expect(aDevolverSpei({ ...spei, medio: 'tarjeta', cargoServicioCentavos: 0, motivo: 'TICKET_ANULADO' })).toBeNull();
+    expect(aDevolverSpei({ ...spei, estado: 'aplicado', motivo: null })).toBeNull();
+    expect(aDevolverSpei({ ...spei, estado: 'reembolsado', motivo: 'REEMBOLSADO_FUERA' })).toBeNull();
+  });
+
+  it('Q-4: la clave de rastreo es alfanumérica, de 1 a 30', () => {
+    for (const ok of ['A', 'MBAN01002612210012345678', 'a'.repeat(30), '0123456789']) expect([ok, CLAVE_RASTREO.test(ok)]).toEqual([ok, true]);
+    for (const no of ['', 'a'.repeat(31), 'ABC-123', 'ABC 123', 'Ñ1', 'ab_c']) expect([no, CLAVE_RASTREO.test(no)]).toEqual([no, false]);
   });
 });

@@ -134,6 +134,23 @@ export async function ticketsIngreso(m: EntityManager, privadaId: string, tz: st
 }
 
 /**
+ * Spec 025 (T-4): renglones `anual` de tickets vigentes de residentes en `[desde, hasta)` y cuántos se cobraron en línea (SPEI o tarjeta del
+ * portal: siempre 12 meses y sin promo). Cuenta renglones, no tickets: cada uno es la anualidad de un TAG. Solo el método del ticket:
+ * el cargo por servicio no se lee.
+ */
+export async function anualidadesPorMetodo(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha): Promise<{ enLinea: number; total: number }> {
+  const [f]: { en_linea: number; total: number }[] = await m.query(
+    `SELECT (count(*) FILTER (WHERE t.metodo = 'en_linea'))::int AS en_linea, count(*)::int AS total
+     FROM tickets t
+     JOIN titulares ti ON ti.id = t.titular_id AND ti.tipo = 'residente'
+     JOIN ticket_renglones r ON r.ticket_id = t.id AND r.privada_id = $1 AND r.tipo = 'anual'
+     WHERE t.privada_id = $1 AND t.estado = 'vigente' AND ${VENTANA}`,
+    [privadaId, desde, hasta, tz],
+  );
+  return { enLinea: f.en_linea, total: f.total };
+}
+
+/**
  * Mezcla por método (R-5, Q4) con la misma consulta del reporte de cierre (012, `ingresosPorDia`: `total_centavos` de los tickets
  * vigentes por día local y método): del 1 de enero del año anterior a `fecha` (inclusive), separado en YTD y año anterior completo.
  */

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { PagosSpei1797277600000 } from '../src/db/migraciones/1797277600000-pagos-spei';
+import { DevolucionManual1797277800000 } from '../src/db/migraciones/1797277800000-devolucion-manual';
 import { baseAislada, idsF1 } from './arnes';
 
 /**
@@ -53,6 +54,8 @@ describe('migración pagos SPEI (spec 025, T-1)', () => {
   });
 
   it('down sin pagos SPEI quita lo de la 025; up (dos veces) deja la fila con tarjeta igual, en medio tarjeta y sin cargo', async () => {
+    // La T-3 (devolución manual) se apoya en el `medio`: se revierte antes, como en dev y producción.
+    await new DevolucionManual1797277800000().down(qr());
     await migracion.down(qr());
     expect((await columnas('pagos_en_linea')).filter((c) => NUEVAS.includes(c))).toEqual([]);
     expect(await columnas('tickets')).not.toContain('cargo_servicio_centavos');

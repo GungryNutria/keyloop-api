@@ -4,13 +4,14 @@ import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
 import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../core/casa';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
-import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
+import { compararMeses, Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
 import { mesesDeRegalo } from '../../core/promos';
-import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
+import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionAutomatica, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
 import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
@@ -21,11 +22,12 @@ import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, Ticket
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { mesRegaloVigente } from '../promos/promos.service';
+import { quitarSuspensionAutomatica, quitarSuspensionAutomaticaCasas, suspenderSinPagos } from '../titulares/suspension';
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
 import type {
-  AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
+  AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaCobroDto, VistaPreviaDto,
 } from './cobro.dto';
 import { TicketsService } from './tickets.service';
 
@@ -80,6 +82,12 @@ interface Resuelto {
   casa: { unidad: Unidad; tags: TagCubierto[] } | null;
   /** Spec 019: periodo de reanudación de cada TAG existente (`tags.reanudado_periodo`), para el estado actual con la capa de reanudación. */
   reanudados: Map<string, string | null>;
+  /** Spec 026: TAGs nuevos que da de alta el ticket a un titular existente (0 en el alta de un titular nuevo). */
+  altasDeExistente: number;
+  /** Spec 026: lo que cobra el titular (sus TAGs cobrables y su casa) con su estado de hoy; solo si hay altas de un titular existente. */
+  vencibles: CuentaVencible[];
+  /** Spec 027 (P1): los TAGs (y la casa) con suspensión automática que el ticket reactiva si cobra el mes en curso. */
+  reactivar: { tags: Set<string>; casa: boolean };
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -146,7 +154,11 @@ export class CobroService {
 
   // --- propuesta (D-2, D-8, REQ-60, REQ-96) ---
 
-  async propuesta(titularId: string): Promise<PropuestaDto> {
+  /**
+   * `reactivables` (spec 027, P1; solo la caja): lo suspendido automáticamente (sin pagos) se propone con el mes en curso y
+   * `reactivaSuspension`. El portal y los avisos no lo ofrecen: la reactivación es en la caja.
+   */
+  async propuesta(titularId: string, reactivables = false): Promise<PropuestaDto> {
     const titular = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
     if (!titular) throw NO_ENCONTRADO();
     const { ctx, modalidad } = await this.contextoCobro();
@@ -155,8 +167,10 @@ export class CobroService {
     const tipo = titular.tipo as TipoTitular;
     // Spec 008 (R-5): en cobro por casa, los TAGs que cubre la casa no se proponen por TAG; se propone la cuota de la casa.
     const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));
-    // Spec 019: un TAG suspendido (o cubierto por una casa suspendida, que se le espeja) no se propone.
-    const suspendidos = new Set(tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio)).map((t) => t.id));
+    // Spec 019: un TAG suspendido (o cubierto por una casa suspendida, que se le espeja) no se propone. Spec 027 (P1): en la caja, el
+    // suspendido automáticamente sí, con el mes en curso (el cubierto, por la cuota de su casa).
+    const automatico = (desde: string | null, pagadoHasta: string | null) => reactivables && suspensionAutomatica(desde, pagadoHasta);
+    const suspendidos = new Set(tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio) && !automatico(t.suspendidoDesde, t.pagadoHasta)).map((t) => t.id));
     const items = proponerCobro(
       tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
       { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar },
@@ -169,7 +183,8 @@ export class CobroService {
     const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
       ? await this.m.findOneBy(Unidad, { id: titular.unidadId, privadaId: this.privadaId })
       : null;
-    const cuota = unidad && !suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio) ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
+    const casaReactivable = !!unidad && automatico(unidad.suspendidaDesde, unidad.pagadoHasta);
+    const cuota = unidad && (!suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio) || casaReactivable) ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
     return {
       titularId,
       nombre: titular.nombre,
@@ -185,6 +200,7 @@ export class CobroService {
               ),
               desdeMes: cuota.desde, meses: cuota.meses, precioUnitarioCentavos: ctx.tarifa.mensualUnidad ?? 0,
               tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, unidad.id),
+              ...(casaReactivable ? { reactivaSuspension: true } : {}),
             },
           }
         : {}),
@@ -201,6 +217,7 @@ export class CobroService {
           ),
           esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
           vigenteHastaSugerida: i.vigenteHastaSugerida, rango: i.rango, anualidad: a ? { vencidas: a.vencidas, desde: a.anual.desde, hasta: a.anual.hasta } : null,
+          ...(automatico(tag.suspendidoDesde, tag.pagadoHasta) ? { reactivaSuspension: true } : {}),
         };
       }),
     };
@@ -208,10 +225,16 @@ export class CobroService {
 
   // --- borrador -> núcleo ---
 
-  /** Bloquea las filas de los TAGs del borrador (REQ-61: dos cajas no cobran el mismo mes). */
-  private async bloquear(ids: string[]): Promise<void> {
-    if (ids.length === 0 || !this.bloquea) return;
-    await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids) AND t.privadaId = :p', { ids, p: this.privadaId }).getMany();
+  /**
+   * Bloquea las filas de los TAGs del borrador (REQ-61: dos cajas no cobran el mismo mes) y, si se le da (spec 026: alta de TAG a un
+   * titular existente), todos los TAGs del titular, para que su adeudo no cambie (anulación, suspensión) entre la revisión y el
+   * ticket. Una sola sentencia ordenada por id.
+   */
+  private async bloquear(ids: string[], titularId: string | null = null): Promise<void> {
+    if ((ids.length === 0 && titularId === null) || !this.bloquea) return;
+    const q = this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write');
+    const filtro = [...(ids.length ? ['t.id IN (:...ids)'] : []), ...(titularId ? ['t.titularId = :titular'] : [])].join(' OR ');
+    await q.where(`(${filtro}) AND t.privadaId = :p`, { ids, titular: titularId, p: this.privadaId }).orderBy('t.id').getMany();
   }
 
   /** Spec 020: la casa y sus TAGs cubiertos como los deja `bloquearCasa(..., 'escribir')`, pero sin bloquear (contexto de sistema). */
@@ -266,7 +289,12 @@ export class CobroService {
     const titularCasa = existente ?? { tipo: d.alta?.titular?.tipo ?? '', estado: 'activo', unidadId: d.alta?.titular?.unidadId ?? null };
     const casaId = modalidad === 'por_unidad' && titularCasa.tipo === 'residente' && titularCasa.estado === 'activo' ? titularCasa.unidadId : null;
     const casa = casaId ? await (this.bloquea ? bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : this.casaSinBloquear(casaId)) : null;
-    await this.bloquear([...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))]);
+    // Spec 026: con altas a un titular existente se bloquean también todos sus TAGs (su adeudo decide si procede el alta).
+    const altasDeExistente = d.titularId ? alta.tags.length : 0;
+    await this.bloquear(
+      [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))],
+      altasDeExistente > 0 ? (d.titularId as string) : null,
+    );
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -319,17 +347,30 @@ export class CobroService {
     });
 
     // 3b. Spec 019: un TAG suspendido no se cobra ni se repone hasta reanudarlo (422 `TAG_SUSPENDIDO`; si lo cubre su casa,
-    // `CASA_SUSPENDIDA`). No se reanuda solo.
-    const suspendido = (tagId: string | null | undefined): void => {
+    // `CASA_SUSPENDIDA`). No se reanuda solo. Spec 027 (P1): la suspensión automática (sin pagos) sí se cobra, y el ticket la quita si
+    // cubre el mes en curso (`verificarReactivacion`); reponerlo sigue pidiendo cobrarlo antes.
+    const reactivar = { tags: new Set<string>(), casa: false };
+    const suspendido = (tagId: string | null | undefined, cobra: boolean): void => {
       const t = tagId ? existentes.find((x) => x.id === tagId) : undefined;
       if (!t || !suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio)) return;
       if (tags.get(t.id)?.tag.cubiertoPorCasa) throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { tagId: t.id } });
+      if (cobra && suspensionAutomatica(t.suspendidoDesde, t.pagadoHasta)) {
+        reactivar.tags.add(t.id);
+        return;
+      }
+      // Spec 027: reponer un automático no lo reactiva (no paga el mes): primero se cobra el mes en curso.
+      if (suspensionAutomatica(t.suspendidoDesde, t.pagadoHasta)) {
+        throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${t.numero} está suspendido por no tener pagos: cóbralo primero (el mes en curso) y después repónlo.`, {
+          detalles: { tagId: t.id, automatica: true },
+        });
+      }
       throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${t.numero} está suspendido: reanúdalo antes de cobrarlo.`, { detalles: { tagId: t.id } });
     };
-    for (const r of d.renglones) suspendido(r.tagId);
-    for (const r of reposDto) suspendido(r.tagAnteriorId);
+    for (const r of d.renglones) suspendido(r.tagId, true);
+    for (const r of reposDto) suspendido(r.tagAnteriorId, false);
     if (d.cuotaCasa && casa && suspendidoVigente(casa.unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio)) {
-      throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { unidadId: casa.unidad.id } });
+      if (suspensionAutomatica(casa.unidad.suspendidaDesde, casa.unidad.pagadoHasta)) reactivar.casa = true;
+      else throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { unidadId: casa.unidad.id } });
     }
 
     // 4. Renglones.
@@ -339,7 +380,8 @@ export class CobroService {
       const entrada = ref ? tags.get(ref) : undefined;
       if (!entrada) throw invalido(`renglones.${i}.tagId`, 'Indica un TAG existente (`tagId`) o uno del alta (`tagIndiceAlta`).');
       const tag = entrada.tag;
-      if (r.esquema === 'anual') return { esquema: 'anual', tag };
+      // Spec 025, T-2 (B1): el inicio congelado de la anualidad solo lo trae el borrador de un pago en línea; la caja no lo fija.
+      if (r.esquema === 'anual') return d.metodo === 'en_linea' && r.desde ? { esquema: 'anual', tag, desde: r.desde } : { esquema: 'anual', tag };
       if (r.esquema === 'ciclo') return { esquema: 'ciclo', tag, vigenteHasta: r.vigenteHasta ?? '', cicloId: r.cicloId };
       if (!r.meses) throw invalido(`renglones.${i}.meses`, 'Indica cuántos meses se pagan.');
       const desde = r.desde ?? (tag.pagadoHasta ? siguienteMes(normalizarMes(tag.pagadoHasta)) : mesHoy);
@@ -384,7 +426,81 @@ export class CobroService {
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
     const reanudados = new Map(existentes.map((t) => [t.id, t.reanudadoPeriodo]));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados };
+    const vencibles = altasDeExistente > 0 ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, reactivar };
+  }
+
+  /**
+   * Spec 026: lo que cobra el titular, con su estado de hoy (con la reanudación, spec 019): sus TAGs activos que pagan por TAG (sin
+   * los suspendidos, sin cobro o cubiertos por su casa) y, en cobro por casa, la cuota de su casa si no está suspendida. Los TAGs ya
+   * están bloqueados (`bloquear`) y la casa también (`bloquearCasa`). Los TAGs que el ticket acaba de dar de alta no cuentan.
+   */
+  private async vencibles(titular: Titular, modalidad: ModalidadCobro, casa: Resuelto['casa'], ctx: ContextoCobro, deEsteTicket: Set<string>): Promise<CuentaVencible[]> {
+    const tipo = titular.tipo as TipoTitular;
+    const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });
+    const estado = (pagadoHasta: string | null, reanudado: string | null) =>
+      estadoConReanudacion(estadoCobranza(entrada(pagadoHasta)), reanudadoVigente(reanudado, pagadoHasta, ctx.hoy, ctx.diaInicio));
+    const cuentas: CuentaVencible[] = [];
+    if (tipo !== 'visita_programada') {
+      const tags = await this.m.find(Tag, { where: { titularId: titular.id, privadaId: this.privadaId }, order: { id: 'ASC' } });
+      for (const t of tags) {
+        if (deEsteTicket.has(t.id)) continue;
+        const suspendido = suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio);
+        if (!tagVencible({ estadoAdmin: t.estadoAdmin as TagCobro['estadoAdmin'], sinCobro: t.sinCobro, suspendido, cubiertoPorCasa: this.cubierto(modalidad, t, titular) })) continue;
+        cuentas.push({ tipo: 'tag', id: t.id, etiqueta: t.numero, pagadoHasta: t.pagadoHasta, estado: estado(t.pagadoHasta, t.reanudadoPeriodo) });
+      }
+    }
+    if (casa && !suspendidoVigente(casa.unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio)) {
+      const u = casa.unidad;
+      cuentas.push({ tipo: 'casa', id: u.id, etiqueta: u.clave, pagadoHasta: u.pagadoHasta, estado: estado(u.pagadoHasta, u.reanudadaPeriodo) });
+    }
+    return cuentas;
+  }
+
+  /** Spec 026 (R1): con altas de TAG, el ticket paga todo lo vencido del titular; si no, 422 `ADEUDO_VENCIDO`. También en la vista previa. */
+  private candadoVencidos(calc: TicketCalculado, r: Resuelto): void {
+    const cuentas = r.vencibles.map((c): CuentaVencible => {
+      const pagado = c.tipo === 'tag' ? calc.tags.find((t) => t.tagId === c.id) : calc.casa?.unidadId === c.id ? calc.casa : undefined;
+      return pagado ? { ...c, trasCobro: { pagadoHasta: pagado.pagadoHastaNuevo, estado: pagado.estadoNuevo } } : c;
+    });
+    verificarAltaSinVencidos(r.altasDeExistente, cuentas, { hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar });
+  }
+
+  /**
+   * Spec 027 (P1): un TAG o una casa con suspensión automática solo se cobra si el ticket cubre al menos el mes en curso (H): así nadie
+   * vuelve a entrar sin pagar el periodo. 422 `TAG_SUSPENDIDO` / `CASA_SUSPENDIDA` con `detalles.automatica`. También en la vista previa.
+   */
+  private verificarReactivacion(calc: TicketCalculado, r: Resuelto): void {
+    const h = periodoDe(r.ctx.hoy, r.ctx.diaInicio);
+    // Cubrir H es pagarlo: algún renglón del TAG (mensual, anual o ciclo) o de la cuota de la casa con desdeMes ≤ H ≤ hastaMes. Con
+    // P nulo, `verificarConsecutivo` acepta cualquier `desde`, así que un P nuevo ≥ H no basta (`desde` = H + 1 lo saltaría).
+    const cubreH = (g: { desdeMes?: Mes; hastaMes?: Mes }) =>
+      g.desdeMes !== undefined && g.hastaMes !== undefined && compararMeses(g.desdeMes, h) <= 0 && compararMeses(h, g.hastaMes) <= 0;
+    for (const id of r.reactivar.tags) {
+      if (calc.renglones.some((g) => g.tagId === id && g.tipo !== 'cuota_unidad' && cubreH(g))) continue;
+      const numero = r.tags.get(id)?.numero;
+      throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${numero} está suspendido por no tener pagos: se reactiva cobrando el mes en curso (${h}).`, {
+        detalles: { tagId: id, automatica: true, periodo: h },
+      });
+    }
+    if (r.reactivar.casa && r.casa && !calc.renglones.some((g) => g.tipo === 'cuota_unidad' && cubreH(g))) {
+      throw new ErrorApi(422, 'CASA_SUSPENDIDA', `La casa está suspendida por no tener pagos: se reactiva cobrando la cuota del mes en curso (${h}).`, {
+        detalles: { unidadId: r.casa.unidad.id, automatica: true, periodo: h },
+      });
+    }
+  }
+
+  /**
+   * Spec 027 (R2): los TAGs que da de alta el ticket sin cobrarles ningún mes nacen suspendidos (por su cuenta: uno cubierto toma lo
+   * pagado por su casa, que por P-6 no puede quedar sin cuota). Sus números (`""` si aún no tiene uno válido), en el orden del alta.
+   */
+  private nacenSuspendidos(calc: TicketCalculado, r: Resuelto): string[] {
+    const cobrados = new Set(calc.tags.map((t) => t.tagId));
+    const refs = r.altaIds.length > 0 ? r.altaIds : [...r.tags.keys()].filter((k) => k.startsWith('alta:'));
+    return refs.flatMap((ref) => {
+      const e = r.tags.get(ref);
+      return e && !e.tag.sinCobro && !e.tag.cubiertoPorCasa && !cobrados.has(ref) ? [e.numero ?? ''] : [];
+    });
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
@@ -506,9 +622,12 @@ export class CobroService {
    * La cuenta la hace siempre el servidor con el núcleo; no escribe nada. Acepta `en_linea` (spec 020 F2: el Pagar del portal muestra y
    * congela el total con su método); la caja llega aquí con su DTO, que solo admite `METODOS_CAJA`.
    */
-  async vistaPrevia(d: BorradorACobrar): Promise<VistaPreviaDto> {
+  async vistaPrevia(d: BorradorACobrar): Promise<VistaPreviaCobroDto> {
     const r = await this.resolver(d, false);
-    return this.vista(this.calcular(r), r);
+    const calc = this.calcular(r);
+    this.candadoVencidos(calc, r);
+    this.verificarReactivacion(calc, r);
+    return { ...(await this.vista(calc, r)), tagsNacenSuspendidos: this.nacenSuspendidos(calc, r) };
   }
 
   // --- ticket ---
@@ -526,6 +645,8 @@ export class CobroService {
 
     const r = await this.resolver(d, true);
     const calc = this.calcular(r);
+    this.candadoVencidos(calc, r);
+    this.verificarReactivacion(calc, r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
       throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: (await this.vista(calc, r)) as unknown as Record<string, unknown> } });
     }
@@ -600,12 +721,18 @@ export class CobroService {
         antes: { estadoAdmin: n.anterior.estadoAdmin }, despues: { estadoAdmin: 'cancelado', reemplazadoPor: n.numeroNuevo }, motivo: 'reposición',
       });
     }
+    // Spec 027 (P1): el ticket que cubre el mes en curso quita la suspensión automática (ya revisado en `verificarReactivacion`).
+    const reactivado = `Reactivado al cobrar el mes en curso (ticket ${folio})`;
+    await quitarSuspensionAutomatica(this.m, this.bitacora, this.privadaId, [...r.reactivar.tags], autor.usuarioId, reactivado);
     // Spec 008 (R-2): la casa paga y su pagado hasta se espeja en todos sus TAGs cubiertos (también los que este ticket dio de alta o
     // repuso: nacen con lo pagado por la casa, P-7), en esta misma transacción.
     if (r.casa) {
       if (calc.casa) await this.m.update(Unidad, { id: r.casa.unidad.id }, { pagadoHasta: primerDia(calc.casa.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
+      if (r.reactivar.casa) await quitarSuspensionAutomaticaCasas(this.m, this.bitacora, this.privadaId, [r.casa.unidad.id], autor.usuarioId, reactivado);
       await espejarCasa(this.m, this.privadaId, [r.casa.unidad.id], autor.usuarioId);
     }
+    // Spec 027 (R2): el TAG que este ticket dio de alta sin cobrarle ningún mes (plástico sin mes) nace suspendido, en este mismo ticket.
+    await suspenderSinPagos(this.m, this.bitacora, this.config, this.privadaId, r.altaIds, autor.usuarioId);
     // Spec 006 (R-4): todo cobro con descuento deja, en la misma transacción, una solicitud `descuento_libre` pendiente que
     // autoriza otra persona; aprobarla o rechazarla no cambia el ticket.
     if (r.borrador.descuento && autor.usuarioId) {

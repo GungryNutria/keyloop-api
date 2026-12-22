@@ -7,6 +7,7 @@ import { PagosTerminos1797277200000 } from '../src/db/migraciones/1797277200000-
 import { PagosAlertas1797277300000 } from '../src/db/migraciones/1797277300000-pagos-alertas';
 import { DevolucionesEnLinea1797277400000 } from '../src/db/migraciones/1797277400000-devoluciones-en-linea';
 import { PagosSpei1797277600000 } from '../src/db/migraciones/1797277600000-pagos-spei';
+import { DevolucionManual1797277800000 } from '../src/db/migraciones/1797277800000-devolucion-manual';
 import { comoAcceso } from '../src/db/sql-residente';
 import { baseAislada, idsF1 } from './arnes';
 
@@ -82,7 +83,8 @@ describe('migración retiro del bot (spec 022 cancelada)', () => {
     // T-2b: la política de `pagos_terminos_aceptaciones` usa `app_es_pasarela()`, que borra el `down` de la T-2: se revierte antes.
     // T-4: su trigger usa `tickets.autor_sistema` y sus alertas apuntan a `pagos_en_linea`: se revierte antes que todas.
     // T-0 019: las devoluciones a la tarjeta apuntan a `pagos_en_linea` y usan `app_es_pasarela()`: antes todavía.
-    // Spec 025: SPEI vive en `pagos_en_linea` y `tickets`: antes que todas.
+    // Spec 025: SPEI vive en `pagos_en_linea` y `tickets`: antes que todas; la devolución manual (T-3) usa su `medio`: antes todavía.
+    await enTransaccion(() => new DevolucionManual1797277800000().down(qr()));
     await enTransaccion(() => new PagosSpei1797277600000().down(qr()));
     await enTransaccion(() => new DevolucionesEnLinea1797277400000().down(qr()));
     await enTransaccion(() => new PagosAlertas1797277300000().down(qr()));

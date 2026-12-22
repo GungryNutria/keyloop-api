@@ -1,3 +1,4 @@
+import { ApiSchema } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested,
@@ -206,6 +207,21 @@ export class VistaPreviaDto {
   totalCentavos!: number;
 }
 
+/**
+ * La vista previa de la caja (`POST /cobro/vista-previa`). En el contrato conserva el nombre `VistaPreviaDto` (lo usan los tipos de la
+ * web); en el código, `VistaPreviaDto` es la base que comparten el ticket y el portal.
+ */
+// OJO: este nombre es contrato (la web usa `components['schemas']['VistaPreviaDto']`). Si se quita o cambia, el schema se llama como la
+// clase y los tipos de la web dejan de compilar; ninguna otra clase debe registrar el schema `VistaPreviaDto` (chocarían).
+@ApiSchema({ name: 'VistaPreviaDto' })
+export class VistaPreviaCobroDto extends VistaPreviaDto {
+  /**
+   * Spec 027 (R2): los TAGs que da de alta este ticket sin cobrarles ningún mes, que nacen suspendidos (sin pagos registrados: no
+   * entran al panel hasta cobrarles el mes en curso). Su número, o `""` si todavía no tiene un número válido. Vacío si ninguno.
+   */
+  tagsNacenSuspendidos!: string[];
+}
+
 /** Un TAG que este ticket dio de alta (003/REQ-24, REQ-26): ya queda activo. */
 export class TagCreadoDto {
   tagId!: string;
@@ -258,6 +274,11 @@ export class PropuestaRenglonDto {
   rango!: { min: string; max: string } | null;
   /** Residentes: lo que arma la anualidad (REQ-59). */
   anualidad!: { vencidas: { desde: string; meses: number } | null; desde: string; hasta: string } | null;
+  /**
+   * Spec 027 (P1): solo en la caja y solo si es `true`: el TAG está suspendido automáticamente (sin pagos registrados) y el ticket que
+   * cobre al menos el mes en curso le quita la suspensión. Ausente en lo demás.
+   */
+  reactivaSuspension?: boolean;
 }
 
 export class AvisoPropuestaDto {
@@ -286,6 +307,8 @@ export class PropuestaCuotaCasaDto {
   meses!: number;
   precioUnitarioCentavos!: number;
   tagsCubiertos!: TagCubiertoDto[];
+  /** Spec 027 (P1): solo en la caja y solo si es `true`: la casa está suspendida automáticamente (nunca ha pagado cuota) y la cuota que cubra el mes en curso la reactiva. */
+  reactivaSuspension?: boolean;
 }
 
 export class PropuestaDto {

@@ -12,6 +12,7 @@ import {
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb } from '../../db/pagos';
+import { aDevolverSpei, importeDelPago, varianteDevolucion, type MedioPago } from '../../core/pago-en-linea';
 import { CierreCaja, Gasto, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
@@ -20,7 +21,7 @@ import { candadoCierreCompartido, candadoCierreExclusivo, diaCerrado } from '../
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, Metodo, TipoTitular } from '../../core/tipos';
 import { contextoEstado } from '../titulares/estado-tags';
-import { aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende } from '../titulares/suspension';
+import { aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderSinPagos, suspenderTag, type QuienSuspende } from '../titulares/suspension';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import type {
   AprobarDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto, SugeridoReembolsoDto,
@@ -564,19 +565,28 @@ export class SolicitudesService {
     // Como en `aprobarSuspension`: dentro del rol `pasarela` no hay sesión del panel.
     const { m, privadaId } = { m: this.m, privadaId: this.privadaId };
     const ids = await this.contexto.ejecutarAutorSistema(m, this.pasarela(), async () => {
-      const hechas: string[] = [];
+      const hechas: { id: string; forma: string }[] = [];
       for (const d of reparto) {
-        hechas.push(await this.pagos.insertarDevolucion(m, {
+        const r = await this.pagos.insertarDevolucion(m, {
           empresaId: s.empresaId as string, privadaId, solicitudId: sol.id, pagoId: d.pagoId, ticketId: d.ticketId, montoCentavos: d.montoCentavos,
           sugeridoCentavos: d.sugeridoCentavos, solicitadoPor: sol.solicitadaPor, autorizoPor: s.usuarioId,
-        }));
+        });
+        // Spec 025, T-3 (M7): sobre un cargo SPEI la devolución es `manual` (la base la decide por el medio): sin /refund, con su alerta
+        // para que la oficina transfiera lo aprobado (sin los $6) y registre la clave de rastreo.
+        if (r.forma === 'manual') {
+          await this.pagos.alertar(m, {
+            empresaId: s.empresaId as string, privadaId, pagoId: d.pagoId, tipo: 'DEVOLUCION_MANUAL', variante: varianteDevolucion(r.id),
+            detalle: { devolucionId: r.id, solicitudId: sol.id, ticketId: d.ticketId, motivo: 'SUSPENSION', aDevolverCentavos: d.montoCentavos },
+          });
+        }
+        hechas.push(r);
       }
       return hechas;
     });
     for (const [i, d] of reparto.entries()) {
       await this.bitacora.registrar({
         entidad: 'pago', entidadId: d.pagoId, privadaId: this.privadaId, accion: 'devolver',
-        despues: { devolucionId: ids[i], solicitudId: sol.id, ticketId: d.ticketId, montoCentavos: d.montoCentavos, sugeridoCentavos: d.sugeridoCentavos },
+        despues: { devolucionId: ids[i].id, forma: ids[i].forma, solicitudId: sol.id, ticketId: d.ticketId, montoCentavos: d.montoCentavos, sugeridoCentavos: d.sugeridoCentavos },
         motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
       });
     }
@@ -634,7 +644,7 @@ export class SolicitudesService {
     const casaId = cuota?.unidadId ?? (await this.casaDelTitular(ticket.titularId));
     if (casaId) await bloquearCasa(this.m, this.privadaId, casaId, 'escribir');
     const idsTags = [...new Set([...renglones.map((r) => r.tagId), ...creados.map((t) => t.id), ...creados.map((t) => t.reponeATagId)].filter((x): x is string => !!x))];
-    if (idsTags.length) await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids)', { ids: idsTags }).getMany();
+    if (idsTags.length) await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids)', { ids: idsTags }).orderBy('t.id').getMany();
     // Spec 019 (review PR #72, B1): con la casa y los TAGs ya bloqueados; un reembolso que se confirmó mientras esperábamos ya se ve aquí.
     await this.sinReembolso(ticket);
 
@@ -642,6 +652,7 @@ export class SolicitudesService {
     const motivoTag = `Se anuló el ticket ${ticket.folio}`;
     const quien = { usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId };
     const ahora = () => ({ actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    const regresados: string[] = [];
     for (const r of await this.calcularRegresos(ticket)) {
       const antes = await this.m.findOneByOrFail(Tag, { id: r.tagId });
       if (r.efecto === 'se_cancela') {
@@ -655,6 +666,7 @@ export class SolicitudesService {
         });
         continue;
       }
+      regresados.push(r.tagId);
       const cambios: Partial<Tag> = { pagadoHasta: primerDia(r.pagadoHasta), ...ahora() };
       // Solo vuelve a `cancelado` el que estaba sacado al reponerse (D-6): conserva de motivo `sacado`, como los migrados.
       if (r.efecto === 'vuelve_a_estado') Object.assign(cambios, { estadoAdmin: r.estadoAdminNuevo as string, motivoEstado: r.estadoAdminNuevo === 'cancelado' ? 'sacado' : null });
@@ -681,6 +693,8 @@ export class SolicitudesService {
       });
     }
     if (casaId) await espejarCasa(this.m, this.privadaId, [casaId], s.usuarioId);
+    // Spec 027: anular el primer cobro de un TAG (o de una casa) lo deja otra vez sin ningún pago: queda suspendido automáticamente.
+    await suspenderSinPagos(this.m, this.bitacora, this.config, this.privadaId, regresados, s.usuarioId);
     await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', anuladoEn: new Date(), anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio },
@@ -695,13 +709,27 @@ export class SolicitudesService {
    * 15 min, pasada la espera de 2 min) con su GET previo, así que nunca se duplica ni queda una transacción abierta durante el HTTP (H6).
    * La bitácora del pago la firman quien solicitó y quien autorizó.
    */
-  private async reembolsarPagoEnLinea(sol: Solicitud, ticket: Ticket, pago: { id: string; totalCentavos: number; cargoId: string | null }, pasarela: { empresaId: string; privadaId: string; autor: 'pasarela' }): Promise<void> {
+  private async reembolsarPagoEnLinea(
+    sol: Solicitud, ticket: Ticket, pago: { id: string; medio: MedioPago; totalCentavos: number; cargoServicioCentavos: number; cargoId: string | null },
+    pasarela: { empresaId: string; privadaId: string; autor: 'pasarela' },
+  ): Promise<void> {
     await this.contexto.ejecutarAutorSistema(this.m, pasarela, async () => {
-      await this.pagos.pasar(this.m, pago.id, 'no_aplica', { motivo: 'TICKET_ANULADO' });
+      const p = await this.pagos.pasar(this.m, pago.id, 'no_aplica', { motivo: 'TICKET_ANULADO' });
       await this.pagos.alertar(this.m, {
         empresaId: pasarela.empresaId, privadaId: pasarela.privadaId, pagoId: pago.id, tipo: 'TICKET_ANULADO',
         detalle: { ticketId: ticket.id, folio: Number(ticket.folio), solicitudId: sol.id, totalCentavos: pago.totalCentavos },
       });
+      // Spec 025, T-3 (ADR 0008 §6): un SPEI no vuelve por Openpay; se devuelve a mano el total más los $6 (la causa no es del residente).
+      if (pago.medio === 'spei') {
+        await this.pagos.alertar(this.m, {
+          empresaId: pasarela.empresaId, privadaId: pasarela.privadaId, pagoId: pago.id, tipo: 'DEVOLUCION_MANUAL',
+          detalle: {
+            cargoId: pago.cargoId, motivo: 'TICKET_ANULADO', ticketId: ticket.id, folio: Number(ticket.folio), totalCentavos: pago.totalCentavos, importeCentavos: importeDelPago(pago),
+            recibidoCentavos: p.recibidoCentavos ?? null,
+            aDevolverCentavos: aDevolverSpei({ ...pago, estado: 'por_reembolsar', motivo: 'TICKET_ANULADO', recibidoCentavos: p.recibidoCentavos ?? null }),
+          },
+        });
+      }
     });
     await this.bitacora.registrar({
       entidad: 'pago', entidadId: pago.id, privadaId: this.privadaId, accion: 'no_aplica', antes: { estado: 'aplicado' },

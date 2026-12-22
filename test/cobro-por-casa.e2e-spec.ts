@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, textoPdf } from './arnes';
+import { pendientesSinPagos } from './conteo-sin-pagos';
 
 /**
  * Cobro por casa (spec 008: R-1 a R-8; AC-4 a AC-10). Hoy 2026-12-05 (`KEYLOOP_HOY`), gracia 1, día de inicio 1.
@@ -54,6 +55,7 @@ describe('cobro por casa (spec 008)', () => {
   });
   afterEach(async () => {
     expect(await x.desincronizados()).toBe(0);
+    expect(await pendientesSinPagos(x.e.base.urlAdmin)).toBe(0); // spec 027 (AC-9)
   });
 
   let folioCuotaAna = '';
@@ -165,14 +167,16 @@ describe('cobro por casa (spec 008)', () => {
     expect(await x.pagadoCasa(u.body.clave)).toBe('2026-12');
   });
 
-  it('AC-6 (P-7): casa suspendida ⇒ se vende el plástico, nace con el pagado de la casa y no entra en la carga', async () => {
+  it('AC-6 (P-7, sustituido por la spec 026, R4): casa con cuota vencida ⇒ el plástico lleva la cuota vencida; pagándola, nace con el pagado de la casa', async () => {
     // Casa UNO-A-101 atrasada (ago): se escribe consistente, casa y TAGs.
     await x.db.query("UPDATE unidades SET pagado_hasta = '2026-08-01' WHERE clave = 'UNO-A-101'");
     await x.db.query("UPDATE tags SET pagado_hasta = '2026-08-01' WHERE id = ANY ($1)", [[x.tag('10000001'), x.tag('10000002')]]);
     const borrador = { titularId: x.e.ids.titulares.maria, renglones: [], alta: { tags: [{ numero: '10000073' }] }, extras: { nuevoTag: 1 } };
-    const r = await x.ticket('caja.norte', borrador, 20000, 'casa-ac6-suspendida');
-    expect([r.status, r.body.tagsCreados[0]?.pagadoHasta]).toEqual([201, '2026-08']);
-    expect(await x.entran()).not.toContain('10000073');
+    const sin = await x.ticket('caja.norte', borrador, 20000, 'casa-ac6-suspendida');
+    expect([sin.status, sin.body.codigo]).toEqual([422, 'ADEUDO_VENCIDO']);
+    const r = await x.ticket('caja.norte', { ...borrador, cuotaCasa: { meses: 3 } }, 20000 + 3 * CUOTA, 'casa-ac6-suspendida-cuota');
+    expect([r.status, r.body.tagsCreados[0]?.pagadoHasta]).toEqual([201, '2026-11']);
+    expect(await x.entran()).toContain('10000073');
   });
 
   it('AC-9 (P-9): José paga una cuota de la misma casa: cubre a los dos y el ticket sale a su nombre', async () => {
@@ -246,6 +250,9 @@ describe('cobro por casa: concurrencia (spec 008)', () => {
   beforeAll(async () => {
     x = await preparar(['admin.demo', 'caja.norte', 'caja2.norte']);
   });
+  afterEach(async () => {
+    expect(await pendientesSinPagos(x.e.base.urlAdmin)).toBe(0); // spec 027 (AC-9)
+  });
   afterAll(async () => {
     await x.db.end();
     await x.e.cerrar();
@@ -312,6 +319,7 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
   });
   afterEach(async () => {
     expect(await x.desincronizados()).toBe(0);
+    expect(await pendientesSinPagos(x.e.base.urlAdmin)).toBe(0); // spec 027 (AC-9)
   });
   const solicitar = (id: string) => x.e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado' });
   const aprobar = (id: string) => x.e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
@@ -395,6 +403,10 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
     let destino: 'por_unidad' | 'por_tag' = 'por_unidad';
     let tipo = 'residente';
     const casas = ['UNO-B-204', 'UNO-A-101'];
+    // Spec 027 (R1): una casa que se inicializa vacía queda sin pagos y quien entra después queda suspendido (y con suspendidos no se
+    // cambia a por casa). Aquí se mide la concurrencia: Jardines, con pagos, vive en UNO-A-101 para que ninguna casa quede sin pagos.
+    const jardines = await x.e.api('admin.demo').post(`${V}/titulares/${x.e.ids.titulares.jardines}/tipo`, { tipo: 'residente', unidadId: await x.unidad('UNO-A-101'), tenencia: 'inquilino', motivo: 'Casa con pagos' });
+    expect(jardines.status).toBe(200);
     for (let i = 0; i < 6; i++) {
       tipo = tipo === 'residente' ? 'proveedor' : 'residente';
       const conversion = tipo === 'proveedor'
