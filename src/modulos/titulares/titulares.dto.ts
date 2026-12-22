@@ -59,6 +59,8 @@ export class CompletarTitularDto {
   @IsOptional() @IsString() tenencia?: string | null;
   @IsOptional() @IsString() @MaxLength(120) razonSocial?: string | null;
   @IsOptional() @IsString() @MaxLength(120) escuela?: string | null;
+  /** Spec 028: `padre de familia` o `docente`; decide si lo alcanza el switch de acceso de padres. */
+  @IsOptional() @IsString() puesto?: string | null;
   @IsOptional() @IsString() @MaxLength(120) alumno?: string | null;
   @IsOptional() @IsString() nivel?: string | null;
 }
@@ -207,6 +209,11 @@ export class TagVistaDto {
   adeudoPrevio!: AdeudoPrevioDto | null;
   /** Spec 019: nulo si no está suspendido. En una privada por casa, un TAG cubierto trae la suspensión de su casa. */
   suspendido!: SuspendidoDto | null;
+  /**
+   * Spec 028: el TAG de un padre de familia está fuera de la carga solo por el switch de la privada. Es aparte de la cobranza (se puede
+   * cobrar). Falso en un TAG moroso, suspendido, cancelado o sin activar: conserva su propio motivo.
+   */
+  accesoPadresSuspendido!: boolean;
   /** Solo en una privada por casa (spec 008): lo cubre la cuota de su casa (su pagado hasta es el de la casa). */
   cubiertoPorCasa?: boolean;
 }
@@ -310,6 +317,8 @@ export class TitularFichaDto {
   alta!: AltaTitularDto;
   /** Spec 021: consentimiento de avisos de pago por WhatsApp. */
   avisosWhatsapp!: AvisosWhatsappVistaDto;
+  /** Spec 028: al menos un TAG del titular tiene `accesoPadresSuspendido`. */
+  accesoPadresSuspendido!: boolean;
   /** Solo en una privada por casa y si la casa cubre a este titular (residente activo con casa; spec 008). */
   casa?: CasaVistaDto;
 }

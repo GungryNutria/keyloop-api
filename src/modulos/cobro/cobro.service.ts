@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { In, QueryFailedError } from 'typeorm';
+import { In, IsNull, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
@@ -156,7 +156,7 @@ export class CobroService {
     if (!titular) throw NO_ENCONTRADO();
     const { ctx, modalidad } = await this.contextoCobro();
     const tags = await this.m.find(Tag, { where: { titularId }, order: { numero: 'ASC' } });
-    const ciclos = await this.m.find(CicloEscolar, { where: { privadaId: this.privadaId } });
+    const ciclos = await this.m.find(CicloEscolar, { where: { privadaId: this.privadaId, retiradoEn: IsNull() } });
     const tipo = titular.tipo as TipoTitular;
     // Spec 008 (R-5): en cobro por casa, los TAGs que cubre la casa no se proponen por TAG; se propone la cuota de la casa.
     const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));

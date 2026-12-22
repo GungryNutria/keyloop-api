@@ -85,6 +85,17 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'text', nullable: true })
   telefonoEmergencia!: string | null;
 
+  /** Spec 028: el acceso de los padres de familia está suspendido (salen de la carga; la cobranza no cambia). */
+  @Column({ type: 'boolean', default: false })
+  padresSuspendidos!: boolean;
+
+  /** Cuándo y quién cambió el switch por última vez; nulos si nunca se ha usado. */
+  @Column({ type: 'timestamptz', nullable: true })
+  padresCambioEn!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  padresCambioPor!: string | null;
+
   @Column({ type: 'jsonb', default: () => "'{}'" })
   categoriasCarga!: Record<string, unknown>;
 
