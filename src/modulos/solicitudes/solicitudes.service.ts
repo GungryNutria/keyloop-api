@@ -644,7 +644,7 @@ export class SolicitudesService {
     const casaId = cuota?.unidadId ?? (await this.casaDelTitular(ticket.titularId));
     if (casaId) await bloquearCasa(this.m, this.privadaId, casaId, 'escribir');
     const idsTags = [...new Set([...renglones.map((r) => r.tagId), ...creados.map((t) => t.id), ...creados.map((t) => t.reponeATagId)].filter((x): x is string => !!x))];
-    if (idsTags.length) await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids)', { ids: idsTags }).getMany();
+    if (idsTags.length) await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids)', { ids: idsTags }).orderBy('t.id').getMany();
     // Spec 019 (review PR #72, B1): con la casa y los TAGs ya bloqueados; un reembolso que se confirmó mientras esperábamos ya se ve aquí.
     await this.sinReembolso(ticket);
 
