@@ -34,7 +34,7 @@ function entrada(n: number, semilla: number, extra: Partial<EntradaProyeccion> =
     }
   }
   return {
-    fechaCorrida: '2026-12-05', diaInicio: 1, modalidad: 'por_tag', tarifaMensual: 9000, anualidadMesesCobrados: 11, filas,
+    fechaCorrida: '2026-12-05', diaInicio: 1, modalidad: 'por_tag', tarifaMensual: 9000, anualidadMesesCobrados: 11, anualidades: { enLinea: 3, total: 10 }, filas,
     historial: { arranque: '2025-01', pagos }, yCentavos: 450_000, mezcla: { ytd: { efectivo: 700_000, tarjeta: 200_000, transferencia: 100_000 }, anioAnterior: {} }, ...extra,
   };
 }

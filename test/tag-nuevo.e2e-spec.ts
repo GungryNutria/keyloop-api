@@ -10,6 +10,9 @@ describe('TAG nuevo con número en el cobro (003, AC-21, AC-22, AC-23)', () => {
     e = await escenarioHttp(['super.norte', 'caja.norte']);
     db = new Client({ connectionString: e.base.urlAdmin });
     await db.connect();
+    // Spec 026: en F1 María debe oct y nov de 10000002 y no da de alta otro TAG sin pagarlos; aquí queda solo "por pagar" (nov), para
+    // probar el TAG nuevo sin el candado (que se prueba en candado-tag-moroso.e2e-spec.ts).
+    await db.query("UPDATE tags SET pagado_hasta = '2026-11-01' WHERE id = $1", [e.ids.tags['norte:10000002']]);
   });
   afterAll(async () => {
     await db.end();

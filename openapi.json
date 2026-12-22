@@ -4029,6 +4029,46 @@
         ]
       }
     },
+    "/api/v1/pagos-en-linea/{id}/devolucion-manual": {
+      "post": {
+        "operationId": "PagosPanelController_devolucionManual_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevolucionManualDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevolucionManualRespuestaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PagosPanel"
+        ]
+      }
+    },
     "/api/v1/pagos-en-linea/activacion": {
       "put": {
         "operationId": "PagosPanelController_activar_v1",
@@ -11682,6 +11722,21 @@
           "atraso"
         ]
       },
+      "AnualidadesProyeccionDto": {
+        "type": "object",
+        "properties": {
+          "enLinea": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "enLinea",
+          "total"
+        ]
+      },
       "ParametrosProyeccionDto": {
         "type": "object",
         "properties": {
@@ -11707,6 +11762,12 @@
           "arranque": {
             "type": "string",
             "nullable": true
+          },
+          "pAnualEnLineaDecimas": {
+            "type": "number"
+          },
+          "anualidades": {
+            "$ref": "#/components/schemas/AnualidadesProyeccionDto"
           }
         },
         "required": [
@@ -11715,7 +11776,9 @@
           "origenes",
           "avanceDecimas",
           "exposicionDecimas",
-          "arranque"
+          "arranque",
+          "pAnualEnLineaDecimas",
+          "anualidades"
         ]
       },
       "ProyeccionPrivadaDto": {
@@ -12409,6 +12472,18 @@
           "reembolsadoEn": {
             "type": "string",
             "nullable": true
+          },
+          "recibidoCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "aDevolverCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "claveRastreo": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -12429,7 +12504,10 @@
           "motivo",
           "creadoEn",
           "aplicadoEn",
-          "reembolsadoEn"
+          "reembolsadoEn",
+          "recibidoCentavos",
+          "aDevolverCentavos",
+          "claveRastreo"
         ]
       },
       "VencidasAnualDto": {
@@ -12841,7 +12919,8 @@
               "CONTRACARGO",
               "SIN_CONCILIAR",
               "ATORADO",
-              "TICKET_ANULADO"
+              "TICKET_ANULADO",
+              "DEVOLUCION_MANUAL"
             ],
             "type": "string"
           },
@@ -12889,6 +12968,13 @@
       "DevolucionPagoPanelDto": {
         "type": "object",
         "properties": {
+          "forma": {
+            "enum": [
+              "openpay",
+              "manual"
+            ],
+            "type": "string"
+          },
           "estado": {
             "enum": [
               "pendiente",
@@ -12899,6 +12985,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "claveRastreo": {
+            "type": "string",
+            "nullable": true
           },
           "solicitudId": {
             "type": "string"
@@ -12933,8 +13023,10 @@
           }
         },
         "required": [
+          "forma",
           "estado",
           "id",
+          "claveRastreo",
           "solicitudId",
           "ticketId",
           "ticketFolio",
@@ -12958,6 +13050,13 @@
               "por_reembolsar",
               "reembolsado",
               "rechazado"
+            ],
+            "type": "string"
+          },
+          "medio": {
+            "enum": [
+              "tarjeta",
+              "spei"
             ],
             "type": "string"
           },
@@ -12990,6 +13089,32 @@
             "type": "string"
           },
           "cargoId": {
+            "type": "string",
+            "nullable": true
+          },
+          "referencia": {
+            "type": "string",
+            "nullable": true
+          },
+          "cargoServicioCentavos": {
+            "type": "number"
+          },
+          "expiraEn": {
+            "type": "string"
+          },
+          "recibidoCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "aDevolverCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "titularCelular": {
+            "type": "string",
+            "nullable": true
+          },
+          "claveRastreo": {
             "type": "string",
             "nullable": true
           },
@@ -13030,6 +13155,7 @@
         },
         "required": [
           "estado",
+          "medio",
           "id",
           "privadaId",
           "privadaNombre",
@@ -13040,6 +13166,13 @@
           "totalCentavos",
           "periodo",
           "cargoId",
+          "referencia",
+          "cargoServicioCentavos",
+          "expiraEn",
+          "recibidoCentavos",
+          "aDevolverCentavos",
+          "titularCelular",
+          "claveRastreo",
           "motivo",
           "ticket",
           "reembolso",
@@ -13105,6 +13238,64 @@
         },
         "required": [
           "motivo"
+        ]
+      },
+      "DevolucionManualDto": {
+        "type": "object",
+        "properties": {
+          "claveRastreo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{1,30}$",
+            "minLength": 1,
+            "maxLength": 30
+          },
+          "devolucionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "claveRastreo"
+        ]
+      },
+      "DevolucionManualRespuestaDto": {
+        "type": "object",
+        "properties": {
+          "pagoId": {
+            "type": "string"
+          },
+          "devolucionId": {
+            "type": "string",
+            "nullable": true
+          },
+          "montoCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "claveRastreo": {
+            "type": "string"
+          },
+          "registradaEn": {
+            "type": "string"
+          },
+          "usuarioId": {
+            "type": "string"
+          },
+          "alertasResueltas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "pagoId",
+          "devolucionId",
+          "montoCentavos",
+          "claveRastreo",
+          "registradaEn",
+          "usuarioId",
+          "alertasResueltas"
         ]
       },
       "ActivacionPagosEnLineaDto": {
