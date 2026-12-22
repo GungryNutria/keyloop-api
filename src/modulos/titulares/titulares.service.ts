@@ -19,7 +19,7 @@ import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
-import { bloquearSuspensionTag, casaParaEspejo, suspenderSinPagos } from './suspension';
+import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
   AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
@@ -185,15 +185,7 @@ export class TitularesService {
   // --- altas ---
 
   async crear(d: CrearTitularDto): Promise<TitularFichaDto> {
-    const { id, tagIds } = await this.crearInterno(d, false);
-    // Spec 027 (P3): el personal especial con precio que da de alta un supervisor sin cobro nace suspendido (sin pagos registrados).
-    await this.suspenderSinPagos(tagIds);
-    return this.ficha(id);
-  }
-
-  /** Spec 027 (R1, R2): los TAGs dados que no tienen ningún pago quedan suspendidos (o su casa); ver `suspension.ts#suspenderSinPagos`. */
-  private async suspenderSinPagos(tagIds: string[]): Promise<void> {
-    await suspenderSinPagos(this.m, this.bitacora, this.config, this.privadaId, tagIds, this.contexto.sesion().usuarioId);
+    return this.ficha((await this.crearInterno(d, false)).id);
   }
 
   /** Alta de un titular (con vehículos y TAGs). Con `permitirCobrables`, la usa el ticket (REQ-54) y devuelve los TAGs en orden. */
@@ -275,8 +267,7 @@ export class TitularesService {
     this.exigirAltaSinCobro(titular.tipo as TipoTitularDto, regla);
     if (d.vehiculoId && !(await this.m.existsBy(Vehiculo, { id: d.vehiculoId, privadaId: this.privadaId, titularId }))) throw NO_ENCONTRADO();
     await this.verificarNumeros([d.numero]);
-    const tagId = await this.insertarTag(titularId, titular.unidadId, d.numero, d.vehiculoId ?? null, regla.sinCobro);
-    await this.suspenderSinPagos([tagId]); // spec 027 (P3)
+    await this.insertarTag(titularId, titular.unidadId, d.numero, d.vehiculoId ?? null, regla.sinCobro);
     return this.ficha(titularId);
   }
 
@@ -385,11 +376,7 @@ export class TitularesService {
     await this.m.update(Titular, { id }, cambios as object);
     // Los TAGs que tenían la unidad del titular siguen a su titular (REQ-112).
     if (unidad && unidad.id !== actual.unidadId) await this.m.update(Tag, { titularId: id, unidadId: actual.unidadId ?? IsNull() }, { unidadId: unidad.id });
-    if (casa) {
-      await this.espejarTitular(id, casa.id, [], 'Cambio de casa');
-      // Spec 027 (R1, P2): entrar a una casa que nunca ha pagado deja sus TAGs con P nulo: la casa queda suspendida (y ellos, por espejo).
-      await this.suspenderSinPagos(await this.tagsNoCancelados(id));
-    }
+    if (casa) await this.espejarTitular(id, casa.id, [], 'Cambio de casa');
     const antes = Object.fromEntries(Object.keys(cambios).filter((k) => !['actualizadoEn', 'actualizadoPor', 'busqueda'].includes(k)).map((k) => [k, k === 'celular' ? celularVisible(actual.celular) : (actual as unknown as Record<string, unknown>)[k]]));
     const despues = Object.fromEntries(Object.keys(antes).map((k) => [k, (cambios as Record<string, unknown>)[k]]));
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes, despues });
@@ -529,35 +516,8 @@ export class TitularesService {
         despues: { sinCobro, sinCobroDesde, pagadoHasta },
       });
     }
-    const cambiados = tags.filter((x) => x.estadoAdmin !== 'cancelado' && x.sinCobro !== sinCobro).map((x) => x.id);
-    if (casa) await this.espejarTitular(id, casa.id, cambiados, motivo);
-    // Spec 027: un TAG sin cobro no lleva suspensión automática (se le quita al dejar de cobrarse) y uno que vuelve a cobrarse sin ningún
-    // pago nace suspendido (o su casa, si lo cubre y tampoco tiene pagos). Con casa, también los que no cambiaron `sin_cobro`: al quedar
-    // como residente de una casa que nunca ha pagado, el espejo les copió el P nulo.
-    if (sinCobro) await this.quitarAutomatica(tags.filter((x) => cambiados.includes(x.id) && x.suspendidoDesde && x.pagadoHasta === null).map((x) => x.id), motivo);
-    else await this.suspenderSinPagos(casa ? tags.filter((x) => x.estadoAdmin !== 'cancelado').map((x) => x.id) : cambiados);
+    if (casa) await this.espejarTitular(id, casa.id, tags.filter((x) => x.estadoAdmin !== 'cancelado' && x.sinCobro !== sinCobro).map((x) => x.id), motivo);
     return this.ficha(id);
-  }
-
-  /** Los TAGs no cancelados del titular (ya bloqueados por quien llama). */
-  private async tagsNoCancelados(titularId: string): Promise<string[]> {
-    const filas: { id: string }[] = await this.m.query("SELECT id FROM tags WHERE titular_id = $1 AND privada_id = $2 AND estado_admin <> 'cancelado' ORDER BY id", [titularId, this.privadaId]);
-    return filas.map((f) => f.id);
-  }
-
-  /** Spec 027: quita la suspensión automática de TAGs ya bloqueados que dejan de cobrarse o se cancelan; su pagado hasta sigue nulo. */
-  private async quitarAutomatica(ids: string[], motivo: string): Promise<void> {
-    if (ids.length === 0) return;
-    const s = this.contexto.sesion();
-    for (const id of ids) {
-      const tag = await this.m.findOneByOrFail(Tag, { id });
-      if (!tag.suspendidoDesde || tag.pagadoHasta !== null) continue;
-      await this.m.update(Tag, { id }, { suspendidoDesde: null, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-      await this.bitacora.registrar({
-        entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: 'reanudar', motivo,
-        antes: { suspendidoDesde: normalizarMes(tag.suspendidoDesde), pagadoHasta: null }, despues: { suspendidoDesde: null, pagadoHasta: null, automatica: true },
-      });
-    }
   }
 
   /**
@@ -565,8 +525,7 @@ export class TitularesService {
    * bloqueada FOR SHARE (quien llama ya bloqueó al titular y bloquea sus TAGs después). Nula en los demás casos.
    */
   private casaParaEspejo(tipo: string, estado: string, unidadId: string | null | undefined): Promise<Unidad | null> {
-    // Spec 027: convertir, cambiar de casa y reactivar pueden suspender una casa sin pagos: esa se toma FOR NO KEY UPDATE.
-    return casaParaEspejo(this.m, this.privadaId, tipo, estado, unidadId, true);
+    return casaParaEspejo(this.m, this.privadaId, tipo, estado, unidadId);
   }
 
   /** Los TAGs cubiertos del titular toman lo pagado por su casa; la bitácora lo deja por TAG (salvo los que ya registró `convertir`). */
@@ -771,8 +730,6 @@ export class TitularesService {
       antes: { estadoAdmin: 'cancelado', motivoEstado: tag.motivoEstado, pagadoHasta: tag.pagadoHasta ? normalizarMes(tag.pagadoHasta) : null }, despues: { estadoAdmin: 'activo' },
     });
     if (casa) await this.espejarTitular(titular.id, casa.id, [], texto);
-    // Spec 027: un cancelado que nunca pagó vuelve suspendido (o su casa, si lo cubre y tampoco tiene pagos).
-    await this.suspenderSinPagos([id]);
     return this.vistaDe(id);
   }
 
@@ -801,12 +758,6 @@ export class TitularesService {
    */
   private async reanudarTag(tag: Tag, motivo: string, periodoHoy?: string): Promise<void> {
     const desde = tag.suspendidoDesde as string;
-    // Spec 027: la suspensión automática (sin pagos) no se reanuda con `pagadoHastaAlReanudar` (le regalaría H − 1): al cancelar o dar de
-    // baja solo se quita y el TAG sigue sin pagos (si se reactiva, vuelve a suspenderse). «Reanudar» ya la rechazó (`REACTIVAR_COBRANDO`).
-    if (tag.pagadoHasta === null) {
-      await this.quitarAutomatica([tag.id], motivo);
-      return;
-    }
     const h = periodoHoy ?? (await this.periodoHoy());
     const pagadoHasta = pagadoHastaAlReanudar(tag.pagadoHasta, desde, h);
     await this.m.update(Tag, { id: tag.id }, { pagadoHasta: `${pagadoHasta}-01`, suspendidoDesde: null, reanudadoPeriodo: `${h}-01`, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });

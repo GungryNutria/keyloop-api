@@ -21,7 +21,7 @@ import { candadoCierreCompartido, candadoCierreExclusivo, diaCerrado } from '../
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, Metodo, TipoTitular } from '../../core/tipos';
 import { contextoEstado } from '../titulares/estado-tags';
-import { aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderSinPagos, suspenderTag, type QuienSuspende } from '../titulares/suspension';
+import { aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende } from '../titulares/suspension';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import type {
   AprobarDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto, SugeridoReembolsoDto,
@@ -652,7 +652,6 @@ export class SolicitudesService {
     const motivoTag = `Se anuló el ticket ${ticket.folio}`;
     const quien = { usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId };
     const ahora = () => ({ actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    const regresados: string[] = [];
     for (const r of await this.calcularRegresos(ticket)) {
       const antes = await this.m.findOneByOrFail(Tag, { id: r.tagId });
       if (r.efecto === 'se_cancela') {
@@ -666,7 +665,6 @@ export class SolicitudesService {
         });
         continue;
       }
-      regresados.push(r.tagId);
       const cambios: Partial<Tag> = { pagadoHasta: primerDia(r.pagadoHasta), ...ahora() };
       // Solo vuelve a `cancelado` el que estaba sacado al reponerse (D-6): conserva de motivo `sacado`, como los migrados.
       if (r.efecto === 'vuelve_a_estado') Object.assign(cambios, { estadoAdmin: r.estadoAdminNuevo as string, motivoEstado: r.estadoAdminNuevo === 'cancelado' ? 'sacado' : null });
@@ -693,8 +691,6 @@ export class SolicitudesService {
       });
     }
     if (casaId) await espejarCasa(this.m, this.privadaId, [casaId], s.usuarioId);
-    // Spec 027: anular el primer cobro de un TAG (o de una casa) lo deja otra vez sin ningún pago: queda suspendido automáticamente.
-    await suspenderSinPagos(this.m, this.bitacora, this.config, this.privadaId, regresados, s.usuarioId);
     await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', anuladoEn: new Date(), anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio },
