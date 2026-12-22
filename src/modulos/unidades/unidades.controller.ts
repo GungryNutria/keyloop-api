@@ -123,7 +123,7 @@ export class UnidadesService {
       calle: calle.nombre,
       edificio: u.edificio,
       interior: u.interior,
-      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, ce, vehiculos, tags, cubre(t, x), anulados)) })),
+      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, t, ce, vehiculos, tags, cubre(t, x), anulados)) })),
       ...(porCasa ? { casa: vistaCasa(u, ce) } : {}),
     };
   }

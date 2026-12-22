@@ -25,8 +25,11 @@ const CAMPOS: Record<string, string> = {
 };
 
 const objeto = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' ? (x as Record<string, unknown>) : {});
-const campos = (x: unknown): string => Object.keys(objeto(x)).map((k) => CAMPOS[k] ?? k).join(', ');
 const texto = (x: unknown): string => (typeof x === 'string' || typeof x === 'number' ? String(x) : '');
+const PUESTOS: Record<string, string> = { 'padre de familia': 'Padre de familia', docente: 'Personal escolar' };
+/** Los campos cambiados. El puesto lleva su valor (spec 028): decide si el switch de acceso de padres alcanza al titular. */
+const campos = (x: unknown): string =>
+  Object.entries(objeto(x)).map(([k, v]) => (k === 'puesto' ? `puesto (${PUESTOS[texto(v)] ?? 'sin dato'})` : CAMPOS[k] ?? k)).join(', ');
 const TIPOS: Record<string, string> = { residente: 'Residente', proveedor: 'Proveedor', escolar: 'Escolar', visita_programada: 'Visita programada', personal_especial: 'Personal especial' };
 const tipo = (x: unknown): string => TIPOS[texto(x)] ?? texto(x);
 const porCasa = (d: Record<string, unknown>): string => (texto(d.clave) ? ` (casa ${texto(d.clave)})` : d.unidadId ? ' (por su casa)' : '');

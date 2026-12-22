@@ -1,13 +1,14 @@
 import type { EntityManager } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
+import { fueraPorAccesoPadres } from '../../core/acceso-padres';
 import { adeudoPrevio } from '../../core/conversion';
-import { estadoCobranza, suspension } from '../../core/estado-cobranza';
+import { entraEnCarga, estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
 import { noReactivable } from '../../core/reactivar';
-import { estadoConReanudacion, reanudadoVigente, suspensionConReanudacion, vistaSuspendido } from '../../core/suspendido';
-import type { EstadoCobranza, Suspension } from '../../core/tipos';
-import { Privada, Tag, Ticket, Vehiculo } from '../../db/entidades';
+import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion, vistaSuspendido } from '../../core/suspendido';
+import type { EstadoAdmin, EstadoCobranza, Suspension } from '../../core/tipos';
+import { Privada, Tag, Ticket, Titular, Vehiculo } from '../../db/entidades';
 import { In } from 'typeorm';
 import type { TagVistaDto } from './titulares.dto';
 
@@ -19,12 +20,24 @@ export interface ContextoEstado {
   diaInicio: number;
   /** `privadas.dias_para_pagar` (spec 017). */
   diasParaPagar: number;
+  /** `privadas.padres_suspendidos` (spec 028). */
+  padresSuspendidos: boolean;
 }
 
 /** Hoy y las reglas de vigencia de la privada activa (con su día de inicio del periodo, spec 007, y sus días para pagar, spec 017). */
 export async function contextoEstado(m: EntityManager, privadaId: string, config: Config): Promise<ContextoEstado> {
   const p = await m.findOneByOrFail(Privada, { id: privadaId });
-  return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+  return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, padresSuspendidos: p.padresSuspendidos };
+}
+
+/**
+ * Spec 028: el TAG está fuera de la carga solo por el switch de padres, es decir, la cobranza sí lo dejaría entrar. Uno moroso,
+ * suspendido (019), cancelado o sin activar conserva su propio motivo (AC-4).
+ */
+export function accesoPadresSuspendido(tag: Tag, titular: Titular, c: ContextoEstado): boolean {
+  if (titular.estado !== 'activo' || !fueraPorAccesoPadres(c.padresSuspendidos, titular)) return false;
+  const { estado } = estadoConReanudado({ pagadoHasta: tag.pagadoHasta, sinCobro: tag.sinCobro, reanudado: tag.reanudadoPeriodo }, c);
+  return entraEnCarga(estado, tag.estadoAdmin as EstadoAdmin, suspendidoVigente(tag.suspendidoDesde, c.hoy, c.diaInicio));
 }
 
 /** Spec 017 (S-4, D-9): de esos TAGs, los cancelados cuyo ticket de alta (`creado_por_ticket_id`) está anulado. */
@@ -53,7 +66,7 @@ export function estadoConReanudado(
  * reposición. `anulados`: los ids de `altasAnuladas` (para `noReactivable`).
  */
 export function vistaTag(
-  t: Tag, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = [], cubiertoPorCasa?: boolean, anulados: ReadonlySet<string> = new Set(),
+  t: Tag, titular: Titular, c: ContextoEstado, vehiculos: readonly Vehiculo[] = [], relacionados: readonly Tag[] = [], cubiertoPorCasa?: boolean, anulados: ReadonlySet<string> = new Set(),
 ): TagVistaDto {
   const v = t.vehiculoId ? vehiculos.find((x) => x.id === t.vehiculoId) : undefined;
   const { estado, suspension: etiqueta } = estadoConReanudado({ pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, reanudado: t.reanudadoPeriodo }, c);
@@ -77,6 +90,7 @@ export function vistaTag(
     reemplazadoPor: rel(reemplazadoPor),
     adeudoPrevio: t.sinCobro ? adeudoPrevio(t.pagadoHasta, t.sinCobroDesde, c.diaInicio) : null,
     suspendido: vistaSuspendido(t.suspendidoDesde, t.pagadoHasta, c.hoy, c.diaInicio),
+    accesoPadresSuspendido: accesoPadresSuspendido(t, titular, c),
     // Spec 008: solo se manda en cobro por casa; en por TAG la vista queda igual.
     ...(cubiertoPorCasa === undefined ? {} : { cubiertoPorCasa }),
   };

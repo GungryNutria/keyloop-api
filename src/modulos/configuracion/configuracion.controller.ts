@@ -6,7 +6,8 @@ import { ApiBody, ApiConsumes, ApiOkResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
-import { AmbitoLogoDto, ConfiguracionDto, ConsultaLogoDto, EditarConfiguracionDto, ImpactoModalidadDto } from './configuracion.dto';
+import { AccesoPadresDto, AmbitoLogoDto, CambiarAccesoPadresDto, ConfiguracionDto, ConsultaLogoDto, EditarConfiguracionDto, ImpactoModalidadDto } from './configuracion.dto';
+import { AccesoPadresService } from './acceso-padres.service';
 import { ConfiguracionService } from './configuracion.service';
 import { LogoService } from './logo.service';
 
@@ -15,6 +16,7 @@ export class ConfiguracionController {
   constructor(
     private readonly configuracion: ConfiguracionService,
     private readonly logo: LogoService,
+    private readonly accesoPadres: AccesoPadresService,
   ) {}
 
   @Get()
@@ -37,6 +39,22 @@ export class ConfiguracionController {
   @ApiOkResponse({ type: ImpactoModalidadDto })
   impactoModalidad(): Promise<ImpactoModalidadDto> {
     return this.configuracion.impactoModalidad();
+  }
+
+  /** Spec 028: si el acceso de los padres de familia está suspendido, desde cuándo y si falta generar la carga. Lo leen los tres roles. */
+  @Get('acceso-padres')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: AccesoPadresDto })
+  leerAccesoPadres(): Promise<AccesoPadresDto> {
+    return this.accesoPadres.leer();
+  }
+
+  /** Suspende o reabre el acceso de los padres (solo el administrador); repetir el mismo valor no cambia nada. Se aplica en la pluma con la siguiente carga. */
+  @Put('acceso-padres')
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: AccesoPadresDto })
+  cambiarAccesoPadres(@Body() dto: CambiarAccesoPadresDto): Promise<AccesoPadresDto> {
+    return this.accesoPadres.cambiar(dto.suspendido);
   }
 
   /** Logo (PNG, JPEG o WebP, máximo 1 MB y 2000 × 2000 px) de la empresa o de la privada activa. */
@@ -76,5 +94,5 @@ export class ConfiguracionController {
   }
 }
 
-@Module({ controllers: [ConfiguracionController], providers: [ConfiguracionService, LogoService], exports: [ConfiguracionService, LogoService] })
+@Module({ controllers: [ConfiguracionController], providers: [ConfiguracionService, LogoService, AccesoPadresService], exports: [ConfiguracionService, LogoService] })
 export class ConfiguracionModule {}
