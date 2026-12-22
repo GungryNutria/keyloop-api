@@ -6,6 +6,7 @@ import { ApiBody, ApiConsumes, ApiOkResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
+import { CatalogosModule } from '../catalogos/catalogos.controller';
 import { ConfirmadaDto, ConsultaImportacionDto, ImportacionFilaDto, ResumenImportacionDto } from './importacion.dto';
 import { ImportacionService } from './importacion.service';
 import { construirPlantilla } from './plantilla';
@@ -57,5 +58,5 @@ export class ImportacionController {
   }
 }
 
-@Module({ controllers: [ImportacionController], providers: [ImportacionService], exports: [ImportacionService] })
+@Module({ imports: [CatalogosModule], controllers: [ImportacionController], providers: [ImportacionService], exports: [ImportacionService] })
 export class ImportacionModule {}

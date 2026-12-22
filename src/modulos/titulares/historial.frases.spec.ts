@@ -34,6 +34,7 @@ describe('frases del historial (REQ-47)', () => {
     [fila('titular', 'convertir', { antes: { tipo: 'otro' }, despues: { tipo: 'visita_programada' } }), 'Cambio de tipo: otro → Visita programada'],
     [fila('tag', 'convertir', { despues: { sinCobro: true } }), 'TAG 10000001: deja de cobrarse por cambio de tipo'],
     [fila('tag', 'convertir', { despues: { sinCobro: false } }), 'TAG 10000001: vuelve a cobrarse por cambio de tipo'],
+    [fila('tag', 'importar_sin_cobro', { despues: { numero: '10000001', sinCobro: true } }), 'TAG 10000001: deja de cobrarse por la importación'],
     [fila('vehiculo', 'crear', { despues: { marcaModelo: 'Auto', placas: null } }), 'Vehículo agregado: Auto'],
     [fila('vehiculo', 'editar', { entidadId: 'v1' }), 'Cambio de vehículo Auto ABC'],
     [fila('documento', 'abrir'), 'Documento abierto'],
