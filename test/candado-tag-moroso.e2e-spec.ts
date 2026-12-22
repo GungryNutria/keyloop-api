@@ -101,14 +101,21 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
     expect([r.status, r.body.totalCentavos]).toEqual([200, MES]);
   });
 
-  it('el TAG que da de alta el mismo ticket no cuenta (plástico sin mes); después, como nunca pagó, sí es adeudo (`tieneAdeudo`)', async () => {
+  it('el TAG que da de alta el mismo ticket no cuenta (plástico sin mes); y un TAG que nunca registró un pago tampoco (decisión del Chief)', async () => {
     await pagado('10000002', '2026-11');
     const plastico = { titularId: maria(), alta: { tags: [{ numero: '10000807' }] }, renglones: [], extras: { nuevoTag: 1 } };
     expect((await previa('caja.norte', plastico)).status).toBe(200);
     expect((await cobrar('caja.norte', plastico, PLASTICO, 'c26-plastico')).status).toBe(201);
+    // 10000807 quedó sin pagos registrados (P nulo): no bloquea otra alta sin pagarlo.
+    expect((await db.query('SELECT pagado_hasta FROM tags WHERE numero = $1', ['10000807'])).rows[0].pagado_hasta).toBeNull();
     const otra = await previa('caja.norte', alta('10000808'));
-    expect([otra.status, otra.body.detalles]).toEqual([422, { adeudos: [expect.objectContaining({ numero: '10000807', desde: null, hasta: '2026-11', meses: null })] }]);
-    expect(otra.body.mensaje).toContain('TAG 10000807: sin pagos registrados');
+    expect([otra.status, otra.body.totalCentavos]).toEqual([200, PLASTICO + MES]);
+    expect((await cobrar('caja.norte', alta('10000808'), PLASTICO + MES, 'c26-sin-pagos')).status).toBe(201);
+    // Pero si además debe meses con fecha, el candado sigue.
+    await pagado('10000002', '2026-09');
+    const vencida = await previa('caja.norte', alta('10000809'));
+    expect([vencida.status, vencida.body.detalles]).toEqual([422, { adeudos: [{ ...VENCIDO_10000002, tagId: tag('10000002') }] }]);
+    await pagado('10000002', '2026-11');
   });
 
   describe('R4: privada por casa', () => {

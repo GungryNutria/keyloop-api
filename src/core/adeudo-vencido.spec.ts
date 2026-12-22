@@ -82,11 +82,15 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
     expect(rechazo(1, [casa('2026-11-01')])).toBeNull();
   });
 
-  it('nunca pagó (SIN_PAGO) cuenta como adeudo, como en `tieneAdeudo`, sin meses que calcular', () => {
-    const e = rechazo(1, [tag(null)]);
-    expect(e?.detalles).toEqual({ adeudos: [{ tipo: 'tag', tagId: 'tag-1', numero: '10000002', desde: null, hasta: '2026-11', meses: null }] });
-    expect(e?.message).toContain('TAG 10000002: sin pagos registrados');
-    expect(rechazo(1, [tag(null, F1, pagado('2026-12'))])).toBeNull();
+  it('decisión del Chief: un TAG o una casa que nunca registró un pago (SIN_PAGO) no cuenta para el candado', () => {
+    expect(estado(null)).toBe('SIN_PAGO');
+    expect(rechazo(1, [tag(null)])).toBeNull();
+    expect(rechazo(1, [casa(null)])).toBeNull();
+    expect(vencidoSinCubrir(tag(null), F1)).toBeNull();
+    // Sí cuenta lo vencido con fecha de otra cuenta del mismo titular.
+    expect(rechazo(1, [tag(null, F1, { id: 'tag-9', etiqueta: '10000009' }), tag('2026-09-01')])?.detalles).toEqual({
+      adeudos: [{ tipo: 'tag', tagId: 'tag-1', numero: '10000002', desde: '2026-10', hasta: '2026-11', meses: 2 }],
+    });
   });
 
   it('spec 019: el periodo de una reanudación vigente es ventana de pago, no adeudo', () => {

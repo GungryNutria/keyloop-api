@@ -35,16 +35,16 @@ export function tagVencible(t: { estadoAdmin: EstadoAdmin; sinCobro: boolean; su
 /** La privada para la regla de cobranza: todo `EntradaEstado` menos lo propio de la cuenta. */
 export type ContextoVencido = Omit<EntradaEstado, 'pagadoHasta' | 'sinCobro'>;
 
-/** Lo vencido de una cuenta que el ticket no cubre. `desde` y `meses` son nulos si nunca pagó (SIN_PAGO). */
+/** Lo vencido de una cuenta que el ticket no cubre. */
 export interface VencidoSinCubrir {
   tipo: 'tag' | 'casa';
   id: string;
   etiqueta: string | null;
   /** Primer mes vencido (P + 1). */
-  desde: Mes | null;
+  desde: Mes;
   /** Último mes vencido: el periodo en curso si ya pasó su corte; si no, el anterior. */
   hasta: Mes;
-  meses: number | null;
+  meses: number;
 }
 
 /**
@@ -57,14 +57,18 @@ function ultimoVencido(ctx: ContextoVencido): Mes {
   return tieneAdeudo(anterior, h, estadoCobranza({ ...ctx, pagadoHasta: anterior, sinCobro: false })) ? h : anterior;
 }
 
-/** Lo vencido de la cuenta que el ticket deja sin pagar; nulo si no debía nada vencido o si el ticket lo paga todo. */
+/**
+ * Lo vencido de la cuenta que el ticket deja sin pagar; nulo si no debía nada vencido o si el ticket lo paga todo. Decisión del Chief
+ * (2026-12-21): para el candado, una cuenta que nunca registró un pago (P nulo: TAG importado sin pagos, plástico vendido sin mes o
+ * casa sin cuota pagada) no tiene meses vencidos con fecha y no cuenta. `tieneAdeudo` no cambia: para suspender sí cuenta.
+ */
 export function vencidoSinCubrir(c: CuentaVencible, ctx: ContextoVencido): VencidoSinCubrir | null {
   const h = periodoDe(ctx.hoy, ctx.diaInicio);
-  if (!tieneAdeudo(c.pagadoHasta, h, c.estado)) return null;
+  if (c.pagadoHasta === null || !tieneAdeudo(c.pagadoHasta, h, c.estado)) return null;
   if (c.trasCobro && !tieneAdeudo(c.trasCobro.pagadoHasta, h, c.trasCobro.estado)) return null;
   const hasta = ultimoVencido(ctx);
-  const desde = c.pagadoHasta === null ? null : siguienteMes(normalizarMes(c.pagadoHasta));
-  return { tipo: c.tipo, id: c.id, etiqueta: c.etiqueta, desde, hasta, meses: desde === null ? null : Math.max(1, diferenciaMeses(desde, hasta) + 1) };
+  const desde = siguienteMes(normalizarMes(c.pagadoHasta));
+  return { tipo: c.tipo, id: c.id, etiqueta: c.etiqueta, desde, hasta, meses: Math.max(1, diferenciaMeses(desde, hasta) + 1) };
 }
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -72,7 +76,6 @@ const mesCorto = (m: Mes): string => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.sl
 
 function describir(v: VencidoSinCubrir): string {
   const quien = v.tipo === 'casa' ? `cuota de la casa ${v.etiqueta ?? ''}`.trim() : `TAG ${v.etiqueta ?? ''}`.trim();
-  if (v.desde === null) return `${quien}: sin pagos registrados`;
   const meses = v.meses === 1 ? `1 mes, ${mesCorto(v.desde)}` : `${v.meses} meses, de ${mesCorto(v.desde)} a ${mesCorto(v.hasta)}`;
   return `${quien} (${meses})`;
 }
