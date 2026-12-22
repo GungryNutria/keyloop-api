@@ -165,14 +165,16 @@ describe('cobro por casa (spec 008)', () => {
     expect(await x.pagadoCasa(u.body.clave)).toBe('2026-12');
   });
 
-  it('AC-6 (P-7): casa suspendida ⇒ se vende el plástico, nace con el pagado de la casa y no entra en la carga', async () => {
+  it('AC-6 (P-7, sustituido por la spec 026, R4): casa con cuota vencida ⇒ el plástico lleva la cuota vencida; pagándola, nace con el pagado de la casa', async () => {
     // Casa UNO-A-101 atrasada (ago): se escribe consistente, casa y TAGs.
     await x.db.query("UPDATE unidades SET pagado_hasta = '2026-08-01' WHERE clave = 'UNO-A-101'");
     await x.db.query("UPDATE tags SET pagado_hasta = '2026-08-01' WHERE id = ANY ($1)", [[x.tag('10000001'), x.tag('10000002')]]);
     const borrador = { titularId: x.e.ids.titulares.maria, renglones: [], alta: { tags: [{ numero: '10000073' }] }, extras: { nuevoTag: 1 } };
-    const r = await x.ticket('caja.norte', borrador, 20000, 'casa-ac6-suspendida');
-    expect([r.status, r.body.tagsCreados[0]?.pagadoHasta]).toEqual([201, '2026-08']);
-    expect(await x.entran()).not.toContain('10000073');
+    const sin = await x.ticket('caja.norte', borrador, 20000, 'casa-ac6-suspendida');
+    expect([sin.status, sin.body.codigo]).toEqual([422, 'ADEUDO_VENCIDO']);
+    const r = await x.ticket('caja.norte', { ...borrador, cuotaCasa: { meses: 3 } }, 20000 + 3 * CUOTA, 'casa-ac6-suspendida-cuota');
+    expect([r.status, r.body.tagsCreados[0]?.pagadoHasta]).toEqual([201, '2026-11']);
+    expect(await x.entran()).toContain('10000073');
   });
 
   it('AC-9 (P-9): José paga una cuota de la misma casa: cubre a los dos y el ticket sale a su nombre', async () => {
