@@ -97,6 +97,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
       case 'convertir': return `TAG ${numero}: ${despues.sinCobro ? 'deja de cobrarse' : 'vuelve a cobrarse'} por cambio de tipo`;
+      case 'importar_sin_cobro': return `TAG ${numero}: deja de cobrarse por la importación`;
       case 'regresar_pagado_hasta': return `TAG ${numero}: pagado hasta regresado a ${texto(despues.pagadoHasta) || texto(antes.pagadoHasta)}`;
       case 'espejar_casa': return `TAG ${numero}: toma el pagado hasta de su casa (${texto(despues.pagadoHasta) || 'sin pago'})`; // spec 008, P-15/P-16
     }
