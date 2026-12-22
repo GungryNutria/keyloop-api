@@ -156,7 +156,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       id: 'pago-1', estado: 'pendiente', medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, importeCentavos: 36000, url: URL_OK, spei: null, expiraEn: expect.any(String),
       ticketId: null, folio: null, periodo: '2027-01',
       conceptos: [{ tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 }], division: null, motivo: null, creadoEn: expect.any(String),
-      aplicadoEn: null, reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null,
+      aplicadoEn: null, reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null, claveRastreo: null,
     });
     expect(llamadas).toEqual([{
       medio: 'tarjeta', ordenId: 'pago-1', importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
@@ -667,7 +667,7 @@ describe('vistaDePago (T-2b)', () => {
         { tipo: 'mensual', tagId: 'g9', numero: null, unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1 },
         { tipo: 'cuota_unidad', tagId: null, numero: null, unidad: 'UNO-A-101', desdeMes: '2026-12', hastaMes: '2027-01', meses: 2 },
       ],
-      division: null, motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null,
+      division: null, motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null, claveRastreo: null,
     });
     // Nada de la tarjeta ni del cargo.
     expect(Object.keys(v)).not.toEqual(expect.arrayContaining(['cargoId']));

@@ -607,7 +607,7 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
     f.remotos.set('tr1', { id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: null, spei: null, ...cargo });
     const fila: DevolucionADevolver = {
       id: 'dev-1', pagoId: PAGO, ticketId: 'ticket-1', solicitudId: 'sol-1', cargoId: 'tr1', totalCentavos: 36000, montoCentavos: 9000, estado: 'pendiente', intentos: 0,
-      estadoDesde: ahora, actualizadoEn: ahora, ahora, hechasCentavos: 0, otrasPendientes: false, forma: 'openpay', ...d,
+      estadoDesde: ahora, actualizadoEn: ahora, ahora, hechasCentavos: 0, otrasPendientes: false, forma: 'openpay', medio: 'tarjeta', ...d,
     };
     const orden: string[] = [];
     f.durante = async (op, id) => void orden.push(`${op}:${id}`);
@@ -630,6 +630,12 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
 
   it('spec 025, T-3 (M7, discriminante): una devolución manual (cargo SPEI) nunca va a Openpay: ni GET ni /refund, sigue pendiente', async () => {
     const t = armar({ forma: 'manual' }, { metodo: 'bank_account' });
+    expect(await t.s.devolver(u)).toBe('sin_cambio');
+    expect([t.orden, t.f.reembolsos, t.db.marcarDevolucion.mock.calls.length, t.fila.estado]).toEqual([[], [], 0, 'pendiente']);
+  });
+
+  it('spec 025, T-3 (B1 del review, discriminante): un cargo SPEI con forma openpay (fila vieja) tampoco va a Openpay', async () => {
+    const t = armar({ forma: 'openpay', medio: 'spei' }, { metodo: 'bank_account' });
     expect(await t.s.devolver(u)).toBe('sin_cambio');
     expect([t.orden, t.f.reembolsos, t.db.marcarDevolucion.mock.calls.length, t.fila.estado]).toEqual([[], [], 0, 'pendiente']);
   });

@@ -104,16 +104,38 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
     expect((await t.devolver('super.norte', '00000000-0000-4000-8000-000000000001', { claveRastreo: 'ABC123' })).status).toBe(404);
   });
 
-  it('el supervisor la registra: reembolsado con la clave y quién, alerta resuelta, bitácora; otra vez 409; no entra al 012', async () => {
+  it('B2 (review #105, discriminante): la alerta DEVOLUCION_MANUAL no se resuelve a mano: 409 USAR_DEVOLUCION_MANUAL y sigue abierta', async () => {
+    const [{ id: alertaId }] = (await t.p.e.admin.query("SELECT id FROM pagos_en_linea_alertas WHERE pago_id = $1 AND tipo = 'DEVOLUCION_MANUAL'", [distinto])).rows;
+    const r = await t.panel('super.norte').post(`${V}/pagos-en-linea/alertas/${alertaId}/resolver`, { motivo: 'Ya se le devolvió' });
+    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'USAR_DEVOLUCION_MANUAL', { pagoId: distinto, devolucionId: null }]);
+    expect((await t.alertasDe(distinto)).map((a) => [a.tipo, a.resuelta])).toEqual([['DEVOLUCION_MANUAL', false], ['MONTO_DISTINTO', false]]);
+  });
+
+  it('un pago SPEI real de otra privada (sur) es 404 para super.norte y no cambia', async () => {
+    const { privadas, titulares } = t.p.e.ids;
+    const { rows: [{ id: sur }] } = await t.p.e.admin.query(
+      `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, creado_por_cuenta, llave, estado, motivo, borrador, total_centavos, periodo, expira_en, medio, cargo_servicio_centavos, cargo_id)
+       SELECT empresa_id, $2, $3, creado_por_cuenta, 'dm-sur', 'por_reembolsar', 'MONTO_DISTINTO', borrador, total_centavos, periodo, expira_en, 'spei', 600, 'trdmsur'
+         FROM pagos_en_linea WHERE id = $1 RETURNING id`,
+      [distinto, privadas.sur, titulares.sur],
+    );
+    const r = await t.devolver('super.norte', sur, { claveRastreo: 'SUR1' });
+    expect([r.status, r.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
+    expect(await t.fila(sur)).toMatchObject({ estado: 'por_reembolsar', clave_rastreo: null, devuelto_por: null });
+  });
+
+  it('el supervisor la registra: reembolsado con la clave y quién, alertas del pago resueltas, bitácora; repetirla es idempotente; otra clave 409; no entra al 012', async () => {
     const { usuarios } = t.p.e.ids;
     const r = await t.devolver('super.norte', distinto, { claveRastreo: ' MBAN01002612210012345678 ' });
     expect([r.status, r.body]).toEqual([200, {
       pagoId: distinto, devolucionId: null, montoCentavos: 50_000, claveRastreo: 'MBAN01002612210012345678', registradaEn: expect.any(String), usuarioId: usuarios['super.norte'],
-      alertasResueltas: [expect.any(String)],
+      alertasResueltas: [expect.any(String), expect.any(String)],
     }]);
     expect(await t.fila(distinto)).toMatchObject({ estado: 'reembolsado', clave_rastreo: 'MBAN01002612210012345678', devuelto_por: usuarios['super.norte'], reembolsado: true });
     const alertas = await t.alertasDe(distinto);
-    expect(alertas.map((a) => [a.tipo, a.resuelta, a.resuelta_por])).toEqual([['DEVOLUCION_MANUAL', true, usuarios['super.norte']], ['MONTO_DISTINTO', false, null]]);
+    // M1: también la MONTO_DISTINTO del pago, con la misma resolución.
+    expect(alertas.map((a) => [a.tipo, a.resuelta, a.resuelta_por])).toEqual([['DEVOLUCION_MANUAL', true, usuarios['super.norte']], ['MONTO_DISTINTO', true, usuarios['super.norte']]]);
+    expect(alertas.map((a) => a.resolucion)).toEqual([alertas[0].resolucion, alertas[0].resolucion]);
     expect(alertas[0].resolucion).toContain('MBAN01002612210012345678');
     expect(await t.bitacora(distinto)).toEqual([{
       usuario_id: usuarios['super.norte'],
@@ -121,6 +143,12 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
     }]);
     // Ya devuelto: el panel muestra la clave y ya no el celular.
     expect(await t.item(distinto)).toMatchObject({ estado: 'reembolsado', claveRastreo: 'MBAN01002612210012345678', aDevolverCentavos: 50_000, titularCelular: null });
+    // M3: el residente ve la clave de rastreo (frame 14).
+    expect((await t.p.web().get(`${R}/pagos/${distinto}`)).body).toMatchObject({ estado: 'reembolsado', claveRastreo: 'MBAN01002612210012345678', aDevolverCentavos: 50_000 });
+    // M4: el mismo POST con la misma clave (un doble clic, un reintento): 200 con lo registrado, sin otra bitácora.
+    const otraVez = await t.devolver('super.norte', distinto, { claveRastreo: 'MBAN01002612210012345678' });
+    expect([otraVez.status, otraVez.body]).toEqual([200, r.body]);
+    expect(await t.bitacora(distinto)).toHaveLength(1);
     const otra = await t.devolver('super.norte', distinto, { claveRastreo: 'OTRA1' });
     expect([otra.status, otra.body.codigo, otra.body.detalles]).toEqual([409, 'PAGO_NO_POR_REEMBOLSAR', { estado: 'reembolsado' }]);
     // La clave no cambia (trigger, también para el superusuario).
@@ -148,6 +176,7 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
     expect((await t.item(id)).aDevolverCentavos).toBe(36_600);
     const r = await t.devolver('super.norte', id, { claveRastreo: 'ANUL1' });
     expect([r.status, r.body.montoCentavos, (await t.fila(id)).estado]).toEqual([200, 36_600, 'reembolsado']);
+    expect((await t.alertasDe(id)).map((a) => [a.tipo, a.resuelta]).sort()).toEqual([['DEVOLUCION_MANUAL', true], ['TICKET_ANULADO', true]]);
   });
 
   it('la transferencia llega después de vencer y ya no procede: por_reembolsar con DEVOLUCION_MANUAL (total + $6), sin /refund', async () => {
@@ -179,6 +208,21 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
     expect(manual.map((a) => [a.variante, a.detalle.aDevolverCentavos])).toEqual([['', 1_000]]);
   });
 
+  it('dos POST a la vez: con claves distintas uno 200 y otro 409; con la misma clave los dos 200 (idempotente); una sola bitácora', async () => {
+    for (const [llave, claves, esperado] of [['dm-6', ['PAR1', 'PAR2'], [200, 409]], ['dm-7', ['MISMA1', 'MISMA1'], [200, 200]]] as const) {
+      const id = await t.p.pagar(llave);
+      await t.transferir(id, { importeCentavos: 2_000 });
+      expect((await t.fila(id)).estado).toBe('por_reembolsar');
+      const rs = await Promise.all(claves.map((c) => t.devolver('super.norte', id, { claveRastreo: c })));
+      expect([llave, rs.map((x) => x.status).sort()]).toEqual([llave, esperado]);
+      const ok = rs.find((x) => x.status === 200);
+      expect(await t.fila(id)).toMatchObject({ estado: 'reembolsado', clave_rastreo: ok?.body.claveRastreo });
+      expect(await t.bitacora(id)).toHaveLength(1);
+      if (esperado[1] === 409) expect(rs.find((x) => x.status === 409)?.body.codigo).toBe('PAGO_NO_POR_REEMBOLSAR');
+      else expect(rs[0].body).toEqual(rs[1].body);
+    }
+  });
+
   // Al final: su ticket vigente impediría anular los de las pruebas anteriores (ANULAR_POSTERIOR_PRIMERO).
   it('un pago aplicado (o que no está por devolver) es 409 PAGO_NO_POR_REEMBOLSAR', async () => {
     const id = await t.p.pagar('dm-2');
@@ -191,7 +235,7 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
 
 /**
  * M7 (review #102): la devolución por suspensión (019) sobre un cargo SPEI es `manual`: sin `/refund`, con su alerta y registrada por la
- * oficina; en el 012 es un reembolso por transferencia el día en que se registró, sin tocar el efectivo en caja. Como en
+ * oficina; en el 012 es un reembolso en línea (M2 del review) el día en que se registró, sin tocar el efectivo en caja. Como en
  * `devoluciones-en-linea`: el ticket en línea se recorre 2 meses (prepago) para tener meses no usados.
  */
 describe('devolución manual de SPEI: la devolución por suspensión (spec 025, T-3, M7)', () => {
@@ -244,6 +288,9 @@ describe('devolución manual de SPEI: la devolución por suspensión (spec 025, 
 
   it('se registra con la devolución: hecha con su clave, alerta resuelta, bitácora; sin devolucionId el pago aplicado es 409', async () => {
     const { usuarios } = t.p.e.ids;
+    const [{ id: alertaId }] = (await t.p.e.admin.query("SELECT id FROM pagos_en_linea_alertas WHERE pago_id = $1 AND tipo = 'DEVOLUCION_MANUAL'", [pago])).rows;
+    const aMano = await t.panel('super.norte').post(`${V}/pagos-en-linea/alertas/${alertaId}/resolver`, { motivo: 'Ya se le devolvió' });
+    expect([aMano.status, aMano.body.codigo, aMano.body.detalles]).toEqual([409, 'USAR_DEVOLUCION_MANUAL', { pagoId: pago, devolucionId: devolucion }]);
     const sin = await t.devolver('super.norte', pago, { claveRastreo: 'SUSP1' });
     expect([sin.status, sin.body.codigo]).toEqual([409, 'PAGO_NO_POR_REEMBOLSAR']);
     const ajena = await t.devolver('super.norte', pago, { claveRastreo: 'SUSP1', devolucionId: '00000000-0000-4000-8000-000000000001' });
@@ -261,12 +308,13 @@ describe('devolución manual de SPEI: la devolución por suspensión (spec 025, 
     expect((await t.item(pago)).titularCelular).toBeNull();
   });
 
-  it('el 012 la cuenta como reembolso por transferencia el día en que se registró; no resta del efectivo en caja', async () => {
+  it('el 012 la cuenta como reembolso en línea el día en que se registró; no resta del efectivo en caja', async () => {
     const local = "('2026-12-05 12:00'::timestamp AT TIME ZONE (SELECT zona_horaria FROM privadas WHERE id = $2))";
     await t.p.sinTrigger(`UPDATE pagos_en_linea_devoluciones SET hecha_en = ${local} WHERE id = $1`, [devolucion, t.p.e.ids.privadas.norte]);
     const rep = await t.panel('super.norte').get(`${V}/reportes/cierre?fecha=2026-12-05`);
     expect(rep.status).toBe(200);
-    expect(rep.body.resultados.dia.reembolsos).toEqual({ totalCentavos: -18_000, porMetodo: [{ metodo: 'transferencia', centavos: -18_000 }] });
+    // M2 (review #105): sale de la cuenta de InnovAccess, no de la caja: «Reembolsos · En línea».
+    expect(rep.body.resultados.dia.reembolsos).toEqual({ totalCentavos: -18_000, porMetodo: [{ metodo: 'en_linea', centavos: -18_000 }] });
     // La caja no la ve: ni en sus reembolsos del día ni en el efectivo.
     expect([rep.body.reembolsosDelDia, rep.body.efectivoEnCaja?.reembolsosEfectivoCentavos ?? null]).toEqual([[], null]);
   });

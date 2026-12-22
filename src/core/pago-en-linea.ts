@@ -432,9 +432,12 @@ export function decidirDevolucion(
 export type FormaDevolucion = 'openpay' | 'manual';
 export const FORMAS_DEVOLUCION: readonly FormaDevolucion[] = ['openpay', 'manual'];
 
-/** La forma de devolver lo de un pago de ese medio: SPEI siempre a mano. */
-export function formaDevolucion(medio: MedioPago): FormaDevolucion {
-  return medio === 'spei' ? 'manual' : 'openpay';
+/**
+ * La forma de devolver lo de un pago de ese medio, como el trigger `pagos_en_linea_devoluciones_forma`: falla cerrado, solo la tarjeta va
+ * a Openpay; SPEI (o cualquier otro medio) a mano. La usa el barrido (`devolver()`) como segunda guarda, diga lo que diga la fila.
+ */
+export function formaDevolucion(medio: MedioPago | string): FormaDevolucion {
+  return medio === 'tarjeta' ? 'openpay' : 'manual';
 }
 
 /** Q-4 de los mockups 025: la clave de rastreo de la transferencia de la devolución manual (alfanumérica, de 1 a 30). */

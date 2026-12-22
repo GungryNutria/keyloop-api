@@ -164,6 +164,12 @@ export class PagosPanelService {
     );
     if (!a) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró la alerta.');
     if (a.resuelta_en) throw new ErrorApi(409, 'ALERTA_RESUELTA', 'La alerta ya se resolvió.');
+    // Spec 025, T-3 (B2 del review): la devolución manual se cierra registrándola (con su clave de rastreo), no a mano.
+    if (a.tipo === 'DEVOLUCION_MANUAL') {
+      throw new ErrorApi(409, 'USAR_DEVOLUCION_MANUAL', 'Esta alerta se cierra registrando la devolución manual con su clave de rastreo.', {
+        detalles: { pagoId: a.pago_id, devolucionId: a.variante.startsWith('devolucion:') ? a.variante.slice('devolucion:'.length) : null },
+      });
+    }
     await m.query('UPDATE pagos_en_linea_alertas SET resuelta_en = now(), resuelta_por = $2, resolucion = $3 WHERE id = $1', [id, s.usuarioId, motivo]);
     await this.bitacora.registrar({
       entidad: 'pago', entidadId: a.pago_id, privadaId: a.privada_id, accion: 'resolver_alerta', despues: { alertaId: id, tipo: a.tipo, variante: a.variante || null }, motivo,
@@ -181,8 +187,11 @@ export class PagosPanelService {
    *   pasa a `reembolsado` con la clave de rastreo y quién la registró. Se devuelve `aDevolverSpei`. No va al 012: ese dinero nunca fue
    *   ingreso (sin ticket, o con el ticket ya anulado).
    * - Con `devolucionId`: una devolución por suspensión `manual` del pago (404 si no es de él; 409 `DEVOLUCION_NO_MANUAL` o
-   *   `DEVOLUCION_NO_PENDIENTE`): queda `hecha` ahora, con la clave; el 012 la cuenta ese día como reembolso por transferencia.
-   * Cierra su alerta `DEVOLUCION_MANUAL` (y la `REEMBOLSO_FALLIDO`/`spei_manual` de la T-2) y queda en la bitácora del pago con quién y cuándo.
+   *   `DEVOLUCION_NO_PENDIENTE`): queda `hecha` ahora, con la clave; el 012 la cuenta ese día como reembolso en línea.
+   * Cierra su alerta `DEVOLUCION_MANUAL` (con el pago entero, también `MONTO_DISTINTO`, `TICKET_ANULADO`, `SIN_CONCILIAR` y la
+   * `REEMBOLSO_FALLIDO`/`spei_manual` de la T-2) y queda en la bitácora del pago con quién y cuándo.
+   * Idempotente (M4): repetir el POST con la misma clave cuando ya quedó registrada responde 200 con lo registrado, sin escribir nada; con
+   * otra clave, el 409 de siempre.
    */
   async devolucionManual(id: string, d: DevolucionManualDto): Promise<DevolucionManualRespuestaDto> {
     const s = this.contexto.sesion();
@@ -200,11 +209,19 @@ export class PagosPanelService {
       if (d.devolucionId) {
         const dev = await this.pagos.devolucionAMano(m, id, d.devolucionId);
         if (!dev) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró la devolución de este pago.');
+        if (dev.estado === 'hecha' && dev.claveRastreo === clave && dev.registradaPor && dev.hechaEn) {
+          const alertas = await this.pagos.alertasDeDevolucionManual(m, id, dev.registradaPor, resolucion);
+          return { repetido: true, estadoAntes: p.estado, estado: p.estado, devolucionId: dev.id, montoCentavos: dev.montoCentavos as number | null, en: dev.hechaEn, usuarioId: dev.registradaPor, alertas };
+        }
         if (dev.forma !== 'manual') throw new ErrorApi(409, 'DEVOLUCION_NO_MANUAL', 'Esta devolución la hace Openpay, no la oficina.', { detalles: { forma: dev.forma } });
         if (dev.estado !== 'pendiente') throw new ErrorApi(409, 'DEVOLUCION_NO_PENDIENTE', 'La devolución ya no está pendiente.', { detalles: { estado: dev.estado } });
         const en = await this.pagos.devolucionManualHecha(m, dev.id, clave, s.usuarioId);
         const alertas = await this.pagos.resolverDevolucionManual(m, id, varianteDevolucion(dev.id), s.usuarioId, resolucion);
-        return { estadoAntes: p.estado, estado: p.estado, devolucionId: dev.id, montoCentavos: dev.montoCentavos as number | null, en, alertas };
+        return { repetido: false, estadoAntes: p.estado, estado: p.estado, devolucionId: dev.id, montoCentavos: dev.montoCentavos as number | null, en, usuarioId: s.usuarioId, alertas };
+      }
+      if (p.estado === 'reembolsado' && p.claveRastreo === clave && p.devueltoPor && p.reembolsadoEn) {
+        const alertas = await this.pagos.alertasDeDevolucionManual(m, id, p.devueltoPor, resolucion);
+        return { repetido: true, estadoAntes: p.estado, estado: p.estado, devolucionId: null, montoCentavos: aDevolverSpei(p), en: p.reembolsadoEn, usuarioId: p.devueltoPor, alertas };
       }
       if (p.estado !== 'por_reembolsar') {
         throw new ErrorApi(409, 'PAGO_NO_POR_REEMBOLSAR', 'El pago no está por devolver.', { detalles: { estado: p.estado } });
@@ -213,14 +230,14 @@ export class PagosPanelService {
       await this.pagos.pasar(m, id, 'reembolsado', { reembolsoId: null, devolucionManual: { claveRastreo: clave, usuarioId: s.usuarioId } });
       const [{ en }]: { en: Date }[] = await m.query('SELECT reembolsado_en AS en FROM pagos_en_linea WHERE id = $1', [id]);
       const alertas = await this.pagos.resolverDevolucionManual(m, id, '', s.usuarioId, resolucion);
-      return { estadoAntes: p.estado, estado: 'reembolsado' as EstadoPago, devolucionId: null, montoCentavos: monto, en, alertas };
+      return { repetido: false, estadoAntes: p.estado, estado: 'reembolsado' as EstadoPago, devolucionId: null, montoCentavos: monto, en, usuarioId: s.usuarioId, alertas };
     });
-    await this.bitacora.registrar({
+    if (!r.repetido) await this.bitacora.registrar({
       entidad: 'pago', entidadId: id, privadaId, accion: 'devolucion_manual', antes: { estado: r.estadoAntes },
       despues: { estado: r.estado, devolucionId: r.devolucionId, montoCentavos: r.montoCentavos, claveRastreo: clave, registradaEn: r.en.toISOString(), alertas: r.alertas },
     });
     return {
-      pagoId: id, devolucionId: r.devolucionId, montoCentavos: r.montoCentavos, claveRastreo: clave, registradaEn: r.en.toISOString(), usuarioId: s.usuarioId, alertasResueltas: r.alertas,
+      pagoId: id, devolucionId: r.devolucionId, montoCentavos: r.montoCentavos, claveRastreo: clave, registradaEn: r.en.toISOString(), usuarioId: r.usuarioId, alertasResueltas: r.alertas,
     };
   }
 

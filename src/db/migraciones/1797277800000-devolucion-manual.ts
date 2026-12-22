@@ -70,13 +70,17 @@ function fija(manual: boolean): string {
       END $$`;
 }
 
-/** `pagos_devoluciones_por_hacer()`; `manual` deja fuera las devoluciones manuales (el barrido nunca manda `/refund` por un SPEI). */
+/**
+ * `pagos_devoluciones_por_hacer()`; `manual` deja fuera las devoluciones manuales y, por si acaso, toda devolución de un pago que no sea
+ * con tarjeta (el barrido nunca manda `/refund` por un SPEI, aunque una fila vieja diga `openpay`).
+ */
 function porHacer(manual: boolean): string {
   return `CREATE OR REPLACE FUNCTION pagos_devoluciones_por_hacer()
         RETURNS TABLE (devolucion_id uuid, pago_id uuid, empresa_id uuid, privada_id uuid) STABLE ${definer} AS $$
         BEGIN
           RETURN QUERY SELECT d.id, d.pago_id, d.empresa_id, d.privada_id FROM pagos_en_linea_devoluciones d
-            WHERE d.estado = 'pendiente'${manual ? " AND d.forma = 'openpay'" : ''} ORDER BY d.creado_en, d.id;
+            WHERE d.estado = 'pendiente'${manual ? ` AND d.forma = 'openpay'
+              AND NOT EXISTS (SELECT 1 FROM pagos_en_linea p WHERE p.id = d.pago_id AND p.medio <> 'tarjeta')` : ''} ORDER BY d.creado_en, d.id;
         END $$`;
 }
 
@@ -132,11 +136,42 @@ export class DevolucionManual1797277800000 implements MigrationInterface {
     // La forma sale del medio del pago, no de quien inserta (una api anterior no la manda).
     await q.query(`CREATE OR REPLACE FUNCTION ${D}_forma() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
-        NEW.forma := CASE WHEN (SELECT p.medio FROM pagos_en_linea p WHERE p.id = NEW.pago_id) = 'spei' THEN 'manual' ELSE 'openpay' END;
+        -- Falla cerrado: solo un pago con tarjeta va a Openpay; cualquier otro medio (o uno que no se encuentre) es manual.
+        NEW.forma := CASE (SELECT p.medio FROM pagos_en_linea p WHERE p.id = NEW.pago_id) WHEN 'tarjeta' THEN 'openpay' ELSE 'manual' END;
         RETURN NEW;
       END $$`);
     await q.query(`DROP TRIGGER IF EXISTS ${D}_forma ON ${D}`);
     await q.query(`CREATE TRIGGER ${D}_forma BEFORE INSERT ON ${D} FOR EACH ROW EXECUTE FUNCTION ${D}_forma()`);
+    // Las devoluciones por suspensión de SPEI que ya estaban pendientes (de una api anterior, como `openpay`): las que nunca fueron a
+    // Openpay pasan a `manual` con su alerta `DEVOLUCION_MANUAL`; las que ya lo intentaron se quedan y llevan una `REEMBOLSO_FALLIDO` para
+    // que la oficina las vea (el barrido ya no las toma: `por_hacer` excluye SPEI por medio). Con el `_fija` anterior (sin `forma`), que
+    // en una segunda corrida ya no deja cambiar `forma` (y no hay filas que cambiar). Con FORCE el dueño no ve filas: se quita en el DO.
+    await q.query(fija(false));
+    await q.query(`DO $$ BEGIN
+      EXECUTE 'ALTER TABLE ${P} NO FORCE ROW LEVEL SECURITY';
+      EXECUTE 'ALTER TABLE ${D} NO FORCE ROW LEVEL SECURITY';
+      EXECUTE 'ALTER TABLE ${A} NO FORCE ROW LEVEL SECURITY';
+      WITH movidas AS (
+        UPDATE ${D} d SET forma = 'manual', actualizado_en = now()
+          FROM ${P} p
+         WHERE p.id = d.pago_id AND p.medio <> 'tarjeta' AND d.forma = 'openpay' AND d.estado = 'pendiente' AND d.intentos = 0 AND d.reembolso_id IS NULL
+        RETURNING d.id, d.empresa_id, d.privada_id, d.pago_id, d.solicitud_id, d.ticket_id, d.monto_centavos)
+      INSERT INTO ${A} (empresa_id, privada_id, pago_id, tipo, variante, detalle)
+        SELECT empresa_id, privada_id, pago_id, 'DEVOLUCION_MANUAL', 'devolucion:' || id,
+               jsonb_build_object('devolucionId', id, 'solicitudId', solicitud_id, 'ticketId', ticket_id, 'motivo', 'SUSPENSION', 'aDevolverCentavos', monto_centavos)
+          FROM movidas
+        ON CONFLICT (pago_id, tipo, variante) DO NOTHING;
+      INSERT INTO ${A} (empresa_id, privada_id, pago_id, tipo, variante, detalle)
+        SELECT d.empresa_id, d.privada_id, d.pago_id, 'REEMBOLSO_FALLIDO', 'devolucion:' || d.id,
+               jsonb_build_object('devolucionId', d.id, 'motivo', 'SPEI_NO_SE_DEVUELVE_POR_OPENPAY', 'intentos', d.intentos, 'reembolsoId', d.reembolso_id,
+                                  'aDevolverCentavos', d.monto_centavos)
+          FROM ${D} d JOIN ${P} p ON p.id = d.pago_id
+         WHERE p.medio <> 'tarjeta' AND d.forma = 'openpay' AND d.estado = 'pendiente'
+        ON CONFLICT (pago_id, tipo, variante) DO NOTHING;
+      EXECUTE 'ALTER TABLE ${P} FORCE ROW LEVEL SECURITY';
+      EXECUTE 'ALTER TABLE ${D} FORCE ROW LEVEL SECURITY';
+      EXECUTE 'ALTER TABLE ${A} FORCE ROW LEVEL SECURITY';
+    END $$`);
     await q.query(fija(true));
     await q.query(`GRANT UPDATE (clave_rastreo, registrada_por) ON ${D} TO keyloop_app`);
     await q.query(`GRANT SELECT (forma) ON ${D} TO keyloop_acceso`);

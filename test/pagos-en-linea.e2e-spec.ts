@@ -76,7 +76,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
       url: urlSandbox('trprueba0001'), spei: null, expiraEn: expect.any(String), ticketId: null,
       // T-2b: lo congelado con sus TAGs, sin folio ni motivo ni fechas de aplicación o reembolso; nada de la tarjeta.
       folio: null, periodo: '2027-01', motivo: null, creadoEn: expect.any(String), aplicadoEn: null, reembolsadoEn: null, division: null,
-      recibidoCentavos: null, aDevolverCentavos: null,
+      recibidoCentavos: null, aDevolverCentavos: null, claveRastreo: null,
       conceptos: [
         { tipo: 'mensual', tagId: e.ids.tags['norte:10000001'], numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1 },
         { tipo: 'mensual', tagId: e.ids.tags['norte:10000002'], numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-12', meses: 3 },

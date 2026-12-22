@@ -38,6 +38,8 @@ export interface PagoEnLinea {
   recibidoCentavos?: number | null;
   /** Spec 025, T-3: el interno (`PAGO_YA_NO_APLICA:<codigo>`, `MONTO_DISTINTO`…); decide cuánto se devuelve a mano (`aDevolverSpei`). */
   motivo?: string | null;
+  /** Spec 025, T-3: la clave de rastreo de la devolución manual de un SPEI ya devuelto (frame 14). */
+  claveRastreo?: string | null;
 }
 
 /** Spec 025: la referencia de una transferencia SPEI (`payment_method` del cargo `bank_account`). */
@@ -185,6 +187,10 @@ export interface PagoADevolverAMano {
   totalCentavos: number;
   cargoServicioCentavos: number;
   recibidoCentavos: number | null;
+  /** Ya devuelto a mano: la clave, quién y cuándo (para repetir el mismo POST de forma idempotente). */
+  claveRastreo: string | null;
+  devueltoPor: string | null;
+  reembolsadoEn: Date | null;
 }
 
 /** Spec 025, T-3: una devolución por suspensión bajo su FOR UPDATE, para registrarla a mano. */
@@ -194,6 +200,9 @@ export interface DevolucionAMano {
   forma: FormaDevolucion;
   estado: EstadoDevolucion;
   montoCentavos: number;
+  claveRastreo: string | null;
+  registradaPor: string | null;
+  hechaEn: Date | null;
 }
 
 /** T-0 019: una devolución pendiente que ve el barrido (`pagos_devoluciones_por_hacer`). */
@@ -222,6 +231,8 @@ export interface DevolucionADevolver {
   hechasCentavos: number;
   /** Hay otra devolución `pendiente` del mismo pago: un reembolso en Openpay que no cuadra con lo hecho ya no es atribuible. */
   otrasPendientes: boolean;
+  /** Spec 025, T-3: el medio del pago; un SPEI nunca va al `/refund`, diga lo que diga `forma`. */
+  medio: MedioPago;
   /** Spec 025, T-3: una `manual` (cargo SPEI) nunca va al `/refund`. */
   forma: FormaDevolucion;
 }
@@ -236,7 +247,7 @@ export interface CambiosDevolucion {
 
 const COLUMNAS = `id, empresa_id, privada_id, titular_id, unidad_id, estado, medio, total_centavos::text AS total_centavos,
   cargo_servicio_centavos::text AS cargo_servicio_centavos, cargo_id, url_pago, spei_clabe, spei_banco, spei_referencia, spei_convenio, ticket_id, expira_en, creado_en,
-  recibido_centavos::text AS recibido_centavos, motivo`;
+  recibido_centavos::text AS recibido_centavos, motivo, clave_rastreo`;
 
 interface Fila {
   id: string;
@@ -259,6 +270,7 @@ interface Fila {
   creado_en: Date;
   recibido_centavos: string | null;
   motivo: string | null;
+  clave_rastreo: string | null;
 }
 
 const aPago = (f: Fila): PagoEnLinea => ({
@@ -266,6 +278,7 @@ const aPago = (f: Fila): PagoEnLinea => ({
   totalCentavos: Number(f.total_centavos), cargoServicioCentavos: Number(f.cargo_servicio_centavos), cargoId: f.cargo_id, urlPago: f.url_pago,
   spei: f.spei_clabe ? { clabe: f.spei_clabe, banco: f.spei_banco, referencia: f.spei_referencia, convenio: f.spei_convenio } : null,
   ticketId: f.ticket_id, expiraEn: f.expira_en, creadoEn: f.creado_en, recibidoCentavos: f.recibido_centavos === null ? null : Number(f.recibido_centavos), motivo: f.motivo,
+  claveRastreo: f.clave_rastreo,
 });
 
 /**
@@ -615,8 +628,8 @@ export class PagosDb {
 
   /** T-0 019: el pago FOR UPDATE y luego la devolución FOR UPDATE (el mismo orden que la aprobación), con lo que decide el barrido. */
   async paraDevolver(m: EntityManager, id: string): Promise<DevolucionADevolver | null> {
-    const [pago]: { id: string; cargo_id: string | null; total: string }[] = await m.query(
-      'SELECT p.id, p.cargo_id, p.total_centavos::text AS total FROM pagos_en_linea p WHERE p.id = (SELECT pago_id FROM pagos_en_linea_devoluciones WHERE id = $1) FOR UPDATE OF p',
+    const [pago]: { id: string; cargo_id: string | null; total: string; medio: MedioPago }[] = await m.query(
+      'SELECT p.id, p.cargo_id, p.total_centavos::text AS total, p.medio FROM pagos_en_linea p WHERE p.id = (SELECT pago_id FROM pagos_en_linea_devoluciones WHERE id = $1) FOR UPDATE OF p',
       [id],
     );
     if (!pago) return null;
@@ -633,7 +646,7 @@ export class PagosDb {
     return {
       id: f.id, pagoId: pago.id, ticketId: f.ticket_id, solicitudId: f.solicitud_id, cargoId: pago.cargo_id, totalCentavos: Number(pago.total), montoCentavos: Number(f.monto),
       estado: f.estado, intentos: f.intentos, estadoDesde: f.estado_desde, actualizadoEn: f.actualizado_en, ahora: f.ahora, hechasCentavos: Number(f.hechas), otrasPendientes: f.otras === true,
-      forma: f.forma,
+      forma: f.forma, medio: pago.medio,
     };
   }
 
@@ -655,26 +668,35 @@ export class PagosDb {
    * RLS: el de otra privada es como si no existiera). Primer candado de la ruta, como en la confirmación.
    */
   async paraDevolucionManual(m: EntityManager, id: string, privadas: readonly string[]): Promise<PagoADevolverAMano | null> {
-    const [f]: { id: string; privada_id: string; estado: EstadoPago; medio: MedioPago; motivo: string | null; total: string; cargo: string; recibido: string | null }[] = await m.query(
-      `SELECT id, privada_id, estado, medio, motivo, total_centavos::text AS total, cargo_servicio_centavos::text AS cargo, recibido_centavos::text AS recibido
+    const [f]: {
+      id: string; privada_id: string; estado: EstadoPago; medio: MedioPago; motivo: string | null; total: string; cargo: string; recibido: string | null;
+      clave_rastreo: string | null; devuelto_por: string | null; reembolsado_en: Date | null;
+    }[] = await m.query(
+      `SELECT id, privada_id, estado, medio, motivo, total_centavos::text AS total, cargo_servicio_centavos::text AS cargo, recibido_centavos::text AS recibido,
+              clave_rastreo, devuelto_por, reembolsado_en
          FROM pagos_en_linea WHERE id = $1 AND privada_id = ANY($2::uuid[]) FOR UPDATE`,
       [id, privadas],
     );
     return f
       ? {
         id: f.id, privadaId: f.privada_id, estado: f.estado, medio: f.medio, motivo: f.motivo, totalCentavos: Number(f.total), cargoServicioCentavos: Number(f.cargo),
-        recibidoCentavos: f.recibido === null ? null : Number(f.recibido),
+        recibidoCentavos: f.recibido === null ? null : Number(f.recibido), claveRastreo: f.clave_rastreo, devueltoPor: f.devuelto_por, reembolsadoEn: f.reembolsado_en,
       }
       : null;
   }
 
   /** Spec 025, T-3: una devolución por suspensión del pago, FOR UPDATE (después del pago, como el barrido). */
   async devolucionAMano(m: EntityManager, pagoId: string, id: string): Promise<DevolucionAMano | null> {
-    const [f]: { id: string; pago_id: string; forma: FormaDevolucion; estado: EstadoDevolucion; monto: string }[] = await m.query(
-      'SELECT id, pago_id, forma, estado, monto_centavos::text AS monto FROM pagos_en_linea_devoluciones WHERE id = $1 AND pago_id = $2 FOR UPDATE',
+    const [f]: {
+      id: string; pago_id: string; forma: FormaDevolucion; estado: EstadoDevolucion; monto: string; clave_rastreo: string | null; registrada_por: string | null; hecha_en: Date | null;
+    }[] = await m.query(
+      `SELECT id, pago_id, forma, estado, monto_centavos::text AS monto, clave_rastreo, registrada_por, hecha_en
+         FROM pagos_en_linea_devoluciones WHERE id = $1 AND pago_id = $2 FOR UPDATE`,
       [id, pagoId],
     );
-    return f ? { id: f.id, pagoId: f.pago_id, forma: f.forma, estado: f.estado, montoCentavos: Number(f.monto) } : null;
+    return f
+      ? { id: f.id, pagoId: f.pago_id, forma: f.forma, estado: f.estado, montoCentavos: Number(f.monto), claveRastreo: f.clave_rastreo, registradaPor: f.registrada_por, hechaEn: f.hecha_en }
+      : null;
   }
 
   /** Spec 025, T-3: la devolución manual hecha (rol `pasarela`): `hecha` ahora (el 012 la cuenta ese día), con su clave y quién la registró. */
@@ -689,17 +711,30 @@ export class PagosDb {
 
   /**
    * Spec 025, T-3: cierra las alertas abiertas de devolución manual de un pago con esa variante (`''`: el pago entero; `devolucion:<id>`:
-   * una devolución por suspensión), a nombre del usuario. Con `''` también la `REEMBOLSO_FALLIDO`/`spei_manual` que dejaba la T-2.
+   * una devolución por suspensión), a nombre del usuario. Con `''` (M1 del review) también las del pago entero que esa devolución
+   * atiende: `MONTO_DISTINTO`, `TICKET_ANULADO`, `SIN_CONCILIAR` y la `REEMBOLSO_FALLIDO`/`spei_manual` que dejaba la T-2. `CARGO_DISTINTO`
+   * se queda abierta: es una diferencia del cargo de servicio que la oficina revisa aparte.
    */
   async resolverDevolucionManual(m: EntityManager, pagoId: string, variante: string, usuarioId: string, resolucion: string): Promise<string[]> {
     // UPDATE … RETURNING con TypeORM en Postgres da `[filas, afectadas]`.
     const [filas]: [{ id: string }[], number] = await m.query(
       `UPDATE pagos_en_linea_alertas SET resuelta_en = now(), resuelta_por = $3, resolucion = $4
-        WHERE pago_id = $1 AND resuelta_en IS NULL AND ((tipo = 'DEVOLUCION_MANUAL' AND variante = $2) OR ($2 = '' AND tipo = 'REEMBOLSO_FALLIDO' AND variante = 'spei_manual'))
+        WHERE pago_id = $1 AND resuelta_en IS NULL AND ((tipo = 'DEVOLUCION_MANUAL' AND variante = $2)
+          OR ($2 = '' AND ((tipo IN ('MONTO_DISTINTO', 'TICKET_ANULADO', 'SIN_CONCILIAR') AND variante = '') OR (tipo = 'REEMBOLSO_FALLIDO' AND variante = 'spei_manual'))))
         RETURNING id`,
       [pagoId, variante, usuarioId, resolucion],
     );
-    return filas.map((f) => f.id);
+    // Ordenadas, igual que `alertasDeDevolucionManual`: repetir el POST responde lo mismo.
+    return filas.map((f) => f.id).sort();
+  }
+
+  /** Spec 025, T-3 (M4): las alertas que cerró una devolución manual ya registrada (para responder igual al repetir el POST). */
+  async alertasDeDevolucionManual(m: EntityManager, pagoId: string, usuarioId: string, resolucion: string): Promise<string[]> {
+    const filas: { id: string }[] = await m.query(
+      'SELECT id FROM pagos_en_linea_alertas WHERE pago_id = $1 AND resuelta_por = $2 AND resolucion = $3',
+      [pagoId, usuarioId, resolucion],
+    );
+    return filas.map((f) => f.id).sort();
   }
 
   /** La bitácora del intento, firmada por la cuenta del residente (`bitacora_autor_ck`). */

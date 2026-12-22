@@ -163,6 +163,8 @@ export class PagoEnLineaDto {
    * `MONTO_DISTINTO`, lo que llegó; si ya no aplicaba o se anuló el ticket, el total más el cargo por servicio. Nulo en los demás casos.
    */
   aDevolverCentavos!: number | null;
+  /** Spec 025, T-3 (frame 14, M3 del review): la clave de rastreo de la transferencia con la que se le devolvió; nula si no. */
+  claveRastreo!: string | null;
 }
 
 /** Lo vencido que va antes de la anualidad (REQ-59). */

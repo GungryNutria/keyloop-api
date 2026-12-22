@@ -4,7 +4,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type CargoConsultado, type PasarelaPagos } from '../../comun/openpay';
 import { ErrorNegocio } from '../../core/errores';
 import {
-  aDevolverSpei, ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, frenoLibre, importeDelPago, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
+  aDevolverSpei, ALERTAS_PAGO, alertaDeAplicado, decidirConfirmacion, decidirDevolucion, enContracargo, eventoRevisaAplicado, formaDevolucion, frenoLibre, importeDelPago, reembolsoParcial, REEMBOLSO_ALERTA_INTENTOS, tocaReembolso,
   tocaRetenido, urlDePagoValida, varianteContracargo, varianteDevolucion,
 } from '../../core/pago-en-linea';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -322,8 +322,8 @@ export class ConfirmacionPagos {
     // (A)
     const a = await this.db.comoPasarela(ctx, async (m): Promise<DevolucionADevolver | 'sin_cambio' | 'en_espera'> => {
       const d = await this.db.paraDevolver(m, u.devolucionId);
-      // Spec 025, T-3 (M7): una devolución `manual` (cargo SPEI) nunca va al /refund: la registra la oficina con su clave de rastreo.
-      if (d?.estado !== 'pendiente' || !d.cargoId || d.forma === 'manual') return 'sin_cambio';
+      // Spec 025, T-3 (M7): una devolución `manual` o de un cargo que no es con tarjeta (SPEI) nunca va al /refund: la registra la oficina.
+      if (d?.estado !== 'pendiente' || !d.cargoId || d.forma === 'manual' || formaDevolucion(d.medio) === 'manual') return 'sin_cambio';
       if (d.ahora.getTime() - d.estadoDesde.getTime() > ALERTAS_PAGO.sinConciliarHoras * 3_600_000) {
         if (await alertar(m, d, { tipo: 'SIN_CONCILIAR', variante: varianteDevolucion(d.id) }, { desde: d.estadoDesde.toISOString() })) {
           this.log.error(`ALERTA devolución ${d.id}: lleva más de ${ALERTAS_PAGO.sinConciliarHoras} h pendiente; revisión manual.`);

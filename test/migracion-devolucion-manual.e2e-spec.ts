@@ -102,4 +102,54 @@ describe('migración devolución manual de SPEI (spec 025, T-3)', () => {
     expect((await db.query("SELECT relname FROM pg_class WHERE relname IN ('pagos_en_linea', 'pagos_en_linea_devoluciones', 'pagos_en_linea_alertas') AND NOT relforcerowsecurity")).rows).toEqual([]);
     await borrar([spei]);
   });
+
+  it('B1 (review #105, discriminante): las devoluciones SPEI pendientes de antes pasan a manual con su alerta; las que ya fueron a Openpay llevan REEMBOLSO_FALLIDO; por_hacer no da ninguna', async () => {
+    await migracion.down(qr());
+    const { tags } = idsF1();
+    const caja = usuarios['caja.norte'];
+    const sup = usuarios['super.norte'];
+    /** Un SPEI aplicado con su ticket en línea, una suspensión aprobada y su devolución pendiente (como la dejaba una api anterior). */
+    const sembrar = async (n: number, tag: string, extra: { intentos: number; reembolsoId: string | null }) => {
+      const ticket = (await db.query(
+        `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, autor_sistema, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key, cargo_servicio_centavos)
+         SELECT $1, $2, $3, 'vigente', $4, NULL, 'pasarela', t.id, 'en_linea', 36000, 0, 36000, 0, 36000, $5, 600 FROM tarifas t WHERE t.privada_id = $2 LIMIT 1 RETURNING id`,
+        [empresas.innovaccess, privadas.norte, 990200 + n, titulares.ana, `en_linea:t3-b1-${n}`],
+      )).rows[0].id as string;
+      const pagoId = (await db.query(
+        `INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, expira_en, medio, cargo_servicio_centavos, estado, cargo_id, ticket_id)
+         VALUES ($1, $2, $3, $4, $5, '{}', 36000, '2027-01-01', now(), 'spei', 600, 'aplicado', $6, $7) RETURNING id`,
+        [empresas.innovaccess, privadas.norte, titulares.ana, randomUUID(), `k-${randomUUID()}`, `trb1${n}`, ticket],
+      )).rows[0].id as string;
+      const sol = (await db.query(
+        `INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, tag_id, motivo, solicitada_por, resuelta_por, resuelta_en)
+         VALUES ($1, $2, 'suspension', 'aprobada', $3, 'Sintética', $4, $5, now()) RETURNING id`,
+        [empresas.innovaccess, privadas.norte, tag, caja, sup],
+      )).rows[0].id as string;
+      const dev = (await db.query(
+        `INSERT INTO pagos_en_linea_devoluciones (empresa_id, privada_id, solicitud_id, pago_id, ticket_id, monto_centavos, sugerido_centavos, solicitado_por, autorizo_por, intentos, reembolso_id)
+         VALUES ($1, $2, $3, $4, $5, 9000, 9000, $6, $7, $8, $9) RETURNING id`,
+        [empresas.innovaccess, privadas.norte, sol, pagoId, ticket, caja, sup, extra.intentos, extra.reembolsoId],
+      )).rows[0].id as string;
+      return { pagoId, dev };
+    };
+    const limpia = await sembrar(1, tags['norte:10000001'], { intentos: 0, reembolsoId: null });
+    const intentada = await sembrar(2, tags['norte:10000002'], { intentos: 2, reembolsoId: null });
+    // Con el código anterior el barrido las tomaba a las dos (y mandaba el /refund sobre un cargo SPEI).
+    const porHacerIds = async () => (await db.query('SELECT devolucion_id AS id FROM pagos_devoluciones_por_hacer()')).rows.map((r: { id: string }) => r.id);
+    expect(await porHacerIds()).toEqual(expect.arrayContaining([limpia.dev, intentada.dev]));
+
+    await migracion.up(qr());
+    await migracion.up(qr());
+    const forma = async (id: string) => (await db.query('SELECT forma, estado FROM pagos_en_linea_devoluciones WHERE id = $1', [id])).rows[0];
+    expect([await forma(limpia.dev), await forma(intentada.dev)]).toEqual([{ forma: 'manual', estado: 'pendiente' }, { forma: 'openpay', estado: 'pendiente' }]);
+    const alertas = async (pagoId: string) =>
+      (await db.query('SELECT tipo, variante, detalle FROM pagos_en_linea_alertas WHERE pago_id = $1 ORDER BY tipo', [pagoId])).rows;
+    expect(await alertas(limpia.pagoId)).toEqual([{ tipo: 'DEVOLUCION_MANUAL', variante: `devolucion:${limpia.dev}`, detalle: expect.objectContaining({ devolucionId: limpia.dev, motivo: 'SUSPENSION', aDevolverCentavos: 9000 }) }]);
+    expect(await alertas(intentada.pagoId)).toEqual([{ tipo: 'REEMBOLSO_FALLIDO', variante: `devolucion:${intentada.dev}`, detalle: expect.objectContaining({ devolucionId: intentada.dev, intentos: 2 }) }]);
+    const ahora = await porHacerIds();
+    expect([ahora.includes(limpia.dev), ahora.includes(intentada.dev)]).toEqual([false, false]);
+    // Una nueva de SPEI: el trigger la hace manual aunque el INSERT diga openpay (falla cerrado: solo la tarjeta va a Openpay).
+    expect((await db.query("SELECT pg_get_functiondef('pagos_en_linea_devoluciones_forma'::regproc) AS f")).rows[0].f).toContain("WHEN 'tarjeta' THEN 'openpay' ELSE 'manual'");
+    expect((await db.query("SELECT relname FROM pg_class WHERE relname IN ('pagos_en_linea', 'pagos_en_linea_devoluciones', 'pagos_en_linea_alertas') AND NOT relforcerowsecurity")).rows).toEqual([]);
+  });
 });

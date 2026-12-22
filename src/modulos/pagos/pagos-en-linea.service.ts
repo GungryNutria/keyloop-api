@@ -501,5 +501,6 @@ export function vistaDePago(p: PagoEnLinea, d: DetallePago): PagoEnLineaDto {
     // Spec 025, T-3 (frame 14): lo que llegó y lo que se le devuelve a mano de un SPEI que no se aplicó.
     recibidoCentavos: p.medio === 'spei' ? (p.recibidoCentavos ?? null) : null,
     aDevolverCentavos: aDevolverSpei({ ...p, motivo: d.motivo, recibidoCentavos: p.recibidoCentavos ?? null }),
+    claveRastreo: p.claveRastreo ?? null,
   };
 }

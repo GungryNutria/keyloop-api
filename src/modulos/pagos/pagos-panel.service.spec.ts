@@ -104,6 +104,7 @@ describe('devolución manual de SPEI (spec 025, T-3)', () => {
   const EN = new Date('2026-12-21T18:00:00Z');
   const spei: PagoADevolverAMano = {
     id: PAGO, privadaId: 'p2', estado: 'por_reembolsar', medio: 'spei', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', totalCentavos: 36_000, cargoServicioCentavos: 600, recibidoCentavos: 36_600,
+    claveRastreo: null, devueltoPor: null, reembolsadoEn: null,
   };
   const armarDev = (pago: PagoADevolverAMano | null, dev: DevolucionAMano | null = null, privada: string | null = 'p2') => {
     const eventos: string[] = [];
@@ -131,6 +132,7 @@ describe('devolución manual de SPEI (spec 025, T-3)', () => {
       devolucionManualHecha: jest.fn(async () => (eventos.push('devolucion hecha'), EN)),
       pasar: jest.fn(async () => void eventos.push('pasar')),
       resolverDevolucionManual: jest.fn(async () => (eventos.push('resolver'), ['al-1'])),
+      alertasDeDevolucionManual: jest.fn(async () => (eventos.push('alertas registradas'), ['al-1', 'al-2'])),
     };
     const bitacora = { registrar: jest.fn(async () => void eventos.push('bitacora')) };
     const s = new PagosPanelService(contexto as unknown as ContextoSolicitud, bitacora as unknown as BitacoraService, ACTIVO, pagos as unknown as PagosDb);
@@ -172,7 +174,7 @@ describe('devolución manual de SPEI (spec 025, T-3)', () => {
   });
 
   it('M7: una devolución por suspensión manual queda hecha con su clave (lo aprobado, sin los $6) y cierra la alerta devolucion:<id>', async () => {
-    const dev: DevolucionAMano = { id: 'dev-1', pagoId: PAGO, forma: 'manual', estado: 'pendiente', montoCentavos: 9_000 };
+    const dev: DevolucionAMano = { id: 'dev-1', pagoId: PAGO, forma: 'manual', estado: 'pendiente', montoCentavos: 9_000, claveRastreo: null, registradaPor: null, hechaEn: null };
     const t = armarDev({ ...spei, estado: 'aplicado', motivo: null }, dev);
     const r = await t.s.devolucionManual(PAGO, { claveRastreo: 'CR123', devolucionId: 'dev-1' });
     expect([r.devolucionId, r.montoCentavos, r.registradaEn]).toEqual(['dev-1', 9_000, EN.toISOString()]);
@@ -185,5 +187,35 @@ describe('devolución manual de SPEI (spec 025, T-3)', () => {
       const e = await u.s.devolucionManual(PAGO, { claveRastreo: 'CR123', devolucionId: 'dev-1' }).catch((x: { getStatus: () => number; getResponse: () => { codigo: string } }) => [x.getStatus(), x.getResponse().codigo]);
       expect([codigo, e, u.pagos.devolucionManualHecha.mock.calls.length]).toEqual([codigo, [estado, codigo], 0]);
     }
+  });
+
+  it('M4 (discriminante): repetir el POST con la misma clave ya registrada es 200 con lo registrado, sin escribir ni bitácora; otra clave 409', async () => {
+    const EN0 = new Date('2026-12-20T10:00:00Z');
+    const ya = { ...spei, estado: 'reembolsado' as const, claveRastreo: 'CR1', devueltoPor: 'u-otro', reembolsadoEn: EN0 };
+    const t = armarDev(ya);
+    expect(await t.s.devolucionManual(PAGO, { claveRastreo: 'CR1' })).toEqual({
+      pagoId: PAGO, devolucionId: null, montoCentavos: 36_600, claveRastreo: 'CR1', registradaEn: EN0.toISOString(), usuarioId: 'u-otro', alertasResueltas: ['al-1', 'al-2'],
+    });
+    expect(t.pagos.alertasDeDevolucionManual.mock.calls[0].slice(1)).toEqual([PAGO, 'u-otro', 'Devolución manual registrada (clave de rastreo CR1).']);
+    expect([t.pagos.pasar.mock.calls.length, t.pagos.resolverDevolucionManual.mock.calls.length, t.bitacora.registrar.mock.calls.length]).toEqual([0, 0, 0]);
+    const otra = await armarDev(ya).s.devolucionManual(PAGO, { claveRastreo: 'CR2' }).catch((x: { getResponse: () => { codigo: string } }) => x.getResponse().codigo);
+    expect(otra).toBe('PAGO_NO_POR_REEMBOLSAR');
+
+    const hecha: DevolucionAMano = { id: 'dev-1', pagoId: PAGO, forma: 'manual', estado: 'hecha', montoCentavos: 9_000, claveRastreo: 'CR1', registradaPor: 'u-otro', hechaEn: EN0 };
+    const u = armarDev({ ...spei, estado: 'aplicado', motivo: null }, hecha);
+    const r = await u.s.devolucionManual(PAGO, { claveRastreo: 'CR1', devolucionId: 'dev-1' });
+    expect([r.devolucionId, r.montoCentavos, r.usuarioId, r.registradaEn]).toEqual(['dev-1', 9_000, 'u-otro', EN0.toISOString()]);
+    expect([u.pagos.devolucionManualHecha.mock.calls.length, u.bitacora.registrar.mock.calls.length]).toEqual([0, 0]);
+    const otraDev = await armarDev({ ...spei, estado: 'aplicado', motivo: null }, hecha).s.devolucionManual(PAGO, { claveRastreo: 'CR2', devolucionId: 'dev-1' })
+      .catch((x: { getResponse: () => { codigo: string } }) => x.getResponse().codigo);
+    expect(otraDev).toBe('DEVOLUCION_NO_PENDIENTE');
+  });
+
+  it('B2 (discriminante): resolver a mano una alerta DEVOLUCION_MANUAL es 409 USAR_DEVOLUCION_MANUAL y no la toca', async () => {
+    const t = armarDev(spei);
+    t.query.mockImplementationOnce(async () => [{ id: 'al-1', pago_id: PAGO, privada_id: 'p2', tipo: 'DEVOLUCION_MANUAL', variante: 'devolucion:dev-1', resuelta_en: null }]);
+    const e = await t.s.resolver('al-1', 'Ya se pagó').catch((x: { getStatus: () => number; getResponse: () => { codigo: string; detalles: unknown } }) => [x.getStatus(), x.getResponse().codigo, x.getResponse().detalles]);
+    expect(e).toEqual([409, 'USAR_DEVOLUCION_MANUAL', { pagoId: PAGO, devolucionId: 'dev-1' }]);
+    expect([t.query.mock.calls.length, t.bitacora.registrar.mock.calls.length]).toEqual([1, 0]);
   });
 });

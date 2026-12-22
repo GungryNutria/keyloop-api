@@ -12401,6 +12401,10 @@
           "aDevolverCentavos": {
             "type": "number",
             "nullable": true
+          },
+          "claveRastreo": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -12423,7 +12427,8 @@
           "aplicadoEn",
           "reembolsadoEn",
           "recibidoCentavos",
-          "aDevolverCentavos"
+          "aDevolverCentavos",
+          "claveRastreo"
         ]
       },
       "VencidasAnualDto": {

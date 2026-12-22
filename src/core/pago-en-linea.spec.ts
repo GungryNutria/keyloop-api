@@ -400,7 +400,8 @@ describe('spec 025, T-3: devolución manual de SPEI (ADR 0008 §6)', () => {
   const spei = { medio: 'spei' as const, estado: 'por_reembolsar' as const, totalCentavos: 36_000, cargoServicioCentavos: 600, recibidoCentavos: 36_000 };
 
   it('SPEI siempre a mano; la tarjeta por Openpay', () => {
-    expect([formaDevolucion('spei'), formaDevolucion('tarjeta')]).toEqual(['manual', 'openpay']);
+    // Falla cerrado (B1 del review #105): lo que no sea tarjeta, a mano.
+    expect([formaDevolucion('spei'), formaDevolucion('tarjeta'), formaDevolucion('paypal')]).toEqual(['manual', 'openpay', 'manual']);
   });
 
   it('MONTO_DISTINTO (y CARGO_DISTINTO): se devuelve lo que llegó, no el importe', () => {
