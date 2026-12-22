@@ -358,6 +358,12 @@ export class CobroService {
         reactivar.tags.add(t.id);
         return;
       }
+      // Spec 027: reponer un automático no lo reactiva (no paga el mes): primero se cobra el mes en curso.
+      if (suspensionAutomatica(t.suspendidoDesde, t.pagadoHasta)) {
+        throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${t.numero} está suspendido por no tener pagos: cóbralo primero (el mes en curso) y después repónlo.`, {
+          detalles: { tagId: t.id, automatica: true },
+        });
+      }
       throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${t.numero} está suspendido: reanúdalo antes de cobrarlo.`, { detalles: { tagId: t.id } });
     };
     for (const r of d.renglones) suspendido(r.tagId, true);
@@ -466,16 +472,19 @@ export class CobroService {
    */
   private verificarReactivacion(calc: TicketCalculado, r: Resuelto): void {
     const h = periodoDe(r.ctx.hoy, r.ctx.diaInicio);
-    const cubreH = (p: Mes | undefined) => p !== undefined && compararMeses(p, h) >= 0;
+    // Cubrir H es pagarlo: algún renglón del TAG (mensual, anual o ciclo) o de la cuota de la casa con desdeMes ≤ H ≤ hastaMes. Con
+    // P nulo, `verificarConsecutivo` acepta cualquier `desde`, así que un P nuevo ≥ H no basta (`desde` = H + 1 lo saltaría).
+    const cubreH = (g: { desdeMes?: Mes; hastaMes?: Mes }) =>
+      g.desdeMes !== undefined && g.hastaMes !== undefined && compararMeses(g.desdeMes, h) <= 0 && compararMeses(h, g.hastaMes) <= 0;
     for (const id of r.reactivar.tags) {
-      if (cubreH(calc.tags.find((t) => t.tagId === id)?.pagadoHastaNuevo)) continue;
+      if (calc.renglones.some((g) => g.tagId === id && g.tipo !== 'cuota_unidad' && cubreH(g))) continue;
       const numero = r.tags.get(id)?.numero;
-      throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${numero} está suspendido por no tener pagos: se reactiva cobrando al menos el mes en curso (${h}).`, {
+      throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${numero} está suspendido por no tener pagos: se reactiva cobrando el mes en curso (${h}).`, {
         detalles: { tagId: id, automatica: true, periodo: h },
       });
     }
-    if (r.reactivar.casa && r.casa && !cubreH(calc.casa?.pagadoHastaNuevo)) {
-      throw new ErrorApi(422, 'CASA_SUSPENDIDA', `La casa está suspendida por no tener pagos: se reactiva cobrando al menos la cuota del mes en curso (${h}).`, {
+    if (r.reactivar.casa && r.casa && !calc.renglones.some((g) => g.tipo === 'cuota_unidad' && cubreH(g))) {
+      throw new ErrorApi(422, 'CASA_SUSPENDIDA', `La casa está suspendida por no tener pagos: se reactiva cobrando la cuota del mes en curso (${h}).`, {
         detalles: { unidadId: r.casa.unidad.id, automatica: true, periodo: h },
       });
     }

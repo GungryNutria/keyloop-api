@@ -211,6 +211,8 @@ export class VistaPreviaDto {
  * La vista previa de la caja (`POST /cobro/vista-previa`). En el contrato conserva el nombre `VistaPreviaDto` (lo usan los tipos de la
  * web); en el código, `VistaPreviaDto` es la base que comparten el ticket y el portal.
  */
+// OJO: este nombre es contrato (la web usa `components['schemas']['VistaPreviaDto']`). Si se quita o cambia, el schema se llama como la
+// clase y los tipos de la web dejan de compilar; ninguna otra clase debe registrar el schema `VistaPreviaDto` (chocarían).
 @ApiSchema({ name: 'VistaPreviaDto' })
 export class VistaPreviaCobroDto extends VistaPreviaDto {
   /**

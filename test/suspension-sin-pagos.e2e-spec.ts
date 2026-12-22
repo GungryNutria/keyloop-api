@@ -116,6 +116,13 @@ describe('spec 027: suspensión automática sin pagos (por TAG)', () => {
     expect((await x.tag('30000001')).suspendido).toBe(H);
     const atrasado = await x.vistaPrevia('caja.norte', { titularId: maria(), renglones: [{ tagId: t.id, esquema: 'mensual', desde: '2026-11', meses: 1 }] });
     expect([atrasado.status, atrasado.body.codigo, atrasado.body.detalles]).toEqual([422, 'TAG_SUSPENDIDO', { tagId: t.id, automatica: true, periodo: H }]);
+    // Saltarse H tampoco: con P nulo cualquier `desde` es consecutivo, pero el renglón debe cubrir el mes en curso.
+    const adelantado = await x.vistaPrevia('caja.norte', { titularId: maria(), renglones: [{ tagId: t.id, esquema: 'mensual', desde: '2027-01', meses: 2 }] });
+    expect([adelantado.status, adelantado.body.codigo, adelantado.body.detalles]).toEqual([422, 'TAG_SUSPENDIDO', { tagId: t.id, automatica: true, periodo: H }]);
+    // Reponerlo no lo reactiva: primero se cobra.
+    const repone = await x.vistaPrevia('caja.norte', { titularId: maria(), renglones: [], extras: { reposicion: [{ tagAnteriorId: t.id, numeroNuevo: '30000002' }] } });
+    expect([repone.status, repone.body.codigo, repone.body.detalles]).toEqual([422, 'TAG_SUSPENDIDO', { tagId: t.id, automatica: true }]);
+    expect(repone.body.mensaje).toContain('cóbralo primero');
   });
 
   it('AC-7 (P1): el cajero cobra el mes en curso y el ticket quita la suspensión: entra a la carga', async () => {
@@ -248,6 +255,8 @@ describe('spec 027: suspensión automática sin pagos (por casa, P2)', () => {
     expect(propuesta.avisos.map((a: { motivo: string }) => a.motivo)).toEqual(['CUBIERTO_POR_CASA', 'CUBIERTO_POR_CASA']);
     const reanudar = await x.e.api('super.norte').post(`${V}/unidades/${unidad}/estado`, { accion: 'reanudar', motivo: 'Prueba 027' });
     expect([reanudar.status, reanudar.body.codigo]).toEqual([422, 'REACTIVAR_COBRANDO']);
+    const adelantada = await x.vistaPrevia('caja.norte', { titularId: titular, renglones: [], cuotaCasa: { desde: '2027-01', meses: 1 } });
+    expect([adelantada.status, adelantada.body.codigo, adelantada.body.detalles]).toEqual([422, 'CASA_SUSPENDIDA', { unidadId: unidad, automatica: true, periodo: H }]);
     const r = await x.cobrar('caja.norte', { titularId: titular, renglones: [], cuotaCasa: { meses: 1 } }, 'sp-casa-1');
     expect(r.status).toBe(201);
     const casa = (await x.db.query("SELECT suspendida_desde, to_char(pagado_hasta, 'YYYY-MM') AS p FROM unidades WHERE id = $1", [unidad])).rows[0];
@@ -255,5 +264,30 @@ describe('spec 027: suspensión automática sin pagos (por casa, P2)', () => {
     expect(await x.tag('30000030')).toMatchObject({ suspendido: null, pagado: H });
     expect((await x.bitacora('unidad', unidad)).pop()).toMatchObject({ accion: 'reanudar', despues: { suspendidaDesde: null, pagadoHasta: H, automatica: true } });
     expect(await x.enCarga()).toEqual(expect.arrayContaining(['30000030', '30000031']));
+  });
+
+  it('R1 (P2): entrar a una casa que nunca ha pagado (cambio de casa o conversión a residente) la suspende con los TAGs que llegan', async () => {
+    const calleId = (await x.db.query("SELECT id FROM calles WHERE privada_id = $1 AND clave_corta = 'UNO'", [x.e.ids.privadas.norte])).rows[0].id;
+    const nueva = async (interior: string): Promise<string> => {
+      const r = await x.e.api('admin.demo').post(`${V}/unidades`, { calleId, edificio: 'C', interior });
+      expect(r.status).toBe(201);
+      return r.body.id;
+    };
+    const casaDe = async (id: string) => (await x.db.query("SELECT to_char(suspendida_desde, 'YYYY-MM') AS s, pagado_hasta FROM unidades WHERE id = $1", [id])).rows[0];
+
+    // María (residente de UNO-A-101, con cuota) se cambia a una casa sin pagos: sus TAGs toman el P nulo y la casa queda suspendida.
+    const c1 = await nueva('301');
+    const editar = await x.e.api('super.norte').patch(`${V}/titulares/${x.e.ids.titulares.maria}`, { unidadId: c1 });
+    expect(editar.status).toBe(200);
+    expect(await casaDe(c1)).toEqual({ s: H, pagado_hasta: null });
+    expect(await x.tag('10000001')).toMatchObject({ suspendido: H, pagado: null });
+    expect((await x.bitacora('unidad', c1)).filter((b) => b.accion !== 'crear').map((b) => [b.accion, b.motivo, b.despues.automatica])).toEqual([['suspender', MOTIVO, true]]);
+
+    // Jardines (proveedor, con pagos) pasa a residente de otra casa sin pagos: `sin_cobro` no cambia, pero el espejo le copia el P nulo.
+    const c2 = await nueva('302');
+    const convertir = await x.e.api('admin.demo').post(`${V}/titulares/${x.e.ids.titulares.jardines}/tipo`, { tipo: 'residente', unidadId: c2, tenencia: 'inquilino', motivo: 'Prueba 027' });
+    expect(convertir.status).toBe(200);
+    expect(await casaDe(c2)).toEqual({ s: H, pagado_hasta: null });
+    expect(await x.tag('10000010')).toMatchObject({ suspendido: H, pagado: null });
   });
 });

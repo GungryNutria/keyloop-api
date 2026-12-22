@@ -126,7 +126,9 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
       expect(t.status).toBe(201);
       // Spec 027: con un suspendido (10000807, sin pagos) no se cambia al cobro por casa (HAY_TAGS_SUSPENDIDOS); se cancela primero.
       const plastico = (await db.query('SELECT id FROM tags WHERE numero = $1', ['10000807'])).rows[0].id;
-      expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).body.codigo).toBe('HAY_TAGS_SUSPENDIDOS');
+      const bloqueado = await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' });
+      expect([bloqueado.body.codigo, bloqueado.body.detalles]).toEqual(['HAY_TAGS_SUSPENDIDOS', { tagsSuspendidos: 1, automaticos: 1 }]);
+      expect(bloqueado.body.mensaje).toContain('cóbralos o cancélalos');
       expect((await e.api('super.norte').post(`${V}/tags/${plastico}/estado`, { accion: 'cancelar', motivo: 'Prueba 026' })).status).toBe(200);
       expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
     });

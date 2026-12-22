@@ -34,10 +34,22 @@ export interface QuienSuspende {
 /**
  * Spec 008 (P-15, P-16, R-7): la casa que paga por el titular si queda como residente activo con casa en una privada por casa,
  * bloqueada FOR SHARE (quien llama ya bloqueó al titular y bloquea sus TAGs después). Nula en los demás casos.
+ * Spec 027: con `sinPagosEscribe` (convertir, cambiar de casa, reactivar), una casa sin ningún pago se toma FOR NO KEY UPDATE desde el
+ * principio, porque `suspenderSinPagos` puede suspenderla y espejar a todos sus TAGs (sin escalar después un FOR SHARE). La lectura de
+ * `pagado_hasta` previa al candado no bloquea: si un cobro le pone P entre ambas, el candado fuerte sobra pero no estorba; si una anulación
+ * se lo quita, queda el FOR SHARE y la suspensión escala el candado (raro: la anulación toma la casa FOR NO KEY UPDATE y termina antes).
  */
-export async function casaParaEspejo(m: EntityManager, privadaId: string, tipo: string, estado: string, unidadId: string | null | undefined): Promise<Unidad | null> {
+export async function casaParaEspejo(
+  m: EntityManager, privadaId: string, tipo: string, estado: string, unidadId: string | null | undefined, sinPagosEscribe = false,
+): Promise<Unidad | null> {
   if (tipo !== 'residente' || estado !== 'activo' || !unidadId) return null;
   if ((await modalidadCobro(m, privadaId)) !== 'por_unidad') return null;
+  if (sinPagosEscribe) {
+    const [f]: { pagado_hasta: string | null }[] = await m.query('SELECT pagado_hasta FROM unidades WHERE id = $1 AND privada_id = $2', [unidadId, privadaId]);
+    if (f && f.pagado_hasta === null) {
+      return m.createQueryBuilder(Unidad, 'u').setLock('for_no_key_update').where('u.id = :id AND u.privadaId = :p', { id: unidadId, p: privadaId }).getOne();
+    }
+  }
   return (await bloquearCasa(m, privadaId, unidadId, 'leer'))?.unidad ?? null;
 }
 
