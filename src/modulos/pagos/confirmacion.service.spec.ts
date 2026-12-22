@@ -147,14 +147,18 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: '801585', pagadoEn: ahora, url: null, spei: null, ...cambios,
   });
   const armar = (
-    pago: { estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean; devueltoCentavos?: number; medio?: 'tarjeta' | 'spei'; cargoServicioCentavos?: number },
+    pago: {
+      estado: EstadoPago; cargoId?: string | null; actualizadoEn?: Date; consultadoEn?: Date | null; retenido?: boolean; devueltoCentavos?: number; medio?: 'tarjeta' | 'spei'; cargoServicioCentavos?: number;
+      motivo?: string | null; recibidoCentavos?: number | null;
+    },
     c: Config = config,
   ) => {
     const f = openpayFalso();
     const fila = {
       id: PAGO, empresaId: 'e', privadaId: 'p', titularId: 't', unidadId: null, medio: 'tarjeta' as 'tarjeta' | 'spei', totalCentavos: 36000, cargoServicioCentavos: 0, cargoId: 'tr1' as string | null,
       urlPago: null, spei: null, ticketId: null,
-      expiraEn: new Date(ahora.getTime() + 600_000), creadoEn: ahora, borrador: { meses: 1 }, consultadoEn: null, reembolsoIntentos: 0, actualizadoEn: ahora, ahora, devueltoCentavos: 0, ...pago,
+      expiraEn: new Date(ahora.getTime() + 600_000), creadoEn: ahora, borrador: { meses: 1 }, consultadoEn: null, reembolsoIntentos: 0, actualizadoEn: ahora, ahora, devueltoCentavos: 0,
+      motivo: null as string | null, recibidoCentavos: null as number | null, ...pago,
     };
     const eventos: [EventoPago, object][] = [];
     const orden: string[] = [];
@@ -165,10 +169,12 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
       marcarConsultado: jest.fn(),
       bitacoraSistema: jest.fn(),
       alertar: jest.fn(async (_m: unknown, _a: object) => true),
-      pasar: jest.fn(async (_m: unknown, _id: string, evento: EventoPago, cambios: { cargoId?: string } = {}) => {
+      pasar: jest.fn(async (_m: unknown, _id: string, evento: EventoPago, cambios: { cargoId?: string; motivo?: string | null; recibidoCentavos?: number | null } = {}) => {
         eventos.push([evento, cambios]);
         fila.estado = transicion(fila.estado, evento);
         if (cambios.cargoId) fila.cargoId = cambios.cargoId;
+        if ('motivo' in cambios) fila.motivo = cambios.motivo ?? null;
+        if (cambios.recibidoCentavos != null) fila.recibidoCentavos = cambios.recibidoCentavos;
         fila.actualizadoEn = new Date();
         return fila;
       }),
@@ -234,12 +240,29 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     const t = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
     t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36000 }));
     await t.s.confirmar(ctxPago, 'webhook');
-    expect([t.cobro.crear.mock.calls.length, t.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'MONTO_DISTINTO' }]]);
+    expect([t.cobro.crear.mock.calls.length, t.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'MONTO_DISTINTO', recibidoCentavos: 36000 }]]);
     expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'MONTO_DISTINTO', detalle: { medio: 'spei', totalCentavos: 36000, importeCentavos: 36600, cobradoCentavos: 36000 } });
     const u = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
     u.f.remotos.set('tr1', cargoRemoto({ metodo: 'card', importeCentavos: 36600 }));
     await u.s.confirmar(ctxPago, 'webhook');
-    expect([u.cobro.crear.mock.calls.length, u.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'CARGO_DISTINTO' }]]);
+    expect([u.cobro.crear.mock.calls.length, u.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'CARGO_DISTINTO', recibidoCentavos: 36600 }]]);
+  });
+
+  it('spec 025, T-3 (discriminante): un SPEI con monto distinto queda por_reembolsar SIN /refund, con DEVOLUCION_MANUAL por lo que llegó', async () => {
+    const t = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
+    t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 50_000 }));
+    expect(await t.s.confirmar(ctxPago, 'webhook')).toBe('por_reembolsar');
+    expect([t.f.reembolsos, t.orden]).toEqual([[], ['consultar:tr1']]);
+    expect(t.db.alertar.mock.calls.map((c) => [(c[1] as { tipo: string }).tipo, (c[1] as { variante?: string }).variante])).toEqual([['MONTO_DISTINTO', undefined], ['DEVOLUCION_MANUAL', undefined]]);
+    expect(t.db.alertar.mock.calls[1][1]).toEqual({
+      empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'DEVOLUCION_MANUAL',
+      detalle: { cargoId: 'tr1', motivo: 'MONTO_DISTINTO', totalCentavos: 36000, importeCentavos: 36600, recibidoCentavos: 50_000, aDevolverCentavos: 50_000 },
+    });
+    // La tarjeta con monto distinto sigue igual: /refund por Openpay, sin devolución manual.
+    const u = armar({ estado: 'pendiente' });
+    u.f.remotos.set('tr1', cargoRemoto({ importeCentavos: 1 }));
+    expect(await u.s.confirmar(ctxPago, 'webhook')).toBe('reembolsado');
+    expect([u.f.reembolsos.length, u.db.alertar.mock.calls.map((c) => (c[1] as { tipo: string }).tipo), u.eventos[0][1]]).toEqual([1, ['MONTO_DISTINTO'], { motivo: 'MONTO_DISTINTO' }]);
   });
 
   it('M2 (aplicar en conflicto): si el cobro ya no aplica (MES_YA_PAGADO) no hay ticket: por_reembolsar con su motivo y /refund del cargo', async () => {
@@ -263,19 +286,30 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36600 }));
     t.cobro.crear.mockRejectedValue(new ErrorNegocio('MES_YA_PAGADO', 'ya pagado en caja'));
     expect(await t.s.confirmar(ctxPago, 'webhook')).toBe('por_reembolsar');
-    expect(t.eventos).toEqual([['no_aplica', { motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO' }]]);
+    expect(t.eventos).toEqual([['no_aplica', { motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', recibidoCentavos: 36600 }]]);
     expect(t.f.reembolsos).toEqual([]);
+    // T-3: la alerta es DEVOLUCION_MANUAL (ya no REEMBOLSO_FALLIDO/spei_manual) y devuelve el total más los $6 (la causa no es del residente).
     expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([
-      { empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'REEMBOLSO_FALLIDO', variante: 'spei_manual', detalle: { cargoId: 'tr1', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', totalCentavos: 36000, importeCentavos: 36600, cobradoCentavos: 36600 } },
+      {
+        empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'DEVOLUCION_MANUAL',
+        detalle: { cargoId: 'tr1', motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', totalCentavos: 36000, importeCentavos: 36600, recibidoCentavos: 36600, aDevolverCentavos: 36600 },
+      },
     ]);
     // Si todavía procede, se aplica aunque esté cancelado.
     const u = armar({ estado: 'expirado', medio: 'spei', cargoServicioCentavos: 600 });
     u.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36600 }));
     expect(await u.s.confirmar(ctxPago, 'webhook')).toBe('aplicado');
     // Y el barrido nunca reintenta un /refund de un SPEI por reembolsar (ni lo consulta).
-    const v = armar({ estado: 'por_reembolsar', medio: 'spei', cargoServicioCentavos: 600, actualizadoEn: new Date(0) });
+    const v = armar({ estado: 'por_reembolsar', medio: 'spei', cargoServicioCentavos: 600, actualizadoEn: new Date(0), motivo: 'TICKET_ANULADO', recibidoCentavos: 36600 });
     expect(await v.s.confirmar(ctxPago, 'barrido')).toBe('en_espera');
     expect([v.orden, v.f.reembolsos]).toEqual([[], []]);
+    // T-3: el barrido le pone su DEVOLUCION_MANUAL si le falta (una api anterior la dejó sin ella); `alertar` deduplica.
+    expect(v.db.alertar.mock.calls.map((c) => c[1])).toEqual([
+      {
+        empresaId: 'e', privadaId: 'p', pagoId: PAGO, tipo: 'DEVOLUCION_MANUAL',
+        detalle: { cargoId: 'tr1', motivo: 'TICKET_ANULADO', totalCentavos: 36000, importeCentavos: 36600, recibidoCentavos: 36600, aDevolverCentavos: 36600 },
+      },
+    ]);
   });
 
   it('T-2b: con el Pagar apagado (`pagar = false`, producción con términos en borrador) se consulta y se aplica igual, y un conflicto se reembolsa', async () => {
@@ -573,7 +607,7 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
     f.remotos.set('tr1', { id: 'tr1', estado: 'completed', importeCentavos: 36000, moneda: 'MXN', ordenId: PAGO, metodo: 'card', reembolsado: false, autorizacion: null, pagadoEn: null, url: null, spei: null, ...cargo });
     const fila: DevolucionADevolver = {
       id: 'dev-1', pagoId: PAGO, ticketId: 'ticket-1', solicitudId: 'sol-1', cargoId: 'tr1', totalCentavos: 36000, montoCentavos: 9000, estado: 'pendiente', intentos: 0,
-      estadoDesde: ahora, actualizadoEn: ahora, ahora, hechasCentavos: 0, otrasPendientes: false, ...d,
+      estadoDesde: ahora, actualizadoEn: ahora, ahora, hechasCentavos: 0, otrasPendientes: false, forma: 'openpay', medio: 'tarjeta', ...d,
     };
     const orden: string[] = [];
     f.durante = async (op, id) => void orden.push(`${op}:${id}`);
@@ -593,6 +627,18 @@ describe('devoluciones a la tarjeta por suspensión en el barrido (T-0 019)', ()
   let silencio: jest.SpyInstance[];
   beforeEach(() => (silencio = (['log', 'warn', 'error'] as const).map((n) => jest.spyOn(Logger.prototype, n).mockImplementation())));
   afterEach(() => silencio.forEach((x) => x.mockRestore()));
+
+  it('spec 025, T-3 (M7, discriminante): una devolución manual (cargo SPEI) nunca va a Openpay: ni GET ni /refund, sigue pendiente', async () => {
+    const t = armar({ forma: 'manual' }, { metodo: 'bank_account' });
+    expect(await t.s.devolver(u)).toBe('sin_cambio');
+    expect([t.orden, t.f.reembolsos, t.db.marcarDevolucion.mock.calls.length, t.fila.estado]).toEqual([[], [], 0, 'pendiente']);
+  });
+
+  it('spec 025, T-3 (B1 del review, discriminante): un cargo SPEI con forma openpay (fila vieja) tampoco va a Openpay', async () => {
+    const t = armar({ forma: 'openpay', medio: 'spei' }, { metodo: 'bank_account' });
+    expect(await t.s.devolver(u)).toBe('sin_cambio');
+    expect([t.orden, t.f.reembolsos, t.db.marcarDevolucion.mock.calls.length, t.fila.estado]).toEqual([[], [], 0, 'pendiente']);
+  });
 
   it('GET antes del POST; el /refund lleva el monto (parcial) y la devolución queda hecha con el id de Openpay', async () => {
     const t = armar();

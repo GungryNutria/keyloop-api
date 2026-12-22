@@ -50,6 +50,9 @@ export async function gastosPorDia(m: EntityManager, privadaId: string, tz: stri
  * en el cierre, `cierres/movimientos.ts`); no se cancela ni se edita, así que no hay estado que filtrar.
  * T-0 019 (Q1): más las devoluciones a la tarjeta (`en_linea`, «Reembolsos · En línea») el día en que se hicieron (`hecha_en`: el dinero
  * vuelve a la tarjeta cuando el barrido hace el `/refund`); las pendientes y retenidas no. La caja y el corte no las ven.
+ * Spec 025, T-3: la devolución por suspensión de un cargo SPEI (`forma = 'manual'`) también es `en_linea` (sale de la cuenta de
+ * InnovAccess, no de la caja; M2 del review) el día en que la oficina la registró (`hecha_en`); tampoco resta del efectivo en caja. La
+ * devolución manual de un pago SPEI que no se aplicó no está aquí: ese dinero nunca fue ingreso (sin ticket, o con el ticket ya anulado).
  */
 export async function reembolsosPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
   const filas: { fecha: string; metodo: MetodoReembolsoReporte; centavos: string }[] = await m.query(

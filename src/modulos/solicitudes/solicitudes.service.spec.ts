@@ -86,3 +86,50 @@ describe('anular un ticket con pago en línea (spec 020 F2, T-4, Q4)', () => {
     }
   });
 });
+
+/**
+ * Spec 025, T-3 (M7; follow-up del tester sobre el PR #105): la devolución por suspensión sobre un cargo SPEI. La base decide la `forma`
+ * (trigger por el medio del pago) y la devuelve en `insertarDevolucion`; con `manual` el servicio alerta `DEVOLUCION_MANUAL` por lo aprobado,
+ * sin los $6 del cargo por servicio, y lo deja en la bitácora. Con `openpay` (tarjeta), nada de eso: el barrido hace el `/refund`.
+ */
+describe('devolución por suspensión en línea: la rama manual de SPEI (spec 025, T-3, M7)', () => {
+  const SUGERIDO = {
+    enLineaCentavos: 18_000,
+    desglose: [{ ticketId: 'tk1', metodo: 'en_linea', retenido: false, hasta: '2027-02', subtotalCentavos: 18_000 }],
+    porCargo: [{ pagoId: 'pg1', ticketId: 'tk1', sugeridoCentavos: 18_000 }],
+  };
+  const SUSP = { id: 'sol9', solicitadaPor: 'u-caja', motivo: 'Se muda' } as unknown as Solicitud;
+  const devolver = async (forma: 'manual' | 'openpay') => {
+    const t = armar(null);
+    const roles: string[] = [];
+    Object.assign(t.pagos, {
+      insertarDevolucion: jest.fn(async () => ({ id: 'dev-1', forma })),
+    });
+    t.pagos.alertar.mockImplementation(async (_m: unknown, a: { tipo: string }) => (roles.push(a.tipo), true));
+    const s = new SolicitudesService(
+      { sesion: () => SESION, manager: () => t.m, ejecutarAutorSistema: async (_m: unknown, _c: unknown, fn: () => unknown) => fn() } as unknown as ContextoSolicitud,
+      t.bitacora as unknown as BitacoraService, {} as Config, t.pagos as unknown as PagosDb,
+    );
+    await (s as unknown as { devolverEnLinea(x: Solicitud, p: unknown, monto: number): Promise<void> }).devolverEnLinea(SUSP, SUGERIDO, 18_000);
+    return { ...t, roles };
+  };
+
+  it('manual (SPEI): alerta DEVOLUCION_MANUAL devolucion:<id> por lo aprobado (18 000, sin los $6) y la bitácora con forma manual', async () => {
+    const t = await devolver('manual');
+    expect((t.pagos as unknown as { insertarDevolucion: jest.Mock }).insertarDevolucion.mock.calls[0][1]).toMatchObject({ pagoId: 'pg1', ticketId: 'tk1', montoCentavos: 18_000, sugeridoCentavos: 18_000 });
+    expect(t.pagos.alertar.mock.calls.map((c) => c[1])).toEqual([{
+      empresaId: 'e', privadaId: 'p1', pagoId: 'pg1', tipo: 'DEVOLUCION_MANUAL', variante: 'devolucion:dev-1',
+      detalle: { devolucionId: 'dev-1', solicitudId: 'sol9', ticketId: 'tk1', motivo: 'SUSPENSION', aDevolverCentavos: 18_000 },
+    }]);
+    expect(t.bitacora.registrar).toHaveBeenCalledWith(expect.objectContaining({
+      entidad: 'pago', entidadId: 'pg1', accion: 'devolver', usuarioId: 'u-caja', autorizoId: 'u-super',
+      despues: expect.objectContaining({ devolucionId: 'dev-1', forma: 'manual', montoCentavos: 18_000 }),
+    }));
+  });
+
+  it('openpay (tarjeta): sin alerta; la bitácora dice openpay', async () => {
+    const t = await devolver('openpay');
+    expect(t.pagos.alertar).not.toHaveBeenCalled();
+    expect(t.bitacora.registrar).toHaveBeenCalledWith(expect.objectContaining({ despues: expect.objectContaining({ devolucionId: 'dev-1', forma: 'openpay', montoCentavos: 18_000 }) }));
+  });
+});
