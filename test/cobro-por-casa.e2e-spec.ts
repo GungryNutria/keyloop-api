@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, textoPdf } from './arnes';
+import { pendientesSinPagos } from './conteo-sin-pagos';
 
 /**
  * Cobro por casa (spec 008: R-1 a R-8; AC-4 a AC-10). Hoy 2026-12-05 (`KEYLOOP_HOY`), gracia 1, día de inicio 1.
@@ -54,6 +55,7 @@ describe('cobro por casa (spec 008)', () => {
   });
   afterEach(async () => {
     expect(await x.desincronizados()).toBe(0);
+    expect(await pendientesSinPagos(x.e.base.urlAdmin)).toBe(0); // spec 027 (AC-9)
   });
 
   let folioCuotaAna = '';
@@ -248,6 +250,9 @@ describe('cobro por casa: concurrencia (spec 008)', () => {
   beforeAll(async () => {
     x = await preparar(['admin.demo', 'caja.norte', 'caja2.norte']);
   });
+  afterEach(async () => {
+    expect(await pendientesSinPagos(x.e.base.urlAdmin)).toBe(0); // spec 027 (AC-9)
+  });
   afterAll(async () => {
     await x.db.end();
     await x.e.cerrar();
@@ -314,6 +319,7 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
   });
   afterEach(async () => {
     expect(await x.desincronizados()).toBe(0);
+    expect(await pendientesSinPagos(x.e.base.urlAdmin)).toBe(0); // spec 027 (AC-9)
   });
   const solicitar = (id: string) => x.e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado' });
   const aprobar = (id: string) => x.e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
@@ -397,6 +403,10 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
     let destino: 'por_unidad' | 'por_tag' = 'por_unidad';
     let tipo = 'residente';
     const casas = ['UNO-B-204', 'UNO-A-101'];
+    // Spec 027 (R1): una casa que se inicializa vacía queda sin pagos y quien entra después queda suspendido (y con suspendidos no se
+    // cambia a por casa). Aquí se mide la concurrencia: Jardines, con pagos, vive en UNO-A-101 para que ninguna casa quede sin pagos.
+    const jardines = await x.e.api('admin.demo').post(`${V}/titulares/${x.e.ids.titulares.jardines}/tipo`, { tipo: 'residente', unidadId: await x.unidad('UNO-A-101'), tenencia: 'inquilino', motivo: 'Casa con pagos' });
+    expect(jardines.status).toBe(200);
     for (let i = 0; i < 6; i++) {
       tipo = tipo === 'residente' ? 'proveedor' : 'residente';
       const conversion = tipo === 'proveedor'

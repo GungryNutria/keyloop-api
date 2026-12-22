@@ -85,7 +85,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
         return antes.estadoAdmin === 'sacado' ? `TAG ${numero}: cancelado (era SACADO)` : `TAG ${numero}: cancelado`; // spec 017: la migración fin-sacado
       case 'reactivar': return `TAG ${numero}: reactivado`; // spec 017, S-4
       // Spec 019: por TAG o por su casa (`despues.clave`, o `despues.unidadId` cuando lo espeja un cambio de casa).
-      case 'suspender': return `TAG ${numero}: suspendido${porCasa(despues)}`;
+      // Spec 027: la automática (sin pagos registrados) lo dice; la firma quien dio de alta, reactivó o anuló, o el sistema (migración).
+      case 'suspender': return `TAG ${numero}: suspendido${despues.automatica ? ' automáticamente (sin pagos)' : ''}${porCasa(despues)}`;
       // Spec 019 (T-0 complementario): la solicitud y, al aprobarla, el reembolso (en la casa, una entrada por TAG cubierto).
       case 'solicitar_suspension': return `TAG ${numero}: suspensión solicitada${porCasa(despues)}`;
       case 'rechazar_suspension': return `TAG ${numero}: solicitud de suspensión rechazada${porCasa(despues)}`;

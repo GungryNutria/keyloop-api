@@ -106,8 +106,8 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
     const plastico = { titularId: maria(), alta: { tags: [{ numero: '10000807' }] }, renglones: [], extras: { nuevoTag: 1 } };
     expect((await previa('caja.norte', plastico)).status).toBe(200);
     expect((await cobrar('caja.norte', plastico, PLASTICO, 'c26-plastico')).status).toBe(201);
-    // 10000807 quedó sin pagos registrados (P nulo): no bloquea otra alta sin pagarlo.
-    expect((await db.query('SELECT pagado_hasta FROM tags WHERE numero = $1', ['10000807'])).rows[0].pagado_hasta).toBeNull();
+    // 10000807 quedó sin pagos registrados (P nulo; desde la spec 027 nace suspendido): no bloquea otra alta sin pagarlo.
+    expect((await db.query("SELECT pagado_hasta, to_char(suspendido_desde, 'YYYY-MM') AS s FROM tags WHERE numero = $1", ['10000807'])).rows[0]).toEqual({ pagado_hasta: null, s: '2026-12' });
     const otra = await previa('caja.norte', alta('10000808'));
     expect([otra.status, otra.body.totalCentavos]).toEqual([200, PLASTICO + MES]);
     expect((await cobrar('caja.norte', alta('10000808'), PLASTICO + MES, 'c26-sin-pagos')).status).toBe(201);
@@ -124,6 +124,12 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
         mensualResidente: MES, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: PLASTICO, reposicion: 15000, portaTag: 3000, ivaBp: 1600, mensualUnidad: CUOTA,
       });
       expect(t.status).toBe(201);
+      // Spec 027: con un suspendido (10000807, sin pagos) no se cambia al cobro por casa (HAY_TAGS_SUSPENDIDOS); se cancela primero.
+      const plastico = (await db.query('SELECT id FROM tags WHERE numero = $1', ['10000807'])).rows[0].id;
+      const bloqueado = await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' });
+      expect([bloqueado.body.codigo, bloqueado.body.detalles]).toEqual(['HAY_TAGS_SUSPENDIDOS', { tagsSuspendidos: 1, automaticos: 1 }]);
+      expect(bloqueado.body.mensaje).toContain('cóbralos o cancélalos');
+      expect((await e.api('super.norte').post(`${V}/tags/${plastico}/estado`, { accion: 'cancelar', motivo: 'Prueba 026' })).status).toBe(200);
       expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
     });
 

@@ -37,6 +37,9 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12' } }), 'TAG 10000001: suspendido'],
     [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12', unidadId: 'u1', clave: 'NOR-A-101' } }), 'TAG 10000001: suspendido (casa NOR-A-101)'],
     [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12', unidadId: 'u1' } }), 'TAG 10000001: suspendido (por su casa)'],
+    // Spec 027: la suspensión automática (sin pagos registrados), por TAG o por su casa.
+    [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12', automatica: true } }), 'TAG 10000001: suspendido automáticamente (sin pagos)'],
+    [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12', unidadId: 'u1', clave: 'NOR-A-101', automatica: true } }), 'TAG 10000001: suspendido automáticamente (sin pagos) (casa NOR-A-101)'],
     [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, pagadoHasta: '2026-11' } }), 'TAG 10000001: reanudado, pagado hasta 2026-11'],
     [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, unidadId: 'u1' } }), 'TAG 10000001: reanudado (por su casa)'],
     [fila('tag', 'solicitar_suspension', { despues: { solicitudId: 's1' }, motivo: 'Se mudó' }), 'TAG 10000001: suspensión solicitada'],
