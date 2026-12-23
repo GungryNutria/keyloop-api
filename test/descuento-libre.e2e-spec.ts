@@ -212,6 +212,16 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
     expect(await foto(joseTicket.id)).toEqual(antes);
   });
 
+  it('Spec 035: rechazar un descuento ya cobrado de un cajero (lo rechaza el supervisor, 200) no cambia el ticket: la misma foto antes y después', async () => {
+    const t = await ticket('caja.norte', { titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }], descuento: { alcance: 'total', montoCentavos: 500, motivo } }, 8500);
+    expect([t.status, t.body.solicitudDescuentoEstado]).toEqual([201, 'pendiente']);
+    const antes = await foto(t.body.id);
+    expect(antes).toMatchObject({ total: 8500, descuento: 500 });
+    const r = await rechazar('super.norte', t.body.solicitudDescuentoId, 'No autorizado');
+    expect([r.status, r.body.estado, r.body.motivoRechazo]).toEqual([200, 'rechazada', 'No autorizado']);
+    expect(await foto(t.body.id)).toEqual(antes);
+  });
+
   it('AC-8 y B-1: un ticket viejo con descuento de catálogo conserva su descuento, su total y la línea "Descuento" del PDF', async () => {
     const t = { body: { id: sinDescuentoId } }; // el ciclo de Luis ($200.00), cobrado sin descuento en AC-2
     // Fixture como lo dejó el cobro con catálogo (antes de la spec 006): descuento_id del catálogo, sin detalle ni solicitud.
