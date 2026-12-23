@@ -110,8 +110,9 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   it('usuarios: validación, duplicados y privadas ajenas', async () => {
     const api = como('admin.demo');
     const base_ = { nombre: 'Prueba', rol: 'cajero', privadaIds: [ids.privadas.norte], contrasena: 'demo-f1-no-real' };
-    const corta = await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.a', contrasena: 'corta' });
+    const corta = await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.a', contrasena: 'x'.repeat(11) });
     expect([corta.status, corta.body.codigo, corta.body.campos[0].campo]).toEqual([400, 'VALIDACION', 'contrasena']);
+    expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.a', contrasena: 'x'.repeat(12) })).status).toBe(201);
     const sinPrivada = await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.b', privadaIds: [] });
     expect([sinPrivada.status, sinPrivada.body.campos[0].campo]).toEqual([400, 'privadaIds']);
     expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.c', rol: 'operador' })).status).toBe(400);
