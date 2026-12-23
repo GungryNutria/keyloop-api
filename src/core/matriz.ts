@@ -27,6 +27,8 @@ export const MATRIZ = {
   'titular.nota': ['si', 'si', 'si'],
   // Spec 021: el consentimiento de avisos por WhatsApp lo marca quien atiende en la caja (los tres roles); también el residente en su portal.
   'titular.avisos': ['si', 'si', 'si'],
+  // Spec 031: sin código por WhatsApp, quien olvidó su contraseña del portal la recupera en la caja; la restablecen los tres roles.
+  'titular.portal': ['si', 'si', 'si'],
   // Cambiar el tipo cambia lo que se cobra y quién entra: solo el administrador (spec 005, R-1).
   'titular.convertir': ['no', 'no', 'si'],
   'tag.estadoAdmin': ['no', 'si', 'si'],

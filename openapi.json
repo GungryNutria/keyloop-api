@@ -1501,6 +1501,36 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/portal/restablecer": {
+      "post": {
+        "operationId": "TitularesController_restablecerPortal_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/baja": {
       "post": {
         "operationId": "TitularesController_baja_v1",
@@ -2808,6 +2838,37 @@
         ]
       }
     },
+    "/api/v1/residente/acceso/crear": {
+      "post": {
+        "operationId": "AccesoResidenteController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearCuentaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SesionResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
     "/api/v1/residente/sesion": {
       "post": {
         "operationId": "AccesoResidenteController_entrar_v1",
@@ -3225,6 +3286,35 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/cuenta/contrasena": {
+      "post": {
+        "operationId": "ResidenteController_cambiarContrasena_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarContrasenaResidenteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
           }
         },
         "security": [
@@ -6204,6 +6294,18 @@
           "origen"
         ]
       },
+      "PortalVistaDto": {
+        "type": "object",
+        "properties": {
+          "activadoEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "activadoEn"
+        ]
+      },
       "TitularFichaDto": {
         "type": "object",
         "properties": {
@@ -6328,6 +6430,9 @@
           },
           "casa": {
             "$ref": "#/components/schemas/CasaVistaDto"
+          },
+          "portal": {
+            "$ref": "#/components/schemas/PortalVistaDto"
           }
         },
         "required": [
@@ -9581,12 +9686,19 @@
       "SiguientePasoDto": {
         "type": "object",
         "properties": {
+          "recuperacion": {
+            "type": "string",
+            "enum": [
+              "caja"
+            ]
+          },
           "siguiente": {
             "type": "string",
             "enum": [
               "contrasena",
               "codigo",
-              "no_registrado"
+              "no_registrado",
+              "crear"
             ]
           },
           "celularEnmascarado": {
@@ -9815,6 +9927,29 @@
           "titulares",
           "titularActivoId",
           "avisoPrivacidad"
+        ]
+      },
+      "CrearCuentaDto": {
+        "type": "object",
+        "properties": {
+          "celular": {
+            "type": "string",
+            "maxLength": 30
+          },
+          "contrasena": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "aceptaAvisos": {
+            "type": "boolean"
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/AvisoPrivacidadDto"
+          }
+        },
+        "required": [
+          "celular",
+          "contrasena"
         ]
       },
       "EntrarResidenteDto": {
@@ -10319,6 +10454,24 @@
             "maxLength": 20
           }
         }
+      },
+      "CambiarContrasenaResidenteDto": {
+        "type": "object",
+        "properties": {
+          "actual": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "nueva": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "actual",
+          "nueva"
+        ]
       },
       "EliminarCuentaDto": {
         "type": "object",

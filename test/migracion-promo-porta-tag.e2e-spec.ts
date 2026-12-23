@@ -1,5 +1,6 @@
 import { Client } from 'pg';
-import type { MigrationInterface, QueryRunner } from 'typeorm';
+import type { QueryRunner } from 'typeorm';
+import { AccesoSinCodigo1797278300000 } from '../src/db/migraciones/1797278300000-acceso-sin-codigo';
 import { PromoPortaTag1797278400000 } from '../src/db/migraciones/1797278400000-promo-porta-tag';
 import { crearDs, escenarioHttp } from './arnes';
 
@@ -10,17 +11,6 @@ import { crearDs, escenarioHttp } from './arnes';
  * siembra y lee (patrón de `migracion-promos` y `migracion-gastos`).
  */
 const V = '/api/v1';
-
-/** Stand-in de la migración de la spec 031 (PR #125, 1797278300000): menor que la 033 y todavía sin aplicar en la base. */
-class Intermedia1797278300000 implements MigrationInterface {
-  name = 'Intermedia1797278300000';
-  public async up(q: QueryRunner): Promise<void> {
-    await q.query('CREATE TABLE prueba_intermedia_033 (id integer PRIMARY KEY)');
-  }
-  public async down(q: QueryRunner): Promise<void> {
-    await q.query('DROP TABLE prueba_intermedia_033');
-  }
-}
 
 describe('migración promo-porta-tag (spec 033)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
@@ -84,30 +74,39 @@ describe('migración promo-porta-tag (spec 033)', () => {
     expect((await e.api('admin.demo').put(`${V}/promos/porta_tag_gratis`, { activa: true })).body).toMatchObject({ tipo: 'porta_tag_gratis', activa: true });
   });
 
-  it('el 031 llega después: con la 033 ya aplicada, TypeORM aplica la de número menor que falta (1797278300000) sin tocar lo demás', async () => {
+  it('la 031 (1797278300000, de número menor) llega después de la 033: se deja la base como si la 033 la hubiera corrido primero y TypeORM aplica la que falta', async () => {
     const ultima = async () => Number((await db.query('SELECT max(timestamp) AS t FROM migrations')).rows[0].t);
-    // La última aplicada se lee de la base (cuando lleguen la 031 y otras, no es forzosamente la 033): lo que se prueba es que no cambie.
+    const funciones = async () => (await db.query("SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'residente_restablecer'")).rows[0].n as number;
+    const registrada = async (nombre: string) => (await db.query('SELECT 1 FROM migrations WHERE name = $1', [nombre])).rowCount === 1;
+    // Estado de una base de producción que corrió la 033 antes que la 031: la 031 revertida y fuera de `migrations`.
+    // Como el runner de TypeORM: la migración en su transacción (`SET LOCAL ROLE`), con el dueño.
+    await owner.query('BEGIN');
+    try {
+      await new AccesoSinCodigo1797278300000().down(qr());
+      await owner.query('COMMIT');
+    } catch (x) {
+      await owner.query('ROLLBACK');
+      throw x;
+    }
+    await db.query("DELETE FROM migrations WHERE name = 'AccesoSinCodigo1797278300000'");
+    expect([await funciones(), await registrada('AccesoSinCodigo1797278300000'), await registrada('PromoPortaTag1797278400000')]).toEqual([0, false, true]);
     const ultimaAntes = await ultima();
-    expect(ultimaAntes).toBeGreaterThanOrEqual(1797278400000);
-    expect((await db.query("SELECT 1 FROM migrations WHERE name = 'Intermedia1797278300000'")).rowCount).toBe(0);
+    expect(ultimaAntes).toBe(1797278400000);
     const antes = await filas();
 
     const ds = crearDs(e.base.urlOwner, 1);
-    Object.assign(ds.options, { migrations: [Intermedia1797278300000] });
+    Object.assign(ds.options, { migrations: [AccesoSinCodigo1797278300000, PromoPortaTag1797278400000] });
     await ds.initialize();
     try {
       const aplicadas = await ds.runMigrations({ transaction: 'each' });
-      expect(aplicadas.map((m) => m.name)).toEqual(['Intermedia1797278300000']);
+      expect(aplicadas.map((m) => m.name)).toEqual(['AccesoSinCodigo1797278300000']);
     } finally {
       await ds.destroy();
     }
-    expect((await db.query("SELECT to_regclass('prueba_intermedia_033') AS t")).rows[0].t).toBe('prueba_intermedia_033');
-    expect((await db.query("SELECT 1 FROM migrations WHERE name = 'Intermedia1797278300000'")).rowCount).toBe(1);
+    expect([await funciones(), await registrada('AccesoSinCodigo1797278300000')]).toEqual([1, true]);
     expect(await ultima()).toBe(ultimaAntes); // la de número menor no mueve la última
     expect(await filas()).toEqual(antes);
-    expect((await db.query("SELECT 1 FROM migrations WHERE name = 'PromoPortaTag1797278400000'")).rowCount).toBe(1);
-    // Y sigue funcionando: el CHECK de la 033 está en pie.
+    // Y la 033 sigue en pie: su CHECK acepta el tipo nuevo y rechaza otros.
     await expect(insertar('dos_por_uno')).rejects.toMatchObject({ code: '23514', constraint: 'promos_tipo_ck' });
-    await db.query('DROP TABLE prueba_intermedia_033');
   });
 });

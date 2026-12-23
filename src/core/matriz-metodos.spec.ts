@@ -3,7 +3,7 @@ import { esMetodoCaja, METODOS, METODOS_CAJA, metodosDelCorte, validarConfigMeto
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(43);
+    expect(ACCIONES).toHaveLength(44);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
