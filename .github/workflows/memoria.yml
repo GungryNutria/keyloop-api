@@ -1,17 +1,20 @@
 name: Memoria de la importación
 
-# Importa un libro sintético de ~162 mil filas (`perf/memoria-importacion.ts`) contra la API en un contenedor con la memoria limitada:
-# entrar, vista previa y confirmar. Falla si no pasa con 384 MB, el límite de Coolify con el que ese tamaño la tumbaba. También prueba
-# 320 MB, solo como dato del margen que queda. Corre en los PR que tocan lo que decide ese consumo.
+# Importa dos libros sintéticos (`perf/memoria-importacion.ts`) contra la API en un contenedor con la memoria limitada: entrar, vista
+# previa y confirmar. Uno tiene las ~162 mil filas del que la tumbaba con 384 MB, el límite de Coolify; el otro queda junto a los topes
+# de `LIMITES` (300 mil filas, 40 mil de ellas sin Historial). Falla si alguno no pasa con 384 MB; 320 MB es solo un dato del margen. Corre en los PR que tocan lo que decide ese consumo.
 on:
   pull_request:
     branches: [develop, main]
     paths:
       - 'src/modulos/importacion/**'
-      - 'src/core/historial-pagos.ts'
+      - 'src/core/**'
+      - 'src/modulos/unidades/casa.ts'
+      - 'package.json'
       - 'package-lock.json'
       - 'perf/Dockerfile'
       - 'perf/memoria-importacion.ts'
+      - 'perf/historial-volumen.ts'
       - '.github/workflows/memoria.yml'
   workflow_dispatch:
 
@@ -37,7 +40,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion.xlsx
+      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-actual.xlsx
+      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 2.34 --historial 1.78
       - run: docker build -f perf/Dockerfile -t keyloop-api-perf .
 
       - name: Base de datos
@@ -60,27 +64,29 @@ jobs:
           FIN
           docker run --rm --network keyloop-perf --env-file "$RUNNER_TEMP/api.env" keyloop-api-perf sh -c "node dist/migrar.js && node dist/sembrar-f1.js"
           # Una copia por límite: cada corrida importa sobre la base recién sembrada.
-          for mb in 384 320; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_$mb TEMPLATE keyloop OWNER keyloop_owner"; done
+          for libro in actual tope; do for mb in 384 320; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_${libro}_$mb TEMPLATE keyloop OWNER keyloop_owner"; done; done
 
       - name: Importar con cada límite
         run: |
-          echo '| Límite | Resultado | Pico del contenedor |' >> "$GITHUB_STEP_SUMMARY"
-          echo '|---|---|---|' >> "$GITHUB_STEP_SUMMARY"
+          echo '| Libro | Límite | Resultado | Pico del contenedor |' >> "$GITHUB_STEP_SUMMARY"
+          echo '|---|---|---|---|' >> "$GITHUB_STEP_SUMMARY"
           falla=0
-          for mb in 384 320; do
-            # --memory-swap igual a --memory: sin swap, para que un exceso sea OOM y no lentitud.
-            docker run -d --name "kl-api-$mb" --network keyloop-perf --memory="${mb}m" --memory-swap="${mb}m" -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
-              -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_$mb" keyloop-api-perf
-            for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
-            bien=0
-            BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo perf/importacion.xlsx > salida.txt 2>&1 || bien=1
-            cat salida.txt
-            pico=$(docker exec "kl-api-$mb" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
-            docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}} salida={{.State.ExitCode}}' "kl-api-$mb"
-            docker logs --tail 5 "kl-api-$mb"
-            if [ "$bien" = 0 ]; then resultado="pasa: $(tail -1 salida.txt)"; else resultado='no pasa'; fi
-            echo "| $mb MB | $resultado | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
-            if [ "$mb" = 384 ] && [ "$bien" != 0 ]; then falla=1; fi
-            docker rm -f "kl-api-$mb"
+          for libro in actual tope; do
+            for mb in 384 320; do
+              # --memory-swap igual a --memory: sin swap, para que un exceso sea OOM y no lentitud.
+              docker run -d --name "kl-api-$mb" --network keyloop-perf --memory="${mb}m" --memory-swap="${mb}m" -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
+                -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_${libro}_$mb" keyloop-api-perf
+              for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
+              bien=0
+              BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "perf/importacion-$libro.xlsx" > salida.txt 2>&1 || bien=1
+              cat salida.txt
+              pico=$(docker exec "kl-api-$mb" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+              docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}} salida={{.State.ExitCode}}' "kl-api-$mb"
+              docker logs --tail 5 "kl-api-$mb"
+              if [ "$bien" = 0 ]; then resultado="pasa: $(tail -1 salida.txt)"; else resultado='no pasa'; fi
+              echo "| $libro | $mb MB | $resultado | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
+              if [ "$mb" = 384 ] && [ "$bien" != 0 ]; then falla=1; fi
+              docker rm -f "kl-api-$mb"
+            done
           done
           exit "$falla"

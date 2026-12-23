@@ -3,7 +3,7 @@
  * tumbó la API con 384 MB: Calles 22, Titulares 3,491, Vehiculos 7,167, Tags 6,364 e Historial 145,232 filas. La API corre aparte, con
  * el límite de memoria que se quiera probar y el escenario ficticio F1 (`dist/sembrar-f1.js`). Lo usa `.github/workflows/memoria.yml`.
  *
- *   npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion.xlsx [--escala 1]
+ *   npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion.xlsx [--catalogo 1] [--historial 1]
  *   BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo perf/importacion.xlsx
  *
  * `--flujo` sale con 1 si algún paso no responde lo esperado (p. ej. la API murió por memoria). El xlsx no se versiona.
@@ -17,9 +17,9 @@ const BASE = process.env.BASE ?? 'http://localhost:3100';
 const ORIGEN = process.env.ORIGEN ?? 'http://localhost:5173';
 const V = '/api/v1';
 
-/** El libro completo, con todas sus hojas; `escala` multiplica las filas de todas menos Calles. */
-export async function libroCompleto(escala = 1): Promise<{ archivo: Buffer; celdas: number; tags: number }> {
-  const [titulares, vehiculos, tags, historial] = [3491, 7167, 6364, 145_232].map((n) => Math.round(n * escala));
+/** El libro completo; `catalogo` multiplica las filas de Titulares, Vehiculos y Tags, e `historial` las de Historial. */
+export async function libroCompleto(catalogo = 1, factorHistorial = 1): Promise<{ archivo: Buffer; celdas: number; tags: number }> {
+  const [titulares, vehiculos, tags, historial] = [3491 * catalogo, 7167 * catalogo, 6364 * catalogo, 145_232 * factorHistorial].map(Math.round);
   const libro = new ExcelJS.Workbook();
   const hoja = (nombre: Hoja, n: number, fila: (i: number) => unknown[]) => {
     const ws = libro.addWorksheet(nombre);
@@ -66,13 +66,13 @@ async function main(): Promise<void> {
   const opcion = (n: string) => (args.indexOf(n) >= 0 ? args[args.indexOf(n) + 1] : undefined);
   const generar = opcion('--generar');
   if (generar) {
-    const { archivo, celdas, tags } = await libroCompleto(Number(opcion('--escala') ?? 1));
+    const { archivo, celdas, tags } = await libroCompleto(Number(opcion('--catalogo') ?? 1), Number(opcion('--historial') ?? 1));
     writeFileSync(generar, archivo);
     console.log(`${tags} TAGs y ${celdas} filas de historial en ${generar} (${(archivo.length / 1048576).toFixed(1)} MB)`);
     return;
   }
   const subir = opcion('--flujo');
-  if (!subir) throw new Error('Uso: --generar <archivo.xlsx> [--escala N] | --flujo <archivo.xlsx>');
+  if (!subir) throw new Error('Uso: --generar <archivo.xlsx> [--catalogo N] [--historial N] | --flujo <archivo.xlsx>');
   await flujo(readFileSync(subir));
 }
 

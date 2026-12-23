@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { ErrorApi } from '../../comun/error-api';
 import { normalizarTexto } from '../../core/unidad';
-import { demasiadasFilas, HojaLeida, leerHojas, LIMITES, MAX_COLUMNAS } from './lector-xlsx';
+import { demasiadasCeldas, demasiadasFilas, HojaLeida, leerHojas, LIMITES, MAX_COLUMNAS } from './lector-xlsx';
 
 export type Hoja = 'Calles' | 'Titulares' | 'Vehiculos' | 'Tags' | 'Historial';
 
@@ -51,6 +51,7 @@ function leerCsv(contenido: string): string[][] {
   let campo = '';
   let fila: string[] = [];
   let entre = false;
+  let celdas = 0;
   const salto = contenido.indexOf('\n');
   const primera = salto < 0 ? contenido : contenido.slice(0, salto);
   const sep = primera.split(';').length > primera.split(',').length ? ';' : ',';
@@ -69,8 +70,12 @@ function leerCsv(contenido: string): string[][] {
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && contenido[i + 1] === '\n') i++;
       fila.push(campo.trim());
-      if (fila.some((x) => x !== '')) lineas.push(fila);
+      if (fila.some((x) => x !== '')) {
+        lineas.push(fila);
+        celdas += fila.length;
+      }
       if (lineas.length > LIMITES.filas) throw demasiadasFilas();
+      if (celdas > LIMITES.celdas) throw demasiadasCeldas();
       fila = [];
       campo = '';
     } else campo += c;
@@ -114,6 +119,14 @@ function hojaDeCsv(cabecera: string[], forzada?: string): Hoja {
 
 /** Lee un `.xlsx` (todas las hojas de la plantilla que traiga) o un `.csv` (una sola hoja, por sus encabezados o por `hoja`). */
 export async function leerArchivo(datos: Buffer, nombre: string, hojaCsv?: string): Promise<FilaLeida[]> {
+  const filas = await leerFilas(datos, nombre, hojaCsv);
+  if (filas.reduce((n, f) => (f.hoja === 'Historial' ? n : n + 1), 0) > LIMITES.filasCatalogo) {
+    throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `El archivo trae más de ${LIMITES.filasCatalogo.toLocaleString('en-US')} filas entre Calles, Titulares, Vehiculos y Tags: divídelo en varios archivos.`);
+  }
+  return filas;
+}
+
+async function leerFilas(datos: Buffer, nombre: string, hojaCsv?: string): Promise<FilaLeida[]> {
   if (/\.csv$/i.test(nombre)) {
     const crudo = datos.toString('utf8');
     const tabla = leerCsv(crudo.charCodeAt(0) === 0xfeff ? crudo.slice(1) : crudo);

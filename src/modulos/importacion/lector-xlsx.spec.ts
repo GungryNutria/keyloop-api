@@ -190,7 +190,7 @@ describe('lector de xlsx por filas: mismo resultado que cargar el libro entero',
       l.getWorksheet('Tags')!.getCell('C2').numFmt = 'yyyy-mm-dd';
     });
     await expect(referencia(fecha)).rejects.toThrow(RangeError);
-    expect(await actual(fecha)).toBe(invalido);
+    expect(await actual(fecha)).toBe('La fila 2 de la hoja Tags trae una celda que no se puede leer: revisa sus fechas.');
     expect(await igual(await armar((l) => void l.addWorksheet('Otra').addRow(['a'])))).toMatch(/ninguna hoja de la plantilla/);
     expect(await igual(await armar((l) => void l.addWorksheet('Tags')))).toEqual([]);
     expect(await igual(await armar((l) => void l.addWorksheet('Tags').addRows([['numero'], ['1']])))).toBe('A la hoja Tags le faltan columnas: titular.');
@@ -255,7 +255,7 @@ describe('archivos hostiles: error claro antes de llenar la memoria', () => {
       zip.file(n, espacios.repeat(mb));
       return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     };
-    Object.assign(LIMITES, { descomprimido: 4 * 1024 * 1024, parte: 1024 * 1024 });
+    Object.assign(LIMITES, { descomprimido: 4 * 1024 * 1024, cargado: 1024 * 1024 });
     const hoja = await bomba('xl/worksheets/sheet1.xml', 5);
     expect(hoja.length).toBeLessThan(100 * 1024);
     expect(await actual(hoja)).toMatch(GRANDE);
@@ -273,12 +273,19 @@ describe('archivos hostiles: error claro antes de llenar la memoria', () => {
     expect(await actual(csv(3), 'a.csv')).toMatch(/más de 3 filas/);
     expect(await actual(await conXml(CAB, '<mergeCells count="1"><mergeCell ref="A2:XFD1048576"/></mergeCells>'))).toMatch(GRANDE);
     expect(await actual(Buffer.from(`numero,titular\n${','.repeat(20_000)}`), 'a.csv')).toMatch(/demasiadas columnas/);
-    LIMITES.etiquetas = 50;
+    LIMITES.etiquetas = 1000; // son de todo el libro: las de estilos, relaciones y demás partes también cuentan
     const ligas = (n: number) => conXml(`${CAB}${'<row r="2"/>'.repeat(200)}`, `<hyperlinks>${'<hyperlink ref="A9"/>'.repeat(n)}</hyperlinks>`);
-    expect(await igual(await ligas(40))).toEqual([]);
-    expect(await actual(await ligas(60))).toMatch(GRANDE);
-    LIMITES.texto = 100_000;
+    expect(await igual(await ligas(20))).toEqual([]);
+    expect(await actual(await ligas(1000))).toMatch(GRANDE);
+    LIMITES.textoFila = 100_000;
     expect(await actual(await conXml(`${CAB}<row r="2"><c r="A2" t="str"><v>${'x'.repeat(300_000)}</v></c></row>`))).toMatch(GRANDE);
+    Object.assign(LIMITES, originales, { filasCatalogo: 2 });
+    expect(await actual(csv(2), 'a.csv')).toHaveLength(2);
+    expect(await actual(csv(3), 'a.csv')).toMatch(/más de 2 filas entre Calles/);
+    expect(await actual(Buffer.from(`tag,mes,meses_pagados\n${'1,2025-01,1\n'.repeat(3)}`), 'a.csv')).toHaveLength(3);
+    LIMITES.celdas = 100;
+    expect(await actual(await conXml(`${CAB}<row r="2"><c r="CZ2"><v>1</v></c></row>`))).toMatch(/demasiadas celdas/);
+    expect(await actual(Buffer.from(`numero,titular\n1,a${','.repeat(100)}\n`), 'a.csv')).toMatch(/demasiadas celdas/);
     LIMITES.partes = 3;
     expect(await actual(await xlsx(1))).toMatch(GRANDE);
   });
