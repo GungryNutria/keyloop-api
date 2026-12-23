@@ -5,6 +5,7 @@ import { Residente, SesionDeResidente, SinAviso, SinTitular } from '../../comun/
 import { ErrorApi } from '../../comun/error-api';
 import type { SesionResidente } from '../../comun/sesion';
 import { AccesoResidenteService } from './acceso-residente.service';
+import { CambiarContrasenaResidenteDto } from './acceso-residente.dto';
 import { AvisosResidenteDto, CambiarAvisosResidenteDto, CompletarResidenteDto, CompletarVehiculoResidenteDto, EliminarCuentaDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, VehiculoResidenteDto } from './residente.dto';
 import { ResidenteService } from './residente.service';
 
@@ -81,6 +82,17 @@ export class ResidenteController {
   @ApiOkResponse({ type: VehiculoResidenteDto })
   completarVehiculo(@Param('id', ParseUUIDPipe) id: string, @Body() d: CompletarVehiculoResidenteDto): Promise<VehiculoResidenteDto> {
     return this.residente.completarVehiculo(id, d);
+  }
+
+  /**
+   * Spec 031 (todos los modos): cambia la contraseña con la actual. 401 `CONTRASENA_INCORRECTA` si la actual no es (5 fallos en 15 minutos: 429
+   * `DEMASIADOS_INTENTOS`), 400 `VALIDACION` si la nueva no cumple (8 a 128 caracteres y un dígito). La sesión de la petición sigue; las demás se cierran.
+   */
+  @Post('cuenta/contrasena')
+  @SinTitular()
+  @HttpCode(204)
+  async cambiarContrasena(@SesionDeResidente() s: SesionResidente, @Body() d: CambiarContrasenaResidenteDto): Promise<void> {
+    await this.acceso.cambiarContrasena(s, d);
   }
 
   /** Pide la contraseña y borra la cuenta de la app; el titular y sus datos siguen en la caja (REQ-R24). También sin haber aceptado el aviso de privacidad (spec 023, B-6). */

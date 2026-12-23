@@ -90,6 +90,21 @@ export class CrearCuentaDto extends CelularDto {
   avisoPrivacidad?: AvisoPrivacidadDto;
 }
 
+/** Spec 031: «Cambiar contraseña» del Perfil, en todos los modos. */
+/** Nombre propio: `CambiarContrasenaDto` ya es el del panel (auth.dto) y el esquema de OpenAPI se pisaría. */
+export class CambiarContrasenaResidenteDto {
+  /** La contraseña de hoy. Incorrecta: 401 `CONTRASENA_INCORRECTA`; con 5 fallos en 15 minutos, 429 `DEMASIADOS_INTENTOS`. */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1000)
+  actual!: string;
+
+  /** 8 a 128 caracteres y al menos un dígito (REQ-R21); el servicio responde cuál regla falla (400 `VALIDACION`). */
+  @IsString()
+  @MaxLength(1000)
+  nueva!: string;
+}
+
 export class EntrarResidenteDto extends CelularDto {
   @IsString()
   @MinLength(1)

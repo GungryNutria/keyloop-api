@@ -3298,6 +3298,35 @@
         ]
       }
     },
+    "/api/v1/residente/cuenta/contrasena": {
+      "post": {
+        "operationId": "ResidenteController_cambiarContrasena_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarContrasenaResidenteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
     "/api/v1/residente/cuenta/eliminar": {
       "post": {
         "operationId": "ResidenteController_eliminar_v1",
@@ -10390,6 +10419,24 @@
             "maxLength": 20
           }
         }
+      },
+      "CambiarContrasenaResidenteDto": {
+        "type": "object",
+        "properties": {
+          "actual": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "nueva": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "actual",
+          "nueva"
+        ]
       },
       "EliminarCuentaDto": {
         "type": "object",

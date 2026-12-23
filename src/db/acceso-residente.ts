@@ -124,6 +124,12 @@ export class AccesoResidenteDb {
     });
   }
 
+  /** Spec 031: cambia el hash solo si sigue siendo `hashActual` (el que se comprobó) y cierra las demás sesiones; `false` si ya no coincidía. */
+  async cambiarContrasena(cuentaId: string, hashActual: string, hashNuevo: string, tokenSha: string): Promise<boolean> {
+    const [f] = await this.ds.query('SELECT residente_cambiar_contrasena($1, $2, $3, $4) AS ok', [cuentaId, hashActual, hashNuevo, tokenSha]);
+    return f.ok;
+  }
+
   async buscarCuenta(celular: string): Promise<{ id: string; hash: string } | null> {
     const [f] = await this.ds.query('SELECT * FROM residente_buscar_cuenta($1)', [celular]);
     return f ? { id: f.id, hash: f.hash } : null;

@@ -13,7 +13,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TitularesService } from '../titulares/titulares.service';
-import type { AvisoPrivacidadDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, TitularBreveDto, VerificacionDto, YoDto } from './acceso-residente.dto';
+import type { AvisoPrivacidadDto, CambiarContrasenaResidenteDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, TitularBreveDto, VerificacionDto, YoDto } from './acceso-residente.dto';
 import { ENVIADOR_CODIGO, EnviadorCodigo, enmascarar } from './codigo';
 
 const REENVIO_SEGUNDOS = 60;
@@ -294,6 +294,18 @@ export class AccesoResidenteService {
     const actual = await this.db.resolverSesion(s.tokenSha256, s.canal, this.config.residenteSesion);
     if (!actual) throw NO_ENCONTRADO();
     return vistaYo(actual, s.avisoAceptado);
+  }
+
+  /**
+   * Spec 031 (todos los modos): cambia la contraseña desde el Perfil con la actual (los mismos 5 intentos en 15 minutos de REQ-R22) y
+   * cierra las demás sesiones; la actual sigue abierta. La nueva se valida antes de contar un intento.
+   */
+  async cambiarContrasena(s: SesionResidente, d: CambiarContrasenaResidenteDto): Promise<void> {
+    this.validarContrasena(d.nueva);
+    const cuenta = await this.comprobarContrasena(s.celular, d.actual);
+    if (!(await this.db.cambiarContrasena(cuenta.id, cuenta.hash, await hash(d.nueva), s.tokenSha256))) {
+      throw new ErrorApi(409, 'CONTRASENA_CAMBIADA', 'Tu contraseña cambió mientras la actualizabas. Vuelve a intentarlo.');
+    }
   }
 
   /** REQ-R24: pide la contraseña (cuenta para el límite de REQ-R22) y borra la cuenta de la app; el titular y sus datos siguen en la caja. */
