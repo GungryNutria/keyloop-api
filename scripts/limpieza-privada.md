@@ -39,6 +39,20 @@ export BD=nombre_de_la_base
 export PRIVADA=id-de-la-privada
 ```
 
+Si la terminal se reconecta, las variables se pierden: **repite los `export`**. Los bloques de abajo empiezan revisándolas y, si falta alguna, se detienen con
+`repite los export` sin hacer nada; pega cada bloque completo.
+
+No reinicies ni vuelvas a desplegar la base hasta terminar el paso 7: lo que está en `/tmp` se pierde si el contenedor se recrea.
+
+### 0. Revisa la base
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+psql -X -d "$BD" -c 'SHOW deadlock_timeout'
+```
+
+Debe ser **mayor que 800 ms** (lo normal es `1s`). Si no, no sigas: en un choque de candados podría abortar el cobro de otra privada en lugar del script.
+
 ### 1. Mete el script al contenedor
 
 - **Terminal web del contenedor (Coolify):** escribe las dos primeras líneas, pega el archivo completo y cierra con `FIN_SCRIPT` en su propia línea.
@@ -59,6 +73,7 @@ Compara `sha256sum /tmp/limpieza-privada.sql` con el del repo (`sha256sum script
 Revisa el nombre de la privada, que los cobros sean todos de prueba, que ninguna factura tenga folio fiscal real y que los motivos para detenerse estén en 0.
 
 ```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
 psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql
 ```
 
@@ -68,38 +83,42 @@ Lo que cualquiera capture entre el respaldo y el borrado **no se recupera**: que
 tanto de disco.
 
 ```bash
-pg_dump -d "$BD" -Fc -f /tmp/antes-limpieza.dump
-createdb -T template0 -O keyloop_owner keyloop_respaldo
-pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo RESPALDO RESTAURADO
-psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-actual.txt 2>&1
-psql -X -d keyloop_respaldo -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-respaldo.txt 2>&1
-grep -c 'SOLO CONTEO' /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+pg_dump -d "$BD" -Fc -f /tmp/antes-limpieza.dump &&
+createdb -T template0 -O keyloop_owner keyloop_respaldo &&
+pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo RESPALDO RESTAURADO &&
+psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-actual.txt 2>&1 &&
+psql -X -d keyloop_respaldo -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-respaldo.txt 2>&1 &&
+grep -c 'SOLO CONTEO' /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt &&
 diff /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt && echo CONTEOS IGUALES
 ```
 
-Sigue solo si salen `RESPALDO RESTAURADO`, un 1 en cada conteo y `CONTEOS IGUALES`.
+Sigue solo si salen `RESPALDO RESTAURADO`, un 1 en cada conteo y `CONTEOS IGUALES`. Se detiene en el primer error; para repetirlo, antes `dropdb --if-exists keyloop_respaldo`.
 
 ### 4. Saca el respaldo del contenedor
 
 Tiene datos personales de todas las privadas: guárdalo en un lugar privado, nunca en el repo ni en un chat. Anota `sha256sum /tmp/antes-limpieza.dump`.
 
-- **Terminal del servidor:** `docker cp <contenedor>:/tmp/antes-limpieza.dump .` y de ahí a tu equipo con `scp`.
-- **Solo la terminal web del contenedor** (práctico hasta unos pocos MB): `base64 /tmp/antes-limpieza.dump`, copia toda la salida a `respaldo.txt` en tu equipo y,
-  en Windows, `certutil -decode respaldo.txt antes-limpieza.dump`.
-- **Si es más grande y no tienes la terminal del servidor:** en Coolify, en los respaldos de la base, haz uno en ese momento y descárgalo. Es otro archivo, no el que
-  probaste, y según la versión puede venir sin dueños ni permisos: repite con él la restauración de prueba, y sin permisos sirve para la opción A, no para la B.
-
-Verifica la copia en tu equipo (`certutil -hashfile antes-limpieza.dump SHA256`): debe dar el mismo valor.
+- **Terminal del servidor (la vía principal):** `docker cp <contenedor>:/tmp/antes-limpieza.dump .` y de ahí a tu equipo con `scp`. Es el mismo archivo que
+  probaste. Verifica la copia en tu equipo (en Windows, `certutil -hashfile antes-limpieza.dump SHA256`): debe dar el mismo valor.
+- **Solo la terminal web del contenedor:** en Coolify, en los respaldos de la base, haz uno en este momento y descárgalo. **Esa copia queda sin probar:** la
+  restauración que probaste es la de `/tmp/antes-limpieza.dump`, que se conserva en el contenedor hasta el paso 7. Probar la descargada exige meterla al contenedor
+  desde la terminal del servidor. Según la versión de Coolify puede venir sin dueños ni permisos: así sirve para la opción A, no para la B.
+- **`base64`, solo para un archivo de decenas de KB:** la terminal web suele guardar unas 1,000 líneas y 420 KB ya son unas 7,400. Cópialo por tramos
+  (`base64 /tmp/antes-limpieza.dump | sed -n '1,900p'`, luego `'901,1800p'`, etc.), júntalos en orden en `respaldo.txt`, conviértelo con
+  `certutil -decode respaldo.txt antes-limpieza.dump` y verifica el valor como arriba.
 
 ### 5. Borra
 
 Repite antes el conteo y compáralo con el del respaldo; si cambió algo, vuelve al paso 3 (`dropdb keyloop_respaldo` primero).
 
 ```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
 psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql 2>&1 | diff - /tmp/conteo-respaldo.txt && echo CONTEOS IGUALES
 ```
 
 ```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
 psql -X -d "$BD" -v privada="$PRIVADA" -v confirmar=BORRAR -f /tmp/limpieza-privada.sql
 ```
 
@@ -111,7 +130,8 @@ Repite el paso 2: todo lo de "se borra" debe estar en 0. Luego importa desde el 
 
 ### 7. Quita los archivos y la base de prueba
 
-Cuando la importación esté revisada y la copia externa verificada (paso 4). Tienen datos personales y no se deben quedar en el servidor:
+Cuando la importación esté revisada y la copia externa hecha (paso 4). Si esa copia es la de Coolify sin probar, aquí quitas la única restauración probada: espera a estar
+seguro de que no la necesitas. Tienen datos personales y no se deben quedar en el servidor:
 
 ```bash
 dropdb keyloop_respaldo
@@ -122,12 +142,21 @@ Borra también las copias que hayan quedado en el servidor por `docker cp` y el 
 
 ## Restaurar
 
-Las dos opciones parten de `keyloop_respaldo` (paso 3). Si ya la quitaste, vuelve a meter el respaldo al contenedor y créala con el `createdb` y el `pg_restore` del paso 3.
+Las dos opciones parten de `keyloop_respaldo` (paso 3). Si ya la quitaste pero `/tmp/antes-limpieza.dump` sigue en el
+contenedor, basta con crearla otra vez. Si tampoco está, primero hay que meter tu copia, y eso exige la terminal del servidor: súbela con `scp` y luego
+`docker cp antes-limpieza.dump <contenedor>:/tmp/antes-limpieza.dump` (la descargada de Coolify, con ese mismo nombre de destino). Solo si es de decenas de KB
+puedes pegarla en la terminal web, por tramos, en `base64 -d > /tmp/antes-limpieza.dump <<'FIN_B64'`. Compara el `sha256sum` con el que anotaste y créala:
+
+```bash
+createdb -T template0 -O keyloop_owner keyloop_respaldo &&
+pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo RESPALDO RESTAURADO
+```
 
 **A. Solo la privada** (lo normal: las demás privadas conservan lo que hayan hecho después). La privada debe estar vacía; si ya se importó algo, repite antes el borrado del paso 5.
 Va en una transacción. No revierte las calles ni la bitácora: lo que la importación nueva haya agregado o cambiado ahí se queda.
 
 ```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
 bash <<'FIN'
 set -euo pipefail
 TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cierres_caja turnos tickets tags
@@ -152,7 +181,8 @@ FIN
 **B. La base completa** (se pierde lo que cualquier privada haya hecho después del respaldo). Con la API detenida:
 
 ```bash
-psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE \"$BD\" RENAME TO keyloop_reemplazada" -c "ALTER DATABASE keyloop_respaldo RENAME TO \"$BD\""
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE \"$BD\" RENAME TO keyloop_reemplazada" -c "ALTER DATABASE keyloop_respaldo RENAME TO \"$BD\"" &&
 vacuumdb --analyze-only -d "$BD"
 ```
 
