@@ -99,6 +99,13 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
     expect(sinMes(await previa('caja.norte', alta(0, [])))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
     expect((await previa('caja.norte', alta(1, [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }]))).status).toBe(200);
     expect(await existe('10000827')).toBe(false);
+    // Y en el ticket: rechazado sin dejar titular, TAG ni ticket; con su mes, 201.
+    const antes = await tickets();
+    const t = await cobrar('caja.norte', alta(0, []), PLASTICO + 3000, 'un-mes-titular-sin');
+    expect(sinMes(t)).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
+    expect([await existe('10000827'), await tickets(), (await db.query("SELECT 1 FROM titulares WHERE nombre = 'Titular Sintetico Nuevo'")).rowCount]).toEqual([false, antes, 0]);
+    const ok = await cobrar('caja.norte', alta(1, [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }]), PLASTICO + MES + 3000, 'un-mes-titular-con');
+    expect([ok.status, await existe('10000827')]).toEqual([201, true]);
   });
 
   it('vista previa con el número a medio escribir: sin servicio también se rechaza, con él procede (sinNumero)', async () => {
@@ -109,17 +116,23 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
   });
 
   it('R2: la reposición no es un alta y no exige mes; una reposición junto al plástico solo del alta sigue rechazada', async () => {
-    const repone = { tagAnteriorId: tag('10000001'), numeroNuevo: '10000828' };
+    const anterior = (await db.query("SELECT id FROM tags WHERE numero = '10000821'")).rows[0].id; // el que dio de alta el primer caso
+    const repone = { tagAnteriorId: anterior, numeroNuevo: '10000828' };
     const sola = { titularId: maria(), renglones: [], extras: { reposicion: [repone] } };
     expect([(await previa('caja.norte', sola)).status, (await previa('caja.norte', sola)).body.totalCentavos]).toEqual([200, 15000]);
     const con = { ...soloPlastico('10000829'), extras: { nuevoTag: 1, reposicion: [repone] } };
     expect(sinMes(await previa('caja.norte', con))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
+    expect(sinMes(await cobrar('caja.norte', con, PLASTICO + 15000, 'un-mes-repo-alta'))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
+    const real = await cobrar('caja.norte', sola, 15000, 'un-mes-repo');
+    expect([real.status, await existe('10000828')]).toEqual([201, true]);
   });
 
   it('R2: lo que no paga servicio no lo exige: visita programada (sin cobro) y personal especial a $0', async () => {
     for (const [tipo, nombre, celular] of [['visita_programada', 'Visita Sintetica', '8710000322'], ['personal_especial', 'Personal Sintetico', '8710000323']]) {
       const p = await previa('super.norte', { alta: { titular: { tipo, nombre, celular }, tags: [{ numero: '10000830' }] }, renglones: [], extras: { nuevoTag: 1 } });
       expect([tipo, p.status, p.body.codigo]).toEqual([tipo, 200, undefined]);
+      const t = await cobrar('super.norte', { alta: { titular: { tipo, nombre, celular }, tags: [{ numero: tipo === 'visita_programada' ? '10000835' : '10000830' }] }, renglones: [], extras: { nuevoTag: 1 } }, PLASTICO, `un-mes-sc-${tipo}`);
+      expect([tipo, t.status]).toEqual([tipo, 201]);
     }
   });
 
@@ -155,17 +168,18 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
       expect((await tarifa(0)).status).toBe(201);
       const gratis = await previa('caja.norte', soloPlastico('10000832'));
       expect([gratis.status, gratis.body.totalCentavos]).toEqual([200, PLASTICO]);
-      expect((await tarifa(MES)).status).toBe(201);
-      expect(sinMes(await previa('caja.norte', soloPlastico('10000832')))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
+      expect((await cobrar('caja.norte', soloPlastico('10000832'), PLASTICO, 'un-mes-cero')).status).toBe(201);
+      // El ticket de arriba dejó fija la tarifa del día: se restituye el precio a mano para poder crear la siguiente.
+      await db.query('UPDATE tarifas SET mensual_residente = $1 WHERE mensual_residente = 0', [MES]);
+      expect(sinMes(await previa('caja.norte', soloPlastico('10000836')))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
+      expect(sinMes(await cobrar('caja.norte', soloPlastico('10000836'), PLASTICO, 'un-mes-precio'))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
     });
   });
 
   describe('R3: privada por casa', () => {
     beforeAll(async () => {
-      const t = await e.api('admin.demo').post(`${V}/tarifas`, {
-        mensualResidente: MES, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: PLASTICO, reposicion: 15000, portaTag: 3000, ivaBp: 1600, mensualUnidad: CUOTA,
-      });
-      expect(t.status).toBe(201);
+      // La tarifa del día ya tiene tickets (409 TARIFA_EN_USO si se crea otra): se le pone la cuota de la casa a mano.
+      await db.query('UPDATE tarifas SET mensual_unidad = $1', [CUOTA]);
       expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
       await db.query("UPDATE unidades SET pagado_hasta = '2026-11-01' WHERE clave = 'UNO-A-101'");
       await db.query('UPDATE tags SET pagado_hasta = $2 WHERE titular_id = $1', [maria(), '2026-11-01']);
@@ -186,6 +200,7 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
     it('lo que la cuota de la casa no cubre sí lleva su mes: un proveedor en una casa', async () => {
       const proveedor = { alta: { titular: { tipo: 'proveedor', nombre: 'Proveedor Sintetico', celular: '8710000324', razonSocial: 'PS SA' }, tags: [{ numero: '10000834' }] }, renglones: [], extras: { nuevoTag: 1 } };
       expect(sinMes(await previa('caja.norte', proveedor))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
+      expect(sinMes(await cobrar('caja.norte', proveedor, PLASTICO, 'un-mes-prov'))).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);
     });
   });
 });
