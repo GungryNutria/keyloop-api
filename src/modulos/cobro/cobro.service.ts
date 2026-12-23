@@ -5,6 +5,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
+import { AltaDelTicket, verificarAltasConServicio } from '../../core/tag-nuevo-un-mes';
 import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../core/casa';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
@@ -85,6 +86,8 @@ interface Resuelto {
   altasDeExistente: number;
   /** Spec 026: lo que cobra el titular (sus TAGs cobrables y su casa) con su estado de hoy; solo si hay altas de un titular existente. */
   vencibles: CuentaVencible[];
+  /** Spec 032: el TAG de cada posición de `alta.tags` (sin número válido en la vista previa: `null`), con su referencia en `tags`. */
+  altas: { ref: string; indice: number; numero: string | null }[];
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -402,7 +405,8 @@ export class CobroService {
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
     const reanudados = new Map(existentes.map((t) => [t.id, t.reanudadoPeriodo]));
     const vencibles = altasDeExistente > 0 ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles };
+    const altas = alta.tags.map((x, i) => ({ ref: refAlta(i), indice: i, numero: conNumero(x.numero) ? x.numero : null }));
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas };
   }
 
   /**
@@ -439,6 +443,26 @@ export class CobroService {
       return pagado ? { ...c, trasCobro: { pagadoHasta: pagado.pagadoHastaNuevo, estado: pagado.estadoNuevo } } : c;
     });
     verificarAltaSinVencidos(r.altasDeExistente, cuentas, { hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar });
+  }
+
+  /**
+   * Spec 032 (R1): cada TAG que da de alta el ticket (a un titular existente o dentro del alta de un titular nuevo) lleva al menos un
+   * mes de servicio suyo (mensualidad, anualidad o ciclo); si no, 422 `TAG_NUEVO_SIN_MES`. Lee los renglones ya calculados. La
+   * reposición no es un alta y no pasa por aquí. También en la vista previa; va después del candado de la 026.
+   */
+  private candadoUnMes(calc: TicketCalculado, r: Resuelto): void {
+    const altas = r.altas.map((a): AltaDelTicket => {
+      const tag = (r.tags.get(a.ref) as { tag: TagCobro }).tag;
+      return {
+        indice: a.indice,
+        numero: a.numero,
+        tipoTitular: tag.tipoTitular,
+        sinCobro: tag.sinCobro,
+        cubiertoPorCasa: tag.cubiertoPorCasa === true,
+        conServicio: calc.renglones.some((l) => l.tagId === a.ref && (l.tipo === 'mensual' || l.tipo === 'anual' || l.tipo === 'ciclo')),
+      };
+    });
+    verificarAltasConServicio(altas, r.ctx.tarifa);
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
@@ -564,6 +588,7 @@ export class CobroService {
     const r = await this.resolver(d, false);
     const calc = this.calcular(r);
     this.candadoVencidos(calc, r);
+    this.candadoUnMes(calc, r);
     return this.vista(calc, r);
   }
 
@@ -583,6 +608,7 @@ export class CobroService {
     const r = await this.resolver(d, true);
     const calc = this.calcular(r);
     this.candadoVencidos(calc, r);
+    this.candadoUnMes(calc, r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
       throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: (await this.vista(calc, r)) as unknown as Record<string, unknown> } });
     }

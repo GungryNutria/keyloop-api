@@ -101,11 +101,13 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
     expect([r.status, r.body.totalCentavos]).toEqual([200, MES]);
   });
 
-  it('el TAG que da de alta el mismo ticket no cuenta (plástico sin mes); y un TAG que nunca registró un pago tampoco (decisión del Chief)', async () => {
+  it('el TAG que da de alta el mismo ticket no cuenta; y un TAG que nunca registró un pago tampoco (decisión del Chief)', async () => {
     await pagado('10000002', '2026-11');
-    const plastico = { titularId: maria(), alta: { tags: [{ numero: '10000807' }] }, renglones: [], extras: { nuevoTag: 1 } };
-    expect((await previa('caja.norte', plastico)).status).toBe(200);
-    expect((await cobrar('caja.norte', plastico, PLASTICO, 'c26-plastico')).status).toBe(201);
+    // Spec 032: el alta lleva su mes; el plástico solo (P nulo) ya no se vende, así que se simula el TAG sin pagos (importado o anterior a la 032).
+    const primero = alta('10000807');
+    expect((await previa('caja.norte', primero)).status).toBe(200);
+    expect((await cobrar('caja.norte', primero, PLASTICO + MES, 'c26-plastico')).status).toBe(201);
+    await db.query('UPDATE tags SET pagado_hasta = NULL WHERE numero = $1', ['10000807']);
     // 10000807 quedó sin pagos registrados (P nulo): no bloquea otra alta sin pagarlo.
     expect((await db.query('SELECT pagado_hasta FROM tags WHERE numero = $1', ['10000807'])).rows[0].pagado_hasta).toBeNull();
     const otra = await previa('caja.norte', alta('10000808'));
