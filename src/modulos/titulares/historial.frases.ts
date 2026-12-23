@@ -25,8 +25,11 @@ const CAMPOS: Record<string, string> = {
 };
 
 const objeto = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' ? (x as Record<string, unknown>) : {});
-const campos = (x: unknown): string => Object.keys(objeto(x)).map((k) => CAMPOS[k] ?? k).join(', ');
 const texto = (x: unknown): string => (typeof x === 'string' || typeof x === 'number' ? String(x) : '');
+const PUESTOS: Record<string, string> = { 'padre de familia': 'Padre de familia', docente: 'Personal escolar' };
+/** Los campos cambiados. El puesto lleva su valor (spec 028): decide si el switch de acceso de padres alcanza al titular. */
+const campos = (x: unknown): string =>
+  Object.entries(objeto(x)).map(([k, v]) => (k === 'puesto' ? `puesto (${PUESTOS[texto(v)] ?? 'sin dato'})` : CAMPOS[k] ?? k)).join(', ');
 const TIPOS: Record<string, string> = { residente: 'Residente', proveedor: 'Proveedor', escolar: 'Escolar', visita_programada: 'Visita programada', personal_especial: 'Personal especial' };
 const tipo = (x: unknown): string => TIPOS[texto(x)] ?? texto(x);
 const porCasa = (d: Record<string, unknown>): string => (texto(d.clave) ? ` (casa ${texto(d.clave)})` : d.unidadId ? ' (por su casa)' : '');
@@ -94,6 +97,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
       case 'convertir': return `TAG ${numero}: ${despues.sinCobro ? 'deja de cobrarse' : 'vuelve a cobrarse'} por cambio de tipo`;
+      case 'importar_sin_cobro': return `TAG ${numero}: deja de cobrarse por la importación`;
       case 'regresar_pagado_hasta': return `TAG ${numero}: pagado hasta regresado a ${texto(despues.pagadoHasta) || texto(antes.pagadoHasta)}`;
       case 'espejar_casa': return `TAG ${numero}: toma el pagado hasta de su casa (${texto(despues.pagadoHasta) || 'sin pago'})`; // spec 008, P-15/P-16
     }

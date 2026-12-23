@@ -77,6 +77,10 @@ export class CicloEscolar extends Operativa {
 
   @Column('date')
   fin!: string;
+
+  /** Spec 028 (S11): lo reemplazó otro ciclo; se conserva por los tickets. Nulo en los que siguen vigentes. */
+  @Column({ type: 'timestamptz', nullable: true })
+  retiradoEn!: Date | null;
 }
 
 @Entity('descuentos')

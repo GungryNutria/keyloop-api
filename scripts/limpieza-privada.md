@@ -1,0 +1,198 @@
+# Limpiar una privada para importar de nuevo
+
+`limpieza-privada.sql` deja **una** privada sin datos operativos y conserva su configuración. Borra **todos** sus cobros, no solo los de
+prueba: si la privada ya cobró de verdad, no lo uses. Se corre a mano con `psql` en la terminal del contenedor de Postgres; la API no lo usa.
+
+## Qué hace con cada tabla
+
+| | Tablas |
+|---|---|
+| Borra | `titulares`, `unidades`, `vehiculos`, `tags`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `gastos`, `cierres_caja`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios` |
+| Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `calles`, `series_folio`, `bitacora` |
+| Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, tickets en línea, `cuentas_residente` ligadas a la privada |
+| No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `migrations`, `typeorm_metadata` |
+
+Una migración que agregue una tabla con `privada_id` hace fallar el script hasta que se clasifique en él. También falla si una llave foránea hacia
+lo que se borra tiene `CASCADE` o `SET NULL`.
+
+## Efectos que hay que conocer
+
+- **Folios:** no se reinician; el siguiente ticket sigue la numeración, así ningún folio impreso o anotado en la bitácora se repite.
+- **Bitácora:** es de solo inserción y se queda completa, incluidos los datos personales que ya tenía en `antes` / `despues`. Sus entradas viejas
+  apuntan a registros que ya no existen. El script agrega una entrada `privada` / `limpieza` con los conteos.
+- **Caja:** al borrar los cierres, el siguiente vuelve a pedir el saldo inicial.
+- **Panel:** se pierde la relación titular → Person ID y la carga anterior, así que la siguiente carga no avisa qué TAGs salen y reutiliza Person ID.
+  Si alguna carga ya se subió al panel, descárgala antes, y después reemplaza la lista completa del panel en lugar de agregarle la nueva.
+- **WhatsApp:** se borra el consentimiento de cada titular (la decisión queda en la bitácora) y hay que volver a pedirlo.
+- **Calles:** las que creó la importación vieja se quedan; las que sobren se dan de baja desde el panel.
+
+## Pasos
+
+Mientras borra (segundos), las **escrituras** de todas las privadas esperan y al final también las **lecturas**. Hazlo fuera del horario de caja y sin
+coincidir con el respaldo diario, con reportes ni con una importación.
+
+Todo va en la terminal (`bash`) del contenedor de Postgres, con el superusuario de la base. Cambia los valores de las dos últimas líneas:
+
+```bash
+export PGUSER="${POSTGRES_USER:-postgres}"
+export BD=nombre_de_la_base
+export PRIVADA=id-de-la-privada
+```
+
+Si la terminal se reconecta, las variables se pierden: **repite los `export`**. Los bloques de abajo empiezan revisándolas y, si falta alguna, se detienen con
+`repite los export` sin hacer nada; pega cada bloque completo.
+
+No reinicies ni vuelvas a desplegar la base hasta terminar el paso 7: lo que está en `/tmp` se pierde si el contenedor se recrea.
+
+### 0. Revisa la base
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+psql -X -d "$BD" -c 'SHOW deadlock_timeout'
+```
+
+Debe ser **mayor que 800 ms** (lo normal es `1s`). Si no, no sigas: en un choque de candados podría abortar el cobro de otra privada en lugar del script.
+
+### 1. Mete el script al contenedor
+
+- **Terminal web del contenedor (Coolify):** escribe las dos primeras líneas, pega el archivo completo y cierra con `FIN_SCRIPT` en su propia línea.
+
+  ```text
+  set +H
+  cat > /tmp/limpieza-privada.sql <<'FIN_SCRIPT'
+  (pega aquí todo limpieza-privada.sql)
+  FIN_SCRIPT
+  ```
+
+- **Terminal del servidor:** `docker cp limpieza-privada.sql <contenedor>:/tmp/limpieza-privada.sql`
+
+Compara `sha256sum /tmp/limpieza-privada.sql` con el del repo (`sha256sum scripts/limpieza-privada.sql`). Si no es igual, no sigas.
+
+### 2. Cuenta (no cambia nada)
+
+Revisa el nombre de la privada, que los cobros sean todos de prueba, que ninguna factura tenga folio fiscal real y que los motivos para detenerse estén en 0.
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql
+```
+
+### 3. Respalda y prueba el respaldo
+
+Lo que cualquiera capture entre el respaldo y el borrado **no se recupera**: que nadie use la privada desde aquí. Restaurar en una base aparte ocupa otro
+tanto de disco.
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+pg_dump -d "$BD" -Fc -f /tmp/antes-limpieza.dump &&
+createdb -T template0 -O keyloop_owner keyloop_respaldo &&
+pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo RESPALDO RESTAURADO &&
+psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-actual.txt 2>&1 &&
+psql -X -d keyloop_respaldo -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-respaldo.txt 2>&1 &&
+grep -c 'SOLO CONTEO' /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt &&
+diff /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt && echo CONTEOS IGUALES
+```
+
+Sigue solo si salen `RESPALDO RESTAURADO`, un 1 en cada conteo y `CONTEOS IGUALES`. Se detiene en el primer error; para repetirlo, antes `dropdb --if-exists keyloop_respaldo`.
+
+### 4. Saca el respaldo del contenedor
+
+Tiene datos personales de todas las privadas: guárdalo en un lugar privado, nunca en el repo ni en un chat. Anota `sha256sum /tmp/antes-limpieza.dump`.
+
+- **Terminal del servidor (la vía principal):** `docker cp <contenedor>:/tmp/antes-limpieza.dump .` y de ahí a tu equipo con `scp`. Es el mismo archivo que
+  probaste. Verifica la copia en tu equipo (en Windows, `certutil -hashfile antes-limpieza.dump SHA256`): debe dar el mismo valor.
+- **Solo la terminal web del contenedor:** en Coolify, en los respaldos de la base, haz uno en este momento y descárgalo. **Esa copia queda sin probar:** la
+  restauración que probaste es la de `/tmp/antes-limpieza.dump`, que se conserva en el contenedor hasta el paso 7. Probar la descargada exige meterla al contenedor
+  desde la terminal del servidor. Según la versión de Coolify puede venir sin dueños ni permisos: así sirve para la opción A, no para la B.
+- **`base64`, solo para un archivo de decenas de KB:** la terminal web suele guardar unas 1,000 líneas y 420 KB ya son unas 7,400. Cópialo por tramos
+  (`base64 /tmp/antes-limpieza.dump | sed -n '1,900p'`, luego `'901,1800p'`, etc.), júntalos en orden en `respaldo.txt`, conviértelo con
+  `certutil -decode respaldo.txt antes-limpieza.dump` y verifica el valor como arriba.
+
+### 5. Borra
+
+Repite antes el conteo y compáralo con el del respaldo; si cambió algo, vuelve al paso 3 (`dropdb keyloop_respaldo` primero).
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql 2>&1 | diff - /tmp/conteo-respaldo.txt && echo CONTEOS IGUALES
+```
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+psql -X -d "$BD" -v privada="$PRIVADA" -v confirmar=BORRAR -f /tmp/limpieza-privada.sql
+```
+
+Termina con `== LISTO`. Con cualquier error no borró nada. Si es `lock timeout` o `deadlock detected`, alguien estaba usando la base y el script cedió: repite el paso.
+
+### 6. Verifica e importa
+
+Repite el paso 2: todo lo de "se borra" debe estar en 0. Luego importa desde el panel. El script se puede repetir si hay que reintentar la importación.
+
+### 7. Quita los archivos y la base de prueba
+
+Cuando la importación esté revisada y la copia externa hecha (paso 4). Si esa copia es la de Coolify sin probar, aquí quitas la única restauración probada: espera a estar
+seguro de que no la necesitas. Tienen datos personales y no se deben quedar en el servidor:
+
+```bash
+dropdb keyloop_respaldo
+rm -f /tmp/antes-limpieza.dump /tmp/limpieza-privada.sql /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt /tmp/restaurar-privada.sql
+```
+
+Borra también las copias que hayan quedado en el servidor por `docker cp` y el `respaldo.txt` de tu equipo.
+
+## Restaurar
+
+Las dos opciones parten de `keyloop_respaldo` (paso 3). Si ya la quitaste pero `/tmp/antes-limpieza.dump` sigue en el
+contenedor, basta con crearla otra vez. Si tampoco está, primero hay que meter tu copia, y eso exige la terminal del servidor: súbela con `scp` y luego
+`docker cp antes-limpieza.dump <contenedor>:/tmp/antes-limpieza.dump` (la descargada de Coolify, con ese mismo nombre de destino). Solo si es de decenas de KB
+puedes pegarla en la terminal web, por tramos, en `base64 -d > /tmp/antes-limpieza.dump <<'FIN_B64'`. Compara el `sha256sum` con el que anotaste y créala:
+
+```bash
+createdb -T template0 -O keyloop_owner keyloop_respaldo &&
+pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo RESPALDO RESTAURADO
+```
+
+**A. Solo la privada** (lo normal: las demás privadas conservan lo que hayan hecho después). La privada debe estar vacía; si ya se importó algo, repite antes el borrado del paso 5.
+Va en una transacción. No revierte las calles ni la bitácora: lo que la importación nueva haya agregado o cambiado ahí se queda.
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+bash <<'FIN'
+set -euo pipefail
+TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cierres_caja turnos tickets tags
+  ticket_renglones panel_personas cargas_panel carga_panel_tags proyecciones_historial historial_pagos_importado solicitudes_factura
+  solicitudes reembolsos avisos_whatsapp recordatorios_corridas recordatorios_envios"
+{
+  echo 'BEGIN;'
+  for t in $TABLAS; do
+    # Sin las columnas generadas: Postgres las calcula y no deja escribirlas.
+    c=$(psql -X -At -d keyloop_respaldo -c "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'public.$t'::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''")
+    echo "COPY public.$t ($c) FROM stdin;"
+    psql -X -d keyloop_respaldo -c "COPY (SELECT $c FROM public.$t WHERE privada_id = '$PRIVADA') TO STDOUT"
+    echo '\.'
+  done
+  echo 'COMMIT;'
+} > /tmp/restaurar-privada.sql
+psql -X -q -v ON_ERROR_STOP=1 -d "$BD" -f /tmp/restaurar-privada.sql
+echo RESTAURADA
+FIN
+```
+
+**B. La base completa** (se pierde lo que cualquier privada haya hecho después del respaldo). Con la API detenida:
+
+```bash
+: "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
+psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE \"$BD\" RENAME TO keyloop_reemplazada" -c "ALTER DATABASE keyloop_respaldo RENAME TO \"$BD\"" &&
+vacuumdb --analyze-only -d "$BD"
+```
+
+El `vacuumdb` va antes de encender la API: una base recién restaurada no tiene estadísticas y las consultas salen lentas. Al terminar, haz el paso 7; en la opción B la
+base que sobra es `keyloop_reemplazada`.
+
+## Si se detiene
+
+- **Cuentas de residente:** son de una persona, no de la privada (el mismo celular puede tener casa en otra), y la aceptación del aviso de privacidad es
+  evidencia que no se borra. Si es una cuenta de prueba, que se elimine desde la app de residentes y vuelve a contar. Si es real, no limpies.
+- **Pagos en línea:** ni el pago, ni sus alertas, devoluciones o aceptación de términos se pueden borrar, y mantienen vivos a su titular y su ticket.
+  No quites los triggers: importa en una privada nueva (al crearla se puede copiar la configuración; calles, logo y accesos se capturan de nuevo) y deja la vieja
+  como evidencia, con los accesos del personal quitados.

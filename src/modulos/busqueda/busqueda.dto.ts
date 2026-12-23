@@ -55,6 +55,8 @@ export class ResultadoBusquedaDto {
   tagsMorosos!: number;
   /** Spec 019: TAGs activos con suspensión vigente (no entran en `tagsEnSuspender` ni en `tagsMorosos`). */
   tagsSuspendidos!: number;
+  /** Spec 028: el titular tiene al menos un TAG fuera de la carga solo por el switch de acceso de padres. No cambia los conteos. */
+  accesoPadresSuspendido!: boolean;
 }
 
 export class RespuestaBusquedaDto {

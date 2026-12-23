@@ -34,6 +34,10 @@ export class CargaPanel extends Operativa {
   @Column('int')
   tags!: number;
 
+  /** Spec 028: el switch de acceso de padres con el que se generó. */
+  @Column({ type: 'boolean', default: false })
+  padresSuspendidos!: boolean;
+
   @Column({ type: 'bytea' })
   archivo!: Buffer;
 }

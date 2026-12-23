@@ -66,6 +66,18 @@ export class CicloDto {
   fin!: string;
 }
 
+/** `PUT /ciclos/actual` (spec 028, S9): el fin va después del inicio. */
+export class GuardarCicloDto {
+  @Matches(FECHA, { message: 'AAAA-MM-DD' }) inicio!: string;
+  @Matches(FECHA, { message: 'AAAA-MM-DD' }) fin!: string;
+}
+
+/** El ciclo escolar de la privada: el que contiene hoy; si no, el próximo; si no, el último (S11). */
+export class CicloActualDto {
+  /** Nulo si la privada no tiene ninguno. */
+  ciclo!: CicloDto | null;
+}
+
 export type TipoDescuento = 'monto' | 'porcentaje';
 export type AplicaA = 'mensualidades' | 'porta_tag' | 'nuevo_tag' | 'reposicion';
 

@@ -141,6 +141,44 @@ export class ConfiguracionDto {
   recordatoriosDisponibles!: boolean;
 }
 
+/** `PUT /configuracion/acceso-padres` (spec 028). */
+export class CambiarAccesoPadresDto {
+  /** `true` suspende el acceso de los padres de familia; `false` lo reabre. */
+  @IsBoolean() suspendido!: boolean;
+}
+
+export class AutorAccesoPadresDto {
+  id!: string;
+  nombre!: string;
+}
+
+/**
+ * A quiénes alcanza el switch hoy: escolares con puesto `padre de familia` o sin puesto con TAGs que la cobranza deja en la carga.
+ * Con el acceso abierto son los que saldrían; suspendido, los que volverían al reabrir.
+ */
+export class AfectaAccesoPadresDto {
+  titulares!: number;
+  tags!: number;
+  /** De `titulares`, los que no tienen capturado el puesto (cuentan como padres). */
+  sinPuesto!: number;
+}
+
+/** Spec 028: el switch «Acceso de padres de familia» de la privada. No cambia lo pagado ni el estado de cobranza. */
+export class AccesoPadresDto {
+  /** `true`: los padres no entran en la carga al panel. En pantalla, «Suspendido»; `false` es «Abierto». */
+  suspendido!: boolean;
+  /** Instante del último cambio (ISO); con `suspendido`, desde cuándo lo está. Nulo si nunca se ha cambiado. */
+  cambiadoEn!: string | null;
+  cambiadoPor!: AutorAccesoPadresDto | null;
+  /**
+   * «Falta generar la carga»: el switch no está como en la última carga generada (sin cargas, si está suspendido). Suspender y
+   * reabrir sin generar una en medio no deja nada pendiente.
+   */
+  cargaPendiente!: boolean;
+  /** Nulo para quien no ve la carga al panel (el cajero). */
+  afecta!: AfectaAccesoPadresDto | null;
+}
+
 export class ConsultaLogoDto {
   @IsIn(['color', 'mono']) variante!: 'color' | 'mono';
 }

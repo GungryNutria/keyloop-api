@@ -17,7 +17,7 @@ import {
   sumarMesesFecha,
   ultimoDiaDelMes,
 } from './meses';
-import { cicloQueContiene, precioMensual, rangoVigenciaEscolar, tarifaVigente } from './precios';
+import { cicloDeLaPrivada, cicloQueContiene, nombreDeCiclo, precioMensual, rangoVigenciaEscolar, tarifaVigente } from './precios';
 
 describe('dinero', () => {
   it('el IVA se redondea al centavo con la mitad hacia arriba', () => {
@@ -98,6 +98,20 @@ describe('precios', () => {
     expect(cicloQueContiene(CICLOS_NORTE, '2027-08-01')?.nombre).toBe('2027-2028');
     expect(cicloQueContiene(CICLOS_NORTE, '2026-07-31')).toBeUndefined();
     expect(cicloQueContiene(CICLOS_NORTE, '2028-08-01')).toBeUndefined();
+  });
+
+  it('028 (S11): el ciclo de la privada es el que contiene hoy; si no, el próximo; si no, el último', () => {
+    const c = (inicio: string, fin: string) => ({ inicio, fin });
+    const [a, b, d] = [c('2025-08-25', '2026-07-10'), c('2026-08-31', '2027-07-09'), c('2027-08-30', '2028-07-07')];
+    const elegido = (hoy: string) => cicloDeLaPrivada([d, a, b], hoy); // el orden de entrada no importa
+    expect(['2026-08-31', '2026-12-05', '2027-07-09'].map(elegido)).toEqual([b, b, b]); // los bordes cuentan
+    expect(['2025-01-01', '2026-08-01', '2027-07-10'].map(elegido)).toEqual([a, b, d]); // entre ciclos, el próximo
+    expect(elegido('2030-01-01')).toBe(d); // todos terminaron
+    expect(cicloDeLaPrivada([], '2026-12-05')).toBeNull();
+  });
+
+  it('028: el nombre sale de los años', () => {
+    expect([nombreDeCiclo('2026-08-31', '2027-07-09'), nombreDeCiclo('2027-01-11', '2027-12-17')]).toEqual(['2026-2027', '2027']);
   });
   it('REQ-96: rango de "Vigente hasta"', () => {
     expect(rangoVigenciaEscolar(null, '2026-12-05', 12, 1)).toEqual({ inicio: '2026-12-05', min: '2026-12-06', max: '2027-12-05' });

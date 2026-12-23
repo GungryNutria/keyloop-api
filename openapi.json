@@ -485,6 +485,56 @@
         ]
       }
     },
+    "/api/v1/ciclos/actual": {
+      "get": {
+        "operationId": "CiclosController_actual_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CicloActualDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ciclos"
+        ]
+      },
+      "put": {
+        "operationId": "CiclosController_guardarActual_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarCicloDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CicloActualDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ciclos"
+        ]
+      }
+    },
     "/api/v1/ciclos/{id}": {
       "patch": {
         "operationId": "CiclosController_editar_v1",
@@ -679,6 +729,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImpactoModalidadDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      }
+    },
+    "/api/v1/configuracion/acceso-padres": {
+      "get": {
+        "operationId": "ConfiguracionController_leerAccesoPadres_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccesoPadresDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Configuracion"
+        ]
+      },
+      "put": {
+        "operationId": "ConfiguracionController_cambiarAccesoPadres_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarAccesoPadresDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccesoPadresDto"
                 }
               }
             }
@@ -4748,6 +4848,38 @@
           "fin"
         ]
       },
+      "CicloActualDto": {
+        "type": "object",
+        "properties": {
+          "ciclo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CicloDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ciclo"
+        ]
+      },
+      "GuardarCicloDto": {
+        "type": "object",
+        "properties": {
+          "inicio": {
+            "type": "string"
+          },
+          "fin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "inicio",
+          "fin"
+        ]
+      },
       "CrearCicloDto": {
         "type": "object",
         "properties": {
@@ -5198,6 +5330,91 @@
           "casasDisparejas"
         ]
       },
+      "AutorAccesoPadresDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "AfectaAccesoPadresDto": {
+        "type": "object",
+        "properties": {
+          "titulares": {
+            "type": "number"
+          },
+          "tags": {
+            "type": "number"
+          },
+          "sinPuesto": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "titulares",
+          "tags",
+          "sinPuesto"
+        ]
+      },
+      "AccesoPadresDto": {
+        "type": "object",
+        "properties": {
+          "suspendido": {
+            "type": "boolean"
+          },
+          "cambiadoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "cambiadoPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AutorAccesoPadresDto"
+              }
+            ]
+          },
+          "cargaPendiente": {
+            "type": "boolean"
+          },
+          "afecta": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AfectaAccesoPadresDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "suspendido",
+          "cambiadoEn",
+          "cambiadoPor",
+          "cargaPendiente",
+          "afecta"
+        ]
+      },
+      "CambiarAccesoPadresDto": {
+        "type": "object",
+        "properties": {
+          "suspendido": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "suspendido"
+        ]
+      },
       "CalleDto": {
         "type": "object",
         "properties": {
@@ -5535,6 +5752,9 @@
               }
             ]
           },
+          "accesoPadresSuspendido": {
+            "type": "boolean"
+          },
           "cubiertoPorCasa": {
             "type": "boolean"
           }
@@ -5555,7 +5775,8 @@
           "reemplazaA",
           "reemplazadoPor",
           "adeudoPrevio",
-          "suspendido"
+          "suspendido",
+          "accesoPadresSuspendido"
         ]
       },
       "TitularEnUnidadDto": {
@@ -6121,6 +6342,9 @@
           "avisosWhatsapp": {
             "$ref": "#/components/schemas/AvisosWhatsappVistaDto"
           },
+          "accesoPadresSuspendido": {
+            "type": "boolean"
+          },
           "casa": {
             "$ref": "#/components/schemas/CasaVistaDto"
           }
@@ -6150,7 +6374,8 @@
           "ultimosTickets",
           "datosFiscales",
           "alta",
-          "avisosWhatsapp"
+          "avisosWhatsapp",
+          "accesoPadresSuspendido"
         ]
       },
       "TitularSinTelefonoDto": {
@@ -6376,6 +6601,10 @@
             "type": "string",
             "nullable": true,
             "maxLength": 120
+          },
+          "puesto": {
+            "type": "string",
+            "nullable": true
           },
           "alumno": {
             "type": "string",
@@ -7967,6 +8196,9 @@
           },
           "tagsSuspendidos": {
             "type": "number"
+          },
+          "accesoPadresSuspendido": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -7982,7 +8214,8 @@
           "numeroDeTags",
           "tagsEnSuspender",
           "tagsMorosos",
-          "tagsSuspendidos"
+          "tagsSuspendidos",
+          "accesoPadresSuspendido"
         ]
       },
       "RespuestaBusquedaDto": {

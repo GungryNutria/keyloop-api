@@ -1,7 +1,7 @@
 import { estadoCobranza } from './estado-cobranza';
 import { periodoQueVence } from './fechas-cobranza';
 import { diferenciaMeses, Fecha, Mes, normalizarMes, periodoDe, siguienteMes, sumarMeses } from './meses';
-import { Ciclo, cicloQueContiene, rangoVigenciaEscolar } from './precios';
+import { Ciclo, cicloDeLaPrivada, cicloQueContiene, rangoVigenciaEscolar } from './precios';
 import { inicioAnualidad, mesesVencidos, TagCobro } from './ticket';
 import type { EstadoCobranza } from './tipos';
 
@@ -17,7 +17,7 @@ export interface ItemPropuesta {
   /** Mensual: primer mes propuesto y cuántos. */
   desde: Mes | null;
   meses: number;
-  /** Ciclo escolar: fin del ciclo configurado que contiene el inicio de la nueva vigencia; null si no hay (REQ-96). */
+  /** Ciclo escolar: fin del ciclo de la privada (`cicloDeLaPrivada`) si contiene el inicio de la nueva vigencia; null si no hay (REQ-96). */
   vigenteHastaSugerida: Fecha | null;
   /** Ciclo escolar: rango permitido de "Vigente hasta". */
   rango: { min: Fecha; max: Fecha } | null;
@@ -27,6 +27,7 @@ export interface ContextoPropuesta {
   hoy: Fecha;
   mesesGracia: number;
   diasAviso: number;
+  /** Los no retirados. */
   ciclos: readonly Ciclo[];
   /** `privadas.tope_vigencia_escolar_meses` (12 por omisión). */
   topeVigenciaEscolarMeses: number;
@@ -63,6 +64,8 @@ export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPr
     }))
     .sort((a, b) => a.t.numero.localeCompare(b.t.numero));
 
+  // Spec 028 (S9, S10): solo sugiere el ciclo de la privada; una renovación que empieza después de su fin no trae sugerencia.
+  const ciclo = cicloDeLaPrivada(ctx.ciclos, ctx.hoy);
   const debe = (c: (typeof cobrables)[number]) => c.estado === 'MOROSO' || c.estado === 'SUSPENDER' || c.estado === 'SIN_PAGO';
   const periodo = periodoQueVence(ctx.hoy, ctx.diaInicio);
   const vence = (c: (typeof cobrables)[number]) => c.estado === 'AVISAR' && c.t.pagadoHasta !== null && siguienteMes(normalizarMes(c.t.pagadoHasta)) === periodo;
@@ -70,7 +73,7 @@ export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPr
     const base = { tagId: t.tagId, numero: t.numero, estado };
     if (t.tipoTitular === 'escolar') {
       const { inicio, min, max } = rangoVigenciaEscolar(t.pagadoHasta, ctx.hoy, ctx.topeVigenciaEscolarMeses, ctx.diaInicio);
-      return { ...base, esquema: 'ciclo', desde: null, meses: 0, vigenteHastaSugerida: cicloQueContiene(ctx.ciclos, inicio)?.fin ?? null, rango: { min, max } };
+      return { ...base, esquema: 'ciclo', desde: null, meses: 0, vigenteHastaSugerida: cicloQueContiene(ciclo ? [ciclo] : [], inicio)?.fin ?? null, rango: { min, max } };
     }
     if (t.pagadoHasta === null) return { ...base, esquema: 'mensual', desde: mesHoy, meses: 1, vigenteHastaSugerida: null, rango: null };
     const desde = siguienteMes(normalizarMes(t.pagadoHasta));
