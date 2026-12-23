@@ -1,4 +1,5 @@
 import { IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { CONTRASENA_MINIMA } from '../usuarios/usuarios.dto';
 
 export class LoginDto {
   @IsString()
@@ -20,7 +21,7 @@ export class CambiarContrasenaDto {
 
   /** Mínimo 12 caracteres. */
   @IsString()
-  @MinLength(12)
+  @MinLength(CONTRASENA_MINIMA)
   @MaxLength(200)
   nueva!: string;
 }

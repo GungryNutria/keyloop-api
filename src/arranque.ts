@@ -14,9 +14,8 @@
 import { hash } from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
-import { REGEX_USUARIO } from './modulos/usuarios/usuarios.dto';
+import { CONTRASENA_MINIMA, REGEX_USUARIO } from './modulos/usuarios/usuarios.dto';
 
-export const CONTRASENA_MINIMA = 12;
 const TABLAS = ['empresas', 'privadas', 'series_folio', 'usuarios', 'bitacora'];
 const OPCIONES = ['privada', 'zona', 'folio', 'usuario'] as const;
 
