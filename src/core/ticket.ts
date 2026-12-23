@@ -311,11 +311,20 @@ function cobrarTag(renglones: RenglonCobro[], ctx: ContextoCobro, borrador: Borr
 
   if (!anual) return [renglones[0].esquema === 'ciclo' ? cobrarCiclo(renglones[0], ctx.tarifa, ctx) : cobrarMensual(renglones[0] as Extract<RenglonCobro, { esquema: 'mensual' }>, ctx.tarifa)];
 
-  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
-  const detalles = { tagId: tag.tagId, ...(vencidos ?? {}) };
   if (tag.tipoTitular !== 'residente') {
     throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La anualidad aplica solo a residentes.', { tagId: tag.tagId });
   }
+  // Spec 025, T-2 (follow-up del review #102): con el inicio congelado (el pago en línea fijó `desde` al crearse) no se mide lo vencido
+  // contra `hoy`: si el pago se confirma después del día de inicio del periodo, `hoy` ya cuenta un mes más y la misma transferencia daría
+  // ADEUDO_PENDIENTE. Basta la continuidad contra lo pagado: las vencidas congeladas arrancan en el siguiente al pagado hasta
+  // (`cobrarMensual`) y la anualidad sigue a ellas o al pagado hasta (`cobrarAnual`); si otro pago cubrió algo, MES_YA_PAGADO, y un hueco
+  // es ESQUEMA_INVALIDO. La caja nunca congela (el servicio solo pasa `desde` con `en_linea`), así que su regla no cambia.
+  if (anual.desde !== undefined) {
+    const previa = mensual ? cobrarMensual(mensual, ctx.tarifa) : null;
+    return [...(previa ? [previa] : []), cobrarAnual(anual as Extract<RenglonCobro, { esquema: 'anual' }>, ctx.tarifa, ctx, borrador, previa?.hastaMes ?? null)];
+  }
+  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
+  const detalles = { tagId: tag.tagId, ...(vencidos ?? {}) };
   if (vencidos && (!mensual || mensual.meses < vencidos.meses)) {
     throw new ErrorNegocio('ADEUDO_PENDIENTE', 'La anualidad lleva primero los meses vencidos.', detalles);
   }

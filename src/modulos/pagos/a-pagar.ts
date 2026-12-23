@@ -147,8 +147,9 @@ export function elegiblesAnualidad(borrador: Pick<BorradorCon<Metodo>, 'renglone
 /**
  * Spec 025, T-2 (§1.1 del delta): el borrador del Pagar con la anualidad de los TAGs de `anual`. Por cada uno cambia su mensualidad por lo
  * vencido (`propuesta.anualidad.vencidas`, si hay) más un renglón `anual`; el núcleo (`calcularTicket`) le pone el inicio (el periodo
- * siguiente a lo vencido, nunca antes del periodo en curso) y el precio (con `en_linea` siempre 12 meses, sin promo) y revalida la regla
- * (ADEUDO_PENDIENTE / ESQUEMA_INVALIDO). Puro.
+ * siguiente a lo vencido, nunca antes del periodo en curso) y el precio (con `en_linea` siempre 12 meses, sin promo). Al calcular el pago
+ * revalida la regla de siempre (ADEUDO_PENDIENTE / ESQUEMA_INVALIDO, contra `hoy`); al confirmarlo, con el `desde` ya congelado en el
+ * borrador, `cobrarTag` solo exige continuidad contra lo pagado (MES_YA_PAGADO / ESQUEMA_INVALIDO), no contra `hoy`. Puro.
  * - Un id sin mensualidad en el borrador se ignora: es un TAG que ya no tiene nada que pagar en este Pagar (p. ej. el que pagó el grupo 1
  *   de una división: la web repite la misma selección para el grupo 2) o que no es del titular.
  * - Un TAG del borrador sin anualidad en la propuesta (titular que no es residente): 422 `ANUALIDAD_NO_DISPONIBLE`.
