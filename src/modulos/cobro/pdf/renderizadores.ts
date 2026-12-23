@@ -16,15 +16,16 @@ interface Perfil {
   etiquetas: number;
   logoAncho: number;
   casilla: number;
+  /** Spec 034: tamaño del periodo (centrado); el «Cubre del…» va 4 pt más chico. */
+  periodo: number;
   grosor: number;
   grosorFuerte: number;
 }
 
 // 80 mm: 72 mm útiles (204.09 pt) en un papel de 80 mm (226.77 pt). Texto de 9 pt o más (AC-UX-18).
-const MM80: Perfil = { ancho: 226.77, alto: null, margen: 11.34, texto: 9, titulo: 11.5, grande: 20, pad: 4, hueco: 3.5, etiquetas: 0.4, logoAncho: 136, casilla: 9.5, grosor: 1, grosorFuerte: 2.5 };
-const CARTA: Perfil = { ancho: 612, alto: 792, margen: 40, texto: 10.5, titulo: 13.5, grande: 23, pad: 4, hueco: 3.5, etiquetas: 0.3, logoAncho: 180, casilla: 11, grosor: 1, grosorFuerte: 2.5 };
+const MM80: Perfil = { ancho: 226.77, alto: null, margen: 11.34, texto: 9, titulo: 11.5, grande: 20, pad: 4, hueco: 3.5, etiquetas: 0.4, logoAncho: 136, casilla: 9.5, periodo: 16, grosor: 1, grosorFuerte: 2.5 };
+const CARTA: Perfil = { ancho: 612, alto: 792, margen: 40, texto: 10.5, titulo: 13.5, grande: 23, pad: 4, hueco: 3.5, etiquetas: 0.3, logoAncho: 180, casilla: 11, periodo: 20, grosor: 1, grosorFuerte: 2.5 };
 
-const MESES_COMPLETOS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const NEGRO = '#000000';
 const BLANCO = '#ffffff';
 
@@ -43,9 +44,9 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   const fuente = (negrita: boolean, tam: number) => doc.font(negrita ? 'Helvetica-Bold' : 'Helvetica').fontSize(tam);
   const alto = (txt: string, tam: number, negrita: boolean, ancho: number) => fuente(negrita, tam).heightOfString(txt, { width: ancho });
   /** Reduce el tamaño de una cifra hasta que cabe en una línea (nunca por debajo del texto normal). */
-  const ajustar = (txt: string, tam: number, ancho: number) => {
+  const ajustar = (txt: string, tam: number, ancho: number, negrita = true) => {
     let s = tam;
-    while (s > p.texto + 1 && fuente(true, s).widthOfString(txt) > ancho) s -= 0.5;
+    while (s > p.texto + 1 && fuente(negrita, s).widthOfString(txt) > ancho) s -= 0.5;
     return s;
   };
 
@@ -145,7 +146,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   for (const d of t.datos) campo(d.etiqueta, d.valor);
   separador();
 
-  // 4 y 5. Método, TAGs, anualidad, periodo y cuadrícula (o ciclo)
+  // 4 y 5. Método, TAGs, anualidad, periodo (o ciclo)
   campo('Método de pago', t.metodo);
   campo('TAGs que paga', String(t.numeroDeTags));
   if (t.anualidad !== null) {
@@ -156,20 +157,14 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   }
   for (const c of t.ciclo) campo(c.etiqueta, c.valor);
   if (t.periodo) {
-    texto(`Periodo: ${t.periodo.texto}`, p.texto + 0.5, true);
-    if (t.cubre) texto(t.cubre, p.texto, false);
+    // Spec 034 (R2, R3): sin cuadrícula; el periodo y «Cubre del … al …» van centrados y grandes, ajustados a una línea sin desbordar.
     y += 2;
-    const fila = p.casilla + 4;
-    for (let i = 0; i < 6; i++) {
-      for (const col of [0, 1]) {
-        const mes = i + col * 6;
-        const cx = x + col * (w / 2);
-        casilla(cx, y, t.periodo.marcados[mes]);
-        fuente(false, p.texto).fillColor(NEGRO).text(MESES_COMPLETOS[mes], cx + p.casilla + 5, y + (p.casilla - doc.currentLineHeight()) / 2, { width: w / 2 - p.casilla - 8, lineBreak: false });
-      }
-      y += fila;
+    texto(t.periodo.texto, ajustar(t.periodo.texto, p.periodo, w), true, { align: 'center' });
+    if (t.cubre) {
+      y += 1;
+      texto(t.cubre, ajustar(t.cubre, p.periodo - 4, w, false), false, { align: 'center' });
     }
-    y += 2;
+    y += p.hueco + 2;
   }
 
   // 6. Importes y total

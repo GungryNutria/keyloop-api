@@ -46,7 +46,7 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
 
   let ticketB: { id: string; folio: number; totalCentavos: number };
 
-  it('AC-29 y AC-UX-19: María de dic 2026 a feb 2027 con 10000001 y 10000002 (80 mm): 11 bloques, Periodo con años y la cuadrícula', async () => {
+  it('AC-29 y AC-UX-19: María de dic 2026 a feb 2027 con 10000001 y 10000002 (80 mm): 11 bloques, periodo con años (spec 034: sin cuadrícula) y los TAGs solo con su número', async () => {
     await cobrar({ titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000002'), esquema: 'mensual', meses: 2 }] }); // oct y nov, para que ambos empiecen en dic
     ticketB = await cobrar({
       titularId: e.ids.titulares.maria, observaciones: 'Pago de prueba', metodo: 'tarjeta', referencia: 'AUT-77',
@@ -61,21 +61,24 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     const t = textoPdf(buf);
     // Los 11 bloques, en orden.
     const en = ['RECIBO PAGO DE SERVICIO', 'Privada: Demo Norte', 'Fecha y hora', 'Folio', String(ticketB.folio), 'Nombre', 'María Ejemplo', 'Calle', 'Edificio', 'Int.', 'Teléfono', '871 000 0001',
-      'Método de pago', 'Tarjeta · ref. AUT-77', 'TAGs que paga', 'Anualidad', 'Periodo: dic 2026 a feb 2027', ...MESES, '6 mensualidades', '$540.00', 'Total',
-      'Tarjetas que paga', '10000001 · Auto Demo', '10000002', 'Observaciones', 'Pago de prueba', '¡Muchas gracias por tu pago!', 'Si tienes una EMERGENCIA llama', 'al 871 000 0099',
+      'Método de pago', 'Tarjeta · ref. AUT-77', 'TAGs que paga', 'Anualidad', 'dic 2026 a feb 2027', '6 mensualidades', '$540.00', 'Total',
+      'Tarjetas que paga', '10000001', '10000002', 'Observaciones', 'Pago de prueba', '¡Muchas gracias por tu pago!', 'Si tienes una EMERGENCIA llama', 'al 871 000 0099',
       'Anúnciate aquí (demo)', 'Cajero: caja.norte · Demo Norte'];
     expect(faltan(t, en)).toEqual([]);
     let desde = 0;
-    for (const s of ['Fecha y hora', 'Folio', 'Nombre', 'Método de pago', 'Periodo:', 'Total', 'Tarjetas que paga', 'Observaciones', 'Muchas gracias', 'Anúnciate', 'Cajero:']) {
+    for (const s of ['Fecha y hora', 'Folio', 'Nombre', 'Método de pago', 'dic 2026 a feb 2027', 'Total', 'Tarjetas que paga', 'Observaciones', 'Muchas gracias', 'Anúnciate', 'Cajero:']) {
       const i = t.indexOf(s, desde);
       expect([s, i >= desde]).toEqual([s, true]);
       desde = i;
     }
     expect(t).not.toMatch(/Keyloop|Emitido con|ANULADO|Ticket No/i);
     expect(t).not.toContain('Anualidad x'); // la casilla sí, el importe no
+    expect(t).not.toContain('Auto Demo'); // spec 034 (R4): sin vehículo
+    expect(MESES.filter((m) => t.includes(m))).toEqual([]); // spec 034 (R2): sin la cuadrícula de 12 meses
+    expect(t).not.toContain('Periodo:');
   });
 
-  it('REQ-35: el mismo ticket en carta lleva el mismo contenido y la cuadrícula en 2 columnas', async () => {
+  it('REQ-35: el mismo ticket en carta lleva el mismo contenido', async () => {
     const carta = (await pdf('caja.norte', ticketB.id, 'carta')).body as Buffer;
     expect(carta.toString('latin1')).toMatch(/\/MediaBox \[0 0 612 792\]/);
     const mm = await texto('caja.norte', ticketB.id, '80mm');
@@ -113,7 +116,7 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     expect(Math.max(...ms)).toBeLessThan(300);
   });
 
-  it('AC-30 y AC-UX-19: si los TAGs pagan periodos distintos no hay cuadrícula y cada TAG lleva su periodo con año', async () => {
+  it('AC-30 y AC-UX-19: si los TAGs pagan periodos distintos no hay periodo único arriba y cada TAG lleva el suyo con año', async () => {
     const t = await cobrar({
       alta: { titular: { tipo: 'proveedor', nombre: 'Proveedor Periodos', celular: '8710000071', razonSocial: 'PP SA' }, tags: [{ numero: '10000061' }, { numero: '10000062' }] },
       renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }, { tagIndiceAlta: 1, esquema: 'mensual', meses: 3 }],
@@ -127,7 +130,7 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
   it('AC-31: proveedor con razón social y RFC y sin casilla de anualidad', async () => {
     const t = await cobrar({ titularId: e.ids.titulares.jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 3 }] });
     const x = await texto('caja.norte', t.id);
-    expect(faltan(x, ['Razón social', 'Jardines Demo SA de CV', 'RFC', 'JDE010101AB1', 'Periodo: dic 2026 a feb 2027'])).toEqual([]);
+    expect(faltan(x, ['Razón social', 'Jardines Demo SA de CV', 'RFC', 'JDE010101AB1', 'dic 2026 a feb 2027'])).toEqual([]);
     expect(x).not.toMatch(/Anualidad|Nombre|Calle/);
   });
 
@@ -135,7 +138,7 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     const t = await cobrar({ titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'ciclo', vigenteHasta: '2028-07-31' }] });
     const x = await texto('caja.norte', t.id);
     expect(faltan(x, ['Escuela', 'Escuela Demo', 'Alumno', 'Alumno Ficticio', 'Ciclo escolar', '2027-2028', 'Vigente hasta', '31 jul 2028', '10000020 · Hijo: Alumno Ficticio'])).toEqual([]);
-    expect(x).not.toMatch(/Periodo:|Anualidad|Enero|Mensualidades/);
+    expect(x).not.toMatch(/Anualidad|Enero|Mensualidades|dic 2026 a/);
   });
 
   it('AC-31: residente con anualidad (casilla marcada, 12 meses) y reposición: el ticket imprime el número nuevo; el teléfono provisional no sale', async () => {
@@ -143,8 +146,9 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
       titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'anual' }], extras: { reposicion: [{ tagAnteriorId: tag('10000003'), numeroNuevo: '10000778' }] },
     });
     const x = await texto('caja.norte', t.id);
-    expect(faltan(x, ['Anualidad x1', 'Periodo: ene a dic 2027', 'Reposición', '10000778', ...MESES])).toEqual([]);
+    expect(faltan(x, ['Anualidad x1', 'ene a dic 2027', 'Reposición', '10000778'])).toEqual([]);
     expect(x).not.toMatch(/10000003|Teléfono|0000000000/);
+    expect(MESES.filter((m) => x.includes(m))).toEqual([]);
   });
 
   it('AC-31: personal especial a $0 no genera ticket', async () => {
@@ -219,7 +223,7 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     expect([r.status, r.headers['content-type']]).toEqual([200, 'application/pdf']);
     const t = textoPdf(r.body as Buffer);
     expect(r.body.toString('latin1')).toMatch(/\/MediaBox \[0 0 226\.77 \d+/);
-    expect(faltan(t, ['María Ejemplo', 'Periodo: dic 2026 a feb 2027', 'Prueba de vista previa', 'RECIBO PAGO DE SERVICIO'])).toEqual([]);
+    expect(faltan(t, ['María Ejemplo', 'dic 2026 a feb 2027', 'Prueba de vista previa', 'RECIBO PAGO DE SERVICIO'])).toEqual([]);
     expect(digitos(t)).toContain('8712223344');
     // Sin cuerpo sale lo guardado; con null o '' se quita; nada de esto escribe.
     const guardado = await e.api('admin.demo').get(`${V}/configuracion`);

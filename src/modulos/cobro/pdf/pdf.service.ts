@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
 import { ContextoSolicitud } from '../../../db/contexto-solicitud';
 import { celularVisible } from '../../../core/contacto';
-import { Bitacora, Calle, CicloEscolar, DatosFiscales, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario, Vehiculo } from '../../../db/entidades';
+import { Bitacora, Calle, CicloEscolar, DatosFiscales, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../../db/entidades';
 import { LogoService } from '../../configuracion/logo.service';
 import { TicketsService } from '../tickets.service';
 import { renderizar } from './renderizadores';
@@ -68,17 +68,6 @@ export class PdfService {
     const altas = creados.length > 0 ? await m.find(Bitacora, { where: { entidad: 'tag', accion: 'crear', entidadId: In(creados.map((c) => c.id)) } }) : [];
     const nuevoDe = new Map(altas.flatMap((b) => ((b.despues as { reponeA?: string } | null)?.reponeA ? [[(b.despues as { reponeA: string }).reponeA, creados.find((c) => c.id === b.entidadId)?.numero as string] as const] : [])));
     const reemplazos = new Map(t.renglones.flatMap((r) => (r.tagId && r.numero && nuevoDe.has(r.numero) ? [[r.tagId, nuevoDe.get(r.numero) as string] as [string, string]] : [])));
-    const tagIds = [...new Set(t.renglones.map((r) => r.tagId).filter((x): x is string => !!x))];
-    const vehiculoIds = tagIds.length > 0 ? (await m.find(Tag, { where: { id: In(tagIds) } })).filter((x) => x.vehiculoId) : [];
-    const vehiculos = new Map<string, string>();
-    if (vehiculoIds.length > 0) {
-      const lista = await m.find(Vehiculo, { where: { id: In(vehiculoIds.map((x) => x.vehiculoId as string)) } });
-      for (const tag of vehiculoIds) {
-        const marca = lista.find((v) => v.id === tag.vehiculoId)?.marcaModelo;
-        if (marca) vehiculos.set(tag.id, marca);
-      }
-    }
-
     const logo = await this.logo.resolver(formato === 'carta' ? 'color' : 'mono');
     const entrada: EntradaTicket = {
       formato,
@@ -96,7 +85,6 @@ export class PdfService {
       renglones: t.renglones,
       reemplazos,
       creados: creados.map((c) => c.numero),
-      vehiculos,
       ciclo: ciclo?.nombre ?? null,
       ajusteCentavos: t.ajusteCentavos,
       descuentoCentavos: t.descuentoCentavos,
@@ -149,7 +137,6 @@ export class PdfService {
       ],
       reemplazos: new Map(),
       creados: [],
-      vehiculos: new Map([['a', 'Versa gris'], ['b', 'Aveo rojo']]),
       ciclo: null,
       ajusteCentavos: 0,
       descuentoCentavos: 0,

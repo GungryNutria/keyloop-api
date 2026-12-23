@@ -9,10 +9,9 @@ export interface CampoTicket {
   valor: string;
 }
 
-/** La cuadrícula de 12 meses (enero a diciembre) y el renglón "Periodo" que la desambigua con años (FX-9.3). */
+/** Spec 034 (R2, R3): el periodo que paga el ticket, centrado y grande donde antes iba la cuadrícula de 12 meses (con años: `dic 2026 a may 2027`). */
 export interface PeriodoTicket {
   texto: string;
-  marcados: boolean[];
 }
 
 /**
@@ -35,11 +34,11 @@ export interface TicketImprimible {
   numeroDeTags: number;
   /** `null` = no lleva la casilla (solo el residente la tiene); `true` = marcada. */
   anualidad: boolean | null;
-  /** `null` = sin cuadrícula (escolar, TAGs con periodos distintos, más de 12 meses o sin meses). */
+  /** `null` = sin periodo único arriba (escolar, TAGs con periodos distintos o sin meses): cada TAG lleva el suyo en `tarjetas`. */
   periodo: PeriodoTicket | null;
   /**
-   * Spec 007 (R-8, D-3): "Cubre del DD/MM/AAAA al DD/MM/AAAA" bajo "Periodo" cuando hay cuadrícula y el día de inicio no es 1;
-   * sin cuadrícula va como segunda línea de cada TAG en `tarjetas`. Con día 1 (o escolar), nulo y nada cambia.
+   * Spec 007 (R-8, D-3) y 034 (R3): "Cubre del DD/MM/AAAA al DD/MM/AAAA" bajo el periodo cuando hay periodo único y el día de inicio
+   * no es 1; sin periodo único va como segunda línea de cada TAG en `tarjetas`. Con día 1 (o escolar), nulo.
    */
   cubre: string | null;
   /** Escolar: ciclo y "Vigente hasta" en lugar de la cuadrícula. */
@@ -51,7 +50,7 @@ export interface TicketImprimible {
    * cargo no es un importe del ticket: el Total sigue siendo el de las cuotas.
    */
   cargoServicio: { cargo: string; totalPagado: string } | null;
-  /** Un renglón por TAG; con periodos distintos, cada uno con su periodo y año. */
+  /** Un renglón por TAG, solo con su número (spec 034, R4: sin vehículo); escolar conserva «Hijo: alumno» y, con periodos distintos, cada TAG su periodo con año. */
   tarjetas: string[];
   observaciones: string[];
   agradecimiento: string;
@@ -118,8 +117,6 @@ export interface EntradaTicket {
   reemplazos: Map<string, string>;
   /** TAGs que dio de alta este ticket (nuevo o reposición), por número. */
   creados: string[];
-  /** Descripción corta del TAG ("Versa gris") por tagId. */
-  vehiculos: Map<string, string>;
   /** Nombre del ciclo de los renglones `ciclo`. */
   ciclo: string | null;
   ajusteCentavos: number;
@@ -143,7 +140,7 @@ export interface EntradaTicket {
 export const renglonesPublicidad = (texto: string | null): string[] =>
   (texto ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
-/** Arma el ticket de FX-9: variantes por tipo, regla de la cuadrícula y bloques vacíos fuera. */
+/** Arma el ticket de FX-9: variantes por tipo, regla del periodo único y bloques vacíos fuera. */
 export function armarTicket(e: EntradaTicket): TicketImprimible {
   const { titular: t } = e;
   const esResidente = t.tipo === 'residente';
@@ -151,7 +148,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   const anuales = e.renglones.filter((r) => r.tipo === 'anual');
   const mensuales = e.renglones.filter((r) => r.tipo === 'mensual');
   const ciclos = e.renglones.filter((r) => r.tipo === 'ciclo');
-  // Spec 008 (P-17): la cuota de la casa lleva la cuadrícula; de los TAGs solo van los plásticos que vendió este ticket.
+  // Spec 008 (P-17): la cuota de la casa lleva el periodo; de los TAGs solo van los plásticos que vendió este ticket.
   const cuota = e.renglones.find((r) => r.tipo === 'cuota_unidad' && r.desdeMes && r.hastaMes);
 
   // --- Bloque 3: datos del titular, según la variante ---
@@ -182,43 +179,35 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   }
 
   // --- TAGs del ticket y su periodo (la reposición imprime el número nuevo) ---
-  interface TagImpreso { numero: string; desde: string | null; hasta: string | null; descripcion: string | null }
+  interface TagImpreso { numero: string; desde: string | null; hasta: string | null }
   const porClave = new Map<string, TagImpreso>();
   for (const r of e.renglones) {
     if (!r.tagId || !r.numero) continue;
     const numero = e.reemplazos.get(r.tagId) ?? r.numero;
-    const tag = porClave.get(numero) ?? { numero, desde: null, hasta: null, descripcion: e.vehiculos.get(r.tagId) ?? null };
+    const tag = porClave.get(numero) ?? { numero, desde: null, hasta: null };
     if (['mensual', 'anual'].includes(r.tipo) && r.desdeMes && r.hastaMes) {
       if (!tag.desde || indice(r.desdeMes) < indice(tag.desde)) tag.desde = r.desdeMes;
       if (!tag.hasta || indice(r.hastaMes) > indice(tag.hasta)) tag.hasta = r.hastaMes;
     }
     porClave.set(numero, tag);
   }
-  for (const numero of e.creados) if (!porClave.has(numero)) porClave.set(numero, { numero, desde: null, hasta: null, descripcion: null });
+  for (const numero of e.creados) if (!porClave.has(numero)) porClave.set(numero, { numero, desde: null, hasta: null });
   const tags = [...porClave.values()].sort((a, b) => a.numero.localeCompare(b.numero));
   const conPeriodo = tags.filter((x) => x.desde && x.hasta);
 
-  // --- Regla de la cuadrícula (FX-9.3, REQ-32, AC-UX-19) ---
+  // --- Periodo único (FX-9.3, REQ-32, AC-UX-19; spec 034: ya sin cuadrícula, así que no hay tope de 12 meses) ---
   let periodo: PeriodoTicket | null = null;
   const iguales = conPeriodo.length > 0 && conPeriodo.every((x) => x.desde === conPeriodo[0].desde && x.hasta === conPeriodo[0].hasta);
   const rango = cuota ? { desde: cuota.desdeMes as string, hasta: cuota.hastaMes as string } : iguales ? (conPeriodo[0] as { desde: string; hasta: string }) : null;
-  if (ciclos.length === 0 && rango) {
-    const { desde, hasta } = rango;
-    const n = indice(hasta) - indice(desde) + 1;
-    if (n >= 1 && n <= 12) {
-      const marcados = Array<boolean>(12).fill(false);
-      for (let i = 0; i < n; i++) marcados[(Number(desde.slice(5, 7)) - 1 + i) % 12] = true;
-      periodo = { texto: rangoMeses(desde, hasta), marcados };
-    }
-  }
+  if (ciclos.length === 0 && rango && indice(rango.hasta) >= indice(rango.desde)) periodo = { texto: rangoMeses(rango.desde, rango.hasta) };
   // D-3: con día de inicio 1 no se imprime y el PDF queda como siempre. D-8: acaba el día D del mes siguiente, inclusive.
   const lineaCubre = (desde: string, hasta: string): string | null =>
     e.diaInicio === 1 ? null : `Cubre del ${fechaNumerica(inicioPeriodo(desde, e.diaInicio))} al ${fechaNumerica(venceEl(hasta, e.diaInicio))}`;
   const cubre = periodo && rango ? lineaCubre(rango.desde, rango.hasta) : null;
 
+  // Spec 034 (R4): solo el número del TAG; escolar conserva al alumno y, sin periodo único, cada TAG su periodo y sus fechas.
   const tarjetas = tags.map((x) => {
-    const adicional = t.tipo === 'escolar' && t.alumno ? `Hijo: ${t.alumno}` : x.descripcion;
-    const texto = [x.numero, adicional].filter(Boolean).join(' · ');
+    const texto = [x.numero, t.tipo === 'escolar' && t.alumno ? `Hijo: ${t.alumno}` : null].filter(Boolean).join(' · ');
     if (periodo || !x.desde || !x.hasta) return texto;
     const linea = lineaCubre(x.desde, x.hasta);
     return `${texto} · ${rangoMeses(x.desde, x.hasta)}${linea ? `\n${linea}` : ''}`;
