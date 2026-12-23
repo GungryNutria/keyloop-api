@@ -1,4 +1,4 @@
-import { errorFechasPromo, MESES_ANUALIDAD, mesesCobradosAnualidad, mesesDeRegalo, promoVigente } from './promos';
+import { errorFechasPromo, MESES_ANUALIDAD, mesesCobradosAnualidad, mesesDeRegalo, piezasDeRegalo, promoVigente, TIPOS_PROMO } from './promos';
 
 describe('promos (spec 024)', () => {
   const promo = (activa: boolean, inicio: string | null = null, fin: string | null = null) => ({ activa, inicio, fin });
@@ -45,6 +45,20 @@ describe('promos (spec 024)', () => {
     expect(mesesDeRegalo({ tipo: 'mensual', mesesCubiertos: 3, mesesCobrados: 3 })).toBe(0);
     expect(mesesDeRegalo({ tipo: 'nuevo_tag', mesesCubiertos: null, mesesCobrados: null })).toBe(0);
     expect(mesesDeRegalo({ tipo: 'anual', mesesCubiertos: null, mesesCobrados: 11 })).toBe(0);
+  });
+
+  it('spec 033: las piezas de regalo salen del renglón (porta_tag con precio > 0 e importe 0), nunca de un descuento ni de otro tipo', () => {
+    const r = (tipo: string, cantidad: number, precio: number, importe: number) => ({ tipo, cantidad, precioUnitarioCentavos: precio, importeCentavos: importe });
+    expect(piezasDeRegalo(r('porta_tag', 2, 3000, 0))).toBe(2);
+    expect(piezasDeRegalo(r('porta_tag', 1, 3000, 3000))).toBe(0);
+    // Tarifa en $0: sale en $0 pero no es regalo.
+    expect(piezasDeRegalo(r('porta_tag', 1, 0, 0))).toBe(0);
+    expect(piezasDeRegalo(r('nuevo_tag', 1, 20000, 0))).toBe(0);
+    expect(piezasDeRegalo(r('mensual', 1, 9000, 0))).toBe(0);
+  });
+
+  it('spec 033: los tipos de promo, con mes_regalo primero (la web anterior lo busca por tipo)', () => {
+    expect(TIPOS_PROMO).toEqual(['mes_regalo', 'porta_tag_gratis']);
   });
 
   it('valida las fechas de la promo', () => {

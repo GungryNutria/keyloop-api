@@ -10,8 +10,8 @@ const PRIVADA = {
   recordatoriosActivos: false, recordatoriosHora: 9, avisoVenceDias: 3, avisoPlazoActivo: false, avisoPlazoDias: 2,
 };
 
-function leer(modo: 'apagado' | 'registro' | 'whatsapp') {
-  const m = { findOneByOrFail: jest.fn(async () => PRIVADA), existsBy: jest.fn(async () => false) };
+function leer(modo: 'apagado' | 'registro' | 'whatsapp', promo: object | null = null) {
+  const m = { findOneByOrFail: jest.fn(async () => PRIVADA), existsBy: jest.fn(async () => false), findOneBy: jest.fn(async () => promo) };
   const contexto = { manager: () => m, sesion: () => ({ privadaActivaId: 'priv-1', empresaId: 'emp-1' }) };
   const config = { keyloopHoy: '2026-12-05', recordatorios: { modo, plantillaVence: null, plantillaVenceConAdeudo: null, plantillaPlazo: null } } as unknown as Config;
   return new ConfiguracionService(contexto as unknown as ContextoSolicitud, {} as BitacoraService, config).leer();
@@ -22,5 +22,16 @@ describe('ConfiguracionService: recordatorios (spec 021, AC-1)', () => {
     expect(await leer('apagado')).toMatchObject({ recordatoriosActivos: false, recordatoriosHora: 9, avisoVenceDias: 3, avisoPlazoActivo: false, avisoPlazoDias: 2, recordatoriosDisponibles: false });
     expect((await leer('registro')).recordatoriosDisponibles).toBe(true);
     expect((await leer('whatsapp')).recordatoriosDisponibles).toBe(true);
+  });
+});
+
+describe('ConfiguracionService: portaTagGratis (spec 033, AC-13)', () => {
+  const promo = (activa: boolean, inicio: string | null, fin: string | null) => ({ activa, inicio, fin });
+  it('sale de la promo con el hoy de la privada (2026-12-05): sin fila, apagada, fuera de fechas y vigente en sus dos bordes', async () => {
+    const lee = async (p: object | null) => (await leer('apagado', p)).portaTagGratis;
+    expect([
+      await lee(null), await lee(promo(false, null, null)), await lee(promo(true, '2026-12-06', null)), await lee(promo(true, null, '2026-12-04')),
+      await lee(promo(true, null, null)), await lee(promo(true, '2026-12-05', '2026-12-05')),
+    ]).toEqual([false, false, false, false, true, true]);
   });
 });

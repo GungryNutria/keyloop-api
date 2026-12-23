@@ -2,7 +2,7 @@ import type { RenglonVistaDto } from '../cobro.dto';
 import { armarTicket, EntradaTicket, rangoMeses, telefonoLegible } from './ticket-imprimible';
 
 const mensual = (tagId: string, numero: string, desde: string, hasta: string, meses: number): RenglonVistaDto => ({
-  tipo: 'mensual', tagId, numero, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, mesesRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000 * meses,
+  tipo: 'mensual', tagId, numero, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, mesesRegalo: 0, cantidadRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000 * meses,
 });
 const anual = (tagId: string, numero: string): RenglonVistaDto => ({ ...mensual(tagId, numero, '2027-01', '2027-12', 12), tipo: 'anual', importeCentavos: 99000 });
 
@@ -84,7 +84,7 @@ describe('armarTicket: variantes y regla de la cuadrícula (FX-9, REQ-31 a REQ-3
   });
 
   it('reposición: los meses del TAG anterior se imprimen con el número nuevo, sin repetir', () => {
-    const repo: RenglonVistaDto = { tipo: 'reposicion', tagId: 'n', numero: '10000778', sinNumero: false, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, mesesRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 15000, importeCentavos: 15000 };
+    const repo: RenglonVistaDto = { tipo: 'reposicion', tagId: 'n', numero: '10000778', sinNumero: false, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null, mesesRegalo: 0, cantidadRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 15000, importeCentavos: 15000 };
     const t = armarTicket({ ...base, renglones: [mensual('a', '10000001', '2026-12', '2026-12', 1), repo], reemplazos: new Map([['a', '10000778']]), creados: ['10000778'], totalCentavos: 24000 });
     expect([t.tarjetas, t.numeroDeTags, t.importes.map((i) => i.etiqueta)]).toEqual([['10000778 · Versa gris'], 1, ['1 mensualidad', 'Reposición']]);
   });
@@ -99,6 +99,31 @@ describe('armarTicket: variantes y regla de la cuadrícula (FX-9, REQ-31 a REQ-3
       { etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Otros o anterior', valor: '$10.00' }, { etiqueta: 'TAG nuevo x2', valor: '$300.00' }, { etiqueta: 'Porta tag', valor: '$50.00' },
       { etiqueta: 'Descuento', valor: '-$20.00' }, { etiqueta: 'Subtotal', valor: '$430.00' }, { etiqueta: 'IVA 16%', valor: '$68.80' },
     ]);
+  });
+
+  it('spec 033 (AC-9): el porta TAG regalado va en su línea "(promo)" con $0.00, el suelto aparte, y los importes suman el total', () => {
+    const porta = (cantidad: number, importe: number, regalo: number): RenglonVistaDto => ({
+      ...mensual('', '', '2026-12', '2026-12', 1), tipo: 'porta_tag', tagId: null, numero: null, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null,
+      cantidad, precioUnitarioCentavos: 3000, importeCentavos: importe, cantidadRegalo: regalo,
+    });
+    const centavos = (valor: string) => Math.round(Number(valor.replace(/[^0-9.]/g, '')) * 100);
+    // El total sale de los renglones y los importes impresos deben sumarlo (REQ-31: sin IVA ni descuento aquí).
+    const con = (...ps: RenglonVistaDto[]) => {
+      const renglones = [mensual('a', '10000001', '2026-12', '2026-12', 1), ...ps];
+      const total = renglones.reduce((s, r) => s + r.importeCentavos, 0);
+      const t = armarTicket({ ...base, renglones, baseIvaCentavos: total, totalCentavos: total });
+      expect(t.importes.reduce((s, i) => s + centavos(i.valor), 0)).toBe(centavos(t.total));
+      expect(centavos(t.total)).toBe(total);
+      return t.importes;
+    };
+    expect(con(porta(1, 0, 1))).toEqual([{ etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Porta tag (promo)', valor: '$0.00' }]);
+    expect(con(porta(2, 0, 2), porta(1, 3000, 0))).toEqual([
+      { etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Porta tag x2 (promo)', valor: '$0.00' }, { etiqueta: 'Porta tag', valor: '$30.00' },
+    ]);
+    // Sin promo (ticket anterior a la 033 o con la promo apagada): una sola línea, como siempre.
+    expect(con(porta(1, 3000, 0))).toEqual([{ etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Porta tag', valor: '$30.00' }]);
+    // Un porta TAG con tarifa en $0 no es regalo: sin "(promo)".
+    expect(con({ ...porta(1, 0, 0), precioUnitarioCentavos: 0 })).toEqual([{ etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Porta tag', valor: '$0.00' }]);
   });
 
   it('ANULADO: la fecha y el motivo van en Observaciones, después de las del ticket', () => {
