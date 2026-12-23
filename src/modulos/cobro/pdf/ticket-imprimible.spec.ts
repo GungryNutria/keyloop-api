@@ -106,7 +106,16 @@ describe('armarTicket: variantes y regla de la cuadrícula (FX-9, REQ-31 a REQ-3
       ...mensual('', '', '2026-12', '2026-12', 1), tipo: 'porta_tag', tagId: null, numero: null, desdeMes: null, hastaMes: null, mesesCubiertos: null, mesesCobrados: null,
       cantidad, precioUnitarioCentavos: 3000, importeCentavos: importe, cantidadRegalo: regalo,
     });
-    const con = (...ps: RenglonVistaDto[]) => armarTicket({ ...base, renglones: [mensual('a', '10000001', '2026-12', '2026-12', 1), ...ps], baseIvaCentavos: 12000, totalCentavos: 12000 }).importes;
+    const centavos = (valor: string) => Math.round(Number(valor.replace(/[^0-9.]/g, '')) * 100);
+    // El total sale de los renglones y los importes impresos deben sumarlo (REQ-31: sin IVA ni descuento aquí).
+    const con = (...ps: RenglonVistaDto[]) => {
+      const renglones = [mensual('a', '10000001', '2026-12', '2026-12', 1), ...ps];
+      const total = renglones.reduce((s, r) => s + r.importeCentavos, 0);
+      const t = armarTicket({ ...base, renglones, baseIvaCentavos: total, totalCentavos: total });
+      expect(t.importes.reduce((s, i) => s + centavos(i.valor), 0)).toBe(centavos(t.total));
+      expect(centavos(t.total)).toBe(total);
+      return t.importes;
+    };
     expect(con(porta(1, 0, 1))).toEqual([{ etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Porta tag (promo)', valor: '$0.00' }]);
     expect(con(porta(2, 0, 2), porta(1, 3000, 0))).toEqual([
       { etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Porta tag x2 (promo)', valor: '$0.00' }, { etiqueta: 'Porta tag', valor: '$30.00' },

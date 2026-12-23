@@ -86,7 +86,9 @@ describe('migración promo-porta-tag (spec 033)', () => {
 
   it('el 031 llega después: con la 033 ya aplicada, TypeORM aplica la de número menor que falta (1797278300000) sin tocar lo demás', async () => {
     const ultima = async () => Number((await db.query('SELECT max(timestamp) AS t FROM migrations')).rows[0].t);
-    expect(await ultima()).toBe(1797278400000);
+    // La última aplicada se lee de la base (cuando lleguen la 031 y otras, no es forzosamente la 033): lo que se prueba es que no cambie.
+    const ultimaAntes = await ultima();
+    expect(ultimaAntes).toBeGreaterThanOrEqual(1797278400000);
     expect((await db.query("SELECT 1 FROM migrations WHERE name = 'Intermedia1797278300000'")).rowCount).toBe(0);
     const antes = await filas();
 
@@ -101,7 +103,7 @@ describe('migración promo-porta-tag (spec 033)', () => {
     }
     expect((await db.query("SELECT to_regclass('prueba_intermedia_033') AS t")).rows[0].t).toBe('prueba_intermedia_033');
     expect((await db.query("SELECT 1 FROM migrations WHERE name = 'Intermedia1797278300000'")).rowCount).toBe(1);
-    expect(await ultima()).toBe(1797278400000); // la última sigue siendo la 033
+    expect(await ultima()).toBe(ultimaAntes); // la de número menor no mueve la última
     expect(await filas()).toEqual(antes);
     expect((await db.query("SELECT 1 FROM migrations WHERE name = 'PromoPortaTag1797278400000'")).rowCount).toBe(1);
     // Y sigue funcionando: el CHECK de la 033 está en pie.

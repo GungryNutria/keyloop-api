@@ -57,6 +57,25 @@ describe('promo Porta TAG gratis (spec 033)', () => {
   const cuenta = async (tabla: string) => (await db.query(`SELECT count(*)::int AS n FROM ${tabla}`)).rows[0].n as number;
   const folio = async () => (await db.query("SELECT siguiente FROM series_folio WHERE privada_id = $1 AND serie = 'ticket'", [norte()])).rows[0].siguiente as string;
   const campo = (r: { body: { campos?: { campo: string }[] } }) => r.body.campos?.map((c) => c.campo);
+  /**
+   * Pone `creado_en` de un ticket en la hora local de la privada (AAAA-MM-DD HH:MM). Los tickets nacen con el reloj real y
+   * `regaladosMes` cuenta el mes de `KEYLOOP_HOY` (2026-12): una prueba que cuenta tickets del mes los fecha siempre, o caduca cuando el
+   * reloj real sale de ese mes. El trigger de inmutabilidad se salta con replica.
+   */
+  const fechar = async (id: string, local: string) => {
+    await db.query("SET session_replication_role = 'replica'");
+    try {
+      await db.query('UPDATE tickets SET creado_en = ($2::timestamp AT TIME ZONE $3) WHERE id = $1', [id, local, ZONA]);
+    } finally {
+      await db.query("SET session_replication_role = 'origin'");
+    }
+  };
+  /** Un ticket de diciembre de 2026 (el mes de KEYLOOP_HOY), cobrado y fechado. */
+  const enDiciembre = async (b: object, total: number) => {
+    const t = await creado('caja.norte', b, total);
+    await fechar(t.id, '2026-12-10 12:00');
+    return t;
+  };
   let llave = 0;
   const creado = async (u: string, b: object, total: number) => {
     const r = await cobrar(u, b, total, `ppt-${++llave}`);
@@ -270,16 +289,35 @@ describe('promo Porta TAG gratis (spec 033)', () => {
     expect([r.status, r.body.codigo]).toEqual([422, 'TAG_NUEVO_SIN_MES']);
   });
 
+  it('un titular nuevo (alta.titular): portaTagNuevo cuenta contra los TAGs de su alta; regala con la promo, se cobra sin ella y el exceso es 400', async () => {
+    const titular = (celular: string) => ({ tipo: 'proveedor', nombre: 'Proveedor Promo Sintético', celular, razonSocial: 'PPS SA' });
+    const nuevo = (celular: string, tags: number, extras: object) => ({
+      alta: { titular: titular(celular), tags: numeros(tags).map((numero) => ({ numero })) },
+      renglones: Array.from({ length: tags }, (_, i) => ({ tagIndiceAlta: i, esquema: 'mensual', meses: 1 })),
+      extras: { nuevoTag: tags, ...extras },
+    });
+    const PROV = PLASTICO + 11500;
+    // Con la promo vigente: los dos del alta salen en $0.
+    const p = await previa('caja.norte', nuevo('8710000331', 2, { portaTagNuevo: 2 }));
+    expect([p.status, p.body.totalCentavos, portas(p), p.body.portaTagGratis]).toEqual([200, 2 * PROV, [[2, PORTA, 0, 2]], true]);
+    const t = await creado('caja.norte', nuevo('8710000331', 2, { portaTagNuevo: 2, portaTag: 1 }), 2 * PROV + PORTA);
+    expect(portas({ body: t })).toEqual([[2, PORTA, 0, 2], [1, PORTA, PORTA, 0]]);
+    // Más que los TAGs del alta: 400 en vista previa y ticket, sin crear al titular ni el ticket.
+    const titulares = await cuenta('titulares');
+    const tickets = await cuenta('tickets');
+    const exceso = nuevo('8710000332', 1, { portaTagNuevo: 2 });
+    for (const r of [await previa('caja.norte', exceso), await cobrar('caja.norte', exceso, PROV, 'ppt-exceso-nuevo')]) {
+      expect([r.status, r.body.codigo, campo(r)]).toEqual([400, 'VALIDACION', ['extras.portaTagNuevo']]);
+    }
+    expect([await cuenta('titulares'), await cuenta('tickets')]).toEqual([titulares, tickets]);
+    // Sin promo se cobra completo y en un solo renglón.
+    await promo(false);
+    const sin = await previa('caja.norte', nuevo('8710000333', 1, { portaTagNuevo: 1 }));
+    expect([sin.body.totalCentavos, portas(sin), sin.body.portaTagGratis]).toEqual([PROV + PORTA, [[1, PORTA, PORTA, 0]], false]);
+    await promo(true);
+  });
+
   describe('regaladosMes: las piezas regaladas en el mes en curso de la privada', () => {
-    /** Pone `creado_en` de un ticket en la hora local de la privada (AAAA-MM-DD HH:MM); el trigger de inmutabilidad se salta con replica. */
-    const fechar = async (id: string, local: string) => {
-      await db.query("SET session_replication_role = 'replica'");
-      try {
-        await db.query('UPDATE tickets SET creado_en = ($2::timestamp AT TIME ZONE $3) WHERE id = $1', [id, local, ZONA]);
-      } finally {
-        await db.query("SET session_replication_role = 'origin'");
-      }
-    };
 
     it('borde de mes en la zona de la privada: 23:59 del día 30 no cuenta, 00:00 del 1 sí, 23:59 del 31 sí y 00:00 del 1 siguiente no; el anulado deja de contar', async () => {
       // Todo lo anterior queda fuera del mes: se manda a noviembre para medir solo lo de esta prueba.
@@ -313,16 +351,16 @@ describe('promo Porta TAG gratis (spec 033)', () => {
 
     it('solo cuenta el regalo: un porta TAG cobrado (aunque lleve descuento), el de una tarifa en $0 y un ticket sin porta TAG no suman; un ticket con descuento sí suma su regalo', async () => {
       const antes = (await regalados()) as number;
-      await creado('caja.norte', altaDe(1, { portaTag: 1 }), UNO + PORTA);
-      await creado('caja.norte', altaDe(1, { portaTag: 1 }, { descuento: { alcance: 'total', montoCentavos: 1000, motivo: 'cortesía de prueba sintética' } }), UNO + PORTA - 1000);
-      await creado('caja.norte', altaDe(1), UNO);
+      await enDiciembre(altaDe(1, { portaTag: 1 }), UNO + PORTA);
+      await enDiciembre(altaDe(1, { portaTag: 1 }, { descuento: { alcance: 'total', montoCentavos: 1000, motivo: 'cortesía de prueba sintética' } }), UNO + PORTA - 1000);
+      await enDiciembre(altaDe(1), UNO);
       expect(await regalados()).toBe(antes);
       // Un ticket con descuento y regalo: el regalo cuenta, el descuento no lo confunde.
-      await creado('caja.norte', altaDe(2, { portaTagNuevo: 2, portaTag: 1 }, { descuento: { alcance: 'total', montoCentavos: 500, motivo: 'cortesía de prueba sintética' } }), 2 * UNO + PORTA - 500);
+      await enDiciembre(altaDe(2, { portaTagNuevo: 2, portaTag: 1 }, { descuento: { alcance: 'total', montoCentavos: 500, motivo: 'cortesía de prueba sintética' } }), 2 * UNO + PORTA - 500);
       expect(await regalados()).toBe(antes + 2);
       // Tarifa del porta TAG en $0: sale en $0 y no es regalo (no hay precio que regalar).
       await db.query("UPDATE tarifas SET porta_tag = 0 WHERE privada_id = $1", [norte()]);
-      const cero = await creado('caja.norte', altaDe(1, { portaTagNuevo: 1 }), UNO);
+      const cero = await enDiciembre(altaDe(1, { portaTagNuevo: 1 }), UNO);
       expect(portas({ body: cero })).toEqual([[1, 0, 0, 0]]);
       expect(await regalados()).toBe(antes + 2);
       await db.query("UPDATE tarifas SET porta_tag = $2 WHERE privada_id = $1", [norte(), PORTA]);
