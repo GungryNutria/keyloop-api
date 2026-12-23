@@ -12,12 +12,13 @@ import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { portaTagGratisVigente } from '../promos/promos.service';
 import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
 import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, InicializacionCasasDto, MetodoPago } from './configuracion.dto';
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 
-type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'inicializacionCasas' | 'recordatoriosDisponibles'>;
+type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'inicializacionCasas' | 'recordatoriosDisponibles' | 'portaTagGratis'>;
 const vista = (p: Privada): Base => ({
   privadaId: p.id,
   nombre: p.nombre,
@@ -69,6 +70,8 @@ export class ConfiguracionService {
       periodoEnCurso: periodoDe(hoy, p.diaInicioPeriodo),
       corteDelPeriodo: corteDelPeriodo(hoy, p.diaInicioPeriodo, p.diasParaPagar),
       recordatoriosDisponibles: this.config.recordatorios.modo !== 'apagado',
+      // Spec 033: la cajera no lee `GET /promos` (es del administrador); se entera por aquí.
+      portaTagGratis: await portaTagGratisVigente(m, p.id, hoy),
     };
   }
 

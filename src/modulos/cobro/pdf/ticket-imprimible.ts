@@ -247,14 +247,20 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   }
   if (ciclos.length > 0) importe('Ciclo escolar', suma(ciclos));
   if (e.ajusteCentavos > 0) importe('Otros o anterior', e.ajusteCentavos);
-  const extra = (tipo: string, etiqueta: string) => {
-    const rs = e.renglones.filter((r) => r.tipo === tipo);
+  const extra = (tipo: string, etiqueta: string, filtro: (r: RenglonVistaDto) => boolean = () => true) => {
+    const rs = e.renglones.filter((r) => r.tipo === tipo && filtro(r));
     if (rs.length === 0) return;
     const cantidad = rs.reduce((s, r) => s + r.cantidad, 0);
     importe(cantidad > 1 ? `${etiqueta} x${cantidad}` : etiqueta, suma(rs));
   };
   extra('nuevo_tag', 'TAG nuevo');
-  extra('porta_tag', 'Porta tag');
+  // Spec 033: el porta TAG regalado (renglón con precio de tarifa e importe 0) va en su propia línea, antes del suelto; el PDF lo lee del
+  // renglón guardado, así que no cambia si la promo se apaga después.
+  const portas = e.renglones.filter((r) => r.tipo === 'porta_tag');
+  const regalados = portas.filter((r) => r.cantidadRegalo > 0);
+  const regaladas = regalados.reduce((s, r) => s + r.cantidadRegalo, 0);
+  if (regaladas > 0) importe(regaladas > 1 ? `Porta tag x${regaladas} (promo)` : 'Porta tag (promo)', suma(regalados));
+  extra('porta_tag', 'Porta tag', (r) => r.cantidadRegalo === 0);
   extra('reposicion', 'Reposición');
   if (e.descuentoCentavos > 0) importe('Descuento', e.descuentoCentavos, '-');
   if (e.ivaCentavos > 0) {

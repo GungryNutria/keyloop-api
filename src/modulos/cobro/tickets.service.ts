@@ -6,7 +6,7 @@ import { hoyEnZona } from '../../comun/hoy';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
 import { puede } from '../../core/matriz';
-import { mesesDeRegalo } from '../../core/promos';
+import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
@@ -59,7 +59,10 @@ export class TicketsService {
     const lineas = [...renglones].sort((a, b) => {
       const ea = ORDEN_EXTRA.indexOf(a.tipo);
       const eb = ORDEN_EXTRA.indexOf(b.tipo);
-      if (ea >= 0 || eb >= 0) return ea - eb;
+      if (ea >= 0 || eb >= 0) {
+        // Spec 033: dos renglones `porta_tag` empatan por tipo y su orden no es estable: el regalado primero, como en la vista previa.
+        return ea - eb || Number(piezasDeRegalo(b) > 0) - Number(piezasDeRegalo(a) > 0);
+      }
       return (numero(a.tagId) ?? '').localeCompare(numero(b.tagId) ?? '') || (a.desdeMes ?? '').localeCompare(b.desdeMes ?? '');
     });
     const vista: RenglonVistaDto[] = lineas.map((r) => ({
@@ -72,6 +75,7 @@ export class TicketsService {
       mesesCubiertos: r.mesesCubiertos,
       mesesCobrados: r.mesesCobrados,
       mesesRegalo: mesesDeRegalo(r),
+      cantidadRegalo: piezasDeRegalo(r),
       vigenteHasta: r.vigenteHasta,
       cantidad: r.cantidad,
       precioUnitarioCentavos: r.precioUnitarioCentavos,
