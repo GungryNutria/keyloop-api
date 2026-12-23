@@ -5,7 +5,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
-import { AltaDelTicket, verificarAltasConServicio } from '../../core/tag-nuevo-un-mes';
+import { AltaDelTicket, ServicioDeAlta, verificarAltasConServicio, verificarDescuentoSobreServicio } from '../../core/tag-nuevo-un-mes';
 import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../core/casa';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
@@ -448,7 +448,8 @@ export class CobroService {
   /**
    * Spec 032 (R1): cada TAG que da de alta el ticket (a un titular existente o dentro del alta de un titular nuevo) lleva al menos un
    * mes de servicio suyo (mensualidad, anualidad o ciclo); si no, 422 `TAG_NUEVO_SIN_MES`. Lee los renglones ya calculados. La
-   * reposición no es un alta y no pasa por aquí. También en la vista previa; va después del candado de la 026.
+   * reposición no es un alta y no pasa por aquí. También en la vista previa; va después del candado de la 026. R5: el descuento libre
+   * tampoco deja en $0 ese servicio (`DESCUENTO_TAG_NUEVO_EN_CERO`).
    */
   private candadoUnMes(calc: TicketCalculado, r: Resuelto): void {
     const altas = r.altas.map((a): AltaDelTicket => {
@@ -463,6 +464,17 @@ export class CobroService {
       };
     });
     verificarAltasConServicio(altas, r.ctx.tarifa);
+    // Spec 032 (R5): el descuento libre no deja en $0 el servicio de un TAG nuevo (mide con los mismos montos del ticket).
+    const esServicio = (t: string): boolean => t === 'mensual' || t === 'anual' || t === 'ciclo';
+    const d = r.borrador.descuento;
+    const servicios = r.altas.map((a): ServicioDeAlta => ({
+      indice: a.indice,
+      numero: a.numero,
+      servicioCentavos: calc.renglones.filter((l) => l.tagId === a.ref && esServicio(l.tipo)).reduce((s, l) => s + l.importeCentavos, 0),
+      descuentoCentavos: d?.alcance === 'tags' ? d.porTag.filter((x) => x.tagId === a.ref).reduce((s, x) => s + x.centavos, 0) : 0,
+    }));
+    const servicioTotal = calc.renglones.filter((l) => esServicio(l.tipo) || l.tipo === 'cuota_unidad').reduce((s, l) => s + l.importeCentavos, 0) + calc.ajusteCentavos;
+    verificarDescuentoSobreServicio(servicios, d?.alcance === 'total' ? { descuentoCentavos: calc.descuentoCentavos, servicioTotalCentavos: servicioTotal } : null);
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */

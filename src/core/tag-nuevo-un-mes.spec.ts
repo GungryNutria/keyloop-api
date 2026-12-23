@@ -1,6 +1,6 @@
 import { ErrorNegocio } from './errores';
 import { Tarifa } from './precios';
-import { AltaDelTicket, altaExentaDeServicio, precioDeServicio, verificarAltasConServicio } from './tag-nuevo-un-mes';
+import { AltaDelTicket, altaExentaDeServicio, precioDeServicio, ServicioDeAlta, verificarAltasConServicio, verificarDescuentoSobreServicio } from './tag-nuevo-un-mes';
 
 /** Spec 032: el alta de un TAG nuevo lleva al menos un mes de servicio en el mismo ticket (R1 a R4). */
 describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
@@ -67,5 +67,48 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
     expect(precioDeServicio(TARIFA, 'escolar')).toBe(20000);
     expect(precioDeServicio(TARIFA, 'residente')).toBe(9000);
     expect(precioDeServicio(TARIFA, 'visita_programada')).toBeNull();
+  });
+
+  /** R5: el descuento libre no deja en $0 el servicio del TAG nuevo. */
+  describe('descuento sobre el servicio del TAG nuevo (R5)', () => {
+    const servicio = (extra: Partial<ServicioDeAlta> = {}): ServicioDeAlta => ({ indice: 0, numero: '10000888', servicioCentavos: 9000, descuentoCentavos: 0, ...extra });
+    const rechazo5 = (altas: ServicioDeAlta[], total: { descuentoCentavos: number; servicioTotalCentavos: number } | null = null): ErrorNegocio | null => {
+      try {
+        verificarDescuentoSobreServicio(altas, total);
+        return null;
+      } catch (e) {
+        if (e instanceof ErrorNegocio) return e;
+        throw e;
+      }
+    };
+
+    it('por TAG: un descuento igual al servicio lo deja en $0 y se rechaza con el máximo permitido; uno parcial pasa', () => {
+      const e = rechazo5([servicio({ descuentoCentavos: 9000 })]);
+      expect(e?.codigo).toBe('DESCUENTO_TAG_NUEVO_EN_CERO');
+      expect(e?.message).toBe('El descuento deja en $0 el servicio de un TAG nuevo (TAG 10000888): el TAG nuevo debe pagar al menos una parte de su mes. Para continuar, baja el descuento de ese TAG (TAG 10000888: $89.99 como máximo).');
+      expect(e?.detalles).toEqual({ tags: [{ tagIndiceAlta: 0, numero: '10000888', servicioCentavos: 9000, maximoDescuentoCentavos: 8999 }] });
+      expect(rechazo5([servicio({ descuentoCentavos: 8999 })])).toBeNull();
+      expect(rechazo5([servicio()])).toBeNull();
+    });
+
+    it('por TAG con dos nuevos: solo se señala el que queda en $0', () => {
+      const e = rechazo5([servicio({ descuentoCentavos: 9000 }), servicio({ indice: 1, numero: null, descuentoCentavos: 4000 })]);
+      expect(e?.detalles).toEqual({ tags: [{ tagIndiceAlta: 0, numero: '10000888', servicioCentavos: 9000, maximoDescuentoCentavos: 8999 }] });
+      const dos = rechazo5([servicio({ descuentoCentavos: 9000 }), servicio({ indice: 1, numero: null, descuentoCentavos: 9000 })]);
+      expect(dos?.message).toContain('(TAG 10000888, TAG nuevo 2)');
+    });
+
+    it('total: solo se rechaza si el descuento absorbe todo el servicio del ticket (todo queda en $0), con el máximo', () => {
+      const e = rechazo5([servicio()], { descuentoCentavos: 18000, servicioTotalCentavos: 18000 });
+      expect(e?.codigo).toBe('DESCUENTO_TAG_NUEVO_EN_CERO');
+      expect(e?.message).toContain('baja el descuento a $179.99 como máximo');
+      expect(e?.detalles).toEqual({ tags: [{ tagIndiceAlta: 0, numero: '10000888', servicioCentavos: 9000, maximoDescuentoCentavos: 17999 }] });
+      expect(rechazo5([servicio()], { descuentoCentavos: 17999, servicioTotalCentavos: 18000 })).toBeNull();
+    });
+
+    it('un TAG nuevo sin servicio (exento) no cuenta, y sin altas no hay nada que verificar', () => {
+      expect(rechazo5([servicio({ servicioCentavos: 0 })], { descuentoCentavos: 5000, servicioTotalCentavos: 0 })).toBeNull();
+      expect(rechazo5([], { descuentoCentavos: 5000, servicioTotalCentavos: 5000 })).toBeNull();
+    });
   });
 });

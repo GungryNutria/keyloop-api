@@ -155,6 +155,56 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
     await pagado('10000002', '2026-11');
   });
 
+  it('R5: ningún descuento deja en $0 el servicio del TAG nuevo (por TAG y total), en vista previa y ticket, para todos los roles y sin efectos al rechazar; uno parcial pasa', async () => {
+    const MOTIVO = 'cortesía de prueba sintética';
+    const porTag = (...montos: number[]) => ({ alcance: 'tags', tags: montos.map((montoCentavos, i) => ({ tagIndiceAlta: i, montoCentavos })), motivo: MOTIVO });
+    const total = (montoCentavos: number) => ({ alcance: 'total', montoCentavos, motivo: MOTIVO });
+    const solicitudes = async () => (await db.query("SELECT count(*)::int AS n FROM solicitudes WHERE tipo = 'descuento_libre'")).rows[0].n;
+    const antesT = await tickets();
+    const antesS = await solicitudes();
+    const cero = (r: { status: number; body: { codigo?: string; detalles?: unknown } }) => [r.status, r.body.codigo];
+    const EN_CERO = [422, 'DESCUENTO_TAG_NUEVO_EN_CERO'];
+
+    // Por TAG: igual al servicio.
+    for (const u of ['caja.norte', 'super.norte', 'admin.demo']) {
+      const b = { ...conMes('10000840'), descuento: porTag(MES) };
+      const p = await previa(u, b);
+      expect([u, ...cero(p)]).toEqual([u, ...EN_CERO]);
+      expect(p.body.mensaje).toContain('baja el descuento de ese TAG (TAG 10000840: $89.99 como máximo)');
+      expect(p.body.detalles).toEqual({ tags: [{ tagIndiceAlta: 0, numero: '10000840', servicioCentavos: MES, maximoDescuentoCentavos: MES - 1 }] });
+      expect([u, ...cero(await cobrar(u, b, PLASTICO, `r5-tag-${u}`))]).toEqual([u, ...EN_CERO]);
+    }
+    // Total: absorbe todo el servicio del ticket (el plástico sigue pagando, así que el total es positivo y el tope de la 006 no lo ataja).
+    for (const u of ['caja.norte', 'super.norte', 'admin.demo']) {
+      const b = { ...conMes('10000840'), descuento: total(MES) };
+      const p = await previa(u, b);
+      expect([u, ...cero(p)]).toEqual([u, ...EN_CERO]);
+      expect(p.body.detalles).toEqual({ tags: [{ tagIndiceAlta: 0, numero: '10000840', servicioCentavos: MES, maximoDescuentoCentavos: MES - 1 }] });
+      expect([u, ...cero(await cobrar(u, b, PLASTICO, `r5-total-${u}`))]).toEqual([u, ...EN_CERO]);
+    }
+    // Sin efectos: ni TAG, ni ticket, ni solicitud de descuento.
+    expect([await existe('10000840'), await tickets(), await solicitudes()]).toEqual([false, antesT, antesS]);
+
+    // Dos TAGs nuevos con descuento por TAG: solo el primero queda en $0 y solo él se señala.
+    const dos = { titularId: maria(), alta: { tags: [{ numero: '10000841' }, { numero: '10000842' }] }, renglones: [0, 1].map((i) => ({ tagIndiceAlta: i, esquema: 'mensual', meses: 1 })), extras: { nuevoTag: 2 }, descuento: porTag(MES, 3000) };
+    const d = await previa('caja.norte', dos);
+    expect([...cero(d), d.body.detalles]).toEqual([...EN_CERO, { tags: [{ tagIndiceAlta: 0, numero: '10000841', servicioCentavos: MES, maximoDescuentoCentavos: MES - 1 }] }]);
+    expect((await previa('caja.norte', { ...dos, descuento: porTag(MES - 1, 3000) })).status).toBe(200);
+
+    // Descuento parcial: pasa en la vista previa y en el ticket.
+    const parcial = { ...conMes('10000843'), descuento: porTag(MES - 1) };
+    const p = await previa('caja.norte', parcial);
+    expect([p.status, p.body.descuentoCentavos, p.body.totalCentavos]).toEqual([200, MES - 1, PLASTICO + 1]);
+    expect((await cobrar('caja.norte', parcial, PLASTICO + 1, 'r5-parcial-tag')).status).toBe(201);
+    const parcialTotal = { ...conMes('10000844'), descuento: total(MES - 1) };
+    expect((await cobrar('caja.norte', parcialTotal, PLASTICO + 1, 'r5-parcial-total')).status).toBe(201);
+
+    // Un TAG que ya existe sí puede ir a $0 por descuento (la R5 es solo del TAG nuevo).
+    const existente = { ...conMes('10000845'), renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }, { tagId: tag('10000001'), esquema: 'mensual', meses: 1 }], descuento: { alcance: 'tags', tags: [{ tagId: tag('10000001'), montoCentavos: MES }], motivo: MOTIVO } };
+    const x = await previa('caja.norte', existente);
+    expect([x.status, x.body.descuentoCentavos]).toEqual([200, MES]);
+  });
+
   it('no toca lo que ya existe: cobrar sin alta (un mes suelto) sigue igual', async () => {
     const r = await previa('caja.norte', { titularId: maria(), renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }] });
     expect(r.status).toBe(200);

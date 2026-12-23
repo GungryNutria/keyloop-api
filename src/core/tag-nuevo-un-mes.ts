@@ -49,3 +49,48 @@ export function verificarAltasConServicio(altas: readonly AltaDelTicket[], tarif
     { tags: faltan.map((a) => ({ tagIndiceAlta: a.indice, numero: a.numero })) },
   );
 }
+
+/** Lo que el ticket cobra de servicio a un TAG nuevo y cuánto de eso le descuenta el descuento libre por TAG. */
+export interface ServicioDeAlta {
+  indice: number;
+  numero: string | null;
+  /** Suma de sus renglones de mensualidad, anualidad o ciclo (antes de descuento). 0 si no lleva (exento o sin servicio). */
+  servicioCentavos: Centavos;
+  /** Descuento por TAG (alcance `tags`) que recibe este TAG; 0 con alcance `total` o sin descuento. */
+  descuentoCentavos: Centavos;
+}
+
+const pesos = (c: Centavos): string => `$${(c / 100).toFixed(2)}`;
+
+/**
+ * R5: ningún descuento deja en $0 el servicio de un TAG nuevo; uno parcial sí. Dos formas de llegar a $0 que no son ambiguas:
+ * (a) alcance `tags`: el descuento de ese TAG iguala su servicio; (b) alcance `total` que absorbe todo lo que el ticket cobra de
+ * servicio (`servicioTotalCentavos` = mensualidades + cuota + ajuste): ahí todo servicio queda en $0, el del TAG nuevo también.
+ * Con alcance `total` que deja algo, el descuento no se reparte entre TAGs (se resta del subtotal junto), así que no se mide por TAG.
+ * 422 `DESCUENTO_TAG_NUEVO_EN_CERO`: distinto de `TAG_NUEVO_SIN_MES` porque el remedio es otro (bajar el descuento, no agregar un mes).
+ */
+export function verificarDescuentoSobreServicio(
+  altas: readonly ServicioDeAlta[],
+  total: { descuentoCentavos: Centavos; servicioTotalCentavos: Centavos } | null,
+): void {
+  const conServicio = altas.filter((a) => a.servicioCentavos > 0);
+  const enCero = conServicio.filter((a) => a.descuentoCentavos >= a.servicioCentavos || (total !== null && total.descuentoCentavos >= total.servicioTotalCentavos));
+  if (enCero.length === 0) return;
+  const quien = (a: ServicioDeAlta): string => (a.numero ? `TAG ${a.numero}` : `TAG nuevo ${a.indice + 1}`);
+  const porTotal = total !== null && total.descuentoCentavos >= total.servicioTotalCentavos;
+  const consejo = porTotal
+    ? `baja el descuento a ${pesos(total.servicioTotalCentavos - 1)} como máximo`
+    : `baja el descuento de ${enCero.length === 1 ? 'ese TAG' : 'esos TAGs'} (${enCero.map((a) => `${quien(a)}: ${pesos(a.servicioCentavos - 1)} como máximo`).join('; ')})`;
+  throw new ErrorNegocio(
+    'DESCUENTO_TAG_NUEVO_EN_CERO',
+    `El descuento deja en $0 el servicio de un TAG nuevo (${enCero.map(quien).join(', ')}): el TAG nuevo debe pagar al menos una parte de su mes. Para continuar, ${consejo}.`,
+    {
+      tags: enCero.map((a) => ({
+        tagIndiceAlta: a.indice,
+        numero: a.numero,
+        servicioCentavos: a.servicioCentavos,
+        maximoDescuentoCentavos: porTotal ? (total as { servicioTotalCentavos: Centavos }).servicioTotalCentavos - 1 : a.servicioCentavos - 1,
+      })),
+    },
+  );
+}
