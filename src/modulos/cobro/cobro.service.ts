@@ -5,12 +5,13 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
+import { AltaDelTicket, ServicioDeAlta, verificarAltasConServicio, verificarDescuentoSobreServicio } from '../../core/tag-nuevo-un-mes';
 import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../core/casa';
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
-import { mesesDeRegalo } from '../../core/promos';
+import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
@@ -21,7 +22,7 @@ import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
-import { mesRegaloVigente } from '../promos/promos.service';
+import { mesRegaloVigente, portaTagGratisVigente } from '../promos/promos.service';
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
@@ -85,6 +86,8 @@ interface Resuelto {
   altasDeExistente: number;
   /** Spec 026: lo que cobra el titular (sus TAGs cobrables y su casa) con su estado de hoy; solo si hay altas de un titular existente. */
   vencibles: CuentaVencible[];
+  /** Spec 032: el TAG de cada posición de `alta.tags` (sin número válido en la vista previa: `null`), con su referencia en `tags`. */
+  altas: { ref: string; indice: number; numero: string | null }[];
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -136,6 +139,8 @@ export class CobroService {
         diasParaPagar: p.diasParaPagar,
         // Spec 024: manda la fecha del cobro (hoy en la zona de la privada). Si cambia entre la vista previa y el ticket, 409 TOTAL_CAMBIO.
         mesRegalo: await mesRegaloVigente(this.m, p.id, hoy),
+        // Spec 033: lo mismo con el porta TAG gratis. Si se apaga entre la vista previa y el ticket, el total sube: 409 TOTAL_CAMBIO.
+        portaTagGratis: await portaTagGratisVigente(this.m, p.id, hoy),
       },
     };
   }
@@ -246,6 +251,13 @@ export class CobroService {
     const cobradosNuevos = d.extras?.nuevoTag ?? 0;
     if (d.titularId ? cobradosNuevos !== alta.tags.length : cobradosNuevos > alta.tags.length) {
       throw new ErrorApi(400, 'TAG_NUEVO_SIN_NUMERO', 'Cada TAG nuevo necesita su número.', { campos: [{ campo: 'extras.nuevoTag', codigo: 'requerido', mensaje: 'Cada TAG nuevo necesita su número.' }] });
+    }
+    // Spec 033 (D-1): un porta TAG de TAG nuevo por cada TAG que da de alta el ticket, no más; una reposición no es un alta. Decide el
+    // servidor, con la promo o sin ella: el campo no abre un porta TAG sin cobro a quien no vende TAGs nuevos.
+    if ((d.extras?.portaTagNuevo ?? 0) > alta.tags.length) {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', {
+        campos: [{ campo: 'extras.portaTagNuevo', codigo: 'invalido', mensaje: 'Hay más porta tag de TAG nuevo que TAGs nuevos en el ticket.' }],
+      });
     }
     // Un número no se repite entre los TAGs nuevos y las reposiciones del mismo ticket, ni un TAG se repone dos veces.
     // En la vista previa, un número vacío o inválido es "todavía sin número": no se compara.
@@ -387,6 +399,8 @@ export class CobroService {
       extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
     }
     if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)));
+    // Spec 033: los dos van como extras `porta_tag`; el núcleo decide con la promo vigente cuál sale en $0 y cuál se cobra.
+    if (d.extras?.portaTagNuevo) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTagNuevo, deTagNuevo: true });
     if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });
 
     const descuento = this.descuentoLibre(d, refAlta, alta.tags.length);
@@ -402,7 +416,8 @@ export class CobroService {
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
     const reanudados = new Map(existentes.map((t) => [t.id, t.reanudadoPeriodo]));
     const vencibles = altasDeExistente > 0 ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles };
+    const altas = alta.tags.map((x, i) => ({ ref: refAlta(i), indice: i, numero: conNumero(x.numero) ? x.numero : null }));
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas };
   }
 
   /**
@@ -439,6 +454,38 @@ export class CobroService {
       return pagado ? { ...c, trasCobro: { pagadoHasta: pagado.pagadoHastaNuevo, estado: pagado.estadoNuevo } } : c;
     });
     verificarAltaSinVencidos(r.altasDeExistente, cuentas, { hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar });
+  }
+
+  /**
+   * Spec 032 (R1): cada TAG que da de alta el ticket (a un titular existente o dentro del alta de un titular nuevo) lleva al menos un
+   * mes de servicio suyo (mensualidad, anualidad o ciclo); si no, 422 `TAG_NUEVO_SIN_MES`. Lee los renglones ya calculados. La
+   * reposición no es un alta y no pasa por aquí. También en la vista previa; va después del candado de la 026. R5: el descuento libre
+   * tampoco deja en $0 ese servicio (`DESCUENTO_TAG_NUEVO_EN_CERO`).
+   */
+  private candadoUnMes(calc: TicketCalculado, r: Resuelto): void {
+    const altas = r.altas.map((a): AltaDelTicket => {
+      const tag = (r.tags.get(a.ref) as { tag: TagCobro }).tag;
+      return {
+        indice: a.indice,
+        numero: a.numero,
+        tipoTitular: tag.tipoTitular,
+        sinCobro: tag.sinCobro,
+        cubiertoPorCasa: tag.cubiertoPorCasa === true,
+        conServicio: calc.renglones.some((l) => l.tagId === a.ref && (l.tipo === 'mensual' || l.tipo === 'anual' || l.tipo === 'ciclo')),
+      };
+    });
+    verificarAltasConServicio(altas, r.ctx.tarifa);
+    // Spec 032 (R5): el descuento libre no deja en $0 el servicio de un TAG nuevo (mide con los mismos montos del ticket).
+    const esServicio = (t: string): boolean => t === 'mensual' || t === 'anual' || t === 'ciclo';
+    const d = r.borrador.descuento;
+    const servicios = r.altas.map((a): ServicioDeAlta => ({
+      indice: a.indice,
+      numero: a.numero,
+      servicioCentavos: calc.renglones.filter((l) => l.tagId === a.ref && esServicio(l.tipo)).reduce((s, l) => s + l.importeCentavos, 0),
+      descuentoCentavos: d?.alcance === 'tags' ? d.porTag.filter((x) => x.tagId === a.ref).reduce((s, x) => s + x.centavos, 0) : 0,
+    }));
+    const servicioTotal = calc.renglones.filter((l) => esServicio(l.tipo) || l.tipo === 'cuota_unidad').reduce((s, l) => s + l.importeCentavos, 0) + calc.ajusteCentavos;
+    verificarDescuentoSobreServicio(servicios, d?.alcance === 'total' ? { descuentoCentavos: calc.descuentoCentavos, servicioTotalCentavos: servicioTotal } : null);
   }
 
   /** El descuento del borrador para el núcleo (spec 006); los TAGs del alta se refieren por su posición. Los topes los aplica el núcleo. */
@@ -484,6 +531,7 @@ export class CobroService {
         mesesCubiertos: l.mesesCubiertos ?? null,
         mesesCobrados: l.mesesCobrados ?? null,
         mesesRegalo: mesesDeRegalo(l),
+        cantidadRegalo: piezasDeRegalo(l),
         vigenteHasta: l.vigenteHasta ?? null,
         cantidad: l.cantidad,
         precioUnitarioCentavos: l.precioUnitarioCentavos,
@@ -510,6 +558,7 @@ export class CobroService {
       ivaBp: calc.ivaBp,
       ivaCentavos: calc.ivaCentavos,
       totalCentavos: calc.totalCentavos,
+      portaTagGratis: r.ctx.portaTagGratis,
     };
   }
 
@@ -564,6 +613,7 @@ export class CobroService {
     const r = await this.resolver(d, false);
     const calc = this.calcular(r);
     this.candadoVencidos(calc, r);
+    this.candadoUnMes(calc, r);
     return this.vista(calc, r);
   }
 
@@ -583,6 +633,7 @@ export class CobroService {
     const r = await this.resolver(d, true);
     const calc = this.calcular(r);
     this.candadoVencidos(calc, r);
+    this.candadoUnMes(calc, r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
       throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: (await this.vista(calc, r)) as unknown as Record<string, unknown> } });
     }

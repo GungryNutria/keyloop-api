@@ -42,7 +42,15 @@ export class ExtrasDto {
   /** Cuántos TAGs nuevos se venden (concepto de venta). */
   @IsOptional() @IsInt() @Min(0) @Max(50) nuevoTag?: number;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ReposicionDto) reposicion?: ReposicionDto[];
+  /** Porta TAG suelto (o de una reposición): siempre se cobra, también con la promo `porta_tag_gratis` vigente. */
   @IsOptional() @IsInt() @Min(0) @Max(50) portaTag?: number;
+  /**
+   * Spec 033: porta TAG que acompaña a los TAGs nuevos del alta (uno por TAG, a lo más `alta.tags.length`; si se pasa, 400 `VALIDACION`
+   * en `extras.portaTagNuevo`, en la vista previa y en el ticket, con la promo vigente o no). Con la promo `porta_tag_gratis` vigente
+   * (la decide la API, no el cliente) sale en $0; sin ella se cobra a precio normal, junto con `portaTag` en un solo renglón.
+   * Opcional: la web anterior solo manda `portaTag`.
+   */
+  @IsOptional() @IsInt() @Min(0) @Max(50) portaTagNuevo?: number;
 }
 
 export class DescuentoTagDto {
@@ -125,6 +133,11 @@ export class RenglonVistaDto {
   mesesCobrados!: number | null;
   /** Spec 024: meses de regalo del renglón (cubiertos − cobrados en `anual`; 0 en los demás). La caja muestra "Promo: 1 mes de regalo". */
   mesesRegalo!: number;
+  /**
+   * Spec 033: piezas de porta TAG regaladas por el renglón (`piezasDeRegalo`: `porta_tag` con precio de tarifa > 0 e importe 0); 0 en los
+   * demás. Sale del renglón guardado, no de la promo de hoy.
+   */
+  cantidadRegalo!: number;
   vigenteHasta!: string | null;
   cantidad!: number;
   precioUnitarioCentavos!: number;
@@ -204,6 +217,11 @@ export class VistaPreviaDto {
   ivaBp!: number;
   ivaCentavos!: number;
   totalCentavos!: number;
+  /**
+   * Spec 033: solo en la vista previa (y en la vista nueva del 409 `TOTAL_CAMBIO`), no en el ticket: si el porta TAG gratis aplica hoy.
+   * Corrige a la caja cuando su configuración quedó vieja (la cajera no lee `GET /promos`).
+   */
+  portaTagGratis?: boolean;
 }
 
 /** Un TAG que este ticket dio de alta (003/REQ-24, REQ-26): ya queda activo. */

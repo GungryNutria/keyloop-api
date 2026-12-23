@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { ErrorApi } from '../../comun/error-api';
 import { normalizarTexto } from '../../core/unidad';
+import { demasiadasCeldas, demasiadasFilas, demasiadoCatalogo, HojaLeida, leerHojas, LIMITES, MAX_COLUMNAS } from './lector-xlsx';
 
 export type Hoja = 'Calles' | 'Titulares' | 'Vehiculos' | 'Tags' | 'Historial';
 
@@ -50,7 +51,10 @@ function leerCsv(contenido: string): string[][] {
   let campo = '';
   let fila: string[] = [];
   let entre = false;
-  const sep = (contenido.split('\n')[0] ?? '').split(';').length > (contenido.split('\n')[0] ?? '').split(',').length ? ';' : ',';
+  let celdas = 0;
+  const salto = contenido.indexOf('\n');
+  const primera = salto < 0 ? contenido : contenido.slice(0, salto);
+  const sep = primera.split(';').length > primera.split(',').length ? ';' : ',';
   for (let i = 0; i < contenido.length; i++) {
     const c = contenido[i];
     if (entre) {
@@ -58,11 +62,20 @@ function leerCsv(contenido: string): string[][] {
       else if (c === '"') entre = false;
       else campo += c;
     } else if (c === '"') entre = true;
-    else if (c === sep) { fila.push(campo.trim()); campo = ''; }
+    else if (c === sep) {
+      fila.push(campo.trim());
+      campo = '';
+      if (fila.length > MAX_COLUMNAS) throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'Una fila del CSV trae demasiadas columnas.');
+    }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && contenido[i + 1] === '\n') i++;
       fila.push(campo.trim());
-      if (fila.some((x) => x !== '')) lineas.push(fila);
+      if (fila.some((x) => x !== '')) {
+        lineas.push(fila);
+        celdas += fila.length;
+      }
+      if (lineas.length > LIMITES.filas) throw demasiadasFilas();
+      if (celdas > LIMITES.celdas) throw demasiadasCeldas();
       fila = [];
       campo = '';
     } else campo += c;
@@ -73,13 +86,24 @@ function leerCsv(contenido: string): string[][] {
 }
 
 function aFilas(hoja: Hoja, tabla: string[][]): FilaLeida[] {
-  const [cabecera, ...cuerpo] = tabla;
-  const columnas = cabecera.map(encabezado);
+  const columnas = Array.from(tabla[0], (x) => encabezado(x ?? ''));
   const faltan = PLANTILLA[hoja].obligatorias.filter((c) => !columnas.includes(c));
   if (faltan.length > 0) {
     throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `A la hoja ${hoja} le faltan columnas: ${faltan.join(', ')}.`, { campos: faltan.map((c) => ({ campo: `${hoja}.${c}`, codigo: 'falta', mensaje: 'Falta la columna.' })) });
   }
-  return cuerpo.map((celdas, i) => ({ hoja, fila: i + 2, v: { ...Object.fromEntries(PLANTILLA[hoja].columnas.map((c) => [c, ''])), ...Object.fromEntries(columnas.map((c, j) => [c, celdas[j] ?? ''])) } })).filter((f) => Object.values(f.v).some((x) => x !== ''));
+  // Si un encabezado se repite vale su última columna. Las que no son de la plantilla solo cuentan para saber si la fila trae algo.
+  const ultima = new Map(columnas.map((c, j) => [c, j]));
+  const vigente = columnas.map((c, j) => ultima.get(c) === j);
+  const posiciones = PLANTILLA[hoja].columnas.map((c) => [c, columnas.lastIndexOf(c)] as const);
+  const filas: FilaLeida[] = [];
+  for (let i = 1; i < tabla.length; i++) {
+    const celdas = tabla[i];
+    if (!celdas.some((x, j) => vigente[j] && x !== '')) continue;
+    const v: Record<string, string> = {};
+    for (const [c, j] of posiciones) v[c] = celdas[j] ?? '';
+    filas.push({ hoja, fila: i + 1, v });
+  }
+  return filas;
 }
 
 function hojaDeCsv(cabecera: string[], forzada?: string): Hoja {
@@ -96,6 +120,17 @@ function hojaDeCsv(cabecera: string[], forzada?: string): Hoja {
 
 /** Lee un `.xlsx` (todas las hojas de la plantilla que traiga) o un `.csv` (una sola hoja, por sus encabezados o por `hoja`). */
 export async function leerArchivo(datos: Buffer, nombre: string, hojaCsv?: string): Promise<FilaLeida[]> {
+  const filas = await leerFilas(datos, nombre, hojaCsv);
+  if (filas.reduce((n, f) => (f.hoja === 'Historial' ? n : n + 1), 0) > LIMITES.filasCatalogo) throw demasiadoCatalogo();
+  return filas;
+}
+
+function claseDe(nombre: string): 'catalogo' | 'historial' | null {
+  const hoja = HOJAS.find((h) => encabezado(nombre) === encabezado(h));
+  return hoja === undefined ? null : hoja === 'Historial' ? 'historial' : 'catalogo';
+}
+
+async function leerFilas(datos: Buffer, nombre: string, hojaCsv?: string): Promise<FilaLeida[]> {
   if (/\.csv$/i.test(nombre)) {
     const crudo = datos.toString('utf8');
     const tabla = leerCsv(crudo.charCodeAt(0) === 0xfeff ? crudo.slice(1) : crudo);
@@ -103,25 +138,21 @@ export async function leerArchivo(datos: Buffer, nombre: string, hojaCsv?: strin
     return aFilas(hojaDeCsv(tabla[0], hojaCsv), tabla);
   }
   if (!/\.xlsx$/i.test(nombre)) throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'El archivo debe ser .xlsx o .csv.');
-  const libro = new ExcelJS.Workbook();
+  let hojas: HojaLeida[];
   try {
-    await libro.xlsx.load(datos as unknown as ArrayBuffer);
-  } catch {
+    hojas = await leerHojas(datos, claseDe, texto);
+  } catch (e) {
+    if (e instanceof ErrorApi) throw e;
     throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'No se pudo leer el archivo de Excel.');
   }
   const filas: FilaLeida[] = [];
   for (const hoja of HOJAS) {
-    const ws = libro.worksheets.find((w) => encabezado(w.name) === encabezado(hoja));
-    if (!ws) continue;
-    const tabla: string[][] = [];
-    ws.eachRow({ includeEmpty: false }, (r) => tabla.push((r.values as ExcelJS.CellValue[]).slice(1).map(texto)));
-    // eachRow salta huecos: se rellena a la longitud del encabezado
-    const ancho = tabla[0]?.length ?? 0;
-    if (ancho === 0) continue;
+    const tabla = hojas.find((h) => encabezado(h.nombre) === encabezado(hoja))?.filas;
+    if (!tabla?.[0]?.length) continue;
     // Sin spread: con ~150k filas (hoja Historial, spec 015 AC-11) `push(...x)` agota la pila.
-    for (const f of aFilas(hoja, tabla.map((x) => Array.from({ length: ancho }, (_, i) => x[i] ?? '')))) filas.push(f);
+    for (const f of aFilas(hoja, tabla)) filas.push(f);
   }
-  if (filas.length === 0 && !libro.worksheets.some((w) => HOJAS.some((h) => encabezado(w.name) === encabezado(h)))) {
+  if (hojas.length === 0) {
     throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `El archivo no trae ninguna hoja de la plantilla (${HOJAS.join(', ')}).`);
   }
   return filas;

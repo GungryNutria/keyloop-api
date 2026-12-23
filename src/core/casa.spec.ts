@@ -15,6 +15,7 @@ const ctx: ContextoCobro = {
   diaInicio: 1,
   diasParaPagar: 0,
   mesRegalo: false,
+  portaTagGratis: false,
 };
 const cuota = (pagadoHasta: string | null, desde: string, meses: number): CuotaCasa => ({ casa: { unidadId: 'U', pagadoHasta }, desde, meses });
 const base = (b: Partial<BorradorTicket>): BorradorTicket => ({ renglones: [], metodo: 'efectivo', ...b });

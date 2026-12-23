@@ -1,6 +1,7 @@
 import { HOY, TARIFA_NORTE, tag } from '../../test/f1-core';
 import { ErrorNegocio } from './errores';
-import { BorradorTicket, calcularTicket, ContextoCobro, inicioAnualidad, mesesVencidos } from './ticket';
+import { piezasDeRegalo } from './promos';
+import { BorradorTicket, calcularTicket, ContextoCobro, inicioAnualidad, mesesVencidos, RenglonCalculado } from './ticket';
 
 const ctx: ContextoCobro = {
   tarifa: TARIFA_NORTE,
@@ -12,6 +13,7 @@ const ctx: ContextoCobro = {
   diaInicio: 1,
   diasParaPagar: 0,
   mesRegalo: false,
+  portaTagGratis: false,
 };
 const maria1 = tag('10000001', 'maria', 'residente', '2026-11');
 const maria2 = tag('10000002', 'maria', 'residente', '2026-09');
@@ -115,6 +117,23 @@ describe('ticket', () => {
     // Con sus vencidas: sigue a ellas (oct-nov + dic-26..nov-27); un hueco es ESQUEMA_INVALIDO.
     expect(anual(maria2, '2026-12', { desde: '2026-10', meses: 2 }).renglones.map((x) => [x.tipo, x.desdeMes, x.hastaMes])).toEqual([['mensual', '2026-10', '2026-11'], ['anual', '2026-12', '2027-11']]);
     expect(codigo(() => anual(maria1, '2027-02'))).toBe('ESQUEMA_INVALIDO');
+  });
+
+  it('spec 025, T-2 (follow-up): con el inicio congelado, la anualidad se valida por continuidad y no contra `hoy`: confirmar después del día de inicio no da ADEUDO_PENDIENTE', () => {
+    const enLinea: ContextoCobro = { ...ctx, metodosActivos: ['en_linea'], hoy: '2027-01-02' }; // el periodo en curso ya es enero
+    const calc = (t: typeof maria1, renglones: object[], c: ContextoCobro = enLinea) => calcularTicket({ metodo: 'en_linea', renglones: renglones as never }, c);
+    // Caso A: sin vencidas al crearse (pagado hasta nov, anual dic-26..nov-27); hoy ya cuenta dic como vencida.
+    const a = calc(maria1, [{ esquema: 'anual', tag: maria1, desde: '2026-12' }]);
+    expect(a.renglones.map((x) => [x.tipo, x.desdeMes, x.hastaMes])).toEqual([['anual', '2026-12', '2027-11']]);
+    // Caso B: con vencidas congeladas (oct-nov) y dic ya vencida hoy.
+    const b = calc(maria2, [{ esquema: 'mensual', tag: maria2, desde: '2026-10', meses: 2 }, { esquema: 'anual', tag: maria2, desde: '2026-12' }]);
+    expect(b.renglones.map((x) => [x.tipo, x.desdeMes, x.hastaMes])).toEqual([['mensual', '2026-10', '2026-11'], ['anual', '2026-12', '2027-11']]);
+    // Siguen vigentes las defensas de continuidad: un pago que cubrió algo (MES_YA_PAGADO) y un hueco (ESQUEMA_INVALIDO).
+    expect(codigo(() => calc(maria1, [{ esquema: 'anual', tag: tag('10000001', 'maria', 'residente', '2026-12'), desde: '2026-12' }]))).toBe('MES_YA_PAGADO');
+    expect(codigo(() => calc(maria1, [{ esquema: 'anual', tag: maria1, desde: '2027-01' }]))).toBe('ESQUEMA_INVALIDO');
+    expect(codigo(() => calc(maria2, [{ esquema: 'mensual', tag: maria2, desde: '2026-10', meses: 1 }, { esquema: 'anual', tag: maria2, desde: '2026-12' }]))).toBe('ESQUEMA_INVALIDO');
+    // Discriminante: sin el inicio congelado (la caja), la regla de siempre: ese mismo día, la anualidad sin sus vencidas es ADEUDO_PENDIENTE.
+    expect(codigo(() => calc(maria1, [{ esquema: 'anual', tag: maria1 }]))).toBe('ADEUDO_PENDIENTE');
   });
 
   it('spec 024: la promo solo toca el renglón anual; las mensualidades no cambian', () => {
@@ -429,6 +448,68 @@ describe('ticket', () => {
       expect(codigo(() => calcularTicket(base({ renglones: [anual, { ...mens, desde: '2026-10' }] }), ctx))).toBe('ESQUEMA_INVALIDO');
       const alCorriente = { esquema: 'mensual' as const, tag: maria1, desde: '2026-12', meses: 1 };
       expect(codigo(() => calcularTicket(base({ renglones: [{ esquema: 'anual', tag: maria1 }, alCorriente] }), ctx))).toBe('ESQUEMA_INVALIDO');
+    });
+  });
+
+  describe('spec 033: porta TAG gratis (D-1, D-2)', () => {
+    // TARIFA_NORTE: mes $90, TAG nuevo $200, porta TAG $30. Un TAG nuevo con su primer mes: 200 + 90 = $290 sin porta TAG.
+    const nuevo = tag('alta:0', 'nuevo', 'residente', null);
+    const nuevo2 = tag('alta:1', 'nuevo', 'residente', null);
+    const con = (extras: BorradorTicket['extras'], tags = [nuevo], c: Partial<ContextoCobro> = {}) =>
+      calcularTicket(
+        base({ renglones: tags.map((t) => ({ esquema: 'mensual' as const, tag: t, desde: '2026-12', meses: 1 })), extras: [{ tipo: 'nuevo_tag', cantidad: tags.length }, ...(extras ?? [])] }),
+        { ...ctx, ...c },
+      );
+    const portas = (t: ReturnType<typeof con>) => t.renglones.filter((r) => r.tipo === 'porta_tag').map((r) => [r.cantidad, r.precioUnitarioCentavos, r.importeCentavos]);
+
+    it('AC-1: sin promo, el del TAG nuevo y el suelto se cobran completos y en un solo renglón, igual que antes', () => {
+      const viejo = con([{ tipo: 'porta_tag', cantidad: 1 }]);
+      const nuevoCampo = con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }]);
+      expect([viejo.totalCentavos, portas(viejo)]).toEqual([32000, [[1, 3000, 3000]]]);
+      expect(nuevoCampo).toEqual(viejo);
+      expect(portas(con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }, { tipo: 'porta_tag', cantidad: 2 }]))).toEqual([[3, 3000, 9000]]);
+    });
+
+    it('AC-2: con la promo, el del TAG nuevo sale en $0 con el precio de tarifa', () => {
+      const t = con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }], [nuevo], { portaTagGratis: true });
+      expect([t.totalCentavos, t.extrasCentavos, portas(t)]).toEqual([29000, 20000, [[1, 3000, 0]]]);
+    });
+
+    it('AC-3: dos TAGs nuevos y un suelto: el regalado primero ($0) y el suelto después ($30); suma 61000 con los dos meses', () => {
+      const t = con([{ tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }, { tipo: 'porta_tag', cantidad: 1 }], [nuevo, nuevo2], { portaTagGratis: true });
+      expect([t.totalCentavos, portas(t)]).toEqual([61000, [[2, 3000, 0], [1, 3000, 3000]]]);
+      // El orden de los extras en el borrador no cambia el del resultado: el regalado va primero.
+      const alReves = con([{ tipo: 'porta_tag', cantidad: 1 }, { tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }], [nuevo, nuevo2], { portaTagGratis: true });
+      expect(portas(alReves)).toEqual([[2, 3000, 0], [1, 3000, 3000]]);
+    });
+
+    it('AC-5: el suelto jamás sale gratis, con la promo vigente y sin portaTagNuevo', () => {
+      const t = con([{ tipo: 'porta_tag', cantidad: 3 }], [nuevo], { portaTagGratis: true });
+      expect([t.totalCentavos, portas(t)]).toEqual([38000, [[3, 3000, 9000]]]);
+    });
+
+    it('la tarifa del porta TAG en $0 no abre un renglón aparte: sale en $0 como siempre y no es regalo', () => {
+      const t = con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }], [nuevo], { portaTagGratis: true, tarifa: { ...TARIFA_NORTE, portaTag: 0 } });
+      expect(portas(t)).toEqual([[1, 0, 0]]);
+      expect(piezasDeRegalo(t.renglones.find((r) => r.tipo === 'porta_tag') as RenglonCalculado)).toBe(0);
+    });
+
+    it('las piezas de regalo salen del renglón: solo el regalado cuenta', () => {
+      const t = con([{ tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }, { tipo: 'porta_tag', cantidad: 1 }], [nuevo, nuevo2], { portaTagGratis: true });
+      expect(t.renglones.filter((r) => r.tipo === 'porta_tag').map(piezasDeRegalo)).toEqual([2, 0]);
+    });
+
+    it('el descuento libre se combina: el tope baja porque el porta TAG gratis suma $0 (AC-10 en el núcleo)', () => {
+      const extras: BorradorTicket['extras'] = [{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }];
+      const d = (centavos: number) => base({ renglones: [{ esquema: 'mensual', tag: nuevo, desde: '2026-12', meses: 1 }], extras: [{ tipo: 'nuevo_tag', cantidad: 1 }, ...extras], descuento: { alcance: 'total', centavos, motivo: 'cortesía' } });
+      // Con la promo el tope es 29000 - 1; sin ella, 32000 - 1.
+      expect(calcularTicket(d(28999), { ...ctx, portaTagGratis: true }).totalCentavos).toBe(1);
+      expect(codigo(() => calcularTicket(d(29000), { ...ctx, portaTagGratis: true }))).toBe('DESCUENTO_EXCEDE');
+      expect(calcularTicket(d(29000), ctx).totalCentavos).toBe(3000);
+    });
+
+    it('solo el porta TAG gratis: total en cero, TOTAL_NO_POSITIVO', () => {
+      expect(codigo(() => calcularTicket(base({ extras: [{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }] }), { ...ctx, portaTagGratis: true }))).toBe('TOTAL_NO_POSITIVO');
     });
   });
 });

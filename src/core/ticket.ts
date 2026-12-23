@@ -61,6 +61,12 @@ export interface Extra {
   tipo: TipoExtra;
   cantidad: number;
   tagId?: string;
+  /**
+   * Spec 033: solo en `porta_tag`: el porta TAG que acompaña a un TAG nuevo del ticket (`extras.portaTagNuevo`). Con la promo
+   * `porta_tag_gratis` vigente va en $0 (importe 0, precio de tarifa); el suelto (sin esta marca) nunca. Sin promo se cobra completo y
+   * se junta con el suelto en un solo renglón.
+   */
+  deTagNuevo?: boolean;
 }
 
 /**
@@ -98,6 +104,8 @@ export interface ContextoCobro {
   diasParaPagar: number;
   /** Spec 024: la promo del mes de regalo de la privada aplica en `hoy` (`promoVigente`). */
   mesRegalo: boolean;
+  /** Spec 033: la promo del porta TAG gratis de la privada aplica en `hoy` (`promoVigente`); decide la API, nunca el cliente. */
+  portaTagGratis: boolean;
 }
 
 export interface RenglonCalculado {
@@ -311,11 +319,20 @@ function cobrarTag(renglones: RenglonCobro[], ctx: ContextoCobro, borrador: Borr
 
   if (!anual) return [renglones[0].esquema === 'ciclo' ? cobrarCiclo(renglones[0], ctx.tarifa, ctx) : cobrarMensual(renglones[0] as Extract<RenglonCobro, { esquema: 'mensual' }>, ctx.tarifa)];
 
-  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
-  const detalles = { tagId: tag.tagId, ...(vencidos ?? {}) };
   if (tag.tipoTitular !== 'residente') {
     throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La anualidad aplica solo a residentes.', { tagId: tag.tagId });
   }
+  // Spec 025, T-2 (follow-up del review #102): con el inicio congelado (el pago en línea fijó `desde` al crearse) no se mide lo vencido
+  // contra `hoy`: si el pago se confirma después del día de inicio del periodo, `hoy` ya cuenta un mes más y la misma transferencia daría
+  // ADEUDO_PENDIENTE. Basta la continuidad contra lo pagado: las vencidas congeladas arrancan en el siguiente al pagado hasta
+  // (`cobrarMensual`) y la anualidad sigue a ellas o al pagado hasta (`cobrarAnual`); si otro pago cubrió algo, MES_YA_PAGADO, y un hueco
+  // es ESQUEMA_INVALIDO. La caja nunca congela (el servicio solo pasa `desde` con `en_linea`), así que su regla no cambia.
+  if (anual.desde !== undefined) {
+    const previa = mensual ? cobrarMensual(mensual, ctx.tarifa) : null;
+    return [...(previa ? [previa] : []), cobrarAnual(anual as Extract<RenglonCobro, { esquema: 'anual' }>, ctx.tarifa, ctx, borrador, previa?.hastaMes ?? null)];
+  }
+  const vencidos = mesesVencidos(tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
+  const detalles = { tagId: tag.tagId, ...(vencidos ?? {}) };
   if (vencidos && (!mensual || mensual.meses < vencidos.meses)) {
     throw new ErrorNegocio('ADEUDO_PENDIENTE', 'La anualidad lleva primero los meses vencidos.', detalles);
   }
@@ -328,6 +345,31 @@ function cobrarTag(renglones: RenglonCobro[], ctx: ContextoCobro, borrador: Borr
 
 function precioExtra(tarifa: Tarifa, tipo: TipoExtra): Centavos {
   return tipo === 'nuevo_tag' ? tarifa.nuevoTag : tipo === 'reposicion' ? tarifa.reposicion : tarifa.portaTag;
+}
+
+const lineaExtra = (e: Extra, precio: Centavos, cantidad: number, importe = precio * cantidad): RenglonCalculado => ({
+  tipo: e.tipo,
+  tagId: e.tagId,
+  cantidad,
+  precioUnitarioCentavos: precio,
+  importeCentavos: importe,
+  pagadoHastaAnterior: null,
+});
+
+/**
+ * Renglones de porta TAG (spec 033, D-1/D-2). Con la promo vigente y precio de tarifa mayor a cero, los que acompañan a un TAG nuevo
+ * (`deTagNuevo`) salen en un renglón con el precio de tarifa y el importe en 0, primero, y el suelto en el suyo, a precio normal:
+ * el suelto jamás sale gratis. Sin promo (o con la tarifa en $0, donde no hay nada que regalar) todo va junto en un solo renglón, como
+ * antes de la 033.
+ */
+function lineasPortaTag(extras: Extra[], precio: Centavos, promo: boolean): RenglonCalculado[] {
+  const portas = extras.filter((e) => e.tipo === 'porta_tag');
+  if (portas.length === 0) return [];
+  const deTag = portas.filter((e) => e.deTagNuevo).reduce((s, e) => s + e.cantidad, 0);
+  const sueltos = portas.filter((e) => !e.deTagNuevo).reduce((s, e) => s + e.cantidad, 0);
+  const base = portas[0];
+  if (!promo || precio <= 0 || deTag === 0) return [lineaExtra(base, precio, deTag + sueltos)];
+  return [lineaExtra(base, precio, deTag, 0), ...(sueltos > 0 ? [lineaExtra(base, precio, sueltos)] : [])];
 }
 
 const suma = (ls: RenglonCalculado[]): Centavos => ls.reduce((s, l) => s + l.importeCentavos, 0);
@@ -380,20 +422,13 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
   const lineasTag = lineasPorTag.flat();
   const lineaCuota = borrador.cuota ? cobrarCuota(borrador.cuota, tarifa) : null;
 
-  const lineasExtra: RenglonCalculado[] = extras.map((e) => {
+  for (const e of extras) {
     if (!Number.isInteger(e.cantidad) || e.cantidad < 1) {
       throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La cantidad de un concepto debe ser un entero de 1 o más.');
     }
-    const precio = precioExtra(tarifa, e.tipo);
-    return {
-      tipo: e.tipo,
-      tagId: e.tagId,
-      cantidad: e.cantidad,
-      precioUnitarioCentavos: precio,
-      importeCentavos: precio * e.cantidad,
-      pagadoHastaAnterior: null,
-    };
-  });
+  }
+  const lineasExtra: RenglonCalculado[] = extras.flatMap((e) => (e.tipo === 'porta_tag' ? [] : [lineaExtra(e, precioExtra(tarifa, e.tipo), e.cantidad)]));
+  lineasExtra.push(...lineasPortaTag(extras, tarifa.portaTag, ctx.portaTagGratis));
 
   const ajuste = borrador.ajuste?.centavos ?? 0;
   if (ajuste < 0) throw new ErrorNegocio('AJUSTE_NEGATIVO', 'Las rebajas se hacen con un descuento, no con un ajuste negativo.');

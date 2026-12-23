@@ -1501,6 +1501,36 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/portal/restablecer": {
+      "post": {
+        "operationId": "TitularesController_restablecerPortal_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/baja": {
       "post": {
         "operationId": "TitularesController_baja_v1",
@@ -2808,6 +2838,37 @@
         ]
       }
     },
+    "/api/v1/residente/acceso/crear": {
+      "post": {
+        "operationId": "AccesoResidenteController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearCuentaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SesionResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
     "/api/v1/residente/sesion": {
       "post": {
         "operationId": "AccesoResidenteController_entrar_v1",
@@ -3261,6 +3322,35 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Residente"
+        ]
+      }
+    },
+    "/api/v1/residente/cuenta/contrasena": {
+      "post": {
+        "operationId": "ResidenteController_cambiarContrasena_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarContrasenaResidenteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
           }
         },
         "security": [
@@ -4221,10 +4311,23 @@
         ]
       }
     },
-    "/api/v1/promos/mes_regalo": {
+    "/api/v1/promos/{tipo}": {
       "put": {
-        "operationId": "PromosController_guardarMesRegalo_v1",
-        "parameters": [],
+        "operationId": "PromosController_guardar_v1",
+        "parameters": [
+          {
+            "name": "tipo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "mes_regalo",
+                "porta_tag_gratis"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4602,7 +4705,7 @@
           },
           "contrasena": {
             "type": "string",
-            "minLength": 10,
+            "minLength": 12,
             "maxLength": 200
           }
         },
@@ -4638,7 +4741,7 @@
           },
           "contrasena": {
             "type": "string",
-            "minLength": 10,
+            "minLength": 12,
             "maxLength": 200
           },
           "activo": {
@@ -5167,6 +5270,9 @@
           "corteDelPeriodo": {
             "type": "string"
           },
+          "portaTagGratis": {
+            "type": "boolean"
+          },
           "recordatoriosActivos": {
             "type": "boolean"
           },
@@ -5206,6 +5312,7 @@
           "modalidadCobro",
           "periodoEnCurso",
           "corteDelPeriodo",
+          "portaTagGratis",
           "recordatoriosActivos",
           "recordatoriosHora",
           "avisoVenceDias",
@@ -6223,6 +6330,18 @@
           "origen"
         ]
       },
+      "PortalVistaDto": {
+        "type": "object",
+        "properties": {
+          "activadoEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "activadoEn"
+        ]
+      },
       "TitularFichaDto": {
         "type": "object",
         "properties": {
@@ -6347,6 +6466,9 @@
           },
           "casa": {
             "$ref": "#/components/schemas/CasaVistaDto"
+          },
+          "portal": {
+            "$ref": "#/components/schemas/PortalVistaDto"
           }
         },
         "required": [
@@ -7191,6 +7313,11 @@
             "type": "number",
             "minimum": 0,
             "maximum": 50
+          },
+          "portaTagNuevo": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
           }
         }
       },
@@ -7359,6 +7486,9 @@
           "mesesRegalo": {
             "type": "number"
           },
+          "cantidadRegalo": {
+            "type": "number"
+          },
           "vigenteHasta": {
             "type": "string",
             "nullable": true
@@ -7393,6 +7523,7 @@
           "mesesCubiertos",
           "mesesCobrados",
           "mesesRegalo",
+          "cantidadRegalo",
           "vigenteHasta",
           "cantidad",
           "precioUnitarioCentavos",
@@ -7554,6 +7685,9 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "portaTagGratis": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -7757,6 +7891,9 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "portaTagGratis": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -7992,6 +8129,9 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "portaTagGratis": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -9582,12 +9722,19 @@
       "SiguientePasoDto": {
         "type": "object",
         "properties": {
+          "recuperacion": {
+            "type": "string",
+            "enum": [
+              "caja"
+            ]
+          },
           "siguiente": {
             "type": "string",
             "enum": [
               "contrasena",
               "codigo",
-              "no_registrado"
+              "no_registrado",
+              "crear"
             ]
           },
           "celularEnmascarado": {
@@ -9855,6 +10002,32 @@
           "titularActivoId",
           "avisoPrivacidad",
           "terminos"
+        ]
+      },
+      "CrearCuentaDto": {
+        "type": "object",
+        "properties": {
+          "celular": {
+            "type": "string",
+            "maxLength": 30
+          },
+          "contrasena": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "aceptaAvisos": {
+            "type": "boolean"
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/AvisoPrivacidadDto"
+          },
+          "terminos": {
+            "$ref": "#/components/schemas/TerminosCondicionesDto"
+          }
+        },
+        "required": [
+          "celular",
+          "contrasena"
         ]
       },
       "EntrarResidenteDto": {
@@ -10363,6 +10536,24 @@
             "maxLength": 20
           }
         }
+      },
+      "CambiarContrasenaResidenteDto": {
+        "type": "object",
+        "properties": {
+          "actual": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "nueva": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "actual",
+          "nueva"
+        ]
       },
       "EliminarCuentaDto": {
         "type": "object",
@@ -13588,10 +13779,11 @@
         "type": "object",
         "properties": {
           "tipo": {
-            "type": "string",
             "enum": [
-              "mes_regalo"
-            ]
+              "mes_regalo",
+              "porta_tag_gratis"
+            ],
+            "type": "string"
           },
           "activa": {
             "type": "boolean"
@@ -13606,6 +13798,9 @@
           },
           "aplicaHoy": {
             "type": "boolean"
+          },
+          "regaladosMes": {
+            "type": "number"
           }
         },
         "required": [

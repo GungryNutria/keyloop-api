@@ -2,11 +2,12 @@ import { esFecha, type Fecha } from './meses';
 import type { Metodo } from './tipos';
 
 /**
- * Promos por privada (spec 024). Por ahora solo `mes_regalo`: la anualidad cubre 12 meses y cobra 11. Otros tipos se agregan como
- * tipos nuevos (y en el CHECK `promos_tipo_ck`).
+ * Promos por privada (specs 024 y 033): `mes_regalo` (la anualidad cubre 12 meses y cobra 11) y `porta_tag_gratis` (cada TAG nuevo que
+ * se vende en caja lleva su porta TAG en $0). Otros tipos se agregan como tipos nuevos (y en el CHECK `promos_tipo_ck`). El orden de
+ * `TIPOS_PROMO` es el de `GET /promos`: la web anterior busca `mes_regalo` por tipo.
  */
-export type TipoPromo = 'mes_regalo';
-export const TIPOS_PROMO: readonly TipoPromo[] = ['mes_regalo'];
+export type TipoPromo = 'mes_regalo' | 'porta_tag_gratis';
+export const TIPOS_PROMO: readonly TipoPromo[] = ['mes_regalo', 'porta_tag_gratis'];
 
 export interface Promo {
   activa: boolean;
@@ -46,6 +47,16 @@ export function mesesCobradosAnualidad(metodo: Metodo, mesRegaloVigente: boolean
 export function mesesDeRegalo(r: { tipo: string; mesesCubiertos?: number | null; mesesCobrados?: number | null }): number {
   if (r.tipo !== 'anual' || r.mesesCubiertos == null || r.mesesCobrados == null) return 0;
   return Math.max(0, r.mesesCubiertos - r.mesesCobrados);
+}
+
+/**
+ * Piezas de porta TAG regaladas por un renglón (spec 033, D-2): `cantidad` en un renglón `porta_tag` con precio de tarifa mayor a cero e
+ * importe 0; 0 en cualquier otro. Se deriva del renglón congelado, nunca del switch actual ni de la tarifa de hoy: un ticket viejo
+ * sigue diciendo que regaló. Un porta TAG con tarifa en $0 sale en $0 pero no es regalo (no hay precio que regalar). Un descuento no lo
+ * confunde: vive en el ticket y no toca el importe del renglón.
+ */
+export function piezasDeRegalo(r: { tipo: string; cantidad: number; precioUnitarioCentavos: number; importeCentavos: number }): number {
+  return r.tipo === 'porta_tag' && r.precioUnitarioCentavos > 0 && r.importeCentavos === 0 ? r.cantidad : 0;
 }
 
 /** Validación de las fechas de una promo: cada una real (AAAA-MM-DD) y `inicio <= fin` si vienen las dos. Null si son válidas. */

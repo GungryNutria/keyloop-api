@@ -4,6 +4,7 @@ import { TERMINOS_VIGENTES } from '../../core/terminos';
 import type { AccesoResidenteDb, TitularResidente } from '../../db/acceso-residente';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import type { TitularesService } from '../titulares/titulares.service';
+import type { BitacoraService } from '../bitacora/bitacora.service';
 import { AccesoResidenteService } from './acceso-residente.service';
 import type { CrearContrasenaDto } from './acceso-residente.dto';
 
@@ -27,7 +28,7 @@ describe('activar con aceptaAvisos (spec 021)', () => {
     const contexto = { ejecutarResidente: jest.fn((_m: unknown, _r: unknown, fn: () => Promise<unknown>) => fn()) };
     const titulares = { avisosWhatsapp: jest.fn(async () => ({ acepta: true, actualizadoEn: 'x', origen: 'portal' })) };
     const config = { residenteSesion: { vidaMaximaDias: 90, inactividadDias: 30 } } as unknown as Config;
-    const s = new AccesoResidenteService(db as unknown as AccesoResidenteDb, jest.fn(), config, contexto as unknown as ContextoSolicitud, titulares as unknown as TitularesService);
+    const s = new AccesoResidenteService(db as unknown as AccesoResidenteDb, jest.fn(), config, contexto as unknown as ContextoSolicitud, titulares as unknown as TitularesService, {} as unknown as BitacoraService);
     return { s, db, contexto, titulares };
   }
   const dto = (extra: Partial<CrearContrasenaDto>): CrearContrasenaDto => ({
