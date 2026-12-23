@@ -45,6 +45,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.nota': ['put', `${V}/titulares/${ids.titulares.ana}/nota`, { nota: 'Prueba de permisos' }],
     // Spec 021: sin `acepta` quien puede recibe 400 (no escribe) y quien no, 403.
     'titular.avisos': ['put', `${V}/titulares/${ids.titulares.ana}/avisos-whatsapp`, {}],
+    // Spec 031: Ana tiene el teléfono provisional, así que quien puede llega a 422 `SIN_CELULAR` (sin escribir nada) y quien no, 403; el 200 de los 3 roles está en residente-restablecer-portal.e2e-spec.ts.
+    'titular.portal': ['post', `${V}/titulares/${ids.titulares.ana}/portal/restablecer`, {}],
     // Spec 005: solo el administrador cambia el tipo; cuerpo vacío ⇒ 400 sin escribir nada
     'titular.convertir': ['post', `${V}/titulares/${ids.titulares.ana}/tipo`, {}],
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
@@ -110,8 +112,9 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   it('usuarios: validación, duplicados y privadas ajenas', async () => {
     const api = como('admin.demo');
     const base_ = { nombre: 'Prueba', rol: 'cajero', privadaIds: [ids.privadas.norte], contrasena: 'demo-f1-no-real' };
-    const corta = await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.a', contrasena: 'corta' });
+    const corta = await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.a', contrasena: 'x'.repeat(11) });
     expect([corta.status, corta.body.codigo, corta.body.campos[0].campo]).toEqual([400, 'VALIDACION', 'contrasena']);
+    expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.a', contrasena: 'x'.repeat(12) })).status).toBe(201);
     const sinPrivada = await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.b', privadaIds: [] });
     expect([sinPrivada.status, sinPrivada.body.campos[0].campo]).toEqual([400, 'privadaIds']);
     expect((await api.post('/api/v1/usuarios', { ...base_, usuario: 'prueba.c', rol: 'operador' })).status).toBe(400);

@@ -6,4 +6,5 @@ coverage/
 !.env.example
 *.log
 perf/muestra.json
+perf/*.xlsx
 .napkin.md

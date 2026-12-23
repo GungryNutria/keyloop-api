@@ -89,6 +89,15 @@ describe('enviadorPara (CODIGO_MODO)', () => {
     expect(enviadorPara(base)).toBe(enviadorRegistro);
   });
 
+  it('spec 031: con modo ninguno no hay código que mandar: no cae en registro y enviar falla', async () => {
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const enviar = enviadorPara({ ...base, codigoModo: 'ninguno' });
+    expect(aviso).toHaveBeenCalledWith(expect.stringContaining('CODIGO_MODO=ninguno'));
+    aviso.mockRestore();
+    expect(enviar).not.toBe(enviadorRegistro);
+    await expect(enviar('8711234567', 'activar', '123456')).rejects.toThrow(/ninguno/);
+  });
+
   it('con modo whatsapp usa la Cloud API', () => {
     const enviar = enviadorPara({ ...base, appEnv: 'production', codigoModo: 'whatsapp', whatsapp: WHATSAPP });
     expect(enviar).not.toBe(enviadorRegistro);

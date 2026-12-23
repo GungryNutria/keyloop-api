@@ -125,6 +125,28 @@ describe('cargarConfig', () => {
       expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro', CONFIAR_PROXIES: '2' })).toMatchObject({ residentesHabilitado: true, codigoModo: 'registro', confiarProxies: 2 });
     });
 
+    it('spec 031 (AC-1): sin CODIGO_MODO el modo nunca es "ninguno", en ningún ambiente', () => {
+      for (const APP_ENV of ['development', 'test', 'production']) {
+        for (const RESIDENTES_HABILITADO of [undefined, 'true', 'false']) {
+          const env = { ...base, APP_ENV, ...(RESIDENTES_HABILITADO ? { RESIDENTES_HABILITADO } : {}) };
+          if (APP_ENV === 'production' && RESIDENTES_HABILITADO === 'true') continue; // no arranca por otra regla (H6)
+          expect(cargarConfig(env).codigoModo).not.toBe('ninguno');
+        }
+      }
+    });
+
+    it('spec 031 (AC-1): CODIGO_MODO=ninguno se acepta fuera de producción, y solo con esa variable explícita', () => {
+      expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'ninguno' })).toMatchObject({ residentesHabilitado: true, codigoModo: 'ninguno' });
+      expect(cargarConfig({ ...base, APP_ENV: 'test', CODIGO_MODO: 'ninguno' }).codigoModo).toBe('ninguno');
+    });
+
+    it('spec 031 (AC-1): producción con CODIGO_MODO=ninguno no arranca, con las rutas de residente encendidas o apagadas, con o sin WhatsApp', () => {
+      const whatsapp = { WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
+      for (const extra of [{}, { RESIDENTES_HABILITADO: 'true' }, { RESIDENTES_HABILITADO: 'false' }, whatsapp, { ...whatsapp, RESIDENTES_HABILITADO: 'true' }]) {
+        expect(() => cargarConfig({ ...produccion, ...extra, CODIGO_MODO: 'ninguno' })).toThrow(/CODIGO_MODO: el modo "ninguno" \(sin código de verificación\) no se permite en producción/);
+      }
+    });
+
     it('rechaza valores que no son los del contrato', () => {
       expect(() => cargarConfig({ ...base, RESIDENTES_HABILITADO: 'si' })).toThrow(/RESIDENTES_HABILITADO/);
       expect(() => cargarConfig({ ...base, CODIGO_MODO: 'correo' })).toThrow(/CODIGO_MODO/);

@@ -269,6 +269,12 @@ export class AltaTitularDto {
   importacion!: AltaImportacionDto | null;
 }
 
+/** Spec 031: el portal del residente en la ficha de la caja. */
+export class PortalVistaDto {
+  /** Cuándo se creó la cuenta del portal (ISO); `null` si todavía no la activa («Sin activar»). */
+  activadoEn!: string | null;
+}
+
 /** Estado de la casa en una privada por casa (spec 008): lo pagado por la casa cubre los TAGs de sus residentes. */
 export class CasaVistaDto {
   unidadId!: string;
@@ -321,6 +327,11 @@ export class TitularFichaDto {
   accesoPadresSuspendido!: boolean;
   /** Solo en una privada por casa y si la casa cubre a este titular (residente activo con casa; spec 008). */
   casa?: CasaVistaDto;
+  /**
+   * Spec 031: el portal del residente. Solo si el portal está encendido (`RESIDENTES_HABILITADO`) y el titular es un residente activo con
+   * celular real; si no, se omite. `POST /titulares/:id/portal/restablecer` lo regresa a `activadoEn: null`.
+   */
+  portal?: PortalVistaDto;
 }
 
 export class HistorialTagDto {

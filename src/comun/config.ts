@@ -41,10 +41,14 @@ class VariablesEntorno {
   @IsIn(['true', 'false'])
   RESIDENTES_HABILITADO?: 'true' | 'false';
 
-  /** Cómo llega el código de acceso (spec 020): `registro` (al log de la API; nunca en producción) o `whatsapp` (Cloud API de Meta). */
+  /**
+   * Cómo llega el código de acceso (spec 020): `registro` (al log de la API; nunca en producción) o `whatsapp` (Cloud API de Meta).
+   * Spec 031: `ninguno` quita el código (el residente crea su contraseña con `POST acceso/crear`; la caja la restablece). Nunca es el
+   * modo por omisión y producción no lo admite todavía.
+   */
   @IsOptional()
-  @IsIn(['registro', 'whatsapp'])
-  CODIGO_MODO?: 'registro' | 'whatsapp';
+  @IsIn(['registro', 'whatsapp', 'ninguno'])
+  CODIGO_MODO?: 'registro' | 'whatsapp' | 'ninguno';
 
   /** Token de la Cloud API de WhatsApp (secreto: solo en Coolify, nunca en el repo). Con WHATSAPP_NUMERO_ID se carga aunque CODIGO_MODO no sea whatsapp. */
   @IsOptional()
@@ -156,8 +160,8 @@ export interface Config {
   sesionVidaMaximaHoras: number;
   /** Rutas `/residente/*` encendidas (REQ-R27). En producción exigen WhatsApp (spec 020, H6). */
   residentesHabilitado: boolean;
-  /** Cómo llega el código de acceso; en producción solo `whatsapp` o nulo (sin proveedor). */
-  codigoModo: 'registro' | 'whatsapp' | null;
+  /** Cómo llega el código de acceso; en producción solo `whatsapp` o nulo (sin proveedor). `ninguno` (spec 031) solo fuera de producción. */
+  codigoModo: 'registro' | 'whatsapp' | 'ninguno' | null;
   /** Datos de la Cloud API de WhatsApp; no nulo si WHATSAPP_TOKEN y WHATSAPP_NUMERO_ID están definidas (spec 021), sin importar `codigoModo`. */
   whatsapp: ConfigWhatsapp | null;
   /** Recordatorios de pago (spec 021): modo y plantillas de los avisos. */
@@ -223,6 +227,10 @@ export function cargarConfig(
   // AC-R9: el código en el log y las rutas de residente son del PoC; producción no arranca si se configuran así.
   if (vars.APP_ENV === 'production' && vars.CODIGO_MODO === 'registro') {
     problemas.push('CODIGO_MODO: el modo "registro" escribe el código en el log y no se permite en producción');
+  }
+  // Spec 031: sin código de verificación solo en desarrollo hasta que el Chief autorice encenderlo en producción (entonces es un cambio aparte, aquí y en `codigoModo`).
+  if (vars.APP_ENV === 'production' && vars.CODIGO_MODO === 'ninguno') {
+    problemas.push('CODIGO_MODO: el modo "ninguno" (sin código de verificación) no se permite en producción');
   }
   const whatsapp = vars.CODIGO_MODO === 'whatsapp';
   const faltan = WHATSAPP_REQUERIDAS.filter((v) => !vars[v]);
