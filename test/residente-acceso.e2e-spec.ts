@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { appHttp, AVISO_VIGENTE, baseAislada, cliente, CONTRASENA_F1R, entrar, escenarioResidente } from './arnes';
+import { appHttp, AVISO_VIGENTE, TERMINOS_VIGENTE, baseAislada, cliente, CONTRASENA_F1R, entrar, escenarioResidente } from './arnes';
 
 const R = '/api/v1/residente';
 const MARIA = '8710000001';
@@ -70,7 +70,7 @@ describe('residente: acceso (spec 002, T-3)', () => {
     const v = await verificar(celular, codigo);
     expect(v.status).toBe(200);
     // Contraseñas que no cumplen REQ-R21: cada regla con su código
-    const pone = (contrasena: string) => api().post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion: v.body.verificacion, contrasena });
+    const pone = (contrasena: string) => api().post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: v.body.verificacion, contrasena });
     expect((await pone('corta1')).body.campos.map((c: { codigo: string }) => c.codigo)).toEqual(['corta']);
     expect((await pone('sin-ningun-numero')).body.campos.map((c: { codigo: string }) => c.codigo)).toEqual(['sin_numero']);
     expect((await pone(`${'a1'.repeat(65)}`)).body.campos.map((c: { codigo: string }) => c.codigo)).toEqual(['larga']);
@@ -99,21 +99,21 @@ describe('residente: acceso (spec 002, T-3)', () => {
     await pedir(celular);
     const cuentas = async () => (await e.admin.query('SELECT count(*)::int AS n FROM cuentas_residente WHERE celular = $1', [celular])).rows[0].n;
     for (const verificacion of ['inventada', randomUUID(), 'x'.repeat(43)]) {
-      const r = await api().post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion, contrasena: 'clave-nueva-123' });
+      const r = await api().post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion, contrasena: 'clave-nueva-123' });
       expect([r.status, r.body.codigo]).toEqual([422, 'VERIFICACION_INVALIDA']);
     }
     // Una verificación de otro propósito o de otro celular tampoco sirve
     const otro = '8719000004';
     await e.nuevoResidente(otro);
     const v = await verificar(otro, await pedir(otro));
-    const cruzada = await api().post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion: v.body.verificacion, contrasena: 'clave-nueva-123' });
+    const cruzada = await api().post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: v.body.verificacion, contrasena: 'clave-nueva-123' });
     expect(cruzada.body.codigo).toBe('VERIFICACION_INVALIDA');
     const recuperar = await api().post(`${R}/acceso/contrasena`, { celular: otro, proposito: 'recuperar', verificacion: v.body.verificacion, contrasena: 'clave-nueva-123' });
     expect(recuperar.body.codigo).toBe('VERIFICACION_INVALIDA');
     expect(await cuentas()).toBe(0);
     // Vencida (más de 15 minutos desde que se verificó)
     await e.admin.query("UPDATE codigos_residente SET verificacion_hasta = now() - interval '1 second' WHERE celular = $1", [otro]);
-    const vencida = await api().post(`${R}/acceso/contrasena`, { celular: otro, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion: v.body.verificacion, contrasena: 'clave-nueva-123' });
+    const vencida = await api().post(`${R}/acceso/contrasena`, { celular: otro, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: v.body.verificacion, contrasena: 'clave-nueva-123' });
     expect(vencida.body.codigo).toBe('VERIFICACION_INVALIDA');
   });
 
@@ -262,7 +262,7 @@ describe('residente: acceso (spec 002, T-3)', () => {
 
     const ip2 = '198.51.104.3';
     await e.admin.query("INSERT INTO limites_residente (llave, en) SELECT 'contrasena:ip:' || $1, now() - interval '5 minutes' FROM generate_series(1, 20)", [ip2]);
-    const cuerpo = { celular: ANA, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion: 'inventada', contrasena: 'clave-nueva-123' };
+    const cuerpo = { celular: ANA, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: 'inventada', contrasena: 'clave-nueva-123' };
     const limitada = await api(undefined, ip2).post(`${R}/acceso/contrasena`, cuerpo);
     expect([limitada.status, limitada.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
     // Una verificación inventada se rechaza antes de calcular argon2
@@ -379,7 +379,7 @@ describe('residente: interruptor RESIDENTES_HABILITADO (AC-R9)', () => {
         await http.post(`${R}/acceso/celular`, { celular: MARIA }),
         await http.post(`${R}/acceso/codigo`, { celular: MARIA, proposito: 'activar' }),
         await http.post(`${R}/acceso/verificar`, { celular: MARIA, proposito: 'activar', codigo: '123456' }),
-        await http.post(`${R}/acceso/contrasena`, { celular: MARIA, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion: 'x', contrasena: 'clave-123456' }),
+        await http.post(`${R}/acceso/contrasena`, { celular: MARIA, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: 'x', contrasena: 'clave-123456' }),
         await http.post(`${R}/sesion`, { celular: MARIA, contrasena: 'clave-123456' }),
         await http.delete(`${R}/sesion`),
         await http.get(`${R}/yo`),

@@ -88,6 +88,8 @@ describe('devolución manual de SPEI: el pago entero (spec 025, T-3)', () => {
     // El residente (frame 14) ve lo que llegó y lo que se le devuelve; nunca las alertas.
     const r = await t.p.web().get(`${R}/pagos/${distinto}`);
     expect([r.status, r.body.motivo, r.body.recibidoCentavos, r.body.aDevolverCentavos, 'alertas' in r.body]).toEqual([200, 'MONTO_DISTINTO', 50_000, 50_000, false]);
+    // Frame 14 (seguimiento de la 025): también cuándo llegó la transferencia, aunque el pago no se aplicó.
+    expect(r.body.recibidoEn).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/));
   });
 
   it('POST devolución manual: el cajero 403; la clave es alfanumérica de 1 a 30; la CLABE no se acepta; nada cambia', async () => {

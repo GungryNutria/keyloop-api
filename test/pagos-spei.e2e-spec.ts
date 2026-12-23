@@ -42,6 +42,9 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
   it('la vista previa muestra el cargo antes de pagar: cuotas $360.00 + cargo $6.00 = $366.00', async () => {
     const r = await p.web().get(`${R}/pagos/a-pagar`);
     expect([r.status, r.body.medio, r.body.totalCentavos, r.body.cargoServicioCentavos, r.body.importeCentavos]).toEqual([200, 'spei', 36000, 600, 36600]);
+    // Spec 025 (frame 05): en la privada por TAG los renglones son de TAG y no llevan `tagsIncluidos` (solo la cuota de la casa); el campo viaja, en nulo.
+    expect(r.body.renglones.length).toBeGreaterThan(0);
+    expect(r.body.renglones.map((x: { tipo: string; tagsIncluidos?: number | null }) => [x.tipo, x.tagsIncluidos])).toEqual(r.body.renglones.map((x: { tipo: string }) => [x.tipo, null]));
   });
 
   it('el Pagar crea el cargo bank_account por $366.00 con due_date a +24 h; la respuesta trae la referencia; la fila la congela', async () => {
@@ -100,9 +103,11 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     const detalle = await panel.api.get(`${V}/tickets/${t.id}`);
     expect([detalle.status, detalle.body.totalCentavos, detalle.body.cargoServicioCentavos]).toEqual([200, 36000, 600]);
     const lista = await p.web().get(`${R}/tickets`);
-    expect(lista.body.items.find((x: { id: string }) => x.id === t.id)).toMatchObject({ metodo: 'en_linea', totalCentavos: 36000, cargoServicioCentavos: 600 });
+    expect(lista.body.items.find((x: { id: string }) => x.id === t.id)).toMatchObject({ metodo: 'en_linea', totalCentavos: 36000, cargoServicioCentavos: 600, medio: 'spei' });
+    // Seguimiento de la 025: los tickets de la caja del mismo titular no traen medio.
+    expect(lista.body.items.filter((x: { metodo: string }) => x.metodo !== 'en_linea').map((x: { medio: unknown }) => x.medio)).toEqual(lista.body.items.filter((x: { metodo: string }) => x.metodo !== 'en_linea').map(() => null));
     // El regreso ya no da la referencia (aplicado).
-    expect((await p.web().get(`${R}/pagos/${pago1}`)).body).toMatchObject({ estado: 'aplicado', spei: null, importeCentavos: 36600 });
+    expect((await p.web().get(`${R}/pagos/${pago1}`)).body).toMatchObject({ estado: 'aplicado', spei: null, importeCentavos: 36600, recibidoEn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
 
     // PDF de la caja y del residente: el Total es el del ticket y el cargo va aparte, con lo que se pagó.
     for (const r of [await binario(panel.api.get(`${V}/tickets/${t.id}/pdf`)), await binario(p.web().get(`${R}/tickets/${t.id}/pdf`))]) {

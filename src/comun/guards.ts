@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { Accion, puede, ROLES } from '../core/matriz';
 import { AVISO_PRIVACIDAD_VIGENTE } from '../core/aviso-privacidad';
+import { TERMINOS_VIGENTES } from '../core/terminos';
 import { AccesoDb } from '../db/acceso';
 import { AccesoResidenteDb } from '../db/acceso-residente';
 import { CONFIG } from '../db/db.module';
@@ -88,7 +89,7 @@ export class PermisoGuard implements CanActivate {
  * `Authorization: Bearer` (app) o la cookie `__Host-keyloop-residente` (web) y ponen `req.residente`. Cada token solo
  * vale por el canal con el que se creó. Ni el Bearer ni la cookie del residente sirven en el panel (SesionGuard solo
  * busca `__Host-keyloop`), y la cookie del panel no sirve aquí. Orden de las compuertas: sesión → SIN_TITULARES → 409 ACEPTAR_AVISO
- * (salvo `@SinAviso()`, spec 023) → 409 ELEGIR_TITULAR (salvo `@SinTitular()`).
+ * (salvo `@SinAviso()`, spec 023) → 409 ACEPTAR_TERMINOS (también salvo `@SinAviso()`, spec 025 T-5) → 409 ELEGIR_TITULAR (salvo `@SinTitular()`).
  */
 @Injectable()
 export class ResidenteGuard implements CanActivate {
@@ -114,15 +115,16 @@ export class ResidenteGuard implements CanActivate {
       throw new ErrorApi(401, 'SIN_TITULARES', 'Este celular no está registrado. Acércate a la caja para darlo de alta.');
     }
     // Spec 023 (R-4, R-6): sin la aceptación de la versión vigente, solo `yo`, la aceptación y eliminar la cuenta.
-    const avisoAceptado = await this.acceso.avisoAceptado(s.cuentaId, AVISO_PRIVACIDAD_VIGENTE.version);
-    if (!avisoAceptado && !this.reflector.getAllAndOverride<boolean>('sinAviso', destinos)) {
-      throw new ErrorApi(409, 'ACEPTAR_AVISO', 'Acepta el aviso de privacidad para seguir.');
-    }
+    // Spec 025 (T-5): igual con los términos y condiciones vigentes; las mismas rutas `@SinAviso()` sirven sin ellos.
+    const { avisoAceptado, terminosAceptados } = await this.acceso.documentosAceptados(s.cuentaId, AVISO_PRIVACIDAD_VIGENTE.version, TERMINOS_VIGENTES.version);
+    const sinAviso = this.reflector.getAllAndOverride<boolean>('sinAviso', destinos);
+    if (!avisoAceptado && !sinAviso) throw new ErrorApi(409, 'ACEPTAR_AVISO', 'Acepta el aviso de privacidad para seguir.');
+    if (!terminosAceptados && !sinAviso) throw new ErrorApi(409, 'ACEPTAR_TERMINOS', 'Acepta los términos y condiciones para seguir.');
     const titular = s.titulares.find((t) => t.id === s.titularActivoId) ?? null;
     if (!titular && !this.reflector.getAllAndOverride<boolean>('sinTitular', destinos)) {
       throw new ErrorApi(409, 'ELEGIR_TITULAR', 'Elige qué titular quieres ver.');
     }
-    req.residente = { sesionId: s.sesionId, tokenSha256, cuentaId: s.cuentaId, celular: s.celular, canal: t.canal, titulares: s.titulares, titular, avisoAceptado };
+    req.residente = { sesionId: s.sesionId, tokenSha256, cuentaId: s.cuentaId, celular: s.celular, canal: t.canal, titulares: s.titulares, titular, avisoAceptado, terminosAceptados };
     return true;
   }
 }

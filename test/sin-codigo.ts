@@ -1,4 +1,4 @@
-import { entrar, AVISO_VIGENTE, escenarioResidente, idsF1 } from './arnes';
+import { entrar, AVISO_VIGENTE, escenarioResidente, idsF1, TERMINOS_VIGENTE } from './arnes';
 
 /** Ayudas de las pruebas de la spec 031 (acceso sin código, restablecer y cambiar contraseña). Solo datos sintéticos. */
 export const R = '/api/v1/residente';
@@ -26,7 +26,7 @@ export function ayudas(e: Escenario) {
   /** Un celular sintético por llamada (el prefijo cambia por archivo con `prefijo`). */
   const celularNuevo = (prefijo = '87190') => `${prefijo}${String(++c).padStart(5, '0')}`;
   const crear = (celular: string, contrasena = CONTRASENA, extra: object = {}, ip = nuevaIp()) =>
-    e.api(undefined, ip).post(`${R}/acceso/crear`, { celular, contrasena, avisoPrivacidad: AVISO_VIGENTE, ...extra });
+    e.api(undefined, ip).post(`${R}/acceso/crear`, { celular, contrasena, avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, ...extra });
   const entrarComoResidente = (celular: string, contrasena: string, ip = nuevaIp()) => e.api(undefined, ip).post(`${R}/sesion`, { celular, contrasena });
   const yo = (token: string) => e.api(token, nuevaIp()).get(`${R}/yo`);
   const cuentas = async (celular: string) => (await e.admin.query('SELECT count(*)::int AS n FROM cuentas_residente WHERE celular = $1', [celular])).rows[0].n as number;

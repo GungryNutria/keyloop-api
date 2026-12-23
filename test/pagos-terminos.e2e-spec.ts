@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Client } from 'pg';
 import { CONTRASENA_F1R, CUERPO_PAGAR, appResidente, clienteResidenteWeb, cookieResidente, entrar, escenarioResidente } from './arnes';
 import { openpayFalso } from './openpay-falso';
-import { TERMINOS_PAGO_VIGENTES } from '../src/core/terminos-pago';
+import { TERMINOS_VIGENTES } from '../src/core/terminos';
 import { CELULARES_F1R } from '../src/db/semillas-f1r';
 
 const R = '/api/v1/residente';
@@ -154,7 +154,7 @@ describe('pago en línea: vista previa y términos (spec 020 F2, T-2b)', () => {
     expect(r.status).toBe(201);
     expect(await pagar('ev-1').then((x) => x.body.id)).toBe(r.body.id);
     const nuevas = (await evidencias()).slice(antes);
-    expect(nuevas).toEqual([{ pago_id: r.body.id, cuenta_id: cuentaMaria, version: TERMINOS_PAGO_VIGENTES.version, texto_sha256: TERMINOS_PAGO_VIGENTES.sha256, ip: IP, aceptado_en: expect.any(Date) }]);
+    expect(nuevas).toEqual([{ pago_id: r.body.id, cuenta_id: cuentaMaria, version: TERMINOS_VIGENTES.version, texto_sha256: TERMINOS_VIGENTES.sha256, ip: IP, aceptado_en: expect.any(Date) }]);
     expect(nuevas[0].aceptado_en.getTime()).toBeGreaterThanOrEqual(inicio - 5_000);
     // En la misma transacción que el pago: misma hora de inicio de transacción.
     const [{ creado }] = (await e.admin.query('SELECT creado_en AS creado FROM pagos_en_linea WHERE id = $1', [r.body.id])).rows;

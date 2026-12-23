@@ -30,8 +30,8 @@ export class PagosEnLineaController {
   /**
    * Pagar: crea (o devuelve) el intento con el total de lo que debe y lo que vence (lo mismo que la caja y el aviso) y el cargo con
    * redirección en Openpay; la web navega a `url`. Solo con la sesión web (403 `PAGO_SOLO_WEB` con el Bearer de la app). El cuerpo lleva la
-   * versión de los términos y la política de reembolsos que aceptó el residente (obligatoria; 409 `TERMINOS_DESACTUALIZADOS` si no es la
-   * vigente) y queda como evidencia con el pago. Errores: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`, `CORREO_REQUERIDO`, `NADA_QUE_PAGAR` o
+   * versión de los términos y condiciones (`TERMINOS_VIGENTES`, los mismos del portal) que aceptó el residente (obligatoria; 409
+   * `TERMINOS_DESACTUALIZADOS` si no es la vigente) y queda como evidencia con el pago, con el hash de la API. Errores: 422 `PAGO_EN_LINEA_NO_DISPONIBLE`, `CORREO_REQUERIDO`, `NADA_QUE_PAGAR` o
    * `TOPE_EXCEDIDO` (S18: más del tope por pago o del tope del día en la privada, por medio; «paga en la caja»); 409 `PAGO_EN_CURSO`; 429
    * `DEMASIADOS_INTENTOS` (5 por hora y 10 por día por cuenta); 502 `PASARELA_FALLO`.
    * Spec 025, T-2: `anual` (los TAGs con anualidad; 422 `ANUALIDAD_NO_DISPONIBLE`). Si la selección pasa del tope por pago, crea solo el

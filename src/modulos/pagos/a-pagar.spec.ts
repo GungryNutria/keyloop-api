@@ -323,3 +323,25 @@ describe('aPagarDeVista con anualidad (spec 025, T-2; H5)', () => {
     ]);
   });
 });
+
+describe('aPagarDeVista: tagsIncluidos del renglón cuota_unidad (spec 025, frame 05)', () => {
+  const casaDe = (n: number) => ({ tagsCubiertos: Array.from({ length: n }, (_, i) => ({ tagId: `t${i}` })) });
+  const vista = (casa?: unknown) => ({
+    subtotalCentavos: 27_000, ivaCentavos: 0, totalCentavos: 27_000, casa,
+    renglones: [
+      { tipo: 'cuota_unidad', tagId: null, numero: null, unidadClave: 'UNO-B-204', desdeMes: '2026-12', hastaMes: '2026-12', mesesCobrados: 1, precioUnitarioCentavos: 18_000, importeCentavos: 18_000 },
+      { tipo: 'mensual', tagId: 'g', numero: '1', desdeMes: '2026-12', hastaMes: '2026-12', mesesCobrados: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000 },
+    ],
+  }) as unknown as VistaPreviaDto;
+  const estado = () => ({ estadoCobranza: 'OK' as const, ultimoDiaPago: null });
+
+  it('la casa con 3 TAGs cubiertos da 3 en su renglón y nulo en el de un TAG', () => {
+    const r = aPagarDeVista('al_corriente', '2027-01', vista(casaDe(3)), '2027-01-01', estado);
+    expect(r.renglones.map((x) => [x.tipo, x.tagsIncluidos])).toEqual([['cuota_unidad', 3], ['mensual', null]]);
+  });
+
+  it('sin casa en la vista, el renglón de la casa va nulo (no 0) y la casa sin TAGs va en 0', () => {
+    expect(aPagarDeVista('al_corriente', '2027-01', vista(undefined), '2027-01-01', estado).renglones[0].tagsIncluidos).toBeNull();
+    expect(aPagarDeVista('al_corriente', '2027-01', vista(casaDe(0)), '2027-01-01', estado).renglones[0].tagsIncluidos).toBe(0);
+  });
+});

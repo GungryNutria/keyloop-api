@@ -1,4 +1,4 @@
-import { AVISO_VIGENTE, escenarioResidente } from './arnes';
+import { AVISO_VIGENTE, escenarioResidente, TERMINOS_VIGENTE } from './arnes';
 import { ayudas, CONTRASENA, CONTRASENA_F1R, MARIA, R, V } from './sin-codigo';
 
 /** Spec 031: acceso sin código (CODIGO_MODO=ninguno). Datos solo sintéticos; cada AC va en el título de su prueba. */
@@ -43,7 +43,12 @@ describe('residente sin código (spec 031, T-1: modo ninguno y acceso/crear)', (
     const mal = await h.crear(celular, 'corta1');
     expect([mal.status, mal.body.campos[0].codigo]).toEqual([400, 'corta']);
     const sinAviso = await e.api(undefined, h.nuevaIp()).post(`${R}/acceso/crear`, { celular, contrasena: CONTRASENA });
-    expect([sinAviso.status, sinAviso.body.campos[0]]).toMatchObject([400, { campo: 'avisoPrivacidad', codigo: 'requerido' }]);
+    expect([sinAviso.status, sinAviso.body.campos.map((c: { campo: string; codigo: string }) => [c.campo, c.codigo])]).toEqual([400, [['avisoPrivacidad', 'requerido'], ['terminos', 'requerido']]]);
+    // Spec 025 (T-5): sin los términos vigentes tampoco hay cuenta, igual que en acceso/contrasena
+    const sinTerminos = await e.api(undefined, h.nuevaIp()).post(`${R}/acceso/crear`, { celular, contrasena: CONTRASENA, avisoPrivacidad: AVISO_VIGENTE });
+    expect([sinTerminos.status, sinTerminos.body.campos]).toMatchObject([400, [{ campo: 'terminos', codigo: 'requerido' }]]);
+    const terminosViejos = await h.crear(celular, CONTRASENA, { terminos: { version: '2020-01-01', sha256: 'a'.repeat(64) } });
+    expect([terminosViejos.status, terminosViejos.body.codigo]).toEqual([409, 'TERMINOS_DESACTUALIZADOS']);
     const viejo = await h.crear(celular, CONTRASENA, { avisoPrivacidad: { version: '2020-01-01', sha256: 'a'.repeat(64) } });
     expect([viejo.status, viejo.body.codigo]).toEqual([409, 'AVISO_DESACTUALIZADO']);
     expect(await h.cuentas(celular)).toBe(0);
@@ -62,6 +67,9 @@ describe('residente sin código (spec 031, T-1: modo ninguno y acceso/crear)', (
     for (const [celular, titular] of [[con, tCon], [sin, tSin]]) {
       const ev = (await e.admin.query('SELECT version, canal, momento FROM avisos_privacidad_aceptaciones WHERE celular = $1', [celular])).rows;
       expect(ev).toEqual([{ version: AVISO_VIGENTE.version, canal: 'app', momento: 'registro' }]);
+      // Spec 025 (T-5): la evidencia de los términos entra en la misma transacción que la cuenta y la compuerta ACEPTAR_TERMINOS no salta
+      const te = (await e.admin.query('SELECT version, texto_sha256, canal, momento FROM terminos_aceptaciones WHERE celular = $1', [celular])).rows;
+      expect(te).toEqual([{ version: TERMINOS_VIGENTE.version, texto_sha256: TERMINOS_VIGENTE.sha256, canal: 'app', momento: 'registro' }]);
       const bit = (await e.admin.query("SELECT usuario_id, cuenta_residente_id, privada_id, despues FROM bitacora WHERE entidad_id = $1 AND accion = 'activar_portal'", [titular])).rows;
       expect(bit).toHaveLength(1);
       expect(bit[0]).toMatchObject({ usuario_id: null, privada_id: h.ids.privadas.norte, despues: { sinCodigo: true } });
@@ -109,6 +117,7 @@ describe('residente sin código (spec 031, T-1: modo ninguno y acceso/crear)', (
     await e.admin.query("CREATE FUNCTION falla_de_prueba() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'falla de prueba'; END $$");
     const casos: [string, string, string][] = [
       ['avisos_privacidad_aceptaciones', 'BEFORE INSERT ON avisos_privacidad_aceptaciones FOR EACH ROW', 'evidencia'],
+      ['terminos_aceptaciones', 'BEFORE INSERT ON terminos_aceptaciones FOR EACH ROW', 'evidencia de los términos'],
       ['bitacora', "BEFORE INSERT ON bitacora FOR EACH ROW WHEN (NEW.accion = 'activar_portal')", 'bitácora'],
       ['avisos_whatsapp', 'BEFORE INSERT ON avisos_whatsapp FOR EACH ROW', 'consentimiento'],
     ];
@@ -122,6 +131,7 @@ describe('residente sin código (spec 031, T-1: modo ninguno y acceso/crear)', (
         expect([nombre, r.status]).toEqual([nombre, 500]);
         expect([nombre, await h.cuentas(celular)]).toEqual([nombre, 0]);
         expect((await e.admin.query('SELECT count(*)::int AS n FROM avisos_privacidad_aceptaciones WHERE celular = $1', [celular])).rows[0].n).toBe(0);
+        expect((await e.admin.query('SELECT count(*)::int AS n FROM terminos_aceptaciones WHERE celular = $1', [celular])).rows[0].n).toBe(0);
         expect((await e.admin.query('SELECT count(*)::int AS n FROM sesiones_residente s WHERE NOT EXISTS (SELECT 1 FROM cuentas_residente a WHERE a.id = s.cuenta_id)')).rows[0].n).toBe(0);
         // Sin el fallo, el mismo celular sí crea su cuenta
         expect((await h.crear(celular)).status).toBe(200);
@@ -160,7 +170,7 @@ describe('residente con código (modo por omisión): acceso/crear no existe (spe
   afterAll(() => e.cerrar());
 
   it('AC-3: acceso/crear da 404 y no crea cuenta; `contrasena` sigue sin `recuperacion` (contrato de siempre)', async () => {
-    const r = await e.api(undefined, '203.0.113.60').post(`${R}/acceso/crear`, { celular: '8710000003', contrasena: CONTRASENA, avisoPrivacidad: AVISO_VIGENTE });
+    const r = await e.api(undefined, '203.0.113.60').post(`${R}/acceso/crear`, { celular: '8710000003', contrasena: CONTRASENA, avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE });
     expect([r.status, r.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
     expect((await e.admin.query("SELECT count(*)::int AS n FROM cuentas_residente WHERE celular = '8710000003'")).rows[0].n).toBe(0);
     expect((await e.api(undefined, '203.0.113.61').post(`${R}/acceso/celular`, { celular: MARIA })).body).toEqual({ siguiente: 'contrasena' });

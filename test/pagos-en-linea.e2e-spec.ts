@@ -76,7 +76,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
       url: urlSandbox('trprueba0001'), spei: null, expiraEn: expect.any(String), ticketId: null,
       // T-2b: lo congelado con sus TAGs, sin folio ni motivo ni fechas de aplicación o reembolso; nada de la tarjeta.
       folio: null, periodo: '2027-01', motivo: null, creadoEn: expect.any(String), aplicadoEn: null, reembolsadoEn: null, division: null,
-      recibidoCentavos: null, aDevolverCentavos: null, claveRastreo: null,
+      recibidoCentavos: null, recibidoEn: null, aDevolverCentavos: null, claveRastreo: null,
       conceptos: [
         { tipo: 'mensual', tagId: e.ids.tags['norte:10000001'], numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1 },
         { tipo: 'mensual', tagId: e.ids.tags['norte:10000002'], numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-12', meses: 3 },
@@ -363,6 +363,21 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
       expect([i, filas.length, filas[0]?.id === ganador, filas[0]?.unidad_id]).toEqual([i, 1, true, expect.any(String)]);
       expect([i, falso.cargos.length - antes]).toEqual([i, 1]);
     }
+  });
+
+  it('(g) spec 025, frame 05: la vista previa de la casa trae `tagsIncluidos` = los TAGs que cubre la cuota y el nulo de los TAGs va en pagos-spei', async () => {
+    await cerrarAbiertos();
+    const casa = (await e.admin.query("SELECT id FROM unidades WHERE clave = 'UNO-B-204'")).rows[0].id;
+    const cubiertos = (await e.admin.query(
+      "SELECT count(*)::int AS n FROM tags WHERE titular_id IN (SELECT id FROM titulares WHERE unidad_id = $1 AND tipo = 'residente' AND estado = 'activo') AND NOT sin_cobro AND estado_admin <> 'cancelado'", [casa],
+    )).rows[0].n as number;
+    expect(cubiertos).toBeGreaterThan(1);
+    const r = await clienteResidenteWeb(e.app, cookies.ana, '198.51.100.32').get(`${R}/pagos/a-pagar`);
+    expect(r.status).toBe(200);
+    const cuota = r.body.renglones.filter((x: { tipo: string }) => x.tipo === 'cuota_unidad');
+    expect(cuota.map((x: { unidad: string; tagsIncluidos: number }) => [x.unidad, x.tagsIncluidos])).toEqual([['UNO-B-204', cubiertos]]);
+    // En la privada por casa no hay renglones de TAG (los cubre la cuota); el nulo de los renglones de TAG se prueba en pagos-spei.e2e-spec.ts.
+    expect(r.body.renglones).toHaveLength(1);
   });
 });
 

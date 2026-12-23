@@ -1,5 +1,6 @@
 import type { Config } from '../../comun/config';
 import { AVISO_PRIVACIDAD_VIGENTE } from '../../core/aviso-privacidad';
+import { TERMINOS_VIGENTES } from '../../core/terminos';
 import type { AccesoResidenteDb } from '../../db/acceso-residente';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import type { BitacoraService } from '../bitacora/bitacora.service';
@@ -11,6 +12,7 @@ import { AccesoResidenteService } from './acceso-residente.service';
  * consulta o argon2 (AC-2, AC-3).
  */
 const AVISO = { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256: AVISO_PRIVACIDAD_VIGENTE.sha256 };
+const TERMINOS = { version: TERMINOS_VIGENTES.version, sha256: TERMINOS_VIGENTES.sha256 };
 
 function armar(codigoModo: Config['codigoModo']) {
   const llamadas: string[] = [];
@@ -45,7 +47,7 @@ describe('AccesoResidenteService: modos con y sin código (spec 031)', () => {
 
   it.each(['registro', 'whatsapp', null] as const)('AC-3: con modo %s acceso/crear es 404 y no toca la base', async (modo) => {
     const { s, llamadas } = armar(modo);
-    await expect(s.crearCuenta({ celular: '8710000003', contrasena: 'clave-nueva-123', avisoPrivacidad: AVISO }, '203.0.113.1', 'app')).rejects.toMatchObject({ status: 404 });
+    await expect(s.crearCuenta({ celular: '8710000003', contrasena: 'clave-nueva-123', avisoPrivacidad: AVISO, terminos: TERMINOS }, '203.0.113.1', 'app')).rejects.toMatchObject({ status: 404 });
     sinBase(llamadas);
   });
 
@@ -53,7 +55,7 @@ describe('AccesoResidenteService: modos con y sin código (spec 031)', () => {
     const { s, llamadas } = armar('ninguno');
     await expect(s.solicitarCodigo('8710000003', 'activar', '203.0.113.1')).rejects.toMatchObject({ status: 404 });
     await expect(s.verificar('8710000003', 'activar', '123456')).rejects.toMatchObject({ status: 404 });
-    await expect(s.crearContrasena({ celular: '8710000003', proposito: 'activar', verificacion: 'v', contrasena: 'clave-nueva-123', avisoPrivacidad: AVISO }, '203.0.113.1', 'app')).rejects.toMatchObject({ status: 404 });
+    await expect(s.crearContrasena({ celular: '8710000003', proposito: 'activar', verificacion: 'v', contrasena: 'clave-nueva-123', avisoPrivacidad: AVISO, terminos: TERMINOS }, '203.0.113.1', 'app')).rejects.toMatchObject({ status: 404 });
     sinBase(llamadas);
   });
 
