@@ -145,6 +145,15 @@ describe('un administrador restablece la contraseña de otro usuario (PATCH /usu
     expect(await bitacora(id)).toHaveLength(2);
   });
 
+  it('lleva 12 caracteres como mínimo: con 11 da 400 y no cambia nada; con 12 pasa', async () => {
+    const id = (await entrar(app, 'caja2.norte')).res.body.usuario.id;
+    const corta = await admin.api.patch(`${V}/usuarios/${id}`, { contrasena: 'x'.repeat(11) });
+    expect([corta.status, corta.body.codigo, corta.body.campos[0].campo]).toEqual([400, 'VALIDACION', 'contrasena']);
+    expect((await entrar(app, 'caja2.norte')).res.status).toBe(200);
+    expect((await admin.api.patch(`${V}/usuarios/${id}`, { contrasena: 'x'.repeat(12) })).status).toBe(200);
+    expect((await entrar(app, 'caja2.norte', 'x'.repeat(12))).res.status).toBe(200);
+  });
+
   it('la propia se rechaza (también con el id en mayúsculas) y no cambia nada; los demás datos propios sí se editan', async () => {
     const id = admin.res.body.usuario.id as string;
     for (const ruta of [id, id.toUpperCase()]) {
