@@ -22,9 +22,9 @@ export class AnulacionController {
     return this.solicitudes.solicitarAnulacion(id, d.motivo);
   }
 
-  /** Spec 035: qué le pasaría a cada TAG al anular el ticket, sin escribir nada (el formulario del administrador lo muestra antes de confirmar). */
+  /** Spec 035: qué le pasaría a cada TAG al anular el ticket, sin escribir nada (el formulario del administrador lo muestra antes de confirmar; la web solo lo pide para él, así que el cajero no lo necesita: 403). */
   @Get(':id/regresos')
-  @Permiso('ticket.anular')
+  @Permiso('solicitud.autorizar')
   @ApiOkResponse({ type: RegresosAnulacionDto })
   regresos(@Param('id', ParseUUIDPipe) id: string): Promise<RegresosAnulacionDto> {
     return this.solicitudes.vistaPreviaAnulacion(id);

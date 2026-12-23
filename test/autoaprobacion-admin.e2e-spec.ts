@@ -67,6 +67,9 @@ describe('aprobación automática del administrador (spec 035)', () => {
     const t = await cobrar('caja.norte', { titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }, { tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] }, 36_000);
     const previa = await e.api('admin.demo').get(`${V}/tickets/${t.id}/regresos`);
     expect(previa.status).toBe(200);
+    // El contrato de la web: solo el administrador (y el supervisor, que autoriza) pide la vista previa; el cajero no.
+    expect((await e.api('super.norte').get(`${V}/tickets/${t.id}/regresos`)).status).toBe(200);
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}/regresos`)).status).toBe(403);
     const r = await anular('admin.demo', t.id);
     expect([r.status, r.body.estado]).toEqual([201, 'aprobada']);
     expect(r.body.regresos).toEqual(previa.body.regresos);
@@ -219,7 +222,7 @@ describe('aprobación automática del administrador (spec 035)', () => {
     await ds.initialize();
     try {
       const { empresas, privadas } = e.ids;
-      const ctx = (rol: 'supervisor' | 'cajero' | 'administrador') => ({ empresaId: empresas.innovaccess, privadas: [privadas.norte], privadaId: privadas.norte, rol });
+      const ctx = (rol: 'supervisor' | 'cajero' | 'administrador' | 'pasarela' | 'tarea') => ({ empresaId: empresas.innovaccess, privadas: [privadas.norte], privadaId: privadas.norte, rol: rol as never });
       const insertar = (resuelta: string | null, registro: string | null = null) => (m: import('typeorm').EntityManager) =>
         m.query(
           `INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, motivo, solicitada_por, registro_dinero_por, resuelta_por, resuelta_en)
@@ -233,6 +236,28 @@ describe('aprobación automática del administrador (spec 035)', () => {
         await expect(probar(ds, ctx(rol), insertar(usuario('admin.demo')))).resolves.toBeDefined(); // otra persona
       }
       await expect(probar(ds, ctx('administrador'), insertar(usuario('super.norte')))).resolves.toBeDefined();
+      // Los roles de sistema tampoco autoaprueban (no son el administrador): se frenan, por esta política o por las demás de la tabla.
+      for (const rol of ['pasarela', 'tarea'] as const) {
+        await expect(probar(ds, ctx(rol), insertar(usuario('super.norte')))).rejects.toMatchObject({ code: '42501' });
+        await expect(probar(ds, ctx(rol), insertar(usuario('caja.norte'), usuario('caja.norte')))).rejects.toMatchObject({ code: '42501' });
+      }
+      // `reembolsos` tiene su propia política: la FK `solicitud_id` solo exige que la solicitud exista, no que otra persona la aprobara.
+      const solSusp = (await db.query(
+        `INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, tag_id, motivo, solicitada_por, resuelta_por, resuelta_en)
+         VALUES ($1, $2, 'suspension', 'aprobada', $3, 'prueba', $4, $5, now()) RETURNING id`,
+        [empresas.innovaccess, privadas.norte, e.ids.tags['norte:10000001'], usuario('caja.norte'), usuario('admin.demo')],
+      )).rows[0].id as string;
+      const reembolsar = (solicito: string, autorizo: string) => (m: import('typeorm').EntityManager) =>
+        m.query(
+          `INSERT INTO reembolsos (empresa_id, privada_id, solicitud_id, tag_id, monto_centavos, sugerido_centavos, metodo, ticket_ids, desde_mes, hasta_mes, meses, solicitado_por, autorizo_por)
+           VALUES ($1, $2, $3, $4, 100, 100, 'efectivo', '{00000000-0000-4000-8000-000000000001}'::uuid[], '2027-01-01', '2027-01-01', 1, $5, $6)`,
+          [empresas.innovaccess, privadas.norte, solSusp, e.ids.tags['norte:10000001'], solicito, autorizo],
+        );
+      for (const rol of ['supervisor', 'cajero', 'pasarela', 'tarea'] as const) {
+        await expect(probar(ds, ctx(rol), reembolsar(usuario('caja.norte'), usuario('caja.norte')))).rejects.toMatchObject({ code: '42501' });
+      }
+      await expect(probar(ds, ctx('supervisor'), reembolsar(usuario('caja.norte'), usuario('super.norte')))).resolves.toBeDefined(); // otra persona
+      await expect(probar(ds, ctx('administrador'), reembolsar(usuario('admin.demo'), usuario('admin.demo')))).resolves.toBeDefined(); // el administrador, lo suyo
       // UPDATE: resolver la propia pendiente
       const pendiente = (await db.query(
         `INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, motivo, solicitada_por) VALUES ($1, $2, 'anulacion', 'pendiente', 'prueba', $3) RETURNING id`,
@@ -279,16 +304,45 @@ describe('aprobación automática del administrador (spec 035)', () => {
     expect((await fila('10000002')).s).toBe('2026-12');
   });
 
-  it('AC-5 suspensión contra anulación del último ticket del mismo TAG, a la vez: sin 500, cada una con su resultado', async () => {
-    await db.query("UPDATE tags SET pagado_hasta = '2026-12-01', suspendido_desde = NULL, actualizado_en = now() WHERE id = $1", [tag('10000004')]);
-    const t = await mensual('caja.norte', e.ids.titulares.jose, '10000004', 3);
+  /** Deja el TAG listo para una carrera: sin suspensión, con un ticket nuevo de 3 meses y el sugerido real (con parte en caja) ya consultado. */
+  const prepararCarrera = async (numero: string) => {
+    await db.query("UPDATE tags SET pagado_hasta = '2026-12-01', suspendido_desde = NULL, estado_admin = 'activo', actualizado_en = now() WHERE id = $1", [tag(numero)]);
+    const t = await mensual('caja.norte', e.ids.titulares.jose, numero, 3);
+    const sug = (await e.api('admin.demo').get(`${V}/tags/${tag(numero)}/reembolso-sugerido`)).body;
+    expect(sug.cajaCentavos).toBeGreaterThan(0);
+    const reembolso = { montoCentavos: sug.cajaCentavos, metodo: 'efectivo', sugeridoCentavos: sug.centavos, ...(sug.enLineaCentavos > 0 ? { enLineaCentavos: sug.enLineaCentavos } : {}) };
+    return { t, sug, reembolso };
+  };
+  const reembolsosDe = async (ticketId: string) =>
+    Number((await db.query('SELECT count(*) AS n FROM reembolsos WHERE $1::uuid = ANY(ticket_ids)', [ticketId])).rows[0].n);
+
+  it('AC-5 suspensión contra anulación del último ticket del mismo TAG, a la vez, con el sugerido real y reembolso en caja: nunca el ticket anulado y a la vez reembolsado', async () => {
+    const { t, sug, reembolso } = await prepararCarrera('10000004');
+    expect(sug.centavos).toBeGreaterThan(18_000); // el sugerido real incluye los 3 meses del ticket, no un monto inventado
     const [s, a] = await juntas(
-      suspender('admin.demo', 'tags', tag('10000004'), { motivo: 'a la vez', reembolso: { montoCentavos: 0, sugeridoCentavos: 18_000 } }),
+      suspender('admin.demo', 'tags', tag('10000004'), { motivo: 'a la vez', reembolso }),
       anular('admin.demo', t.id, 'a la vez'),
     );
-    // Gane quien gane, nunca quedan las dos a medias: si suspendió con reembolso 0 y sugerido de otro monto, 409; si anuló primero, la suspensión ve el sugerido nuevo.
-    expect([s.status, a.status].every((x) => x === 201 || x === 409 || x === 422)).toBe(true);
+    // Gane quien gane: una sola de las dos, la otra revalida (409 sugerido/ticket con reembolso, o 422) y no deja nada.
+    expect([s.status, a.status].filter((x) => x === 201)).toHaveLength(1);
+    const anulado = (await db.query("SELECT count(*)::int AS n FROM solicitudes WHERE ticket_id = $1 AND tipo = 'anulacion' AND estado = 'aprobada'", [t.id])).rows[0].n;
+    const reembolsados = await reembolsosDe(t.id);
+    expect(anulado === 1 && reembolsados > 0).toBe(false); // nunca las dos
+    expect(anulado + (s.status === 201 ? 1 : 0)).toBe(1);
     expect((await db.query("SELECT count(*)::int AS n FROM solicitudes WHERE estado = 'pendiente' AND (tag_id = $1 OR ticket_id = $2)", [tag('10000004'), t.id])).rows[0].n).toBe(0);
+  });
+
+  it('AC-5 suspensión con reembolso en caja: dos clics simultáneos dan un solo reembolso, una sola suspensión y un 422', async () => {
+    const { t, reembolso } = await prepararCarrera('10000004');
+    const antes = await conteos();
+    const pedir = () => suspender('admin.demo', 'tags', tag('10000004'), { motivo: 'doble clic', reembolso });
+    const [a, b] = await juntas(pedir(), pedir());
+    expect([a.status, b.status].sort()).toEqual([201, 422]);
+    expect([a, b].find((x) => x.status === 422)?.body.codigo).toBe('TRANSICION_INVALIDA');
+    const despues = await conteos();
+    expect([despues.reembolsos - antes.reembolsos, despues.solicitudes - antes.solicitudes]).toEqual([1, 1]);
+    expect(await reembolsosDe(t.id)).toBe(1);
+    expect((await fila('10000004')).s).toBe('2026-12');
   });
 
   // --- AC-4: sin parte en caja si el día está cerrado ---
@@ -311,7 +365,7 @@ describe('aprobación automática del administrador (spec 035)', () => {
     const sinCaja = await suspender('admin.demo', 'tags', tag('10000010'), { motivo: 'Se muda', reembolso: { montoCentavos: 0, sugeridoCentavos: sug.centavos } });
     expect([sinCaja.status, sinCaja.body.estado]).toEqual([201, 'aprobada']);
     expect((await fila('10000010')).s).toBe('2026-12');
-    expect((await db.query('SELECT count(*)::int AS n FROM reembolsos')).rows[0].n).toBe(1); // solo el de Ana
+    expect((await conteos()).reembolsos).toBe(antes.reembolsos); // sin parte en caja no hay reembolso
   });
 
   // --- AC-6: las pendientes de antes ---
