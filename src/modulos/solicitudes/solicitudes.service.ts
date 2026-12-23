@@ -118,7 +118,7 @@ export class SolicitudesService {
     const b = casa
       ? await bloquearSuspensionCasa(this.m, this.privadaId, this.config, objetivo.unidadId, 'suspender', { motivo })
       : await bloquearSuspensionTag(this.m, this.privadaId, this.config, objetivo.tagId, 'suspender', { motivo });
-    await this.sinPagoEnCurso(objetivo);
+    await this.sinPagoEnCurso(casa ? { unidadId: 'unidad' in b ? b.unidad.id : objetivo.unidadId } : { tagId: 'tag' in b ? b.tag.id : objetivo.tagId });
     const destino = casa ? { unidadId: objetivo.unidadId } : { tagId: objetivo.tagId };
     if (await this.m.existsBy(Solicitud, { ...destino, tipo: 'suspension', estado: 'pendiente' })) throw SUSPENSION_PENDIENTE(casa);
     let id: string;
@@ -498,13 +498,6 @@ export class SolicitudesService {
   }
 
   /**
-   * Spec 019: aprobar una `suspension` la ejecuta en esta transacción (mismas reglas y candados que el cambio directo de la #71) y, si
-   * quien aprueba lo decide, registra el reembolso (P2: se entrega al aprobar). El sugerido se recalcula con el TAG o la casa ya
-   * bloqueados: un cobro o una anulación de esos meses espera o ya terminó, así que el tope es el vigente.
-   * T-0 019: antes que la privada (orden de candados del pago en línea), los pagos en línea de los tickets `en_linea` del TAG o la casa
-   * FOR UPDATE: otra devolución al mismo cargo, una anulación o el barrido sobre él esperan, y el tope por cargo es el vigente.
-   */
-  /**
    * Spec 025: 409 `PAGO_EN_CURSO` si el TAG o la casa tienen un pago en línea abierto (`creando` o `pendiente`). Al solicitar es un aviso
    * temprano; al aprobar manda: `bloquear` toma antes `candadoPrivada`, el mismo que toma el Pagar para insertar el pago, así que un pago
    * que se está creando se ve (o espera) y uno que se crea después ya encuentra el TAG suspendido (`PagosEnLineaService.crear`).
@@ -515,6 +508,13 @@ export class SolicitudesService {
     if (abiertos.length > 0) throw PAGO_EN_CURSO('unidadId' in objetivo, abiertos.some((a) => a.medio === 'spei'));
   }
 
+  /**
+   * Spec 019: aprobar una `suspension` la ejecuta en esta transacción (mismas reglas y candados que el cambio directo de la #71) y, si
+   * quien aprueba lo decide, registra el reembolso (P2: se entrega al aprobar). El sugerido se recalcula con el TAG o la casa ya
+   * bloqueados: un cobro o una anulación de esos meses espera o ya terminó, así que el tope es el vigente.
+   * T-0 019: antes que la privada (orden de candados del pago en línea), los pagos en línea de los tickets `en_linea` del TAG o la casa
+   * FOR UPDATE: otra devolución al mismo cargo, una anulación o el barrido sobre él esperan, y el tope por cargo es el vigente.
+   */
   private async aprobarSuspension(sol: Solicitud, decision: ReembolsoAprobarDto | undefined): Promise<void> {
     const quien: QuienSuspende = { usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId };
     const datos = { motivo: sol.motivo };

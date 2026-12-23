@@ -432,10 +432,10 @@ export class PagosEnLineaService {
   }
 }
 
-/** Abierto y dentro de su vigencia. */
 /** Los TAGs (ids, sin repetir) del borrador de un pago. */
 const tagsDelBorrador = (b: BorradorCon<'en_linea'>): string[] => [...new Set(b.renglones.flatMap((r) => (r.tagId ? [r.tagId] : [])))];
 
+/** Abierto y dentro de su vigencia. */
 function vigente(p: PagoEnLinea): boolean {
   return esAbierto(p.estado) && p.expiraEn.getTime() > Date.now();
 }

@@ -389,7 +389,8 @@ export class PagosDb {
 
   /**
    * Spec 025: los pagos en línea abiertos (`creando` o `pendiente`, también una referencia SPEI que ya venció pero el barrido todavía no
-   * cierra: el dinero puede llegar) que tocan a un TAG (está en el borrador que se congeló) o a una casa (`unidad_id`). La suspensión los
+   * cierra: el dinero puede llegar, pero solo hasta 1 hora después de su `expira_en`; pasada esa hora no bloquea, para que una referencia que
+   * el barrido no logre cerrar no deje a la oficina sin salida) que tocan a un TAG (está en el borrador que se congeló) o a una casa (`unidad_id`). La suspensión los
    * mira: si el pago entra después, ya no aplicaría y quedaría por reembolsar (en SPEI, a mano). Con la RLS de quien lee (el panel de la
    * privada); sin bloqueos: quien decide toma antes `candadoPrivada`.
    */
@@ -397,7 +398,7 @@ export class PagosDb {
     const [filtro, valor] = 'tagId' in objetivo
       ? ["borrador -> 'renglones' @> jsonb_build_array(jsonb_build_object('tagId', $2::text))", objetivo.tagId]
       : ['unidad_id = $2::uuid', objetivo.unidadId];
-    return m.query(`SELECT id, medio FROM pagos_en_linea WHERE privada_id = $1 AND estado IN ('creando', 'pendiente') AND ${filtro} ORDER BY creado_en, id`, [privadaId, valor]);
+    return m.query(`SELECT id, medio FROM pagos_en_linea WHERE privada_id = $1 AND estado IN ('creando', 'pendiente') AND (expira_en IS NULL OR expira_en > now() - interval '1 hour') AND ${filtro} ORDER BY creado_en, id`, [privadaId, valor]);
   }
 
   /**
