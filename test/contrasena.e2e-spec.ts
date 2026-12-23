@@ -83,3 +83,67 @@ describe('cambio de contraseña propio (DT-2)', () => {
     await ds.destroy();
   });
 });
+
+describe('un administrador restablece la contraseña de otro usuario (PATCH /usuarios/:id)', () => {
+  let base: Awaited<ReturnType<typeof baseAislada>>;
+  let app: INestApplication;
+  let admin: Awaited<ReturnType<typeof entrar>>;
+  let supervisor: Awaited<ReturnType<typeof entrar>>; // con una sola privada: ya entra con ella activa y puede ver la bitácora
+  const V = '/api/v1';
+  const NUEVA = 'restablecida-segura-1';
+
+  beforeAll(async () => {
+    base = await baseAislada();
+    app = await appHttp(base.urlApp);
+    admin = await entrar(app, 'admin.demo');
+    supervisor = await entrar(app, 'super.norte');
+  });
+  afterAll(async () => {
+    await app.close();
+    await base.destruir();
+  });
+
+  const bitacora = async (id: string) => (await supervisor.api.get(`${V}/bitacora?entidad=usuario&entidadId=${id}`)).body.items as { accion: string; antes: unknown; despues: unknown; usuarioId: string }[];
+
+  it('solo la contraseña: una entrada `restablecer_contrasena`, sin `editar`, sin la contraseña ni el hash', async () => {
+    const caja = await entrar(app, 'caja.norte');
+    const id = caja.res.body.usuario.id;
+    expect((await admin.api.patch(`${V}/usuarios/${id}`, { contrasena: NUEVA })).status).toBe(200);
+    expect((await caja.api.get(`${V}/sesion`)).status).toBe(401); // sus sesiones se cerraron
+    expect((await entrar(app, 'caja.norte', NUEVA)).res.status).toBe(200);
+
+    const items = await bitacora(id);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ accion: 'restablecer_contrasena', usuarioId: admin.res.body.usuario.id, antes: null, despues: { sesionesCerradas: 1 } });
+    expect(JSON.stringify(items)).not.toContain(NUEVA);
+    expect(JSON.stringify(items)).not.toContain('argon2');
+  });
+
+  it('contraseña y otros datos: quedan los dos hechos; otro dato que no cambia no agrega `editar`', async () => {
+    const id = (await entrar(app, 'caja.sur')).res.body.usuario.id;
+    expect((await admin.api.patch(`${V}/usuarios/${id}`, { contrasena: NUEVA, nombre: 'Caja Sur Nueva' })).status).toBe(200);
+    const items = await bitacora(id);
+    expect(items.map((x) => x.accion).sort()).toEqual(['editar', 'restablecer_contrasena']);
+    expect(items.find((x) => x.accion === 'editar')).toMatchObject({ antes: { nombre: 'caja.sur' }, despues: { nombre: 'Caja Sur Nueva' } });
+    expect(JSON.stringify(items)).not.toContain(NUEVA);
+    expect(JSON.stringify(items)).not.toContain('argon2');
+
+    expect((await admin.api.patch(`${V}/usuarios/${id}`, { contrasena: NUEVA, nombre: 'Caja Sur Nueva' })).status).toBe(200);
+    expect((await bitacora(id)).map((x) => x.accion).sort()).toEqual(['editar', 'restablecer_contrasena', 'restablecer_contrasena']);
+  });
+
+  it('la propia se rechaza (también con el id en mayúsculas) y no cambia nada; los demás datos propios sí se editan', async () => {
+    const id = admin.res.body.usuario.id as string;
+    for (const ruta of [id, id.toUpperCase()]) {
+      const r = await admin.api.patch(`${V}/usuarios/${ruta}`, { contrasena: NUEVA, nombre: 'No debe guardarse' });
+      expect([r.status, r.body.codigo]).toEqual([422, 'CONTRASENA_PROPIA']);
+      expect(r.body.mensaje).toContain('Cambiar contraseña');
+    }
+    expect(await bitacora(id)).toHaveLength(0);
+    expect((await admin.api.get(`${V}/sesion`)).status).toBe(200); // su sesión sigue
+    expect((await entrar(app, 'admin.demo', NUEVA)).res.status).toBe(401);
+    expect((await entrar(app, 'admin.demo')).res.status).toBe(200);
+    expect((await admin.api.patch(`${V}/usuarios/${id}`, { nombre: 'Admin Editado' })).status).toBe(200);
+    expect((await bitacora(id)).map((x) => x.accion)).toEqual(['editar']);
+  });
+});
