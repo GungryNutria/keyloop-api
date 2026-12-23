@@ -197,8 +197,10 @@ describe('lector de xlsx por filas: mismo resultado que cargar el libro entero',
   });
 
   it('100 libros al azar', async () => {
+    // LCG con `imul`: el producto exacto de 32 bits; se usan los bits altos, que son los que varían bien.
     let x = 20261222;
-    const azar = (n: number) => (x = (x * 1103515245 + 12345) % 2147483648) % n;
+    let comparadas = 0;
+    const azar = (n: number) => Math.floor(((x = (Math.imul(x, 1103515245) + 12345) >>> 0) / 2 ** 32) * n);
     const valores: (() => ExcelJS.CellValue)[] = [
       () => null, () => '', () => ' ', () => azar(1e8), () => azar(1000) / 7, () => -azar(50), () => `t${azar(99)}`, () => String(80000000 + azar(5)),
       () => new Date(Date.UTC(2020 + azar(9), azar(12), 1 + azar(28), azar(24))), () => azar(2) === 0, () => ({ formula: 'A1', result: azar(3) }),
@@ -217,8 +219,10 @@ describe('lector de xlsx por filas: mismo resultado que cargar el libro entero',
         }
         if (l.worksheets.length === 0) l.addWorksheet('Vacia');
       });
-      await igual(k % 2 ? datos : await reempacar(datos));
+      const filas = await igual(k % 2 ? datos : await reempacar(datos));
+      if (Array.isArray(filas)) comparadas += filas.length;
     }
+    expect(comparadas).toBeGreaterThan(500); // que el azar no se quede en libros vacíos o con error
   });
 });
 
