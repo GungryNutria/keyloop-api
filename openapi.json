@@ -2808,6 +2808,37 @@
         ]
       }
     },
+    "/api/v1/residente/acceso/crear": {
+      "post": {
+        "operationId": "AccesoResidenteController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearCuentaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SesionResidenteDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
     "/api/v1/residente/sesion": {
       "post": {
         "operationId": "AccesoResidenteController_entrar_v1",
@@ -9546,12 +9577,19 @@
       "SiguientePasoDto": {
         "type": "object",
         "properties": {
+          "recuperacion": {
+            "type": "string",
+            "enum": [
+              "caja"
+            ]
+          },
           "siguiente": {
             "type": "string",
             "enum": [
               "contrasena",
               "codigo",
-              "no_registrado"
+              "no_registrado",
+              "crear"
             ]
           },
           "celularEnmascarado": {
@@ -9780,6 +9818,29 @@
           "titulares",
           "titularActivoId",
           "avisoPrivacidad"
+        ]
+      },
+      "CrearCuentaDto": {
+        "type": "object",
+        "properties": {
+          "celular": {
+            "type": "string",
+            "maxLength": 30
+          },
+          "contrasena": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "aceptaAvisos": {
+            "type": "boolean"
+          },
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/AvisoPrivacidadDto"
+          }
+        },
+        "required": [
+          "celular",
+          "contrasena"
         ]
       },
       "EntrarResidenteDto": {

@@ -102,14 +102,24 @@ export class AccesoResidenteDb {
   ): Promise<{ resultado: 'ok' | 'verificacion_invalida' | 'cuenta_ya_existe'; cuentaId: string | null }> {
     return this.ds.transaction(async (m) => {
       const [f] = await m.query('SELECT * FROM residente_fijar_contrasena($1, $2, $3, $4, $5, $6, $7::interval)', [celular, proposito, verificacionSha, hash, tokenSha, canal, dias(vida.vidaMaximaDias)]);
-      if (f.resultado === 'ok' && aviso) await aceptarAviso(m, f.cuenta_id, aviso, canal, 'registro');
-      if (f.resultado === 'ok' && porTitular) {
-        const [s] = await m.query('SELECT * FROM residente_resolver_sesion($1, $2, $3::interval)', [tokenSha, canal, dias(vida.inactividadDias)]);
-        for (const t of (s?.titulares ?? []) as TitularResidente[]) {
-          await cambiarContexto(m, { empresaId: t.empresaId, privadas: [t.privadaId], privadaId: t.privadaId, rol: 'residente', titularId: t.id, cuentaId: f.cuenta_id });
-          await porTitular(m, f.cuenta_id, t);
-        }
-      }
+      if (f.resultado === 'ok') await completarAlta(m, f.cuenta_id, tokenSha, canal, vida, porTitular, aviso);
+      return { resultado: f.resultado, cuentaId: f.cuenta_id };
+    });
+  }
+
+  /**
+   * Spec 031 (`CODIGO_MODO=ninguno`): crea la cuenta de un celular que no la tiene, sin verificación, y abre la sesión. En la MISMA
+   * transacción van la cuenta, la evidencia del aviso de privacidad (`aviso`, obligatoria) y lo que haga `porTitular` por cada titular
+   * que ve la cuenta (bitácora `activar_portal`, consentimiento de WhatsApp): si cualquiera falla, no queda la cuenta. La función SQL
+   * no actualiza nunca una cuenta existente (`cuenta_ya_existe`).
+   */
+  async crearCuenta(
+    celular: string, hash: string, tokenSha: string, canal: Canal, vida: VidaSesion, aviso: AceptacionAviso,
+    porTitular: (m: EntityManager, cuentaId: string, t: TitularResidente) => Promise<void>,
+  ): Promise<{ resultado: 'ok' | 'no_registrado' | 'cuenta_ya_existe'; cuentaId: string | null }> {
+    return this.ds.transaction(async (m) => {
+      const [f] = await m.query('SELECT * FROM residente_crear_cuenta($1, $2, $3, $4, $5::interval)', [celular, hash, tokenSha, canal, dias(vida.vidaMaximaDias)]);
+      if (f.resultado === 'ok') await completarAlta(m, f.cuenta_id, tokenSha, canal, vida, porTitular, aviso);
       return { resultado: f.resultado, cuentaId: f.cuenta_id };
     });
   }
@@ -156,4 +166,22 @@ export class AccesoResidenteDb {
 
 function aceptarAviso(m: EntityManager, cuentaId: string, a: AceptacionAviso, canal: Canal, momento: 'registro' | 'reaceptacion'): Promise<unknown> {
   return m.query('SELECT residente_aceptar_aviso($1, $2, $3, $4, $5, $6)', [cuentaId, a.version, a.sha256, a.ip, canal, momento]);
+}
+
+/**
+ * Lo que sigue a crear una cuenta, en la transacción que la creó: la evidencia del aviso (spec 023) y, por cada titular que ve la cuenta
+ * y con su contexto de RLS de residente, `porTitular` (spec 021 y 031). Es el mismo orden de siempre en `fijarContrasena`.
+ */
+async function completarAlta(
+  m: EntityManager, cuentaId: string, tokenSha: string, canal: Canal, vida: VidaSesion,
+  porTitular: ((m: EntityManager, cuentaId: string, t: TitularResidente) => Promise<void>) | undefined, aviso: AceptacionAviso | undefined,
+): Promise<void> {
+  if (aviso) await aceptarAviso(m, cuentaId, aviso, canal, 'registro');
+  if (porTitular) {
+    const [s] = await m.query('SELECT * FROM residente_resolver_sesion($1, $2, $3::interval)', [tokenSha, canal, dias(vida.inactividadDias)]);
+    for (const t of (s?.titulares ?? []) as TitularResidente[]) {
+      await cambiarContexto(m, { empresaId: t.empresaId, privadas: [t.privadaId], privadaId: t.privadaId, rol: 'residente', titularId: t.id, cuentaId });
+      await porTitular(m, cuentaId, t);
+    }
+  }
 }

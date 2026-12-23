@@ -7,7 +7,7 @@ import { NOMBRE_COOKIE_RESIDENTE, SesionResidente, tokenResidente } from '../../
 import type { Canal } from '../../db/acceso-residente';
 import { CONFIG } from '../../db/db.module';
 import {
-  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
+  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
 } from './acceso-residente.dto';
 import { AccesoResidenteService, SesionConToken } from './acceso-residente.service';
 
@@ -69,6 +69,20 @@ export class AccesoResidenteController {
   async contrasena(@Body() d: CrearContrasenaDto, @Ip() ip: string, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<SesionResidenteDto> {
     const canal = this.canal(req);
     return this.responder(await this.acceso.crearContrasena(d, ip, canal), canal, res);
+  }
+
+  /**
+   * Spec 031: primera vez sin código de verificación; existe solo con `CODIGO_MODO=ninguno` (en los demás modos y con el portal apagado, 404).
+   * Crea la cuenta y abre la sesión. 400 `VALIDACION` (contraseña, o aviso sin aceptar), 409 `AVISO_DESACTUALIZADO`, 409 `CUENTA_YA_EXISTE`
+   * (nunca cambia la contraseña de una cuenta existente), 401 `SIN_TITULARES`, 429 `DEMASIADOS_INTENTOS`.
+   */
+  @Post('acceso/crear')
+  @Publico()
+  @HttpCode(200)
+  @ApiOkResponse({ type: SesionResidenteDto })
+  async crear(@Body() d: CrearCuentaDto, @Ip() ip: string, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<SesionResidenteDto> {
+    const canal = this.canal(req);
+    return this.responder(await this.acceso.crearCuenta(d, ip, canal), canal, res);
   }
 
   @Post('sesion')

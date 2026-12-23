@@ -198,12 +198,15 @@ export function medioDelPagar(medio: MedioPago): void {
  * enciende el pago en línea en modo sandbox con ese falso en lugar de Openpay; sin ella, el modo queda apagado. `medio` (spec 025): el del
  * Pagar con la pasarela (por omisión `tarjeta`, el de las pruebas de la F2). `poolMax`: el tamaño del pool de la app (AC-27).
  */
-export async function appResidente(urlApp: string, opciones: { habilitado?: boolean; pasarela?: PasarelaPagos; poolMax?: number; medio?: MedioPago } = {}) {
+export async function appResidente(urlApp: string, opciones: { habilitado?: boolean; pasarela?: PasarelaPagos; poolMax?: number; medio?: MedioPago; codigoModo?: 'ninguno' } = {}) {
   if (opciones.pasarela) medioDelPagar(opciones.medio ?? 'tarjeta');
   Object.assign(process.env, {
     APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05',
     RESIDENTES_HABILITADO: opciones.habilitado === false ? 'false' : 'true', CONFIAR_PROXIES: '1',
   });
+  // Spec 031: `CODIGO_MODO` solo se fija si la prueba lo pide (`ninguno`); si no, queda sin definir (el modo por omisión de las pruebas).
+  if (opciones.codigoModo) process.env.CODIGO_MODO = opciones.codigoModo;
+  else delete process.env.CODIGO_MODO;
   if (opciones.pasarela) Object.assign(process.env, { PAGOS_EN_LINEA_MODO: 'sandbox', ...OPENPAY_PRUEBA });
   else for (const v of ['PAGOS_EN_LINEA_MODO', ...Object.keys(OPENPAY_PRUEBA)]) delete process.env[v];
   const enviados: { celular: string; proposito: string; codigo: string }[] = [];
@@ -275,7 +278,7 @@ export const AVISO_VIGENTE = { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256
 export const CUERPO_PAGAR = { terminos: { version: TERMINOS_PAGO_VIGENTES.version } };
 
 /** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
-export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos; medio?: MedioPago } = {}) {
+export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos; medio?: MedioPago; codigoModo?: 'ninguno' } = {}) {
   const base = await baseAislada();
   const ds = crearDs(base.urlApp, 2);
   await ds.initialize();

@@ -11,8 +11,9 @@ import { normalizarCelularMx } from '../../core/contacto';
 import { AccesoResidenteDb, Canal, huellaCodigo, Proposito, SesionResidenteResuelta, TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
+import { BitacoraService } from '../bitacora/bitacora.service';
 import { TitularesService } from '../titulares/titulares.service';
-import type { AvisoPrivacidadDto, CodigoEnviadoDto, CrearContrasenaDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, TitularBreveDto, VerificacionDto, YoDto } from './acceso-residente.dto';
+import type { AvisoPrivacidadDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, TitularBreveDto, VerificacionDto, YoDto } from './acceso-residente.dto';
 import { ENVIADOR_CODIGO, EnviadorCodigo, enmascarar } from './codigo';
 
 const REENVIO_SEGUNDOS = 60;
@@ -22,12 +23,16 @@ const ENTRADAS = { ventana: 15 * 60, max: 5 }; // REQ-R22, por celular
 /** Argon2 corre en rutas públicas: además del límite por celular, uno por IP antes de hashear. */
 const ENTRADAS_IP = { ventana: 15 * 60, max: 30 };
 const CONTRASENAS_IP = { ventana: 15 * 60, max: 20 };
+/** Spec 031: crear cuenta sin código. Por IP frena la creación masiva (puede estorbar tras el WiFi de la caja: revisar antes de producción); por celular, quien insiste con uno. */
+const CREAR_IP = { ventana: 60 * 60, max: 10 };
+const CREAR_CELULAR = { ventana: 15 * 60, max: 5 };
 /** Hash de relleno: el tiempo de una contraseña incorrecta no delata si el celular tiene cuenta. */
 const HASH_RELLENO = hash('relleno-sin-uso');
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const SIN_TITULARES = () => new ErrorApi(401, 'SIN_TITULARES', 'Este celular no está registrado. Acércate a la caja para darlo de alta.');
 const CONTRASENA_INCORRECTA = () => new ErrorApi(401, 'CONTRASENA_INCORRECTA', 'La contraseña no es correcta.');
+const CUENTA_YA_EXISTE_SIN_CODIGO = () => new ErrorApi(409, 'CUENTA_YA_EXISTE', 'Este celular ya tiene contraseña. Entra con ella; si la olvidaste, pide en la caja que la restablezcan.');
 const AVISO_DESACTUALIZADO = () => new ErrorApi(409, 'AVISO_DESACTUALIZADO', 'Actualizamos el aviso de privacidad. Recarga la página.');
 
 /** La sesión recién creada siempre trae su token; el controlador decide si va en el cuerpo (app) o en la cookie (web). */
@@ -53,7 +58,18 @@ export class AccesoResidenteService {
     @Inject(CONFIG) private readonly config: Config,
     private readonly contexto: ContextoSolicitud,
     private readonly titulares: TitularesService,
+    private readonly bitacora: BitacoraService,
   ) {}
+
+  /** Spec 031: con `CODIGO_MODO=ninguno` no hay código: sus rutas responden 404 antes de cualquier límite o argon2. */
+  private exigirConCodigo(): void {
+    if (this.config.codigoModo === 'ninguno') throw NO_ENCONTRADO();
+  }
+
+  /** Spec 031: `acceso/crear` existe solo con `CODIGO_MODO=ninguno`; en los demás modos es 404 y no toca nada. */
+  private exigirSinCodigo(): void {
+    if (this.config.codigoModo !== 'ninguno') throw NO_ENCONTRADO();
+  }
 
   /** Spec 020: los 10 dígitos del celular de México (acepta separadores y la lada 52). */
   private celularValido(crudo: string): string {
@@ -92,6 +108,11 @@ export class AccesoResidenteService {
     const l = await this.db.limite(`consulta:ip:${ip}`, CONSULTAS.ventana, CONSULTAS.max, true);
     if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
     const siguiente = await this.db.estadoCelular(celular);
+    // Spec 031: sin código, la primera vez es `crear` (nunca emite ni manda nada) y quien olvidó su contraseña va a la caja.
+    if (this.config.codigoModo === 'ninguno') {
+      if (siguiente === 'codigo') return { siguiente: 'crear' };
+      return siguiente === 'contrasena' ? { siguiente, recuperacion: 'caja' } : { siguiente };
+    }
     if (siguiente !== 'codigo') return { siguiente };
     const r = await this.emitir(celular, 'activar', ip);
     if (r.estado === 'limite') throw this.demasiadosEnvios(r);
@@ -101,6 +122,7 @@ export class AccesoResidenteService {
 
   /** Responde igual aunque no haya nada que mandar (celular no registrado, o `activar` con cuenta, o `recuperar` sin ella). */
   async solicitarCodigo(crudo: string, proposito: Proposito, ip: string): Promise<CodigoEnviadoDto> {
+    this.exigirConCodigo();
     const celular = this.celularValido(crudo);
     const estado = await this.db.estadoCelular(celular);
     if ((proposito === 'activar' && estado === 'codigo') || (proposito === 'recuperar' && estado === 'contrasena')) {
@@ -112,6 +134,7 @@ export class AccesoResidenteService {
 
   /** REQ-R3: correcto devuelve una verificación de un solo uso (15 minutos) para crear la contraseña. */
   async verificar(crudo: string, proposito: Proposito, codigo: string): Promise<VerificacionDto> {
+    this.exigirConCodigo();
     const celular = this.celularValido(crudo);
     const verificacion = randomBytes(32).toString('base64url');
     const r = await this.db.verificarCodigo(celular, proposito, huellaCodigo(celular, proposito, codigo), sha256(verificacion));
@@ -137,6 +160,7 @@ export class AccesoResidenteService {
 
   /** Activar crea la cuenta; recuperar cambia la contraseña y cierra todas las sesiones anteriores. En los dos casos entra con sesión nueva (FX-R2, FX-R4). */
   async crearContrasena(d: CrearContrasenaDto, ip: string, canal: Canal): Promise<SesionConToken> {
+    this.exigirConCodigo();
     const celular = this.celularValido(d.celular);
     this.validarContrasena(d.contrasena);
     // Spec 023 (R-2): sin la aceptación del aviso vigente no hay cuenta. Antes de tocar la verificación: no se consume.
@@ -151,6 +175,45 @@ export class AccesoResidenteService {
     if (r.resultado === 'verificacion_invalida') throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
     if (r.resultado === 'cuenta_ya_existe') throw new ErrorApi(409, 'CUENTA_YA_EXISTE', 'Este celular ya tiene cuenta. Entra con tu contraseña.');
     return this.sesionNueva(token, canal);
+  }
+
+  /**
+   * Spec 031 (`CODIGO_MODO=ninguno`): primera vez sin código. Orden: modo (404) → celular, contraseña y aviso (400/409) → límites (429) →
+   * estado del celular (cuenta existente o celular sin titulares, 409/401, sin gastar argon2) → hash → una transacción con la cuenta, la
+   * evidencia del aviso, la bitácora `activar_portal` (`sinCodigo`) de cada titular y la casilla de WhatsApp. Nunca cambia una cuenta existente.
+   */
+  async crearCuenta(d: CrearCuentaDto, ip: string, canal: Canal): Promise<SesionConToken> {
+    this.exigirSinCodigo();
+    const celular = this.celularValido(d.celular);
+    this.validarContrasena(d.contrasena);
+    const aviso = this.avisoParaActivar(d.avisoPrivacidad, ip);
+    await this.limitarIp(`contrasena:ip:${ip}`, CONTRASENAS_IP);
+    await this.limitarIp(`crear:ip:${ip}`, CREAR_IP);
+    const llave = `crear:${celular}`;
+    const l = await this.db.limite(llave, CREAR_CELULAR.ventana, CREAR_CELULAR.max, true);
+    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
+    const estado = await this.db.estadoCelular(celular);
+    if (estado === 'no_registrado') throw SIN_TITULARES();
+    if (estado === 'contrasena') throw CUENTA_YA_EXISTE_SIN_CODIGO();
+    const token = randomBytes(32).toString('base64url');
+    const porTitular = this.activarPortal(celular, canal, d.aceptaAvisos === true);
+    const r = await this.db.crearCuenta(celular, await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aviso, porTitular);
+    if (r.resultado === 'no_registrado') throw SIN_TITULARES();
+    if (r.resultado === 'cuenta_ya_existe') throw CUENTA_YA_EXISTE_SIN_CODIGO();
+    await this.db.liberarLimite(llave); // solo los intentos que no lograron crear cuentan
+    return this.sesionNueva(token, canal);
+  }
+
+  /** Por cada titular que ve la cuenta, ya con su contexto de residente: la bitácora `activar_portal` firmada por la cuenta y, si lo marcó, el consentimiento de WhatsApp. */
+  private activarPortal(celular: string, canal: Canal, aceptaAvisos: boolean) {
+    const avisos = aceptaAvisos ? this.aceptarAvisos(celular, canal) : undefined;
+    return async (m: EntityManager, cuentaId: string, t: TitularResidente): Promise<void> => {
+      const residente: SesionResidente = { sesionId: '', tokenSha256: '', cuentaId, celular, canal, titulares: [t], titular: t, avisoAceptado: true };
+      await this.contexto.ejecutarResidente(m, residente, () =>
+        this.bitacora.registrar({ entidad: 'titular', entidadId: t.id, privadaId: t.privadaId, empresaId: t.empresaId, cuentaResidenteId: cuentaId, accion: 'activar_portal', despues: { sinCodigo: true } }),
+      );
+      if (avisos) await avisos(m, cuentaId, t);
+    };
   }
 
   /** Spec 023: al activar, `avisoPrivacidad` es obligatorio (400) y tiene que ser la versión vigente (409). */
