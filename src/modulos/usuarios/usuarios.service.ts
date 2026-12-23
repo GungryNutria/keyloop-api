@@ -47,6 +47,10 @@ export class UsuariosService {
     const m = this.contexto.manager();
     const actual = await m.findOneBy(Usuario, { id });
     if (!actual) throw NO_ENCONTRADO();
+    // Con `actual.id` y no con el de la ruta, que puede venir en mayúsculas.
+    if (dto.contrasena !== undefined && actual.id === this.contexto.sesion().usuarioId) {
+      throw new ErrorApi(422, 'CONTRASENA_PROPIA', 'Tu propia contraseña no se restablece aquí: usa «Cambiar contraseña», que pide la actual.');
+    }
     const asignadas = (await m.findBy(UsuarioPrivada, { usuarioId: id })).map((a) => a.privadaId);
     const antes = this.vista(actual, asignadas);
 
@@ -64,10 +68,17 @@ export class UsuariosService {
       await this.asignar(id, privadaIds);
     }
     // AC-58: desactivar, o cambiar la contraseña, cierra sus sesiones.
-    if (dto.activo === false || dto.contrasena !== undefined) await m.delete(Sesion, { usuarioId: id });
+    const sesionesCerradas = dto.activo === false || dto.contrasena !== undefined ? (await m.delete(Sesion, { usuarioId: id })).affected ?? 0 : 0;
 
     const despues = this.vista({ ...actual, ...cambios } as Usuario, privadaIds);
-    await this.bitacora.registrar({ entidad: 'usuario', entidadId: id, accion: 'editar', antes, despues });
+    // Restablecer la contraseña es un hecho propio, sin la contraseña ni su hash; si además cambió otro dato, quedan los dos.
+    const datos = (u: UsuarioDto) => JSON.stringify({ ...u, privadaIds: [...u.privadaIds].sort() });
+    if (dto.contrasena === undefined || datos(antes) !== datos(despues)) {
+      await this.bitacora.registrar({ entidad: 'usuario', entidadId: id, accion: 'editar', antes, despues });
+    }
+    if (dto.contrasena !== undefined) {
+      await this.bitacora.registrar({ entidad: 'usuario', entidadId: id, accion: 'restablecer_contrasena', despues: { sesionesCerradas } });
+    }
     return despues;
   }
 

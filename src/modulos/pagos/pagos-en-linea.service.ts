@@ -38,6 +38,8 @@ const NO_CANCELABLE = () => new ErrorApi(409, 'PAGO_NO_CANCELABLE', 'Este pago y
 /** Sin datos personales (S17): Openpay la muestra en su formulario y en su dashboard. */
 const DESCRIPCION = 'Pago de cuotas Keyloop';
 
+/** Spec 025: una suspensión se aprobó entre el cálculo y el INSERT del pago (bajo `candadoPrivada`): lo calculado ya no aplica. */
+const CAMBIO_EN_LA_CUENTA = () => new ErrorApi(409, 'PAGO_DESACTUALIZADO', 'Tu cuenta cambió mientras pagabas. Vuelve a revisar lo que debes e inténtalo de nuevo.');
 const NADA_QUE_PAGAR = () => new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
 /** T-2b: la web mostró otra versión de los términos y la política de reembolsos que la vigente. */
 const TERMINOS_DESACTUALIZADOS = () => new ErrorApi(409, 'TERMINOS_DESACTUALIZADOS', 'Actualizamos los términos y condiciones del pago en línea. Recarga la página.');
@@ -306,6 +308,9 @@ export class PagosEnLineaService {
         // S18: el tope del día de la privada, bajo su candado y en el mismo tramo que inserta (dos POST a la vez no lo rebasan). Spec 025:
         // el del medio, sobre el importe (cuotas + cargo).
         await this.db.candadoPrivada(m, t.privadaId);
+        // Con el candado ya tomado: `aprobarSuspension` lo toma antes de mirar los pagos abiertos, así que una suspensión aprobada entre el
+        // cálculo y aquí se ve ahora (y el pago que se inserte después, lo ve ella).
+        if (await this.db.suspendidosEnBorrador(m, tagsDelBorrador(c.borrador), c.unidadId)) throw CAMBIO_EN_LA_CUENTA();
         if (excedeTopeDelDia(c.medio, await this.db.montoDelDia(m, t.privadaId, c.zonaHoraria, c.medio), importeDelPago(c))) throw TOPE();
         const pago = await this.db.insertar(m, {
           ...ctx, titularId: t.id, unidadId: c.unidadId, cuentaId: s.cuentaId, llave, borrador: c.borrador, desglose: c.desglose, medio: c.medio, totalCentavos: c.totalCentavos,
@@ -426,6 +431,9 @@ export class PagosEnLineaService {
     return vistaDePago(p, await this.db.detalle(m, p));
   }
 }
+
+/** Los TAGs (ids, sin repetir) del borrador de un pago. */
+const tagsDelBorrador = (b: BorradorCon<'en_linea'>): string[] => [...new Set(b.renglones.flatMap((r) => (r.tagId ? [r.tagId] : [])))];
 
 /** Abierto y dentro de su vigencia. */
 function vigente(p: PagoEnLinea): boolean {

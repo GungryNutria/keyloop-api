@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 
 export const REGEX_USUARIO = /^[a-z0-9][a-z0-9._-]{2,49}$/;
 export type RolEmpresa = 'administrador' | 'supervisor' | 'cajero';
@@ -41,7 +41,8 @@ export class EditarUsuarioDto {
   @IsUUID('all', { each: true })
   privadaIds?: string[];
 
-  @IsOptional()
+  // No `@IsOptional`: dejaría pasar null.
+  @ValidateIf((_, valor) => valor !== undefined)
   @IsString()
   @MinLength(10)
   @MaxLength(200)

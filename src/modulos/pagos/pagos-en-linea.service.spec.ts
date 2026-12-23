@@ -45,6 +45,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
   let propuesta: PropuestaDto;
   let bitacora: unknown[];
   let candados: string[];
+  let suspendidos = false;
   let modalidad: string;
 
   const tramo = async <X>(fn: () => Promise<X>): Promise<X> => {
@@ -73,6 +74,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     desgloseUltimoAplicado: jest.fn(async (_m: unknown, titularId: string) => [...pagos].reverse().find((p) => p.titularId === titularId && p.estado === 'aplicado')?.desglose ?? null),
     candadoCuenta: async () => void candados.push(`cuenta:${abierta}`),
     candadoPrivada: async (_m: unknown, privadaId: string) => void candados.push(`privada:${privadaId}:${abierta}`),
+    suspendidosEnBorrador: jest.fn(async (_m: unknown, _tags: readonly string[], _unidad: string | null) => suspendidos),
     montoDelDia: async (_m: unknown, privadaId: string, zona: string, medio: MedioPago) => {
       candados.push(`monto:${privadaId}:${zona}:${abierta}`);
       return pagos.filter((p) => p.medio === medio && !['rechazado', 'expirado'].includes(p.estado)).reduce((n, p) => n + p.totalCentavos + p.cargoServicioCentavos, 0);
@@ -139,6 +141,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     bitacora = [];
     terminos = [];
     candados = [];
+    suspendidos = false;
     modalidad = 'por_tag';
     correo = 'maria@example.com';
     activo = true;
@@ -250,6 +253,16 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       urlPago: null, spei: null, ticketId: null,
       expiraEn: new Date(), creadoEn: new Date(), llave: `a${pagos.length}`, cuenta: 'otra-cuenta',
     });
+
+  it('spec 025: una suspensión aprobada entre el cálculo y el INSERT (ya bajo el candado de la privada) es 409 PAGO_DESACTUALIZADO, sin fila ni cargo', async () => {
+    suspendidos = true;
+    expect(await codigo(crear(sesion(), 'susp-1'))).toBe('409 PAGO_DESACTUALIZADO');
+    expect([pagos.length, llamadas.length]).toEqual([0, 0]);
+    expect(candados.some((c) => c.startsWith('privada:'))).toBe(true);
+    expect(db.suspendidosEnBorrador).toHaveBeenCalledWith(expect.anything(), ['g1'], null);
+    suspendidos = false;
+    expect((await crear(sesion(), 'susp-2')).estado).toBe('pendiente');
+  });
 
   it('S18 por pago: $5,000.00 justo pasa; un centavo arriba es 422 TOPE_EXCEDIDO sin fila ni cargo', async () => {
     cobro.vistaPrevia.mockResolvedValueOnce({ totalCentavos: 500000 });
@@ -547,6 +560,7 @@ describe('PagosEnLineaService con SPEI (spec 025, T-1)', () => {
     desgloseUltimoAplicado: async () => null,
     candadoCuenta: async () => undefined,
     candadoPrivada: async () => undefined,
+    suspendidosEnBorrador: async () => false,
     montoDelDia: jest.fn(async (_m: unknown, _p: string, _z: string, medio: MedioPago) =>
       pagos.filter((p) => p.medio === medio && !['rechazado', 'expirado'].includes(p.estado)).reduce((n, p) => n + p.totalCentavos + p.cargoServicioCentavos, 0)),
     intentos: async () => ({ hora: 0, dia: 0 }),

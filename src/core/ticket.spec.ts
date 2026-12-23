@@ -117,6 +117,23 @@ describe('ticket', () => {
     expect(codigo(() => anual(maria1, '2027-02'))).toBe('ESQUEMA_INVALIDO');
   });
 
+  it('spec 025, T-2 (follow-up): con el inicio congelado, la anualidad se valida por continuidad y no contra `hoy`: confirmar después del día de inicio no da ADEUDO_PENDIENTE', () => {
+    const enLinea: ContextoCobro = { ...ctx, metodosActivos: ['en_linea'], hoy: '2027-01-02' }; // el periodo en curso ya es enero
+    const calc = (t: typeof maria1, renglones: object[], c: ContextoCobro = enLinea) => calcularTicket({ metodo: 'en_linea', renglones: renglones as never }, c);
+    // Caso A: sin vencidas al crearse (pagado hasta nov, anual dic-26..nov-27); hoy ya cuenta dic como vencida.
+    const a = calc(maria1, [{ esquema: 'anual', tag: maria1, desde: '2026-12' }]);
+    expect(a.renglones.map((x) => [x.tipo, x.desdeMes, x.hastaMes])).toEqual([['anual', '2026-12', '2027-11']]);
+    // Caso B: con vencidas congeladas (oct-nov) y dic ya vencida hoy.
+    const b = calc(maria2, [{ esquema: 'mensual', tag: maria2, desde: '2026-10', meses: 2 }, { esquema: 'anual', tag: maria2, desde: '2026-12' }]);
+    expect(b.renglones.map((x) => [x.tipo, x.desdeMes, x.hastaMes])).toEqual([['mensual', '2026-10', '2026-11'], ['anual', '2026-12', '2027-11']]);
+    // Siguen vigentes las defensas de continuidad: un pago que cubrió algo (MES_YA_PAGADO) y un hueco (ESQUEMA_INVALIDO).
+    expect(codigo(() => calc(maria1, [{ esquema: 'anual', tag: tag('10000001', 'maria', 'residente', '2026-12'), desde: '2026-12' }]))).toBe('MES_YA_PAGADO');
+    expect(codigo(() => calc(maria1, [{ esquema: 'anual', tag: maria1, desde: '2027-01' }]))).toBe('ESQUEMA_INVALIDO');
+    expect(codigo(() => calc(maria2, [{ esquema: 'mensual', tag: maria2, desde: '2026-10', meses: 1 }, { esquema: 'anual', tag: maria2, desde: '2026-12' }]))).toBe('ESQUEMA_INVALIDO');
+    // Discriminante: sin el inicio congelado (la caja), la regla de siempre: ese mismo día, la anualidad sin sus vencidas es ADEUDO_PENDIENTE.
+    expect(codigo(() => calc(maria1, [{ esquema: 'anual', tag: maria1 }]))).toBe('ADEUDO_PENDIENTE');
+  });
+
   it('spec 024: la promo solo toca el renglón anual; las mensualidades no cambian', () => {
     const promo: ContextoCobro = { ...ctx, mesRegalo: true };
     const mens = base({ renglones: [{ esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 2 }] });

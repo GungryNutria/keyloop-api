@@ -36,6 +36,13 @@ const lleno = (x: string | undefined): x is string => typeof x === 'string' && x
 const LINEAS_DE_TAG = ['mensual', 'anual', 'ciclo'];
 const primerDia = (m: string | null): string | null => (m ? `${m}-01` : null);
 const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505';
+/** Spec 025: un pago en línea abierto del TAG o la casa; si entra después de suspender, ya no aplicaría y quedaría por reembolsar. */
+const PAGO_EN_CURSO = (casa: boolean, spei: boolean) =>
+  new ErrorApi(
+    409, 'PAGO_EN_CURSO',
+    `${casa ? 'Esa casa' : 'Ese TAG'} tiene un pago en línea en curso${spei ? ' (una referencia de transferencia SPEI que todavía puede recibir el dinero)' : ''}. `
+    + 'Espera a que se aplique o venza, o pide al residente que cancele la referencia, y vuelve a intentarlo.',
+  );
 const SUSPENSION_PENDIENTE = (casa: boolean) =>
   new ErrorApi(409, 'SOLICITUD_PENDIENTE', `${casa ? 'Esa casa' : 'Ese TAG'} ya tiene una solicitud de suspensión pendiente.`);
 
@@ -111,6 +118,7 @@ export class SolicitudesService {
     const b = casa
       ? await bloquearSuspensionCasa(this.m, this.privadaId, this.config, objetivo.unidadId, 'suspender', { motivo })
       : await bloquearSuspensionTag(this.m, this.privadaId, this.config, objetivo.tagId, 'suspender', { motivo });
+    await this.sinPagoEnCurso(casa ? { unidadId: 'unidad' in b ? b.unidad.id : objetivo.unidadId } : { tagId: 'tag' in b ? b.tag.id : objetivo.tagId });
     const destino = casa ? { unidadId: objetivo.unidadId } : { tagId: objetivo.tagId };
     if (await this.m.existsBy(Solicitud, { ...destino, tipo: 'suspension', estado: 'pendiente' })) throw SUSPENSION_PENDIENTE(casa);
     let id: string;
@@ -490,6 +498,17 @@ export class SolicitudesService {
   }
 
   /**
+   * Spec 025: 409 `PAGO_EN_CURSO` si el TAG o la casa tienen un pago en línea abierto (`creando` o `pendiente`). Al solicitar es un aviso
+   * temprano; al aprobar manda: `bloquear` toma antes `candadoPrivada`, el mismo que toma el Pagar para insertar el pago, así que un pago
+   * que se está creando se ve (o espera) y uno que se crea después ya encuentra el TAG suspendido (`PagosEnLineaService.crear`).
+   */
+  private async sinPagoEnCurso(objetivo: ObjetivoReembolso, bloquear = false): Promise<void> {
+    if (bloquear) await this.pagos.candadoPrivada(this.m, this.privadaId);
+    const abiertos = await this.pagos.abiertosDeObjetivo(this.m, this.privadaId, objetivo);
+    if (abiertos.length > 0) throw PAGO_EN_CURSO('unidadId' in objetivo, abiertos.some((a) => a.medio === 'spei'));
+  }
+
+  /**
    * Spec 019: aprobar una `suspension` la ejecuta en esta transacción (mismas reglas y candados que el cambio directo de la #71) y, si
    * quien aprueba lo decide, registra el reembolso (P2: se entrega al aprobar). El sugerido se recalcula con el TAG o la casa ya
    * bloqueados: un cobro o una anulación de esos meses espera o ya terminó, así que el tope es el vigente.
@@ -504,6 +523,8 @@ export class SolicitudesService {
     // `m` y la privada se leen antes: dentro del rol `pasarela` no hay sesión del panel (`sesion()` truena).
     const { m, privadaId } = { m: this.m, privadaId: this.privadaId };
     const bloqueados = enLinea.length > 0 ? await this.contexto.ejecutarAutorSistema(m, this.pasarela(), () => this.pagos.bloquearPagosDeTickets(m, privadaId, enLinea)) : [];
+    // Orden de candados del pago en línea: los pagos de los tickets (arriba) y después `candadoPrivada`; luego la privada y el TAG o la casa.
+    await this.sinPagoEnCurso(objetivo, true);
     if ('tagId' in objetivo) {
       const b = await bloquearSuspensionTag(this.m, this.privadaId, this.config, objetivo.tagId, 'suspender', datos);
       await this.reembolsar(sol, objetivo, await this.sugerido(objetivo, b.tag.pagadoHasta, b.h, bloqueados), decision, `Suspensión del TAG ${b.tag.numero}`, quien);
