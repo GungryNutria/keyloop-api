@@ -2,7 +2,7 @@ name: Memoria de la importación
 
 # Importa dos libros sintéticos (`perf/memoria-importacion.ts`) contra la API en un contenedor con la memoria limitada: entrar, vista
 # previa y confirmar. Uno tiene las ~162 mil filas del que la tumbaba con 384 MB, el límite de Coolify; el otro queda junto a los topes
-# de `LIMITES` (300 mil filas, 40 mil de ellas sin Historial). Falla si alguno no pasa con 384 MB; 320 MB es solo un dato del margen. Corre en los PR que tocan lo que decide ese consumo.
+# de `LIMITES` (250 mil filas, 30 mil de ellas sin Historial). Falla si alguno no pasa con 384 MB; 320 MB es solo un dato del margen. Corre en los PR que tocan lo que decide ese consumo.
 on:
   pull_request:
     branches: [develop, main]
@@ -41,7 +41,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-actual.xlsx
-      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 2.34 --historial 1.78
+      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 1.76 --historial 1.51
       - run: docker build -f perf/Dockerfile -t keyloop-api-perf .
 
       - name: Base de datos

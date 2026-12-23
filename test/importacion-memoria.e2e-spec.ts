@@ -31,6 +31,18 @@ describe('memoria al leer una importación', () => {
     expect((await leer(archivo)).salida).toBe(`${22 + 3491 + 7167 + tags + celdas} filas`);
   }, 180_000);
 
+  it('lee un xlsx y un csv de historial junto al tope de filas', async () => {
+    const celdas = Array.from({ length: 249_000 }, (_, i) => [80_000_000 + (i >> 5), `${2022 + ((i >> 2) & 3)}-0${1 + (i & 7)}`, 1]);
+    const csv = await leer(Buffer.from(`tag,mes,meses_pagados\n${celdas.map((c) => c.join(',')).join('\n')}`), 'libro.csv');
+    expect(csv.salida).toBe('249000 filas');
+    expect(csv.rss).toBeLessThan(330);
+    const { archivo, celdas: n, tags } = await libroCompleto(1.76, 1.51);
+    const xlsx = await leer(archivo);
+    expect(Number(xlsx.salida.split(' ')[0])).toBeGreaterThan(n + tags);
+    expect(xlsx.rss).toBeLessThan(330);
+    if (process.env.VER_MEMORIA) process.stderr.write(`csv ${csv.rss} MB · xlsx ${xlsx.rss} MB · ${xlsx.salida}\n`);
+  }, 180_000);
+
   const repetir = (t: string, mb: number) => t.repeat(Math.floor((mb * MB) / Buffer.byteLength(t)));
   const CAB = '<row r="1"><c r="A1" t="str"><v>numero</v></c><c r="B1" t="str"><v>titular</v></c></row>';
   const hoja = (filas: string, cola = '') => ({ 'xl/worksheets/sheet1.xml': `<worksheet xmlns="x"><sheetData>${CAB}${filas}</sheetData>${cola}</worksheet>` });
@@ -55,7 +67,7 @@ describe('memoria al leer una importación', () => {
     ['una celda de 78 MB partida en etiquetas', () => hoja(`<row r="2"><c r="A2" t="str"><v>${repetir(`${'ñ'.repeat(1000)}<z/>`, 78)}</v></c></row>`), /^0 filas$/],
     ['75 MB de textos distintos', () => hoja(filas(1500, (i) => `<c r="A${i}" t="str"><v>${i}${'ñ'.repeat(25_000)}</v></c>`)), GRANDE],
     ['combinadas altas en columnas lejanas', () => hoja('', `<mergeCells><mergeCell ref="ALL2:ALL90000"/></mergeCells>`), GRANDE],
-    ['300 mil filas de Tags', () => hoja(filas(299_000, (i) => `<c r="A${i}"><v>${10_000_000 + i}</v></c><c r="B${i}" t="str"><v>R-${i}</v></c>`)), /más de 40,000 filas entre Calles/],
+    ['240 mil filas de Tags', () => hoja(filas(240_000, (i) => `<c r="A${i}"><v>${10_000_000 + i}</v></c><c r="B${i}" t="str"><v>R-${i}</v></c>`)), /más de 30,000 filas entre Calles/],
   ])('no la agota: %s', async (_, partes, esperado) => {
     const libro = new ExcelJS.Workbook();
     libro.addWorksheet('Tags').addRows([['numero', 'titular'], ['10000001', 'R-1']]);

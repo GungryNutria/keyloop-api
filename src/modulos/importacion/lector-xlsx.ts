@@ -18,9 +18,9 @@ import { ErrorApi } from '../../comun/error-api';
  */
 export const LIMITES = {
   /** Filas con datos entre todas las hojas de la plantilla (o en el CSV). */
-  filas: 300_000,
+  filas: 250_000,
   /** De esas, las de Calles, Titulares, Vehiculos y Tags: el análisis guarda mucho más por cada una que por una de Historial. */
-  filasCatalogo: 40_000,
+  filasCatalogo: 30_000,
   /** Suma del ancho de las filas, hasta su última celda con valor. */
   celdas: 2_000_000,
   /** Caracteres distintos en las celdas de todo el archivo, y los de una sola fila. */
@@ -47,6 +47,8 @@ const YA_LEIDO = ['dataValidations', 'cols', 'mergeCells', 'hyperlinks', 'condit
 
 const invalido = (mensaje: string): ErrorApi => new ErrorApi(400, 'ARCHIVO_INVALIDO', mensaje);
 export const demasiadasFilas = (): ErrorApi => invalido(`El archivo trae más de ${LIMITES.filas.toLocaleString('en-US')} filas: divídelo en varios archivos.`);
+export const demasiadoCatalogo = (): ErrorApi =>
+  invalido(`El archivo trae más de ${LIMITES.filasCatalogo.toLocaleString('en-US')} filas entre Calles, Titulares, Vehiculos y Tags: divídelo en varios archivos.`);
 export const demasiadasCeldas = (): ErrorApi => invalido('El archivo trae demasiadas celdas: quita las columnas que no son de la plantilla o divídelo en varios archivos.');
 const demasiadoGrande = (): ErrorApi => invalido('El archivo de Excel es demasiado grande al descomprimirse: deja solo las hojas de la plantilla o divídelo.');
 
@@ -176,8 +178,11 @@ function celdasDe(rango: string): number {
   return Math.max(columna(m[3]), columna(m[1])) * (Math.abs(Number(m[4]) - Number(m[2])) + 1);
 }
 
-/** Las hojas del libro en su orden. Solo guarda las filas de las que `interesa(nombre)`; las demás se leen para validarlas, como `load`. */
-export async function leerHojas(datos: Buffer, interesa: (nombre: string) => boolean, texto: (valor: ExcelJS.CellValue) => string): Promise<HojaLeida[]> {
+/**
+ * Las hojas del libro en su orden. `clase` dice contra qué tope cuenta cada una; las que no son de la plantilla (nulo) se leen
+ * solo para validarlas, como `load`.
+ */
+export async function leerHojas(datos: Buffer, clase: (nombre: string) => 'catalogo' | 'historial' | null, texto: (valor: ExcelJS.CellValue) => string): Promise<HojaLeida[]> {
   const firma = Buffer.from('PK\x01\x02', 'latin1'); // una por parte en el directorio del zip
   let partes = 0;
   for (let i = datos.indexOf(firma); i >= 0; i = datos.indexOf(firma, i + 4)) if (++partes > LIMITES.partes) throw demasiadoGrande();
@@ -222,10 +227,12 @@ export async function leerHojas(datos: Buffer, interesa: (nombre: string) => boo
     if ((celdas += n) > LIMITES.celdas) throw demasiadasCeldas();
   };
   let total = 0;
+  let catalogo = 0;
   const leidas = new Map<number, string[][]>();
   for (const { id, ruta, ligas } of hojas) {
     const hoja = id === undefined ? undefined : libro.getWorksheet(id);
-    const guardar = hoja !== undefined && interesa(hoja.name);
+    const tipo = hoja === undefined ? null : clase(hoja.name);
+    const guardar = hoja !== undefined && tipo !== null;
     const opciones = { ...opcionesDeFila, hyperlinkMap: ligas };
     const filas = new Map<number, string[]>();
     const xform = new WorksheetXform({ maxCols: MAX_COLUMNAS, ignoreNodes: YA_LEIDO });
@@ -264,6 +271,7 @@ export async function leerHojas(datos: Buffer, interesa: (nombre: string) => boo
           });
           filas.set(cruda.number, leida);
           if (total + filas.size > LIMITES.filas) throw demasiadasFilas();
+          if (tipo === 'catalogo' && catalogo + filas.size > LIMITES.filasCatalogo + 4) throw demasiadoCatalogo(); // + los 4 encabezados
         }
       }
       return sigue;
@@ -282,6 +290,7 @@ export async function leerHojas(datos: Buffer, interesa: (nombre: string) => boo
       filas.set(r.number, fila);
     }));
     total += filas.size;
+    if (tipo === 'catalogo') catalogo += filas.size;
     const numeros = [...filas.keys()].filter((n) => n >= 1);
     if (numeros.some((n, i) => i > 0 && n < numeros[i - 1])) numeros.sort((a, b) => a - b);
     leidas.set(hoja.id, numeros.map((n) => filas.get(n) as string[]));

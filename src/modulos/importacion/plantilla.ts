@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { ErrorApi } from '../../comun/error-api';
 import { normalizarTexto } from '../../core/unidad';
-import { demasiadasCeldas, demasiadasFilas, HojaLeida, leerHojas, LIMITES, MAX_COLUMNAS } from './lector-xlsx';
+import { demasiadasCeldas, demasiadasFilas, demasiadoCatalogo, HojaLeida, leerHojas, LIMITES, MAX_COLUMNAS } from './lector-xlsx';
 
 export type Hoja = 'Calles' | 'Titulares' | 'Vehiculos' | 'Tags' | 'Historial';
 
@@ -120,10 +120,13 @@ function hojaDeCsv(cabecera: string[], forzada?: string): Hoja {
 /** Lee un `.xlsx` (todas las hojas de la plantilla que traiga) o un `.csv` (una sola hoja, por sus encabezados o por `hoja`). */
 export async function leerArchivo(datos: Buffer, nombre: string, hojaCsv?: string): Promise<FilaLeida[]> {
   const filas = await leerFilas(datos, nombre, hojaCsv);
-  if (filas.reduce((n, f) => (f.hoja === 'Historial' ? n : n + 1), 0) > LIMITES.filasCatalogo) {
-    throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `El archivo trae más de ${LIMITES.filasCatalogo.toLocaleString('en-US')} filas entre Calles, Titulares, Vehiculos y Tags: divídelo en varios archivos.`);
-  }
+  if (filas.reduce((n, f) => (f.hoja === 'Historial' ? n : n + 1), 0) > LIMITES.filasCatalogo) throw demasiadoCatalogo();
   return filas;
+}
+
+function claseDe(nombre: string): 'catalogo' | 'historial' | null {
+  const hoja = HOJAS.find((h) => encabezado(nombre) === encabezado(h));
+  return hoja === undefined ? null : hoja === 'Historial' ? 'historial' : 'catalogo';
 }
 
 async function leerFilas(datos: Buffer, nombre: string, hojaCsv?: string): Promise<FilaLeida[]> {
@@ -136,7 +139,7 @@ async function leerFilas(datos: Buffer, nombre: string, hojaCsv?: string): Promi
   if (!/\.xlsx$/i.test(nombre)) throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'El archivo debe ser .xlsx o .csv.');
   let hojas: HojaLeida[];
   try {
-    hojas = await leerHojas(datos, (n) => HOJAS.some((h) => encabezado(n) === encabezado(h)), texto);
+    hojas = await leerHojas(datos, claseDe, texto);
   } catch (e) {
     if (e instanceof ErrorApi) throw e;
     throw new ErrorApi(400, 'ARCHIVO_INVALIDO', 'No se pudo leer el archivo de Excel.');
