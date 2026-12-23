@@ -9,7 +9,8 @@ import { libroCompleto } from '../perf/memoria-importacion';
 
 /**
  * Lee cada archivo en un proceso con el heap limitado a 192 MB. El límite lo pone V8, así que no depende de la carga del runner; además
- * se revisa el RSS, donde cuentan los buffers. El flujo completo en un contenedor de 384 MB lo revisa `.github/workflows/memoria.yml`.
+ * se revisa el RSS, donde cuentan los buffers, con la generación joven también limitada (en un equipo con mucha memoria V8 la deja crecer
+ * y el RSS varía de una corrida a otra). El flujo completo en un contenedor de 384 MB lo revisa `.github/workflows/memoria.yml`.
  */
 describe('memoria al leer una importación', () => {
   const MB = 1024 * 1024;
@@ -22,7 +23,7 @@ describe('memoria al leer una importación', () => {
     const programa = `require(process.argv[1]).leerArchivo(require('node:fs').readFileSync(process.argv[2]), process.argv[2])
       .then((f) => f.length + ' filas', (e) => e.getResponse().mensaje)
       .then((salida) => console.log(JSON.stringify({ salida, rss: Math.round(process.resourceUsage().maxRSS / 1024) })))`;
-    const { stdout } = await promisify(execFile)(process.execPath, ['--max-old-space-size=192', '-e', programa, resolve('dist/modulos/importacion/plantilla.js'), ruta]);
+    const { stdout } = await promisify(execFile)(process.execPath, ['--max-old-space-size=192', '--max-semi-space-size=8', '-e', programa, resolve('dist/modulos/importacion/plantilla.js'), ruta]);
     return JSON.parse(stdout) as { salida: string; rss: number };
   }
 
