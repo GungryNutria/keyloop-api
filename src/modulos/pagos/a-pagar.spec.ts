@@ -152,6 +152,7 @@ describe('AC-A1: conAnualidad (spec 025, T-2)', () => {
     tarifa: TARIFA_NORTE, hoy: HOY, mesesGracia: 1, diasAviso: 7, metodosActivos: ['en_linea', 'efectivo'], topeVigenciaEscolarMeses: 12, diaInicio: 1, diasParaPagar: 0,
     // La promo del mes de regalo vigente: en línea igual cobra 12 (spec 024).
     mesRegalo: true,
+    portaTagGratis: false,
   };
   /** El renglón de la propuesta de un TAG de residente, con su anualidad como la arma el cobro (`cobro.service.ts#propuesta`). */
   const conPropuesta = (t: TagCobro, estado: string, desde: string, meses: number): PropuestaRenglonDto => {

@@ -103,13 +103,13 @@ export class Descuento extends Operativa {
 }
 
 /**
- * Promo de una privada (spec 024): una por privada y tipo (`promos_privada_tipo_uq`); por ahora solo `mes_regalo`. Sin fila = apagada.
+ * Promo de una privada (spec 024): una por privada y tipo (`promos_privada_tipo_uq`): `mes_regalo` y, desde la spec 033, `porta_tag_gratis`. Sin fila = apagada.
  * No hay trigger de `actualizado_en`: todo UPDATE lo fija a mano.
  */
 @Entity('promos')
 export class Promo extends Operativa {
   @Column('text')
-  tipo!: 'mes_regalo';
+  tipo!: 'mes_regalo' | 'porta_tag_gratis';
 
   @Column({ type: 'boolean', default: false })
   activa!: boolean;

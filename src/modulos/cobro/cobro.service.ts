@@ -11,7 +11,7 @@ import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
-import { mesesDeRegalo } from '../../core/promos';
+import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
@@ -22,7 +22,7 @@ import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
-import { mesRegaloVigente } from '../promos/promos.service';
+import { mesRegaloVigente, portaTagGratisVigente } from '../promos/promos.service';
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
@@ -139,6 +139,8 @@ export class CobroService {
         diasParaPagar: p.diasParaPagar,
         // Spec 024: manda la fecha del cobro (hoy en la zona de la privada). Si cambia entre la vista previa y el ticket, 409 TOTAL_CAMBIO.
         mesRegalo: await mesRegaloVigente(this.m, p.id, hoy),
+        // Spec 033: lo mismo con el porta TAG gratis. Si se apaga entre la vista previa y el ticket, el total sube: 409 TOTAL_CAMBIO.
+        portaTagGratis: await portaTagGratisVigente(this.m, p.id, hoy),
       },
     };
   }
@@ -249,6 +251,13 @@ export class CobroService {
     const cobradosNuevos = d.extras?.nuevoTag ?? 0;
     if (d.titularId ? cobradosNuevos !== alta.tags.length : cobradosNuevos > alta.tags.length) {
       throw new ErrorApi(400, 'TAG_NUEVO_SIN_NUMERO', 'Cada TAG nuevo necesita su número.', { campos: [{ campo: 'extras.nuevoTag', codigo: 'requerido', mensaje: 'Cada TAG nuevo necesita su número.' }] });
+    }
+    // Spec 033 (D-1): un porta TAG de TAG nuevo por cada TAG que da de alta el ticket, no más; una reposición no es un alta. Decide el
+    // servidor, con la promo o sin ella: el campo no abre un porta TAG sin cobro a quien no vende TAGs nuevos.
+    if ((d.extras?.portaTagNuevo ?? 0) > alta.tags.length) {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', {
+        campos: [{ campo: 'extras.portaTagNuevo', codigo: 'invalido', mensaje: 'Hay más porta tag de TAG nuevo que TAGs nuevos en el ticket.' }],
+      });
     }
     // Un número no se repite entre los TAGs nuevos y las reposiciones del mismo ticket, ni un TAG se repone dos veces.
     // En la vista previa, un número vacío o inválido es "todavía sin número": no se compara.
@@ -390,6 +399,8 @@ export class CobroService {
       extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
     }
     if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)));
+    // Spec 033: los dos van como extras `porta_tag`; el núcleo decide con la promo vigente cuál sale en $0 y cuál se cobra.
+    if (d.extras?.portaTagNuevo) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTagNuevo, deTagNuevo: true });
     if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });
 
     const descuento = this.descuentoLibre(d, refAlta, alta.tags.length);
@@ -520,6 +531,7 @@ export class CobroService {
         mesesCubiertos: l.mesesCubiertos ?? null,
         mesesCobrados: l.mesesCobrados ?? null,
         mesesRegalo: mesesDeRegalo(l),
+        cantidadRegalo: piezasDeRegalo(l),
         vigenteHasta: l.vigenteHasta ?? null,
         cantidad: l.cantidad,
         precioUnitarioCentavos: l.precioUnitarioCentavos,
@@ -546,6 +558,7 @@ export class CobroService {
       ivaBp: calc.ivaBp,
       ivaCentavos: calc.ivaCentavos,
       totalCentavos: calc.totalCentavos,
+      portaTagGratis: r.ctx.portaTagGratis,
     };
   }
 

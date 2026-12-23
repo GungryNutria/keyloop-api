@@ -4185,10 +4185,23 @@
         ]
       }
     },
-    "/api/v1/promos/mes_regalo": {
+    "/api/v1/promos/{tipo}": {
       "put": {
-        "operationId": "PromosController_guardarMesRegalo_v1",
-        "parameters": [],
+        "operationId": "PromosController_guardar_v1",
+        "parameters": [
+          {
+            "name": "tipo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "mes_regalo",
+                "porta_tag_gratis"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5131,6 +5144,9 @@
           "corteDelPeriodo": {
             "type": "string"
           },
+          "portaTagGratis": {
+            "type": "boolean"
+          },
           "recordatoriosActivos": {
             "type": "boolean"
           },
@@ -5170,6 +5186,7 @@
           "modalidadCobro",
           "periodoEnCurso",
           "corteDelPeriodo",
+          "portaTagGratis",
           "recordatoriosActivos",
           "recordatoriosHora",
           "avisoVenceDias",
@@ -7155,6 +7172,11 @@
             "type": "number",
             "minimum": 0,
             "maximum": 50
+          },
+          "portaTagNuevo": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50
           }
         }
       },
@@ -7323,6 +7345,9 @@
           "mesesRegalo": {
             "type": "number"
           },
+          "cantidadRegalo": {
+            "type": "number"
+          },
           "vigenteHasta": {
             "type": "string",
             "nullable": true
@@ -7357,6 +7382,7 @@
           "mesesCubiertos",
           "mesesCobrados",
           "mesesRegalo",
+          "cantidadRegalo",
           "vigenteHasta",
           "cantidad",
           "precioUnitarioCentavos",
@@ -7518,6 +7544,9 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "portaTagGratis": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -7721,6 +7750,9 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "portaTagGratis": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -7956,6 +7988,9 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "portaTagGratis": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -13490,10 +13525,11 @@
         "type": "object",
         "properties": {
           "tipo": {
-            "type": "string",
             "enum": [
-              "mes_regalo"
-            ]
+              "mes_regalo",
+              "porta_tag_gratis"
+            ],
+            "type": "string"
           },
           "activa": {
             "type": "boolean"
@@ -13508,6 +13544,9 @@
           },
           "aplicaHoy": {
             "type": "boolean"
+          },
+          "regaladosMes": {
+            "type": "number"
           }
         },
         "required": [
