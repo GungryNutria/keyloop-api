@@ -23,6 +23,7 @@ import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, Ticket
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { mesRegaloVigente, portaTagGratisVigente } from '../promos/promos.service';
+import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
@@ -716,16 +717,23 @@ export class CobroService {
     }
     // Spec 006 (R-4): todo cobro con descuento deja, en la misma transacción, una solicitud `descuento_libre` pendiente que
     // autoriza otra persona; aprobarla o rechazarla no cambia el ticket.
+    // Spec 035 (R1): la de un administrador nace aprobada (el ticket no cambia: el descuento ya está cobrado) y solo queda en el Historial.
     if (r.borrador.descuento && autor.usuarioId) {
       const motivo = r.borrador.descuento.motivo?.trim() as string;
+      const automatica = autoaprueba(this.contexto.sesion().rol);
       const solicitudId = (await this.m.insert(Solicitud, {
-        ...base, tipo: 'descuento_libre', estado: 'pendiente', ticketId: id, montoCentavos: calc.descuentoCentavos, motivo,
+        ...base, tipo: 'descuento_libre', ...(automatica ? resueltaAlNacer(autor.usuarioId) : { estado: 'pendiente' }), ticketId: id, montoCentavos: calc.descuentoCentavos, motivo,
         solicitadaPor: autor.usuarioId, registroDineroPor: autor.usuarioId,
       })).identifiers[0].id as string;
       await this.bitacora.registrar({
         entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_descuento',
         despues: { ticketId: id, folio, montoCentavos: calc.descuentoCentavos, ...this.detalleDescuento(r.borrador) }, motivo,
       });
+      if (automatica) {
+        await registrarAprobacionAutomatica(this.bitacora, {
+          solicitudId, privadaId: this.privadaId, usuarioId: autor.usuarioId, motivo, despues: { ticketId: id, montoCentavos: calc.descuentoCentavos },
+        });
+      }
     }
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: id, privadaId: this.privadaId, accion: 'crear',

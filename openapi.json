@@ -2249,6 +2249,36 @@
         ]
       }
     },
+    "/api/v1/tickets/{id}/regresos": {
+      "get": {
+        "operationId": "AnulacionController_regresos_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegresosAnulacionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Anulacion"
+        ]
+      }
+    },
     "/api/v1/tags/{id}/solicitar-suspension": {
       "post": {
         "operationId": "SuspensionTagController_solicitar_v1",
@@ -2289,6 +2319,36 @@
         ]
       }
     },
+    "/api/v1/tags/{id}/reembolso-sugerido": {
+      "get": {
+        "operationId": "SuspensionTagController_sugerido_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SugeridoReembolsoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SuspensionTag"
+        ]
+      }
+    },
     "/api/v1/unidades/{id}/solicitar-suspension": {
       "post": {
         "operationId": "SuspensionCasaController_solicitar_v1",
@@ -2319,6 +2379,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuspensionSolicitadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SuspensionCasa"
+        ]
+      }
+    },
+    "/api/v1/unidades/{id}/reembolso-sugerido": {
+      "get": {
+        "operationId": "SuspensionCasaController_sugerido_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SugeridoReembolsoDto"
                 }
               }
             }
@@ -7886,6 +7976,15 @@
           "solicitudDescuentoId": {
             "type": "string",
             "nullable": true
+          },
+          "solicitudDescuentoEstado": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "pendiente",
+              "rechazada",
+              "aprobada"
+            ]
           }
         },
         "required": [
@@ -7904,7 +8003,8 @@
           "estado",
           "tagsCreados",
           "descuento",
-          "solicitudDescuentoId"
+          "solicitudDescuentoId",
+          "solicitudDescuentoEstado"
         ]
       },
       "TicketFilaDto": {
@@ -8394,11 +8494,64 @@
             "items": {
               "$ref": "#/components/schemas/RegresoDto"
             }
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "aprobada"
+            ]
           }
         },
         "required": [
           "solicitudId",
+          "regresos",
+          "estado"
+        ]
+      },
+      "RegresosAnulacionDto": {
+        "type": "object",
+        "properties": {
+          "regresos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegresoDto"
+            }
+          }
+        },
+        "required": [
           "regresos"
+        ]
+      },
+      "ReembolsoAprobarDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "sugeridoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "enLineaCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "montoCentavos",
+          "sugeridoCentavos"
         ]
       },
       "SolicitarSuspensionDto": {
@@ -8407,6 +8560,9 @@
           "motivo": {
             "type": "string",
             "maxLength": 300
+          },
+          "reembolso": {
+            "$ref": "#/components/schemas/ReembolsoAprobarDto"
           }
         }
       },
@@ -8537,11 +8693,19 @@
           },
           "sugerido": {
             "$ref": "#/components/schemas/SugeridoReembolsoDto"
+          },
+          "estado": {
+            "enum": [
+              "pendiente",
+              "aprobada"
+            ],
+            "type": "string"
           }
         },
         "required": [
           "solicitudId",
-          "sugerido"
+          "sugerido",
+          "estado"
         ]
       },
       "DescuentoTagSolicitudDto": {
@@ -8942,6 +9106,13 @@
           },
           "autorizable": {
             "type": "boolean"
+          },
+          "autoaprobada": {
+            "type": "boolean"
+          },
+          "ticketTotalCentavos": {
+            "type": "number",
+            "nullable": true
           }
         },
         "required": [
@@ -8967,7 +9138,9 @@
           "motivoRechazo",
           "creadaEn",
           "regresos",
-          "autorizable"
+          "autorizable",
+          "autoaprobada",
+          "ticketTotalCentavos"
         ]
       },
       "ListaSolicitudesDto": {
@@ -8986,37 +9159,6 @@
         "required": [
           "items",
           "pendientes"
-        ]
-      },
-      "ReembolsoAprobarDto": {
-        "type": "object",
-        "properties": {
-          "montoCentavos": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "metodo": {
-            "type": "string",
-            "enum": [
-              "efectivo",
-              "transferencia"
-            ]
-          },
-          "sugeridoCentavos": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "enLineaCentavos": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "montoCentavos",
-          "sugeridoCentavos"
         ]
       },
       "AprobarDto": {
@@ -10780,10 +10922,18 @@
         "properties": {
           "solicitudId": {
             "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "aprobada"
+            ]
           }
         },
         "required": [
-          "solicitudId"
+          "solicitudId",
+          "estado"
         ]
       },
       "DiaSinCerrarDto": {

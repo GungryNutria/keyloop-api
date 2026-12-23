@@ -27,6 +27,17 @@ export class RegresoDto {
 
 export class SolicitudCreadaDto {
   solicitudId!: string;
+  /** Qué le pasa a cada TAG al anular; si `estado` es `aprobada`, es lo que ya se aplicó. */
+  regresos!: RegresoDto[];
+  /**
+   * Spec 035: `aprobada` si quien la pidió es administrador (la anulación ya se aplicó, en esta misma llamada: el ticket quedó `anulado`);
+   * `pendiente` en los demás roles (el ticket sigue vigente hasta que otra persona la autorice).
+   */
+  estado!: 'pendiente' | 'aprobada';
+}
+
+/** Spec 035: la vista previa de la anulación (`GET /tickets/:id/regresos`): lo mismo que `regresos` de `solicitar-anulacion`, sin escribir nada. */
+export class RegresosAnulacionDto {
   regresos!: RegresoDto[];
 }
 
@@ -63,6 +74,12 @@ export class AprobarDto {
 export class SolicitarSuspensionDto {
   /** La justificación (obligatoria: 422 `MOTIVO_REQUERIDO`). */
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+  /**
+   * Spec 035: solo lo manda un administrador, cuya solicitud se aprueba en el mismo momento; es la decisión del reembolso, igual que la de
+   * `POST /solicitudes/:id/aprobar` (`GET /tags|unidades/:id/reembolso-sugerido` da el sugerido que se manda en `sugeridoCentavos`). Con
+   * sugerido > 0 y sin él, 422 `REEMBOLSO_REQUERIDO`, sin dejar nada. De un supervisor o un cajero: 400 `VALIDACION`.
+   */
+  @IsOptional() @ValidateNested() @Type(() => ReembolsoAprobarDto) reembolso?: ReembolsoAprobarDto;
 }
 
 /** Spec 019: un tramo de meses no usados que sale de un mismo renglón de ticket. */
@@ -138,6 +155,8 @@ export class DevolucionEnLineaSolicitudDto {
 export class SuspensionSolicitadaDto {
   solicitudId!: string;
   sugerido!: SugeridoReembolsoDto;
+  /** Spec 035: `aprobada` si la pidió un administrador (el TAG o la casa ya quedaron suspendidos, con su reembolso); `pendiente` en los demás roles. */
+  estado!: 'pendiente' | 'aprobada';
 }
 
 /** Spec 019: qué se suspende al aprobar una solicitud `suspension`. */
@@ -250,6 +269,13 @@ export class SolicitudDto {
   regresos!: RegresoDto[];
   /** `true` si la solicitud está pendiente y el usuario de la sesión puede aprobarla o rechazarla (rol y regla de dos personas). */
   autorizable!: boolean;
+  /**
+   * Spec 035 (R3): «aprobada automáticamente (administrador)»: está aprobada y la resolvió quien la pidió. Se deriva, no se guarda (antes de
+   * la 035 un CHECK lo impedía): una pendiente vieja que el administrador aprueba a mano lleva la misma marca (la bitácora las distingue).
+   */
+  autoaprobada!: boolean;
+  /** El total del ticket de la solicitud (anulación o descuento), en centavos; nulo si no hay ticket. Para el Historial, sin pedir cada ticket. */
+  ticketTotalCentavos!: number | null;
 }
 
 export class ListaSolicitudesDto {

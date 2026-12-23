@@ -83,16 +83,21 @@ describe('esquema: llaves compuestas, CHECKs y funciones', () => {
     await expect(enNorte(async (m) => { await ticket(9000, 40249)(m); await ticket(9000, 40249)(m); })).rejects.toThrow(/tickets_folio_uq/);
   });
 
-  it('principio 2: quien solicita o cobró no autoriza la solicitud', async () => {
+  it('principio 2 (spec 035): quien solicita o cobró no autoriza la solicitud, salvo el administrador; lo exige la base, no solo la API', async () => {
     const solicitud = (resueltaPor: string, registro: string | null) => (m: EntityManager) =>
       m.query(
         `INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, motivo, solicitada_por, registro_dinero_por, resuelta_por, resuelta_en)
          VALUES ($1, $2, 'anulacion', 'aprobada', 'prueba', $3, $4, $5, now())`,
         [innovaccess, norte, ids.usuarios['caja.norte'], registro, resueltaPor],
       );
-    await expect(enNorte(solicitud(ids.usuarios['caja.norte'], null))).rejects.toThrow(/solicitudes_dos_personas_ck/);
-    await expect(enNorte(solicitud(ids.usuarios['super.norte'], ids.usuarios['super.norte']))).rejects.toThrow(/solicitudes_dos_personas_ck/);
-    await expect(enNorte(solicitud(ids.usuarios['super.norte'], ids.usuarios['caja.norte']))).resolves.toBeDefined();
+    // Antes de la 035 lo impedía el CHECK `solicitudes_dos_personas_ck` (también al administrador); ahora, las políticas RESTRICTIVE de `solicitudes`.
+    const comoSupervisor = (fn: (m: EntityManager) => Promise<unknown>) => probar(ds, { ...admin, rol: 'supervisor' }, fn);
+    await expect(comoSupervisor(solicitud(ids.usuarios['caja.norte'], null))).rejects.toMatchObject({ code: '42501' });
+    await expect(comoSupervisor(solicitud(ids.usuarios['super.norte'], ids.usuarios['super.norte']))).rejects.toMatchObject({ code: '42501' });
+    await expect(comoSupervisor(solicitud(ids.usuarios['super.norte'], ids.usuarios['caja.norte']))).resolves.toBeDefined();
+    // el administrador sí: lo que pidió y lo que cobró
+    await expect(enNorte(solicitud(ids.usuarios['caja.norte'], null))).resolves.toBeDefined();
+    await expect(enNorte(solicitud(ids.usuarios['super.norte'], ids.usuarios['super.norte']))).resolves.toBeDefined();
   });
 
   it('REQ-120: copiar_configuracion copia dentro de la empresa y rechaza otra empresa', async () => {
