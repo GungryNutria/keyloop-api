@@ -14,7 +14,8 @@ import { ErrorApi } from '../../comun/error-api';
 
 /**
  * Topes de un archivo. El más grande conocido trae 162 mil filas (17 mil sin Historial), 28 MB sin comprimir y 555 mil celdas, y su
- * historial crece ~76 mil filas por año. `memoria.yml` importa un libro cerca de los dos topes de filas con 384 MB.
+ * historial crece ~76 mil filas por año. `memoria.yml` importa un libro cerca de los dos topes de filas con 384 MB. Son límites
+ * razonables para lo que sube un administrador, no una defensa contra cualquier archivo armado a propósito.
  */
 export const LIMITES = {
   /** Filas con datos entre todas las hojas de la plantilla (o en el CSV). */
@@ -23,9 +24,15 @@ export const LIMITES = {
   filasCatalogo: 30_000,
   /** Suma del ancho de las filas, hasta su última celda con valor. */
   celdas: 2_000_000,
-  /** Caracteres distintos en las celdas de todo el archivo, y los de una sola fila. */
-  texto: 10_000_000,
+  /** Caracteres de todas las celdas, y los de una sola fila. */
+  texto: 20_000_000,
   textoFila: 1_000_000,
+  /** Etiquetas de una sola fila: tres por celda en una fila con todas las columnas de Excel. */
+  etiquetasFila: 50_000,
+  /** Bytes entre una `<` y la siguiente: una etiqueta con sus atributos y su texto. Una celda llega a 32,767 caracteres. */
+  tramo: 256 * 1024,
+  /** Caracteres de un formato de número (Excel admite 255): se analiza en cada celda que lo usa. */
+  formato: 1_000,
   /** Bytes descomprimidos de las hojas y de lo que lee ExcelJS. */
   descomprimido: 80 * 1024 * 1024,
   /** De eso, lo que ExcelJS carga entero (todo menos las filas), y cuántas etiquetas trae: cada una puede ser un objeto. */
@@ -46,11 +53,16 @@ const NO_CARGAR = ['dataValidations'];
 const YA_LEIDO = ['dataValidations', 'cols', 'mergeCells', 'hyperlinks', 'conditionalFormatting', 'extLst'];
 
 const invalido = (mensaje: string): ErrorApi => new ErrorApi(400, 'ARCHIVO_INVALIDO', mensaje);
-export const demasiadasFilas = (): ErrorApi => invalido(`El archivo trae más de ${LIMITES.filas.toLocaleString('en-US')} filas: divídelo en varios archivos.`);
+/**
+ * Cortar el historial en cualquier renglón borra datos: cada archivo reemplaza, por TAG, todos los meses entre el primero y el último
+ * que trae, y lo que falte queda en 0 (`planearHistorial`). `test/importacion-topes.e2e-spec.ts` prueba las dos formas que sí lo conservan.
+ */
+const COMO_DIVIDIR = 'Si lo divides, parte la hoja Historial en bloques de meses seguidos, sin repetir un mes entre archivos, o deja todas las filas de cada TAG en un solo archivo; cortada de otra forma se pierden meses guardados.';
+export const demasiadasFilas = (): ErrorApi => invalido(`El archivo trae más de ${LIMITES.filas.toLocaleString('en-US')} filas. ${COMO_DIVIDIR}`);
 export const demasiadoCatalogo = (): ErrorApi =>
-  invalido(`El archivo trae más de ${LIMITES.filasCatalogo.toLocaleString('en-US')} filas entre Calles, Titulares, Vehiculos y Tags: divídelo en varios archivos.`);
-export const demasiadasCeldas = (): ErrorApi => invalido('El archivo trae demasiadas celdas: quita las columnas que no son de la plantilla o divídelo en varios archivos.');
-const demasiadoGrande = (): ErrorApi => invalido('El archivo de Excel es demasiado grande al descomprimirse: deja solo las hojas de la plantilla o divídelo.');
+  invalido(`El archivo trae más de ${LIMITES.filasCatalogo.toLocaleString('en-US')} filas entre Calles, Titulares, Vehiculos y Tags: divídelo por titulares, cada uno con sus vehículos y sus TAGs en el mismo archivo.`);
+export const demasiadasCeldas = (): ErrorApi => invalido(`El archivo trae demasiadas celdas: quita las columnas que no son de la plantilla. ${COMO_DIVIDIR}`);
+const demasiadoGrande = (): ErrorApi => invalido(`El archivo de Excel es demasiado grande al descomprimirse: deja solo las hojas y columnas de la plantilla. ${COMO_DIVIDIR}`);
 
 /** Una hoja: sus filas con algún valor, por número de fila; una celda sin valor es un hueco del arreglo. */
 export interface HojaLeida {
@@ -71,7 +83,7 @@ interface ModeloLibro {
   worksheetHash: Record<string, HojaModelo>;
   worksheetRels: Record<string, { Id: string; Target: string }[] | undefined>;
   sharedStrings?: object;
-  styles?: object;
+  styles?: { model?: { numFmts?: { formatCode?: string }[] } };
   properties?: { date1904?: boolean };
   definedNames?: unknown[];
 }
@@ -103,6 +115,7 @@ async function sinFilas(zip: JSZip): Promise<Buffer> {
     if (ES_IMAGEN.test(parte.name) || (!esHoja && !LAS_LEE_LOAD.test(parte.name))) continue;
     const esTextos = parte.name.endsWith('sharedStrings.xml');
     let deTextos = 0;
+    let tramo = 0; // desde la última `<`
     const xml: string[] = [];
     const guardar = (t: string) => {
       const n = t.split('<').length - 1;
@@ -117,7 +130,12 @@ async function sinFilas(zip: JSZip): Promise<Buffer> {
     for await (const trozo of entrada as AsyncIterable<Buffer>) {
       descomprimido += trozo.length;
       if (descomprimido > LIMITES.descomprimido) throw demasiadoGrande();
-      recorte(trozo.toString('latin1'));
+      const t = trozo.toString('latin1');
+      const primera = t.indexOf('<');
+      // Un trozo mide 64 KB o menos: solo puede pasarse un tramo que venga de los anteriores.
+      if ((tramo += primera < 0 ? t.length : primera) > LIMITES.tramo) throw demasiadoGrande();
+      if (primera >= 0) tramo = t.length - t.lastIndexOf('<');
+      recorte(t);
     }
     if (esHoja) recorte('');
     copia.file(parte.name, Buffer.from(xml.join(''), 'latin1'));
@@ -170,12 +188,12 @@ function recortar(guardar: (xml: string) => void): (trozo: string) => void {
   };
 }
 
-/** Lo que reserva ExcelJS por un rango combinado: sus filas, cada una hasta la última columna del rango. */
+/** Lo que reserva ExcelJS por un rango combinado: sus filas, cada una hasta la última columna del rango. Falla si no es un rango. */
 function celdasDe(rango: string): number {
-  const m = /^\$?([A-Z]{1,3})\$?(\d{1,7}):\$?([A-Z]{1,3})\$?(\d{1,7})$/.exec(rango);
-  if (!m) return 1;
+  const m = /^\$?([A-Z]{1,3})\$?(\d{1,7})(?::\$?([A-Z]{1,3})\$?(\d{1,7}))?$/.exec(rango);
+  if (!m) throw new Error(`Rango combinado no reconocido: ${rango.slice(0, 50)}`);
   const columna = (letras: string) => [...letras].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0);
-  return Math.max(columna(m[3]), columna(m[1])) * (Math.abs(Number(m[4]) - Number(m[2])) + 1);
+  return Math.max(columna(m[3] ?? m[1]), columna(m[1])) * (Math.abs(Number(m[4] ?? m[2]) - Number(m[2])) + 1);
 }
 
 /**
@@ -196,6 +214,7 @@ export async function leerHojas(datos: Buffer, clase: (nombre: string) => 'catal
   let hojas: { id?: number; ruta: string; ligas: Record<string, string> }[] = [];
   xlsx.reconcile = (modelo, opciones) => {
     const { sharedStrings, styles } = modelo;
+    if (styles?.model?.numFmts?.some((f) => (f.formatCode?.length ?? 0) > LIMITES.formato)) throw demasiadoGrande();
     const previas = new Map(Object.entries(modelo.worksheetHash).map(([ruta, h]) => [h, { ruta, ligas: h.hyperlinks ?? [], rels: modelo.worksheetRels[h.sheetNo] ?? [] }]));
     original(modelo, opciones);
     opcionesDeFila = { sharedStrings, styles, date1904: modelo.properties?.date1904, formulae: {} };
@@ -215,11 +234,11 @@ export async function leerHojas(datos: Buffer, clase: (nombre: string) => 'catal
   const Fila = auxiliar.getRow(1).constructor as unknown as ClaseFila;
   const unicos = new Map<string, string>(); // TAG y mes se repiten en miles de filas: se guarda una sola copia
   const unico = (t: string): string => {
-    const previo = unicos.get(t);
-    if (previo !== undefined) return previo;
+    // Cuenta también lo repetido: aquí ocupa una vez, pero el resumen de la vista previa lo escribe en cada fila.
     if ((letras += t.length) > LIMITES.texto) throw demasiadoGrande();
-    unicos.set(t, t);
-    return t;
+    const previo = unicos.get(t);
+    if (previo === undefined) unicos.set(t, t);
+    return previo ?? t;
   };
   let letras = 0;
   let celdas = 0;
@@ -240,7 +259,13 @@ export async function leerHojas(datos: Buffer, clase: (nombre: string) => 'catal
     // Un XML con dos `<sheetData>` (Excel no lo produce) junta las filas de los dos; `load` se quedaba con el último.
     const cerrar = lista.parseClose.bind(lista);
     const escribir = lista.parseText.bind(lista);
+    const abrir = lista.parseOpen.bind(lista);
     let deLaFila = 0;
+    let etiquetas = 0;
+    lista.parseOpen = (nodo) => {
+      if (++etiquetas > LIMITES.etiquetasFila) throw demasiadoGrande();
+      return abrir(nodo);
+    };
     lista.parseText = (t) => {
       if ((deLaFila += t.length) > LIMITES.textoFila) throw demasiadoGrande();
       escribir(t);
@@ -250,8 +275,10 @@ export async function leerHojas(datos: Buffer, clase: (nombre: string) => 'catal
       const cruda = lista.model?.pop();
       if (cruda) {
         deLaFila = 0;
+        etiquetas = 0;
         cruda.cells = cruda.cells.filter(Boolean);
         lista.childXform.reconcile(cruda, opciones);
+        cruda.style = undefined; // `Fila` lo copiaría entero en cada fila, y no cambia valores
         const fila = new Fila(auxiliar, cruda.number);
         fila.model = cruda;
         // Un número de fila repetido reemplaza al anterior, como en `load`.
@@ -286,7 +313,7 @@ export async function leerHojas(datos: Buffer, clase: (nombre: string) => 'catal
       const maestra = c.master as unknown as { row: number; col: number };
       const fila = filas.get(r.number) ?? [];
       contar(Math.max(Number(c.col) - fila.length, 0));
-      fila[Number(c.col) - 1] = filas.get(Number(maestra.row))?.[Number(maestra.col) - 1] ?? '';
+      fila[Number(c.col) - 1] = unico(filas.get(Number(maestra.row))?.[Number(maestra.col) - 1] ?? '');
       filas.set(r.number, fila);
     }));
     total += filas.size;

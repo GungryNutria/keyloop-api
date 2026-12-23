@@ -8,10 +8,12 @@ declare module 'exceljs/lib/xlsx/xform/sheet/worksheet-xform' {
   export interface FilaCruda {
     number: number;
     cells: CeldaCruda[];
+    style?: unknown;
   }
   interface ListaDeFilas {
     model: FilaCruda[] | null;
     childXform: { reconcile(fila: FilaCruda, opciones: object): void };
+    parseOpen(nodo: unknown): boolean;
     parseText(texto: string): void;
     parseClose(nombre: string): boolean;
   }

@@ -92,12 +92,13 @@ function aFilas(hoja: Hoja, tabla: string[][]): FilaLeida[] {
     throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `A la hoja ${hoja} le faltan columnas: ${faltan.join(', ')}.`, { campos: faltan.map((c) => ({ campo: `${hoja}.${c}`, codigo: 'falta', mensaje: 'Falta la columna.' })) });
   }
   // Si un encabezado se repite vale su última columna. Las que no son de la plantilla solo cuentan para saber si la fila trae algo.
-  const vigentes = columnas.map((_, j) => j).filter((j) => columnas.lastIndexOf(columnas[j]) === j);
+  const ultima = new Map(columnas.map((c, j) => [c, j]));
+  const vigente = columnas.map((c, j) => ultima.get(c) === j);
   const posiciones = PLANTILLA[hoja].columnas.map((c) => [c, columnas.lastIndexOf(c)] as const);
   const filas: FilaLeida[] = [];
   for (let i = 1; i < tabla.length; i++) {
     const celdas = tabla[i];
-    if (vigentes.every((j) => (celdas[j] ?? '') === '')) continue;
+    if (!celdas.some((x, j) => vigente[j] && x !== '')) continue;
     const v: Record<string, string> = {};
     for (const [c, j] of posiciones) v[c] = celdas[j] ?? '';
     filas.push({ hoja, fila: i + 1, v });
