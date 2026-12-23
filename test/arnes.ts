@@ -278,7 +278,7 @@ export const AVISO_VIGENTE = { version: AVISO_PRIVACIDAD_VIGENTE.version, sha256
 export const CUERPO_PAGAR = { terminos: { version: TERMINOS_PAGO_VIGENTES.version } };
 
 /** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
-export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos; medio?: MedioPago; codigoModo?: 'ninguno' } = {}) {
+export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos; medio?: MedioPago; codigoModo?: 'ninguno'; poolMax?: number } = {}) {
   const base = await baseAislada();
   const ds = crearDs(base.urlApp, 2);
   await ds.initialize();

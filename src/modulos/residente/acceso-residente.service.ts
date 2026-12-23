@@ -79,11 +79,11 @@ export class AccesoResidenteService {
   }
 
   /** REQ-R21. */
-  private validarContrasena(c: string): void {
+  private validarContrasena(c: string, campo = 'contrasena'): void {
     const campos = [
-      c.length < 8 && { campo: 'contrasena', codigo: 'corta', mensaje: 'Usa 8 caracteres o más.' },
-      c.length > 128 && { campo: 'contrasena', codigo: 'larga', mensaje: 'Usa 128 caracteres o menos.' },
-      !/\d/.test(c) && { campo: 'contrasena', codigo: 'sin_numero', mensaje: 'Agrega al menos un número.' },
+      c.length < 8 && { campo, codigo: 'corta', mensaje: 'Usa 8 caracteres o más.' },
+      c.length > 128 && { campo, codigo: 'larga', mensaje: 'Usa 128 caracteres o menos.' },
+      !/\d/.test(c) && { campo, codigo: 'sin_numero', mensaje: 'Agrega al menos un número.' },
     ].filter((x) => x !== false);
     if (campos.length > 0) throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos });
   }
@@ -301,7 +301,7 @@ export class AccesoResidenteService {
    * cierra las demás sesiones; la actual sigue abierta. La nueva se valida antes de contar un intento.
    */
   async cambiarContrasena(s: SesionResidente, d: CambiarContrasenaResidenteDto): Promise<void> {
-    this.validarContrasena(d.nueva);
+    this.validarContrasena(d.nueva, 'nueva');
     const cuenta = await this.comprobarContrasena(s.celular, d.actual);
     if (!(await this.db.cambiarContrasena(cuenta.id, cuenta.hash, await hash(d.nueva), s.tokenSha256))) {
       throw new ErrorApi(409, 'CONTRASENA_CAMBIADA', 'Tu contraseña cambió mientras la actualizabas. Vuelve a intentarlo.');

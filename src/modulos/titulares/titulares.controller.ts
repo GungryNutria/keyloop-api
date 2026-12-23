@@ -81,7 +81,7 @@ export class TitularesController {
    * Spec 031: la caja restablece el portal del residente (olvidó su contraseña). Borra su cuenta del portal y cierra sus sesiones; la próxima
    * vez entra como primera vez. La cuenta es una por celular: se restablece para todas las privadas donde está. Queda en la bitácora de la
    * privada activa. 404 si el titular no es de la privada activa, 409 `TITULAR_EN_BAJA`, 422 `SIN_CELULAR`, 409 `PORTAL_SIN_ACTIVAR`
-   * (no tiene cuenta, o ya la restablecieron).
+   * (no tiene cuenta, ya la restablecieron, el titular no es residente o el portal está apagado).
    */
   @Post(':id/portal/restablecer')
   @HttpCode(200)

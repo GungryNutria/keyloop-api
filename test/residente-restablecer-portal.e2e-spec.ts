@@ -36,6 +36,17 @@ describe('residente sin código (spec 031, T-2: restablecer desde la caja)', () 
     }
   });
 
+  it('O-2: restablecer también borra el límite crear:<celular> (quien ya gastó sus intentos puede crear la nueva)', async () => {
+    const celular = h.celularNuevo();
+    const titular = await e.nuevoResidente(celular);
+    expect((await h.crear(celular)).status).toBe(200);
+    for (let i = 0; i < 5; i++) expect((await h.crear(celular)).status).toBe(409);
+    expect((await h.crear(celular)).status).toBe(429);
+    expect((await h.restablecer(await h.panel('admin.demo'), titular)).status).toBe(200);
+    expect((await e.admin.query('SELECT count(*)::int AS n FROM limites_residente WHERE llave = $1', [`crear:${celular}`])).rows[0].n).toBe(0);
+    expect((await h.crear(celular)).status).toBe(200);
+  });
+
   it('AC-8: un titular de otra privada da 404; con la cuenta ya restablecida, 409 PORTAL_SIN_ACTIVAR; baja y sin celular tienen su error', async () => {
     const celular = h.celularNuevo();
     const titular = await e.nuevoResidente(celular);

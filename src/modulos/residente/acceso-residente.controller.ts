@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Ip, Post, Put, Req, Re
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import type { Config } from '../../comun/config';
-import { Publico, Residente, SesionDeResidente, SinAviso, SinTitular } from '../../comun/decoradores';
+import { Publico, Residente, SesionDeResidente, SinAviso, SinTitular, SinTransaccion } from '../../comun/decoradores';
 import { NOMBRE_COOKIE_RESIDENTE, SesionResidente, tokenResidente } from '../../comun/sesion';
 import type { Canal } from '../../db/acceso-residente';
 import { CONFIG } from '../../db/db.module';
@@ -117,6 +117,7 @@ export class AccesoResidenteController {
   @Post('aviso-privacidad')
   @SinTitular()
   @SinAviso()
+  @SinTransaccion()
   @HttpCode(200)
   @ApiBearerAuth()
   @ApiOkResponse({ type: YoDto })
@@ -126,6 +127,7 @@ export class AccesoResidenteController {
 
   @Put('sesion/titular')
   @SinTitular()
+  @SinTransaccion()
   @ApiBearerAuth()
   @ApiOkResponse({ type: YoDto })
   elegirTitular(@SesionDeResidente() s: SesionResidente, @Body() d: ElegirTitularDto): Promise<YoDto> {

@@ -36,7 +36,7 @@ describe('residente sin código (spec 031, T-3: cambiar contraseña desde el Per
     expect(otra.status).toBe(200);
     const api = e.api(alta.body.token, h.nuevaIp());
     const invalida = await api.post(`${R}/cuenta/contrasena`, { actual: CONTRASENA, nueva: 'corta1' });
-    expect([invalida.status, invalida.body.campos[0].codigo]).toEqual([400, 'corta']);
+    expect([invalida.status, invalida.body.campos[0].campo, invalida.body.campos[0].codigo]).toEqual([400, 'nueva', 'corta']);
     expect((await e.admin.query('SELECT count(*)::int AS n FROM limites_residente WHERE llave = $1', [`entrar:${celular}`])).rows[0].n).toBe(0);
     const ok = await api.post(`${R}/cuenta/contrasena`, { actual: CONTRASENA, nueva: 'nueva-clave-77' });
     expect(ok.status).toBe(204);
