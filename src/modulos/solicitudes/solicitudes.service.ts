@@ -13,7 +13,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb } from '../../db/pagos';
 import { aDevolverSpei, importeDelPago, varianteDevolucion, type MedioPago } from '../../core/pago-en-linea';
-import { CierreCaja, Gasto, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { CierreCaja, Gasto, Privada, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
@@ -26,8 +26,9 @@ import {
 } from '../titulares/suspension';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from './autoaprobacion';
+import { consultaHistorial } from './historial';
 import type {
-  AprobarDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, RegresosAnulacionDto, SolicitudCreadaDto, SolicitudDto,
+  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, RegresosAnulacionDto, SolicitudCreadaDto, SolicitudDto,
   SugeridoReembolsoDto, SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 
@@ -431,6 +432,21 @@ export class SolicitudesService {
     const filas = await lista.orderBy('x.creadoEn', 'DESC').addOrderBy('x.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getMany();
     const pendientes = await base().andWhere("x.estado = 'pendiente'").getCount();
     return { pendientes, items: await this.armar(filas) };
+  }
+
+  /**
+   * `GET /solicitudes/historial` (spec 035, R6): todas las resueltas de la privada, de cualquier persona (supervisor y administrador;
+   * el cajero conserva «Mis solicitudes»), con el total que cumple los filtros. Nada se borra: es la bitácora de lo aprobado, también de
+   * lo que el administrador aprobó al pedirlo. Las resueltas se arman sin recalcular nada (solo las pendientes llevan efecto o sugerido).
+   */
+  async historial(q: ConsultaHistorialDto): Promise<HistorialSolicitudesDto> {
+    const pagina = q.pagina ?? 1;
+    const tamano = q.tamano ?? 50;
+    const privada = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
+    const consulta = consultaHistorial(this.m, this.privadaId, privada.zonaHoraria, q);
+    const total = await consulta.clone().getCount();
+    const filas = await consulta.skip((pagina - 1) * tamano).take(tamano).getMany();
+    return { items: await this.armar(filas), total, pagina, tamano };
   }
 
   /** Las filas como `SolicitudDto`, con sus personas, ticket, TAG, efecto de la anulación y detalle del descuento. */

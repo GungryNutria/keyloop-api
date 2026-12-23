@@ -2485,6 +2485,105 @@
         ]
       }
     },
+    "/api/v1/solicitudes/historial": {
+      "get": {
+        "operationId": "SolicitudesController_historial_v1",
+        "parameters": [
+          {
+            "name": "tipo",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "anulacion",
+                "descuento_libre",
+                "activacion_reposicion",
+                "gasto_cancelacion",
+                "cierre_ajuste",
+                "suspension"
+              ]
+            }
+          },
+          {
+            "name": "resultado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "aprobada",
+                "rechazada"
+              ]
+            }
+          },
+          {
+            "name": "desde",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasta",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "autoaprobada",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistorialSolicitudesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Solicitudes"
+        ]
+      }
+    },
     "/api/v1/solicitudes/{id}/aprobar": {
       "post": {
         "operationId": "SolicitudesController_aprobar_v1",
@@ -9159,6 +9258,32 @@
         "required": [
           "items",
           "pendientes"
+        ]
+      },
+      "HistorialSolicitudesDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SolicitudDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "pagina",
+          "tamano"
         ]
       },
       "AprobarDto": {

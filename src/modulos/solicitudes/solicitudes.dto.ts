@@ -1,7 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsObject, IsOptional, IsString, MaxLength, Max, Min, ValidateNested } from 'class-validator';
+import { IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, Matches, MaxLength, Max, Min, ValidateNested } from 'class-validator';
 import { MOTIVOS_RETENIDO, type MotivoRetenido } from '../../core/reembolso';
+
+/** Los tipos de solicitud vivos y los retirados (`activacion_reposicion` ya no se crea, pero su historia se consulta). */
+export const TIPOS_SOLICITUD = ['anulacion', 'descuento_libre', 'activacion_reposicion', 'gasto_cancelacion', 'cierre_ajuste', 'suspension'] as const;
 
 export class SolicitarAnulacionDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
@@ -276,6 +279,29 @@ export class SolicitudDto {
   autoaprobada!: boolean;
   /** El total del ticket de la solicitud (anulación o descuento), en centavos; nulo si no hay ticket. Para el Historial, sin pedir cada ticket. */
   ticketTotalCentavos!: number | null;
+}
+
+/** Spec 035 (R6): el Historial de las resueltas de la privada. `desde` y `hasta` son días locales de la privada sobre `resueltaEn`. */
+export class ConsultaHistorialDto {
+  @IsOptional() @IsIn(TIPOS_SOLICITUD) tipo?: string;
+  @IsOptional() @IsIn(['aprobada', 'rechazada']) resultado?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { context: { mensaje: 'La fecha va como AAAA-MM-DD.' } }) @IsISO8601({ strict: true }, { context: { mensaje: 'La fecha no existe.' } })
+  desde?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { context: { mensaje: 'La fecha va como AAAA-MM-DD.' } }) @IsISO8601({ strict: true }, { context: { mensaje: 'La fecha no existe.' } })
+  hasta?: string;
+  /** `true`: solo las aprobadas automáticamente; `false`: todas las demás. */
+  @IsOptional() @IsIn(['true', 'false']) autoaprobada?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) pagina?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) tamano?: number;
+}
+
+export class HistorialSolicitudesDto {
+  /** Por `resueltaEn` descendente. */
+  items!: SolicitudDto[];
+  /** Cuántas cumplen los filtros (no solo las de esta página). */
+  total!: number;
+  pagina!: number;
+  tamano!: number;
 }
 
 export class ListaSolicitudesDto {

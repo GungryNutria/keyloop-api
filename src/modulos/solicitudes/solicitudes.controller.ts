@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Post, Qu
 import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import {
-  AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, RegresosAnulacionDto, SolicitarAnulacionDto, SolicitarSuspensionDto, SolicitudCreadaDto, SolicitudDto,
+  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, RegresosAnulacionDto, SolicitarAnulacionDto, SolicitarSuspensionDto, SolicitudCreadaDto, SolicitudDto,
   SugeridoReembolsoDto, SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 import { SolicitudesService } from './solicitudes.service';
@@ -88,7 +88,18 @@ export class SolicitudesController {
     return this.solicitudes.listar(q);
   }
 
-  /** Autoriza un supervisor o administrador que no sea quien solicitó ni quien cobró (principio 2). */
+  /**
+   * Spec 035 (R6): el Historial de las resueltas de la privada, con filtros y total (supervisor y administrador; el cajero recibe 403 y
+   * conserva `GET /solicitudes` con las suyas). Va antes de las rutas con `:id`.
+   */
+  @Get('historial')
+  @Permiso('solicitud.autorizar')
+  @ApiOkResponse({ type: HistorialSolicitudesDto })
+  historial(@Query() q: ConsultaHistorialDto): Promise<HistorialSolicitudesDto> {
+    return this.solicitudes.historial(q);
+  }
+
+  /** Autoriza un supervisor o administrador que no sea quien solicitó ni quien cobró (principio 2); el administrador también lo suyo (035). */
   @Post(':id/aprobar')
   @HttpCode(200)
   @Permiso('solicitud.autorizar')
