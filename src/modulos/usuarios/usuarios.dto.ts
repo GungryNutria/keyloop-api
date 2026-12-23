@@ -1,6 +1,8 @@
 import { IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 
 export const REGEX_USUARIO = /^[a-z0-9][a-z0-9._-]{2,49}$/;
+/** Mínimo al fijar una contraseña del personal (alta, restablecer, cambiar la propia y arranque). El login no lo exige: las anteriores siguen sirviendo. */
+export const CONTRASENA_MINIMA = 12;
 export type RolEmpresa = 'administrador' | 'supervisor' | 'cajero';
 
 export class CrearUsuarioDto {
@@ -21,7 +23,7 @@ export class CrearUsuarioDto {
   privadaIds?: string[];
 
   @IsString()
-  @MinLength(10)
+  @MinLength(CONTRASENA_MINIMA)
   @MaxLength(200)
   contrasena!: string;
 }
@@ -44,7 +46,7 @@ export class EditarUsuarioDto {
   // No `@IsOptional`: dejaría pasar null.
   @ValidateIf((_, valor) => valor !== undefined)
   @IsString()
-  @MinLength(10)
+  @MinLength(CONTRASENA_MINIMA)
   @MaxLength(200)
   contrasena?: string;
 
