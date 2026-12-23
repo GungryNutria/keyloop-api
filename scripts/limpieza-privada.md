@@ -10,9 +10,10 @@ prueba: si la privada ya cobró de verdad, no lo uses. Se corre a mano con `psql
 | Borra | `titulares`, `unidades`, `vehiculos`, `tags`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `gastos`, `cierres_caja`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios` |
 | Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `calles`, `series_folio`, `bitacora` |
 | Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, tickets en línea, `cuentas_residente` ligadas a la privada |
-| No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `migrations` |
+| No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `migrations`, `typeorm_metadata` |
 
-Una migración que agregue una tabla con `privada_id` hace fallar el script hasta que se clasifique en él.
+Una migración que agregue una tabla con `privada_id` hace fallar el script hasta que se clasifique en él. También falla si una llave foránea hacia
+lo que se borra tiene `CASCADE` o `SET NULL`.
 
 ## Efectos que hay que conocer
 
@@ -27,7 +28,10 @@ Una migración que agregue una tabla con `privada_id` hace fallar el script hast
 
 ## Pasos
 
-Fuera del horario de caja: mientras borra (segundos), las escrituras de **todas** las privadas esperan. En la terminal del contenedor de Postgres (`bash`), con el superusuario de la base. Cambia los valores de las dos últimas líneas.
+Mientras borra (segundos), las **escrituras** de todas las privadas esperan y al final también las **lecturas**. Hazlo fuera del horario de caja y sin
+coincidir con el respaldo diario, con reportes ni con una importación.
+
+Todo va en la terminal (`bash`) del contenedor de Postgres, con el superusuario de la base. Cambia los valores de las dos últimas líneas:
 
 ```bash
 export PGUSER="${POSTGRES_USER:-postgres}"
@@ -35,38 +39,93 @@ export BD=nombre_de_la_base
 export PRIVADA=id-de-la-privada
 ```
 
-1. **Copia el script** al contenedor como `/tmp/limpieza-privada.sql` y compara su `sha256sum` con el del repo.
-2. **Cuenta** (no cambia nada). Revisa el nombre de la privada, que los cobros sean todos de prueba y que los motivos para detenerse estén en 0:
+### 1. Mete el script al contenedor
 
-   ```bash
-   psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql
-   ```
+- **Terminal web del contenedor (Coolify):** escribe las dos primeras líneas, pega el archivo completo y cierra con `FIN_SCRIPT` en su propia línea.
 
-3. **Respalda** y comprueba que el archivo se lee. Tiene datos personales: guárdalo fuera del contenedor, en un lugar privado, y nunca en el repo.
+  ```text
+  set +H
+  cat > /tmp/limpieza-privada.sql <<'FIN_SCRIPT'
+  (pega aquí todo limpieza-privada.sql)
+  FIN_SCRIPT
+  ```
 
-   ```bash
-   pg_dump -d "$BD" -Fc -f /tmp/antes-limpieza.dump && pg_restore -l /tmp/antes-limpieza.dump | grep -c 'TABLE DATA'
-   ```
+- **Terminal del servidor:** `docker cp limpieza-privada.sql <contenedor>:/tmp/limpieza-privada.sql`
 
-4. **Borra**. Termina con `== LISTO`; con cualquier error no cambia nada:
+Compara `sha256sum /tmp/limpieza-privada.sql` con el del repo (`sha256sum scripts/limpieza-privada.sql`). Si no es igual, no sigas.
 
-   ```bash
-   psql -X -d "$BD" -v privada="$PRIVADA" -v confirmar=BORRAR -f /tmp/limpieza-privada.sql
-   ```
+### 2. Cuenta (no cambia nada)
 
-5. **Verifica**: repite el paso 2; todo lo de "se borra" debe estar en 0. Luego importa desde el panel. El script se puede repetir si hay que reintentar la importación.
+Revisa el nombre de la privada, que los cobros sean todos de prueba, que ninguna factura tenga folio fiscal real y que los motivos para detenerse estén en 0.
+
+```bash
+psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql
+```
+
+### 3. Respalda y prueba el respaldo
+
+Lo que cualquiera capture entre el respaldo y el borrado **no se recupera**: que nadie use la privada desde aquí. Restaurar en una base aparte ocupa otro
+tanto de disco.
+
+```bash
+pg_dump -d "$BD" -Fc -f /tmp/antes-limpieza.dump
+createdb -T template0 -O keyloop_owner keyloop_respaldo
+pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo RESPALDO RESTAURADO
+psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-actual.txt 2>&1
+psql -X -d keyloop_respaldo -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql > /tmp/conteo-respaldo.txt 2>&1
+grep -c 'SOLO CONTEO' /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt
+diff /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt && echo CONTEOS IGUALES
+```
+
+Sigue solo si salen `RESPALDO RESTAURADO`, un 1 en cada conteo y `CONTEOS IGUALES`.
+
+### 4. Saca el respaldo del contenedor
+
+Tiene datos personales de todas las privadas: guárdalo en un lugar privado, nunca en el repo ni en un chat. Anota `sha256sum /tmp/antes-limpieza.dump`.
+
+- **Terminal del servidor:** `docker cp <contenedor>:/tmp/antes-limpieza.dump .` y de ahí a tu equipo con `scp`.
+- **Solo la terminal web del contenedor** (práctico hasta unos pocos MB): `base64 /tmp/antes-limpieza.dump`, copia toda la salida a `respaldo.txt` en tu equipo y,
+  en Windows, `certutil -decode respaldo.txt antes-limpieza.dump`.
+- **Si es más grande y no tienes la terminal del servidor:** en Coolify, en los respaldos de la base, haz uno en ese momento y descárgalo. Es otro archivo, no el que
+  probaste, y según la versión puede venir sin dueños ni permisos: repite con él la restauración de prueba, y sin permisos sirve para la opción A, no para la B.
+
+Verifica la copia en tu equipo (`certutil -hashfile antes-limpieza.dump SHA256`): debe dar el mismo valor.
+
+### 5. Borra
+
+Repite antes el conteo y compáralo con el del respaldo; si cambió algo, vuelve al paso 3 (`dropdb keyloop_respaldo` primero).
+
+```bash
+psql -X -d "$BD" -v privada="$PRIVADA" -f /tmp/limpieza-privada.sql 2>&1 | diff - /tmp/conteo-respaldo.txt && echo CONTEOS IGUALES
+```
+
+```bash
+psql -X -d "$BD" -v privada="$PRIVADA" -v confirmar=BORRAR -f /tmp/limpieza-privada.sql
+```
+
+Termina con `== LISTO`. Con cualquier error no borró nada. Si es `lock timeout` o `deadlock detected`, alguien estaba usando la base y el script cedió: repite el paso.
+
+### 6. Verifica e importa
+
+Repite el paso 2: todo lo de "se borra" debe estar en 0. Luego importa desde el panel. El script se puede repetir si hay que reintentar la importación.
+
+### 7. Quita los archivos y la base de prueba
+
+Cuando la importación esté revisada y la copia externa verificada (paso 4). Tienen datos personales y no se deben quedar en el servidor:
+
+```bash
+dropdb keyloop_respaldo
+rm -f /tmp/antes-limpieza.dump /tmp/limpieza-privada.sql /tmp/conteo-actual.txt /tmp/conteo-respaldo.txt /tmp/restaurar-privada.sql
+```
+
+Borra también las copias que hayan quedado en el servidor por `docker cp` y el `respaldo.txt` de tu equipo.
 
 ## Restaurar
 
-Primero, siempre, el respaldo entra en una base aparte (no toca la actual):
+Las dos opciones parten de `keyloop_respaldo` (paso 3). Si ya la quitaste, vuelve a meter el respaldo al contenedor y créala con el `createdb` y el `pg_restore` del paso 3.
 
-```bash
-createdb -T template0 -O keyloop_owner keyloop_respaldo
-pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump
-```
-
-**A. Solo la privada** (lo normal: las demás privadas conservan lo que hayan hecho después). La privada debe estar vacía; si ya se importó algo, repite antes el paso 4.
-Va en una transacción:
+**A. Solo la privada** (lo normal: las demás privadas conservan lo que hayan hecho después). La privada debe estar vacía; si ya se importó algo, repite antes el borrado del paso 5.
+Va en una transacción. No revierte las calles ni la bitácora: lo que la importación nueva haya agregado o cambiado ahí se queda.
 
 ```bash
 bash <<'FIN'
@@ -94,9 +153,11 @@ FIN
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE \"$BD\" RENAME TO keyloop_reemplazada" -c "ALTER DATABASE keyloop_respaldo RENAME TO \"$BD\""
+vacuumdb --analyze-only -d "$BD"
 ```
 
-Al terminar, borra `/tmp/antes-limpieza.dump`, `/tmp/restaurar-privada.sql` y la base que sobre: tienen datos personales.
+El `vacuumdb` va antes de encender la API: una base recién restaurada no tiene estadísticas y las consultas salen lentas. Al terminar, haz el paso 7; en la opción B la
+base que sobra es `keyloop_reemplazada`.
 
 ## Si se detiene
 

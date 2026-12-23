@@ -6,6 +6,7 @@
 --   Ejecución (borra; no se deshace):    psql ... -v privada=<uuid> -v confirmar=BORRAR -f limpieza-privada.sql
 --
 -- Rol: el superusuario de la base. Las tablas tienen RLS forzado: el dueño y `keyloop_app` no ven las filas.
+-- Si sale "lock timeout" o "deadlock detected", la base estaba en uso: no se borró nada; repite el paso.
 -- Todo va en una transacción: cualquier error revierte todo. No desactiva triggers, llaves ni RLS.
 -- Se detiene si la privada tiene pagos en línea o cuentas de residente, o si una migración nueva agregó una tabla sin clasificar aquí.
 
@@ -38,7 +39,10 @@
 SET LOCAL search_path = public, pg_temp;
 -- Si alguna política filtrara filas, la consulta falla en lugar de contar o borrar de menos.
 SET LOCAL row_security = off;
-SET LOCAL lock_timeout = '15s';
+-- En un choque de candados el que cede es este script, nunca un cobro de otra privada: si él cierra el ciclo lo detecta a los 10 ms, y si
+-- ya estaba esperando se rinde a los 800 ms, antes de que la otra transacción revise (`deadlock_timeout` = 1 s por omisión).
+-- (`deadlock_timeout` solo lo cambia un superusuario: se pone abajo, después de revisar el rol.)
+SET LOCAL lock_timeout = '800ms';
 
 SELECT
   set_config('limpieza.privada', :'privada', true) AS x,
@@ -67,6 +71,7 @@ BEGIN
   IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
     RAISE EXCEPTION 'El rol % no se salta la RLS: usa el superusuario de la base', current_user;
   END IF;
+  SET LOCAL deadlock_timeout = '10ms';
 
   -- Con la fila de la privada tomada, nadie puede insertar en ella (las llaves foráneas piden FOR KEY SHARE).
   IF current_setting('limpieza.ejecutar')::boolean THEN
@@ -82,6 +87,11 @@ BEGIN
     FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'privada_id' AND NOT a.attisdropped
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND c.relname <> ALL (borra || conserva || detiene);
   IF faltan IS NOT NULL THEN RAISE EXCEPTION 'Hay tablas de la privada sin clasificar en este script: %', faltan; END IF;
+  -- Un ON DELETE CASCADE o SET NULL borraría o cambiaría filas que este script no cuenta.
+  SELECT string_agg(k.conname, ', ' ORDER BY k.conname) INTO faltan
+    FROM pg_constraint k WHERE k.contype = 'f' AND k.confdeltype NOT IN ('a', 'r')
+      AND k.confrelid IN (SELECT to_regclass('public.' || x) FROM unnest(borra) x);
+  IF faltan IS NOT NULL THEN RAISE EXCEPTION 'Hay llaves foráneas que borran o cambian otras filas en cascada: %', faltan; END IF;
 
   FOREACH t IN ARRAY borra || conserva || detiene LOOP
     EXECUTE format('SELECT count(*) FROM %I WHERE privada_id = $1', t) INTO n USING p;
@@ -116,6 +126,10 @@ SELECT t.estado, t.metodo, count(*) AS tickets, (sum(t.total_centavos) / 100.0):
 FROM tickets t JOIN privadas p ON p.id = t.privada_id WHERE t.privada_id = :'privada'::uuid
 GROUP BY t.estado, t.metodo ORDER BY t.estado, t.metodo;
 
+\echo '== Facturas que se borran: con folio fiscal puede haber un CFDI timbrado ante el SAT'
+SELECT estado, count(*) AS solicitudes, count(folio_fiscal) AS con_folio_fiscal
+FROM solicitudes_factura WHERE privada_id = :'privada'::uuid GROUP BY estado ORDER BY estado;
+
 \echo '== Motivos para detenerse (todo debe estar en 0)'
 SELECT x.motivo, x.filas FROM (
   SELECT 1 AS orden, 'cuentas de residente ligadas a la privada' AS motivo, current_setting('limpieza.cuentas')::bigint AS filas
@@ -141,7 +155,8 @@ SELECT x.motivo, x.filas FROM (
     END IF;
 
     -- Casi ninguna de estas llaves foráneas tiene índice y Postgres las revisa fila por fila: sin él, 15,000 TAGs tardan minutos u horas.
-    -- Son de esta transacción (se quitan abajo o se revierten); mientras corre, las escrituras de todas las privadas en esas tablas esperan.
+    -- Son de esta transacción (se quitan abajo o se revierten); crearlos frena las escrituras de todas las
+    -- privadas en esas tablas hasta el final, y quitarlos (ACCESS EXCLUSIVE) también las lecturas.
     FOR k IN
       SELECT 'limpieza_tmp_' || c.oid AS indice, c.conrelid::regclass AS tabla, string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum) AS columnas
       FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) AND a.attname <> 'privada_id'

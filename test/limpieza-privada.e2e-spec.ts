@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import ExcelJS from 'exceljs';
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, esperarBloqueo } from './arnes';
 
 type Fila = (string | number)[];
 const SCRIPT = join(__dirname, '..', 'scripts', 'limpieza-privada.sql');
@@ -53,7 +53,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO tags (empresa_id, privada_id, numero, titular_id, pagado_hasta, repone_a_tag_id) VALUES (e, p, '10000778', tit, '2026-02-01', tag1) RETURNING id INTO tag2;
       INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, meses_cubiertos, meses_cobrados, cantidad, precio_unitario_centavos, importe_centavos)
         VALUES (e, p, tik, tag1, 'mensual', 1, 1, 1, 9000, 9000);
-      INSERT INTO solicitudes_factura (empresa_id, privada_id, ticket_id, datos_fiscales, base_centavos, iva_centavos, total_centavos) VALUES (e, p, tik, '{}', 9000, 0, 9000);
+      INSERT INTO solicitudes_factura (empresa_id, privada_id, ticket_id, datos_fiscales, base_centavos, iva_centavos, total_centavos, estado, folio_fiscal) VALUES (e, p, tik, '{}', 9000, 0, 9000, 'emitida', 'FOLIO-DEMO');
       INSERT INTO historial_pagos_importado (empresa_id, privada_id, tag_id, mes, meses_pagados, importacion_id) VALUES (e, p, tag1, '2026-01-01', 1, imp);
       INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, usuario_id, idempotency_key) VALUES (e, p, 1, 100, 'Prueba', caja, 'g1') RETURNING id INTO gas;
       INSERT INTO series_folio (empresa_id, privada_id, serie, siguiente) VALUES (e, p, 'gasto', 2);
@@ -105,6 +105,13 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
     const r = spawnSync(PSQL, ['-X', '-d', url, ...Object.entries(vars).flatMap(([k, v]) => ['-v', `${k}=${v}`]), '-f', SCRIPT], { encoding: 'utf8', env: { ...process.env, PGCLIENTENCODING: 'UTF8' } });
     return { codigo: r.status, salida: `${r.stdout}${r.stderr}` };
   };
+  /** Como `correr`, sin bloquear el proceso: para las pruebas con otra transacción abierta. */
+  const correrAparte = () => new Promise<{ codigo: number | null; salida: string }>((listo, falla) => {
+    const h = spawn(PSQL, ['-X', '-d', e.base.urlAdmin, '-v', `privada=${norte}`, '-v', 'confirmar=BORRAR', '-f', SCRIPT], { env: { ...process.env, PGCLIENTENCODING: 'UTF8' } });
+    let salida = '';
+    for (const s of [h.stdout, h.stderr]) s.setEncoding('utf8').on('data', (x: string) => (salida += x));
+    h.on('error', falla).on('close', (codigo) => listo({ codigo, salida }));
+  });
   const tablas = async () => (await db.query("SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")).rows.map((r) => r.t as string);
   /** Filas y huella del contenido por tabla. `de`: solo esa privada, todo menos esa privada, o la base entera. */
   const foto = async (de?: { solo?: string; menos?: string }) => {
@@ -131,7 +138,8 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
     const deNorte = await foto({ solo: norte });
     for (const t of BORRA) expect(r.salida).toMatch(new RegExp(`se borra\\s*\\|\\s*${t}\\s*\\|\\s*${filas(deNorte, t)}\\s`));
     for (const t of CONSERVA) expect(r.salida).toMatch(new RegExp(`se conserva\\s*\\|\\s*${t}\\s*\\|\\s*${filas(deNorte, t)}\\s`));
-    expect(r.salida).not.toMatch(/Titular Viejo|María|8710000|10000777/);
+    expect(r.salida).toMatch(/emitida\s*\|\s*1\s*\|\s*1\s/);
+    expect(r.salida).not.toMatch(/FOLIO-DEMO|Titular Viejo|María|8710000|10000777/);
   });
 
   it('sin la confirmación exacta, sin privada, con una que no existe o con un rol sujeto a RLS falla y no borra', async () => {
@@ -167,6 +175,65 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
     r = correr({ privada: norte, confirmar: 'BORRAR' });
     expect([r.codigo, r.salida.includes('sin clasificar en este script: estorbo')]).toEqual([3, true]);
     expect(await foto()).toEqual(antes);
+
+    // Una llave en cascada borraría filas que el script no cuenta: se detiene también en el conteo.
+    await db.query('DROP TABLE estorbo');
+    await db.query('CREATE TABLE cascada (tag_id uuid REFERENCES tags (id) ON DELETE CASCADE)');
+    antes = await foto();
+    for (const vars of [{ privada: norte }, { privada: norte, confirmar: 'BORRAR' }] as Record<string, string>[]) {
+      r = correr(vars);
+      expect([r.codigo, r.salida.includes('en cascada: cascada_tag_id_fkey')]).toEqual([3, true]);
+    }
+    expect(await foto()).toEqual(antes);
+  });
+
+  // Un cobro de otra privada inserta su ticket y luego toca sus TAGs; el script toma `tags` antes que `tickets`: el ciclo se cierra en los
+  // dos órdenes posibles. En ambos el script debe ceder y el cobro terminar.
+  it.each(['el script espera primero', 'el cobro espera primero'])('deadlock con un cobro de otra privada, %s: cede el script', async (orden) => {
+    const cobroPrimero = orden.startsWith('el cobro');
+    if (cobroPrimero) {
+      // Detiene al script con `tags` ya tomada (sin esperar ningún candado) hasta que el cobro se forme detrás de él.
+      await db.query(`CREATE FUNCTION pausa() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() d JOIN pg_index i ON i.indexrelid = d.objid WHERE i.indrelid = 'public.tags'::regclass) THEN
+          FOR i IN 1..400 LOOP
+            EXIT WHEN EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'public.tags'::regclass AND NOT granted);
+            PERFORM pg_sleep(0.025);
+          END LOOP;
+        END IF; END $$`);
+      await db.query("CREATE EVENT TRIGGER pausa ON ddl_command_end WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION pausa()");
+    }
+    const antes = await foto({ solo: norte });
+    const cobro = new Client({ connectionString: e.base.urlAdmin });
+    await cobro.connect();
+    try {
+      await cobro.query('BEGIN');
+      await cobro.query(
+        `INSERT INTO tickets (empresa_id, privada_id, folio, titular_id, cajero_id, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key)
+         SELECT empresa_id, privada_id, 900002, titular_id, cajero_id, tarifa_id, metodo, 9000, 0, 9000, 0, 9000, 'cobro-vivo' FROM tickets WHERE privada_id = $1`,
+        [sur],
+      );
+      const limpieza = correrAparte();
+      if (cobroPrimero) {
+        const tomada = async () => (await db.query("SELECT 1 FROM pg_locks WHERE relation = 'tags'::regclass AND mode = 'ShareLock' AND granted")).rowCount;
+        for (let i = 0; i < 400 && !(await tomada()); i++) await new Promise((s) => setTimeout(s, 25));
+        expect(await tomada()).toBeGreaterThan(0);
+      } else {
+        await esperarBloqueo(db);
+        // Pasa la revisión de deadlock del script (10 ms) sin ciclo todavía: solo su `lock_timeout` puede salvar al cobro.
+        await new Promise((s) => setTimeout(s, 150));
+      }
+      await cobro.query("UPDATE tags SET pagado_hasta = '2026-03-01' WHERE privada_id = $1 AND numero = '10000777'", [sur]);
+      await cobro.query('COMMIT');
+      const r = await limpieza;
+      expect([r.codigo, r.salida.includes('== LISTO'), r.salida.includes(cobroPrimero ? 'deadlock detected' : 'lock timeout')]).toEqual([3, false, true]);
+    } finally {
+      await cobro.end();
+    }
+    expect((await db.query("SELECT 1 FROM tickets WHERE privada_id = $1 AND idempotency_key = 'cobro-vivo'", [sur])).rowCount).toBe(1);
+    expect(await foto({ solo: norte })).toEqual(antes);
+    await db.query('DROP EVENT TRIGGER IF EXISTS pausa');
+    // Al repetir el paso, ya sin el cobro en curso, sí borra.
+    expect(correr({ privada: norte, confirmar: 'BORRAR' }).codigo).toBe(0);
   });
 
   it('se detiene con una cuenta de residente ligada (la de otra privada no cuenta) o con un pago en línea', async () => {
