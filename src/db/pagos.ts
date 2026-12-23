@@ -477,7 +477,7 @@ export class PagosDb {
   }
 
   /**
-   * T-2b: la evidencia de la aceptación de los términos y la política de reembolsos (append-only). Va en el mismo tramo `pasarela` que
+   * T-2b: la evidencia de la aceptación de los términos y condiciones (`TERMINOS_VIGENTES`, append-only). Va en el mismo tramo `pasarela` que
    * inserta el pago: si falla, no queda el pago.
    */
   async aceptarTerminos(m: EntityManager, a: { empresaId: string; privadaId: string; pagoId: string; cuentaId: string; version: string; sha256: string; ip: string }): Promise<void> {

@@ -365,7 +365,7 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
     }
   });
 
-  it('(g) spec 025, frame 05: la vista previa de la casa trae `tagsIncluidos` = los TAGs que cubre la cuota y nulo en los renglones de TAG', async () => {
+  it('(g) spec 025, frame 05: la vista previa de la casa trae `tagsIncluidos` = los TAGs que cubre la cuota y el nulo de los TAGs va en pagos-spei', async () => {
     await cerrarAbiertos();
     const casa = (await e.admin.query("SELECT id FROM unidades WHERE clave = 'UNO-B-204'")).rows[0].id;
     const cubiertos = (await e.admin.query(
@@ -376,7 +376,8 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
     expect(r.status).toBe(200);
     const cuota = r.body.renglones.filter((x: { tipo: string }) => x.tipo === 'cuota_unidad');
     expect(cuota.map((x: { unidad: string; tagsIncluidos: number }) => [x.unidad, x.tagsIncluidos])).toEqual([['UNO-B-204', cubiertos]]);
-    expect(r.body.renglones.filter((x: { tipo: string }) => x.tipo !== 'cuota_unidad').map((x: { tagsIncluidos: unknown }) => x.tagsIncluidos)).toEqual([]);
+    // En la privada por casa no hay renglones de TAG (los cubre la cuota); el nulo de los renglones de TAG se prueba en pagos-spei.e2e-spec.ts.
+    expect(r.body.renglones).toHaveLength(1);
   });
 });
 

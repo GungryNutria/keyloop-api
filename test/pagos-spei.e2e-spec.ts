@@ -42,6 +42,9 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
   it('la vista previa muestra el cargo antes de pagar: cuotas $360.00 + cargo $6.00 = $366.00', async () => {
     const r = await p.web().get(`${R}/pagos/a-pagar`);
     expect([r.status, r.body.medio, r.body.totalCentavos, r.body.cargoServicioCentavos, r.body.importeCentavos]).toEqual([200, 'spei', 36000, 600, 36600]);
+    // Spec 025 (frame 05): en la privada por TAG los renglones son de TAG y no llevan `tagsIncluidos` (solo la cuota de la casa); el campo viaja, en nulo.
+    expect(r.body.renglones.length).toBeGreaterThan(0);
+    expect(r.body.renglones.map((x: { tipo: string; tagsIncluidos?: number | null }) => [x.tipo, x.tagsIncluidos])).toEqual(r.body.renglones.map((x: { tipo: string }) => [x.tipo, null]));
   });
 
   it('el Pagar crea el cargo bank_account por $366.00 con due_date a +24 h; la respuesta trae la referencia; la fila la congela', async () => {

@@ -160,7 +160,8 @@ export class PagoEnLineaDto {
   recibidoCentavos!: number | null;
   /**
    * Spec 025 (frame 14): ISO 8601, cuándo llegó la transferencia SPEI (la fecha de pago que reporta Openpay al confirmarla). Nulo con
-   * tarjeta, mientras no ha llegado y en los SPEI que llegaron antes de este campo y no se aplicaron (esos no guardaban la fecha).
+   * tarjeta, mientras no ha llegado, si Openpay no manda la fecha del cargo y en los SPEI que llegaron antes de este campo y no se aplicaron
+   * (esos no guardaban la fecha).
    */
   recibidoEn!: string | null;
   /**
