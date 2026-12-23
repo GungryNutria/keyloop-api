@@ -132,6 +132,19 @@ describe('un administrador restablece la contraseña de otro usuario (PATCH /usu
     expect((await bitacora(id)).map((x) => x.accion).sort()).toEqual(['editar', 'restablecer_contrasena', 'restablecer_contrasena']);
   });
 
+  it('las mismas privadas en otro orden no son un cambio; una contraseña nula da 400 y no cambia nada', async () => {
+    const { res } = await entrar(app, 'caja.ambas');
+    const id = res.body.usuario.id;
+    const ids = (res.body.privadas as { id: string }[]).map((p) => p.id);
+    expect(ids).toHaveLength(2);
+    for (const privadaIds of [ids, [...ids].reverse()]) expect((await admin.api.patch(`${V}/usuarios/${id}`, { contrasena: NUEVA, privadaIds })).status).toBe(200);
+    expect((await bitacora(id)).map((x) => x.accion)).toEqual(['restablecer_contrasena', 'restablecer_contrasena']);
+
+    const nula = await admin.api.patch(`${V}/usuarios/${id}`, { contrasena: null, nombre: 'No debe guardarse' });
+    expect([nula.status, nula.body.codigo, nula.body.campos[0].campo]).toEqual([400, 'VALIDACION', 'contrasena']);
+    expect(await bitacora(id)).toHaveLength(2);
+  });
+
   it('la propia se rechaza (también con el id en mayúsculas) y no cambia nada; los demás datos propios sí se editan', async () => {
     const id = admin.res.body.usuario.id as string;
     for (const ruta of [id, id.toUpperCase()]) {

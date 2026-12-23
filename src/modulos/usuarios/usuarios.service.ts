@@ -72,7 +72,8 @@ export class UsuariosService {
 
     const despues = this.vista({ ...actual, ...cambios } as Usuario, privadaIds);
     // Restablecer la contraseña es un hecho propio, sin la contraseña ni su hash; si además cambió otro dato, quedan los dos.
-    if (dto.contrasena === undefined || JSON.stringify(antes) !== JSON.stringify(despues)) {
+    const datos = (u: UsuarioDto) => JSON.stringify({ ...u, privadaIds: [...u.privadaIds].sort() });
+    if (dto.contrasena === undefined || datos(antes) !== datos(despues)) {
       await this.bitacora.registrar({ entidad: 'usuario', entidadId: id, accion: 'editar', antes, despues });
     }
     if (dto.contrasena !== undefined) {
