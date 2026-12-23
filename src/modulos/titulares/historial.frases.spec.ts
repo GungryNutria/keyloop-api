@@ -30,6 +30,7 @@ describe('frases del historial (REQ-47)', () => {
     [fila('titular', 'recordatorio_whatsapp', { despues: { tipo: 'vence', periodo: '2027-01', estado: 'incierto', intento: 1 } }), 'Aviso de vencimiento por WhatsApp: sin confirmar'],
     [fila('titular', 'avisos_whatsapp', { antes: { acepta: false }, despues: { acepta: true, origen: 'caja' } }), 'Acepta avisos de pago por WhatsApp'],
     [fila('titular', 'activar_portal', { despues: { sinCodigo: true } }), 'Portal activado por el residente (sin código de verificación)'],
+    [fila('titular', 'restablecer_portal', { despues: { cuentaId: 'c1', sesionesCerradas: 2 } }), 'Portal restablecido en la caja: contraseña y sesiones borradas'],
     [fila('titular', 'avisos_whatsapp', { antes: { acepta: true }, despues: { acepta: false, origen: 'portal' } }), 'Ya no recibe avisos de pago por WhatsApp'],
     [fila('titular', 'convertir', { antes: { tipo: 'residente' }, despues: { tipo: 'personal_especial' }, motivo: 'x' }), 'Cambio de tipo: Residente → Personal especial'],
     [fila('titular', 'convertir', { antes: { tipo: 'otro' }, despues: { tipo: 'visita_programada' } }), 'Cambio de tipo: otro → Visita programada'],

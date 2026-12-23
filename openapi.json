@@ -1501,6 +1501,36 @@
         ]
       }
     },
+    "/api/v1/titulares/{id}/portal/restablecer": {
+      "post": {
+        "operationId": "TitularesController_restablecerPortal_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/baja": {
       "post": {
         "operationId": "TitularesController_baja_v1",
@@ -6218,6 +6248,18 @@
           "origen"
         ]
       },
+      "PortalVistaDto": {
+        "type": "object",
+        "properties": {
+          "activadoEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "activadoEn"
+        ]
+      },
       "TitularFichaDto": {
         "type": "object",
         "properties": {
@@ -6342,6 +6384,9 @@
           },
           "casa": {
             "$ref": "#/components/schemas/CasaVistaDto"
+          },
+          "portal": {
+            "$ref": "#/components/schemas/PortalVistaDto"
           }
         },
         "required": [

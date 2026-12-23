@@ -66,6 +66,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'titular/avisos_whatsapp': return despues.acepta ? 'Acepta avisos de pago por WhatsApp' : 'Ya no recibe avisos de pago por WhatsApp';
     // Spec 031: sin código por WhatsApp, el residente crea su contraseña solo y la caja la restablece.
     case 'titular/activar_portal': return despues.sinCodigo ? 'Portal activado por el residente (sin código de verificación)' : 'Portal activado por el residente';
+    case 'titular/restablecer_portal': return 'Portal restablecido en la caja: contraseña y sesiones borradas';
     case 'titular/convertir': return `Cambio de tipo: ${tipo(antes.tipo)} → ${tipo(despues.tipo)}`;
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();

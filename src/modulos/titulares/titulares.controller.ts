@@ -77,6 +77,20 @@ export class TitularesController {
     return this.titulares.ficha(id);
   }
 
+  /**
+   * Spec 031: la caja restablece el portal del residente (olvidó su contraseña). Borra su cuenta del portal y cierra sus sesiones; la próxima
+   * vez entra como primera vez. La cuenta es una por celular: se restablece para todas las privadas donde está. Queda en la bitácora de la
+   * privada activa. 404 si el titular no es de la privada activa, 409 `TITULAR_EN_BAJA`, 422 `SIN_CELULAR`, 409 `PORTAL_SIN_ACTIVAR`
+   * (no tiene cuenta, o ya la restablecieron).
+   */
+  @Post(':id/portal/restablecer')
+  @HttpCode(200)
+  @Permiso('titular.portal')
+  @ApiOkResponse({ type: TitularFichaDto })
+  restablecerPortal(@Param('id', ParseUUIDPipe) id: string): Promise<TitularFichaDto> {
+    return this.titulares.restablecerPortal(id);
+  }
+
   @Post(':id/baja')
   @HttpCode(200)
   @Permiso('titular.editar')

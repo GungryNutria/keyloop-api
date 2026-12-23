@@ -185,3 +185,15 @@ async function completarAlta(
     }
   }
 }
+
+/** Spec 031: la caja restablece el portal de un celular (borra su cuenta y cierra sus sesiones), en la transacción de la petición. */
+export async function restablecerCuenta(m: EntityManager, celular: string): Promise<{ resultado: 'ok' | 'sin_cuenta'; cuentaId: string | null; sesiones: number }> {
+  const [f] = await m.query('SELECT * FROM residente_restablecer($1)', [celular]);
+  return { resultado: f.resultado, cuentaId: f.cuenta_id, sesiones: f.sesiones };
+}
+
+/** Spec 031: cuándo se creó la cuenta del portal de ese celular (ISO), o `null` si no tiene. */
+export async function cuentaDelPortal(m: EntityManager, celular: string): Promise<string | null> {
+  const [f] = await m.query('SELECT residente_cuenta_portal($1) AS en', [celular]);
+  return f.en ? (f.en as Date).toISOString() : null;
+}

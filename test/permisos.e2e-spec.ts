@@ -45,6 +45,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.nota': ['put', `${V}/titulares/${ids.titulares.ana}/nota`, { nota: 'Prueba de permisos' }],
     // Spec 021: sin `acepta` quien puede recibe 400 (no escribe) y quien no, 403.
     'titular.avisos': ['put', `${V}/titulares/${ids.titulares.ana}/avisos-whatsapp`, {}],
+    // Spec 031: con el portal apagado en esta app, quien puede llega a 409 `PORTAL_SIN_ACTIVAR` (sin escribir nada) y quien no, 403; el 200 está en residente-sin-codigo.e2e-spec.ts.
+    'titular.portal': ['post', `${V}/titulares/${ids.titulares.ana}/portal/restablecer`, {}],
     // Spec 005: solo el administrador cambia el tipo; cuerpo vacío ⇒ 400 sin escribir nada
     'titular.convertir': ['post', `${V}/titulares/${ids.titulares.ana}/tipo`, {}],
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
