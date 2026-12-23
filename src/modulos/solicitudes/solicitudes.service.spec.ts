@@ -133,3 +133,34 @@ describe('devolución por suspensión en línea: la rama manual de SPEI (spec 02
     expect(t.bitacora.registrar).toHaveBeenCalledWith(expect.objectContaining({ despues: expect.objectContaining({ devolucionId: 'dev-1', forma: 'openpay', montoCentavos: 18_000 }) }));
   });
 });
+
+describe('suspender con un pago en línea abierto (spec 025): sinPagoEnCurso', () => {
+  const armarSusp = (abiertos: { id: string; medio: 'spei' | 'tarjeta' }[]) => {
+    const orden: string[] = [];
+    const pagos = {
+      candadoPrivada: jest.fn(async () => void orden.push('candado')),
+      abiertosDeObjetivo: jest.fn(async () => (orden.push('abiertos'), abiertos)),
+    };
+    const s = new SolicitudesService(
+      { sesion: () => SESION, manager: () => ({}) } as unknown as ContextoSolicitud, { registrar: jest.fn() } as unknown as BitacoraService, {} as Config, pagos as unknown as PagosDb,
+    );
+    const revisar = (objetivo: object, bloquear: boolean) => (s as unknown as { sinPagoEnCurso(o: object, b: boolean): Promise<void> }).sinPagoEnCurso(objetivo, bloquear);
+    return { orden, pagos, revisar };
+  };
+  const codigo = (p: Promise<unknown>) => p.then(() => 'ok', (e: { getStatus?: () => number; getResponse?: () => { codigo: string; mensaje: string } }) => `${e.getStatus?.()} ${e.getResponse?.().codigo} ${e.getResponse?.().mensaje}`);
+
+  it('sin pagos abiertos pasa; con uno, 409 PAGO_EN_CURSO con el sujeto (TAG o casa) y la mención del SPEI', async () => {
+    expect(await codigo(armarSusp([]).revisar({ tagId: 't1' }, false))).toBe('ok');
+    expect(await codigo(armarSusp([{ id: 'p', medio: 'spei' }]).revisar({ tagId: 't1' }, false))).toMatch(/^409 PAGO_EN_CURSO Ese TAG tiene un pago en línea en curso \(una referencia de transferencia SPEI/);
+    expect(await codigo(armarSusp([{ id: 'p', medio: 'tarjeta' }]).revisar({ unidadId: 'u1' }, false))).toMatch(/^409 PAGO_EN_CURSO Esa casa tiene un pago en línea en curso\. Espera/);
+  });
+
+  it('al aprobar toma antes el candado de la privada que mira los pagos; al solicitar no lo toma', async () => {
+    const aprobar = armarSusp([]);
+    await aprobar.revisar({ tagId: 't1' }, true);
+    expect(aprobar.orden).toEqual(['candado', 'abiertos']);
+    const solicitar = armarSusp([]);
+    await solicitar.revisar({ tagId: 't1' }, false);
+    expect(solicitar.orden).toEqual(['abiertos']);
+  });
+});
