@@ -1,10 +1,11 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Res, StreamableFile } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Residente, SesionDeResidente, SinAviso, SinTitular } from '../../comun/decoradores';
+import { Residente, SesionDeResidente, SinAviso, SinTitular, SinTransaccion } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
 import type { SesionResidente } from '../../comun/sesion';
 import { AccesoResidenteService } from './acceso-residente.service';
+import { CambiarContrasenaResidenteDto } from './acceso-residente.dto';
 import { AvisosResidenteDto, CambiarAvisosResidenteDto, CompletarResidenteDto, CompletarVehiculoResidenteDto, EliminarCuentaDto, InicioDto, PerfilResidenteDto, TagDetalleResidenteDto, VehiculoResidenteDto } from './residente.dto';
 import { ResidenteService } from './residente.service';
 
@@ -83,10 +84,25 @@ export class ResidenteController {
     return this.residente.completarVehiculo(id, d);
   }
 
-  /** Pide la contraseña y borra la cuenta de la app; el titular y sus datos siguen en la caja (REQ-R24). También sin haber aceptado el aviso de privacidad (spec 023, B-6). */
+  /**
+   * Spec 031 (todos los modos): cambia la contraseña con la actual. 401 `CONTRASENA_INCORRECTA` si la actual no es (5 fallos en 15 minutos: 429
+   * `DEMASIADOS_INTENTOS`), 400 `VALIDACION` con `campos[].campo = 'nueva'` si la nueva no cumple (8 a 128 caracteres y un dígito; no cuenta intento),
+   * 409 `CONTRASENA_CAMBIADA` si la contraseña cambió entre la comprobación y el cambio. La sesión de la petición sigue; las demás se cierran.
+   * `@SinTransaccion()`: el servicio pide sus conexiones por `AccesoResidenteDb`; dentro de la transacción del interceptor retendría una y pediría otra mientras corre argon2.
+   */
+  @Post('cuenta/contrasena')
+  @SinTitular()
+  @SinTransaccion()
+  @HttpCode(204)
+  async cambiarContrasena(@SesionDeResidente() s: SesionResidente, @Body() d: CambiarContrasenaResidenteDto): Promise<void> {
+    await this.acceso.cambiarContrasena(s, d);
+  }
+
+  /** `@SinTransaccion()` por lo mismo que `cuenta/contrasena`. Pide la contraseña y borra la cuenta de la app; el titular y sus datos siguen en la caja (REQ-R24). También sin haber aceptado el aviso de privacidad (spec 023, B-6). */
   @Post('cuenta/eliminar')
   @SinTitular()
   @SinAviso()
+  @SinTransaccion()
   @HttpCode(204)
   async eliminar(@SesionDeResidente() s: SesionResidente, @Body() d: EliminarCuentaDto): Promise<void> {
     await this.acceso.eliminarCuenta(s, d.contrasena);
