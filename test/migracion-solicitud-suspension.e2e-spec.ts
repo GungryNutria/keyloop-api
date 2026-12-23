@@ -86,7 +86,7 @@ describe('migración solicitud de suspensión (spec 019, T-0 complementario)', (
     await solicitud(tag, null);
   });
 
-  it('reembolsos: monto > 0 y ≤ sugerido, método, tickets, uno de TAG o casa y dos personas; cierres: esperado resta los reembolsos y resumen v1 o v2', async () => {
+  it('reembolsos: monto > 0 y ≤ sugerido, método, tickets y uno de TAG o casa; cierres: esperado resta los reembolsos y resumen v1 o v2', async () => {
     const tag = e.ids.tags['norte:10000001'];
     const sol = (await db.query("SELECT id FROM solicitudes WHERE tipo = 'suspension' AND tag_id = $1 AND estado = 'pendiente'", [tag])).rows[0].id as string;
     const reembolso = (cambios: Record<string, unknown> = {}) => {
@@ -102,7 +102,10 @@ describe('migración solicitud de suspensión (spec 019, T-0 complementario)', (
     await expect(reembolso({ metodo: 'tarjeta' })).rejects.toMatchObject({ constraint: 'reembolsos_metodo_ck' });
     await expect(reembolso({ tickets: '{}' })).rejects.toMatchObject({ constraint: 'reembolsos_tickets_ck' });
     await expect(reembolso({ tag: null })).rejects.toMatchObject({ constraint: 'reembolsos_objetivo_ck' });
-    await expect(reembolso({ autorizo: caja })).rejects.toMatchObject({ constraint: 'reembolsos_dos_personas_ck' });
+    // Spec 035: la regla de dos personas ya no es un CHECK de `reembolsos` (el administrador aprueba lo que pidió): la defienden las
+    // políticas de `solicitudes` (ver `test/autoaprobacion-admin.e2e-spec.ts`); un reembolso solo nace con su solicitud.
+    await expect(reembolso({ autorizo: caja })).resolves.toBeDefined();
+    await db.query('DELETE FROM reembolsos WHERE solicitud_id = $1', [sol]);
     await expect(cierre('2026-10-01', 100, 1)).resolves.toBeDefined();
     await expect(cierre('2026-10-02', 0, 2)).resolves.toBeDefined();
     await expect(cierre('2026-10-03', 0, 3)).rejects.toMatchObject({ constraint: 'cierres_caja_resumen_ck' });
