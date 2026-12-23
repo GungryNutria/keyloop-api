@@ -4656,7 +4656,7 @@
           },
           "contrasena": {
             "type": "string",
-            "minLength": 10,
+            "minLength": 12,
             "maxLength": 200
           }
         },
@@ -4692,7 +4692,7 @@
           },
           "contrasena": {
             "type": "string",
-            "minLength": 10,
+            "minLength": 12,
             "maxLength": 200
           },
           "activo": {
