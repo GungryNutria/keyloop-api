@@ -4,7 +4,8 @@
  * keyloop-web, un archivo inmutable por versión con su manifiesto, y aquí solo va la versión vigente y el `sha256` de ese archivo (LF, tal
  * cual está en git). El cliente manda la versión y el hash que mostró y la API los compara con estos (409 `TERMINOS_DESACTUALIZADOS`).
  *
- * No son los términos del Pagar (`terminos-pago.ts`, spec 020 F2): esos se aceptan en cada pago y tienen su propia tabla.
+ * El Pagar (spec 020 F2, T-2b) usa estos mismos términos (desde el seguimiento de la 025 ya no hay un texto aparte del pago): cada pago
+ * guarda su propia evidencia en `pagos_terminos_aceptaciones`, con la versión y el hash de aquí.
  *
  * La identidad de una aceptación es la **versión**: la evidencia es única por (cuenta, versión) y la compuerta solo compara la versión. Por
  * eso un texto distinto siempre es una **versión nueva** (archivo nuevo en la web y este cambio), nunca otro hash para una versión ya
@@ -34,6 +35,14 @@ export const TERMINOS_VIGENTES: TerminosCondiciones = {
   sha256: 'b866e8056fcf1a92cdcf05917ba0c7bda4b8b51bcf51c8295d060311e8e6decb',
   borrador: true,
 };
+
+/**
+ * ¿La versión que mostró el cliente es la vigente? Para el Pagar (spec 025, seguimiento): la casilla de pago acepta estos mismos términos
+ * y el cliente manda solo la versión; el hash de la evidencia sale de `TERMINOS_VIGENTES`, nunca del cliente.
+ */
+export function esVersionTerminosVigente(version: string, vigentes: TerminosCondiciones = TERMINOS_VIGENTES): boolean {
+  return version === vigentes.version;
+}
 
 /** ¿Lo que mostró el cliente es exactamente la versión vigente (versión y hash)? */
 export function sonTerminosCondicionesVigentes(mostrado: { version: string; sha256: string }, vigentes: TerminosCondiciones = TERMINOS_VIGENTES): boolean {

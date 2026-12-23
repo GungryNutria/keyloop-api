@@ -6,6 +6,7 @@ import { hoyEnZona } from '../../comun/hoy';
 import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
+import { PagosDb } from '../../db/pagos';
 import { Privada, Tag, Ticket, Titular, Unidad } from '../../db/entidades';
 import type { MetodoDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
@@ -29,6 +30,7 @@ export class ResidentePagosService {
     private readonly contexto: ContextoSolicitud,
     private readonly cobro: CobroService,
     private readonly pdfs: PdfService,
+    private readonly pagosDb: PagosDb,
     @Inject(CONFIG) private readonly config: Config,
   ) {}
 
@@ -69,8 +71,9 @@ export class ResidentePagosService {
       skip: (pagina - 1) * tamano,
       take: tamano,
     });
+    const medios = await this.pagosDb.mediosDeTickets(this.m, filas.map((t) => t.id));
     const items = filas.map((t): TicketResidenteDto => ({
-      id: t.id, folio: t.folio as number, estado: t.estado as TicketResidenteDto['estado'], fecha: t.creadoEn.toISOString(), metodo: t.metodo, totalCentavos: t.totalCentavos, cargoServicioCentavos: t.cargoServicioCentavos,
+      id: t.id, folio: t.folio as number, estado: t.estado as TicketResidenteDto['estado'], fecha: t.creadoEn.toISOString(), metodo: t.metodo, totalCentavos: t.totalCentavos, cargoServicioCentavos: t.cargoServicioCentavos, medio: medios.get(t.id) ?? null,
     }));
     return { items, cantidad, pagina, tamano };
   }

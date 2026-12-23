@@ -117,7 +117,7 @@ export function aPagarDeVista(
     return {
       tipo, tagId, numero: r.numero, unidad: r.unidadClave ?? null, desdeMes: r.desdeMes as string, hastaMes: r.hastaMes as string, meses: r.mesesCobrados ?? 0,
       precioUnitarioCentavos: r.precioUnitarioCentavos, importeCentavos: r.importeCentavos, situacion: debe ? 'debe' : 'por_vencer', estadoCobranza: e.estadoCobranza,
-      fechaLimite: debe ? e.ultimoDiaPago : venceElPeriodo, pago: pago < 0 ? 1 : pago + 1, opcionAnual: (ultimoDelTag && seleccion.opciones.get(tagId)) || null,
+      fechaLimite: debe ? e.ultimoDiaPago : venceElPeriodo, tagsIncluidos: tipo === 'cuota_unidad' ? (v.casa?.tagsCubiertos.length ?? null) : null, pago: pago < 0 ? 1 : pago + 1, opcionAnual: (ultimoDelTag && seleccion.opciones.get(tagId)) || null,
     };
   });
   return { variante, periodo, renglones, subtotalCentavos: v.subtotalCentavos, ivaCentavos: v.ivaCentavos, totalCentavos: v.totalCentavos, pagoEnCurso: null };

@@ -5,7 +5,7 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsDefined, IsOptional, IsUUID, Matche
 /** Spec 025, T-2: a lo más tantos TAGs con anualidad en un Pagar. */
 export const MAX_TAGS_ANUAL = 50;
 
-/** La versión de los términos y condiciones y la política de reembolsos que el residente aceptó en el Pagar (T-2b). */
+/** La versión de los términos y condiciones (`TERMINOS_VIGENTES`) que el residente aceptó en el Pagar (T-2b). */
 export class TerminosAceptadosDto {
   /** `AAAA-MM-DD`, con sufijo `-n` opcional: la versión que mostró la web. Si no es la vigente, 409 `TERMINOS_DESACTUALIZADOS`. */
   @Matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/)
@@ -159,6 +159,11 @@ export class PagoEnLineaDto {
   /** Spec 025, T-3: lo que llegó de la transferencia SPEI (nulo si no ha llegado o con tarjeta). */
   recibidoCentavos!: number | null;
   /**
+   * Spec 025 (frame 14): ISO 8601, cuándo llegó la transferencia SPEI (la fecha de pago que reporta Openpay al confirmarla). Nulo con
+   * tarjeta, mientras no ha llegado y en los SPEI que llegaron antes de este campo y no se aplicaron (esos no guardaban la fecha).
+   */
+  recibidoEn!: string | null;
+  /**
    * Spec 025, T-3 (frame 14): lo que te devolvemos por transferencia si el SPEI no se aplicó (`por_reembolsar`, o ya `reembolsado`): con
    * `MONTO_DISTINTO`, lo que llegó; si ya no aplicaba o se anuló el ticket, el total más el cargo por servicio. Nulo en los demás casos.
    */
@@ -224,6 +229,11 @@ export class RenglonAPagarDto {
    * en SUSPENDER y SIN_PAGO. En `por_vencer`, el último día que cubre lo ya pagado (el `venceEl` del periodo anterior al que vence).
    */
   fechaLimite!: string | null;
+  /**
+   * Spec 025 (frame 05, «· N TAGs incluidos»): solo en `cuota_unidad`, cuántos TAGs cubre hoy la casa (de todos sus residentes, los de
+   * `casa.tagsCubiertos` de la vista previa); nulo en `mensual` y `anual`, y en `cuota_unidad` si la vista no trae la casa.
+   */
+  tagsIncluidos!: number | null;
   /** Spec 025, T-2: en qué pago de `division` va el renglón (su `numero`; el primero es el que crea el POST). */
   pago!: number;
   /** Spec 025, T-2: la anualidad que se le ofrece al TAG, en su último renglón (el `anual` si ya la eligió); nula en los demás. */

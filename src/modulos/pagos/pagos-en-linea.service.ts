@@ -12,7 +12,7 @@ import {
   aDevolverSpei, cargoServicio, esAbierto, excedeLimite, excedeTopeDelDia, importeDelPago, importePasarela, MEDIOS_PAGAR, motivoLegible, TOPES_PAGO, urlDePagoValida, VIGENCIA_PAGO_MIN,
   type MedioPago,
 } from '../../core/pago-en-linea';
-import { sonTerminosVigentes, TERMINOS_PAGO_VIGENTES } from '../../core/terminos-pago';
+import { esVersionTerminosVigente, TERMINOS_VIGENTES } from '../../core/terminos';
 import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -39,7 +39,7 @@ const NO_CANCELABLE = () => new ErrorApi(409, 'PAGO_NO_CANCELABLE', 'Este pago y
 const DESCRIPCION = 'Pago de cuotas Keyloop';
 
 const NADA_QUE_PAGAR = () => new ErrorApi(422, 'NADA_QUE_PAGAR', 'No tienes nada que pagar en este momento.');
-/** T-2b: la web mostró otra versión de los términos y la política de reembolsos que la vigente. */
+/** T-2b: la web mostró otra versión de los términos y condiciones que la vigente (`TERMINOS_VIGENTES`). */
 const TERMINOS_DESACTUALIZADOS = () => new ErrorApi(409, 'TERMINOS_DESACTUALIZADOS', 'Actualizamos los términos y condiciones del pago en línea. Recarga la página.');
 
 /**
@@ -262,8 +262,8 @@ export class PagosEnLineaService {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).' }] });
     }
     if (!this.config.pagosEnLinea.pagar) throw NO_DISPONIBLE();
-    // T-2b: la casilla de términos y reembolsos de la versión vigente; la evidencia (con el hash de aquí, no del cliente) va con el pago.
-    if (!sonTerminosVigentes(terminos.version)) throw TERMINOS_DESACTUALIZADOS();
+    // T-2b: la casilla de términos y condiciones de la versión vigente (`TERMINOS_VIGENTES`); la evidencia (con el hash de aquí, no del cliente) va con el pago.
+    if (!esVersionTerminosVigente(terminos.version)) throw TERMINOS_DESACTUALIZADOS();
     const t = s.titular as TitularResidente;
 
     // (a) y (b): con la RLS del residente; la cuenta, en el contexto de sistema de solo lectura (como `GET /residente/adeudo`).
@@ -311,7 +311,7 @@ export class PagosEnLineaService {
           ...ctx, titularId: t.id, unidadId: c.unidadId, cuentaId: s.cuentaId, llave, borrador: c.borrador, desglose: c.desglose, medio: c.medio, totalCentavos: c.totalCentavos,
           cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, ipCliente: ip, vigenciaMin: VIGENCIA_PAGO_MIN[c.medio],
         });
-        await this.db.aceptarTerminos(m, { ...ctx, pagoId: pago.id, cuentaId: s.cuentaId, version: TERMINOS_PAGO_VIGENTES.version, sha256: TERMINOS_PAGO_VIGENTES.sha256, ip });
+        await this.db.aceptarTerminos(m, { ...ctx, pagoId: pago.id, cuentaId: s.cuentaId, version: TERMINOS_VIGENTES.version, sha256: TERMINOS_VIGENTES.sha256, ip });
         await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: pago.id, accion: 'crear', despues: { medio: pago.medio, totalCentavos: pago.totalCentavos, cargoServicioCentavos: pago.cargoServicioCentavos, periodo: c.periodo } });
         return { pago, nuevo: true };
       });
@@ -500,6 +500,7 @@ export function vistaDePago(p: PagoEnLinea, d: DetallePago): PagoEnLineaDto {
     aplicadoEn: p.ticketId && d.aplicadoEn ? d.aplicadoEn.toISOString() : null, reembolsadoEn: d.reembolsadoEn ? d.reembolsadoEn.toISOString() : null,
     // Spec 025, T-3 (frame 14): lo que llegó y lo que se le devuelve a mano de un SPEI que no se aplicó.
     recibidoCentavos: p.medio === 'spei' ? (p.recibidoCentavos ?? null) : null,
+    recibidoEn: p.medio === 'spei' && d.pagadoEn ? d.pagadoEn.toISOString() : null,
     aDevolverCentavos: aDevolverSpei({ ...p, motivo: d.motivo, recibidoCentavos: p.recibidoCentavos ?? null }),
     claveRastreo: p.claveRastreo ?? null,
   };

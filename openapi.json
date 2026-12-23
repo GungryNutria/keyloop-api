@@ -10470,6 +10470,14 @@
       "TicketResidenteDto": {
         "type": "object",
         "properties": {
+          "medio": {
+            "nullable": true,
+            "enum": [
+              "tarjeta",
+              "spei"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -10497,6 +10505,7 @@
           }
         },
         "required": [
+          "medio",
           "id",
           "folio",
           "estado",
@@ -12710,6 +12719,10 @@
             "type": "number",
             "nullable": true
           },
+          "recibidoEn": {
+            "type": "string",
+            "nullable": true
+          },
           "aDevolverCentavos": {
             "type": "number",
             "nullable": true
@@ -12739,6 +12752,7 @@
           "aplicadoEn",
           "reembolsadoEn",
           "recibidoCentavos",
+          "recibidoEn",
           "aDevolverCentavos",
           "claveRastreo"
         ]
@@ -12854,6 +12868,10 @@
             "type": "string",
             "nullable": true
           },
+          "tagsIncluidos": {
+            "type": "number",
+            "nullable": true
+          },
           "pago": {
             "type": "number"
           },
@@ -12880,6 +12898,7 @@
           "precioUnitarioCentavos",
           "importeCentavos",
           "fechaLimite",
+          "tagsIncluidos",
           "pago",
           "opcionAnual"
         ]

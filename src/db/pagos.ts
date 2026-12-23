@@ -57,6 +57,8 @@ export interface DetallePago {
   borrador: unknown;
   /** Spec 025, T-2: los renglones de la vista previa congelados con el pago (nulo en los pagos de antes). */
   desglose: unknown;
+  /** Spec 025: `pagado_en`, cuándo llegó el dinero según la pasarela (en un SPEI, `recibidoEn`); nulo si no ha llegado. Opcional solo para los dobles de las pruebas. */
+  pagadoEn?: Date | null;
   /** El interno (`PAGO_YA_NO_APLICA:<codigo>`, `PASARELA:…`); la vista lo traduce con `motivoLegible`. */
   motivo: string | null;
   reembolsadoEn: Date | null;
@@ -491,8 +493,8 @@ export class PagosDb {
    * sin número). Sin bloqueos.
    */
   async detalle(m: EntityManager, p: PagoEnLinea): Promise<DetallePago> {
-    const [f]: { periodo: string; borrador: unknown; desglose: unknown; motivo: string | null; reembolsado_en: Date | null; folio: string | null; aplicado_en: Date | null }[] = await m.query(
-      `SELECT to_char(p.periodo, 'YYYY-MM') AS periodo, p.borrador, p.desglose, p.motivo, p.reembolsado_en, k.folio::text AS folio, k.creado_en AS aplicado_en
+    const [f]: { periodo: string; borrador: unknown; desglose: unknown; motivo: string | null; reembolsado_en: Date | null; pagado_en: Date | null; folio: string | null; aplicado_en: Date | null }[] = await m.query(
+      `SELECT to_char(p.periodo, 'YYYY-MM') AS periodo, p.borrador, p.desglose, p.motivo, p.reembolsado_en, p.pagado_en, k.folio::text AS folio, k.creado_en AS aplicado_en
        FROM pagos_en_linea p LEFT JOIN tickets k ON k.privada_id = p.privada_id AND k.id = p.ticket_id WHERE p.id = $1`,
       [p.id],
     );
@@ -501,9 +503,19 @@ export class PagosDb {
     const tags: { id: string; numero: string }[] = tagIds.length > 0 ? await m.query('SELECT id, numero FROM tags WHERE id = ANY($1::uuid[])', [tagIds]) : [];
     const [u]: { clave: string }[] = p.unidadId ? await m.query('SELECT clave FROM unidades WHERE id = $1', [p.unidadId]) : [];
     return {
-      periodo: f.periodo, borrador: f.borrador, desglose: f.desglose ?? null, motivo: f.motivo, reembolsadoEn: f.reembolsado_en, folio: f.folio === null ? null : Number(f.folio), aplicadoEn: f.aplicado_en,
+      periodo: f.periodo, borrador: f.borrador, desglose: f.desglose ?? null, motivo: f.motivo, reembolsadoEn: f.reembolsado_en, pagadoEn: f.pagado_en ?? null, folio: f.folio === null ? null : Number(f.folio), aplicadoEn: f.aplicado_en,
       numeros: new Map(tags.map((t) => [t.id, t.numero])), unidadClave: u?.clave ?? null,
     };
+  }
+
+  /**
+   * Spec 025: el medio con que se pagó cada ticket (el del pago en línea que lo generó); un ticket de caja o de otro origen no sale. Con
+   * la RLS de quien lee (el residente ve solo sus pagos).
+   */
+  async mediosDeTickets(m: EntityManager, ticketIds: readonly string[]): Promise<Map<string, MedioPago>> {
+    if (ticketIds.length === 0) return new Map();
+    const filas: { ticket_id: string; medio: MedioPago }[] = await m.query('SELECT ticket_id, medio FROM pagos_en_linea WHERE ticket_id = ANY($1::uuid[])', [ticketIds]);
+    return new Map(filas.map((f) => [f.ticket_id, f.medio]));
   }
 
   /** El candado del barrido (T-3), o nulo si otra corrida lo tiene. */
