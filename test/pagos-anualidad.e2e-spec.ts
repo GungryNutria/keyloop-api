@@ -3,6 +3,8 @@ import { CELULARES_F1R } from '../src/db/semillas-f1r';
 import { openpayFalso } from './openpay-falso';
 import { R, piezas } from './pagos-piezas';
 import { BarridoPagos } from '../src/modulos/pagos/barrido';
+import type { Config } from '../src/comun/config';
+import { CONFIG } from '../src/db/db.module';
 
 const V = '/api/v1';
 
@@ -120,6 +122,32 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
     } finally {
       await panel.api.put(`${V}/promos/mes_regalo`, { activa: false });
     }
+  });
+
+  it('follow-up de la T-2 (casos A y B): la transferencia llega después del día de inicio del periodo y la anualidad se aplica con el `desde` congelado, no ADEUDO_PENDIENTE', async () => {
+    // Caso A: 10000001 (pagado hasta nov) sin vencidas al crear: anual dic-26..nov-27. Caso B: 10000002 (hasta sep) con vencidas oct-nov y anual dic-26..nov-27.
+    const r = await pagar('cruza-1', [t1(), t2()]);
+    expect([r.status, r.body.total ?? r.body.totalCentavos]).toEqual([201, 108000 + 18000 + 108000]);
+    const config = p.e.app.get<Config>(CONFIG);
+    const hoy = config.keyloopHoy;
+    // Cruza el día de inicio: hoy ya es enero (el periodo en curso pasa de dic a ene) y `cobrarTag` contaba ahí una vencida más.
+    (config as { keyloopHoy?: string }).keyloopHoy = '2027-01-02';
+    try {
+      await transferir(r.body.id);
+    } finally {
+      (config as { keyloopHoy?: string }).keyloopHoy = hoy;
+    }
+    const pago = await fila(r.body.id);
+    expect([pago.estado, pago.motivo]).toEqual(['aplicado', null]);
+    const [ticket] = await p.ticketsDe(r.body.id);
+    expect((await renglones(ticket.id)).map((x: { tag_id: string; tipo: string; desde: string; hasta: string; importe: number }) => [x.tag_id === t1() ? 'A' : 'B', x.tipo, x.desde, x.hasta, x.importe])).toEqual([
+      ['A', 'anual', '2026-12-01', '2027-11-01', 108000],
+      ['B', 'mensual', '2026-10-01', '2026-11-01', 18000],
+      ['B', 'anual', '2026-12-01', '2027-11-01', 108000],
+    ]);
+    expect([await pagadoHasta(t1()), await pagadoHasta(t2())]).toEqual(['2027-11-01', '2027-11-01']);
+    // Sin alerta de devolución: nada quedó por reembolsar.
+    expect((await p.e.admin.query('SELECT count(*)::int AS n FROM pagos_en_linea_alertas WHERE pago_id = $1', [r.body.id])).rows[0].n).toBe(0);
   });
 
   it('Q3-A (caso C): al corriente (Adelantar ene), la anualidad se ofrece igual y cubre ene-27..dic-27', async () => {
