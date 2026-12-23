@@ -140,7 +140,9 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
     const pago = await fila(r.body.id);
     expect([pago.estado, pago.motivo]).toEqual(['aplicado', null]);
     const [ticket] = await p.ticketsDe(r.body.id);
-    expect((await renglones(ticket.id)).map((x: { tag_id: string; tipo: string; desde: string; hasta: string; importe: number }) => [x.tag_id === t1() ? 'A' : 'B', x.tipo, x.desde, x.hasta, x.importe])).toEqual([
+    // `renglones` ordena por el uuid del TAG (aleatorio): se ordena por caso y por inicio.
+    const lineas = (await renglones(ticket.id)).map((x: { tag_id: string; tipo: string; desde: string; hasta: string; importe: number }) => [x.tag_id === t1() ? 'A' : 'B', x.tipo, x.desde, x.hasta, x.importe] as const);
+    expect([...lineas].sort((x, y) => x[0].localeCompare(y[0]) || x[2].localeCompare(y[2]))).toEqual([
       ['A', 'anual', '2026-12-01', '2027-11-01', 108000],
       ['B', 'mensual', '2026-10-01', '2026-11-01', 18000],
       ['B', 'anual', '2026-12-01', '2027-11-01', 108000],
