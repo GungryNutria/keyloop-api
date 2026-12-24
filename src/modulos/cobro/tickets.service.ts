@@ -5,13 +5,14 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
+import { adeudoAlSuspender } from '../../core/suspendido';
 import { puede } from '../../core/matriz';
 import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { vistaTagsCubiertos } from '../unidades/casa';
-import type { ConsultaTicketsDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
+import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
@@ -88,6 +89,12 @@ export class TicketsService {
     const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
     const estado = (pagadoHasta: string | null) => estadoCobranza(entrada(pagadoHasta));
     const etiqueta = (pagadoHasta: string | null) => suspension(entrada(pagadoHasta));
+    // Spec 036: la reactivación que llevó el cobro, de lo guardado en el renglón (`suspendido_desde_anterior` y `pagado_hasta_suspendido`).
+    const reanudaDe = (r: TicketRenglon | undefined): ReanudaDto | null => {
+      if (!r?.suspendidoDesdeAnterior) return null;
+      const pagado = r.pagadoHastaSuspendido ? normalizarMes(r.pagadoHastaSuspendido) : null;
+      return { desde: normalizarMes(r.suspendidoDesdeAnterior), pagadoHasta: pagado, adeudoPrevio: adeudoAlSuspender(pagado, r.suspendidoDesdeAnterior) };
+    };
     const resultado: TagResultadoDto[] = tagIds.flatMap((tagId) => {
       const propias = lineas.filter((r) => r.tagId === tagId && r.hastaMes);
       if (propias.length === 0) return [];
@@ -104,6 +111,7 @@ export class TicketsService {
         suspensionNueva: etiqueta(ultima.hastaMes),
         pagadoHastaAnterior: anterior,
         pagadoHastaNuevo: normalizarMes(ultima.hastaMes as string),
+        reanuda: reanudaDe(propias.find((x) => x.suspendidoDesdeAnterior)),
       }];
     });
 
@@ -139,6 +147,7 @@ export class TicketsService {
               estadoActual: estado(cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null), estadoNuevo: estado(cuota.hastaMes),
               suspensionActual: etiqueta(cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null), suspensionNueva: etiqueta(cuota.hastaMes),
               pagadoHastaAnterior: cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null, pagadoHastaNuevo: normalizarMes(cuota.hastaMes as string),
+              reanuda: reanudaDe(cuota),
               tagsCubiertos: await vistaTagsCubiertos(this.m, t.privadaId, casa.id),
             },
           }

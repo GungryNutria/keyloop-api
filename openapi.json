@@ -1896,6 +1896,26 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "name": "reanudarTagId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "reanudarCasa",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            }
           }
         ],
         "responses": {
@@ -7129,6 +7149,32 @@
           "motivo"
         ]
       },
+      "ReanudaDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "adeudoPrevio": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AdeudoPrevioDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "desde",
+          "pagadoHasta",
+          "adeudoPrevio"
+        ]
+      },
       "PropuestaRenglonDto": {
         "type": "object",
         "properties": {
@@ -7209,6 +7255,15 @@
               "desde",
               "hasta"
             ]
+          },
+          "reanuda": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReanudaDto"
+              }
+            ]
           }
         },
         "required": [
@@ -7221,7 +7276,8 @@
           "meses",
           "vigenteHastaSugerida",
           "rango",
-          "anualidad"
+          "anualidad",
+          "reanuda"
         ]
       },
       "AvisoPropuestaDto": {
@@ -7341,6 +7397,15 @@
             "items": {
               "$ref": "#/components/schemas/TagCubiertoDto"
             }
+          },
+          "reanuda": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReanudaDto"
+              }
+            ]
           }
         },
         "required": [
@@ -7352,7 +7417,8 @@
           "desdeMes",
           "meses",
           "precioUnitarioCentavos",
-          "tagsCubiertos"
+          "tagsCubiertos",
+          "reanuda"
         ]
       },
       "PropuestaDto": {
@@ -7410,6 +7476,18 @@
           "tags"
         ]
       },
+      "ReanudarDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "motivo"
+        ]
+      },
       "RenglonBorradorDto": {
         "type": "object",
         "properties": {
@@ -7445,6 +7523,9 @@
           "cicloId": {
             "type": "string",
             "format": "uuid"
+          },
+          "reanudar": {
+            "$ref": "#/components/schemas/ReanudarDto"
           }
         },
         "required": [
@@ -7462,6 +7543,9 @@
           "desde": {
             "type": "string",
             "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          },
+          "reanudar": {
+            "$ref": "#/components/schemas/ReanudarDto"
           }
         },
         "required": [
@@ -7761,6 +7845,15 @@
           },
           "pagadoHastaNuevo": {
             "type": "string"
+          },
+          "reanuda": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReanudaDto"
+              }
+            ]
           }
         },
         "required": [
@@ -7772,7 +7865,8 @@
           "suspensionActual",
           "suspensionNueva",
           "pagadoHastaAnterior",
-          "pagadoHastaNuevo"
+          "pagadoHastaNuevo",
+          "reanuda"
         ]
       },
       "CasaResultadoDto": {
@@ -7814,6 +7908,15 @@
             "type": "string",
             "nullable": true
           },
+          "reanuda": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReanudaDto"
+              }
+            ]
+          },
           "tagsCubiertos": {
             "type": "array",
             "items": {
@@ -7830,6 +7933,7 @@
           "suspensionNueva",
           "pagadoHastaAnterior",
           "pagadoHastaNuevo",
+          "reanuda",
           "tagsCubiertos"
         ]
       },

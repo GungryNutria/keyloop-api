@@ -1,4 +1,4 @@
-import type { AdeudoPrevio } from './conversion';
+import { type AdeudoPrevio, pagadoHastaAlReanudar } from './conversion';
 import type { EstadoCobranza, Suspension } from './tipos';
 import { compararMeses, diferenciaMeses, Fecha, Mes, normalizarMes, periodoDe, siguienteMes, sumarMeses } from './meses';
 
@@ -114,4 +114,25 @@ export function rechazoSuspension(s: SolicitudSuspension): RechazoSuspension | n
     return { estado: 422, codigo: 'TIENE_ADEUDO', mensaje: 'Tiene adeudo vencido: se suspende cuando esté al corriente.' };
   }
   return null;
+}
+
+/**
+ * Reanudar al cobrar (spec 036): el ticket que paga un TAG o una casa suspendidos los reactiva. `desde` es S0 (el periodo en que se
+ * suspendió), `pagadoHasta` el que tenía suspendido (nulo si nunca pagó), `adeudoPrevio` lo que debía al suspenderse y se conserva, y
+ * `pagadoHastaRecalculado` el pagado hasta con el que se calcula el ticket (`pagadoHastaAlReanudar`; cobra de ahí hasta el periodo en curso).
+ */
+export interface ReanudaAlCobrar {
+  desde: Mes;
+  pagadoHasta: Mes | null;
+  adeudoPrevio: AdeudoPrevio | null;
+  pagadoHastaRecalculado: Mes;
+}
+
+export function reanudaAlCobrar(pagadoHasta: Mes | Fecha | null, suspendidoDesde: Mes | Fecha, periodoHoy: Mes | Fecha): ReanudaAlCobrar {
+  return {
+    desde: normalizarMes(suspendidoDesde),
+    pagadoHasta: pagadoHasta === null ? null : normalizarMes(pagadoHasta),
+    adeudoPrevio: adeudoAlSuspender(pagadoHasta, suspendidoDesde),
+    pagadoHastaRecalculado: pagadoHastaAlReanudar(pagadoHasta, suspendidoDesde, periodoHoy),
+  };
 }

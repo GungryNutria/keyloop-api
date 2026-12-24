@@ -22,7 +22,7 @@ export class CobroController {
   @Permiso('ticket.cobrar')
   @ApiOkResponse({ type: PropuestaDto })
   propuesta(@Query() q: ConsultaPropuestaDto): Promise<PropuestaDto> {
-    return this.cobro.propuesta(q.titularId);
+    return this.cobro.propuesta(q.titularId, { reanudarTagId: q.reanudarTagId, reanudarCasa: q.reanudarCasa === 'true' });
   }
 
   /** La cuenta la hace siempre el servidor; no escribe nada. */

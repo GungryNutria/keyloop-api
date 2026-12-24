@@ -125,6 +125,14 @@ describe('armarTicket: variantes y regla del periodo único (FX-9, REQ-31 a REQ-
     expect(con({ ...porta(1, 0, 0), precioUnitarioCentavos: 0 })).toEqual([{ etiqueta: '1 mensualidad', valor: '$90.00' }, { etiqueta: 'Porta tag', valor: '$0.00' }]);
   });
 
+  it('spec 036: un ticket que reactiva con adeudo anterior lo dice en una línea de observaciones; sin adeudo no agrega nada', () => {
+    const uno = armarTicket({ ...base, adeudosPrevios: [{ etiqueta: '10000003', desde: '2026-09', hasta: '2026-09' }] });
+    expect(uno.observaciones).toEqual(['Incluye sep 2026, adeudo anterior a la suspensión.']);
+    const dos = armarTicket({ ...base, adeudosPrevios: [{ etiqueta: '10000003', desde: '2026-09', hasta: '2026-10' }, { etiqueta: 'UNO-A-101', desde: '2026-11', hasta: '2026-11' }] });
+    expect(dos.observaciones).toEqual(['10000003: Incluye sep a oct 2026, adeudo anterior a la suspensión.', 'UNO-A-101: Incluye nov 2026, adeudo anterior a la suspensión.']);
+    expect(armarTicket({ ...base, adeudosPrevios: [] }).observaciones).toEqual([]);
+  });
+
   it('ANULADO: la fecha y el motivo van en Observaciones, después de las del ticket', () => {
     const t = armarTicket({ ...base, observaciones: 'Pago de prueba', anulado: { fecha: '7 dic 2026', motivo: 'cobro duplicado' } });
     expect([t.anulado, t.observaciones]).toEqual([true, ['Pago de prueba', 'Anulado 7 dic 2026', 'Motivo: cobro duplicado']]);
