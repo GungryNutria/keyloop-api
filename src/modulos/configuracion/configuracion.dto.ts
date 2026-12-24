@@ -1,5 +1,6 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateBy, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateBy, ValidateNested } from 'class-validator';
 import { MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
 import { METODOS_CAJA } from '../../core/metodos-pago';
 import type { MetodoCaja } from '../../core/tipos';
@@ -52,9 +53,9 @@ export class EditarConfiguracionDto {
   @IsOptional() @IsIn(['carta', '80mm']) formatoTicket?: 'carta' | '80mm';
   @IsOptional() @IsString() @MaxLength(300) textoAgradecimiento?: string;
   @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string;
-  /** REQ-34: 10 dígitos; `null` o `''` lo vacía (no se imprime). */
-  @ValidateIf((o: EditarConfiguracionDto) => o.telefonoEmergencia !== undefined && o.telefonoEmergencia !== null && o.telefonoEmergencia !== '')
-  @Matches(/^\d{10}$/, { message: 'telefonoEmergencia debe tener 10 dígitos' })
+  /** Obsoleto: el teléfono de emergencia del ticket va fijo (`TELEFONO_EMERGENCIA_TICKET`). Se acepta, sin validar, y se ignora, para la web anterior. */
+  @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
+  @IsOptional()
   telefonoEmergencia?: string | null;
   @IsOptional() @ValidateNested() @Type(() => CategoriasCargaDto) categoriasCarga?: CategoriasCargaDto;
   /** REQ-96: tope de "Vigente hasta" de un escolar, en meses (1 a 24). */
@@ -108,6 +109,8 @@ export class ConfiguracionDto {
   formatoTicket!: 'carta' | '80mm';
   textoAgradecimiento!: string | null;
   textoPublicitario!: string | null;
+  /** Obsoleto: siempre el fijo del ticket (`TELEFONO_EMERGENCIA_TICKET`); se conserva para no romper el contrato de la web anterior. */
+  @ApiProperty({ deprecated: true, type: String, nullable: true })
   telefonoEmergencia!: string | null;
   categoriasCarga!: Record<string, unknown>;
   topeVigenciaEscolarMeses!: number;
@@ -196,7 +199,8 @@ export class AmbitoLogoDto {
 /** Cuerpo de `POST /configuracion/ticket/vista-previa`: lo que no viene sale como está guardado; `null` o `''` lo quita. */
 export class VistaPreviaTicketDto {
   @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string | null;
-  @ValidateIf((o: VistaPreviaTicketDto) => o.telefonoEmergencia !== undefined && o.telefonoEmergencia !== null && o.telefonoEmergencia !== '')
-  @Matches(/^\d{10}$/, { message: 'telefonoEmergencia debe tener 10 dígitos' })
+  /** Obsoleto: el teléfono de emergencia va fijo (`TELEFONO_EMERGENCIA_TICKET`). Se acepta, sin validar, y se ignora, para la web anterior. */
+  @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
+  @IsOptional()
   telefonoEmergencia?: string | null;
 }

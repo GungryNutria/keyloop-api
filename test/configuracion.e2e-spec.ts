@@ -1,4 +1,5 @@
-import { escenarioHttp } from './arnes';
+import { conContexto } from '../src/db/contexto';
+import { crearDs, escenarioHttp } from './arnes';
 
 describe('configuración por privada (AC-118, REQ-96, REQ-100)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
@@ -72,24 +73,30 @@ describe('configuración por privada (AC-118, REQ-96, REQ-100)', () => {
     expect((await e.api('caja.norte').patch('/api/v1/configuracion', { diasAviso: 3 })).status).toBe(403);
   });
 
-  it('REQ-34, AC-32: el teléfono de emergencia (10 dígitos) lo cambia solo el administrador y vacío lo borra', async () => {
+  it('REQ-34, AC-32: el teléfono de emergencia va fijo; PATCH lo acepta y lo ignora (web anterior) y solo el administrador cambia la configuración', async () => {
     const api = e.api('admin.demo');
-    expect((await api.get('/api/v1/configuracion')).body.telefonoEmergencia).toBe('8710000099');
-    const r = await api.patch('/api/v1/configuracion', { telefonoEmergencia: '8710000099' });
-    expect([r.status, r.body.telefonoEmergencia]).toEqual([200, '8710000099']);
-    expect((await e.api('caja.norte').get('/api/v1/configuracion')).body.telefonoEmergencia).toBe('8710000099');
+    const FIJO = '5558867725';
+    // GET devuelve el fijo aunque la columna guarde otro valor (la semilla pone 8710000099) y también a la caja.
+    expect((await api.get('/api/v1/configuracion')).body.telefonoEmergencia).toBe(FIJO);
+    expect((await e.api('caja.norte').get('/api/v1/configuracion')).body.telefonoEmergencia).toBe(FIJO);
+    // Lo que mande la web anterior (válido, inválido, vacío, null, número) no da 400, no cambia nada y no se escribe en la columna.
+    for (const v of ['8711111111', '871000009', '871-000-0099', '', null, 8710000099]) {
+      const r = await api.patch('/api/v1/configuracion', { telefonoEmergencia: v });
+      expect([JSON.stringify(v), r.status, r.body.telefonoEmergencia]).toEqual([JSON.stringify(v), 200, FIJO]);
+    }
+    expect((await api.patch('/api/v1/configuracion', { diasAviso: 5, telefonoEmergencia: '8711111111' })).body).toMatchObject({ diasAviso: 5, telefonoEmergencia: FIJO });
+    const ds = crearDs(e.base.urlApp, 2);
+    await ds.initialize();
+    const [fila] = await conContexto(ds, { empresaId: e.ids.empresas.innovaccess, privadas: [e.ids.privadas.norte], rol: 'supervisor' }, (m) =>
+      m.query('SELECT telefono_emergencia AS tel FROM privadas WHERE id = $1', [e.ids.privadas.norte]),
+    );
+    await ds.destroy();
+    expect(fila.tel).toBe('8710000099'); // la columna queda como estaba: ya no se escribe
+    // La regla de permisos sigue: solo el administrador cambia la configuración.
     expect((await e.api('super.norte').patch('/api/v1/configuracion', { telefonoEmergencia: '8711111111' })).status).toBe(403);
     expect((await e.api('caja.norte').patch('/api/v1/configuracion', { telefonoEmergencia: '8711111111' })).status).toBe(403);
-    for (const mal of ['871000009', '87100000999', '871-000-0099', 'abcdefghij', 8710000099]) {
-      expect([JSON.stringify(mal), (await api.patch('/api/v1/configuracion', { telefonoEmergencia: mal })).status]).toEqual([JSON.stringify(mal), 400]);
-    }
-    expect((await api.get('/api/v1/configuracion')).body.telefonoEmergencia).toBe('8710000099');
-    expect((await api.patch('/api/v1/configuracion', { diasAviso: 5 })).body.telefonoEmergencia).toBe('8710000099');
-    expect((await api.patch('/api/v1/configuracion', { telefonoEmergencia: '' })).body.telefonoEmergencia).toBeNull();
-    await api.patch('/api/v1/configuracion', { telefonoEmergencia: '8710000099' });
-    expect((await api.patch('/api/v1/configuracion', { telefonoEmergencia: null })).body.telefonoEmergencia).toBeNull();
     const log = await e.api('super.norte').get('/api/v1/bitacora?entidad=configuracion');
-    expect(log.body.items.some((i: { despues: Record<string, unknown> }) => i.despues.telefonoEmergencia === '8710000099')).toBe(true);
+    expect(log.body.items.some((i: { despues: Record<string, unknown> }) => 'telefonoEmergencia' in i.despues)).toBe(false);
   });
 
   it('la configuración de otra privada no se toca', async () => {

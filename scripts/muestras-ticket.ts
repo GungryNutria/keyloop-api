@@ -50,7 +50,7 @@ async function main(): Promise<void> {
     renglones: [mes('a', '10000001', '2026-12', '2027-02', 3), mes('b', '10000002', '2026-12', '2027-02', 3)],
     reemplazos: new Map(), creados: [], ciclo: null,
     ajusteCentavos: 0, descuentoCentavos: 0, baseIvaCentavos: 54000, ivaBp: 1600, ivaCentavos: 0, totalCentavos: 54000, observaciones: null, cajero: 'caja.norte',
-    agradecimiento: null, emergencia: '5555500100', publicidad: '¡¡ TIENES UN NEGOCIO !!\nANÚNCIATE CON NOSOTROS\nEN ESTE ESPACIO',
+    agradecimiento: null, publicidad: '¡¡ TIENES UN NEGOCIO !!\nANÚNCIATE CON NOSOTROS\nEN ESTE ESPACIO',
     diaInicio: 1, // spec 007: con día 1 las muestras quedan idénticas
   };
   // Cada muestra sale en los dos formatos de papel (`<nombre>-80mm` y `<nombre>-carta`), con el logo que le toca a cada uno.
@@ -75,7 +75,7 @@ async function main(): Promise<void> {
   await guardar('06-muchos-tags-mas-de-12-meses', {
     ...base, renglones: Array.from({ length: 14 }, (_, i) => mes(`t${i}`, String(10000100 + i), '2026-12', '2028-01', 14)), baseIvaCentavos: 14 * 14 * 9000, totalCentavos: 14 * 14 * 9000, diaInicio: 15,
   });
-  await guardar('07-sin-publicidad-ni-emergencia', { ...base, renglones: seisMeses, emergencia: null, publicidad: null, diaInicio: 15 });
+  await guardar('07-sin-publicidad', { ...base, renglones: seisMeses, publicidad: null, diaInicio: 15 });
   await guardar('08-proveedor-con-iva', {
     ...base, titular: { tipo: 'proveedor', nombre: 'Taller Ejemplo', razonSocial: 'Taller Ejemplo SA de CV', escuela: null, alumno: null, celular: '5555500102' }, domicilio: null,
     fiscal: { rfc: 'TEJ010101AB1', razonSocial: 'Taller Ejemplo SA de CV' },

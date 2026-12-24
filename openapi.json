@@ -5351,6 +5351,11 @@
       "ConfiguracionDto": {
         "type": "object",
         "properties": {
+          "telefonoEmergencia": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
           "privadaId": {
             "type": "string"
           },
@@ -5381,10 +5386,6 @@
             "nullable": true
           },
           "textoPublicitario": {
-            "type": "string",
-            "nullable": true
-          },
-          "telefonoEmergencia": {
             "type": "string",
             "nullable": true
           },
@@ -5446,6 +5447,7 @@
           }
         },
         "required": [
+          "telefonoEmergencia",
           "privadaId",
           "nombre",
           "mesesGracia",
@@ -5455,7 +5457,6 @@
           "formatoTicket",
           "textoAgradecimiento",
           "textoPublicitario",
-          "telefonoEmergencia",
           "categoriasCarga",
           "topeVigenciaEscolarMeses",
           "metodosPago",
@@ -5494,6 +5495,11 @@
       "EditarConfiguracionDto": {
         "type": "object",
         "properties": {
+          "telefonoEmergencia": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
           "mesesGracia": {
             "type": "number",
             "minimum": 0,
@@ -5528,11 +5534,6 @@
           "textoPublicitario": {
             "type": "string",
             "maxLength": 300
-          },
-          "telefonoEmergencia": {
-            "type": "string",
-            "nullable": true,
-            "pattern": "^\\d{10}$"
           },
           "categoriasCarga": {
             "$ref": "#/components/schemas/CategoriasCargaDto"
@@ -8434,15 +8435,15 @@
       "VistaPreviaTicketDto": {
         "type": "object",
         "properties": {
+          "telefonoEmergencia": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
           "textoPublicitario": {
             "type": "string",
             "nullable": true,
             "maxLength": 300
-          },
-          "telefonoEmergencia": {
-            "type": "string",
-            "nullable": true,
-            "pattern": "^\\d{10}$"
           }
         }
       },

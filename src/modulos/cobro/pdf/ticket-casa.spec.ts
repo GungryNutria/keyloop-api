@@ -18,7 +18,7 @@ const base: EntradaTicket = {
   renglones: [cuota('2026-09', '2026-12', 4)],
   reemplazos: new Map(), creados: [], ciclo: null,
   ajusteCentavos: 0, descuentoCentavos: 0, baseIvaCentavos: 100000, ivaBp: 1600, ivaCentavos: 0, totalCentavos: 100000, observaciones: null, cajero: 'caja.norte',
-  agradecimiento: null, emergencia: null, publicidad: null, diaInicio: 1,
+  agradecimiento: null, publicidad: null, diaInicio: 1,
 };
 
 describe('armarTicket: cuota de la casa (spec 008, P-17)', () => {
