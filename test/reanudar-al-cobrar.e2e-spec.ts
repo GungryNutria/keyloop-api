@@ -1,4 +1,8 @@
 import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import { conContexto } from '../src/db/contexto';
+import { ContextoSolicitud } from '../src/db/contexto-solicitud';
+import { CobroService, type TicketACrear } from '../src/modulos/cobro/cobro.service';
 import { escenarioHttp, textoPdf } from './arnes';
 
 /**
@@ -171,6 +175,12 @@ describe('reanudar al cobrar: TAG (spec 036 T2)', () => {
       await intacto();
     });
 
+    it('reponer el TAG que se reactiva en el mismo ticket: sigue siendo TAG_SUSPENDIDO (la reposición no reactiva)', async () => {
+      const r = await cobrar('caja.norte', { titularId: ana(), renglones: [renglon('10000003')], extras: { reposicion: [{ tagAnteriorId: tag('10000003'), numeroNuevo: '10000902' }] } }, 3 * MES);
+      expect(resumen(r)).toEqual([422, 'TAG_SUSPENDIDO']);
+      await intacto();
+    });
+
     it('total distinto: TOTAL_CAMBIO y el TAG sigue suspendido', async () => {
       const r = await cobrar('caja.norte', { titularId: ana(), renglones: [renglon('10000003')] }, MES);
       expect(resumen(r)).toEqual([409, 'TOTAL_CAMBIO']);
@@ -249,6 +259,36 @@ describe('reanudar al cobrar: TAG (spec 036 T2)', () => {
       const r = await cobrar('caja.norte', { titularId: ana, renglones: [renglon('10000003', { desde: '2026-10', meses: 3 })] }, 3 * MES);
       expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'MESES_CAMBIARON', { tagId: tag('10000003'), esperado: '2026-11', recibido: '2026-10' }]);
       expect(await fila('10000003')).toEqual({ p: '2026-08', s: '2026-10', r: null });
+    });
+  });
+
+  describe('el pago en línea (la pasarela) ni exige `desde` ni reactiva', () => {
+    /** Cobra como la confirmación de un pago: rol `pasarela`, `ejecutarAutorSistema` y el borrador tal cual (sin `desde`). */
+    const enPasarela = (borrador: object, llave: string) => {
+      const norte = e.ids.privadas.norte;
+      const contexto = e.app.get(ContextoSolicitud);
+      return conContexto(e.app.get(DataSource), { empresaId: e.ids.empresas.innovaccess, privadas: [norte], privadaId: norte, rol: 'pasarela' }, (m) =>
+        contexto.ejecutarAutorSistema(m, { empresaId: e.ids.empresas.innovaccess, privadaId: norte, autor: 'pasarela' }, async () => {
+          const previa = await e.app.get(CobroService).vistaPrevia({ metodo: 'en_linea', ...borrador } as never);
+          return e.app.get(CobroService).crear({ metodo: 'en_linea', ...borrador, totalEsperadoCentavos: previa.totalCentavos } as TicketACrear, llave);
+        }),
+      ) as Promise<{ id: string }>;
+    };
+
+    it('sin `desde` cobra (no hay DESDE_REQUERIDO) a un TAG al corriente', async () => {
+      await suspendido('10000003', '2026-12-01', null);
+      const r = await enPasarela({ titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', meses: 1 }] }, 'pasarela-sin-desde');
+      expect(r.id).toBeTruthy();
+      expect((await fila('10000003')).p).toBe('2027-01');
+    });
+
+    it('con `reanudar` lo rechaza (400 VALIDACION) y el TAG sigue suspendido; sin `reanudar`, un TAG suspendido da TAG_SUSPENDIDO', async () => {
+      await suspendido('10000003', '2026-08-01', '2026-10-01');
+      const antes = await tickets(e.ids.titulares.ana);
+      await expect(enPasarela({ titularId: e.ids.titulares.ana, renglones: [renglon('10000003')] }, 'pasarela-reanuda')).rejects.toMatchObject({ response: expect.objectContaining({ codigo: 'VALIDACION' }) });
+      await expect(enPasarela({ titularId: e.ids.titulares.ana, renglones: [renglon('10000003', { reanudar: undefined })] }, 'pasarela-suspendido')).rejects.toMatchObject({ response: expect.objectContaining({ codigo: 'TAG_SUSPENDIDO' }) });
+      expect(await fila('10000003')).toEqual({ p: '2026-08', s: '2026-10', r: null });
+      expect(await tickets(e.ids.titulares.ana)).toBe(antes);
     });
   });
 
