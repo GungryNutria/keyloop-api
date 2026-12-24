@@ -49,7 +49,7 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
   let sinDescuentoId: string;
   const cobros: Record<'caja' | 'super' | 'admin', { id: string; solicitudDescuentoId: string }> = {} as never;
 
-  it('AC-2: cajero, supervisor y administrador cobran con descuento: 201 y una solicitud pendiente por ticket con el monto del descuento', async () => {
+  it('AC-2: cajero, supervisor y administrador cobran con descuento: 201 y una solicitud por ticket con el monto del descuento (pendiente; la del administrador, aprobada)', async () => {
     const antes = await conteo();
     const porTag = { titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }, { tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] };
     const descuentoTags = { alcance: 'tags', tags: [{ tagId: tag('10000001'), montoCentavos: 1000 }, { tagId: tag('10000002'), montoCentavos: 2000 }], motivo };
@@ -77,8 +77,11 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
     )).rows;
     expect(filas).toHaveLength(3);
     for (const f of filas) {
-      expect([f.solicitudes, f.monto, f.estado, f.descuento_id, f.solicito, f.cobro]).toEqual([1, f.descuento, 'pendiente', null, f.cajero_id, f.cajero_id]);
+      // Spec 035: la del administrador nace aprobada; las de cajero y supervisor siguen pendientes.
+      const estado = f.id === adm.body.id ? 'aprobada' : 'pendiente';
+      expect([f.solicitudes, f.monto, f.estado, f.descuento_id, f.solicito, f.cobro]).toEqual([1, f.descuento, estado, null, f.cajero_id, f.cajero_id]);
     }
+    expect([caja.body.solicitudDescuentoEstado, sup.body.solicitudDescuentoEstado, adm.body.solicitudDescuentoEstado]).toEqual(['pendiente', 'pendiente', 'aprobada']);
     const de = (id: string) => filas.find((f: { id: string }) => f.id === id);
     expect(de(caja.body.id).descuento_detalle).toEqual({ alcance: 'tags', tags: [{ tagId: tag('10000001'), centavos: 1000 }, { tagId: tag('10000002'), centavos: 2000 }] });
     expect([de(adm.body.id).descuento_detalle, de(adm.body.id).descuento_motivo, de(adm.body.id).solicitud_id]).toEqual([{ alcance: 'total' }, motivo, adm.body.solicitudDescuentoId]);
@@ -154,7 +157,7 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
     await expect(otro).rejects.toMatchObject({ code: '23505', constraint: 'solicitudes_descuento_libre_ticket_uq' });
   });
 
-  it('AC-3: aprobar no cambia total, estado ni pagado hasta; el cajero no autoriza (403) y nadie autoriza lo que cobró (422)', async () => {
+  it('AC-3: aprobar no cambia total, estado ni pagado hasta; el cajero no autoriza (403) y el administrador no tiene nada que aprobar de lo suyo (409)', async () => {
     const id = cobros.caja.solicitudDescuentoId;
     const antes = await foto(cobros.caja.id);
     const cajero = await aprobar('caja.norte', id);
@@ -172,14 +175,16 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
     expect(log.body.items.map((x: { accion: string }) => x.accion)).toEqual(expect.arrayContaining(['solicitar_descuento', 'aprobar']));
     expect((await aprobar('admin.demo', id)).body.codigo).toBe('SOLICITUD_RESUELTA');
 
-    // Lo que cobró el administrador: él no lo autoriza; el supervisor lo rechaza y tampoco cambia nada.
+    // Spec 035: lo que cobró el administrador nace aprobado (no hay nada que aprobar ni que rechazar) y no cambia el ticket.
     const adm = cobros.admin.solicitudDescuentoId;
     const antesAdm = await foto(cobros.admin.id);
-    const propio = await aprobar('admin.demo', adm);
-    expect([propio.status, propio.body.codigo]).toEqual([422, 'AUTORIZADOR_INVALIDO']);
-    const no = await rechazar('super.norte', adm, 'sin autorización previa');
-    expect([no.status, no.body.estado, no.body.motivoRechazo]).toEqual([200, 'rechazada', 'sin autorización previa']);
+    for (const u of ['admin.demo', 'super.norte']) {
+      const r = await aprobar(u, adm);
+      expect([u, r.status, r.body.codigo]).toEqual([u, 409, 'SOLICITUD_RESUELTA']);
+    }
+    expect((await rechazar('super.norte', adm, 'sin autorización previa')).body.codigo).toBe('SOLICITUD_RESUELTA');
     expect(await foto(cobros.admin.id)).toEqual(antesAdm);
+    expect((await e.api('admin.demo').get(`${V}/solicitudes?estado=aprobada`)).body.items.find((x: { id: string }) => x.id === adm)).toMatchObject({ autoaprobada: true });
   });
 
   it('AC-3 y B-7: lo cobrado por un supervisor no lo autoriza él ni otro supervisor (422): solo el administrador', async () => {
@@ -205,6 +210,16 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
     const ok = await aprobar('super.norte', joseTicket.solicitudDescuentoId);
     expect([ok.status, ok.body.estado, ok.body.ticketEstado]).toEqual([200, 'aprobada', 'anulado']);
     expect(await foto(joseTicket.id)).toEqual(antes);
+  });
+
+  it('Spec 035: rechazar un descuento ya cobrado de un cajero (lo rechaza el supervisor, 200) no cambia el ticket: la misma foto antes y después', async () => {
+    const t = await ticket('caja.norte', { titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }], descuento: { alcance: 'total', montoCentavos: 500, motivo } }, 8500);
+    expect([t.status, t.body.solicitudDescuentoEstado]).toEqual([201, 'pendiente']);
+    const antes = await foto(t.body.id);
+    expect(antes).toMatchObject({ total: 8500, descuento: 500 });
+    const r = await rechazar('super.norte', t.body.solicitudDescuentoId, 'No autorizado');
+    expect([r.status, r.body.estado, r.body.motivoRechazo]).toEqual([200, 'rechazada', 'No autorizado']);
+    expect(await foto(t.body.id)).toEqual(antes);
   });
 
   it('AC-8 y B-1: un ticket viejo con descuento de catálogo conserva su descuento, su total y la línea "Descuento" del PDF', async () => {

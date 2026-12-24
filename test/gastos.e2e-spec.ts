@@ -120,13 +120,13 @@ describe('gastos (spec 010: AC-1 a AC-5)', () => {
     expect((await solicitar('caja.norte', g.id, 'otra vez')).body.codigo).toBe('GASTO_NO_CANCELABLE');
   });
 
-  it('AC-4: el administrador también solicita; lo de un supervisor lo autoriza un administrador; nadie aprueba lo suyo', async () => {
+  it('AC-4 (spec 035): la cancelación del administrador nace aprobada y cancela en el momento; lo de un supervisor lo autoriza un administrador; el supervisor no aprueba lo suyo', async () => {
+    // Antes de la 035 el administrador tampoco aprobaba lo suyo: quedaba pendiente y lo aprobaba un supervisor.
     const delAdmin = (await gasto('admin.demo', 900)).body;
     const s1 = await solicitar('admin.demo', delAdmin.id, 'Error de monto');
-    expect(s1.status).toBe(201);
-    expect((await db.query('SELECT estado FROM gastos WHERE id = $1', [delAdmin.id])).rows[0].estado).toBe('registrado');
-    expect((await aprobar('admin.demo', s1.body.solicitudId)).body.codigo).toBe('AUTORIZADOR_INVALIDO');
-    expect((await aprobar('super.norte', s1.body.solicitudId)).status).toBe(200);
+    expect([s1.status, s1.body.estado]).toEqual([201, 'aprobada']);
+    expect((await db.query('SELECT estado FROM gastos WHERE id = $1', [delAdmin.id])).rows[0].estado).toBe('cancelado');
+    expect((await aprobar('super.norte', s1.body.solicitudId)).body.codigo).toBe('SOLICITUD_RESUELTA');
 
     const delSuper = (await gasto('super.norte', 800)).body;
     const s2 = await solicitar('super.norte', delSuper.id, 'Error');

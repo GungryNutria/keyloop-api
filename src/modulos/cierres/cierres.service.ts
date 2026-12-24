@@ -14,6 +14,7 @@ import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Privada, Solicitud, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreExclusivo } from '../gastos/cierre-del-dia';
+import { registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
 import { aplicarAjuste, cifrasDe } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto } from './cierres.dto';
 import { gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsVigentesDelDia } from './movimientos';
@@ -229,7 +230,18 @@ export class CierresService {
     if (pendiente) throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Este cierre ya tiene un ajuste de saldo pendiente de autorizar.', { detalles: { solicitudId: pendiente.id } });
 
     if (puedeAutorizar('cierre.modificar', s.rol)) {
+      // Spec 035 (R3): el ajuste directo del administrador deja además su solicitud ya aprobada, para que salga en el Historial. Corre bajo
+      // el candado exclusivo `cierre:` y sin pendiente (arriba): no hay nada que esperar ni que choque con el único parcial de pendientes.
+      const solicitudId = (await this.m.insert(Solicitud, {
+        empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'cierre_ajuste', ...resueltaAlNacer(s.usuarioId), cierreId: cierre.id,
+        montoCentavos: d.ajusteCentavos, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
+      })).identifiers[0].id as string;
+      await this.bitacora.registrar({
+        entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_ajuste_cierre',
+        despues: { cierreId: cierre.id, fecha: cierre.fecha, ajusteCentavos: d.ajusteCentavos }, motivo,
+      });
       await aplicarAjuste(this.m, this.bitacora, cierre, { ajusteCentavos: d.ajusteCentavos, motivo, solicitadoPor: s.usuarioId, autorizoId: s.usuarioId });
+      await registrarAprobacionAutomatica(this.bitacora, { solicitudId, privadaId: this.privadaId, usuarioId: s.usuarioId, motivo, despues: { cierreId: cierre.id, fecha: cierre.fecha, ajusteCentavos: d.ajusteCentavos } });
     } else if (puedeSolicitar('cierre.modificar', s.rol)) {
       let solicitudId: string;
       try {

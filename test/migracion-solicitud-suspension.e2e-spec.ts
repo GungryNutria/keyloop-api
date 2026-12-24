@@ -23,8 +23,8 @@ describe('migración solicitud de suspensión (spec 019, T-0 complementario)', (
     )).rows.map((f: { c: string }) => f.c);
     const indices = Number((await db.query("SELECT count(*) AS n FROM pg_indexes WHERE indexname IN ('solicitudes_suspension_tag_pendiente_uq', 'solicitudes_suspension_unidad_pendiente_uq')")).rows[0].n);
     const tabla = (await db.query(
-      `SELECT c.relrowsecurity AS en, c.relforcerowsecurity AS forzada, (SELECT count(*)::int FROM pg_policies p WHERE p.tablename = 'reembolsos') AS politicas,
-         (SELECT count(*)::int FROM pg_policies p WHERE p.tablename = 'reembolsos' AND p.permissive = 'RESTRICTIVE') AS restrictivas,
+      `SELECT c.relrowsecurity AS en, c.relforcerowsecurity AS forzada, (SELECT count(*)::int FROM pg_policies p WHERE p.tablename = 'reembolsos' AND p.policyname <> 'dos_personas_insert') AS politicas,
+         (SELECT count(*)::int FROM pg_policies p WHERE p.tablename = 'reembolsos' AND p.permissive = 'RESTRICTIVE' AND p.policyname <> 'dos_personas_insert') AS restrictivas,
          has_table_privilege('keyloop_app', 'reembolsos', 'SELECT') AS lee, has_table_privilege('keyloop_app', 'reembolsos', 'INSERT') AS inserta,
          has_table_privilege('keyloop_app', 'reembolsos', 'UPDATE') AS edita, has_table_privilege('keyloop_app', 'reembolsos', 'DELETE') AS borra
        FROM pg_class c WHERE c.relname = 'reembolsos'`,
@@ -86,7 +86,7 @@ describe('migración solicitud de suspensión (spec 019, T-0 complementario)', (
     await solicitud(tag, null);
   });
 
-  it('reembolsos: monto > 0 y ≤ sugerido, método, tickets, uno de TAG o casa y dos personas; cierres: esperado resta los reembolsos y resumen v1 o v2', async () => {
+  it('reembolsos: monto > 0 y ≤ sugerido, método, tickets y uno de TAG o casa; cierres: esperado resta los reembolsos y resumen v1 o v2', async () => {
     const tag = e.ids.tags['norte:10000001'];
     const sol = (await db.query("SELECT id FROM solicitudes WHERE tipo = 'suspension' AND tag_id = $1 AND estado = 'pendiente'", [tag])).rows[0].id as string;
     const reembolso = (cambios: Record<string, unknown> = {}) => {
@@ -102,7 +102,12 @@ describe('migración solicitud de suspensión (spec 019, T-0 complementario)', (
     await expect(reembolso({ metodo: 'tarjeta' })).rejects.toMatchObject({ constraint: 'reembolsos_metodo_ck' });
     await expect(reembolso({ tickets: '{}' })).rejects.toMatchObject({ constraint: 'reembolsos_tickets_ck' });
     await expect(reembolso({ tag: null })).rejects.toMatchObject({ constraint: 'reembolsos_objetivo_ck' });
-    await expect(reembolso({ autorizo: caja })).rejects.toMatchObject({ constraint: 'reembolsos_dos_personas_ck' });
+    // (Las políticas se cuentan sin `dos_personas_insert`: es de la 035 y este ciclo up/down de la 019 recrea la tabla sin ella.)
+    // Spec 035: la regla de dos personas ya no es un CHECK de `reembolsos` (el administrador aprueba lo que pidió): la defiende la
+    // política RESTRICTIVE `dos_personas_insert` de `reembolsos` para quien no es administrador (AC-3 de `autoaprobacion-admin.e2e-spec.ts`;
+    // la FK `solicitud_id` solo exige que la solicitud exista). Aquí se inserta con el superusuario, que se salta el RLS.
+    await expect(reembolso({ autorizo: caja })).resolves.toBeDefined();
+    await db.query('DELETE FROM reembolsos WHERE solicitud_id = $1', [sol]);
     await expect(cierre('2026-10-01', 100, 1)).resolves.toBeDefined();
     await expect(cierre('2026-10-02', 0, 2)).resolves.toBeDefined();
     await expect(cierre('2026-10-03', 0, 3)).rejects.toMatchObject({ constraint: 'cierres_caja_resumen_ck' });
