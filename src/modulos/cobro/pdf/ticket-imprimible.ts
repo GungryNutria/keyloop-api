@@ -54,7 +54,8 @@ export interface TicketImprimible {
   tarjetas: string[];
   observaciones: string[];
   agradecimiento: string;
-  emergencia: string | null;
+  /** Siempre el fijo `TELEFONO_EMERGENCIA_TICKET`, ya con formato. */
+  emergencia: string;
   publicidad: string[];
   /**
    * Bloque 11: `Cajero: <nombre> · <privada>`; solo la privada en la variante del residente (spec 020), y `Pago en línea · <privada>` en
@@ -85,6 +86,12 @@ export function rangoMeses(desde: string, hasta: string): string {
 
 /** `15/12/2026` */
 const fechaNumerica = (f: string): string => `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
+
+/**
+ * Teléfono de emergencia que imprime todo ticket (80 mm, carta y vista previa), en todas las privadas. Va fijo porque no cambia: ya no
+ * se configura (la columna `privadas.telefono_emergencia` queda sin uso y no se escribe).
+ */
+export const TELEFONO_EMERGENCIA_TICKET = '5558867725';
 
 /** `871 000 0099`; los 10 dígitos con lada de 2 cifras (55, 33, 81) van en 2-4-4. */
 export function telefonoLegible(t: string): string {
@@ -130,7 +137,6 @@ export interface EntradaTicket {
   observaciones: string | null;
   cajero: string | null;
   agradecimiento: string | null;
-  emergencia: string | null;
   publicidad: string | null;
   /** Día de inicio del periodo con que se cobró el ticket (`tickets.dia_inicio_periodo`, spec 007). */
   diaInicio: number;
@@ -283,7 +289,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     tarjetas,
     observaciones,
     agradecimiento: e.agradecimiento?.trim() || '¡Muchas gracias por tu pago!',
-    emergencia: e.emergencia ? telefonoLegible(e.emergencia) : null,
+    emergencia: telefonoLegible(TELEFONO_EMERGENCIA_TICKET),
     publicidad: renglonesPublicidad(e.publicidad),
     pie: e.metodo === 'en_linea' ? `Pago en línea · ${e.privada}` : e.cajero ? `Cajero: ${e.cajero} · ${e.privada}` : e.privada,
   };

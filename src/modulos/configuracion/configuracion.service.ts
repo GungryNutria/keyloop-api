@@ -12,6 +12,7 @@ import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { TELEFONO_EMERGENCIA_TICKET } from '../cobro/pdf/ticket-imprimible';
 import { portaTagGratisVigente } from '../promos/promos.service';
 import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
 import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, InicializacionCasasDto, MetodoPago } from './configuracion.dto';
@@ -30,7 +31,8 @@ const vista = (p: Privada): Base => ({
   formatoTicket: p.formatoTicket as 'carta' | '80mm',
   textoAgradecimiento: p.textoAgradecimiento,
   textoPublicitario: p.textoPublicitario,
-  telefonoEmergencia: p.telefonoEmergencia,
+  // Obsoleto: siempre el fijo del ticket, sin importar lo guardado en la columna (que ya no se escribe).
+  telefonoEmergencia: TELEFONO_EMERGENCIA_TICKET,
   categoriasCarga: p.categoriasCarga,
   topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
   metodosPago: { activos: p.metodosPagoActivos as MetodoPago[], porOmision: p.metodoPagoOmision as MetodoPago },
@@ -96,7 +98,7 @@ export class ConfiguracionService {
     if (dto.formatoTicket !== undefined) cambios.formatoTicket = dto.formatoTicket;
     if (dto.textoAgradecimiento !== undefined) cambios.textoAgradecimiento = dto.textoAgradecimiento;
     if (dto.textoPublicitario !== undefined) cambios.textoPublicitario = dto.textoPublicitario;
-    if (dto.telefonoEmergencia !== undefined) cambios.telefonoEmergencia = dto.telefonoEmergencia || null;
+    // `dto.telefonoEmergencia` (obsoleto) se acepta y se ignora: la web anterior aún lo manda.
     if (dto.topeVigenciaEscolarMeses !== undefined) cambios.topeVigenciaEscolarMeses = dto.topeVigenciaEscolarMeses;
     for (const k of ['recordatoriosActivos', 'recordatoriosHora', 'avisoVenceDias', 'avisoPlazoActivo', 'avisoPlazoDias'] as const) {
       if (dto[k] !== undefined && dto[k] !== null) (cambios as Record<string, unknown>)[k] = dto[k];
