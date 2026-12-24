@@ -7,13 +7,13 @@ import { razonNoAutorizable } from '../../core/autorizacion';
 import { puede } from '../../core/matriz';
 import { ErrorNegocio } from '../../core/errores';
 import {
-  decidirReembolso, partirSugerido, RENGLONES_REEMBOLSABLES, repartirEnLinea, sugerirReembolso, type ObjetivoReembolso, type SugeridoPartido, type TicketReembolsable,
+  decidirReembolso, partirSugerido, RENGLONES_REEMBOLSABLES, repartirEnLinea, sugerirReembolso, type ObjetivoReembolso, type ReembolsoDecidido, type SugeridoPartido, type TicketReembolsable,
 } from '../../core/reembolso';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb } from '../../db/pagos';
 import { aDevolverSpei, importeDelPago, varianteDevolucion, type MedioPago } from '../../core/pago-en-linea';
-import { CierreCaja, Gasto, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { CierreCaja, Gasto, Privada, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
@@ -21,11 +21,15 @@ import { candadoCierreCompartido, candadoCierreExclusivo, diaCerrado } from '../
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, Metodo, TipoTitular } from '../../core/tipos';
 import { contextoEstado } from '../titulares/estado-tags';
-import { aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende } from '../titulares/suspension';
+import {
+  aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende, type SuspensionCasaBloqueada, type SuspensionTagBloqueada,
+} from '../titulares/suspension';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
+import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from './autoaprobacion';
+import { consultaHistorial } from './historial';
 import type {
-  AprobarDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, SolicitudCreadaDto, SolicitudDto, SugeridoReembolsoDto,
-  SuspensionSolicitadaDto,
+  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, RegresosAnulacionDto, SolicitudCreadaDto, SolicitudDto,
+  SugeridoReembolsoDto, SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 
 const ACTIVACION_RETIRADA = () =>
@@ -47,7 +51,7 @@ const SUSPENSION_PENDIENTE = (casa: boolean) =>
   new ErrorApi(409, 'SOLICITUD_PENDIENTE', `${casa ? 'Esa casa' : 'Ese TAG'} ya tiene una solicitud de suspensión pendiente.`);
 
 
-/** Solicitudes de anulación (y las de activación de reposición que quedaron de antes de la 003), con la regla de dos personas (REQ-51, REQ-72, REQ-86, D-4). */
+/** Solicitudes de anulación (y las de activación de reposición que quedaron de antes de la 003), con la regla de dos personas (REQ-51, REQ-72, REQ-86, D-4), de la que el administrador queda exento (spec 035: sus solicitudes nacen aprobadas). */
 @Injectable()
 export class SolicitudesService {
   constructor(
@@ -72,6 +76,8 @@ export class SolicitudesService {
     const ticket = await this.m.findOneBy(Ticket, { id: ticketId, privadaId: this.privadaId });
     if (!ticket) throw NO_ENCONTRADO();
     if (!lleno(motivo)) throw MOTIVO_REQUERIDO('La anulación necesita un motivo.');
+    // Spec 035 (R1): el administrador anula en el mismo momento; sin segunda persona, la solicitud nace aprobada.
+    if (autoaprueba(s.rol)) return this.anularAlSolicitar(ticketId, motivo.trim());
     if (ticket.estado !== 'vigente') throw new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado: ticket.estado } });
     await this.sinReembolso(ticket);
     if (await this.m.existsBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' })) {
@@ -83,7 +89,43 @@ export class SolicitudesService {
       solicitadaPor: s.usuarioId, registroDineroPor: ticket.cajeroId, creadoPor: s.usuarioId,
     })).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio }, motivo: motivo.trim() });
-    return { solicitudId: id, regresos };
+    return { solicitudId: id, regresos, estado: 'pendiente' };
+  }
+
+  /**
+   * Spec 035: la anulación de un administrador. Los candados del efecto (`bloquearAnulacion`: el mismo orden que al aprobar) van ANTES de
+   * insertar la solicitud: el INSERT toma un KEY SHARE del ticket por su FK, y con dos clics cada uno tendría el suyo y los dos esperarían
+   * el FOR UPDATE (deadlock 40P01, 500). Así el segundo clic espera, ve el ticket ya anulado y recibe 422 `TICKET_NO_ANULABLE`.
+   */
+  private async anularAlSolicitar(ticketId: string, motivo: string): Promise<SolicitudCreadaDto> {
+    const s = this.contexto.sesion();
+    const bloqueo = await this.bloquearAnulacion(ticketId, (estado) => new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado } }));
+    const { ticket } = bloqueo;
+    if (await this.m.existsBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' })) {
+      throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Ese ticket ya tiene una solicitud de anulación pendiente de otra persona: apruébala en Solicitudes.');
+    }
+    const regresos = await this.calcularRegresos(ticket);
+    const id = (await this.m.insert(Solicitud, {
+      empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'anulacion', ...resueltaAlNacer(s.usuarioId), ticketId, motivo,
+      solicitadaPor: s.usuarioId, registroDineroPor: ticket.cajeroId, creadoPor: s.usuarioId,
+    })).identifiers[0].id as string;
+    await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio }, motivo });
+    await this.aplicarAnulacion(await this.m.findOneByOrFail(Solicitud, { id }), bloqueo, regresos);
+    await registrarAprobacionAutomatica(this.bitacora, { solicitudId: id, privadaId: this.privadaId, usuarioId: s.usuarioId, motivo, despues: { ticketId, folio: ticket.folio } });
+    return { solicitudId: id, regresos, estado: 'aprobada' };
+  }
+
+  /**
+   * `GET /tickets/:id/regresos` (spec 035): qué le pasaría a cada TAG si se anulara el ticket, sin escribir nada y con las mismas reglas
+   * que `solicitar-anulacion` (404, 422 `TICKET_NO_ANULABLE`, 409 `TICKET_CON_REEMBOLSO`, 409 `ANULAR_POSTERIOR_PRIMERO`…), para que el
+   * formulario del administrador muestre el efecto antes de confirmar.
+   */
+  async vistaPreviaAnulacion(ticketId: string): Promise<RegresosAnulacionDto> {
+    const ticket = await this.m.findOneBy(Ticket, { id: ticketId, privadaId: this.privadaId });
+    if (!ticket) throw NO_ENCONTRADO();
+    if (ticket.estado !== 'vigente') throw new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado: ticket.estado } });
+    await this.sinReembolso(ticket);
+    return { regresos: await this.calcularRegresos(ticket) };
   }
 
   /**
@@ -112,8 +154,13 @@ export class SolicitudesService {
    * (la justificación), sin adeudo, TAG activo con cobro, `SUSPENDER_POR_CASA` / `SUSPENDER_POR_TAG`. A lo más una pendiente por TAG o
    * casa (409 `SOLICITUD_PENDIENTE`). Sin `registro_dinero_por`: aprueba cualquier supervisor o administrador que no la pidió.
    */
-  async solicitarSuspension(objetivo: ObjetivoReembolso, motivo: string | undefined): Promise<SuspensionSolicitadaDto> {
+  async solicitarSuspension(objetivo: ObjetivoReembolso, motivo: string | undefined, reembolso?: ReembolsoAprobarDto): Promise<SuspensionSolicitadaDto> {
     const s = this.contexto.sesion();
+    // Spec 035 (R1, R2): el administrador suspende en el mismo momento y decide aquí el reembolso; los demás roles no lo mandan (400).
+    if (autoaprueba(s.rol)) return this.suspenderAlSolicitar(objetivo, motivo, reembolso);
+    if (reembolso) {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'reembolso', codigo: 'invalido', mensaje: 'El reembolso lo decide quien aprueba la suspensión.' }] });
+    }
     const casa = 'unidadId' in objetivo;
     const b = casa
       ? await bloquearSuspensionCasa(this.m, this.privadaId, this.config, objetivo.unidadId, 'suspender', { motivo })
@@ -133,7 +180,49 @@ export class SolicitudesService {
     }
     const pagadoHasta = 'unidad' in b ? b.unidad.pagadoHasta : b.tag.pagadoHasta;
     await this.registrarEnObjetivo(objetivo, 'solicitar_suspension', { solicitudId: id }, b.motivo, {});
-    return { solicitudId: id, sugerido: sugeridoDto(await this.sugerido(objetivo, pagadoHasta, b.h)) };
+    return { solicitudId: id, sugerido: sugeridoDto(await this.sugerido(objetivo, pagadoHasta, b.h)), estado: 'pendiente' };
+  }
+
+  /**
+   * Spec 035: la suspensión de un administrador, con su reembolso, en una sola operación. Toma los candados de aprobar una suspensión
+   * (`prepararSuspension`: el del cierre si hay parte en caja, los pagos en línea, `candadoPrivada`, la privada, el TAG o la casa) ANTES de
+   * insertar la solicitud, valida la decisión (`REEMBOLSO_REQUERIDO`, `SUGERIDO_CAMBIO`…), y solo entonces inserta, reembolsa y suspende.
+   * Cualquier error revierte todo: no queda solicitud, reembolso, devolución ni bitácora.
+   */
+  private async suspenderAlSolicitar(objetivo: ObjetivoReembolso, motivo: string | undefined, decision: ReembolsoAprobarDto | undefined): Promise<SuspensionSolicitadaDto> {
+    const s = this.contexto.sesion();
+    const casa = 'unidadId' in objetivo;
+    // El candado COMPARTIDO del cierre va antes de todo bloqueo de fila, y solo con parte en caja (como `aprobar`).
+    if ((decision?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
+    const p = await this.prepararSuspension(objetivo, motivo);
+    const r = decidirReembolso(p.sugerido, decision);
+    const destino = casa ? { unidadId: objetivo.unidadId } : { tagId: objetivo.tagId };
+    if (await this.m.existsBy(Solicitud, { ...destino, tipo: 'suspension', estado: 'pendiente' })) {
+      throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', `${casa ? 'Esa casa' : 'Ese TAG'} ya tiene una solicitud de suspensión pendiente de otra persona: apruébala en Solicitudes.`);
+    }
+    const motivoFinal = p.b.motivo;
+    const id = (await this.m.insert(Solicitud, {
+      empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'suspension', ...resueltaAlNacer(s.usuarioId), ...destino, motivo: motivoFinal,
+      solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
+    })).identifiers[0].id as string;
+    await this.registrarEnObjetivo(objetivo, 'solicitar_suspension', { solicitudId: id }, motivoFinal, {});
+    const sol = await this.m.findOneByOrFail(Solicitud, { id });
+    await this.ejecutarSuspension(sol, objetivo, p, r, { usuarioId: s.usuarioId, autorizoId: s.usuarioId });
+    await registrarAprobacionAutomatica(this.bitacora, { solicitudId: id, privadaId: this.privadaId, usuarioId: s.usuarioId, motivo: motivoFinal, despues: await this.detalleDeSuspension(sol) });
+    return { solicitudId: id, sugerido: sugeridoDto(p.sugerido), estado: 'aprobada' };
+  }
+
+  /**
+   * `GET /tags|unidades/:id/reembolso-sugerido` (spec 035): el sugerido de ESTE momento, para que el formulario de suspensión del
+   * administrador pida la decisión antes de enviar. Solo lee (sin candados): al enviar se recalcula con ellos y, si cambió,
+   * 409 `SUGERIDO_CAMBIO`. 404 si el TAG o la casa no existen en la privada.
+   */
+  async reembolsoSugerido(objetivo: ObjetivoReembolso): Promise<SugeridoReembolsoDto> {
+    const pagadoHasta = 'tagId' in objetivo
+      ? (await this.m.findOneBy(Tag, { id: objetivo.tagId, privadaId: this.privadaId }))?.pagadoHasta
+      : (await this.m.findOneBy(Unidad, { id: objetivo.unidadId, privadaId: this.privadaId }))?.pagadoHasta;
+    if (pagadoHasta === undefined) throw NO_ENCONTRADO();
+    return sugeridoDto(await this.sugerido(objetivo, pagadoHasta, await this.periodoHoy()));
   }
 
   /**
@@ -345,6 +434,21 @@ export class SolicitudesService {
     return { pendientes, items: await this.armar(filas) };
   }
 
+  /**
+   * `GET /solicitudes/historial` (spec 035, R6): todas las resueltas de la privada, de cualquier persona (supervisor y administrador;
+   * el cajero conserva «Mis solicitudes»), con el total que cumple los filtros. Nada se borra: es la bitácora de lo aprobado, también de
+   * lo que el administrador aprobó al pedirlo. Las resueltas se arman sin recalcular nada (solo las pendientes llevan efecto o sugerido).
+   */
+  async historial(q: ConsultaHistorialDto): Promise<HistorialSolicitudesDto> {
+    const pagina = q.pagina ?? 1;
+    const tamano = q.tamano ?? 50;
+    const privada = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
+    const consulta = consultaHistorial(this.m, this.privadaId, privada.zonaHoraria, q);
+    const total = await consulta.clone().getCount();
+    const filas = await consulta.skip((pagina - 1) * tamano).take(tamano).getMany();
+    return { items: await this.armar(filas), total, pagina, tamano };
+  }
+
   /** Las filas como `SolicitudDto`, con sus personas, ticket, TAG, efecto de la anulación y detalle del descuento. */
   private async armar(filas: Solicitud[]): Promise<SolicitudDto[]> {
     const usuarios = await this.m.find(Usuario, { where: { id: In([...new Set(filas.flatMap((f) => [f.solicitadaPor, f.resueltaPor, f.registroDineroPor]).filter((x): x is string => !!x))]) } });
@@ -437,6 +541,8 @@ export class SolicitudesService {
       resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
       regresos: regresos.get(f.id) ?? [],
       autorizable: f.estado === 'pendiente' && this.razonNoAutorizable(f, usuarios.find((u) => u.id === f.registroDineroPor)?.rol) === null,
+      autoaprobada: f.estado === 'aprobada' && f.resueltaPor === f.solicitadaPor,
+      ticketTotalCentavos: tickets.find((t) => t.id === f.ticketId)?.totalCentavos ?? null,
     }));
   }
 
@@ -479,11 +585,9 @@ export class SolicitudesService {
     if (sol.tipo === 'cierre_ajuste') await aplicarAjusteAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
     await this.cerrar(sol, 'aprobada', null);
     if (sol.tipo === 'suspension') {
-      const r = await this.m.findOneBy(Reembolso, { solicitudId: id });
-      const [{ n }]: { n: string }[] = await this.m.query('SELECT coalesce(sum(monto_centavos), 0)::text AS n FROM pagos_en_linea_devoluciones WHERE solicitud_id = $1', [id]);
       await this.bitacora.registrar({
         entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'aprobar', antes: { estado: 'pendiente' },
-        despues: { estado: 'aprobada', tagId: sol.tagId, unidadId: sol.unidadId, reembolsoCentavos: r?.montoCentavos ?? 0, ...(Number(n) > 0 ? { devolucionEnLineaCentavos: Number(n) } : {}) }, motivo: sol.motivo,
+        despues: { estado: 'aprobada', ...(await this.detalleDeSuspension(sol)) }, motivo: sol.motivo,
         usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId,
       });
     }
@@ -495,6 +599,13 @@ export class SolicitudesService {
       });
     }
     return this.una(id);
+  }
+
+  /** Lo que queda en la bitácora de la aprobación de una suspensión: el TAG o la casa y lo que se devolvió, en la caja y a la tarjeta. */
+  private async detalleDeSuspension(sol: Solicitud): Promise<Record<string, unknown>> {
+    const r = await this.m.findOneBy(Reembolso, { solicitudId: sol.id });
+    const [{ n }]: { n: string }[] = await this.m.query('SELECT coalesce(sum(monto_centavos), 0)::text AS n FROM pagos_en_linea_devoluciones WHERE solicitud_id = $1', [sol.id]);
+    return { tagId: sol.tagId, unidadId: sol.unidadId, reembolsoCentavos: r?.montoCentavos ?? 0, ...(Number(n) > 0 ? { devolucionEnLineaCentavos: Number(n) } : {}) };
   }
 
   /**
@@ -517,8 +628,18 @@ export class SolicitudesService {
    */
   private async aprobarSuspension(sol: Solicitud, decision: ReembolsoAprobarDto | undefined): Promise<void> {
     const quien: QuienSuspende = { usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId };
-    const datos = { motivo: sol.motivo };
     const objetivo: ObjetivoReembolso = sol.tagId ? { tagId: sol.tagId } : { unidadId: sol.unidadId as string };
+    const p = await this.prepararSuspension(objetivo, sol.motivo);
+    await this.ejecutarSuspension(sol, objetivo, p, decidirReembolso(p.sugerido, decision), quien);
+  }
+
+  /**
+   * Los candados de suspender un TAG o una casa, en el orden global y el del pago en línea, y lo que se calculó con ellos: los pagos en
+   * línea de sus tickets FOR UPDATE, `candadoPrivada`, la privada y el TAG o la casa, y con todo eso el sugerido. Lo comparten aprobar una
+   * suspensión y la de un administrador (que lo hace antes de insertar su solicitud). Quien llama ya tomó el candado `cierre:` si hay parte en caja.
+   */
+  private async prepararSuspension(objetivo: ObjetivoReembolso, motivo: string | undefined): Promise<SuspensionPreparada> {
+    const datos = { motivo };
     const enLinea = await this.idsTickets(objetivo, true);
     // `m` y la privada se leen antes: dentro del rol `pasarela` no hay sesión del panel (`sesion()` truena).
     const { m, privadaId } = { m: this.m, privadaId: this.privadaId };
@@ -527,13 +648,17 @@ export class SolicitudesService {
     await this.sinPagoEnCurso(objetivo, true);
     if ('tagId' in objetivo) {
       const b = await bloquearSuspensionTag(this.m, this.privadaId, this.config, objetivo.tagId, 'suspender', datos);
-      await this.reembolsar(sol, objetivo, await this.sugerido(objetivo, b.tag.pagadoHasta, b.h, bloqueados), decision, `Suspensión del TAG ${b.tag.numero}`, quien);
-      await suspenderTag(this.m, this.bitacora, this.privadaId, b, quien);
-      return;
+      return { b, sugerido: await this.sugerido(objetivo, b.tag.pagadoHasta, b.h, bloqueados), concepto: `Suspensión del TAG ${b.tag.numero}` };
     }
     const b = await bloquearSuspensionCasa(this.m, this.privadaId, this.config, objetivo.unidadId, 'suspender', datos);
-    await this.reembolsar(sol, objetivo, await this.sugerido(objetivo, b.unidad.pagadoHasta, b.h, bloqueados), decision, `Suspensión de la casa ${b.unidad.clave}`, quien);
-    await aplicarSuspensionCasa(this.m, this.bitacora, this.privadaId, b, 'suspender', quien);
+    return { b, sugerido: await this.sugerido(objetivo, b.unidad.pagadoHasta, b.h, bloqueados), concepto: `Suspensión de la casa ${b.unidad.clave}` };
+  }
+
+  /** El reembolso ya decidido (la caja primero, luego la tarjeta) y la suspensión, con todo bloqueado: lo escribe igual aprobada o autoaprobada. */
+  private async ejecutarSuspension(sol: Solicitud, objetivo: ObjetivoReembolso, p: SuspensionPreparada, r: ReembolsoDecidido | null, quien: QuienSuspende): Promise<void> {
+    await this.reembolsar(sol, objetivo, p.sugerido, r, p.concepto, quien);
+    if ('tag' in p.b) await suspenderTag(this.m, this.bitacora, this.privadaId, p.b, quien);
+    else await aplicarSuspensionCasa(this.m, this.bitacora, this.privadaId, p.b, 'suspender', quien);
   }
 
   /** El rol `pasarela` de la privada activa: el único que escribe y bloquea en `pagos_en_linea` y sus devoluciones. */
@@ -542,13 +667,12 @@ export class SolicitudesService {
   }
 
   /**
-   * La decisión contra el sugerido partido (`decidirReembolso`). La parte de caja, si la hay, se registra con su bitácora (409 `DIA_CERRADO`
+   * El reembolso ya decidido contra el sugerido partido (`decidirReembolso`, que quien llama corre antes de escribir nada). La parte de caja, si la hay, se registra con su bitácora (409 `DIA_CERRADO`
    * si la caja de hoy ya cerró); la parte en línea (T-0 019) no depende de la caja: una devolución `pendiente` por cargo.
    */
   private async reembolsar(
-    sol: Solicitud, objetivo: ObjetivoReembolso, sugerido: SugeridoPartido, decision: ReembolsoAprobarDto | undefined, concepto: string, quien: QuienSuspende,
+    sol: Solicitud, objetivo: ObjetivoReembolso, sugerido: SugeridoPartido, r: ReembolsoDecidido | null, concepto: string, quien: QuienSuspende,
   ): Promise<void> {
-    const r = decidirReembolso(sugerido, decision);
     if (!r) return;
     if (r.caja) await this.reembolsarEnCaja(sol, objetivo, sugerido, r.caja, concepto, quien);
     if (r.enLineaCentavos > 0) await this.devolverEnLinea(sol, sugerido, r.enLineaCentavos);
@@ -646,16 +770,27 @@ export class SolicitudesService {
 
   // --- anulación aprobada ---
 
+  /** Aprobar una anulación pendiente: los candados (`bloquearAnulacion`) y el efecto (`aplicarAnulacion`). */
   private async anular(sol: Solicitud): Promise<void> {
+    const bloqueo = await this.bloquearAnulacion(sol.ticketId as string, (estado) => new ErrorApi(409, 'TICKET_NO_VIGENTE', 'El ticket ya no está vigente.', { detalles: { estado } }));
+    await this.aplicarAnulacion(sol, bloqueo, await this.calcularRegresos(bloqueo.ticket));
+  }
+
+  /**
+   * Los candados de anular un ticket, en el orden global, y lo que se leyó con ellos puestos. Lo comparten aprobar una anulación y la
+   * anulación de un administrador (que los toma antes de insertar su solicitud). `noVigente` arma el error si el ticket ya no está vigente
+   * (409 al aprobar, 422 `TICKET_NO_ANULABLE` al solicitar).
+   */
+  private async bloquearAnulacion(ticketId: string, noVigente: (estado: string) => ErrorApi): Promise<BloqueoAnulacion> {
     const s = this.contexto.sesion();
     // Spec 020 F2, T-4 (Q4): el pago en línea del ticket (si lo tiene), FOR UPDATE antes que la privada (orden de candados del pago en
     // línea): una confirmación o un reembolso del barrido en curso terminan primero. Con el rol `pasarela`, el único que lo escribe.
-    const pasarela = { empresaId: s.empresaId, privadaId: this.privadaId, autor: 'pasarela' as const };
-    const pago = await this.contexto.ejecutarAutorSistema(this.m, pasarela, () => this.pagos.paraAnular(this.m, sol.ticketId as string));
+    const pasarela = { empresaId: s.empresaId as string, privadaId: this.privadaId, autor: 'pasarela' as const };
+    const pago = await this.contexto.ejecutarAutorSistema(this.m, pasarela, () => this.pagos.paraAnular(this.m, ticketId));
     // Spec 008 (F-3): la privada FOR SHARE primero; la modalidad no cambia hasta que termine la anulación.
     await modalidadBloqueada(this.m, this.privadaId);
-    const ticket = await this.m.createQueryBuilder(Ticket, 't').setLock('pessimistic_write').where('t.id = :id', { id: sol.ticketId }).getOneOrFail();
-    if (ticket.estado !== 'vigente') throw new ErrorApi(409, 'TICKET_NO_VIGENTE', 'El ticket ya no está vigente.', { detalles: { estado: ticket.estado } });
+    const ticket = await this.m.createQueryBuilder(Ticket, 't').setLock('pessimistic_write').where('t.id = :id', { id: ticketId }).getOneOrFail();
+    if (ticket.estado !== 'vigente') throw noVigente(ticket.estado);
     await this.sinReembolso(ticket);
     const renglones = await this.m.find(TicketRenglon, { where: { ticketId: ticket.id } });
     const creados = await this.m.find(Tag, { where: { creadoPorTicketId: ticket.id } });
@@ -668,12 +803,17 @@ export class SolicitudesService {
     if (idsTags.length) await this.m.createQueryBuilder(Tag, 't').setLock('pessimistic_write').where('t.id IN (:...ids)', { ids: idsTags }).orderBy('t.id').getMany();
     // Spec 019 (review PR #72, B1): con la casa y los TAGs ya bloqueados; un reembolso que se confirmó mientras esperábamos ya se ve aquí.
     await this.sinReembolso(ticket);
+    return { ticket, cuota, casaId, pago, pasarela };
+  }
 
+  /** El efecto de anular, con los candados ya tomados (`bloquearAnulacion`) y los `regresos` calculados con ellos. */
+  private async aplicarAnulacion(sol: Solicitud, { ticket, cuota, casaId, pago, pasarela }: BloqueoAnulacion, regresos: RegresoDto[]): Promise<void> {
+    const s = this.contexto.sesion();
     const mes = (x: string | null): string | null => (x ? normalizarMes(x) : null);
     const motivoTag = `Se anuló el ticket ${ticket.folio}`;
     const quien = { usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId };
     const ahora = () => ({ actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    for (const r of await this.calcularRegresos(ticket)) {
+    for (const r of regresos) {
       const antes = await this.m.findOneByOrFail(Tag, { id: r.tagId });
       if (r.efecto === 'se_cancela') {
         // El TAG nuevo o el de la reposición que dio de alta este ticket (REQ-29); la fecha de baja la pone la base. Si era una
@@ -754,6 +894,22 @@ export class SolicitudesService {
       motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: this.contexto.sesion().usuarioId,
     });
   }
+}
+
+/** Lo que `prepararSuspension` bloqueó y calculó: el TAG o la casa, el sugerido de ese momento y el concepto del reembolso. */
+interface SuspensionPreparada {
+  b: SuspensionTagBloqueada | SuspensionCasaBloqueada;
+  sugerido: SugeridoPartido;
+  concepto: string;
+}
+
+/** Lo que `bloquearAnulacion` dejó bloqueado y leído: el ticket, la cuota de casa (si la cobró), la casa, el pago en línea y el contexto `pasarela`. */
+interface BloqueoAnulacion {
+  ticket: Ticket;
+  cuota: TicketRenglon | undefined;
+  casaId: string | null;
+  pago: Awaited<ReturnType<PagosDb['paraAnular']>>;
+  pasarela: { empresaId: string; privadaId: string; autor: 'pasarela' };
 }
 
 /** El sugerido del núcleo en la forma del contrato (sin los topes por cargo ni los tickets de caja, que son internos). */

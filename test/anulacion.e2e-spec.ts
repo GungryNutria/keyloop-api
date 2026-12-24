@@ -104,14 +104,13 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     expect((await solicitar('caja.sur', t.id, 'x')).status).toBe(404); // otra privada
   });
 
-  it('el administrador también solicita (y un supervisor lo autoriza); el cajero no autoriza ni lo suyo', async () => {
+  it('spec 035: la anulación del administrador nace aprobada y anula en el momento (antes quedaba pendiente y la aprobaba un supervisor); el cajero no autoriza ni lo suyo', async () => {
     const t = await cobrar('admin.demo', { titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }] }, 9000);
     const s = await solicitar('admin.demo', t.id, 'prueba');
-    expect(s.status).toBe(201);
-    expect((await e.api('admin.demo').get(`${V}/solicitudes?estado=pendiente`)).body.items.find((x: { id: string }) => x.id === s.body.solicitudId).autorizable).toBe(false); // la pidió él
-    expect((await aprobar('admin.demo', s.body.solicitudId)).body.codigo).toBe('AUTORIZADOR_INVALIDO');
+    expect([s.status, s.body.estado]).toEqual([201, 'aprobada']);
+    expect((await e.api('admin.demo').get(`${V}/tickets/${t.id}`)).body.estado).toBe('anulado');
     expect((await aprobar('caja2.norte', s.body.solicitudId)).status).toBe(403);
-    expect((await aprobar('super.norte', s.body.solicitudId)).status).toBe(200);
+    expect((await aprobar('super.norte', s.body.solicitudId)).body.codigo).toBe('SOLICITUD_RESUELTA');
   });
 
   it('AC-106: rechazar sin motivo se rechaza; con motivo queda rechazada y caja.norte ve el motivo; el ticket sigue vigente', async () => {

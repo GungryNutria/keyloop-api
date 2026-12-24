@@ -8,6 +8,8 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Gasto, Privada, Solicitud, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
+import { cancelarGastoAprobado } from './cancelacion';
 import { candadoCierreCompartido, diaCerrado } from './cierre-del-dia';
 import type { CancelacionSolicitadaDto, ConsultaGastosDto, CrearGastoDto, GastoDto, ListaGastosDto } from './gastos.dto';
 
@@ -98,15 +100,19 @@ export class GastosService {
   }
 
   /**
-   * Cancelar es siempre por solicitud (D-1, Q1), también para supervisor y administrador: el gasto sigue `registrado` hasta que
-   * otra persona la apruebe en `POST /solicitudes/:id/aprobar`. `registro_dinero_por` = quien registró el gasto, así que aplican
-   * `dos_personas` y "lo de un supervisor lo autoriza un administrador".
+   * Cancelar es siempre por solicitud (D-1, Q1): el gasto sigue `registrado` hasta que otra persona la apruebe en
+   * `POST /solicitudes/:id/aprobar`. `registro_dinero_por` = quien registró el gasto, así que aplican `dos_personas` y "lo de un
+   * supervisor lo autoriza un administrador". Spec 035: la solicitud de un administrador nace aprobada y cancela en el mismo momento.
    */
   async solicitarCancelacion(id: string, motivo: string | undefined): Promise<CancelacionSolicitadaDto> {
     const s = this.contexto.sesion();
     // FOR SHARE (review N-4): espera a una aprobación en curso del mismo gasto (FOR NO KEY UPDATE en `cancelarGastoAprobado`) y
     // después lo lee ya cancelado, en vez de crear una solicitud sobre un gasto que se está cancelando.
-    await this.m.query('SELECT id FROM gastos WHERE id = $1 AND privada_id = $2 FOR SHARE', [id, this.privadaId]);
+    // Spec 035: el administrador cancela en el mismo momento, así que toma de una vez el nivel que necesita (FOR NO KEY UPDATE): con
+    // FOR SHARE, dos clics tendrían cada uno el suyo y los dos esperarían el de arriba (deadlock 40P01, 500). El segundo espera, lo lee
+    // cancelado y recibe 422 `GASTO_NO_CANCELABLE`.
+    const automatica = autoaprueba(s.rol);
+    await this.m.query(`SELECT id FROM gastos WHERE id = $1 AND privada_id = $2 ${automatica ? 'FOR NO KEY UPDATE' : 'FOR SHARE'}`, [id, this.privadaId]);
     const gasto = await this.m.findOneBy(Gasto, { id, privadaId: this.privadaId });
     // El cajero no ve los gastos de otros (Q4): para él no existen.
     if (!gasto || (s.rol === 'cajero' && gasto.usuarioId !== s.usuarioId)) throw NO_ENCONTRADO();
@@ -114,6 +120,7 @@ export class GastosService {
     if (gasto.estado !== 'registrado') throw new ErrorApi(422, 'GASTO_NO_CANCELABLE', 'Ese gasto ya está cancelado.', { detalles: { estado: gasto.estado } });
     const pendiente = () => new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Ese gasto ya tiene una solicitud de cancelación pendiente.');
     if (await this.m.existsBy(Solicitud, { gastoId: id, tipo: 'gasto_cancelacion', estado: 'pendiente' })) throw pendiente();
+    if (automatica) return this.cancelarAlSolicitar(gasto, motivo.trim());
     let solicitudId: string;
     try {
       solicitudId = (await this.m.insert(Solicitud, {
@@ -129,7 +136,23 @@ export class GastosService {
       entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_cancelacion_gasto',
       despues: { gastoId: id, folio: gasto.folio, montoCentavos: gasto.montoCentavos }, motivo: motivo.trim(),
     });
-    return { solicitudId };
+    return { solicitudId, estado: 'pendiente' };
+  }
+
+  /** Spec 035: la cancelación de un administrador. El gasto ya está bloqueado FOR NO KEY UPDATE y leído `registrado`; la solicitud nace aprobada. */
+  private async cancelarAlSolicitar(gasto: Gasto, motivo: string): Promise<CancelacionSolicitadaDto> {
+    const s = this.contexto.sesion();
+    const solicitudId = (await this.m.insert(Solicitud, {
+      empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'gasto_cancelacion', ...resueltaAlNacer(s.usuarioId), gastoId: gasto.id, motivo,
+      solicitadaPor: s.usuarioId, registroDineroPor: gasto.usuarioId, creadoPor: s.usuarioId,
+    })).identifiers[0].id as string;
+    await this.bitacora.registrar({
+      entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_cancelacion_gasto',
+      despues: { gastoId: gasto.id, folio: gasto.folio, montoCentavos: gasto.montoCentavos }, motivo,
+    });
+    await cancelarGastoAprobado(this.m, this.bitacora, await this.m.findOneByOrFail(Solicitud, { id: solicitudId }), s.usuarioId);
+    await registrarAprobacionAutomatica(this.bitacora, { solicitudId, privadaId: this.privadaId, usuarioId: s.usuarioId, motivo, despues: { gastoId: gasto.id, folio: gasto.folio } });
+    return { solicitudId, estado: 'aprobada' };
   }
 
   private async armar(filas: Gasto[]): Promise<GastoDto[]> {
