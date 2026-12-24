@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import sharp from 'sharp';
-import { crearDs, escenarioHttp, textoPdf } from './arnes';
+import { crearDs, escenarioHttp, textoPdf, conDesde } from './arnes';
 import { conContexto } from '../src/db/contexto';
 import { Ticket } from '../src/db/entidades';
 
@@ -27,7 +27,7 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     const cuerpo = { metodo: 'efectivo', ...borrador };
     const previa = await e.api(usuario).post(`${V}/cobro/vista-previa`, cuerpo);
     expect([previa.status, previa.body.codigo]).toEqual([200, undefined]);
-    const r = await e.api(usuario).post(`${V}/tickets`, { ...cuerpo, totalEsperadoCentavos: previa.body.totalCentavos }).set('Idempotency-Key', `pdf-${++llave}`);
+    const r = await e.api(usuario).post(`${V}/tickets`, await conDesde(e.api(usuario), { ...cuerpo, totalEsperadoCentavos: previa.body.totalCentavos })).set('Idempotency-Key', `pdf-${++llave}`);
     expect(r.status).toBe(201);
     return r.body as { id: string; folio: number; totalCentavos: number };
   }

@@ -1,5 +1,5 @@
 import { conContexto } from '../src/db/contexto';
-import { crearDs, escenarioHttp } from './arnes';
+import { crearDs, escenarioHttp, conDesde } from './arnes';
 
 /** AC-33 (RNF-7): cada total se reconstruye al centavo con sus renglones y el pagado hasta de cada TAG es el último mes de sus tickets vigentes. */
 describe('cuadre de cuentas (AC-33, RNF-7)', () => {
@@ -13,7 +13,7 @@ describe('cuadre de cuentas (AC-33, RNF-7)', () => {
   afterAll(() => e.cerrar());
 
   const cobrar = async (borrador: object, total: number) => {
-    const r = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `cu-${++llave}`);
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `cu-${++llave}`);
     expect(r.status).toBe(201);
     return r.body as { id: string; folio: number };
   };

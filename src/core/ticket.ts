@@ -174,7 +174,8 @@ export function inicioAnualidad(pagadoHasta: Mes | Fecha | null, hoy: Fecha, dia
 
 const anterior = (tag: TagCobro): Mes | null => (tag.pagadoHasta === null ? null : normalizarMes(tag.pagadoHasta));
 
-function verificarCobrable(tag: TagCobro): void {
+/** Lanza si el núcleo no cobraría este TAG (cubierto por casa, cancelado o pendiente, sin cobro o visita). */
+export function verificarCobrable(tag: TagCobro): void {
   const id = { tagId: tag.tagId };
   if (tag.cubiertoPorCasa) {
     throw new ErrorNegocio('TAG_CUBIERTO_POR_CASA', 'Ese TAG lo cubre la cuota de su casa: se cobra la cuota de la casa, no el TAG.', id);

@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp, paginasPdf } from './arnes';
+import { escenarioHttp, paginasPdf, conDesde } from './arnes';
 
 /**
  * Spec 019 (PR-B) sobre el reporte de cierre 012: la fila "− Reembolsos" por método en DÍA/MTD/YTD (el Total la descuenta), los
@@ -25,9 +25,9 @@ describe('reporte de cierre con reembolsos (spec 019, PR-B)', () => {
 
   /** Cobra `meses` del TAG en efectivo, pide y aprueba su suspensión con reembolso, y mueve el ticket y el reembolso a `local`. */
   const suspenderConReembolso = async (titular: string, numero: string, meses: number, monto: number, metodo: string, local: string) => {
-    const t = await e.api('caja.norte').post(`${V}/tickets`, {
+    const t = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), {
       metodo: 'efectivo', totalEsperadoCentavos: 9_000 * meses, titularId: titular, renglones: [{ tagId: tag(numero), esquema: 'mensual', meses }],
-    }).set('Idempotency-Key', `rr-${++llave}`);
+    })).set('Idempotency-Key', `rr-${++llave}`);
     expect([t.status, t.body.codigo]).toEqual([201, undefined]);
     folios.push(t.body.folio);
     const s = await e.api('caja.norte').post(`${V}/tags/${tag(numero)}/solicitar-suspension`, { motivo: 'Se va' });

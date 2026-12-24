@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { entrar, escenarioHttp, textoPdf } from './arnes';
+import { entrar, escenarioHttp, textoPdf, conDesde } from './arnes';
 
 /**
  * Spec 006: descuento libre en el cobro (AC-2, AC-3, AC-7, AC-8; B-1 a B-7). El cobro con descuento siempre deja una
@@ -32,8 +32,8 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
 
   const api = (u: string) => (u === 'super2.norte' ? super2 : e.api(u));
   const previa = (u: string, borrador: object) => api(u).post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
-  const ticket = (u: string, borrador: object, total: number, key = `dl-${++llave}`) =>
-    api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', key);
+  const ticket = async (u: string, borrador: object, total: number, key = `dl-${++llave}`) =>
+    api(u).post(`${V}/tickets`, await conDesde(api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', key);
   const aprobar = (u: string, id: string) => api(u).post(`${V}/solicitudes/${id}/aprobar`, {});
   const rechazar = (u: string, id: string, m = 'no procede') => api(u).post(`${V}/solicitudes/${id}/rechazar`, { motivo: m });
   const conteo = async () => (await db.query("SELECT (SELECT count(*) FROM tickets)::int AS tickets, (SELECT count(*) FROM solicitudes WHERE tipo = 'descuento_libre')::int AS solicitudes")).rows[0];
@@ -109,7 +109,8 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
     const antes = await conteo();
     const cambio = await ticket('caja.norte', { ...jose, descuento: { alcance: 'total', montoCentavos: 1000, motivo } }, 9000);
     expect([cambio.status, cambio.body.codigo, cambio.body.detalles.vistaPrevia.totalCentavos]).toEqual([409, 'TOTAL_CAMBIO', 8000]);
-    const excede = await ticket('caja.norte', { ...jose, descuento: { alcance: 'total', montoCentavos: 9000, motivo } }, 1);
+    // La vista previa ya dijo DESCUENTO_EXCEDE: aquí el `desde` va a mano (10000004 sigue pagado hasta jul 2026).
+    const excede = await ticket('caja.norte', { ...jose, renglones: [{ ...jose.renglones[0], desde: '2026-08' }], descuento: { alcance: 'total', montoCentavos: 9000, motivo } }, 1);
     expect([excede.status, excede.body.codigo]).toEqual([422, 'DESCUENTO_EXCEDE']);
     expect(await conteo()).toEqual(antes);
     expect((await db.query('SELECT pagado_hasta::text AS p FROM tags WHERE id = $1', [tag('10000004')])).rows[0].p).toBe('2026-07-01');

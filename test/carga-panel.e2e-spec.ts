@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { conContexto } from '../src/db/contexto';
-import { crearDs, escenarioHttp } from './arnes';
+import { crearDs, escenarioHttp, conDesde } from './arnes';
 
 interface Fila {
   id: string;
@@ -123,7 +123,7 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
   it('AC-51: el resumen previo muestra 10000002 como alta; cada carga se guarda con fecha, usuario, filas y TAGs y se descarga igual que se generó', async () => {
     const anterior = await generar(); // sin 10000002 (SUSPENDER)
     const bytesAntes = await descargar('super.norte', anterior.id);
-    await e.api('caja.norte').post(`${V}/tickets`, { titularId: e.ids.titulares.maria, metodo: 'efectivo', totalEsperadoCentavos: 27000, renglones: [{ tagId: e.ids.tags['norte:10000002'], esquema: 'mensual', meses: 3 }] }).set('Idempotency-Key', 'cp-1');
+    await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { titularId: e.ids.titulares.maria, metodo: 'efectivo', totalEsperadoCentavos: 27000, renglones: [{ tagId: e.ids.tags['norte:10000002'], esquema: 'mensual', meses: 3 }] })).set('Idempotency-Key', 'cp-1');
 
     const previa = await e.api('super.norte').post(`${V}/cargas/vista-previa`);
     expect(previa.body.cargaAnteriorId).toBe(anterior.id);
@@ -141,9 +141,9 @@ describe('carga al panel (AC-49, AC-50, AC-51, AC-75, REQ-68 a REQ-71)', () => {
 
   it('AC-25 (003/REQ-27): tras una reposición, el TAG nuevo entra y el anterior sale con motivo REPOSICION y "reemplazado por"; la carga descargada lo refleja', async () => {
     const anterior = await generar(); // 10000002 ya pagado (AC-51)
-    const r = await e.api('caja.norte').post(`${V}/tickets`, {
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), {
       titularId: e.ids.titulares.maria, metodo: 'efectivo', totalEsperadoCentavos: 15000, renglones: [], extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000002'], numeroNuevo: '10000777' }] },
-    }).set('Idempotency-Key', 'cp-repo');
+    })).set('Idempotency-Key', 'cp-repo');
     expect(r.status).toBe(201);
 
     const previa = (await e.api('super.norte').post(`${V}/cargas/vista-previa`)).body;

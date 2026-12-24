@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp, textoPdf } from './arnes';
+import { escenarioHttp, textoPdf, conDesde } from './arnes';
 
 /**
  * Cobro por casa (spec 008: R-1 a R-8; AC-4 a AC-10). Hoy 2026-12-05 (`KEYLOOP_HOY`), gracia 1, día de inicio 1.
@@ -28,7 +28,7 @@ async function preparar(usuarios: string[]) {
   const desincronizados = async (): Promise<number> => (await db.query(SQL_DESINCRONIZADOS)).rows[0].n;
   const entran = async (): Promise<string[]> => (await e.api('super.norte').post(`${V}/cargas/vista-previa`)).body.entran.map((x: { numero: string }) => x.numero);
   const vistaPrevia = (u: string, borrador: object) => e.api(u).post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
-  const ticket = (u: string, borrador: object, total: number, llave: string) => e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', ...borrador, totalEsperadoCentavos: total }).set('Idempotency-Key', llave);
+  const ticket = async (u: string, borrador: object, total: number, llave: string) => e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', ...borrador, totalEsperadoCentavos: total })).set('Idempotency-Key', llave);
   const tarifaConCuota = async () => {
     const r = await e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
@@ -265,17 +265,22 @@ describe('cobro por casa: concurrencia (spec 008)', () => {
     expect(await x.pagadoCasa('UNO-B-204')).toBe('2027-01');
   });
 
-  it('dos titulares de la misma casa pagan a la vez: sin 500 (40P01), los dos cobran y la casa avanza dos meses', async () => {
+  it('dos titulares de la misma casa pagan a la vez (spec 036): sin 500 (40P01), una cobra y la otra, con la pantalla vieja, da 409 MESES_CAMBIARON; al reintentar con el mes nuevo la casa avanza dos meses', async () => {
     for (let i = 0; i < 4; i++) {
       const antes = (await x.pagadoCasa('UNO-B-204')) as string;
+      const [a, m] = antes.split('-').map(Number);
+      const mes = (n: number) => new Date(Date.UTC(a, m - 1 + n, 1)).toISOString().slice(0, 7);
       const rs = await Promise.all([
-        x.ticket('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1 } }, CUOTA, `carrera-ana-${i}`),
-        x.ticket('caja2.norte', { titularId: x.e.ids.titulares.jose, renglones: [], cuotaCasa: { meses: 1 } }, CUOTA, `carrera-jose-${i}`),
+        x.ticket('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1, desde: mes(1) } }, CUOTA, `carrera-ana-${i}`),
+        x.ticket('caja2.norte', { titularId: x.e.ids.titulares.jose, renglones: [], cuotaCasa: { meses: 1, desde: mes(1) } }, CUOTA, `carrera-jose-${i}`),
       ]);
       sinErrorDeServidor(rs);
-      expect([i, rs.map((r) => r.status)]).toEqual([i, [201, 201]]);
-      const [a, m] = antes.split('-').map(Number);
-      const esperado = new Date(Date.UTC(a, m - 1 + 2, 1)).toISOString().slice(0, 7);
+      expect([i, rs.map((r) => r.status).sort()]).toEqual([i, [201, 409]]);
+      const perdedora = rs.findIndex((r) => r.status === 409);
+      expect([i, rs[perdedora].body.codigo]).toEqual([i, 'MESES_CAMBIARON']);
+      const reintento = await x.ticket(perdedora === 0 ? 'caja.norte' : 'caja2.norte', { titularId: perdedora === 0 ? x.e.ids.titulares.ana : x.e.ids.titulares.jose, renglones: [], cuotaCasa: { meses: 1, desde: mes(2) } }, CUOTA, `carrera-reintento-${i}`);
+      expect([i, reintento.status]).toEqual([i, 201]);
+      const esperado = mes(2);
       expect([i, await x.pagadoCasa('UNO-B-204')]).toEqual([i, esperado]);
       expect([i, await x.desincronizados()]).toEqual([i, 0]);
     }
