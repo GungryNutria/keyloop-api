@@ -311,7 +311,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
     expect(tag).toMatchObject({ nombre: 'Titular Bueno', pagado_hasta: '2026-12-01' });
 
     // Se puede volver a cobrar y a generar la carga: el folio sigue donde iba.
-    const cobro = await e.api('caja.norte').post(`${V}/tickets`, { titularId: tag.titular_id, renglones: [{ tagId: tag.id, esquema: 'mensual', meses: 1 }], metodo: 'efectivo', totalEsperadoCentavos: 9000 }).set('Idempotency-Key', 'tras-limpieza');
+    const cobro = await e.api('caja.norte').post(`${V}/tickets`, { titularId: tag.titular_id, renglones: [{ tagId: tag.id, esquema: 'mensual', desde: '2027-01', meses: 1 }], metodo: 'efectivo', totalEsperadoCentavos: 9000 }).set('Idempotency-Key', 'tras-limpieza');
     expect([cobro.status, cobro.body.folio]).toEqual([201, 40249]);
     expect((await e.api('super.norte').post(`${V}/cargas`)).status).toBe(201);
 

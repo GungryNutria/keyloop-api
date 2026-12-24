@@ -105,6 +105,15 @@ describe('desde obligatorio al cobrar (spec 036 T1)', () => {
       expect([await tickets(e.ids.titulares.jardines), await pagado('10000010')]).toEqual([antes + 1, '2027-01']);
     });
 
+    it('una web vieja que reintenta la misma llave sin `desde` (su ticket sí se creó) recibe ese ticket, no 422 DESDE_REQUERIDO', async () => {
+      const conDesde = { titularId: e.ids.titulares.jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', desde: '2027-02', meses: 1 }] };
+      const primero = await cobrar('caja.norte', conDesde, 11500, 'web-vieja');
+      const sinDesde = await cobrar('caja.norte', { ...conDesde, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 1 }] }, 11500, 'web-vieja');
+      expect([primero.status, sinDesde.status, sinDesde.body.id]).toEqual([201, 201, primero.body.id]);
+      // Con otra llave sigue siendo obligatorio.
+      expect(resumen(await cobrar('caja.norte', { ...conDesde, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 1 }] }, 11500, 'web-vieja-2'))).toEqual([422, 'DESDE_REQUERIDO']);
+    });
+
     it('MES_YA_PAGADO ya no sale de la caja por `desde` (ni con un mes anterior ni con uno ya pagado)', async () => {
       for (const desde of ['2020-01', '2026-12', '2027-02']) {
         const r = await cobrar('caja.norte', borrador(desde), MES);

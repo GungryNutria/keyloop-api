@@ -25,10 +25,19 @@ async function preparar(usuarios: string[]) {
   const pagados = async (numeros: string[]): Promise<Record<string, string | null>> =>
     Object.fromEntries((await db.query("SELECT numero, to_char(pagado_hasta, 'YYYY-MM') AS p FROM tags WHERE privada_id = $1 AND numero = ANY ($2)", [e.ids.privadas.norte, numeros])).rows.map((f: { numero: string; p: string | null }) => [f.numero, f.p]));
   const pagadoCasa = async (clave: string): Promise<string | null> => (await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p FROM unidades WHERE clave = $1", [clave])).rows[0].p;
+  /** Spec 036: el `desde` que toca a la casa UNO-B-204 (el siguiente a lo pagado, o el periodo en curso, dic 2026); se lee antes de una carrera, nunca dentro. */
+  const siguienteDeLaCasa = async (): Promise<string> => {
+    const p = await pagadoCasa('UNO-B-204');
+    if (!p) return '2026-12';
+    const [a, m] = p.split('-').map(Number);
+    return new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 7);
+  };
   const desincronizados = async (): Promise<number> => (await db.query(SQL_DESINCRONIZADOS)).rows[0].n;
   const entran = async (): Promise<string[]> => (await e.api('super.norte').post(`${V}/cargas/vista-previa`)).body.entran.map((x: { numero: string }) => x.numero);
   const vistaPrevia = (u: string, borrador: object) => e.api(u).post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
   const ticket = async (u: string, borrador: object, total: number, llave: string) => e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', ...borrador, totalEsperadoCentavos: total })).set('Idempotency-Key', llave);
+  /** Sin `conDesde`: dentro de un `Promise.all` el borrador ya trae su `desde` (spec 036) y no hay una vista previa extra que cambie el momento de la carrera. */
+  const ticketExacto = (u: string, borrador: object, total: number, llave: string) => e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', ...borrador, totalEsperadoCentavos: total }).set('Idempotency-Key', llave);
   const tarifaConCuota = async () => {
     const r = await e.api('admin.demo').post(`${V}/tarifas`, {
       mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000,
@@ -37,7 +46,7 @@ async function preparar(usuarios: string[]) {
     expect([r.status, r.body.mensualUnidad]).toEqual([201, CUOTA]);
   };
   const modalidad = (m: string, u = 'admin.demo') => e.api(u).patch(`${V}/configuracion`, { modalidadCobro: m });
-  return { e, db, tag, unidad, pagados, pagadoCasa, desincronizados, entran, vistaPrevia, ticket, tarifaConCuota, modalidad };
+  return { e, db, tag, unidad, pagados, pagadoCasa, siguienteDeLaCasa, ticketExacto, desincronizados, entran, vistaPrevia, ticket, tarifaConCuota, modalidad };
 }
 
 describe('cobro por casa (spec 008)', () => {
@@ -271,8 +280,8 @@ describe('cobro por casa: concurrencia (spec 008)', () => {
       const [a, m] = antes.split('-').map(Number);
       const mes = (n: number) => new Date(Date.UTC(a, m - 1 + n, 1)).toISOString().slice(0, 7);
       const rs = await Promise.all([
-        x.ticket('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1, desde: mes(1) } }, CUOTA, `carrera-ana-${i}`),
-        x.ticket('caja2.norte', { titularId: x.e.ids.titulares.jose, renglones: [], cuotaCasa: { meses: 1, desde: mes(1) } }, CUOTA, `carrera-jose-${i}`),
+        x.ticketExacto('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1, desde: mes(1) } }, CUOTA, `carrera-ana-${i}`),
+        x.ticketExacto('caja2.norte', { titularId: x.e.ids.titulares.jose, renglones: [], cuotaCasa: { meses: 1, desde: mes(1) } }, CUOTA, `carrera-jose-${i}`),
       ]);
       sinErrorDeServidor(rs);
       expect([i, rs.map((r) => r.status).sort()]).toEqual([i, [201, 409]]);
@@ -293,9 +302,10 @@ describe('cobro por casa: concurrencia (spec 008)', () => {
       const cuerpo = tipo === 'proveedor'
         ? { tipo, celular: '8710000044', motivo: `Concurrencia ${i}` }
         : { tipo, unidadId: await x.unidad('UNO-B-204'), motivo: `Concurrencia ${i}` };
+      const desde = await x.siguienteDeLaCasa(); // spec 036: antes de la carrera, nunca dentro
       const rs = await Promise.all([
         x.e.api('admin.demo').post(`${V}/titulares/${x.e.ids.titulares.jose}/tipo`, cuerpo),
-        x.ticket('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1 } }, CUOTA, `carrera-conv-${i}`),
+        x.ticketExacto('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1, desde } }, CUOTA, `carrera-conv-${i}`),
       ]);
       sinErrorDeServidor(rs);
       expect([i, rs[0].status, rs[1].status]).toEqual([i, 200, 201]);
@@ -387,12 +397,15 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
   it('F-3: cambiar la modalidad mientras se cobra la casa: sin 500 (40P01) y nada queda desincronizado', async () => {
     let destino: 'por_unidad' | 'por_tag' = 'por_unidad';
     for (let i = 0; i < 6; i++) {
+      const desde = await x.siguienteDeLaCasa(); // spec 036: antes de la carrera, nunca dentro
       const rs = await Promise.all([
         x.modalidad(destino),
-        x.ticket('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1 } }, CUOTA, `f3-cuota-${i}`),
+        x.ticketExacto('caja.norte', { titularId: x.e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1, desde } }, CUOTA, `f3-cuota-${i}`),
       ]);
       expect([i, rs[0].status, rs[1].status >= 500]).toEqual([i, 200, false]);
-      expect([i, [201, 409, 422].includes(rs[1].status)]).toEqual([i, true]);
+      // Cobró (201), la modalidad cambió antes o durante (MODALIDAD_CAMBIO, CUOTA_CASA_NO_APLICA) o la casa se reinicializó (MESES_CAMBIARON); nunca DESDE_REQUERIDO.
+      const codigo = rs[1].status === 201 ? 'CREADO' : rs[1].body.codigo;
+      expect([i, ['CREADO', 'MODALIDAD_CAMBIO', 'CUOTA_CASA_NO_APLICA', 'MESES_CAMBIARON'].includes(codigo), codigo]).toEqual([i, true, codigo]);
       expect([i, await x.desincronizados()]).toEqual([i, 0]);
       destino = destino === 'por_unidad' ? 'por_tag' : 'por_unidad';
     }

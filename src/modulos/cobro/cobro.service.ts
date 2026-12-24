@@ -70,7 +70,7 @@ class TicketYaCreado extends Error {
 /**
  * Spec 036 (T1): al CREAR un ticket en la caja, el cliente dice a partir de qué mes cobra (`desde`) en cada mensualidad, anualidad y
  * cuota de la casa, para que el servidor lo compare con el mes que toca ya con los candados tomados (`verificarMesQueToca`). Sin él, una
- * caja con la pantalla vieja cobraría los meses siguientes con el mismo total. 422 `DESDE_REQUERIDO` antes de tomar candados; no escribe.
+ * caja con la pantalla vieja cobraría los meses siguientes con el mismo total. 422 `DESDE_REQUERIDO` después de buscar la llave de idempotencia (un reintento cuyo ticket sí se creó recibe ese ticket) y antes de tomar candados; no escribe.
  * Excepción: el TAG nuevo del alta (renglón con `tagIndiceAlta`) nace dentro de esta transacción y no tiene pagado hasta que otra caja
  * haya podido cobrar; su `desde` es opcional (por omisión, el periodo en curso) y, si viene, también se compara. La vista previa y el
  * ciclo escolar (lo protege `VIGENCIA_INVALIDA`) no lo exigen. El pago en línea no pasa por aquí (el sistema congela su borrador).
@@ -691,9 +691,9 @@ export class CobroService {
     if (!llave || llave.length > 100) throw invalido('Idempotency-Key', 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).');
     const autor = this.contexto.autor();
     verificarAutorDelMetodo(d, autor);
-    if (d.metodo !== 'en_linea') exigirDesde(d);
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
-    if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7)
+    if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7), también a una web vieja que reintenta sin `desde`
+    if (d.metodo !== 'en_linea') exigirDesde(d);
 
     let r: Resuelto;
     try {
