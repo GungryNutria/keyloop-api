@@ -41,6 +41,8 @@ describe('CobroService.crear: autor del cobro y método (spec 020 F2, T-1)', () 
     ['(c) en_linea con alta', { alta: { tags: [], vehiculos: [] } }],
     ['(d) en_linea con descuento', { descuento: { alcance: 'total', montoCentavos: 100, motivo: 'x' } }],
     ['(e) en_linea con ajuste', { ajuste: { montoCentavos: 100, motivo: 'x' } }],
+    ['(f) en_linea que reactiva un TAG (spec 036: el pago en línea nunca reactiva)', { renglones: [{ tagId: 'tag-1', esquema: 'mensual', meses: 1, reanudar: { motivo: 'x' } }] }],
+    ['(g) en_linea que reactiva la casa (spec 036)', { renglones: [], cuotaCasa: { meses: 1, reanudar: { motivo: 'x' } } }],
   ])('el sistema no cobra %s: truena antes de leer la base', async (_, d) => {
     const { enPasarela, findOneBy } = armar();
     await expect(enPasarela(d)).rejects.toThrow(SOLO_BORRADOR);

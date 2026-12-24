@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { In, IsNull, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
-import { ErrorApi } from '../../comun/error-api';
+import { CampoInvalido, ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
 import { AltaDelTicket, ServicioDeAlta, verificarAltasConServicio, verificarDescuentoSobreServicio } from '../../core/tag-nuevo-un-mes';
@@ -12,10 +12,10 @@ import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { sinCobroDeTipo } from '../../core/precios';
 import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
-import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
+import { estadoConReanudacion, reanudadoVigente, reanudaAlCobrar, type ReanudaAlCobrar, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
-import { puedeSolicitar } from '../../core/matriz';
-import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
+import { puede, puedeSolicitar } from '../../core/matriz';
+import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, inicioAnualidad, RenglonCobro, TagCobro, TicketCalculado, verificarCobrable } from '../../core/ticket';
 import type { Metodo, TipoTitular } from '../../core/tipos';
 import { type Autor, ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -27,8 +27,9 @@ import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from '../
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
 import type { CrearTitularDto } from '../titulares/titulares.dto';
+import { mesLargo } from './pdf/ticket-imprimible';
 import type {
-  AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
+  AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, ReanudaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
 } from './cobro.dto';
 import { TicketsService } from './tickets.service';
 
@@ -55,13 +56,62 @@ function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
     if (d.cargoServicioCentavos) throw new Error('La caja no cobra el cargo por servicio en línea.');
     return;
   }
-  if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste) {
-    throw new Error('El sistema solo cobra en línea el borrador congelado, sin alta, extras, descuento ni ajuste.');
+  if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste || d.renglones.some((r) => r.reanudar) || d.cuotaCasa?.reanudar) {
+    throw new Error('El sistema solo cobra en línea el borrador congelado, sin alta, extras, descuento, ajuste ni reanudar (el pago en línea nunca reactiva).');
   }
+}
+
+/** Un ticket con la misma llave de idempotencia ya existe (lo creó una petición hermana que terminó mientras esta esperaba los candados). */
+class TicketYaCreado extends Error {
+  constructor(readonly ticketId: string) {
+    super('Ya existe un ticket con esa llave de idempotencia.');
+  }
+}
+
+/**
+ * Spec 036 (T1): al CREAR un ticket en la caja, el cliente dice a partir de qué mes cobra (`desde`) en cada mensualidad, anualidad y
+ * cuota de la casa, para que el servidor lo compare con el mes que toca ya con los candados tomados (`verificarMesQueToca`). Sin él, una
+ * caja con la pantalla vieja cobraría los meses siguientes con el mismo total. 422 `DESDE_REQUERIDO` después de buscar la llave de idempotencia (un reintento cuyo ticket sí se creó recibe ese ticket) y antes de tomar candados; no escribe.
+ * Excepción: el TAG nuevo del alta (renglón con `tagIndiceAlta`) nace dentro de esta transacción y no tiene pagado hasta que otra caja
+ * haya podido cobrar; su `desde` es opcional (por omisión, el periodo en curso) y, si viene, también se compara. La vista previa y el
+ * ciclo escolar (lo protege `VIGENCIA_INVALIDA`) no lo exigen. El pago en línea no pasa por aquí (el sistema congela su borrador).
+ */
+function exigirDesde(d: TicketACrear): void {
+  const campos: CampoInvalido[] = [];
+  for (const [i, r] of d.renglones.entries()) {
+    if ((r.esquema === 'mensual' || r.esquema === 'anual') && r.tagId !== undefined && !r.desde) {
+      campos.push({ campo: `renglones.${i}.desde`, codigo: 'requerido', mensaje: 'Falta el mes desde el que se cobra.' });
+    }
+  }
+  if (d.cuotaCasa && !d.cuotaCasa.desde) campos.push({ campo: 'cuotaCasa.desde', codigo: 'requerido', mensaje: 'Falta el mes desde el que se cobra.' });
+  if (campos.length > 0) throw new ErrorApi(422, 'DESDE_REQUERIDO', 'Recarga la página para cobrar.', { campos });
+}
+
+/**
+ * Spec 036 (T1): el `desde` que mandó la caja contra el mes que toca (con los candados tomados y la fila releída). Cualquier diferencia,
+ * atrasado (otra caja ya cobró ese mes) o adelantado, es 409 `MESES_CAMBIARON` y no queda ticket: en la caja ya no sale `MES_YA_PAGADO`
+ * por `desde` (sigue saliendo del núcleo en el pago en línea).
+ */
+function verificarMesQueToca(esperado: Mes, recibido: string, quien: Record<string, unknown>): void {
+  if (normalizarMes(recibido) === esperado) return;
+  throw new ErrorApi(409, 'MESES_CAMBIARON', 'Los meses por cobrar cambiaron. Este cobro no se hizo.', {
+    detalles: { ...quien, esperado, recibido },
+  });
 }
 
 const NUMERO_TAG = /^\d{8}$/;
 const conNumero = (n: string | undefined): boolean => NUMERO_TAG.test(n ?? '');
+
+/** Spec 036: un TAG o una casa que el ticket reactiva (`id` es el tagId o el unidadId; `etiqueta`, el número o la clave). */
+interface Reanudacion {
+  id: string;
+  etiqueta: string;
+  motivo: string;
+  reanuda: ReanudaAlCobrar;
+}
+
+const reanudaDto = (x: Reanudacion | null | undefined): ReanudaDto | null => (x ? { desde: x.reanuda.desde, pagadoHasta: x.reanuda.pagadoHasta, adeudoPrevio: x.reanuda.adeudoPrevio } : null);
+const ES_SERVICIO = (t: string): boolean => t === 'mensual' || t === 'anual' || t === 'ciclo';
 
 interface Reposicion {
   anterior: Tag;
@@ -89,6 +139,12 @@ interface Resuelto {
   vencibles: CuentaVencible[];
   /** Spec 032: el TAG de cada posición de `alta.tags` (sin número válido en la vista previa: `null`), con su referencia en `tags`. */
   altas: { ref: string; indice: number; numero: string | null }[];
+  /** Spec 036: los TAGs suspendidos que el ticket reactiva; sus renglones se calculan con el pagado hasta recalculado. */
+  reanudaciones: Reanudacion[];
+  /** Spec 036: la casa suspendida que la cuota reactiva. */
+  reanudaCasa: Reanudacion | null;
+  /** Spec 036: H, el periodo en curso. */
+  periodo: Mes;
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -146,6 +202,16 @@ export class CobroService {
     };
   }
 
+  /** Si el núcleo cobraría este TAG (no cubierto por casa, activo y con cobro); si no, él lo reporta con su código. */
+  private cobrable(tag: TagCobro): boolean {
+    try {
+      verificarCobrable(tag);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private cobro(t: Tag, tipo: TipoTitular, cubierto = false): TagCobro {
     return { tagId: t.id, titularId: t.titularId, tipoTitular: tipo, pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, estadoAdmin: t.estadoAdmin as TagCobro['estadoAdmin'], ...(cubierto ? { cubiertoPorCasa: true } : {}) };
   }
@@ -157,30 +223,48 @@ export class CobroService {
 
   // --- propuesta (D-2, D-8, REQ-60, REQ-96) ---
 
-  async propuesta(titularId: string): Promise<PropuestaDto> {
+  async propuesta(titularId: string, reanudar: { reanudarTagId?: string; reanudarCasa?: boolean } = {}): Promise<PropuestaDto> {
+    if (reanudar.reanudarTagId && reanudar.reanudarCasa) throw invalido('reanudarCasa', 'Indica solo uno: reanudarTagId o reanudarCasa.');
     const titular = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
     if (!titular) throw NO_ENCONTRADO();
     const { ctx, modalidad } = await this.contextoCobro();
     const tags = await this.m.find(Tag, { where: { titularId }, order: { numero: 'ASC' } });
     const ciclos = await this.m.find(CicloEscolar, { where: { privadaId: this.privadaId, retiradoEn: IsNull() } });
     const tipo = titular.tipo as TipoTitular;
+    const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
     // Spec 008 (R-5): en cobro por casa, los TAGs que cubre la casa no se proponen por TAG; se propone la cuota de la casa.
     const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));
-    // Spec 019: un TAG suspendido (o cubierto por una casa suspendida, que se le espeja) no se propone.
-    const suspendidos = new Set(tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio)).map((t) => t.id));
-    const items = proponerCobro(
-      tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id)).map((t) => ({ ...this.cobro(t, tipo), numero: t.numero })),
-      { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar },
+    // Spec 036: el TAG que se reactiva al cobrar (aún suspendido y cobrable). Si ya no lo está, el parámetro se ignora.
+    if (reanudar.reanudarTagId && !tags.some((t) => t.id === reanudar.reanudarTagId)) throw NO_ENCONTRADO();
+    const aReanudar = tags.find((t) => t.id === reanudar.reanudarTagId && t.suspendidoDesde !== null && !cubiertos.has(t.id) && this.cobrable(this.cobro(t, tipo)));
+    const reanudaTag = aReanudar ? reanudaAlCobrar(aReanudar.pagadoHasta, aReanudar.suspendidoDesde as string, mesHoy) : null;
+    const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
+      ? await this.m.findOneBy(Unidad, { id: titular.unidadId, privadaId: this.privadaId })
+      : null;
+    const reanudaCasa = reanudar.reanudarCasa && unidad?.suspendidaDesde ? reanudaAlCobrar(unidad.pagadoHasta, unidad.suspendidaDesde, mesHoy) : null;
+    // Spec 019: un TAG suspendido (o cubierto por una casa suspendida, que se le espeja) no se propone; el que se reactiva sí, y no repite su aviso.
+    const suspendidos = new Set(
+      tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio) && t.id !== aReanudar?.id && !(reanudaCasa && cubiertos.has(t.id))).map((t) => t.id),
     );
+    const paraPropuesta = (t: Tag) => ({ ...this.cobro(t, tipo), numero: t.numero, ...(t.id === aReanudar?.id && reanudaTag ? { pagadoHasta: reanudaTag.pagadoHastaRecalculado } : {}) });
+    const contextoProp = { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar };
+    let items = proponerCobro(tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id)).map(paraPropuesta), contextoProp);
+    if (reanudaTag || reanudaCasa) {
+      // Spec 036: lo que se reactiva más solo lo que el titular debe (sin el "todos si nadie debe" de la propuesta normal).
+      const debe = (e: string) => e === 'MOROSO' || e === 'SUSPENDER' || e === 'SIN_PAGO';
+      items = items.filter((i) => i.tagId === aReanudar?.id || debe(i.estado));
+      if (aReanudar && !items.some((i) => i.tagId === aReanudar.id)) {
+        items = [...items, ...proponerCobro([paraPropuesta(aReanudar)], contextoProp)].sort((a, b) => a.numero.localeCompare(b.numero));
+      }
+    }
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
       const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : suspendidos.has(t.id) ? 'SUSPENDIDO'
         : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
       return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
     });
-    const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
-      ? await this.m.findOneBy(Unidad, { id: titular.unidadId, privadaId: this.privadaId })
-      : null;
-    const cuota = unidad && !suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio) ? proponerCuotaCasa(unidad.pagadoHasta, ctx) : null;
+    const casaSuspendida = !!unidad && suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio);
+    const pagadoCasa = reanudaCasa ? reanudaCasa.pagadoHastaRecalculado : unidad?.pagadoHasta ?? null;
+    const cuota = unidad && (reanudaCasa || !casaSuspendida) ? proponerCuotaCasa(pagadoCasa, ctx) : null;
     return {
       titularId,
       nombre: titular.nombre,
@@ -188,30 +272,36 @@ export class CobroService {
       ...(unidad && cuota
         ? {
             cuotaCasa: {
-              unidadId: unidad.id, clave: unidad.clave, pagadoHasta: unidad.pagadoHasta ? normalizarMes(unidad.pagadoHasta) : null,
-              estadoActual: estadoConReanudacion(cuota.estado, reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio)),
-              suspensionActual: suspensionConReanudacion(
-                suspension({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
-                reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio),
-              ),
+              unidadId: unidad.id, clave: unidad.clave, pagadoHasta: pagadoCasa ? normalizarMes(pagadoCasa) : null,
+              estadoActual: reanudaCasa ? cuota.estado : estadoConReanudacion(cuota.estado, reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio)),
+              suspensionActual: reanudaCasa
+                ? suspension({ pagadoHasta: pagadoCasa, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar })
+                : suspensionConReanudacion(
+                  suspension({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+                  reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio),
+                ),
               desdeMes: cuota.desde, meses: cuota.meses, precioUnitarioCentavos: ctx.tarifa.mensualUnidad ?? 0,
               tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, unidad.id),
+              reanuda: reanudaCasa ? { desde: reanudaCasa.desde, pagadoHasta: reanudaCasa.pagadoHasta, adeudoPrevio: reanudaCasa.adeudoPrevio } : null,
             },
           }
         : {}),
       renglones: items.map((i) => {
         const tag = tags.find((t) => t.id === i.tagId) as Tag;
-        const a = tipo === 'residente' ? proponerAnualidad(this.cobro(tag, tipo), ctx.hoy, ctx.diaInicio) : null;
-        // Spec 019: un TAG recién reanudado (pasado el corte) no sale como SUSPENDER.
-        const reanudado = reanudadoVigente(tag.reanudadoPeriodo, tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
+        const esReanudado = tag.id === aReanudar?.id && reanudaTag !== null;
+        const base = esReanudado ? { ...this.cobro(tag, tipo), pagadoHasta: (reanudaTag as NonNullable<typeof reanudaTag>).pagadoHastaRecalculado } : this.cobro(tag, tipo);
+        const a = tipo === 'residente' ? proponerAnualidad(base, ctx.hoy, ctx.diaInicio) : null;
+        // Spec 019: un TAG recién reanudado (pasado el corte) no sale como SUSPENDER. Spec 036: el que se reactiva al cobrar se calcula como si no estuviera suspendido.
+        const reanudado = !esReanudado && reanudadoVigente(tag.reanudadoPeriodo, tag.pagadoHasta, ctx.hoy, ctx.diaInicio);
         return {
           tagId: i.tagId, numero: i.numero, estadoActual: estadoConReanudacion(i.estado, reanudado),
           suspensionActual: suspensionConReanudacion(
-            suspension({ pagadoHasta: tag.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+            suspension({ pagadoHasta: base.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
             reanudado,
           ),
           esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
           vigenteHastaSugerida: i.vigenteHastaSugerida, rango: i.rango, anualidad: a ? { vencidas: a.vencidas, desde: a.anual.desde, hasta: a.anual.hasta } : null,
+          reanuda: esReanudado ? { desde: (reanudaTag as NonNullable<typeof reanudaTag>).desde, pagadoHasta: (reanudaTag as NonNullable<typeof reanudaTag>).pagadoHasta, adeudoPrevio: (reanudaTag as NonNullable<typeof reanudaTag>).adeudoPrevio } : null,
         };
       }),
     };
@@ -237,13 +327,17 @@ export class CobroService {
     return unidad ? { unidad, tags: await tagsCubiertos(this.m, this.privadaId, [unidadId]) } : null;
   }
 
-  private async resolver(d: BorradorACobrar, real: boolean): Promise<Resuelto> {
+  private async resolver(d: BorradorACobrar, real: boolean, llave?: string): Promise<Resuelto> {
+    // Spec 036 (T1): solo el ticket de la caja compara `desde` (el borrador congelado del pago en línea y la vista previa no).
+    const caja = real && d.metodo !== 'en_linea';
     if (d.requiereFactura) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Las facturas llegan en una fase posterior.');
     if (d.descuento && !puedeSolicitar('descuento.libre', this.contexto.sesion().rol)) {
       throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
     }
     if ((d.titularId ? 1 : 0) + (d.alta?.titular ? 1 : 0) !== 1) throw invalido('titularId', 'Indica el titular existente o `alta.titular`, no los dos ni ninguno.');
+    this.validarReanudar(d);
     const { ctx, tarifaId, modalidad } = await this.contextoCobro();
+    const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
     const alta = d.alta ?? { tags: [], vehiculos: [] };
     const reposDto = d.extras?.reposicion ?? [];
 
@@ -296,6 +390,12 @@ export class CobroService {
       [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))],
       altasDeExistente > 0 ? (d.titularId as string) : null,
     );
+    // Spec 036 (T1): el reintento de una petición cuya respuesta se perdió puede llegar mientras la original aún tenía los candados. Con
+    // ellos ya tomados se busca otra vez la llave: si la original terminó, se devuelve su ticket (no un 409 porque los meses ya cambiaron).
+    if (llave) {
+      const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
+      if (previo) throw new TicketYaCreado(previo.id);
+    }
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -347,6 +447,21 @@ export class CobroService {
       }
     });
 
+    // 3a. Spec 036: los TAGs suspendidos que este ticket reactiva se calculan con el pagado hasta recalculado (`pagadoHastaAlReanudar`), leído con
+    // los candados puestos. Si otra caja ya lo reactivó, 409 `YA_REANUDADO` (antes que cualquier otro error). Un TAG que el núcleo no cobra
+    // (cancelado, cubierto por su casa, sin cobro) conserva su código de siempre.
+    const reanudaciones = new Map<string, Reanudacion>();
+    for (const r of d.renglones) {
+      if (!r.reanudar || !r.tagId || reanudaciones.has(r.tagId)) continue;
+      const t = existentes.find((x) => x.id === r.tagId) as Tag;
+      const entrada = tags.get(t.id) as { numero: string | null; tag: TagCobro };
+      if (!this.cobrable(entrada.tag)) continue;
+      if (!t.suspendidoDesde) throw new ErrorApi(409, 'YA_REANUDADO', `El TAG ${t.numero} ya se había reactivado. Este cobro no se hizo.`, { detalles: { tagId: t.id, numero: t.numero } });
+      const reanuda = reanudaAlCobrar(t.pagadoHasta, t.suspendidoDesde, mesHoy);
+      tags.set(t.id, { ...entrada, tag: { ...entrada.tag, pagadoHasta: reanuda.pagadoHastaRecalculado } });
+      reanudaciones.set(t.id, { id: t.id, etiqueta: t.numero, motivo: (r.reanudar.motivo ?? '').trim(), reanuda });
+    }
+
     // 3b. Spec 019: un TAG suspendido no se cobra ni se repone hasta reanudarlo (422 `TAG_SUSPENDIDO`; si lo cubre su casa,
     // `CASA_SUSPENDIDA`). No se reanuda solo.
     const suspendido = (tagId: string | null | undefined): void => {
@@ -355,19 +470,24 @@ export class CobroService {
       if (tags.get(t.id)?.tag.cubiertoPorCasa) throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { tagId: t.id } });
       throw new ErrorApi(422, 'TAG_SUSPENDIDO', `El TAG ${t.numero} está suspendido: reanúdalo antes de cobrarlo.`, { detalles: { tagId: t.id } });
     };
-    for (const r of d.renglones) suspendido(r.tagId);
+    for (const r of d.renglones) if (!(r.tagId && reanudaciones.has(r.tagId))) suspendido(r.tagId);
     for (const r of reposDto) suspendido(r.tagAnteriorId);
-    if (d.cuotaCasa && casa && suspendidoVigente(casa.unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio)) {
+    if (d.cuotaCasa && !d.cuotaCasa.reanudar && casa && suspendidoVigente(casa.unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio)) {
       throw new ErrorApi(422, 'CASA_SUSPENDIDA', 'La casa está suspendida: reanúdala antes de cobrar.', { detalles: { unidadId: casa.unidad.id } });
     }
 
     // 4. Renglones.
-    const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
     const renglones: RenglonCobro[] = d.renglones.map((r, i) => {
       const ref = r.tagId ?? (r.tagIndiceAlta !== undefined ? refAlta(r.tagIndiceAlta) : null);
       const entrada = ref ? tags.get(ref) : undefined;
       if (!entrada) throw invalido(`renglones.${i}.tagId`, 'Indica un TAG existente (`tagId`) o uno del alta (`tagIndiceAlta`).');
       const tag = entrada.tag;
+      // Spec 036 (T1): en la caja, `desde` se compara con el mes que toca (no se congela: la anualidad conserva la revisión de meses
+      // vencidos). Un TAG que no se puede cobrar lo reporta el núcleo con su código, no este.
+      if (caja && r.esquema !== 'ciclo' && r.desde !== undefined && this.cobrable(tag)) {
+        const sigue = tag.pagadoHasta ? siguienteMes(normalizarMes(tag.pagadoHasta)) : mesHoy;
+        verificarMesQueToca(r.esquema === 'anual' ? inicioAnualidad(tag.pagadoHasta, ctx.hoy, ctx.diaInicio) : sigue, r.desde, r.tagId ? { tagId: r.tagId } : { tagIndiceAlta: r.tagIndiceAlta });
+      }
       // Spec 025, T-2 (B1): el inicio congelado de la anualidad solo lo trae el borrador de un pago en línea; la caja no lo fija.
       if (r.esquema === 'anual') return d.metodo === 'en_linea' && r.desde ? { esquema: 'anual', tag, desde: r.desde } : { esquema: 'anual', tag };
       if (r.esquema === 'ciclo') return { esquema: 'ciclo', tag, vigenteHasta: r.vigenteHasta ?? '', cicloId: r.cicloId };
@@ -378,12 +498,19 @@ export class CobroService {
 
     // 4b. Spec 008 (R-4): la cuota de la casa, consecutiva a lo pagado por la casa; P-6: una casa sin pagos no compra TAGs sin cuota.
     let cuota: CuotaCasa | undefined;
+    let reanudaCasa: Reanudacion | null = null;
     if (d.cuotaCasa) {
       if (!casa) throw new ErrorApi(422, 'CUOTA_CASA_NO_APLICA', 'La cuota de la casa solo se cobra a un residente con casa en una privada que cobra por casa.');
-      const p = casa.unidad.pagadoHasta;
+      // Spec 036: la casa suspendida que la cuota reactiva se calcula con su pagado hasta recalculado (YA_REANUDADO si otra caja ya la reactivó).
+      if (d.cuotaCasa.reanudar) {
+        if (!casa.unidad.suspendidaDesde) throw new ErrorApi(409, 'YA_REANUDADO', `La casa ${casa.unidad.clave} ya se había reactivado. Este cobro no se hizo.`, { detalles: { unidadId: casa.unidad.id, clave: casa.unidad.clave } });
+        reanudaCasa = { id: casa.unidad.id, etiqueta: casa.unidad.clave, motivo: d.cuotaCasa.reanudar.motivo.trim(), reanuda: reanudaAlCobrar(casa.unidad.pagadoHasta, casa.unidad.suspendidaDesde, mesHoy) };
+      }
+      const p = reanudaCasa ? reanudaCasa.reanuda.pagadoHastaRecalculado : casa.unidad.pagadoHasta;
+      if (caja && d.cuotaCasa.desde !== undefined) verificarMesQueToca(p ? siguienteMes(normalizarMes(p)) : mesHoy, d.cuotaCasa.desde, { unidadId: casa.unidad.id });
       cuota = { casa: { unidadId: casa.unidad.id, pagadoHasta: p }, desde: d.cuotaCasa.desde ?? (p ? siguienteMes(normalizarMes(p)) : mesHoy), meses: d.cuotaCasa.meses };
     }
-    if (casa) verificarCuotaInicial(casa.unidad.pagadoHasta, alta.tags.length, cuota?.meses ?? 0, casa.unidad.id);
+    if (casa) verificarCuotaInicial(cuota?.casa.pagadoHasta ?? casa.unidad.pagadoHasta, alta.tags.length, cuota?.meses ?? 0, casa.unidad.id);
 
     // 5. Extras, reposiciones, descuento libre y ajuste.
     const extras: Extra[] = [];
@@ -415,10 +542,80 @@ export class CobroService {
       ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
-    const reanudados = new Map(existentes.map((t) => [t.id, t.reanudadoPeriodo]));
+    // Spec 036: el TAG que el ticket reactiva se mide como si no estuviera suspendido (sin `reanudado_periodo` heredado).
+    const reanudados = new Map(existentes.map((t) => [t.id, reanudaciones.has(t.id) ? null : t.reanudadoPeriodo]));
     const vencibles = altasDeExistente > 0 ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
     const altas = alta.tags.map((x, i) => ({ ref: refAlta(i), indice: i, numero: conNumero(x.numero) ? x.numero : null }));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy };
+  }
+
+  /**
+   * Spec 036: lo que se puede revisar sin tocar la base: `reanudar` solo en un TAG existente (no en uno del alta), nunca en el pago en línea,
+   * con motivo (422 `MOTIVO_REQUERIDO`) y con el permiso `tag.reanudar` (403).
+   */
+  private validarReanudar(d: BorradorACobrar): void {
+    const pedidos = [...d.renglones.map((r, i) => ({ campo: `renglones.${i}.reanudar`, r: r.reanudar, nuevo: r.tagId === undefined })), ...(d.cuotaCasa?.reanudar ? [{ campo: 'cuotaCasa.reanudar', r: d.cuotaCasa.reanudar, nuevo: false }] : [])].filter((x) => x.r);
+    if (pedidos.length === 0) return;
+    for (const x of pedidos) {
+      if (d.metodo === 'en_linea') throw invalido(x.campo, 'El pago en línea no reactiva.');
+      if (x.nuevo) throw invalido(x.campo, 'Solo se reactiva un TAG que ya existe.');
+    }
+    if (pedidos.some((x) => !(x.r as { motivo?: string }).motivo?.trim())) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'Reanudar necesita un motivo.');
+    if (!puede('tag.reanudar', this.contexto.sesion().rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
+  }
+
+  /**
+   * Spec 036 (REANUDAR_EN_CERO): un descuento que deja en $0 el mes (o el ciclo, o la cuota) que reactiva sería reactivar gratis. Se
+   * mide antes de que el núcleo aplique el descuento (si no, `DESCUENTO_EXCEDE` lo taparía): por TAG, descuento ≥ su servicio; del total,
+   * descuento ≥ todo el servicio. `maximoCentavos` es ese servicio − 1.
+   */
+  private verificarReanudarEnCero(r: Resuelto): void {
+    const x = r.borrador.descuento;
+    if (!x || (r.reanudaciones.length === 0 && !r.reanudaCasa)) return;
+    const sin = this.calcular(r, { ...r.borrador, descuento: undefined });
+    const servicioDe = (f: (l: TicketCalculado['renglones'][number]) => boolean): number => sin.renglones.filter(f).reduce((a, l) => a + l.importeCentavos, 0);
+    const servicioTotal = servicioDe((l) => ES_SERVICIO(l.tipo) || l.tipo === 'cuota_unidad');
+    const enCero = (nombre: string, quien: { tagId: string } | { unidadId: string }, servicio: number): never => {
+      throw new ErrorApi(422, 'REANUDAR_EN_CERO', `El descuento deja en $0.00 ${nombre} y así no se puede reactivar. Baja el descuento.`, { detalles: { ...quien, maximoCentavos: Math.max(0, servicio - 1) } });
+    };
+    // Descuento del total: se come todo el servicio del ticket; se nombra el primero que se reactiva. Por TAG: el de ese TAG.
+    if (x.alcance === 'total' && servicioTotal > 0 && x.centavos >= servicioTotal) {
+      const q = r.reanudaciones[0];
+      if (q) enCero(`${sin.renglones.some((l) => l.tagId === q.id && l.tipo === 'ciclo') ? 'el ciclo' : 'el mes'} del TAG ${q.etiqueta}`, { tagId: q.id }, servicioTotal);
+      const c = r.reanudaCasa as Reanudacion;
+      enCero(`la cuota de la casa ${c.etiqueta}`, { unidadId: c.id }, servicioTotal);
+    }
+    if (x.alcance === 'tags') {
+      for (const q of r.reanudaciones) {
+        const servicio = servicioDe((l) => l.tagId === q.id && ES_SERVICIO(l.tipo));
+        const descuento = x.porTag.filter((t) => t.tagId === q.id).reduce((a, t) => a + t.centavos, 0);
+        if (servicio > 0 && descuento >= servicio) enCero(`${sin.renglones.some((l) => l.tagId === q.id && l.tipo === 'ciclo') ? 'el ciclo' : 'el mes'} del TAG ${q.etiqueta}`, { tagId: q.id }, servicio);
+      }
+    }
+  }
+
+  /**
+   * Spec 036: las columnas del renglón que guardan lo que el cobro reactivó (`suspendido_desde_anterior`, `pagado_hasta_suspendido`; las lee la
+   * anulación). Van en el primer renglón de servicio del TAG, o en la cuota de la casa.
+   */
+  private columnasReanudo(l: TicketCalculado['renglones'][number], r: Resuelto, calc: TicketCalculado): { suspendidoDesdeAnterior?: string; pagadoHastaSuspendido?: string | null } {
+    const q = l.tipo === 'cuota_unidad' ? r.reanudaCasa : l.tagId && ES_SERVICIO(l.tipo) ? r.reanudaciones.find((x) => x.id === l.tagId) : undefined;
+    if (!q) return {};
+    if (l.tipo !== 'cuota_unidad' && calc.renglones.find((x) => x.tagId === l.tagId && ES_SERVICIO(x.tipo)) !== l) return {};
+    return { suspendidoDesdeAnterior: primerDia(q.reanuda.desde), pagadoHastaSuspendido: q.reanuda.pagadoHasta ? primerDia(q.reanuda.pagadoHasta) : null };
+  }
+
+  /** Spec 036 (REANUDAR_SIN_MES): reactivar exige que el ticket pague hasta el periodo en curso (no sirve un pago parcial del adeudo). */
+  private verificarReanudarConMes(calc: TicketCalculado, r: Resuelto): void {
+    for (const q of r.reanudaciones) {
+      const t = calc.tags.find((x) => x.tagId === q.id);
+      if (!t || t.pagadoHastaNuevo < r.periodo) {
+        throw new ErrorApi(422, 'REANUDAR_SIN_MES', `Para reactivar el TAG ${q.etiqueta}, el ticket tiene que pagar hasta ${mesLargo(r.periodo)}.`, { detalles: { tagId: q.id, periodo: r.periodo } });
+      }
+    }
+    if (r.reanudaCasa && !(calc.casa && calc.casa.pagadoHastaNuevo >= r.periodo)) {
+      throw new ErrorApi(422, 'REANUDAR_SIN_MES', `Para reactivar la casa ${r.reanudaCasa.etiqueta}, el ticket tiene que pagar hasta ${mesLargo(r.periodo)}.`, { detalles: { unidadId: r.reanudaCasa.id, periodo: r.periodo } });
+    }
   }
 
   /**
@@ -550,6 +747,7 @@ export class CobroService {
         suspensionNueva: suspension(this.entradaEstado(t.pagadoHastaNuevo, r)),
         pagadoHastaAnterior: t.pagadoHastaAnterior,
         pagadoHastaNuevo: t.pagadoHastaNuevo,
+        reanuda: reanudaDto(r.reanudaciones.find((x) => x.id === t.tagId)),
       })),
       subtotalCentavos: calc.subtotalCentavos,
       ajusteCentavos: calc.ajusteCentavos,
@@ -575,8 +773,9 @@ export class CobroService {
 
   private async casaResultado(calc: TicketCalculado, r: Resuelto): Promise<CasaResultadoDto> {
     const casa = r.casa as NonNullable<Resuelto['casa']>;
-    const actual = casa.unidad.pagadoHasta ? normalizarMes(casa.unidad.pagadoHasta) : null;
-    const reanudada = this.reanudado(casa.unidad.reanudadaPeriodo, actual, r);
+    // Spec 036: la casa que la cuota reactiva se muestra con su pagado hasta recalculado, como si no estuviera suspendida.
+    const actual = r.reanudaCasa ? r.reanudaCasa.reanuda.pagadoHastaRecalculado : casa.unidad.pagadoHasta ? normalizarMes(casa.unidad.pagadoHasta) : null;
+    const reanudada = !r.reanudaCasa && this.reanudado(casa.unidad.reanudadaPeriodo, actual, r);
     const estadoActual = estadoConReanudacion(estadoCobranza(this.entradaEstado(actual, r)), reanudada);
     const nuevo = calc.casa?.pagadoHastaNuevo ?? actual;
     return {
@@ -584,6 +783,7 @@ export class CobroService {
       estadoNuevo: calc.casa?.estadoNuevo ?? estadoActual, pagadoHastaNuevo: nuevo,
       suspensionActual: suspensionConReanudacion(suspension(this.entradaEstado(actual, r)), reanudada),
       suspensionNueva: suspension(this.entradaEstado(nuevo, r)),
+      reanuda: reanudaDto(r.reanudaCasa),
       tagsCubiertos: await vistaTagsCubiertos(this.m, this.privadaId, casa.unidad.id, casa.tags),
     };
   }
@@ -592,9 +792,10 @@ export class CobroService {
    * La cuenta del núcleo. Si un error señala un TAG del alta, su referencia interna (`alta:<i>` en la vista previa, o el id
    * recién creado que se revierte con el error) no le sirve al cliente: sale como `detalles.tagIndiceAlta`, igual que en `vista()`.
    */
-  private calcular(r: Resuelto): TicketCalculado {
+  private calcular(r: Resuelto, borrador: BorradorTicket = r.borrador): TicketCalculado {
+    if (borrador === r.borrador) this.verificarReanudarEnCero(r);
     try {
-      return calcularTicket(r.borrador, r.ctx);
+      return calcularTicket(borrador, r.ctx);
     } catch (e) {
       const tagId = e instanceof ErrorNegocio ? e.detalles?.tagId : undefined;
       if (!(e instanceof ErrorNegocio) || typeof tagId !== 'string') throw e;
@@ -613,6 +814,7 @@ export class CobroService {
   async vistaPrevia(d: BorradorACobrar): Promise<VistaPreviaDto> {
     const r = await this.resolver(d, false);
     const calc = this.calcular(r);
+    this.verificarReanudarConMes(calc, r);
     this.candadoVencidos(calc, r);
     this.candadoUnMes(calc, r);
     return this.vista(calc, r);
@@ -629,10 +831,18 @@ export class CobroService {
     const autor = this.contexto.autor();
     verificarAutorDelMetodo(d, autor);
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
-    if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7)
+    if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7), también a una web vieja que reintenta sin `desde`
+    if (d.metodo !== 'en_linea') exigirDesde(d);
 
-    const r = await this.resolver(d, true);
+    let r: Resuelto;
+    try {
+      r = await this.resolver(d, true, llave);
+    } catch (e) {
+      if (e instanceof TicketYaCreado) return this.tickets.respuesta(e.ticketId);
+      throw e;
+    }
     const calc = this.calcular(r);
+    this.verificarReanudarConMes(calc, r);
     this.candadoVencidos(calc, r);
     this.candadoUnMes(calc, r);
     if (calc.totalCentavos !== d.totalEsperadoCentavos) {
@@ -693,12 +903,22 @@ export class CobroService {
           mesesCubiertos: l.mesesCubiertos ?? null, mesesCobrados: l.mesesCobrados ?? null, cicloId: l.cicloId ?? null, vigenteHasta: l.vigenteHasta ?? null,
           cantidad: l.cantidad, precioUnitarioCentavos: l.precioUnitarioCentavos, importeCentavos: l.importeCentavos,
           pagadoHastaAnterior: l.pagadoHastaAnterior ? primerDia(l.pagadoHastaAnterior) : null,
+          ...this.columnasReanudo(l, r, calc),
         };
       }),
     );
     // REQ-63 y REQ-98: el pagado hasta (y con él el estado) cambia en el mismo momento.
     for (const t of calc.tags) {
-      await this.m.update(Tag, { id: t.tagId }, { pagadoHasta: primerDia(t.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
+      // Spec 036: el TAG que el ticket reactiva deja de estar suspendido en el mismo UPDATE que paga; su bitácora `reanudar` lleva el motivo, el ticket y lo anterior.
+      const q = r.reanudaciones.find((x) => x.id === t.tagId);
+      await this.m.update(Tag, { id: t.tagId }, { pagadoHasta: primerDia(t.pagadoHastaNuevo), ...(q ? { suspendidoDesde: null } : {}), actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
+      if (q) {
+        await this.bitacora.registrar({
+          entidad: 'tag', entidadId: q.id, privadaId: this.privadaId, accion: 'reanudar', motivo: q.motivo,
+          antes: { suspendidoDesde: q.reanuda.desde, pagadoHasta: q.reanuda.pagadoHasta },
+          despues: { suspendidoDesde: null, pagadoHasta: t.pagadoHastaNuevo, ticketId: id, folio },
+        });
+      }
     }
     // El anterior queda CANCELADO por reposición (la fecha de baja la pone la base).
     for (const n of nuevos) {
@@ -712,8 +932,25 @@ export class CobroService {
     // Spec 008 (R-2): la casa paga y su pagado hasta se espeja en todos sus TAGs cubiertos (también los que este ticket dio de alta o
     // repuso: nacen con lo pagado por la casa, P-7), en esta misma transacción.
     if (r.casa) {
-      if (calc.casa) await this.m.update(Unidad, { id: r.casa.unidad.id }, { pagadoHasta: primerDia(calc.casa.pagadoHastaNuevo), actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
-      await espejarCasa(this.m, this.privadaId, [r.casa.unidad.id], autor.usuarioId);
+      if (calc.casa) {
+        await this.m.update(Unidad, { id: r.casa.unidad.id }, { pagadoHasta: primerDia(calc.casa.pagadoHastaNuevo), ...(r.reanudaCasa ? { suspendidaDesde: null } : {}), actualizadoEn: new Date(), actualizadoPor: autor.usuarioId });
+      }
+      const espejados = await espejarCasa(this.m, this.privadaId, [r.casa.unidad.id], autor.usuarioId);
+      // Spec 036: la casa reactivada y cada TAG cubierto que dejó de estar suspendido llevan su entrada `reanudar`.
+      if (r.reanudaCasa && calc.casa) {
+        const q = r.reanudaCasa;
+        await this.bitacora.registrar({
+          entidad: 'unidad', entidadId: q.id, privadaId: this.privadaId, accion: 'reanudar', motivo: q.motivo,
+          antes: { suspendidaDesde: q.reanuda.desde, pagadoHasta: q.reanuda.pagadoHasta }, despues: { suspendidaDesde: null, pagadoHasta: calc.casa.pagadoHastaNuevo, ticketId: id, folio },
+        });
+        for (const c of espejados.filter((x) => x.suspendidoAntes && !x.suspendidoDespues)) {
+          await this.bitacora.registrar({
+            entidad: 'tag', entidadId: c.tagId, privadaId: this.privadaId, accion: 'reanudar', motivo: q.motivo,
+            antes: { suspendidoDesde: c.suspendidoAntes ? normalizarMes(c.suspendidoAntes) : null, pagadoHasta: c.antes ? normalizarMes(c.antes) : null },
+            despues: { suspendidoDesde: null, pagadoHasta: c.despues ? normalizarMes(c.despues) : null, unidadId: q.id, clave: q.etiqueta, ticketId: id, folio },
+          });
+        }
+      }
     }
     // Spec 006 (R-4): todo cobro con descuento deja, en la misma transacción, una solicitud `descuento_libre` pendiente que
     // autoriza otra persona; aprobarla o rechazarla no cambia el ticket.

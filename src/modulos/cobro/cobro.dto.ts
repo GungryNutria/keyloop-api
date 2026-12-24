@@ -5,7 +5,7 @@ import {
 import { METODOS_CAJA } from '../../core/metodos-pago';
 import type { Metodo, MetodoCaja } from '../../core/tipos';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
-import { CrearTitularDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
+import { AdeudoPrevioDto, CrearTitularDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
 
 export type EsquemaDto = 'mensual' | 'anual' | 'ciclo';
 /** La caja cobra con `METODOS_CAJA`: `en_linea` es solo de la pasarela (spec 020 F2), así que aquí es 400. */
@@ -18,6 +18,18 @@ export class AltaDto {
   @IsArray() @ValidateNested({ each: true }) @Type(() => TagNuevoDto) tags!: TagNuevoDto[];
 }
 
+/**
+ * Reanudar al cobrar (spec 036): el renglón que paga un TAG suspendido (o la cuota de una casa suspendida) lo reactiva al confirmar el
+ * ticket; nada se guarda antes. `motivo` es obligatorio (422 `MOTIVO_REQUERIDO` si viene vacío, hasta 300). En `renglones` solo con
+ * `tagId` (con `tagIndiceAlta`, 400 `VALIDACION`); en una anualidad con meses vencidos basta en uno de sus dos renglones. El pago en
+ * línea nunca reactiva (400 `VALIDACION`). Errores: 409 `YA_REANUDADO` (otra caja ya lo reactivó), 409 `MESES_CAMBIARON`,
+ * 422 `REANUDAR_EN_CERO` (el descuento deja en $0 el mes que lo reactiva; `detalles.maximoCentavos`) y 422 `REANUDAR_SIN_MES` (el
+ * ticket no paga hasta el periodo en curso; `detalles.periodo`).
+ */
+export class ReanudarDto {
+  @IsString() @MaxLength(300) motivo!: string;
+}
+
 export class RenglonBorradorDto {
   /** Un TAG que ya existe, o... */
   @IsOptional() @IsUUID() tagId?: string;
@@ -26,11 +38,20 @@ export class RenglonBorradorDto {
   @IsIn(['mensual', 'anual', 'ciclo']) esquema!: EsquemaDto;
   /** Mensual: cuántos meses. Con anualidad, los meses vencidos que van antes (REQ-59). */
   @IsOptional() @IsInt() @Min(1) @Max(60) meses?: number;
-  /** Mensual: primer mes (AAAA-MM); por omisión, el siguiente al pagado hasta o el mes en curso. */
+  /**
+   * Primer mes que se cobra (AAAA-MM), en `mensual` y `anual`. En la vista previa es opcional (por omisión, el siguiente al pagado hasta o el
+   * periodo en curso). Al crear el ticket (`POST /tickets`, caja) es obligatoria en un TAG existente: sin ella, 422 `DESDE_REQUERIDO`
+   * («Recarga la página para cobrar.»); y debe ser el mes que toca (el siguiente al pagado hasta o el periodo en curso; en la anualidad,
+   * donde empieza la anualidad, después de las mensualidades vencidas): si no, 409 `MESES_CAMBIARON` (otra caja ya cobró o cambió el
+   * periodo) y no queda ticket. En un TAG nuevo del alta (`tagIndiceAlta`) es opcional y, si viene, se compara igual. No aplica al
+   * ciclo escolar (lo protege `VIGENCIA_INVALIDA`) ni al pago en línea.
+   */
   @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'AAAA-MM' }) desde?: string;
   /** Ciclo: "Vigente hasta" (AAAA-MM-DD), obligatoria (REQ-96). */
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'AAAA-MM-DD' }) vigenteHasta?: string;
   @IsOptional() @IsUUID() cicloId?: string;
+  /** Spec 036: este renglón reactiva el TAG suspendido al confirmar el ticket (solo con `tagId`). Su `desde` es el que muestra la propuesta con `reanuda`. */
+  @IsOptional() @ValidateNested() @Type(() => ReanudarDto) reanudar?: ReanudarDto;
 }
 
 export class ReposicionDto {
@@ -88,8 +109,13 @@ export class AjusteDto {
  */
 export class CuotaCasaBorradorDto {
   @IsInt() @Min(1) @Max(60) meses!: number;
-  /** Primer mes (AAAA-MM); por omisión, el siguiente al pagado por la casa o el periodo en curso. */
+  /**
+   * Primer mes (AAAA-MM). En la vista previa es opcional (por omisión, el siguiente al pagado por la casa o el periodo en curso). Al crear
+   * el ticket es obligatorio (422 `DESDE_REQUERIDO`) y debe ser ese mes (409 `MESES_CAMBIARON`), igual que en `renglones[].desde`.
+   */
   @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'AAAA-MM' }) desde?: string;
+  /** Spec 036: la cuota reactiva la casa suspendida (y con ella sus TAGs cubiertos) al confirmar el ticket. */
+  @IsOptional() @ValidateNested() @Type(() => ReanudarDto) reanudar?: ReanudarDto;
 }
 
 export class BorradorDto {
@@ -116,6 +142,12 @@ export type BorradorCon<M extends Metodo> = Omit<BorradorDto, 'metodo'> & { meto
 /** Lo que el núcleo del cobro acepta: el borrador de la caja o el del pago en línea (spec 020 F2). */
 export type BorradorACobrar = BorradorCon<Metodo>;
 
+/**
+ * Errores propios de crear el ticket en la caja (spec 036, T1), además de los de siempre: 422 `DESDE_REQUERIDO` (falta `desde` en una
+ * mensualidad, anualidad o cuota de la casa; `campos` lista cuáles), 409 `MESES_CAMBIARON` (`desde` no es el mes que toca; `detalles`
+ * trae `esperado`, `recibido` y `tagId`, `tagIndiceAlta` o `unidadId`) y 409 `TOTAL_CAMBIO`. Con la misma `Idempotency-Key` de un
+ * ticket ya creado se devuelve ese ticket, aunque los meses ya hayan cambiado.
+ */
 export class CrearTicketDto extends BorradorDto {
   /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. */
   @IsInt() @Min(1) totalEsperadoCentavos!: number;
@@ -148,6 +180,17 @@ export class RenglonVistaDto {
   unidadClave?: string;
   /** Solo en `cuota_unidad`: lo pagado por la casa antes de este renglón (AAAA-MM; nulo si nunca había pagado). */
   pagadoHastaAnterior?: string | null;
+}
+
+/**
+ * Spec 036: un TAG o una casa que este cobro reactiva. `desde` es S0, el periodo (AAAA-MM) en que se suspendió; `pagadoHasta` el que
+ * tenía suspendido (AAAA-MM; nulo si nunca había pagado), antes de recalcularlo al reanudar; `adeudoPrevio` lo que debía al suspenderse y el
+ * ticket incluye (nulo si estaba al corriente). El pagado hasta con que se cobra está en `pagadoHastaAnterior`.
+ */
+export class ReanudaDto {
+  desde!: string;
+  pagadoHasta!: string | null;
+  adeudoPrevio!: AdeudoPrevioDto | null;
 }
 
 export class VehiculoCubiertoDto {
@@ -183,6 +226,8 @@ export class CasaResultadoDto {
   suspensionNueva!: 'SUSPENDIDO' | 'MOROSO' | null;
   pagadoHastaAnterior!: string | null;
   pagadoHastaNuevo!: string | null;
+  /** Spec 036: la reactivación que lleva este cobro; nulo si la casa no estaba suspendida o el ticket no la reactiva. */
+  reanuda!: ReanudaDto | null;
   /** Los TAGs que hoy cubre la casa (de todos sus residentes); solo informativo. */
   tagsCubiertos!: TagCubiertoDto[];
 }
@@ -202,6 +247,8 @@ export class TagResultadoDto {
   suspensionNueva!: 'SUSPENDIDO' | 'MOROSO' | null;
   pagadoHastaAnterior!: string | null;
   pagadoHastaNuevo!: string;
+  /** Spec 036: la reactivación que lleva este cobro; nulo si el TAG no estaba suspendido o el ticket no lo reactiva. Con ella, `estadoActual` y `pagadoHastaAnterior` son los recalculados (como si no estuviera suspendido). */
+  reanuda!: ReanudaDto | null;
 }
 
 export class VistaPreviaDto {
@@ -281,6 +328,8 @@ export class PropuestaRenglonDto {
   rango!: { min: string; max: string } | null;
   /** Residentes: lo que arma la anualidad (REQ-59). */
   anualidad!: { vencidas: { desde: string; meses: number } | null; desde: string; hasta: string } | null;
+  /** Spec 036: solo con `reanudarTagId` y el TAG aún suspendido; nulo en los demás. Con él, `estadoActual`, `desdeMes` y `meses` se calculan como si no estuviera suspendido. */
+  reanuda!: ReanudaDto | null;
 }
 
 export class AvisoPropuestaDto {
@@ -309,6 +358,8 @@ export class PropuestaCuotaCasaDto {
   meses!: number;
   precioUnitarioCentavos!: number;
   tagsCubiertos!: TagCubiertoDto[];
+  /** Spec 036: solo con `reanudarCasa` y la casa aún suspendida; nulo en los demás. */
+  reanuda!: ReanudaDto | null;
 }
 
 export class PropuestaDto {
@@ -320,8 +371,14 @@ export class PropuestaDto {
   cuotaCasa?: PropuestaCuotaCasaDto;
 }
 
+/**
+ * `reanudarTagId` o `reanudarCasa` (excluyentes: los dos, 400 `VALIDACION`; spec 036): la propuesta trae lo que se reactiva más solo lo que
+ * el titular debe, sin repetir el aviso `SUSPENDIDO` de ese TAG. Si ya no está suspendido (o no se puede cobrar), se ignora y `reanuda` es nulo.
+ */
 export class ConsultaPropuestaDto {
   @IsUUID() titularId!: string;
+  @IsOptional() @IsUUID() reanudarTagId?: string;
+  @IsOptional() @IsIn(['true']) reanudarCasa?: 'true';
 }
 
 export class ConsultaTicketsDto {

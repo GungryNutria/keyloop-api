@@ -37,6 +37,8 @@ export const MATRIZ = {
   // decide el reembolso en la misma llamada (`solicitud.autoaprobar`); la de un cajero o un supervisor sigue necesitando a otra persona.
   'tag.suspender': ['solicita', 'solicita', 'solicita'],
   'tag.reponer': ['si', 'si', 'si'],
+  // Spec 036: reanudar un TAG o una casa suspendidos va dentro del cobro (el ticket los reactiva): los tres roles, como `ticket.cobrar`. El camino directo (`POST …/estado`) sigue con `tag.estadoAdmin`.
+  'tag.reanudar': ['si', 'si', 'si'],
   // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.
   'solicitud.autorizar': ['no', 'autoriza', 'si'],
   // Spec 035 (R1, R4): lo que solicita un administrador nace aprobado, y puede aprobar o rechazar lo que él mismo pidió o cobró.

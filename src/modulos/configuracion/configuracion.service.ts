@@ -122,7 +122,7 @@ export class ConfiguracionService {
       if (dto.modalidadCobro === 'por_unidad') {
         const [{ n }]: { n: number }[] = await m.query('SELECT count(*)::int AS n FROM tags WHERE privada_id = $1 AND suspendido_desde IS NOT NULL', [actual.id]);
         if (n > 0) {
-          throw new ErrorApi(422, 'HAY_TAGS_SUSPENDIDOS', `Hay ${n} TAG(s) suspendidos: reanúdalos antes de cambiar al cobro por casa.`, { detalles: { tagsSuspendidos: n } });
+          throw new ErrorApi(422, 'HAY_TAGS_SUSPENDIDOS', `Hay ${n} TAG(s) suspendidos: cóbralos para reactivarlos o cancélalos antes de cambiar al cobro por casa.`, { detalles: { tagsSuspendidos: n } });
         }
       }
       const unidades = await bloquearUnidades(m, actual.id);

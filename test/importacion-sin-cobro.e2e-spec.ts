@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { Client } from 'pg';
 import { convertir } from '../scripts/convertir-inovaccess';
-import { escenarioHttp, esperarBloqueo } from './arnes';
+import { escenarioHttp, esperarBloqueo, conDesde } from './arnes';
 
 type Fila = (string | number)[];
 type TagPrevia = { numero: string; estadoKeyloop: string; accion: string };
@@ -60,7 +60,7 @@ describe('importación sin cobro: personal especial y visitas (REQ-54, REQ-109)'
   };
   const cobrar = async (numero: string) => {
     const [t] = (await db.query('SELECT id, titular_id FROM tags WHERE privada_id = $1 AND numero = $2', [e.ids.privadas.norte, numero])).rows;
-    return e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 5000, titularId: t.titular_id, renglones: [{ tagId: t.id, esquema: 'mensual', meses: 1 }] }).set('Idempotency-Key', `cobro-${numero}`);
+    return e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: 5000, titularId: t.titular_id, renglones: [{ tagId: t.id, esquema: 'mensual', meses: 1 }] })).set('Idempotency-Key', `cobro-${numero}`);
   };
 
   const TITULARES: Fila[] = [['S-1', 'personal_especial', 'Especial Importado Demo', ''], ['S-2', 'visita_programada', 'Visita Importada Demo', ''], ['S-3', 'proveedor', 'Proveedor Importado Demo', '8710000703']];

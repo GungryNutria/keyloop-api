@@ -135,6 +135,8 @@ export interface EntradaTicket {
   /** Spec 025: `tickets.cargo_servicio_centavos` (0 o ausente: sin cargo). */
   cargoServicioCentavos?: number;
   observaciones: string | null;
+  /** Spec 036: lo que el ticket reactivó con adeudo anterior a la suspensión (`etiqueta`: número del TAG o clave de la casa); se imprime como una línea de observaciones. */
+  adeudosPrevios?: { etiqueta: string; desde: string; hasta: string }[];
   cajero: string | null;
   agradecimiento: string | null;
   publicidad: string | null;
@@ -263,8 +265,11 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     importe(`IVA ${e.ivaBp / 100}%`, e.ivaCentavos);
   }
 
+  // Spec 036: «Incluye sep 2026, adeudo anterior a la suspensión.» (con varios TAGs o la casa, cada línea lleva a quién corresponde).
+  const adeudos = e.adeudosPrevios ?? [];
   const observaciones = [
     ...(e.observaciones ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean),
+    ...adeudos.map((a) => `${adeudos.length > 1 ? `${a.etiqueta}: ` : ''}Incluye ${rangoMeses(a.desde, a.hasta)}, adeudo anterior a la suspensión.`),
     ...(e.anulado ? [`Anulado ${e.anulado.fecha}`, ...(e.anulado.motivo ? [`Motivo: ${e.anulado.motivo}`] : [])] : []),
   ];
 

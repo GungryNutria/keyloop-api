@@ -4,7 +4,7 @@ import { DIA_MAXIMO_CORTE, suspension } from '../src/core/estado-cobranza';
 import { suspendeEl } from '../src/core/fechas-cobranza';
 import { sumarDias } from '../src/core/meses';
 import { sqlSuspension } from '../src/modulos/busqueda/suspension-sql';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 /**
  * Spec 017, S-2 (T-0 D-3; decisión del Chief del 2026-12-17): etiqueta derivada `suspension` en ficha, casa, cobro,
@@ -268,7 +268,7 @@ describe('suspension (spec 017, D-3): hoy 2027-01-26, segundo corte', () => {
   it('ticket (creado y su detalle): suspensionActual › suspensionNueva por TAG (José, 10000004 pagado hasta 2026-07)', async () => {
     const borrador = { titularId: e.ids.titulares.jose, metodo: 'efectivo', renglones: [{ tagId: e.ids.tags['norte:10000004'], esquema: 'mensual', meses: 5 }] };
     const previa = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, borrador);
-    const r = await e.api('caja.norte').post(`${V}/tickets`, { ...borrador, totalEsperadoCentavos: previa.body.totalCentavos }).set('Idempotency-Key', 'susp-1');
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { ...borrador, totalEsperadoCentavos: previa.body.totalCentavos })).set('Idempotency-Key', 'susp-1');
     expect(r.status).toBe(201);
     const fila = (b: { tags: { estadoActual: string; suspensionActual: string | null; estadoNuevo: string; suspensionNueva: string | null; pagadoHastaNuevo: string }[] }) =>
       b.tags.map((t) => [t.estadoActual, t.suspensionActual, t.pagadoHastaNuevo, t.estadoNuevo, t.suspensionNueva]);

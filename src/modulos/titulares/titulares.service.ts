@@ -791,7 +791,7 @@ export class TitularesService {
     const desde = tag.suspendidoDesde as string;
     const h = periodoHoy ?? (await this.periodoHoy());
     const pagadoHasta = pagadoHastaAlReanudar(tag.pagadoHasta, desde, h);
-    await this.m.update(Tag, { id: tag.id }, { pagadoHasta: `${pagadoHasta}-01`, suspendidoDesde: null, reanudadoPeriodo: `${h}-01`, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    await this.m.update(Tag, { id: tag.id }, { pagadoHasta: `${pagadoHasta}-01`, suspendidoDesde: null, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({
       entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'reanudar', motivo,
       antes: { suspendidoDesde: normalizarMes(desde), pagadoHasta: tag.pagadoHasta ? normalizarMes(tag.pagadoHasta) : null }, despues: { suspendidoDesde: null, pagadoHasta },

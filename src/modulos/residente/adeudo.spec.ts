@@ -5,11 +5,11 @@ import { adeudoDeVista, borradorDeAdeudo } from './adeudo';
 
 const renglon = (x: Partial<PropuestaRenglonDto>): PropuestaRenglonDto => ({
   tagId: 't', numero: '10000001', estadoActual: 'MOROSO', suspensionActual: null, esquema: 'mensual', desdeMes: '2026-11', meses: 2,
-  vigenteHastaSugerida: null, rango: null, anualidad: { vencidas: null, desde: '2027-01', hasta: '2027-12' }, ...x,
+  vigenteHastaSugerida: null, rango: null, anualidad: { vencidas: null, desde: '2027-01', hasta: '2027-12' }, reanuda: null, ...x,
 });
 const propuesta = (renglones: PropuestaRenglonDto[], cuotaCasa?: PropuestaDto['cuotaCasa']): PropuestaDto => ({ titularId: 'tit', nombre: 'María', renglones, avisos: [], ...(cuotaCasa ? { cuotaCasa } : {}) });
 const casa = (estadoActual: string): NonNullable<PropuestaDto['cuotaCasa']> => ({
-  unidadId: 'u', clave: 'UNO-A-101', pagadoHasta: '2026-10', estadoActual, suspensionActual: null, desdeMes: '2026-11', meses: 2, precioUnitarioCentavos: 30000, tagsCubiertos: [],
+  unidadId: 'u', clave: 'UNO-A-101', pagadoHasta: '2026-10', estadoActual, suspensionActual: null, desdeMes: '2026-11', meses: 2, precioUnitarioCentavos: 30000, tagsCubiertos: [], reanuda: null,
 });
 
 describe('borradorDeAdeudo (spec 020)', () => {
