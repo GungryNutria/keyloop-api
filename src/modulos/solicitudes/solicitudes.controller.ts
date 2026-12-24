@@ -2,7 +2,8 @@ import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Post, Qu
 import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import {
-  AprobarDto, ConsultaSolicitudesDto, ListaSolicitudesDto, RechazarDto, SolicitarAnulacionDto, SolicitarSuspensionDto, SolicitudCreadaDto, SolicitudDto, SuspensionSolicitadaDto,
+  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, RegresosAnulacionDto, SolicitarAnulacionDto, SolicitarSuspensionDto, SolicitudCreadaDto, SolicitudDto,
+  SugeridoReembolsoDto, SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 import { SolicitudesService } from './solicitudes.service';
 
@@ -10,12 +11,23 @@ import { SolicitudesService } from './solicitudes.service';
 export class AnulacionController {
   constructor(private readonly solicitudes: SolicitudesService) {}
 
-  /** Cualquier usuario de caja solicita; el ticket sigue vigente hasta que otra persona lo autorice (REQ-86). */
+  /**
+   * Cualquier usuario de caja solicita; el ticket sigue vigente hasta que otra persona lo autorice (REQ-86). Spec 035: la de un
+   * administrador se aprueba en el mismo momento (`estado: 'aprobada'`, el ticket ya quedó anulado).
+   */
   @Post(':id/solicitar-anulacion')
   @Permiso('ticket.anular')
   @ApiOkResponse({ type: SolicitudCreadaDto })
   solicitar(@Param('id', ParseUUIDPipe) id: string, @Body() d: SolicitarAnulacionDto): Promise<SolicitudCreadaDto> {
     return this.solicitudes.solicitarAnulacion(id, d.motivo);
+  }
+
+  /** Spec 035: qué le pasaría a cada TAG al anular el ticket, sin escribir nada (el formulario del administrador lo muestra antes de confirmar; la web solo lo pide para él, así que el cajero no lo necesita: 403). */
+  @Get(':id/regresos')
+  @Permiso('solicitud.autorizar')
+  @ApiOkResponse({ type: RegresosAnulacionDto })
+  regresos(@Param('id', ParseUUIDPipe) id: string): Promise<RegresosAnulacionDto> {
+    return this.solicitudes.vistaPreviaAnulacion(id);
   }
 }
 
@@ -31,7 +43,15 @@ export class SuspensionTagController {
   @Permiso('tag.suspender')
   @ApiCreatedResponse({ type: SuspensionSolicitadaDto })
   solicitar(@Param('id', ParseUUIDPipe) id: string, @Body() d: SolicitarSuspensionDto): Promise<SuspensionSolicitadaDto> {
-    return this.solicitudes.solicitarSuspension({ tagId: id }, d.motivo);
+    return this.solicitudes.solicitarSuspension({ tagId: id }, d.motivo, d.reembolso);
+  }
+
+  /** Spec 035: el reembolso sugerido de este momento, para decidirlo antes de enviar la suspensión (solo supervisor y administrador). */
+  @Get(':id/reembolso-sugerido')
+  @Permiso('solicitud.autorizar')
+  @ApiOkResponse({ type: SugeridoReembolsoDto })
+  sugerido(@Param('id', ParseUUIDPipe) id: string): Promise<SugeridoReembolsoDto> {
+    return this.solicitudes.reembolsoSugerido({ tagId: id });
   }
 }
 
@@ -44,7 +64,15 @@ export class SuspensionCasaController {
   @Permiso('tag.suspender')
   @ApiCreatedResponse({ type: SuspensionSolicitadaDto })
   solicitar(@Param('id', ParseUUIDPipe) id: string, @Body() d: SolicitarSuspensionDto): Promise<SuspensionSolicitadaDto> {
-    return this.solicitudes.solicitarSuspension({ unidadId: id }, d.motivo);
+    return this.solicitudes.solicitarSuspension({ unidadId: id }, d.motivo, d.reembolso);
+  }
+
+  /** Spec 035: el reembolso sugerido de la casa; ver `SuspensionTagController`. */
+  @Get(':id/reembolso-sugerido')
+  @Permiso('solicitud.autorizar')
+  @ApiOkResponse({ type: SugeridoReembolsoDto })
+  sugerido(@Param('id', ParseUUIDPipe) id: string): Promise<SugeridoReembolsoDto> {
+    return this.solicitudes.reembolsoSugerido({ unidadId: id });
   }
 }
 
@@ -60,7 +88,18 @@ export class SolicitudesController {
     return this.solicitudes.listar(q);
   }
 
-  /** Autoriza un supervisor o administrador que no sea quien solicitó ni quien cobró (principio 2). */
+  /**
+   * Spec 035 (R6): el Historial de las resueltas de la privada, con filtros y total (supervisor y administrador; el cajero recibe 403 y
+   * conserva `GET /solicitudes` con las suyas). Va antes de las rutas con `:id`.
+   */
+  @Get('historial')
+  @Permiso('solicitud.autorizar')
+  @ApiOkResponse({ type: HistorialSolicitudesDto })
+  historial(@Query() q: ConsultaHistorialDto): Promise<HistorialSolicitudesDto> {
+    return this.solicitudes.historial(q);
+  }
+
+  /** Autoriza un supervisor o administrador que no sea quien solicitó ni quien cobró (principio 2); el administrador también lo suyo (035). */
   @Post(':id/aprobar')
   @HttpCode(200)
   @Permiso('solicitud.autorizar')

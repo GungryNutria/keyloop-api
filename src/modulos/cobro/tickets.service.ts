@@ -160,11 +160,12 @@ export class TicketsService {
     const d = await this.detalle(id);
     const creados = await this.m.find(Tag, { where: { creadoPorTicketId: id }, order: { creadoEn: 'ASC', numero: 'ASC' } });
     const anteriores = creados.some((t) => t.reponeATagId) ? await this.m.find(Tag, { where: { id: In(creados.flatMap((t) => (t.reponeATagId ? [t.reponeATagId] : []))) } }) : [];
-    const solicitud = await this.m.findOne(Solicitud, { where: { ticketId: id, tipo: 'descuento_libre' }, select: { id: true } });
+    const solicitud = await this.m.findOne(Solicitud, { where: { ticketId: id, tipo: 'descuento_libre' }, select: { id: true, estado: true } });
     return {
       ...d,
       folio: d.folio as number,
       solicitudDescuentoId: solicitud?.id ?? null,
+      solicitudDescuentoEstado: (solicitud?.estado as TicketCreadoDto['solicitudDescuentoEstado']) ?? null,
       tagsCreados: creados.map((t): TagCreadoDto => {
         const anterior = anteriores.find((x) => x.id === t.reponeATagId);
         return {

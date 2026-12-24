@@ -255,8 +255,13 @@ export class TicketCreadoDto extends VistaPreviaDto {
   estado!: string;
   tagsCreados!: TagCreadoDto[];
   descuento!: DescuentoTicketDto | null;
-  /** La solicitud `descuento_libre` pendiente que creó el cobro con descuento (spec 006); nula sin descuento. */
+  /** La solicitud `descuento_libre` que creó el cobro con descuento (spec 006; pendiente, y aprobada en el cobro de un administrador, 035); nula sin descuento. */
   solicitudDescuentoId!: string | null;
+  /**
+   * Spec 035: el estado de esa solicitud. `aprobada` en el cobro de un administrador (nace aprobada); `pendiente` en los demás roles (y
+   * `rechazada` si luego la rechazan, al releer un ticket); nulo sin descuento.
+   */
+  solicitudDescuentoEstado!: 'pendiente' | 'aprobada' | 'rechazada' | null;
 }
 
 export class PropuestaRenglonDto {

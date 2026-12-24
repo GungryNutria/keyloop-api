@@ -28,6 +28,8 @@ export class SolicitarCancelacionGastoDto {
 
 export class CancelacionSolicitadaDto {
   solicitudId!: string;
+  /** Spec 035: `aprobada` si la pidió un administrador (el gasto ya quedó `cancelado`, en esta llamada); `pendiente` en los demás roles. */
+  estado!: 'pendiente' | 'aprobada';
 }
 
 export class CancelacionGastoDto {

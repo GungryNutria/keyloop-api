@@ -2249,6 +2249,36 @@
         ]
       }
     },
+    "/api/v1/tickets/{id}/regresos": {
+      "get": {
+        "operationId": "AnulacionController_regresos_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegresosAnulacionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Anulacion"
+        ]
+      }
+    },
     "/api/v1/tags/{id}/solicitar-suspension": {
       "post": {
         "operationId": "SuspensionTagController_solicitar_v1",
@@ -2289,6 +2319,36 @@
         ]
       }
     },
+    "/api/v1/tags/{id}/reembolso-sugerido": {
+      "get": {
+        "operationId": "SuspensionTagController_sugerido_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SugeridoReembolsoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SuspensionTag"
+        ]
+      }
+    },
     "/api/v1/unidades/{id}/solicitar-suspension": {
       "post": {
         "operationId": "SuspensionCasaController_solicitar_v1",
@@ -2319,6 +2379,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SuspensionSolicitadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SuspensionCasa"
+        ]
+      }
+    },
+    "/api/v1/unidades/{id}/reembolso-sugerido": {
+      "get": {
+        "operationId": "SuspensionCasaController_sugerido_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SugeridoReembolsoDto"
                 }
               }
             }
@@ -2385,6 +2475,105 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ListaSolicitudesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Solicitudes"
+        ]
+      }
+    },
+    "/api/v1/solicitudes/historial": {
+      "get": {
+        "operationId": "SolicitudesController_historial_v1",
+        "parameters": [
+          {
+            "name": "tipo",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "anulacion",
+                "descuento_libre",
+                "activacion_reposicion",
+                "gasto_cancelacion",
+                "cierre_ajuste",
+                "suspension"
+              ]
+            }
+          },
+          {
+            "name": "resultado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "aprobada",
+                "rechazada"
+              ]
+            }
+          },
+          {
+            "name": "desde",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "hasta",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "autoaprobada",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistorialSolicitudesDto"
                 }
               }
             }
@@ -7922,6 +8111,15 @@
           "solicitudDescuentoId": {
             "type": "string",
             "nullable": true
+          },
+          "solicitudDescuentoEstado": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "pendiente",
+              "rechazada",
+              "aprobada"
+            ]
           }
         },
         "required": [
@@ -7940,7 +8138,8 @@
           "estado",
           "tagsCreados",
           "descuento",
-          "solicitudDescuentoId"
+          "solicitudDescuentoId",
+          "solicitudDescuentoEstado"
         ]
       },
       "TicketFilaDto": {
@@ -8430,11 +8629,64 @@
             "items": {
               "$ref": "#/components/schemas/RegresoDto"
             }
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "aprobada"
+            ]
           }
         },
         "required": [
           "solicitudId",
+          "regresos",
+          "estado"
+        ]
+      },
+      "RegresosAnulacionDto": {
+        "type": "object",
+        "properties": {
+          "regresos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegresoDto"
+            }
+          }
+        },
+        "required": [
           "regresos"
+        ]
+      },
+      "ReembolsoAprobarDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "sugeridoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "enLineaCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "montoCentavos",
+          "sugeridoCentavos"
         ]
       },
       "SolicitarSuspensionDto": {
@@ -8443,6 +8695,9 @@
           "motivo": {
             "type": "string",
             "maxLength": 300
+          },
+          "reembolso": {
+            "$ref": "#/components/schemas/ReembolsoAprobarDto"
           }
         }
       },
@@ -8573,11 +8828,19 @@
           },
           "sugerido": {
             "$ref": "#/components/schemas/SugeridoReembolsoDto"
+          },
+          "estado": {
+            "enum": [
+              "pendiente",
+              "aprobada"
+            ],
+            "type": "string"
           }
         },
         "required": [
           "solicitudId",
-          "sugerido"
+          "sugerido",
+          "estado"
         ]
       },
       "DescuentoTagSolicitudDto": {
@@ -8978,6 +9241,13 @@
           },
           "autorizable": {
             "type": "boolean"
+          },
+          "autoaprobada": {
+            "type": "boolean"
+          },
+          "ticketTotalCentavos": {
+            "type": "number",
+            "nullable": true
           }
         },
         "required": [
@@ -9003,7 +9273,9 @@
           "motivoRechazo",
           "creadaEn",
           "regresos",
-          "autorizable"
+          "autorizable",
+          "autoaprobada",
+          "ticketTotalCentavos"
         ]
       },
       "ListaSolicitudesDto": {
@@ -9024,35 +9296,30 @@
           "pendientes"
         ]
       },
-      "ReembolsoAprobarDto": {
+      "HistorialSolicitudesDto": {
         "type": "object",
         "properties": {
-          "montoCentavos": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 9007199254740991
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SolicitudDto"
+            }
           },
-          "metodo": {
-            "type": "string",
-            "enum": [
-              "efectivo",
-              "transferencia"
-            ]
+          "total": {
+            "type": "number"
           },
-          "sugeridoCentavos": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 9007199254740991
+          "pagina": {
+            "type": "number"
           },
-          "enLineaCentavos": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 9007199254740991
+          "tamano": {
+            "type": "number"
           }
         },
         "required": [
-          "montoCentavos",
-          "sugeridoCentavos"
+          "items",
+          "total",
+          "pagina",
+          "tamano"
         ]
       },
       "AprobarDto": {
@@ -10871,10 +11138,18 @@
         "properties": {
           "solicitudId": {
             "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "aprobada"
+            ]
           }
         },
         "required": [
-          "solicitudId"
+          "solicitudId",
+          "estado"
         ]
       },
       "DiaSinCerrarDto": {

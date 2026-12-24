@@ -33,16 +33,20 @@ export const MATRIZ = {
   'titular.convertir': ['no', 'no', 'si'],
   'tag.estadoAdmin': ['no', 'si', 'si'],
   // Spec 019 (T-0 complementario, P1): toda suspensión es una solicitud, también la del supervisor o el administrador; la aprueba
-  // otra persona con `solicitud.autorizar` y decide el reembolso (sale dinero: sin autoaprobación).
+  // otra persona con `solicitud.autorizar` y decide el reembolso (sale dinero). Spec 035: la del administrador nace aprobada y él
+  // decide el reembolso en la misma llamada (`solicitud.autoaprobar`); la de un cajero o un supervisor sigue necesitando a otra persona.
   'tag.suspender': ['solicita', 'solicita', 'solicita'],
   'tag.reponer': ['si', 'si', 'si'],
   // Con qué se aprueban y rechazan todas las solicitudes (anulación incluida); antes `tag.activarReposicion`.
   'solicitud.autorizar': ['no', 'autoriza', 'si'],
+  // Spec 035 (R1, R4): lo que solicita un administrador nace aprobado, y puede aprobar o rechazar lo que él mismo pidió o cobró.
+  // Supervisor y cajero siguen con la regla de dos personas (también en la base: políticas RLS de `solicitudes`).
+  'solicitud.autoaprobar': ['no', 'no', 'si'],
   'cobranza.ver': ['si', 'si', 'si'],
   'ticket.anular': ['solicita', 'autoriza', 'si'],
   'descuento.catalogo': ['si', 'si', 'si'],
   // Spec 006 (R-4): todo cobro con descuento libre crea una solicitud `descuento_libre`, también el del administrador;
-  // la aprueba o rechaza otra persona con `solicitud.autorizar`.
+  // la aprueba o rechaza otra persona con `solicitud.autorizar`. Spec 035: la del administrador nace aprobada.
   'descuento.libre': ['solicita', 'solicita', 'solicita'],
   'marbete.asignar': ['si', 'si', 'si'],
   'marbete.reasignarBaja': ['no', 'si', 'si'],

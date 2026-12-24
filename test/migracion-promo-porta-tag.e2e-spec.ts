@@ -91,7 +91,8 @@ describe('migración promo-porta-tag (spec 033)', () => {
     await db.query("DELETE FROM migrations WHERE name = 'AccesoSinCodigo1797278300000'");
     expect([await funciones(), await registrada('AccesoSinCodigo1797278300000'), await registrada('PromoPortaTag1797278400000')]).toEqual([0, false, true]);
     const ultimaAntes = await ultima();
-    expect(ultimaAntes).toBe(1797278400000);
+    // Spec 035: hay migraciones posteriores a la 033 (1797278500000, 1797278600000); lo que importa es que la 031 no mueva la última.
+    expect(ultimaAntes).toBeGreaterThanOrEqual(1797278400000);
     const antes = await filas();
 
     const ds = crearDs(e.base.urlOwner, 1);
