@@ -62,7 +62,7 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     // Los 11 bloques, en orden.
     const en = ['RECIBO PAGO DE SERVICIO', 'Privada: Demo Norte', 'Fecha y hora', 'Folio', String(ticketB.folio), 'Nombre', 'María Ejemplo', 'Calle', 'Edificio', 'Int.', 'Teléfono', '871 000 0001',
       'Método de pago', 'Tarjeta · ref. AUT-77', 'TAGs que paga', 'Anualidad', 'dic 2026 a feb 2027', '6 mensualidades', '$540.00', 'Total',
-      'Tarjetas que paga', '10000001', '10000002', 'Observaciones', 'Pago de prueba', '¡Muchas gracias por tu pago!', 'Si tienes una EMERGENCIA llama', 'al 871 000 0099',
+      'Tarjetas que paga', '10000001', '10000002', 'Observaciones', 'Pago de prueba', '¡Muchas gracias por tu pago!', 'Si tienes una EMERGENCIA llama', 'al 55 5886 7725',
       'Anúnciate aquí (demo)', 'Cajero: caja.norte · Demo Norte'];
     expect(faltan(t, en)).toEqual([]);
     let desde = 0;
@@ -160,30 +160,33 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     const t = await cobrar({ titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }] });
     const norte = await texto('caja.norte', t.id);
     expect(norte).toContain('Anúnciate aquí (demo)');
-    expect(digitos(norte)).toContain('8710000099');
+    expect(digitos(norte)).toContain('5558867725'); // fijo; la privada guarda otro (8710000099) y no se usa
 
     const s = await cobrar({ titularId: e.ids.titulares.sur, renglones: [{ tagId: e.ids.tags['sur:10000001'], esquema: 'mensual', meses: 1 }] }, 'caja.sur');
     const sur = await texto('caja.sur', s.id);
-    expect(sur).not.toMatch(/Anúnciate|EMERGENCIA|871 000 0099/);
+    expect(sur).not.toMatch(/Anúnciate|871 000 0099/);
+    expect(faltan(sur, ['Si tienes una EMERGENCIA llama', 'al 55 5886 7725'])).toEqual([]); // fijo en todas las privadas, aunque la columna esté vacía
     expect(sur).toContain('¡Muchas gracias por tu pago!');
     const alto = (b: Buffer) => Number(/\/MediaBox \[0 0 226\.77 (\d+)/.exec(b.toString('latin1'))?.[1]);
     expect(alto((await pdf('caja.sur', s.id)).body as Buffer)).toBeLessThan(alto((await pdf('caja.norte', t.id)).body as Buffer)); // sin recuadros ni separadores
 
     expect((await e.api('super.norte').patch(`${V}/configuracion`, { textoPublicitario: 'No debe' })).status).toBe(403);
-    const cambio = await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: 'Nuevo aviso\nDos', telefonoEmergencia: '8715550000' });
+    const cambio = await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: 'Nuevo aviso\nDos', telefonoEmergencia: '8715550000' }); // la web anterior lo manda: se ignora
     expect(cambio.status).toBe(200);
     const despues = await texto('caja.norte', t.id); // el siguiente ticket (aquí, la reimpresión) ya sale con el cambio
     expect(faltan(despues, ['Nuevo aviso', 'Dos'])).toEqual([]);
-    expect(digitos(despues)).toContain('8715550000');
+    expect(digitos(despues)).toContain('5558867725');
+    expect(digitos(despues)).not.toContain('8715550000');
     expect(despues).not.toContain('Anúnciate aquí (demo)');
-    for (const mala of [{ textoPublicitario: '1\n2\n3\n4\n5\n6\n7' }, { textoPublicitario: 'x'.repeat(41) }, { textoPublicitario: 'Oferta 🎉' }, { textoPublicitario: 'Solo 100€' }, { telefonoEmergencia: '871555' }]) {
+    for (const mala of [{ textoPublicitario: '1\n2\n3\n4\n5\n6\n7' }, { textoPublicitario: 'x'.repeat(41) }, { textoPublicitario: 'Oferta 🎉' }, { textoPublicitario: 'Solo 100€' }]) {
       expect([mala, (await e.api('admin.demo').patch(`${V}/configuracion`, mala)).status]).toEqual([mala, 400]);
     }
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: 'Año nuevo: ¡Oferta ñandú!' })).status).toBe(200); // Latin-1
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: ['1', '2', '3', '4', '5', '6'].map(() => 'x'.repeat(40)).join('\n') })).status).toBe(200);
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { textoPublicitario: '', telefonoEmergencia: null })).status).toBe(200);
     const vacio = await texto('caja.norte', t.id);
-    expect(vacio).not.toMatch(/Nuevo aviso|EMERGENCIA|8715550000|871 555 0000/);
+    expect(vacio).not.toMatch(/Nuevo aviso|8715550000|871 555 0000/);
+    expect(digitos(vacio)).toContain('5558867725'); // vaciarlo ya no lo quita
   });
 
   it('AC-113: con logo de la empresa, carta lo lleva en color y 80 mm en monocromo; sin logo, el nombre en texto', async () => {
@@ -224,15 +227,18 @@ describe('ticket en PDF (REQ-47, RNF-4, AC-113; 003: AC-29 a AC-33, AC-UX-19)', 
     const t = textoPdf(r.body as Buffer);
     expect(r.body.toString('latin1')).toMatch(/\/MediaBox \[0 0 226\.77 \d+/);
     expect(faltan(t, ['María Ejemplo', 'dic 2026 a feb 2027', 'Prueba de vista previa', 'RECIBO PAGO DE SERVICIO'])).toEqual([]);
-    expect(digitos(t)).toContain('8712223344');
-    // Sin cuerpo sale lo guardado; con null o '' se quita; nada de esto escribe.
+    expect(digitos(t)).toContain('5558867725');
+    expect(digitos(t)).not.toContain('8712223344'); // el teléfono del cuerpo (web anterior) se ignora
+    // Sin cuerpo sale lo guardado; con null o '' se quita el texto; el teléfono es siempre el fijo; nada de esto escribe.
     const guardado = await e.api('admin.demo').get(`${V}/configuracion`);
-    expect([guardado.body.textoPublicitario || null, guardado.body.telefonoEmergencia]).toEqual([null, null]);
-    expect(textoPdf((await vp('admin.demo', {})).body as Buffer)).not.toMatch(/EMERGENCIA|Prueba de vista previa/);
+    expect([guardado.body.textoPublicitario || null, guardado.body.telefonoEmergencia]).toEqual([null, '5558867725']);
+    const sinCuerpo = textoPdf((await vp('admin.demo', {})).body as Buffer);
+    expect(sinCuerpo).not.toContain('Prueba de vista previa');
+    expect(faltan(sinCuerpo, ['Si tienes una EMERGENCIA llama', 'al 55 5886 7725'])).toEqual([]);
     expect(textoPdf((await vp('admin.demo', { textoPublicitario: null })).body as Buffer)).not.toContain('Prueba');
     expect((await vp('super.norte', {})).status).toBe(403);
     expect((await vp('caja.norte', {})).status).toBe(403);
-    expect((await vp('admin.demo', { telefonoEmergencia: '12' })).status).toBe(400);
+    expect((await vp('admin.demo', { telefonoEmergencia: '12' })).status).toBe(200); // obsoleto: se acepta y se ignora
     expect((await vp('admin.demo', { textoPublicitario: 'x'.repeat(41) })).status).toBe(400);
   });
 
