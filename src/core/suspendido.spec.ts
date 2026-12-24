@@ -1,7 +1,7 @@
 import { pagadoHastaAlReanudar } from './conversion';
 import { entraEnCarga } from './estado-cobranza';
 import { diferenciaMeses } from './meses';
-import { adeudoAlSuspender, estadoConReanudacion, reanudadoVigente, rechazoSuspension, suspendidoVigente, suspensionConReanudacion, tieneAdeudo, vistaSuspendido } from './suspendido';
+import { adeudoAlSuspender, estadoConReanudacion, reanudaAlCobrar, reanudadoVigente, rechazoSuspension, suspendidoVigente, suspensionConReanudacion, tieneAdeudo, vistaSuspendido } from './suspendido';
 import { estadoCobranza } from './estado-cobranza';
 
 describe('suspender y reanudar (spec 019)', () => {
@@ -66,6 +66,21 @@ describe('suspender y reanudar (spec 019)', () => {
   it('vistaSuspendido', () => {
     expect(vistaSuspendido(null, '2026-05', '2026-12-18', 1)).toBeNull();
     expect(vistaSuspendido('2026-12-01', '2026-10-01', '2026-12-18', 1)).toEqual({ desde: '2026-12', vigente: true, adeudoPrevio: { desde: '2026-11', hasta: '2026-11', meses: 1 } });
+  });
+
+  describe('reanudaAlCobrar (spec 036): lo que muestra y calcula el cobro que reactiva', () => {
+    it('P < S0: pagado recalculado, adeudo previo y el pagado hasta original', () => {
+      expect(reanudaAlCobrar('2026-08-01', '2026-10-01', '2026-12-01')).toEqual({
+        desde: '2026-10', pagadoHasta: '2026-08', adeudoPrevio: { desde: '2026-09', hasta: '2026-09', meses: 1 }, pagadoHastaRecalculado: '2026-10',
+      });
+    });
+    it('P >= S0 (prepago) o al corriente: sin adeudo previo y el pagado recalculado es H−1', () => {
+      expect(reanudaAlCobrar('2026-10', '2026-10', '2026-12')).toEqual({ desde: '2026-10', pagadoHasta: '2026-10', adeudoPrevio: null, pagadoHastaRecalculado: '2026-11' });
+      expect(reanudaAlCobrar('2027-03', '2026-10', '2026-12').pagadoHastaRecalculado).toBe('2026-11');
+    });
+    it('nunca pagó: sin adeudo, sin pagado hasta y cobra solo H', () => {
+      expect(reanudaAlCobrar(null, '2026-11', '2026-12')).toEqual({ desde: '2026-11', pagadoHasta: null, adeudoPrevio: null, pagadoHastaRecalculado: '2026-11' });
+    });
   });
 
   describe('rechazoSuspension', () => {

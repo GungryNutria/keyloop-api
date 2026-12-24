@@ -4,9 +4,10 @@ import { ErrorApi } from '../../comun/error-api';
 import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReanudar } from '../../core/conversion';
 import { normalizarMes, periodoDe, type Mes } from '../../core/meses';
+import { precioMensual, sinCobroDeTipo, tarifaVigente, type Tarifa as TarifaCore } from '../../core/precios';
 import { rechazoSuspension } from '../../core/suspendido';
 import type { TipoTitular } from '../../core/tipos';
-import { Tag, Titular, Unidad } from '../../db/entidades';
+import { Tag, Tarifa, Titular, Unidad } from '../../db/entidades';
 import type { BitacoraService } from '../bitacora/bitacora.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro } from '../unidades/casa';
 import { contextoEstado, estadoConReanudado } from './estado-tags';
@@ -48,6 +49,16 @@ export interface SuspensionTagBloqueada {
   motivo: string;
 }
 
+const REANUDAR_AL_COBRAR = () => new ErrorApi(422, 'REANUDAR_AL_COBRAR', 'Recarga la página: ahora se reactiva al cobrar.');
+
+/**
+ * Spec 036: reanudar por el camino directo (`POST …/estado`) solo queda para lo que no genera cobro: un TAG sin cobro o con tarifa $0, y una
+ * casa sin residente activo o con cuota $0. Lo demás se reactiva al cobrar (el ticket lo reanuda): 422 `REANUDAR_AL_COBRAR`.
+ */
+async function tarifaDe(m: EntityManager, privadaId: string, hoy: string): Promise<TarifaCore | undefined> {
+  return tarifaVigente(await m.find(Tarifa, { where: { privadaId } }) as unknown as TarifaCore[], hoy);
+}
+
 /**
  * Candados en el orden global, como `reactivar`: privada FOR SHARE → titular FOR SHARE → casa FOR SHARE (si aplica) → TAG FOR UPDATE;
  * luego las reglas (`rechazoSuspension`, `SUSPENDER_POR_CASA`, titular en baja, TAG no activo o sin cobro). Lanza el `ErrorApi`.
@@ -81,6 +92,12 @@ export async function bloquearSuspensionTag(
     }
   }
   if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, { detalles: { estadoAdmin: tag.estadoAdmin, accion } });
+  if (accion === 'reanudar' && tag.estadoAdmin === 'activo' && !tag.sinCobro) {
+    const tarifa = await tarifaDe(m, privadaId, ce.hoy);
+    const tipo = titular.tipo as TipoTitular;
+    const precio = !tarifa ? 0 : tipo === 'escolar' ? tarifa.cicloEscolar : precioMensual(tarifa, tipo);
+    if (!sinCobroDeTipo(tipo, tarifa ?? null) && (precio ?? 0) > 0) throw REANUDAR_AL_COBRAR();
+  }
   return { tag, h, motivo: (d.motivo as string).trim() };
 }
 
@@ -123,6 +140,11 @@ export async function bloquearSuspensionCasa(
     throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'desde', codigo: 'invalido', mensaje: rechazo.mensaje }] });
   }
   if (rechazo) throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, rechazo.codigo === 'MOTIVO_REQUERIDO' ? {} : { detalles: { accion } });
+  if (accion === 'reanudar') {
+    const cuota = (await tarifaDe(m, privadaId, ce.hoy))?.mensualUnidad ?? 0;
+    const conResidente = await m.existsBy(Titular, { unidadId: id, privadaId, tipo: 'residente', estado: 'activo' });
+    if (conResidente && cuota > 0) throw REANUDAR_AL_COBRAR();
+  }
   return { unidad, h, motivo: (d.motivo as string).trim() };
 }
 
@@ -142,7 +164,6 @@ export async function aplicarSuspensionCasa(
     : { suspendidaDesde: null, pagadoHasta: pagadoHastaAlReanudar(unidad.pagadoHasta, unidad.suspendidaDesde as string, h) };
   await m.update(Unidad, { id }, {
     suspendidaDesde: despues.suspendidaDesde ? `${despues.suspendidaDesde}-01` : null, pagadoHasta: despues.pagadoHasta ? `${despues.pagadoHasta}-01` : null,
-    ...(accion === 'reanudar' ? { reanudadaPeriodo: `${h}-01` } : {}),
     actualizadoEn: new Date(), actualizadoPor: escribe,
   });
   await bitacora.registrar({ entidad: 'unidad', entidadId: id, privadaId, accion, motivo, antes, despues, ...quienBitacora(quien) });
