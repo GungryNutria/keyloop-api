@@ -1,5 +1,5 @@
 import type { RenglonVistaDto } from '../cobro.dto';
-import { armarTicket, EntradaTicket, rangoMeses, telefonoLegible } from './ticket-imprimible';
+import { armarTicket, EntradaTicket, rangoMeses, TELEFONO_EMERGENCIA_TICKET, telefonoLegible } from './ticket-imprimible';
 
 const mensual = (tagId: string, numero: string, desde: string, hasta: string, meses: number): RenglonVistaDto => ({
   tipo: 'mensual', tagId, numero, sinNumero: false, desdeMes: desde, hastaMes: hasta, mesesCubiertos: meses, mesesCobrados: meses, mesesRegalo: 0, cantidadRegalo: 0, vigenteHasta: null, cantidad: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000 * meses,
@@ -13,13 +13,19 @@ const base: EntradaTicket = {
   renglones: [mensual('a', '10000001', '2026-12', '2027-02', 3), mensual('b', '10000002', '2026-12', '2027-02', 3)],
   reemplazos: new Map(), creados: [], ciclo: null,
   ajusteCentavos: 0, descuentoCentavos: 0, baseIvaCentavos: 54000, ivaBp: 1600, ivaCentavos: 0, totalCentavos: 54000, observaciones: null, cajero: 'caja.norte',
-  agradecimiento: null, emergencia: '5555500100', publicidad: 'HOLA\nANUNCIATE', diaInicio: 1,
+  agradecimiento: null, publicidad: 'HOLA\nANUNCIATE', diaInicio: 1,
 };
 
 describe('formato de fechas y teléfonos del ticket', () => {
   it('rangoMeses lleva el año una vez si es el mismo y dos si cruza', () => {
     expect([rangoMeses('2026-12-01', '2026-12-01'), rangoMeses('2026-10', '2026-12'), rangoMeses('2026-12', '2027-02'), rangoMeses('2027-01', '2027-12')]).toEqual(['dic 2026', 'oct a dic 2026', 'dic 2026 a feb 2027', 'ene a dic 2027']);
   });
+  it('el teléfono de emergencia fijo sale en todo ticket (80 mm, carta, anulado, en línea), sin depender de la privada', () => {
+    expect(TELEFONO_EMERGENCIA_TICKET).toBe('5558867725');
+    const variantes: Partial<EntradaTicket>[] = [{}, { formato: 'carta' }, { anulado: { motivo: 'x', fecha: '7 dic 2026' } }, { metodo: 'en_linea', cajero: null }, { privada: 'Otra privada' }];
+    expect(variantes.map((v) => armarTicket({ ...base, ...v }).emergencia)).toEqual(variantes.map(() => '55 5886 7725'));
+  });
+
   it('telefonoLegible', () => {
     expect([telefonoLegible('5555500100'), telefonoLegible('8710000099'), telefonoLegible('12')]).toEqual(['55 5550 0100', '871 000 0099', '12']);
   });
@@ -76,9 +82,9 @@ describe('armarTicket: variantes y regla del periodo único (FX-9, REQ-31 a REQ-
     expect(t.datos.map((d) => d.etiqueta)).toEqual(['Nombre', 'Calle']);
   });
 
-  it('AC-32: sin publicidad ni teléfono de emergencia esos bloques salen vacíos; el agradecimiento queda', () => {
-    const t = armarTicket({ ...base, publicidad: '  ', emergencia: null });
-    expect([t.publicidad, t.emergencia, t.agradecimiento]).toEqual([[], null, '¡Muchas gracias por tu pago!']);
+  it('AC-32: sin publicidad ese bloque sale vacío; el agradecimiento queda y el teléfono de emergencia es siempre el fijo', () => {
+    const t = armarTicket({ ...base, publicidad: '  ' });
+    expect([t.publicidad, t.emergencia, t.agradecimiento]).toEqual([[], '55 5886 7725', '¡Muchas gracias por tu pago!']);
     expect(armarTicket({ ...base, publicidad: 'A\r\nB' }).publicidad).toEqual(['A', 'B']);
   });
 

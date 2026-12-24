@@ -5,7 +5,7 @@ import { ConfiguracionService } from './configuracion.service';
 
 const PRIVADA = {
   id: 'priv-1', nombre: 'Demo', mesesGracia: 1, diasAviso: 7, diaInicioPeriodo: 1, diasParaPagar: 0, modalidadCobro: 'por_tag', formatoTicket: 'carta',
-  textoAgradecimiento: null, textoPublicitario: null, telefonoEmergencia: null, categoriasCarga: {}, topeVigenciaEscolarMeses: 12,
+  textoAgradecimiento: null, textoPublicitario: null, telefonoEmergencia: '8710000099', categoriasCarga: {}, topeVigenciaEscolarMeses: 12,
   metodosPagoActivos: ['efectivo'], metodoPagoOmision: 'efectivo', zonaHoraria: 'America/Monterrey',
   recordatoriosActivos: false, recordatoriosHora: 9, avisoVenceDias: 3, avisoPlazoActivo: false, avisoPlazoDias: 2,
 };
@@ -22,6 +22,12 @@ describe('ConfiguracionService: recordatorios (spec 021, AC-1)', () => {
     expect(await leer('apagado')).toMatchObject({ recordatoriosActivos: false, recordatoriosHora: 9, avisoVenceDias: 3, avisoPlazoActivo: false, avisoPlazoDias: 2, recordatoriosDisponibles: false });
     expect((await leer('registro')).recordatoriosDisponibles).toBe(true);
     expect((await leer('whatsapp')).recordatoriosDisponibles).toBe(true);
+  });
+});
+
+describe('ConfiguracionService: teléfono de emergencia fijo', () => {
+  it('GET devuelve el fijo del ticket sin importar lo guardado en la columna', async () => {
+    expect((await leer('apagado')).telefonoEmergencia).toBe('5558867725');
   });
 });
 

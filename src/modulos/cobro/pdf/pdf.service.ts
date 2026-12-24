@@ -22,10 +22,9 @@ function fecha(d: Date, zona: string): string {
   return fechaHora(d, zona).split(' ').slice(0, 3).join(' ');
 }
 
-/** Los textos del cuerpo que la vista previa de Configuración prueba sin guardar. */
+/** Los textos del cuerpo que la vista previa de Configuración prueba sin guardar (el teléfono de emergencia ya no: va fijo en el ticket). */
 export interface CuerpoVistaPrevia {
   textoPublicitario?: string | null;
-  telefonoEmergencia?: string | null;
 }
 
 /**
@@ -96,7 +95,6 @@ export class PdfService {
       observaciones: t.observaciones,
       cajero: caja ? (t.cajero?.nombre ?? null) : null,
       agradecimiento: privada.textoAgradecimiento,
-      emergencia: privada.telefonoEmergencia,
       publicidad: privada.textoPublicitario,
       // El del ticket, no el actual de la privada: cambiar el día después no cambia la reimpresión (REQ-35).
       diaInicio: ticket.diaInicioPeriodo,
@@ -110,8 +108,8 @@ export class PdfService {
   }
 
   /**
-   * PDF de 80 mm con un ticket de muestra (datos fijos, F1-I) y los textos del cuerpo; no guarda nada. Un campo que el cuerpo no
-   * trae sale como está guardado; `null` o `''` lo quita, igual que en el ticket real.
+   * PDF de 80 mm con un ticket de muestra (datos fijos, F1-I) y el texto del cuerpo; no guarda nada. Lo que el cuerpo no
+   * trae sale como está guardado; `null` o `''` lo quita, igual que en el ticket real. El teléfono de emergencia es siempre el fijo.
    */
   async vistaPrevia(cuerpo: CuerpoVistaPrevia): Promise<Buffer> {
     const m = this.contexto.manager();
@@ -148,7 +146,6 @@ export class PdfService {
       observaciones: null,
       cajero: usuario.nombre,
       agradecimiento: privada.textoAgradecimiento,
-      emergencia: cuerpo.telefonoEmergencia === undefined ? privada.telefonoEmergencia : cuerpo.telefonoEmergencia || null,
       publicidad: cuerpo.textoPublicitario === undefined ? privada.textoPublicitario : cuerpo.textoPublicitario,
       diaInicio: privada.diaInicioPeriodo,
     });
