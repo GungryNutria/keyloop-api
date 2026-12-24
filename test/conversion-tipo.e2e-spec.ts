@@ -243,13 +243,18 @@ describe('conversión de tipo del titular (spec 005)', () => {
       let tipo = 'proveedor';
       for (let i = 0; i < 6; i++) {
         tipo = tipo === 'proveedor' ? 'personal_especial' : 'proveedor';
+        // Spec 036: el `desde` se lee antes de la carrera (nunca dentro de ella): el mes siguiente al pagado hasta de ese momento.
+        const pagado = (await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p FROM tags WHERE id = $1", [tag('10000010')])).rows[0].p as string;
+        const [a, m] = pagado.split('-').map(Number);
+        const desde = new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 7);
         const rs = await Promise.all([
           convertir(jardines, { tipo, motivo: `Concurrencia ${i}` }),
-          cobrar({ titularId: jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', meses: 1 }] }, 11500, `conv-carrera-${i}`),
+          cobrar({ titularId: jardines, renglones: [{ tagId: tag('10000010'), esquema: 'mensual', desde, meses: 1 }] }, 11500, `conv-carrera-${i}`),
         ]);
         sinErrorDeServidor(rs);
         expect([i, rs[0].status]).toEqual([i, 200]);
-        expect([i, [201, 422].includes(rs[1].status)]).toEqual([i, true]); // cobró antes, o ya era sin cobro (TAG_SIN_COBRO)
+        // Cobró antes de la conversión (201) o el TAG ya era sin cobro (422 TAG_SIN_COBRO); nunca por falta de `desde`.
+        expect([i, rs[1].status === 201 ? 201 : rs[1].body.codigo]).toEqual([i, rs[1].status === 201 ? 201 : 'TAG_SIN_COBRO']);
         expect(await tagsDe(jardines)).toEqual([expect.objectContaining({ numero: '10000010', sin_cobro: esperado(tipo) })]);
       }
     });
