@@ -8676,6 +8676,10 @@
               "activo",
               "cancelado"
             ]
+          },
+          "suspendidoDesde": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -8683,7 +8687,33 @@
           "numero",
           "pagadoHasta",
           "efecto",
-          "estadoAdminNuevo"
+          "estadoAdminNuevo",
+          "suspendidoDesde"
+        ]
+      },
+      "RegresoCasaDto": {
+        "type": "object",
+        "properties": {
+          "unidadId": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "suspendidoDesde": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "unidadId",
+          "clave",
+          "pagadoHasta",
+          "suspendidoDesde"
         ]
       },
       "SolicitudCreadaDto": {
@@ -8698,6 +8728,15 @@
               "$ref": "#/components/schemas/RegresoDto"
             }
           },
+          "regresoCasa": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegresoCasaDto"
+              }
+            ]
+          },
           "estado": {
             "type": "string",
             "enum": [
@@ -8709,6 +8748,7 @@
         "required": [
           "solicitudId",
           "regresos",
+          "regresoCasa",
           "estado"
         ]
       },
@@ -8720,10 +8760,20 @@
             "items": {
               "$ref": "#/components/schemas/RegresoDto"
             }
+          },
+          "regresoCasa": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegresoCasaDto"
+              }
+            ]
           }
         },
         "required": [
-          "regresos"
+          "regresos",
+          "regresoCasa"
         ]
       },
       "ReembolsoAprobarDto": {
@@ -9307,6 +9357,15 @@
               "$ref": "#/components/schemas/RegresoDto"
             }
           },
+          "regresoCasa": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegresoCasaDto"
+              }
+            ]
+          },
           "autorizable": {
             "type": "boolean"
           },
@@ -9341,6 +9400,7 @@
           "motivoRechazo",
           "creadaEn",
           "regresos",
+          "regresoCasa",
           "autorizable",
           "autoaprobada",
           "ticketTotalCentavos"

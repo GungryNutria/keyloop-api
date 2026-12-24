@@ -26,12 +26,30 @@ export class RegresoDto {
    * sacado al reponerse, `cancelado` con motivo `sacado`: spec 017, D-6); nulo en `regresa_pagado`.
    */
   estadoAdminNuevo!: 'activo' | 'cancelado' | null;
+  /**
+   * Spec 036: `suspendido_desde` (AAAA-MM, S0) que recupera el TAG si el ticket lo había reactivado al cobrar; nulo en los demás casos
+   * (también si el TAG se canceló después del cobro: sigue cancelado y `pagadoHasta` es el mes anterior al que cobró el ticket).
+   * Con `suspendidoDesde`, `pagadoHasta` es el que tenía suspendido, no el recalculado con el que se cobró.
+   */
+  suspendidoDesde!: string | null;
+}
+
+/** Spec 036: lo que recupera la casa al anular un ticket con su cuota (también si la cuota reactivó la casa); `regresoCasa` es nulo si el ticket no cobra cuota. */
+export class RegresoCasaDto {
+  unidadId!: string;
+  clave!: string;
+  /** Pagado hasta (AAAA-MM) al que vuelve la casa; con `suspendidoDesde`, el que tenía suspendida. Nulo = sin pago. */
+  pagadoHasta!: string | null;
+  /** S0 que recupera la casa si la cuota la había reactivado; nulo si no. */
+  suspendidoDesde!: string | null;
 }
 
 export class SolicitudCreadaDto {
   solicitudId!: string;
   /** Qué le pasa a cada TAG al anular; si `estado` es `aprobada`, es lo que ya se aplicó. */
   regresos!: RegresoDto[];
+  /** Spec 036: la casa de la cuota del ticket (null sin cuota); sus TAGs cubiertos van en `regresos`. */
+  regresoCasa!: RegresoCasaDto | null;
   /**
    * Spec 035: `aprobada` si quien la pidió es administrador (la anulación ya se aplicó, en esta misma llamada: el ticket quedó `anulado`);
    * `pendiente` en los demás roles (el ticket sigue vigente hasta que otra persona la autorice).
@@ -42,6 +60,8 @@ export class SolicitudCreadaDto {
 /** Spec 035: la vista previa de la anulación (`GET /tickets/:id/regresos`): lo mismo que `regresos` de `solicitar-anulacion`, sin escribir nada. */
 export class RegresosAnulacionDto {
   regresos!: RegresoDto[];
+  /** Spec 036: lo que recupera la casa de la cuota del ticket; null si no cobra cuota. */
+  regresoCasa!: RegresoCasaDto | null;
 }
 
 export class RechazarDto {
@@ -270,6 +290,8 @@ export class SolicitudDto {
   creadaEn!: string;
   /** Solo en anulaciones pendientes: qué le pasa a cada TAG si se aprueba, igual que en `solicitar-anulacion` y por número de TAG; si no, `[]` (también si otro ticket posterior la bloquea). */
   regresos!: RegresoDto[];
+  /** Spec 036: como `regresos`, la casa de la cuota en una anulación pendiente; null en los demás tipos o sin cuota. */
+  regresoCasa!: RegresoCasaDto | null;
   /** `true` si la solicitud está pendiente y el usuario de la sesión puede aprobarla o rechazarla (rol y regla de dos personas). */
   autorizable!: boolean;
   /**
