@@ -24,7 +24,14 @@ describe('promos: mes de regalo (spec 024)', () => {
 
   it('(d) sin fila la promo sale apagada; GET trae hoy de la zona de la privada', async () => {
     const r = await admin().get(`${V}/promos`);
-    expect([r.status, r.body]).toEqual([200, { hoy: '2026-12-05', promos: [{ tipo: 'mes_regalo', activa: false, inicio: null, fin: null, aplicaHoy: false }] }]);
+    // Spec 033: la promo del porta TAG va después de mes_regalo (la web anterior busca por tipo) y trae el conteo del mes.
+    expect([r.status, r.body]).toEqual([200, {
+      hoy: '2026-12-05',
+      promos: [
+        { tipo: 'mes_regalo', activa: false, inicio: null, fin: null, aplicaHoy: false },
+        { tipo: 'porta_tag_gratis', activa: false, inicio: null, fin: null, aplicaHoy: false, regaladosMes: 0 },
+      ],
+    }]);
     expect(await totalAnual()).toBe(108000);
   });
 

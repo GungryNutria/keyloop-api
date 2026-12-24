@@ -127,6 +127,12 @@ export class ConfiguracionDto {
    * pagó el periodo ya no entra en la carga al panel; la web avisa que ya se puede descargar la carga del periodo.
    */
   corteDelPeriodo!: string;
+  /**
+   * Spec 033: la promo del porta TAG gratis aplica hoy en la privada (encendida y con `hoy` dentro de sus fechas). La caja marca desde
+   * el inicio el porta TAG de cada TAG nuevo; la vista previa trae el valor al momento (`VistaPreviaDto.portaTagGratis`) y corrige a
+   * una configuración vieja. La decide la API: el cobro nunca confía en lo que mande el cliente.
+   */
+  portaTagGratis!: boolean;
   /** Spec 021: recordatorios de pago por WhatsApp encendidos en la privada (apagados por omisión). */
   recordatoriosActivos!: boolean;
   /** Hora local (6 a 20) de la corrida diaria; 9 por omisión. */

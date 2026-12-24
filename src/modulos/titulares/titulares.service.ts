@@ -17,12 +17,13 @@ import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, 
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
+import { cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { accesoPadresSuspendido, altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
   AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  HistorialTagDto, NotaTitularDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
+  HistorialTagDto, NotaTitularDto, PortalVistaDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
 type Campo = { campo: string; codigo: string; mensaje: string };
@@ -317,6 +318,7 @@ export class TitularesService {
       porCasa ? cubiertoPorCasa('por_unidad', { tipoTitular: t.tipo as TipoTitularDto, titularActivo: t.estado === 'activo', unidadId: t.unidadId, sinCobro: x.sinCobro, estadoAdmin: x.estadoAdmin as TagVistaDto['estadoAdmin'] }) : undefined;
     const casa = porCasa && unidad && t.tipo === 'residente' && t.estado === 'activo' ? vistaCasa(unidad, ce) : null;
     const [anulados, aviso] = await Promise.all([altasAnuladas(this.m, tags), leerAviso(this.m, id)]);
+    const portal = await this.vistaPortal(t);
     return {
       id: t.id, tipo: t.tipo as TipoTitularDto, nombre: t.nombre, celular: celularVisible(t.celular), telefonoProvisional: esTelefonoProvisional(t.celular), correo: t.correo, estado: t.estado as 'activo' | 'baja',
       motivoBaja: t.motivoBaja, tenencia: t.tenencia, razonSocial: t.razonSocial, conFactura: t.conFactura, escuela: t.escuela, puesto: t.puesto,
@@ -334,7 +336,34 @@ export class TitularesService {
       avisosWhatsapp: vistaAviso(aviso, t.celular),
       accesoPadresSuspendido: tags.some((x) => accesoPadresSuspendido(x, t, ce)),
       ...(casa ? { casa } : {}),
+      ...(portal ? { portal } : {}),
     };
+  }
+
+  /** Spec 031: se omite con el portal apagado o si el titular no es un residente activo con celular real. */
+  private async vistaPortal(t: Titular): Promise<PortalVistaDto | null> {
+    const celular = celularVisible(t.celular);
+    if (!this.config.residentesHabilitado || t.tipo !== 'residente' || t.estado !== 'activo' || celular === null) return null;
+    return { activadoEn: await cuentaDelPortal(this.m, celular) };
+  }
+
+  /**
+   * Spec 031: restablece el portal del residente desde la caja (borra su cuenta y cierra sus sesiones). El titular se lee con la RLS de la
+   * privada activa y **sin** FOR SHARE: el alta del portal toma primero el candado `cuenta:` y luego el titular, y aquí `residente_restablecer`
+   * toma `cuenta:` sin ningún candado de fila antes (al revés habría deadlock). Dos restablecimientos a la vez: uno borra (200) y el otro no
+   * encuentra cuenta (409 `PORTAL_SIN_ACTIVAR`). La bitácora va en la misma transacción, sin celular ni hash.
+   */
+  async restablecerPortal(id: string): Promise<TitularFichaDto> {
+    const t = await this.titular(id);
+    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede restablecer su portal.');
+    const celular = celularVisible(t.celular);
+    if (celular === null) throw new ErrorApi(422, 'SIN_CELULAR', 'El titular no tiene celular: captúralo antes de restablecer su portal.');
+    const sinPortal = () => new ErrorApi(409, 'PORTAL_SIN_ACTIVAR', 'El residente no tiene contraseña del portal que restablecer.');
+    if (!this.config.residentesHabilitado || t.tipo !== 'residente') throw sinPortal();
+    const r = await restablecerCuenta(this.m, celular);
+    if (r.resultado !== 'ok') throw sinPortal();
+    await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'restablecer_portal', despues: { cuentaId: r.cuentaId, sesionesCerradas: r.sesiones } });
+    return this.ficha(id);
   }
 
   /** REQ-16: sin paginación (son unas decenas). Un titular dado de baja no aparece: no se puede completar (409 `TITULAR_EN_BAJA`). */

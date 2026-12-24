@@ -5,6 +5,7 @@ import { AVISO_PRIVACIDAD_VIGENTE } from '../../core/aviso-privacidad';
 import type { AccesoResidenteDb, TitularResidente } from '../../db/acceso-residente';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import type { TitularesService } from '../titulares/titulares.service';
+import type { BitacoraService } from '../bitacora/bitacora.service';
 import { AccesoResidenteService } from './acceso-residente.service';
 import type { CrearContrasenaDto } from './acceso-residente.dto';
 
@@ -24,7 +25,7 @@ describe('aviso de privacidad (spec 023)', () => {
       resolverSesion: jest.fn(async () => ({ sesionId: 's', cuentaId: 'cuenta-1', celular: '8710000001', titulares: [T], titularActivoId: T.id })),
     };
     const config = { residenteSesion: { vidaMaximaDias: 30, inactividadDias: 7 } } as unknown as Config;
-    const s = new AccesoResidenteService(db as unknown as AccesoResidenteDb, jest.fn(), config, {} as ContextoSolicitud, {} as TitularesService);
+    const s = new AccesoResidenteService(db as unknown as AccesoResidenteDb, jest.fn(), config, {} as ContextoSolicitud, {} as TitularesService, {} as BitacoraService);
     return { s, db };
   }
   const dto = (extra: Partial<CrearContrasenaDto>): CrearContrasenaDto => ({ celular: '8710000001', proposito: 'activar', verificacion: 'v', contrasena: 'segura123', ...extra });

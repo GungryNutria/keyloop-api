@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 
@@ -66,6 +67,44 @@ export class CrearContrasenaDto extends SolicitarCodigoDto {
   avisoPrivacidad?: AvisoPrivacidadDto;
 }
 
+/**
+ * Spec 031 (`CODIGO_MODO=ninguno`): crear la cuenta del portal sin código de verificación. En `registro` y `whatsapp` la ruta responde 404.
+ * El celular y la contraseña se validan en el servicio (400 `VALIDACION` con `campos`); `avisoPrivacidad` es obligatorio (400 con campo
+ * `avisoPrivacidad`, código `requerido`) y debe ser la versión vigente (409 `AVISO_DESACTUALIZADO`). «Repite la contraseña» es solo de la web.
+ */
+export class CrearCuentaDto extends CelularDto {
+  /** 8 a 128 caracteres y al menos un dígito (REQ-R21). */
+  @IsString()
+  @MaxLength(1000)
+  contrasena!: string;
+
+  /** La casilla opcional "Acepto recibir avisos de pago por WhatsApp" (spec 021): con `true` queda aceptado en cada titular que ve la cuenta. */
+  @IsOptional()
+  @IsBoolean()
+  aceptaAvisos?: boolean;
+
+  /** La casilla obligatoria del aviso de privacidad (spec 023); ver la clase. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AvisoPrivacidadDto)
+  avisoPrivacidad?: AvisoPrivacidadDto;
+}
+
+/** Spec 031: «Cambiar contraseña» del Perfil, en todos los modos. */
+/** Nombre propio: `CambiarContrasenaDto` ya es el del panel (auth.dto) y el esquema de OpenAPI se pisaría. */
+export class CambiarContrasenaResidenteDto {
+  /** La contraseña de hoy. Incorrecta: 401 `CONTRASENA_INCORRECTA`; con 5 fallos en 15 minutos, 429 `DEMASIADOS_INTENTOS`. */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1000)
+  actual!: string;
+
+  /** 8 a 128 caracteres y al menos un dígito (REQ-R21); el servicio responde cuál regla falla (400 `VALIDACION`). */
+  @IsString()
+  @MaxLength(1000)
+  nueva!: string;
+}
+
 export class EntrarResidenteDto extends CelularDto {
   @IsString()
   @MinLength(1)
@@ -79,7 +118,17 @@ export class ElegirTitularDto {
 }
 
 export class SiguientePasoDto {
-  siguiente!: 'contrasena' | 'codigo' | 'no_registrado';
+  /**
+   * `codigo`: primera vez con código por WhatsApp (ya se mandó). `crear` (solo `CODIGO_MODO=ninguno`, spec 031): primera vez sin código;
+   * sigue `POST acceso/crear`.
+   */
+  siguiente!: 'contrasena' | 'codigo' | 'crear' | 'no_registrado';
+  /**
+   * Spec 031: con `siguiente: 'contrasena'` y `CODIGO_MODO=ninguno`, `caja` (si la olvidó, la restablece la caja). Ausente en los modos con
+   * código: ahí sigue el «Olvidé mi contraseña» con código de siempre.
+   */
+  @ApiProperty({ enum: ['caja'], required: false })
+  recuperacion?: 'caja';
   /** Solo con `codigo`: a dónde se mandó el código por WhatsApp (`••• ••• 4567`). */
   celularEnmascarado?: string;
   reenviarEnSegundos?: number;
