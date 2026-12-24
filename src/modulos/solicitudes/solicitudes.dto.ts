@@ -28,7 +28,7 @@ export class RegresoDto {
   estadoAdminNuevo!: 'activo' | 'cancelado' | null;
   /**
    * Spec 036: `suspendido_desde` (AAAA-MM, S0) que recupera el TAG si el ticket lo había reactivado al cobrar; nulo en los demás casos
-   * (también si el TAG se canceló después del cobro: sigue cancelado y `pagadoHasta` es el mes anterior al que cobró el ticket).
+   * (también si el TAG se canceló después del cobro, o ya volvió a suspenderse: manda lo más nuevo, anular no lo pisa y `pagadoHasta` es el de antes de cobrar, el mes anterior al que cobró el ticket).
    * Con `suspendidoDesde`, `pagadoHasta` es el que tenía suspendido, no el recalculado con el que se cobró.
    */
   suspendidoDesde!: string | null;
@@ -40,7 +40,7 @@ export class RegresoCasaDto {
   clave!: string;
   /** Pagado hasta (AAAA-MM) al que vuelve la casa; con `suspendidoDesde`, el que tenía suspendida. Nulo = sin pago. */
   pagadoHasta!: string | null;
-  /** S0 que recupera la casa si la cuota la había reactivado; nulo si no. */
+  /** S0 que recupera la casa si la cuota la había reactivado y no se ha vuelto a suspender; nulo si no (una suspensión más nueva no se pisa). */
   suspendidoDesde!: string | null;
 }
 
