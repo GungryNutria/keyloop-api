@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 /**
  * Candado de TAG nuevo para titulares morosos (spec 026, R1 a R5). Hoy 2026-12-05, día de inicio 1, sin días para pagar, gracia 1.
@@ -26,8 +26,8 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
   const tag = (numero: string) => e.ids.tags[`norte:${numero}`];
   const maria = () => e.ids.titulares.maria;
   const previa = (u: string, borrador: object) => e.api(u).post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
-  const cobrar = (u: string, borrador: object, total: number, llave: string) =>
-    e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', llave);
+  const cobrar = async (u: string, borrador: object, total: number, llave: string) =>
+    e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', llave);
   /** Alta de un TAG para María con su primer mes, más los renglones que se pidan. */
   const alta = (numero: string, renglones: object[] = [], extra: object = {}) => ({
     titularId: maria(), alta: { tags: [{ numero }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }, ...renglones], extras: { nuevoTag: 1 }, ...extra,
@@ -55,7 +55,7 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
   });
 
   it('R1: moroso + alta + solo parte de lo vencido ⇒ 422', async () => {
-    const parcial = alta('10000802', [{ tagId: tag('10000002'), esquema: 'mensual', meses: 1 }]);
+    const parcial = alta('10000802', [{ tagId: tag('10000002'), esquema: 'mensual', desde: '2026-10', meses: 1 }]);
     const p = await previa('caja.norte', parcial);
     expect([p.status, p.body.codigo, p.body.detalles]).toEqual([422, 'ADEUDO_VENCIDO', { adeudos: [{ ...VENCIDO_10000002, tagId: tag('10000002') }] }]);
     const r = await cobrar('caja.norte', parcial, PLASTICO + 2 * MES, 'c26-parcial');

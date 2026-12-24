@@ -161,6 +161,14 @@ export class TicketRenglon extends Operativa {
   /** Renglón `reposicion`: el estado que tenía el TAG anterior (`activo` o, antes de la spec 017, `sacado`), para devolverlo si se anula el ticket (`sacado` vuelve a `cancelado`, D-6). */
   @Column({ type: 'text', nullable: true })
   estadoAdminAnterior!: 'activo' | 'sacado' | null;
+
+  /** Spec 036: el periodo (día 1) en que estaba suspendido el TAG o la casa que este renglón reactivó; solo en el primer renglón de servicio del TAG o en la cuota. */
+  @Column({ type: 'date', nullable: true })
+  suspendidoDesdeAnterior!: string | null;
+
+  /** Spec 036: el pagado hasta que tenía suspendido (antes de recalcularlo al reanudar); nulo si nunca había pagado. Solo con `suspendidoDesdeAnterior`. */
+  @Column({ type: 'date', nullable: true })
+  pagadoHastaSuspendido!: string | null;
 }
 
 @Entity('solicitudes')

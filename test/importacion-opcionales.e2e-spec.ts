@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 type Fila = (string | number)[];
 
@@ -125,7 +125,7 @@ describe('importación con opcionales y reimportación encima (AC-121, AC-122; R
   it('AC-122: un archivo más nuevo se importa encima sin duplicar, completa sin borrar y conserva el TAG cobrado; reimportarlo da 0 nuevos y 0 actualizados', async () => {
     // Lo que pasó en Keyloop después de la primera importación: cobro de dic 2026 y un celular completado.
     const b = await ficha((await porTag('70000002')).titularId);
-    const cobro = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 18000, titularId: b.id, renglones: [{ tagId: b.tags[0].id, esquema: 'mensual', meses: 2 }] }).set('Idempotency-Key', 'cobro-b');
+    const cobro = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: 18000, titularId: b.id, renglones: [{ tagId: b.tags[0].id, esquema: 'mensual', meses: 2 }] })).set('Idempotency-Key', 'cobro-b');
     expect([cobro.status, cobro.body.tags[0].pagadoHastaNuevo]).toEqual([201, '2026-12']);
     const a = await ficha((await porTag('70000001')).titularId);
     expect((await e.api('super.norte').patch(`${V}/titulares/${a.id}`, { celular: '8710000301' })).status).toBe(200);
@@ -165,7 +165,7 @@ describe('importación con opcionales y reimportación encima (AC-121, AC-122; R
     const viejo = { ...V2, Tags: V2.Tags.map((f) => (f[0] === '70000005' ? ['70000005', 'K-D', 'QWE-111-A', '', '2026-10', 'OK'] : f)) };
     const previa = await subir(viejo, 'previo.xlsx');
     expect(previa.body.tags.find((t: { numero: string }) => t.numero === '70000005')).toMatchObject({ accion: 'actualizada', pagadoHasta: '2026-10' }); // aún sin cobros
-    const cobro = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 9000, titularId: titular.id, renglones: [{ tagId: antes.id, esquema: 'mensual', meses: 1 }] }).set('Idempotency-Key', 'cobro-d');
+    const cobro = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: 9000, titularId: titular.id, renglones: [{ tagId: antes.id, esquema: 'mensual', meses: 1 }] })).set('Idempotency-Key', 'cobro-d');
     expect([cobro.status, cobro.body.tags[0].pagadoHastaNuevo]).toEqual([201, '2027-01']);
     const antesConservados = previa.body.conteos.conservados; // el 70000002 de la prueba anterior ya cuenta; el 70000005 aún no
     const confirmada = await confirmar(previa.body.id);

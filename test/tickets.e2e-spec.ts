@@ -1,4 +1,4 @@
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85, AC-87, AC-88, AC-108, AC-109, AC-119)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
@@ -10,8 +10,8 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
   });
   afterAll(() => e.cerrar());
 
-  const ticket = (u: string, borrador: object, total: number, key = `k-${++llave}`) =>
-    e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', key);
+  const ticket = async (u: string, borrador: object, total: number, key = `k-${++llave}`) =>
+    e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', key);
   const previa = (borrador: object) => e.api('caja.norte').post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
 
@@ -53,13 +53,16 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
     const b = await ticket('caja.norte', borrador, 9000, 'llave-ana');
     expect([a.status, b.status, b.body.id, b.body.folio]).toEqual([201, 201, a.body.id, a.body.folio]);
     expect((await ficha(e.ids.titulares.ana)).tags[0].pagadoHasta).toBe('2027-01');
-    const sinLlave = await e.api('caja.norte').post(`${V}/tickets`, { ...borrador, metodo: 'efectivo', totalEsperadoCentavos: 9000 });
+    const sinLlave = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { ...borrador, metodo: 'efectivo', totalEsperadoCentavos: 9000 }));
     expect([sinLlave.status, sinLlave.body.codigo]).toEqual([400, 'VALIDACION']);
   });
 
-  it('AC-45: un mes ya pagado se rechaza con 409 MES_YA_PAGADO y no consume folio', async () => {
+  it('AC-45 (spec 036): un mes ya pagado se rechaza con 409 MESES_CAMBIARON (la caja ya no recibe MES_YA_PAGADO por `desde`) y no consume folio', async () => {
+    const folio = async () => (await e.api('caja.norte').get(`${V}/tickets?estado=vigente`)).body.items.length;
+    const antes = await folio();
     const r = await ticket('caja.norte', { titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', desde: '2027-01', meses: 1 }] }, 9000);
-    expect([r.status, r.body.codigo]).toEqual([409, 'MES_YA_PAGADO']);
+    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'MESES_CAMBIARON', { tagId: tag('10000003'), esperado: '2027-02', recibido: '2027-01' }]);
+    expect(await folio()).toBe(antes);
   });
 
   it('TOTAL_CAMBIO: si el total esperado no coincide, 409 con la vista previa nueva y nada queda registrado', async () => {

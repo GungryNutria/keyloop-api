@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 /** Spec 024: Configuración → Promos (mes de regalo por privada), su bitácora, sus fechas y su efecto en la caja y la proyección. */
 describe('promos: mes de regalo (spec 024)', () => {
@@ -91,7 +91,7 @@ describe('promos: mes de regalo (spec 024)', () => {
     expect(await totalAnual()).toBe(99000);
     expect((await guardar({ activa: false })).status).toBe(200);
     expect((await bitacora())[0]).toMatchObject({ accion: 'desactivar', despues: { activa: false } });
-    const r = await e.api('caja.norte').post(`${V}/tickets`, { ...anualidad(), metodo: 'efectivo', totalEsperadoCentavos: 99000 }).set('Idempotency-Key', 'promo-f');
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { ...anualidad(), metodo: 'efectivo', totalEsperadoCentavos: 99000 })).set('Idempotency-Key', 'promo-f');
     expect([r.status, r.body.codigo, r.body.detalles.vistaPrevia.totalCentavos]).toEqual([409, 'TOTAL_CAMBIO', 108000]);
     expect(Number((await db.query("SELECT count(*) AS n FROM tickets WHERE idempotency_key = 'promo-f'")).rows[0].n)).toBe(0);
   });

@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp, esperarBloqueo } from './arnes';
+import { escenarioHttp, esperarBloqueo, conDesde } from './arnes';
 
 /**
  * Spec 019, T-0 complementario: solicitud de suspensión con reembolso (PR-A). F1 al 2026-12-05 (D = 1, gracia 1, H = 2026-12,
@@ -15,7 +15,7 @@ async function preparar() {
   let llave = 0;
   const tag = (n: string) => e.ids.tags[`norte:${n}`];
   const cobrar = async (borrador: object, total: number) => {
-    const r = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `ss-${++llave}`);
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `ss-${++llave}`);
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body as { id: string; folio: number };
   };

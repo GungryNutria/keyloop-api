@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 /**
  * TAG nuevo con al menos un mes de servicio (spec 032, R1 a R4). Hoy 2026-12-05, día de inicio 1, gracia 1.
@@ -27,8 +27,8 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
   const tag = (numero: string) => e.ids.tags[`norte:${numero}`];
   const maria = () => e.ids.titulares.maria;
   const previa = (u: string, borrador: object) => e.api(u).post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
-  const cobrar = (u: string, borrador: object, total: number, llave: string) =>
-    e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', llave);
+  const cobrar = async (u: string, borrador: object, total: number, llave: string) =>
+    e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', llave);
   const existe = async (numero: string) => (await db.query('SELECT 1 FROM tags WHERE numero = $1', [numero])).rowCount === 1;
   const tickets = async () => (await db.query('SELECT count(*)::int AS n FROM tickets')).rows[0].n;
   const pagado = (numero: string, mes: string) => db.query('UPDATE tags SET pagado_hasta = $2 WHERE id = $1', [tag(numero), `${mes}-01`]);
@@ -143,7 +143,7 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
     // Con su mes pero sin lo vencido: sigue el candado de la 026.
     expect((await previa('caja.norte', conMes('10000831'))).body.codigo).toBe('ADEUDO_VENCIDO');
     // Paga lo vencido (oct y nov de 10000002) pero el TAG nuevo va sin mes: ahora es esta regla.
-    const vencidas = { tagId: tag('10000002'), esquema: 'mensual', meses: 2 };
+    const vencidas = { tagId: tag('10000002'), esquema: 'mensual', desde: '2026-10', meses: 2 };
     const sinNuevo = { ...soloPlastico('10000831'), renglones: [vencidas] };
     const p = await previa('caja.norte', sinNuevo);
     expect(sinMes(p)).toEqual([422, 'TAG_NUEVO_SIN_MES', true]);

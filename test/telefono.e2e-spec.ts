@@ -1,4 +1,4 @@
-import { escenarioHttp, textoPdf } from './arnes';
+import { escenarioHttp, textoPdf, conDesde } from './arnes';
 
 /** Teléfono obligatorio y provisional (003: REQ-10 a REQ-16; AC-9, AC-10, AC-13, AC-15 y la parte de API de AC-12). */
 describe('teléfono obligatorio y provisional (003, AC-9, AC-10, AC-12, AC-13, AC-15)', () => {
@@ -31,7 +31,7 @@ describe('teléfono obligatorio y provisional (003, AC-9, AC-10, AC-12, AC-13, A
     expect(JSON.stringify(porNombre.body)).not.toContain(PROVISIONAL);
 
     // Ticket de Ana: el JSON del ticket y el PDF no llevan teléfono.
-    const t = await e.api('caja.norte').post(`${V}/tickets`, { titularId: ana, metodo: 'efectivo', totalEsperadoCentavos: 9000, renglones: [{ tagId: e.ids.tags['norte:10000003'], esquema: 'mensual', meses: 1 }] }).set('Idempotency-Key', 'tel-1');
+    const t = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { titularId: ana, metodo: 'efectivo', totalEsperadoCentavos: 9000, renglones: [{ tagId: e.ids.tags['norte:10000003'], esquema: 'mensual', meses: 1 }] })).set('Idempotency-Key', 'tel-1');
     expect(t.status).toBe(201);
     const detalle = await e.api('caja.norte').get(`${V}/tickets/${t.body.id}`);
     expect(JSON.stringify(detalle.body)).not.toContain(PROVISIONAL);
@@ -81,7 +81,7 @@ describe('teléfono obligatorio y provisional (003, AC-9, AC-10, AC-12, AC-13, A
     };
     const previa = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, borrador);
     expect([previa.status, campos(previa)]).toEqual([400, requerido]);
-    const crear = await e.api('caja.norte').post(`${V}/tickets`, { ...borrador, totalEsperadoCentavos: 1 }).set('Idempotency-Key', 'tel-2');
+    const crear = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { ...borrador, totalEsperadoCentavos: 1 })).set('Idempotency-Key', 'tel-2');
     expect([crear.status, campos(crear)]).toEqual([400, requerido]);
     const prov = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, { ...borrador, alta: { ...borrador.alta, titular: { ...borrador.alta.titular, celular: PROVISIONAL } } });
     expect([prov.status, campos(prov)]).toEqual([400, [{ campo: 'celular', codigo: 'provisional', mensaje: 'Escriba el teléfono real del titular' }]]);

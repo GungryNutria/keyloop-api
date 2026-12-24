@@ -124,6 +124,36 @@ export function cliente(app: INestApplication, cookie?: string, origen: string |
   };
 }
 
+type Cliente = ReturnType<typeof cliente>;
+type RenglonDeCobro = { tagId?: string; esquema?: string; desde?: string };
+
+/**
+ * Spec 036 (T1): la caja cobra con `desde` en cada mensualidad, anualidad y cuota de la casa. La web lo toma de la vista previa; este
+ * auxiliar hace lo mismo para las pruebas cuyo tema es otro: pide la vista previa del borrador (sin `totalEsperadoCentavos`) y copia a
+ * cada renglón que no lo trae el `desdeMes` que ella calculó. Lo que el borrador ya trae no se toca (las pruebas de `desde` lo fijan a
+ * mano) y el TAG nuevo del alta y el ciclo se quedan como están. Si la vista previa no responde 200, el borrador sale igual y el ticket
+ * dirá por qué.
+ */
+export async function conDesde<B extends object>(api: Cliente, borrador: B): Promise<B> {
+  const { totalEsperadoCentavos, ...paraVer } = borrador as B & { totalEsperadoCentavos?: number; renglones?: object[]; cuotaCasa?: object };
+  void totalEsperadoCentavos;
+  const previa = await api.post('/api/v1/cobro/vista-previa', { metodo: 'efectivo', ...paraVer });
+  if (previa.status !== 200) return borrador;
+  const vistos = previa.body.renglones as { tipo: string; tagId: string | null; desdeMes: string | null }[];
+  const renglones = (((borrador as { renglones?: object[] }).renglones ?? []) as RenglonDeCobro[]).map((r) => {
+    if (r.desde || !r.tagId || (r.esquema !== 'mensual' && r.esquema !== 'anual')) return r;
+    const visto = vistos.find((v) => v.tagId === r.tagId && v.tipo === r.esquema);
+    return visto?.desdeMes ? { ...r, desde: visto.desdeMes } : r;
+  });
+  const cuota = (borrador as { cuotaCasa?: object }).cuotaCasa as { desde?: string } | undefined;
+  const dela = vistos.find((v) => v.tipo === 'cuota_unidad');
+  return {
+    ...borrador,
+    ...((borrador as { renglones?: object[] }).renglones ? { renglones } : {}),
+    ...(cuota && !cuota.desde && dela?.desdeMes ? { cuotaCasa: { ...cuota, desde: dela.desdeMes } } : {}),
+  };
+}
+
 export async function entrar(app: INestApplication, usuario: string, contrasena = PASSWORD) {
   const res = await cliente(app).post('/api/v1/sesion', { usuario, contrasena });
   const setCookie = (res.headers['set-cookie'] as unknown as string[] | undefined)?.[0];

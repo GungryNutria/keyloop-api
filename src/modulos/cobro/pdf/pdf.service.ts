@@ -93,6 +93,10 @@ export class PdfService {
       totalCentavos: t.totalCentavos,
       cargoServicioCentavos: ticket.cargoServicioCentavos,
       observaciones: t.observaciones,
+      adeudosPrevios: [
+        ...t.tags.flatMap((x) => (x.reanuda?.adeudoPrevio ? [{ etiqueta: x.numero ?? '', ...x.reanuda.adeudoPrevio }] : [])),
+        ...(t.casa?.reanuda?.adeudoPrevio ? [{ etiqueta: t.casa.clave, ...t.casa.reanuda.adeudoPrevio }] : []),
+      ],
       cajero: caja ? (t.cajero?.nombre ?? null) : null,
       agradecimiento: privada.textoAgradecimiento,
       publicidad: privada.textoPublicitario,

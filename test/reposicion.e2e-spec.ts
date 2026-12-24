@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 /** Reposición activa (003: REQ-26, REQ-28; AC-19 en datos, AC-24, AC-26). Reemplaza a 001/D-1. */
 describe('reposición de un TAG: el nuevo queda activo al confirmar (003, AC-24, AC-26)', () => {
@@ -18,8 +18,8 @@ describe('reposición de un TAG: el nuevo queda activo al confirmar (003, AC-24,
 
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
   const por = (f: { tags: { numero: string }[] }, numero: string) => f.tags.find((t) => t.numero === numero) as unknown as Record<string, unknown> & { id: string };
-  const cobrar = (borrador: object, total: number, llave: string, usuario = 'caja.norte') =>
-    e.api(usuario).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', llave);
+  const cobrar = async (borrador: object, total: number, llave: string, usuario = 'caja.norte') =>
+    e.api(usuario).post(`${V}/tickets`, await conDesde(e.api(usuario), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', llave);
   const repone = (tagAnteriorId: string, numeroNuevo: string) => ({ tagAnteriorId, numeroNuevo });
   const solicitudes = async () => (await e.api('super.norte').get(`${V}/solicitudes`)).body.items as { tipo: string }[];
 

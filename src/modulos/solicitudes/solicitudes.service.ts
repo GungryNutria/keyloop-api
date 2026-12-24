@@ -28,7 +28,7 @@ import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubi
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from './autoaprobacion';
 import { consultaHistorial } from './historial';
 import type {
-  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoDto, RegresosAnulacionDto, SolicitudCreadaDto, SolicitudDto,
+  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoCasaDto, RegresoDto, RegresosAnulacionDto, SolicitudCreadaDto, SolicitudDto,
   SugeridoReembolsoDto, SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 
@@ -83,13 +83,13 @@ export class SolicitudesService {
     if (await this.m.existsBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' })) {
       throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Ese ticket ya tiene una solicitud de anulación pendiente.');
     }
-    const regresos = await this.calcularRegresos(ticket);
+    const { regresos, regresoCasa } = await this.calcularRegresos(ticket);
     const id = (await this.m.insert(Solicitud, {
       empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'anulacion', estado: 'pendiente', ticketId, motivo: motivo.trim(),
       solicitadaPor: s.usuarioId, registroDineroPor: ticket.cajeroId, creadoPor: s.usuarioId,
     })).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio }, motivo: motivo.trim() });
-    return { solicitudId: id, regresos, estado: 'pendiente' };
+    return { solicitudId: id, regresos, regresoCasa, estado: 'pendiente' };
   }
 
   /**
@@ -104,15 +104,16 @@ export class SolicitudesService {
     if (await this.m.existsBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' })) {
       throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Ese ticket ya tiene una solicitud de anulación pendiente de otra persona: apruébala en Solicitudes.');
     }
-    const regresos = await this.calcularRegresos(ticket);
+    const calculados = await this.calcularRegresos(ticket);
+    const { regresos, regresoCasa } = calculados;
     const id = (await this.m.insert(Solicitud, {
       empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'anulacion', ...resueltaAlNacer(s.usuarioId), ticketId, motivo,
       solicitadaPor: s.usuarioId, registroDineroPor: ticket.cajeroId, creadoPor: s.usuarioId,
     })).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio }, motivo });
-    await this.aplicarAnulacion(await this.m.findOneByOrFail(Solicitud, { id }), bloqueo, regresos);
+    await this.aplicarAnulacion(await this.m.findOneByOrFail(Solicitud, { id }), bloqueo, calculados);
     await registrarAprobacionAutomatica(this.bitacora, { solicitudId: id, privadaId: this.privadaId, usuarioId: s.usuarioId, motivo, despues: { ticketId, folio: ticket.folio } });
-    return { solicitudId: id, regresos, estado: 'aprobada' };
+    return { solicitudId: id, regresos, regresoCasa, estado: 'aprobada' };
   }
 
   /**
@@ -125,7 +126,7 @@ export class SolicitudesService {
     if (!ticket) throw NO_ENCONTRADO();
     if (ticket.estado !== 'vigente') throw new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado: ticket.estado } });
     await this.sinReembolso(ticket);
-    return { regresos: await this.calcularRegresos(ticket) };
+    return await this.calcularRegresos(ticket);
   }
 
   /**
@@ -290,12 +291,12 @@ export class SolicitudesService {
    * cancelan y el TAG repuesto vuelve a su estado. 409 si otro ticket vigente paga meses posteriores de esos TAGs o repone un
    * TAG que este ticket creó. Ordenado por número de TAG.
    */
-  private async calcularRegresos(ticket: Ticket): Promise<RegresoDto[]> {
+  private async calcularRegresos(ticket: Ticket): Promise<RegresosAnulacionDto> {
     const renglones = await this.m.find(TicketRenglon, { where: { ticketId: ticket.id } });
     const lineas = renglones.filter((r) => LINEAS_DE_TAG.includes(r.tipo) && r.tagId);
     const creados = await this.m.find(Tag, { where: { creadoPorTicketId: ticket.id } });
     const cuota = renglones.find((r) => r.tipo === 'cuota_unidad' && r.unidadId);
-    if (lineas.length === 0 && creados.length === 0 && !cuota) return [];
+    if (lineas.length === 0 && creados.length === 0 && !cuota) return { regresos: [], regresoCasa: null };
     const modalidad = await modalidadCobro(this.m, this.privadaId);
     // Spec 008 (F-1): la cuota de una casa solo se anula mientras la privada cobra por casa; de regreso en por TAG la casa ya no es la
     // fuente de verdad y regresarla pisaría lo que se cobró después por TAG. No se escribe nada.
@@ -309,9 +310,9 @@ export class SolicitudesService {
       // Spec 008 (R-6): otro ticket vigente que paga meses posteriores de la misma casa se anula primero.
       const [posterior]: { folio: string; unidad_id: string }[] = await this.m.query(
         `SELECT t2.folio, r2.unidad_id FROM ticket_renglones r2 JOIN tickets t2 ON t2.id = r2.ticket_id
-         WHERE r2.privada_id = $1 AND r2.unidad_id = $2 AND r2.tipo = 'cuota_unidad' AND t2.estado = 'vigente' AND t2.id <> $3 AND r2.hasta_mes >= $4
+         WHERE r2.privada_id = $1 AND r2.unidad_id = $2 AND r2.tipo = 'cuota_unidad' AND t2.estado = 'vigente' AND t2.id <> $3 AND t2.folio > $5 AND r2.hasta_mes >= $4
          ORDER BY t2.folio LIMIT 1`,
-        [this.privadaId, cuota.unidadId, ticket.id, cuota.desdeMes],
+        [this.privadaId, cuota.unidadId, ticket.id, cuota.desdeMes, ticket.folio],
       );
       if (posterior) {
         throw new ErrorApi(409, 'ANULAR_POSTERIOR_PRIMERO', `Primero hay que anular el ticket ${posterior.folio}, que paga meses posteriores de la misma casa.`, {
@@ -324,9 +325,9 @@ export class SolicitudesService {
         `SELECT t2.folio, r2.tag_id FROM ticket_renglones r2
          JOIN tickets t2 ON t2.id = r2.ticket_id
          JOIN ticket_renglones r1 ON r1.tag_id = r2.tag_id AND r1.ticket_id = $1 AND r1.tipo = ANY ($2)
-         WHERE t2.estado = 'vigente' AND t2.id <> $1 AND r2.tipo = ANY ($2) AND r2.hasta_mes >= r1.desde_mes
+         WHERE t2.estado = 'vigente' AND t2.id <> $1 AND t2.folio > $3 AND r2.tipo = ANY ($2) AND r2.hasta_mes >= r1.desde_mes
          ORDER BY t2.folio LIMIT 1`,
-        [ticket.id, LINEAS_DE_TAG],
+        [ticket.id, LINEAS_DE_TAG, ticket.folio],
       );
       if (posterior) this.bloquear(posterior);
     }
@@ -345,11 +346,18 @@ export class SolicitudesService {
     }
 
     const regresos = new Map<string, RegresoDto>();
+    let regresoCasa: RegresoCasaDto | null = null;
     // Spec 008 (R-6): la casa regresa a lo que tenía antes de la cuota, y con ella (espejo) los TAGs que cubre hoy.
     if (cuota) {
-      const anterior = cuota.pagadoHastaAnterior ? normalizarMes(cuota.pagadoHastaAnterior) : null;
+      // Spec 036: si la cuota reactivó la casa, vuelve suspendida (S0) y con el pagado hasta que tenía suspendida, no el recalculado.
+      // Una suspensión más nueva que el ticket (la casa ya volvió a suspenderse) manda: anular no la pisa, solo regresa el pagado hasta de antes de cobrar.
+      const unidad = await this.m.findOneByOrFail(Unidad, { id: cuota.unidadId as string });
+      const recuperaCasa = !!cuota.suspendidoDesdeAnterior && !unidad.suspendidaDesde;
+      const anterior = this.mesAnterior(cuota, recuperaCasa);
+      const suspendidoDesde = recuperaCasa ? normalizarMes(cuota.suspendidoDesdeAnterior as string) : null;
+      regresoCasa = { unidadId: unidad.id, clave: unidad.clave, pagadoHasta: anterior, suspendidoDesde };
       for (const t of await tagsCubiertos(this.m, this.privadaId, [cuota.unidadId as string])) {
-        regresos.set(t.id, { tagId: t.id, numero: t.numero, pagadoHasta: anterior, efecto: 'regresa_pagado', estadoAdminNuevo: null });
+        regresos.set(t.id, { tagId: t.id, numero: t.numero, pagadoHasta: anterior, efecto: 'regresa_pagado', estadoAdminNuevo: null, suspendidoDesde });
       }
     }
     const porTag = new Map<string, TicketRenglon>();
@@ -357,12 +365,23 @@ export class SolicitudesService {
       const previo = porTag.get(l.tagId as string);
       if (!previo || (l.desdeMes as string) < (previo.desdeMes as string)) porTag.set(l.tagId as string, l);
     }
+    // Spec 036: el renglón que guardó la reactivación del TAG (el primero de servicio) es el que manda al anular, aunque otro tenga el `desde` menor.
+    const reanudo = new Map(lineas.filter((l) => l.suspendidoDesdeAnterior).map((l) => [l.tagId as string, l]));
     const idsAnteriores = creados.flatMap((t) => (t.reponeATagId ? [t.reponeATagId] : []));
     const idsTags = [...porTag.keys(), ...idsAnteriores];
     const tags = idsTags.length ? await this.m.find(Tag, { where: { id: In(idsTags) } }) : [];
     const numero = (id: string) => tags.find((t) => t.id === id)?.numero as string;
     for (const [tagId, l] of porTag) {
-      regresos.set(tagId, { tagId, numero: numero(tagId), pagadoHasta: l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null, efecto: 'regresa_pagado', estadoAdminNuevo: null });
+      const marca = reanudo.get(tagId);
+      // Un TAG que se canceló después del cobro sigue cancelado: no vuelve a la suspensión y su pagado hasta es el mes anterior al que cobró el ticket.
+      const cancelado = tags.find((t) => t.id === tagId)?.estadoAdmin === 'cancelado';
+      // Una suspensión más nueva que el ticket (el TAG ya volvió a suspenderse) manda: anular no la pisa.
+      const recupera = marca && !cancelado && !tags.find((t) => t.id === tagId)?.suspendidoDesde;
+      regresos.set(tagId, {
+        tagId, numero: numero(tagId), efecto: 'regresa_pagado', estadoAdminNuevo: null,
+        pagadoHasta: recupera ? this.mesAnterior(marca, true) : l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null,
+        suspendidoDesde: recupera ? normalizarMes(marca.suspendidoDesdeAnterior as string) : null,
+      });
     }
     // El TAG repuesto vuelve al estado que tenía; sus meses (si el ticket también los cobró) regresan con él.
     for (const nuevo of creados.filter((t) => t.reponeATagId)) {
@@ -371,15 +390,21 @@ export class SolicitudesService {
       const anteriorEstado = renglones.find((r) => r.tipo === 'reposicion' && r.tagId === nuevo.id)?.estadoAdminAnterior ?? 'activo';
       const estado = anteriorEstado === 'sacado' ? 'cancelado' : anteriorEstado;
       regresos.set(anterior.id, {
-        tagId: anterior.id, numero: anterior.numero, efecto: 'vuelve_a_estado', estadoAdminNuevo: estado,
+        tagId: anterior.id, numero: anterior.numero, efecto: 'vuelve_a_estado', estadoAdminNuevo: estado, suspendidoDesde: regresos.get(anterior.id)?.suspendidoDesde ?? null,
         pagadoHasta: regresos.get(anterior.id)?.pagadoHasta ?? (anterior.pagadoHasta ? normalizarMes(anterior.pagadoHasta) : null),
       });
     }
     // Los TAGs que el ticket dio de alta se cancelan (si alguien ya los canceló a mano, no queda nada que hacer).
     for (const t of creados.filter((x) => x.estadoAdmin !== 'cancelado')) {
-      regresos.set(t.id, { tagId: t.id, numero: t.numero, pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado' });
+      regresos.set(t.id, { tagId: t.id, numero: t.numero, pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado', suspendidoDesde: null });
     }
-    return [...regresos.values()].sort((x, y) => x.numero.localeCompare(y.numero));
+    return { regresos: [...regresos.values()].sort((x, y) => x.numero.localeCompare(y.numero)), regresoCasa };
+  }
+
+  /** Spec 036: el pagado hasta (AAAA-MM) al que vuelve el renglón: el que tenía suspendido si reactivó (puede ser nulo), si no, el de antes de cobrar. */
+  private mesAnterior(r: TicketRenglon, recupera: boolean): string | null {
+    const x = recupera ? r.pagadoHastaSuspendido : r.pagadoHastaAnterior;
+    return x ? normalizarMes(x) : null;
   }
 
   /**
@@ -458,7 +483,7 @@ export class SolicitudesService {
     const cierres = await this.m.find(CierreCaja, { where: { id: In(filas.map((f) => f.cierreId).filter((x): x is string => !!x)) } });
     const persona = (id: string | null) => (id ? { id, nombre: usuarios.find((u) => u.id === id)?.nombre ?? '' } : null);
     // El efecto por TAG de las anulaciones pendientes, calculado igual que al solicitarlas; si otro ticket posterior la bloquea, queda vacío.
-    const regresos = new Map<string, RegresoDto[]>();
+    const regresos = new Map<string, RegresosAnulacionDto>();
     for (const f of filas.filter((x) => x.tipo === 'anulacion' && x.estado === 'pendiente')) {
       const ticket = tickets.find((t) => t.id === f.ticketId);
       if (!ticket) continue;
@@ -539,7 +564,8 @@ export class SolicitudesService {
       suspension: suspension.get(f.id) ?? null, reembolso: reembolso(f), devolucionesEnLinea: devolucionesDe(f),
       motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
       resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
-      regresos: regresos.get(f.id) ?? [],
+      regresos: regresos.get(f.id)?.regresos ?? [],
+      regresoCasa: regresos.get(f.id)?.regresoCasa ?? null,
       autorizable: f.estado === 'pendiente' && this.razonNoAutorizable(f, usuarios.find((u) => u.id === f.registroDineroPor)?.rol) === null,
       autoaprobada: f.estado === 'aprobada' && f.resueltaPor === f.solicitadaPor,
       ticketTotalCentavos: tickets.find((t) => t.id === f.ticketId)?.totalCentavos ?? null,
@@ -807,7 +833,7 @@ export class SolicitudesService {
   }
 
   /** El efecto de anular, con los candados ya tomados (`bloquearAnulacion`) y los `regresos` calculados con ellos. */
-  private async aplicarAnulacion(sol: Solicitud, { ticket, cuota, casaId, pago, pasarela }: BloqueoAnulacion, regresos: RegresoDto[]): Promise<void> {
+  private async aplicarAnulacion(sol: Solicitud, { ticket, cuota, casaId, pago, pasarela }: BloqueoAnulacion, { regresos, regresoCasa }: RegresosAnulacionDto): Promise<void> {
     const s = this.contexto.sesion();
     const mes = (x: string | null): string | null => (x ? normalizarMes(x) : null);
     const motivoTag = `Se anuló el ticket ${ticket.folio}`;
@@ -826,11 +852,17 @@ export class SolicitudesService {
         });
         continue;
       }
-      const cambios: Partial<Tag> = { pagadoHasta: primerDia(r.pagadoHasta), ...ahora() };
+      const cambios: Partial<Tag> = { pagadoHasta: primerDia(r.pagadoHasta), ...(r.suspendidoDesde ? { suspendidoDesde: primerDia(r.suspendidoDesde) } : {}), ...ahora() };
       // Solo vuelve a `cancelado` el que estaba sacado al reponerse (D-6): conserva de motivo `sacado`, como los migrados.
       if (r.efecto === 'vuelve_a_estado') Object.assign(cambios, { estadoAdmin: r.estadoAdminNuevo as string, motivoEstado: r.estadoAdminNuevo === 'cancelado' ? 'sacado' : null });
       await this.m.update(Tag, { id: r.tagId }, cambios as object);
-      if (mes(antes.pagadoHasta) !== r.pagadoHasta) {
+      if (r.suspendidoDesde) {
+        // Spec 036: el TAG que el ticket reactivó vuelve a quedar suspendido (S0) con su pagado hasta de antes.
+        await this.bitacora.registrar({
+          entidad: 'tag', entidadId: r.tagId, privadaId: this.privadaId, accion: 'suspender',
+          antes: { suspendidoDesde: mes(antes.suspendidoDesde), pagadoHasta: mes(antes.pagadoHasta) }, despues: { suspendidoDesde: r.suspendidoDesde, pagadoHasta: r.pagadoHasta }, motivo: motivoTag, ...quien,
+        });
+      } else if (mes(antes.pagadoHasta) !== r.pagadoHasta) {
         await this.bitacora.registrar({
           entidad: 'tag', entidadId: r.tagId, privadaId: this.privadaId, accion: 'regresar_pagado_hasta',
           antes: { pagadoHasta: mes(antes.pagadoHasta) }, despues: { pagadoHasta: r.pagadoHasta }, motivo: sol.motivo, ...quien,
@@ -844,12 +876,22 @@ export class SolicitudesService {
         });
       }
     }
-    if (cuota) {
-      await this.m.update(Unidad, { id: cuota.unidadId as string }, { pagadoHasta: cuota.pagadoHastaAnterior, ...ahora() });
-      await this.bitacora.registrar({
-        entidad: 'unidad', entidadId: cuota.unidadId as string, privadaId: this.privadaId, accion: 'regresar_pagado_hasta',
-        antes: { pagadoHasta: mes(cuota.hastaMes) }, despues: { pagadoHasta: mes(cuota.pagadoHastaAnterior) }, motivo: sol.motivo, ...quien,
+    if (cuota && regresoCasa) {
+      const antesCasa = await this.m.findOneByOrFail(Unidad, { id: regresoCasa.unidadId });
+      await this.m.update(Unidad, { id: regresoCasa.unidadId }, {
+        pagadoHasta: primerDia(regresoCasa.pagadoHasta), ...(regresoCasa.suspendidoDesde ? { suspendidaDesde: primerDia(regresoCasa.suspendidoDesde) } : {}), ...ahora(),
       });
+      if (regresoCasa.suspendidoDesde) {
+        await this.bitacora.registrar({
+          entidad: 'unidad', entidadId: regresoCasa.unidadId, privadaId: this.privadaId, accion: 'suspender',
+          antes: { suspendidaDesde: mes(antesCasa.suspendidaDesde), pagadoHasta: mes(antesCasa.pagadoHasta) }, despues: { suspendidaDesde: regresoCasa.suspendidoDesde, pagadoHasta: regresoCasa.pagadoHasta }, motivo: motivoTag, ...quien,
+        });
+      } else {
+        await this.bitacora.registrar({
+          entidad: 'unidad', entidadId: regresoCasa.unidadId, privadaId: this.privadaId, accion: 'regresar_pagado_hasta',
+          antes: { pagadoHasta: mes(cuota.hastaMes) }, despues: { pagadoHasta: regresoCasa.pagadoHasta }, motivo: sol.motivo, ...quien,
+        });
+      }
     }
     if (casaId) await espejarCasa(this.m, this.privadaId, [casaId], s.usuarioId);
     await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', anuladoEn: new Date(), anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });

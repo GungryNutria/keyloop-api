@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { crearDs, escenarioHttp, probar } from './arnes';
+import { crearDs, escenarioHttp, probar, conDesde } from './arnes';
 
 /**
  * Spec 035, T-1: lo que solicita un administrador nace aprobado (AC-1 a AC-8; AC-9 en `migracion-autoaprobacion-admin`, lo pagado en
@@ -15,7 +15,7 @@ describe('aprobación automática del administrador (spec 035)', () => {
   const tag = (n: string) => e.ids.tags[`norte:${n}`];
   const usuario = (u: string) => e.ids.usuarios[u];
   const cobrar = async (u: string, borrador: object, total: number, extra: object = {}, k = `aa-${++llave}`) => {
-    const r = await e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador, ...extra }).set('Idempotency-Key', k);
+    const r = await e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador, ...extra })).set('Idempotency-Key', k);
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body as { id: string; folio: number; solicitudDescuentoId: string | null; solicitudDescuentoEstado: string | null };
   };
@@ -67,9 +67,9 @@ describe('aprobación automática del administrador (spec 035)', () => {
     const t = await cobrar('caja.norte', { titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }, { tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] }, 36_000);
     const previa = await e.api('admin.demo').get(`${V}/tickets/${t.id}/regresos`);
     expect(previa.status).toBe(200);
-    // El contrato de la web: solo el administrador (y el supervisor, que autoriza) pide la vista previa; el cajero no.
+    // Spec 036: la vista previa es de los tres roles (`ticket.anular`), para que la web muestre el efecto real.
     expect((await e.api('super.norte').get(`${V}/tickets/${t.id}/regresos`)).status).toBe(200);
-    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}/regresos`)).status).toBe(403);
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}/regresos`)).status).toBe(200);
     const r = await anular('admin.demo', t.id);
     expect([r.status, r.body.estado]).toEqual([201, 'aprobada']);
     expect(r.body.regresos).toEqual(previa.body.regresos);
@@ -420,7 +420,7 @@ describe('aprobación automática de la suspensión de una casa (spec 035, priva
     expect(t.status).toBe(201);
     expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
     const casa = (await db.query("SELECT id FROM unidades WHERE clave = 'UNO-A-101'")).rows[0].id as string;
-    const cuota = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 75_000, titularId: e.ids.titulares.maria, renglones: [], cuotaCasa: { meses: 3 } }).set('Idempotency-Key', 'aa-casa-1');
+    const cuota = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: 75_000, titularId: e.ids.titulares.maria, renglones: [], cuotaCasa: { meses: 3 } })).set('Idempotency-Key', 'aa-casa-1');
     expect(cuota.status).toBe(201);
     const sug = await e.api('admin.demo').get(`${V}/unidades/${casa}/reembolso-sugerido`);
     expect([sug.status, sug.body.centavos]).toEqual([200, 50_000]);

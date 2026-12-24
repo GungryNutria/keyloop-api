@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-72, REQ-86)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
@@ -12,7 +12,7 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
   afterAll(() => e.cerrar());
 
   const cobrar = async (u: string, borrador: object, total: number) => {
-    const r = await e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `an-${++llave}`);
+    const r = await e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `an-${++llave}`);
     expect(r.status).toBe(201);
     return r.body as { id: string; folio: number };
   };
@@ -160,7 +160,7 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
   afterAll(() => e.cerrar());
 
   const cobrar = async (u: string, borrador: object, total: number) => {
-    const r = await e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `ar-${++llave}`);
+    const r = await e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `ar-${++llave}`);
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body as { id: string; folio: number; tagsCreados: { tagId: string; numero: string }[] };
   };
@@ -177,8 +177,8 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
     const s = await solicitar(t.id);
     expect(s.status).toBe(201);
     expect(s.body.regresos).toEqual([
-      { tagId: tag('10000002'), numero: '10000002', pagadoHasta: '2026-09', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'activo' },
-      { tagId: t.tagsCreados[0].tagId, numero: '10000777', pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado' },
+      { tagId: tag('10000002'), numero: '10000002', pagadoHasta: '2026-09', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'activo', suspendidoDesde: null },
+      { tagId: t.tagsCreados[0].tagId, numero: '10000777', pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado', suspendidoDesde: null },
     ]);
     // Pedirla no cambia nada
     expect(por(await ficha(e.ids.titulares.maria), '10000777')).toMatchObject({ estadoAdmin: 'activo' });
@@ -203,7 +203,7 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
   it('AC-27: anulado el ticket de un TAG nuevo, ese TAG queda CANCELADO; los meses que cobraba no regresan a ningún lado', async () => {
     const t = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, alta: { tags: [{ numero: '10000888' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } }, 29000);
     const s = await solicitar(t.id);
-    expect(s.body.regresos).toEqual([{ tagId: t.tagsCreados[0].tagId, numero: '10000888', pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado' }]);
+    expect(s.body.regresos).toEqual([{ tagId: t.tagsCreados[0].tagId, numero: '10000888', pagadoHasta: null, efecto: 'se_cancela', estadoAdminNuevo: 'cancelado', suspendidoDesde: null }]);
     expect((await aprobar(s.body.solicitudId)).status).toBe(200);
     const f = await ficha(e.ids.titulares.ana);
     expect(por(f, '10000888')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'anulación', bajaEn: expect.any(String) });
@@ -217,7 +217,7 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
     expect(t.tagsCreados[0]).toMatchObject({ numero: '10000781', pagadoHasta: '2026-12' });
     const s = await solicitar(t.id);
     expect(s.body.regresos).toEqual([
-      { tagId: tag('10000001'), numero: '10000001', pagadoHasta: '2026-11', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'activo' },
+      { tagId: tag('10000001'), numero: '10000001', pagadoHasta: '2026-11', efecto: 'vuelve_a_estado', estadoAdminNuevo: 'activo', suspendidoDesde: null },
       expect.objectContaining({ numero: '10000781', efecto: 'se_cancela' }),
     ]);
     expect((await aprobar(s.body.solicitudId)).status).toBe(200);
