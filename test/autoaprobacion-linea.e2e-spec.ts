@@ -76,7 +76,7 @@ describe('aprobación automática con un pago en línea aplicado (spec 035: AC-8
     const { id: pago, ticket } = await t.aplicadoConPrepago('al-2');
     // 10000002: en línea hasta 2027-02 (dic–feb) y, en efectivo, mar–abr 2027.
     const efectivo = await t.caja()
-      .post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 18_000, titularId: t.p.e.ids.titulares.maria, renglones: [{ tagId: t.tag('10000002'), esquema: 'mensual', meses: 2 }] })
+      .post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 18_000, titularId: t.p.e.ids.titulares.maria, renglones: [{ tagId: t.tag('10000002'), esquema: 'mensual', desde: '2027-03', meses: 2 }] })
       .set('Idempotency-Key', 'al-2-caja');
     expect([efectivo.status, efectivo.body.codigo]).toEqual([201, undefined]);
     const sug = await t.admin().get(`${V}/tags/${t.tag('10000002')}/reembolso-sugerido`);

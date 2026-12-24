@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-72, REQ-86)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
@@ -12,7 +12,7 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
   afterAll(() => e.cerrar());
 
   const cobrar = async (u: string, borrador: object, total: number) => {
-    const r = await e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `an-${++llave}`);
+    const r = await e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `an-${++llave}`);
     expect(r.status).toBe(201);
     return r.body as { id: string; folio: number };
   };
@@ -160,7 +160,7 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
   afterAll(() => e.cerrar());
 
   const cobrar = async (u: string, borrador: object, total: number) => {
-    const r = await e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `ar-${++llave}`);
+    const r = await e.api(u).post(`${V}/tickets`, await conDesde(e.api(u), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `ar-${++llave}`);
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body as { id: string; folio: number; tagsCreados: { tagId: string; numero: string }[] };
   };

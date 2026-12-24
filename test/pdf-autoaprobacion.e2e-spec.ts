@@ -1,4 +1,4 @@
-import { escenarioHttp, textoPdf } from './arnes';
+import { escenarioHttp, textoPdf, conDesde } from './arnes';
 
 /**
  * Cruce de la spec 035 (aprobación automática del administrador) con la 034 (ticket PDF): el PDF y su reimpresión de un ticket cobrado
@@ -18,7 +18,7 @@ describe('ticket en PDF con aprobación automática (035 x 034)', () => {
   afterAll(() => e.cerrar());
 
   const cobrar = async (borrador: object, total: number) => {
-    const r = await e.api('admin.demo').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', `pa-${++llave}`);
+    const r = await e.api('admin.demo').post(`${V}/tickets`, await conDesde(e.api('admin.demo'), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `pa-${++llave}`);
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body as { id: string; solicitudDescuentoEstado: string | null };
   };

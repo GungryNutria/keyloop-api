@@ -1,4 +1,4 @@
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 interface Resultado {
   tipo: string;
@@ -18,10 +18,10 @@ describe('búsqueda (AC-21, AC-103, REQ-35 a REQ-38, REQ-92, REQ-113, RNF-1)', (
   beforeAll(async () => {
     e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja.sur']);
     // AC-40: el ticket de María (folio 40249)
-    await e.api('caja.norte').post(`${V}/tickets`, {
+    await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), {
       titularId: e.ids.titulares.maria, metodo: 'efectivo', totalEsperadoCentavos: 36000,
       renglones: [{ tagId: e.ids.tags['norte:10000001'], esquema: 'mensual', meses: 1 }, { tagId: e.ids.tags['norte:10000002'], esquema: 'mensual', meses: 3 }],
-    }).set('Idempotency-Key', 'b-1');
+    })).set('Idempotency-Key', 'b-1');
   });
   afterAll(() => e.cerrar());
 

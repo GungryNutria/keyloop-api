@@ -1,4 +1,4 @@
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, conDesde } from './arnes';
 
 /**
  * Spec 024 (sustituye a AC-49/REQ-50 de la 003): con la promo del mes de regalo vigente la anualidad cobra 11 en la caja con efectivo,
@@ -39,7 +39,7 @@ describe('anualidad y la promo del mes de regalo según el método (spec 024)', 
     // Discriminante: con la regla vieja (REQ-50) la tarjeta cobraba $1,080.00 aunque hubiera bonificación.
     expect([await previa('efectivo'), await previa('transferencia'), await previa('tarjeta')]).toEqual([[99000, 11, 1], [99000, 11, 1], [99000, 11, 1]]);
 
-    const r = await e.api('caja.norte').post(`${V}/tickets`, { ...borrador(), metodo: 'tarjeta', referencia: 'A1', totalEsperadoCentavos: 99000 }).set('Idempotency-Key', 'am-1');
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { ...borrador(), metodo: 'tarjeta', referencia: 'A1', totalEsperadoCentavos: 99000 })).set('Idempotency-Key', 'am-1');
     expect([r.status, r.body.totalCentavos, r.body.renglones[0].mesesRegalo]).toEqual([201, 99000, 1]);
     const detalle = await e.api('caja.norte').get(`${V}/tickets/${r.body.id}`);
     expect(detalle.body.renglones.map((x: { tipo: string; mesesCubiertos: number; mesesCobrados: number; mesesRegalo: number }) => [x.tipo, x.mesesCubiertos, x.mesesCobrados, x.mesesRegalo])).toEqual([['anual', 12, 11, 1]]);

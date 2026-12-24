@@ -26,7 +26,14 @@ export class RenglonBorradorDto {
   @IsIn(['mensual', 'anual', 'ciclo']) esquema!: EsquemaDto;
   /** Mensual: cuántos meses. Con anualidad, los meses vencidos que van antes (REQ-59). */
   @IsOptional() @IsInt() @Min(1) @Max(60) meses?: number;
-  /** Mensual: primer mes (AAAA-MM); por omisión, el siguiente al pagado hasta o el mes en curso. */
+  /**
+   * Primer mes que se cobra (AAAA-MM), en `mensual` y `anual`. En la vista previa es opcional (por omisión, el siguiente al pagado hasta o el
+   * periodo en curso). Al crear el ticket (`POST /tickets`, caja) es obligatoria en un TAG existente: sin ella, 422 `DESDE_REQUERIDO`
+   * («Recarga la página para cobrar.»); y debe ser el mes que toca (el siguiente al pagado hasta o el periodo en curso; en la anualidad,
+   * donde empieza la anualidad, después de las mensualidades vencidas): si no, 409 `MESES_CAMBIARON` (otra caja ya cobró o cambió el
+   * periodo) y no queda ticket. En un TAG nuevo del alta (`tagIndiceAlta`) es opcional y, si viene, se compara igual. No aplica al
+   * ciclo escolar (lo protege `VIGENCIA_INVALIDA`) ni al pago en línea.
+   */
   @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'AAAA-MM' }) desde?: string;
   /** Ciclo: "Vigente hasta" (AAAA-MM-DD), obligatoria (REQ-96). */
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'AAAA-MM-DD' }) vigenteHasta?: string;
@@ -88,7 +95,10 @@ export class AjusteDto {
  */
 export class CuotaCasaBorradorDto {
   @IsInt() @Min(1) @Max(60) meses!: number;
-  /** Primer mes (AAAA-MM); por omisión, el siguiente al pagado por la casa o el periodo en curso. */
+  /**
+   * Primer mes (AAAA-MM). En la vista previa es opcional (por omisión, el siguiente al pagado por la casa o el periodo en curso). Al crear
+   * el ticket es obligatorio (422 `DESDE_REQUERIDO`) y debe ser ese mes (409 `MESES_CAMBIARON`), igual que en `renglones[].desde`.
+   */
   @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'AAAA-MM' }) desde?: string;
 }
 
@@ -116,6 +126,12 @@ export type BorradorCon<M extends Metodo> = Omit<BorradorDto, 'metodo'> & { meto
 /** Lo que el núcleo del cobro acepta: el borrador de la caja o el del pago en línea (spec 020 F2). */
 export type BorradorACobrar = BorradorCon<Metodo>;
 
+/**
+ * Errores propios de crear el ticket en la caja (spec 036, T1), además de los de siempre: 422 `DESDE_REQUERIDO` (falta `desde` en una
+ * mensualidad, anualidad o cuota de la casa; `campos` lista cuáles), 409 `MESES_CAMBIARON` (`desde` no es el mes que toca; `detalles`
+ * trae `esperado`, `recibido` y `tagId`, `tagIndiceAlta` o `unidadId`) y 409 `TOTAL_CAMBIO`. Con la misma `Idempotency-Key` de un
+ * ticket ya creado se devuelve ese ticket, aunque los meses ya hayan cambiado.
+ */
 export class CrearTicketDto extends BorradorDto {
   /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. */
   @IsInt() @Min(1) totalEsperadoCentavos!: number;

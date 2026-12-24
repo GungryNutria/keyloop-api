@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { In, IsNull, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
-import { ErrorApi } from '../../comun/error-api';
+import { CampoInvalido, ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
 import { AltaDelTicket, ServicioDeAlta, verificarAltasConServicio, verificarDescuentoSobreServicio } from '../../core/tag-nuevo-un-mes';
@@ -15,7 +15,7 @@ import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puedeSolicitar } from '../../core/matriz';
-import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, RenglonCobro, TagCobro, TicketCalculado } from '../../core/ticket';
+import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, inicioAnualidad, RenglonCobro, TagCobro, TicketCalculado, verificarCobrable } from '../../core/ticket';
 import type { Metodo, TipoTitular } from '../../core/tipos';
 import { type Autor, ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -58,6 +58,44 @@ function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
   if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste) {
     throw new Error('El sistema solo cobra en línea el borrador congelado, sin alta, extras, descuento ni ajuste.');
   }
+}
+
+/** Un ticket con la misma llave de idempotencia ya existe (lo creó una petición hermana que terminó mientras esta esperaba los candados). */
+class TicketYaCreado extends Error {
+  constructor(readonly ticketId: string) {
+    super('Ya existe un ticket con esa llave de idempotencia.');
+  }
+}
+
+/**
+ * Spec 036 (T1): al CREAR un ticket en la caja, el cliente dice a partir de qué mes cobra (`desde`) en cada mensualidad, anualidad y
+ * cuota de la casa, para que el servidor lo compare con el mes que toca ya con los candados tomados (`verificarMesQueToca`). Sin él, una
+ * caja con la pantalla vieja cobraría los meses siguientes con el mismo total. 422 `DESDE_REQUERIDO` antes de tomar candados; no escribe.
+ * Excepción: el TAG nuevo del alta (renglón con `tagIndiceAlta`) nace dentro de esta transacción y no tiene pagado hasta que otra caja
+ * haya podido cobrar; su `desde` es opcional (por omisión, el periodo en curso) y, si viene, también se compara. La vista previa y el
+ * ciclo escolar (lo protege `VIGENCIA_INVALIDA`) no lo exigen. El pago en línea no pasa por aquí (el sistema congela su borrador).
+ */
+function exigirDesde(d: TicketACrear): void {
+  const campos: CampoInvalido[] = [];
+  for (const [i, r] of d.renglones.entries()) {
+    if ((r.esquema === 'mensual' || r.esquema === 'anual') && r.tagId !== undefined && !r.desde) {
+      campos.push({ campo: `renglones.${i}.desde`, codigo: 'requerido', mensaje: 'Falta el mes desde el que se cobra.' });
+    }
+  }
+  if (d.cuotaCasa && !d.cuotaCasa.desde) campos.push({ campo: 'cuotaCasa.desde', codigo: 'requerido', mensaje: 'Falta el mes desde el que se cobra.' });
+  if (campos.length > 0) throw new ErrorApi(422, 'DESDE_REQUERIDO', 'Recarga la página para cobrar.', { campos });
+}
+
+/**
+ * Spec 036 (T1): el `desde` que mandó la caja contra el mes que toca (con los candados tomados y la fila releída). Cualquier diferencia,
+ * atrasado (otra caja ya cobró ese mes) o adelantado, es 409 `MESES_CAMBIARON` y no queda ticket: en la caja ya no sale `MES_YA_PAGADO`
+ * por `desde` (sigue saliendo del núcleo en el pago en línea).
+ */
+function verificarMesQueToca(esperado: Mes, recibido: string, quien: Record<string, unknown>): void {
+  if (normalizarMes(recibido) === esperado) return;
+  throw new ErrorApi(409, 'MESES_CAMBIARON', 'Los meses por cobrar cambiaron. Este cobro no se hizo.', {
+    detalles: { ...quien, esperado, recibido },
+  });
 }
 
 const NUMERO_TAG = /^\d{8}$/;
@@ -144,6 +182,16 @@ export class CobroService {
         portaTagGratis: await portaTagGratisVigente(this.m, p.id, hoy),
       },
     };
+  }
+
+  /** Si el núcleo cobraría este TAG (no cubierto por casa, activo y con cobro); si no, él lo reporta con su código. */
+  private cobrable(tag: TagCobro): boolean {
+    try {
+      verificarCobrable(tag);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private cobro(t: Tag, tipo: TipoTitular, cubierto = false): TagCobro {
@@ -237,7 +285,9 @@ export class CobroService {
     return unidad ? { unidad, tags: await tagsCubiertos(this.m, this.privadaId, [unidadId]) } : null;
   }
 
-  private async resolver(d: BorradorACobrar, real: boolean): Promise<Resuelto> {
+  private async resolver(d: BorradorACobrar, real: boolean, llave?: string): Promise<Resuelto> {
+    // Spec 036 (T1): solo el ticket de la caja compara `desde` (el borrador congelado del pago en línea y la vista previa no).
+    const caja = real && d.metodo !== 'en_linea';
     if (d.requiereFactura) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Las facturas llegan en una fase posterior.');
     if (d.descuento && !puedeSolicitar('descuento.libre', this.contexto.sesion().rol)) {
       throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
@@ -296,6 +346,12 @@ export class CobroService {
       [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))],
       altasDeExistente > 0 ? (d.titularId as string) : null,
     );
+    // Spec 036 (T1): el reintento de una petición cuya respuesta se perdió puede llegar mientras la original aún tenía los candados. Con
+    // ellos ya tomados se busca otra vez la llave: si la original terminó, se devuelve su ticket (no un 409 porque los meses ya cambiaron).
+    if (llave) {
+      const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
+      if (previo) throw new TicketYaCreado(previo.id);
+    }
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -368,6 +424,12 @@ export class CobroService {
       const entrada = ref ? tags.get(ref) : undefined;
       if (!entrada) throw invalido(`renglones.${i}.tagId`, 'Indica un TAG existente (`tagId`) o uno del alta (`tagIndiceAlta`).');
       const tag = entrada.tag;
+      // Spec 036 (T1): en la caja, `desde` se compara con el mes que toca (no se congela: la anualidad conserva la revisión de meses
+      // vencidos). Un TAG que no se puede cobrar lo reporta el núcleo con su código, no este.
+      if (caja && r.esquema !== 'ciclo' && r.desde !== undefined && this.cobrable(tag)) {
+        const sigue = tag.pagadoHasta ? siguienteMes(normalizarMes(tag.pagadoHasta)) : mesHoy;
+        verificarMesQueToca(r.esquema === 'anual' ? inicioAnualidad(tag.pagadoHasta, ctx.hoy, ctx.diaInicio) : sigue, r.desde, r.tagId ? { tagId: r.tagId } : { tagIndiceAlta: r.tagIndiceAlta });
+      }
       // Spec 025, T-2 (B1): el inicio congelado de la anualidad solo lo trae el borrador de un pago en línea; la caja no lo fija.
       if (r.esquema === 'anual') return d.metodo === 'en_linea' && r.desde ? { esquema: 'anual', tag, desde: r.desde } : { esquema: 'anual', tag };
       if (r.esquema === 'ciclo') return { esquema: 'ciclo', tag, vigenteHasta: r.vigenteHasta ?? '', cicloId: r.cicloId };
@@ -381,6 +443,7 @@ export class CobroService {
     if (d.cuotaCasa) {
       if (!casa) throw new ErrorApi(422, 'CUOTA_CASA_NO_APLICA', 'La cuota de la casa solo se cobra a un residente con casa en una privada que cobra por casa.');
       const p = casa.unidad.pagadoHasta;
+      if (caja && d.cuotaCasa.desde !== undefined) verificarMesQueToca(p ? siguienteMes(normalizarMes(p)) : mesHoy, d.cuotaCasa.desde, { unidadId: casa.unidad.id });
       cuota = { casa: { unidadId: casa.unidad.id, pagadoHasta: p }, desde: d.cuotaCasa.desde ?? (p ? siguienteMes(normalizarMes(p)) : mesHoy), meses: d.cuotaCasa.meses };
     }
     if (casa) verificarCuotaInicial(casa.unidad.pagadoHasta, alta.tags.length, cuota?.meses ?? 0, casa.unidad.id);
@@ -628,10 +691,17 @@ export class CobroService {
     if (!llave || llave.length > 100) throw invalido('Idempotency-Key', 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).');
     const autor = this.contexto.autor();
     verificarAutorDelMetodo(d, autor);
+    if (d.metodo !== 'en_linea') exigirDesde(d);
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7)
 
-    const r = await this.resolver(d, true);
+    let r: Resuelto;
+    try {
+      r = await this.resolver(d, true, llave);
+    } catch (e) {
+      if (e instanceof TicketYaCreado) return this.tickets.respuesta(e.ticketId);
+      throw e;
+    }
     const calc = this.calcular(r);
     this.candadoVencidos(calc, r);
     this.candadoUnMes(calc, r);

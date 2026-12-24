@@ -88,7 +88,7 @@ describe('devolución por suspensión: lo pagado en línea vuelve a la tarjeta (
     ({ id: pago, cargo, ticket } = await t.aplicadoConPrepago('dev-a'));
     // 10000002: en línea hasta 2027-02 (dic–feb) y, en efectivo, mar–abr 2027.
     const r = await t.panel('caja.norte')
-      .post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 18_000, titularId: t.p.e.ids.titulares.maria, renglones: [{ tagId: t.tag('10000002'), esquema: 'mensual', meses: 2 }] })
+      .post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 18_000, titularId: t.p.e.ids.titulares.maria, renglones: [{ tagId: t.tag('10000002'), esquema: 'mensual', desde: '2027-03', meses: 2 }] })
       .set('Idempotency-Key', 'dev-a-caja');
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     efectivo = r.body;
