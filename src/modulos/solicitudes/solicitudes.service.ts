@@ -350,9 +350,11 @@ export class SolicitudesService {
     // Spec 008 (R-6): la casa regresa a lo que tenía antes de la cuota, y con ella (espejo) los TAGs que cubre hoy.
     if (cuota) {
       // Spec 036: si la cuota reactivó la casa, vuelve suspendida (S0) y con el pagado hasta que tenía suspendida, no el recalculado.
-      const anterior = this.mesAnterior(cuota);
-      const suspendidoDesde = cuota.suspendidoDesdeAnterior ? normalizarMes(cuota.suspendidoDesdeAnterior) : null;
+      // Una suspensión más nueva que el ticket (la casa ya volvió a suspenderse) manda: anular no la pisa, solo regresa el pagado hasta de antes de cobrar.
       const unidad = await this.m.findOneByOrFail(Unidad, { id: cuota.unidadId as string });
+      const recuperaCasa = !!cuota.suspendidoDesdeAnterior && !unidad.suspendidaDesde;
+      const anterior = this.mesAnterior(cuota, recuperaCasa);
+      const suspendidoDesde = recuperaCasa ? normalizarMes(cuota.suspendidoDesdeAnterior as string) : null;
       regresoCasa = { unidadId: unidad.id, clave: unidad.clave, pagadoHasta: anterior, suspendidoDesde };
       for (const t of await tagsCubiertos(this.m, this.privadaId, [cuota.unidadId as string])) {
         regresos.set(t.id, { tagId: t.id, numero: t.numero, pagadoHasta: anterior, efecto: 'regresa_pagado', estadoAdminNuevo: null, suspendidoDesde });
@@ -373,10 +375,11 @@ export class SolicitudesService {
       const marca = reanudo.get(tagId);
       // Un TAG que se canceló después del cobro sigue cancelado: no vuelve a la suspensión y su pagado hasta es el mes anterior al que cobró el ticket.
       const cancelado = tags.find((t) => t.id === tagId)?.estadoAdmin === 'cancelado';
-      const recupera = marca && !cancelado;
+      // Una suspensión más nueva que el ticket (el TAG ya volvió a suspenderse) manda: anular no la pisa.
+      const recupera = marca && !cancelado && !tags.find((t) => t.id === tagId)?.suspendidoDesde;
       regresos.set(tagId, {
         tagId, numero: numero(tagId), efecto: 'regresa_pagado', estadoAdminNuevo: null,
-        pagadoHasta: recupera ? this.mesAnterior(marca) : l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null,
+        pagadoHasta: recupera ? this.mesAnterior(marca, true) : l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null,
         suspendidoDesde: recupera ? normalizarMes(marca.suspendidoDesdeAnterior as string) : null,
       });
     }
@@ -399,8 +402,8 @@ export class SolicitudesService {
   }
 
   /** Spec 036: el pagado hasta (AAAA-MM) al que vuelve el renglón: el que tenía suspendido si reactivó (puede ser nulo), si no, el de antes de cobrar. */
-  private mesAnterior(r: TicketRenglon): string | null {
-    const x = r.suspendidoDesdeAnterior ? r.pagadoHastaSuspendido : r.pagadoHastaAnterior;
+  private mesAnterior(r: TicketRenglon, recupera: boolean): string | null {
+    const x = recupera ? r.pagadoHastaSuspendido : r.pagadoHastaAnterior;
     return x ? normalizarMes(x) : null;
   }
 

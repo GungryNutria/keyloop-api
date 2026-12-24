@@ -117,6 +117,64 @@ describe('anular un ticket que reactivó: TAG (spec 036 T3)', () => {
   });
 });
 
+describe('anular con una suspensión más nueva que el ticket (spec 036)', () => {
+  let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  let db: Client;
+  let n = 0;
+  beforeAll(async () => {
+    e = await escenarioHttp(['admin.demo', 'caja.norte', 'caja.sur']);
+    db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+  });
+  afterAll(async () => {
+    await db.end();
+    await e.cerrar();
+  });
+  const tag = (numero: string) => e.ids.tags[`norte:${numero}`];
+  const fila = async () => (await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p, to_char(suspendido_desde, 'YYYY-MM') AS s, estado_admin FROM tags WHERE id = $1", [tag('10000003')])).rows[0];
+  const suspendido = (p: string, s: string) => db.query("UPDATE tags SET pagado_hasta = $2, suspendido_desde = $3, reanudado_periodo = NULL, estado_admin = 'activo' WHERE id = $1", [tag('10000003'), p, s]);
+  const reactivar = async (desde: string, meses: number) => {
+    const r = await e.api('caja.norte').post(`${V}/tickets`, {
+      metodo: 'efectivo', titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', desde, meses, reanudar: { motivo: 'Regresó' } }], totalEsperadoCentavos: meses * MES,
+    }).set('Idempotency-Key', `anul-s-${++n}`);
+    expect(r.status).toBe(201);
+    return r.body as { id: string; folio: number };
+  };
+  const anular = (u: string, id: string) => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro por error' });
+
+  it.each([['en el mismo mes', '2026-12'], ['meses después', '2027-03']])('el TAG se volvió a suspender %s: anular no pisa la suspensión nueva, solo regresa el pagado hasta de antes de cobrar', async (_, s1) => {
+    await suspendido('2026-08-01', '2026-10-01');
+    const t = await reactivar('2026-11', 2);
+    await db.query('UPDATE tags SET suspendido_desde = $2 WHERE id = $1', [tag('10000003'), `${s1}-01`]);
+    const previa = await e.api('caja.norte').get(`${V}/tickets/${t.id}/regresos`);
+    expect([previa.status, previa.body.regresos[0].suspendidoDesde, previa.body.regresos[0].pagadoHasta]).toEqual([200, null, '2026-10']);
+    expect((await anular('admin.demo', t.id)).status).toBe(201);
+    expect(await fila()).toEqual({ p: '2026-10', s: s1, estado_admin: 'activo' });
+    const log = (await db.query("SELECT accion FROM bitacora WHERE entidad_id = $1 AND accion IN ('suspender', 'regresar_pagado_hasta') ORDER BY id DESC LIMIT 1", [tag('10000003')])).rows[0];
+    expect(log.accion).toBe('regresar_pagado_hasta');
+  });
+
+  it('dos reactivaciones anuladas en orden, la nueva y luego la vieja: la nueva devuelve la suspensión que la precedía y la vieja ya no la pisa', async () => {
+    await suspendido('2026-08-01', '2026-10-01');
+    const r1 = await reactivar('2026-11', 2); // pagado hasta dic
+    await db.query("UPDATE tags SET suspendido_desde = '2026-12-01' WHERE id = $1", [tag('10000003')]);
+    const r2 = await reactivar('2026-12', 1); // P' = nov; vuelve a dic
+    const nueva = await anular('admin.demo', r2.id);
+    expect([nueva.status, nueva.body.regresos[0].suspendidoDesde]).toEqual([201, '2026-12']);
+    expect(await fila()).toEqual({ p: '2026-12', s: '2026-12', estado_admin: 'activo' });
+    const vieja = await anular('admin.demo', r1.id);
+    expect([vieja.status, vieja.body.regresos[0].suspendidoDesde]).toEqual([201, null]);
+    expect(await fila()).toEqual({ p: '2026-10', s: '2026-12', estado_admin: 'activo' });
+  });
+
+  it('el cajero lee el efecto (200) y un usuario de otra privada no ve el ticket (404)', async () => {
+    await suspendido('2026-08-01', '2026-10-01');
+    const t = await reactivar('2026-11', 2);
+    expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}/regresos`)).status).toBe(200);
+    expect((await e.api('caja.sur').get(`${V}/tickets/${t.id}/regresos`)).status).toBe(404);
+  });
+});
+
 describe('anular un ticket que reactivó: casa (spec 036 T3)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
@@ -156,6 +214,24 @@ describe('anular un ticket que reactivó: casa (spec 036 T3)', () => {
     expect([await casa(), await estadoTags()]).toEqual([{ p: '2026-08', s: '2026-10' }, [{ p: '2026-08', s: '2026-10' }, { p: '2026-08', s: '2026-10' }]]);
     const log = (await db.query("SELECT entidad, motivo FROM bitacora WHERE accion = 'suspender' AND (entidad_id = $1 OR entidad_id = ANY ($2)) ORDER BY id", [unidad, ids])).rows;
     expect(log.filter((b: { motivo: string }) => b.motivo === `Se anuló el ticket ${t.body.folio}`).map((b: { entidad: string }) => b.entidad).sort()).toEqual(['tag', 'tag', 'unidad']);
+  });
+
+  it('la casa se volvió a suspender después del cobro: anular no pisa la suspensión nueva y regresa el pagado hasta de antes de cobrar', async () => {
+    const clave = 'UNO-B-204';
+    const ids = [e.ids.tags['norte:10000003'], e.ids.tags['norte:10000004']];
+    await db.query("UPDATE unidades SET pagado_hasta = '2026-08-01', suspendida_desde = '2026-10-01', reanudada_periodo = NULL WHERE clave = $1", [clave]);
+    await db.query("UPDATE tags SET pagado_hasta = '2026-08-01', suspendido_desde = '2026-10-01', reanudado_periodo = NULL WHERE id = ANY ($1)", [ids]);
+    const t = await e.api('caja.norte').post(`${V}/tickets`, {
+      metodo: 'efectivo', titularId: e.ids.titulares.ana, renglones: [], cuotaCasa: { desde: '2026-11', meses: 2, reanudar: { motivo: 'Regresó' } }, totalEsperadoCentavos: 2 * CUOTA,
+    }).set('Idempotency-Key', 'anul-casa-3');
+    expect(t.status).toBe(201);
+    await db.query("UPDATE unidades SET suspendida_desde = '2027-02-01' WHERE clave = $1", [clave]);
+    await db.query("UPDATE tags SET suspendido_desde = '2027-02-01' WHERE id = ANY ($1)", [ids]);
+    const previa = await e.api('admin.demo').get(`${V}/tickets/${t.body.id}/regresos`);
+    expect([previa.body.regresoCasa.suspendidoDesde, previa.body.regresoCasa.pagadoHasta]).toEqual([null, '2026-10']);
+    expect((await e.api('admin.demo').post(`${V}/tickets/${t.body.id}/solicitar-anulacion`, { motivo: 'x' })).status).toBe(201);
+    expect((await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p, to_char(suspendida_desde, 'YYYY-MM') AS s FROM unidades WHERE clave = $1", [clave])).rows[0]).toEqual({ p: '2026-10', s: '2027-02' });
+    expect((await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p, to_char(suspendido_desde, 'YYYY-MM') AS s FROM tags WHERE id = ANY ($1) ORDER BY numero", [ids])).rows).toEqual([{ p: '2026-10', s: '2027-02' }, { p: '2026-10', s: '2027-02' }]);
   });
 
   it('un ticket sin cuota: `regresoCasa` es null', async () => {

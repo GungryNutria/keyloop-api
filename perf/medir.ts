@@ -51,11 +51,23 @@ async function main(): Promise<void> {
   filas.push({ nombre: 'ficha del titular (RNF-2)', n: 200, ms: await medir(200, (i) => get(`/titulares/${MUESTRA.titulares[(i * 7) % MUESTRA.titulares.length]}`)), meta: 1000 });
 
   let llave = Date.now();
+  // Spec 036: la caja exige `desde` (el mes que toca). Se pide a la vista previa de cada TAG que se va a cobrar ANTES de medir, así que no entra en ningún tiempo.
+  const desdes = new Map<string, string>();
+  for (const tag of MUESTRA.tags.slice(0, 350)) {
+    const r = await fetch(`${BASE}${V}/cobro/vista-previa`, {
+      method: 'POST', headers: { cookie, origin: ORIGEN, 'content-type': 'application/json' },
+      body: JSON.stringify({ titularId: tag.titular_id, metodo: 'efectivo', renglones: [{ tagId: tag.id, esquema: 'mensual', meses: 1 }] }),
+    });
+    const vista = (await r.json()) as { renglones?: { tagId: string | null; desdeMes: string | null }[] };
+    const desde = vista.renglones?.find((x) => x.tagId === tag.id)?.desdeMes;
+    if (r.status !== 200 || !desde) throw new Error(`Sin \`desde\` para el TAG ${tag.id}: vista previa ${r.status}`);
+    desdes.set(tag.id, desde);
+  }
   const cobrar = (c: string, tag: { id: string; titular_id: string }, k: string) =>
     fetch(`${BASE}${V}/tickets`, {
       method: 'POST',
       headers: { cookie: c, origin: ORIGEN, 'content-type': 'application/json', 'idempotency-key': k },
-      body: JSON.stringify({ titularId: tag.titular_id, metodo: 'efectivo', totalEsperadoCentavos: 9000, renglones: [{ tagId: tag.id, esquema: 'mensual', meses: 1 }] }),
+      body: JSON.stringify({ titularId: tag.titular_id, metodo: 'efectivo', totalEsperadoCentavos: 9000, renglones: [{ tagId: tag.id, esquema: 'mensual', desde: desdes.get(tag.id), meses: 1 }] }),
     });
   filas.push({ nombre: 'guardar ticket (RNF-3)', n: 200, ms: await medir(200, (i) => cobrar(cookie, MUESTRA.tags[i], `perf-${llave++}`)), meta: 1000 });
 
