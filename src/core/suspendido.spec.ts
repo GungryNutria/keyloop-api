@@ -1,7 +1,7 @@
 import { pagadoHastaAlReanudar } from './conversion';
 import { entraEnCarga } from './estado-cobranza';
 import { diferenciaMeses } from './meses';
-import { adeudoAlSuspender, estadoConReanudacion, reanudaAlCobrar, reanudadoVigente, rechazoSuspension, suspendidoVigente, suspensionConReanudacion, tieneAdeudo, vistaSuspendido } from './suspendido';
+import { adeudoAlSuspender, estadoConReanudacion, reanudaAlCobrar, reanudadoVigente, pagadoAlReanudar, rechazoSuspension, suspendidoVigente, suspensionConReanudacion, tieneAdeudo, vistaSuspendido } from './suspendido';
 import { estadoCobranza } from './estado-cobranza';
 
 describe('suspender y reanudar (spec 019)', () => {
@@ -64,22 +64,61 @@ describe('suspender y reanudar (spec 019)', () => {
   });
 
   it('vistaSuspendido', () => {
-    expect(vistaSuspendido(null, '2026-05', '2026-12-18', 1)).toBeNull();
-    expect(vistaSuspendido('2026-12-01', '2026-10-01', '2026-12-18', 1)).toEqual({ desde: '2026-12', vigente: true, adeudoPrevio: { desde: '2026-11', hasta: '2026-11', meses: 1 } });
+    expect(vistaSuspendido(null, '2026-05', '2026-12-18', 1, 'residente')).toBeNull();
+    expect(vistaSuspendido('2026-12-01', '2026-10-01', '2026-12-18', 1, 'residente')).toEqual({
+      desde: '2026-12', vigente: true, adeudoPrevio: { desde: '2026-11', hasta: '2026-11', meses: 1 }, pagadoHasta: '2026-10', pagadoAlReanudar: null,
+    });
+  });
+
+  it('vistaSuspendido (M1): con el mes en curso pagado avisa pagadoAlReanudar y el pagado hasta actual (lo que pase de ahí se pierde)', () => {
+    expect(vistaSuspendido('2026-12-01', '2027-11-01', '2026-12-20', 1, 'residente')).toEqual({ desde: '2026-12', vigente: true, adeudoPrevio: null, pagadoHasta: '2027-11', pagadoAlReanudar: '2026-12' });
+    expect(vistaSuspendido('2026-12-01', '2026-12-01', '2026-12-20', 1, 'escolar')?.pagadoAlReanudar).toBeNull();
+    // Un día antes del día de inicio todavía es el periodo anterior: otro mes que S0 → se cobra.
+    expect(vistaSuspendido('2026-12-01', '2026-12-01', '2027-01-01', 1, 'residente')?.pagadoAlReanudar).toBeNull();
+  });
+
+  describe('pagadoAlReanudar (spec 036, M1): la regla única, la tabla del T-0', () => {
+    it('paga dic, suspende dic, regresa dic: sin cobro, queda hasta dic', () => {
+      expect(pagadoAlReanudar('2026-12-01', '2026-12-01', '2026-12', 'residente')).toEqual({ pagadoHasta: '2026-12', sinCobro: true });
+    });
+    it('prepagado hasta nov 2027, suspende y regresa en dic: sin cobro y los meses de después se pierden (P\' = S0)', () => {
+      expect(pagadoAlReanudar('2027-11', '2026-12', '2026-12', 'residente')).toEqual({ pagadoHasta: '2026-12', sinCobro: true });
+    });
+    it('con o sin reembolso es lo mismo: la regla no lee solicitudes ni reembolsos (misma firma, mismo resultado)', () => {
+      expect(pagadoAlReanudar('2027-11', '2026-12', '2026-12', 'proveedor').sinCobro).toBe(true);
+    });
+    it('prepagado hasta nov 2027, suspende en dic y regresa en mar: se cobra (como hoy, H−1)', () => {
+      expect(pagadoAlReanudar('2027-11', '2026-12', '2027-03', 'residente')).toEqual({ pagadoHasta: '2027-02', sinCobro: false });
+    });
+    it('pagado hasta feb, suspende en dic, regresa en mar: se cobra', () => {
+      expect(pagadoAlReanudar('2027-02', '2026-12', '2027-03', 'residente')).toEqual({ pagadoHasta: '2027-02', sinCobro: false });
+    });
+    it('debía dic al suspender (P = nov), regresa en dic: se cobra desde dic', () => {
+      expect(pagadoAlReanudar('2026-11', '2026-12', '2026-12', 'residente')).toEqual({ pagadoHasta: '2026-11', sinCobro: false });
+    });
+    it('escolar individual: nunca queda cubierto, se cobra el ciclo completo', () => {
+      expect(pagadoAlReanudar('2026-12', '2026-12', '2026-12', 'escolar').sinCobro).toBe(false);
+    });
+    it('nunca pagó (importado sin tickets): no hay mes pagado; se cobra', () => {
+      expect(pagadoAlReanudar(null, '2026-12', '2026-12', 'residente')).toEqual({ pagadoHasta: '2026-11', sinCobro: false });
+    });
   });
 
   describe('reanudaAlCobrar (spec 036): lo que muestra y calcula el cobro que reactiva', () => {
     it('P < S0: pagado recalculado, adeudo previo y el pagado hasta original', () => {
-      expect(reanudaAlCobrar('2026-08-01', '2026-10-01', '2026-12-01')).toEqual({
-        desde: '2026-10', pagadoHasta: '2026-08', adeudoPrevio: { desde: '2026-09', hasta: '2026-09', meses: 1 }, pagadoHastaRecalculado: '2026-10',
+      expect(reanudaAlCobrar('2026-08-01', '2026-10-01', '2026-12-01', 'residente')).toEqual({
+        desde: '2026-10', pagadoHasta: '2026-08', adeudoPrevio: { desde: '2026-09', hasta: '2026-09', meses: 1 }, pagadoHastaRecalculado: '2026-10', sinCobro: false,
       });
     });
     it('P >= S0 (prepago) o al corriente: sin adeudo previo y el pagado recalculado es H−1', () => {
-      expect(reanudaAlCobrar('2026-10', '2026-10', '2026-12')).toEqual({ desde: '2026-10', pagadoHasta: '2026-10', adeudoPrevio: null, pagadoHastaRecalculado: '2026-11' });
-      expect(reanudaAlCobrar('2027-03', '2026-10', '2026-12').pagadoHastaRecalculado).toBe('2026-11');
+      expect(reanudaAlCobrar('2026-10', '2026-10', '2026-12', 'residente')).toEqual({ desde: '2026-10', pagadoHasta: '2026-10', adeudoPrevio: null, pagadoHastaRecalculado: '2026-11', sinCobro: false });
+      expect(reanudaAlCobrar('2027-03', '2026-10', '2026-12', 'residente').pagadoHastaRecalculado).toBe('2026-11');
+    });
+    it('M1: el mismo mes con P >= S0 marca sinCobro y P\' = S0 (el ticket lo rechaza con REANUDAR_SIN_COBRAR)', () => {
+      expect(reanudaAlCobrar('2027-03', '2026-12', '2026-12', 'residente')).toMatchObject({ pagadoHastaRecalculado: '2026-12', sinCobro: true });
     });
     it('nunca pagó: sin adeudo, sin pagado hasta y cobra solo H', () => {
-      expect(reanudaAlCobrar(null, '2026-11', '2026-12')).toEqual({ desde: '2026-11', pagadoHasta: null, adeudoPrevio: null, pagadoHastaRecalculado: '2026-11' });
+      expect(reanudaAlCobrar(null, '2026-11', '2026-12', 'residente')).toEqual({ desde: '2026-11', pagadoHasta: null, adeudoPrevio: null, pagadoHastaRecalculado: '2026-11', sinCobro: false });
     });
   });
 

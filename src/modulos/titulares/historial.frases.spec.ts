@@ -45,6 +45,8 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'suspender', { despues: { suspendidoDesde: '2026-12', unidadId: 'u1' } }), 'TAG 10000001: suspendido (por su casa)'],
     [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, pagadoHasta: '2026-11' } }), 'TAG 10000001: reanudado, pagado hasta 2026-11'],
     [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, unidadId: 'u1' } }), 'TAG 10000001: reanudado (por su casa)'],
+    [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, pagadoHasta: '2026-12', causa: 'mes_pagado' } }), 'TAG 10000001: reanudado sin cobro, pagado hasta dic 2026'],
+    [fila('tag', 'reanudar', { despues: { suspendidoDesde: null, pagadoHasta: '2026-12', causa: 'mes_pagado', clave: 'UNO-A-101' } }), 'TAG 10000001: reanudado sin cobro (casa UNO-A-101), pagado hasta dic 2026'],
     [fila('tag', 'solicitar_suspension', { despues: { solicitudId: 's1' }, motivo: 'Se mudó' }), 'TAG 10000001: suspensión solicitada'],
     [fila('tag', 'solicitar_suspension', { despues: { solicitudId: 's1', unidadId: 'u1', clave: 'NOR-A-101' } }), 'TAG 10000001: suspensión solicitada (casa NOR-A-101)'],
     [fila('tag', 'rechazar_suspension', { despues: { solicitudId: 's1' }, motivo: 'No procede' }), 'TAG 10000001: solicitud de suspensión rechazada'],

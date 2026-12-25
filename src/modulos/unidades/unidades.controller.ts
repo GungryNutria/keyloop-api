@@ -13,6 +13,7 @@ import { altasAnuladas, contextoEstado, vistaTag } from '../titulares/estado-tag
 import { aplicarSuspensionCasa, bloquearSuspensionCasa } from '../titulares/suspension';
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
+import { ReanudarDto } from '../titulares/titulares.dto';
 import { modalidadCobro, vistaCasa } from './casa';
 import { CambiarEstadoUnidadDto, CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
 
@@ -92,6 +93,13 @@ export class UnidadesService {
    * y se ejecuta al aprobarla. Bloqueo, reglas y escritura en `titulares/suspension.ts` (la unidad es la fuente y `espejarCasa` la
    * copia a sus TAGs cubiertos en la misma transacción).
    */
+  /** Spec 036 (M1): `POST /unidades/:id/reanudar` (`tag.reanudar`): como `cambiarEstado('reanudar')`, con 409 `YA_REANUDADO` y 403 si la cuota es $0 y quien pide no tiene `tag.estadoAdmin` (el cajero; el supervisor y el administrador sí). Cubierto y además $0: manda «cubierto» y el cajero sí puede. */
+  async reanudarDirecto(id: string, d: ReanudarDto): Promise<UnidadFichaDto> {
+    const b = await bloquearSuspensionCasa(this.m, this.privadaId, this.config, id, 'reanudar', d, { rol: this.contexto.sesion().rol });
+    await aplicarSuspensionCasa(this.m, this.bitacora, this.privadaId, b, 'reanudar', { usuarioId: this.contexto.sesion().usuarioId });
+    return this.ficha(id);
+  }
+
   async cambiarEstado(id: string, d: CambiarEstadoUnidadDto): Promise<UnidadFichaDto> {
     if (d.accion === 'suspender') {
       if (!(await this.m.existsBy(Unidad, { id, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
@@ -154,6 +162,14 @@ export class UnidadesController {
   @ApiOkResponse({ type: UnidadFichaDto })
   estado(@Param('id', ParseUUIDPipe) id: string, @Body() d: CambiarEstadoUnidadDto): Promise<UnidadFichaDto> {
     return this.unidades.cambiarEstado(id, d);
+  }
+
+  @Post(':id/reanudar')
+  @HttpCode(200)
+  @Permiso('tag.reanudar')
+  @ApiOkResponse({ type: UnidadFichaDto })
+  reanudar(@Param('id', ParseUUIDPipe) id: string, @Body() d: ReanudarDto): Promise<UnidadFichaDto> {
+    return this.unidades.reanudarDirecto(id, d);
   }
 
   @Patch(':id')

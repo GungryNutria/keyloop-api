@@ -47,6 +47,18 @@ describe('residente: mis TAGs, detalle, vehículos y perfil (REQ-R7 a REQ-R10, A
     expect(sinPago).toMatchObject({ pagadoHasta: null, estadoAdmin: 'pendiente_activar', venceEl: null, suspendeEl: null });
   });
 
+  it('spec 036 (M1): el portal no recibe `pagadoAlReanudar` de un TAG suspendido con el mes en curso pagado (la ficha del personal sí)', async () => {
+    await e.admin.query("UPDATE tags SET suspendido_desde = '2026-12-01' WHERE privada_id = $1 AND numero = '10000003'", [e.ids.privadas.norte]);
+    try {
+      const { body } = await api(ana).get(`${R}/inicio`);
+      const t = body.tags.find((x: { numero: string }) => x.numero === '10000003');
+      expect(t.suspendido).toMatchObject({ desde: '2026-12', vigente: true });
+      expect(Object.keys(t.suspendido)).not.toContain('pagadoAlReanudar');
+    } finally {
+      await e.admin.query("UPDATE tags SET suspendido_desde = NULL WHERE privada_id = $1 AND numero = '10000003'", [e.ids.privadas.norte]);
+    }
+  });
+
   it('AC-R8: Ana ve Por vencer (vence el 2027-01-01, spec 007 D-8) y Al corriente, y 2 datos faltantes (su celular es su identidad, spec 020)', async () => {
     const { body } = await api(ana).get(`${R}/inicio`);
     expect(body.tags).toEqual([

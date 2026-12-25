@@ -226,8 +226,8 @@ describe('suspender y reanudar un TAG (spec 019, privada por TAG)', () => {
     expect([r.status, r.body.codigo, r.body.detalles]).toEqual([422, 'HAY_TAGS_SUSPENDIDOS', { tagsSuspendidos: 1 }]);
     expect((await x.db.query('SELECT modalidad_cobro FROM privadas WHERE id = $1', [x.e.ids.privadas.norte])).rows[0].modalidad_cobro).toBe('por_tag');
     expect(await x.fila('10000003')).toMatchObject({ s: '2026-12' });
-    // discriminante: al reanudarlo, el cambio sí procede
-    expect((await x.reanudarCobrando('10000003', x.e.ids.titulares.ana, 'x')).status).toBe(201);
+    // discriminante: al reanudarlo, el cambio sí procede (Ana pagó dic y se suspendió en dic: spec 036 M1, se reanuda sin cobrar)
+    expect((await x.e.api('super.norte').post(`${V}/tags/${x.tag('10000003')}/reanudar`, { motivo: 'x' })).status).toBe(200);
     expect((await x.e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
   });
 });

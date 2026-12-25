@@ -144,7 +144,7 @@ export function vistaCasa(u: Unidad, c: ContextoEstado): CasaVista {
     estadoCobranza: estado,
     suspension: etiqueta,
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(u.pagadoHasta as string), periodoDe(c.hoy, c.diaInicio)) : 0,
-    suspendido: vistaSuspendido(u.suspendidaDesde, u.pagadoHasta, c.hoy, c.diaInicio),
+    suspendido: vistaSuspendido(u.suspendidaDesde, u.pagadoHasta, c.hoy, c.diaInicio, 'residente'),
   };
 }
 

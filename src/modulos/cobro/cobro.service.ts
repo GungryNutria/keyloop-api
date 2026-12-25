@@ -236,12 +236,15 @@ export class CobroService {
     const cubiertos = new Set(tags.filter((t) => this.cubierto(modalidad, t, titular)).map((t) => t.id));
     // Spec 036: el TAG que se reactiva al cobrar (aún suspendido y cobrable). Si ya no lo está, el parámetro se ignora.
     if (reanudar.reanudarTagId && !tags.some((t) => t.id === reanudar.reanudarTagId)) throw NO_ENCONTRADO();
-    const aReanudar = tags.find((t) => t.id === reanudar.reanudarTagId && t.suspendidoDesde !== null && !cubiertos.has(t.id) && this.cobrable(this.cobro(t, tipo)));
-    const reanudaTag = aReanudar ? reanudaAlCobrar(aReanudar.pagadoHasta, aReanudar.suspendidoDesde as string, mesHoy) : null;
+    // Spec 036 (M1): si el mes en curso ya está pagado (`pagadoAlReanudar`), se reactiva sin cobrar desde la ficha: aquí se ignora, como si no estuviera suspendido.
+    const aReanudar = tags.find((t) => t.id === reanudar.reanudarTagId && t.suspendidoDesde !== null && !cubiertos.has(t.id) && this.cobrable(this.cobro(t, tipo))
+      && !reanudaAlCobrar(t.pagadoHasta, t.suspendidoDesde, mesHoy, tipo).sinCobro);
+    const reanudaTag = aReanudar ? reanudaAlCobrar(aReanudar.pagadoHasta, aReanudar.suspendidoDesde as string, mesHoy, tipo) : null;
     const unidad = modalidad === 'por_unidad' && titular.unidadId && tipo === 'residente' && titular.estado === 'activo'
       ? await this.m.findOneBy(Unidad, { id: titular.unidadId, privadaId: this.privadaId })
       : null;
-    const reanudaCasa = reanudar.reanudarCasa && unidad?.suspendidaDesde ? reanudaAlCobrar(unidad.pagadoHasta, unidad.suspendidaDesde, mesHoy) : null;
+    const reanudaCasaCalculo = reanudar.reanudarCasa && unidad?.suspendidaDesde ? reanudaAlCobrar(unidad.pagadoHasta, unidad.suspendidaDesde, mesHoy, 'residente') : null;
+    const reanudaCasa = reanudaCasaCalculo && !reanudaCasaCalculo.sinCobro ? reanudaCasaCalculo : null;
     // Spec 019: un TAG suspendido (o cubierto por una casa suspendida, que se le espeja) no se propone; el que se reactiva sí, y no repite su aviso.
     const suspendidos = new Set(
       tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio) && t.id !== aReanudar?.id && !(reanudaCasa && cubiertos.has(t.id))).map((t) => t.id),
@@ -457,7 +460,11 @@ export class CobroService {
       const entrada = tags.get(t.id) as { numero: string | null; tag: TagCobro };
       if (!this.cobrable(entrada.tag)) continue;
       if (!t.suspendidoDesde) throw new ErrorApi(409, 'YA_REANUDADO', `El TAG ${t.numero} ya se había reactivado. Este cobro no se hizo.`, { detalles: { tagId: t.id, numero: t.numero } });
-      const reanuda = reanudaAlCobrar(t.pagadoHasta, t.suspendidoDesde, mesHoy);
+      const reanuda = reanudaAlCobrar(t.pagadoHasta, t.suspendidoDesde, mesHoy, tipoTitular);
+      // Spec 036 (M1): el mes en curso ya está pagado: se reactiva sin cobrar desde su ficha, no con un ticket.
+      if (reanuda.sinCobro) {
+        throw new ErrorApi(422, 'REANUDAR_SIN_COBRAR', `El TAG ${t.numero} ya tiene pagado ${mesLargo(reanuda.pagadoHastaRecalculado)}: reanúdalo desde su ficha, sin cobrar.`, { detalles: { tagId: t.id, numero: t.numero, pagadoHasta: reanuda.pagadoHastaRecalculado } });
+      }
       tags.set(t.id, { ...entrada, tag: { ...entrada.tag, pagadoHasta: reanuda.pagadoHastaRecalculado } });
       reanudaciones.set(t.id, { id: t.id, etiqueta: t.numero, motivo: (r.reanudar.motivo ?? '').trim(), reanuda });
     }
@@ -504,7 +511,11 @@ export class CobroService {
       // Spec 036: la casa suspendida que la cuota reactiva se calcula con su pagado hasta recalculado (YA_REANUDADO si otra caja ya la reactivó).
       if (d.cuotaCasa.reanudar) {
         if (!casa.unidad.suspendidaDesde) throw new ErrorApi(409, 'YA_REANUDADO', `La casa ${casa.unidad.clave} ya se había reactivado. Este cobro no se hizo.`, { detalles: { unidadId: casa.unidad.id, clave: casa.unidad.clave } });
-        reanudaCasa = { id: casa.unidad.id, etiqueta: casa.unidad.clave, motivo: d.cuotaCasa.reanudar.motivo.trim(), reanuda: reanudaAlCobrar(casa.unidad.pagadoHasta, casa.unidad.suspendidaDesde, mesHoy) };
+        const reanuda = reanudaAlCobrar(casa.unidad.pagadoHasta, casa.unidad.suspendidaDesde, mesHoy, 'residente');
+        if (reanuda.sinCobro) {
+          throw new ErrorApi(422, 'REANUDAR_SIN_COBRAR', `La casa ${casa.unidad.clave} ya tiene pagado ${mesLargo(reanuda.pagadoHastaRecalculado)}: reanúdala desde su ficha, sin cobrar.`, { detalles: { unidadId: casa.unidad.id, clave: casa.unidad.clave, pagadoHasta: reanuda.pagadoHastaRecalculado } });
+        }
+        reanudaCasa = { id: casa.unidad.id, etiqueta: casa.unidad.clave, motivo: d.cuotaCasa.reanudar.motivo.trim(), reanuda };
       }
       const p = reanudaCasa ? reanudaCasa.reanuda.pagadoHastaRecalculado : casa.unidad.pagadoHasta;
       if (caja && d.cuotaCasa.desde !== undefined) verificarMesQueToca(p ? siguienteMes(normalizarMes(p)) : mesHoy, d.cuotaCasa.desde, { unidadId: casa.unidad.id });
