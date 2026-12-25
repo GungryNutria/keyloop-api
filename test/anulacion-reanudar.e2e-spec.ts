@@ -74,11 +74,12 @@ describe('anular un ticket que reactivó: TAG (spec 036 T3)', () => {
   });
 
   it('con prepago: el ticket anterior no bloquea (solo cuentan los de folio mayor) y al anular vuelve el prepago y S0; un posterior la bloquea (409) hasta anularlo', async () => {
-    // Ana paga hasta dic; un ticket A le prepaga ene y feb 2027 (hasta 2027-02); luego se suspende en dic (P ≥ S0): P' = nov y el ticket B cobra dic.
+    // Ana paga hasta dic; un ticket A le prepaga ene y feb 2027 (hasta 2027-02); luego se suspende en nov (P ≥ S0, otro mes que H): P' = nov y el ticket B cobra dic.
+    // (Suspendida en dic y reanudada en dic ya no cobra: spec 036 M1, `mes-pagado.e2e-spec.ts`.)
     await estado('10000003', '2026-12-01', null);
     const a = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', desde: '2027-01', meses: 2 }] }, 2 * MES);
     expect(a.status).toBe(201);
-    await db.query("UPDATE tags SET suspendido_desde = '2026-12-01' WHERE id = $1", [tag('10000003')]);
+    await db.query("UPDATE tags SET suspendido_desde = '2026-11-01' WHERE id = $1", [tag('10000003')]);
     const b = await reanudarTag('10000003', e.ids.titulares.ana, '2026-12', 1);
     expect(b.status).toBe(201);
     expect(await fila('10000003')).toEqual({ p: '2026-12', s: null, estado_admin: 'activo' });
@@ -90,8 +91,8 @@ describe('anular un ticket que reactivó: TAG (spec 036 T3)', () => {
     expect((await anular('admin.demo', c.body.id)).status).toBe(201);
     const r = await anular('admin.demo', b.body.id);
     expect([r.status, r.body.estado]).toEqual([201, 'aprobada']);
-    expect(await fila('10000003')).toEqual({ p: '2027-02', s: '2026-12', estado_admin: 'activo' });
-    expect((await bitacora(tag('10000003'), 'suspender')).at(-1)?.despues).toEqual({ suspendidoDesde: '2026-12', pagadoHasta: '2027-02' });
+    expect(await fila('10000003')).toEqual({ p: '2027-02', s: '2026-11', estado_admin: 'activo' });
+    expect((await bitacora(tag('10000003'), 'suspender')).at(-1)?.despues).toEqual({ suspendidoDesde: '2026-11', pagadoHasta: '2027-02' });
   });
 
   it('un TAG cancelado después del cobro sigue cancelado: sin S0 y con pagado hasta el mes anterior al que cobró el ticket', async () => {
@@ -157,14 +158,14 @@ describe('anular con una suspensión más nueva que el ticket (spec 036)', () =>
   it('dos reactivaciones anuladas en orden, la nueva y luego la vieja: la nueva devuelve la suspensión que la precedía y la vieja ya no la pisa', async () => {
     await suspendido('2026-08-01', '2026-10-01');
     const r1 = await reactivar('2026-11', 2); // pagado hasta dic
-    await db.query("UPDATE tags SET suspendido_desde = '2026-12-01' WHERE id = $1", [tag('10000003')]);
-    const r2 = await reactivar('2026-12', 1); // P' = nov; vuelve a dic
+    await db.query("UPDATE tags SET suspendido_desde = '2026-11-01' WHERE id = $1", [tag('10000003')]);
+    const r2 = await reactivar('2026-12', 1); // suspendido en nov con P = dic: P' = nov y cobra dic; vuelve a dic
     const nueva = await anular('admin.demo', r2.id);
-    expect([nueva.status, nueva.body.regresos[0].suspendidoDesde]).toEqual([201, '2026-12']);
-    expect(await fila()).toEqual({ p: '2026-12', s: '2026-12', estado_admin: 'activo' });
+    expect([nueva.status, nueva.body.regresos[0].suspendidoDesde]).toEqual([201, '2026-11']);
+    expect(await fila()).toEqual({ p: '2026-12', s: '2026-11', estado_admin: 'activo' });
     const vieja = await anular('admin.demo', r1.id);
     expect([vieja.status, vieja.body.regresos[0].suspendidoDesde]).toEqual([201, null]);
-    expect(await fila()).toEqual({ p: '2026-10', s: '2026-12', estado_admin: 'activo' });
+    expect(await fila()).toEqual({ p: '2026-10', s: '2026-11', estado_admin: 'activo' });
   });
 
   it('el cajero lee el efecto (200) y un usuario de otra privada no ve el ticket (404)', async () => {

@@ -50,17 +50,45 @@ export function adeudoAlSuspender(pagadoHasta: Mes | Fecha | null, desde: Mes | 
   return meses > 0 ? { desde: inicio, hasta: fin, meses } : null;
 }
 
+/**
+ * Spec 036, M1 · LA regla de qué pasa con el pagado hasta al reanudar (la usan la ficha, la propuesta, el ticket, `POST …/reanudar`,
+ * `POST …/estado` y cancelar o dar de baja un suspendido). `desde` es S0 y `periodoHoy` es H.
+ * - Cubierto (`sinCobro`): el titular no es escolar, regresa en el mismo periodo en que lo suspendieron (H = S0) y P ≥ S0. Ese mes ya
+ *   está pagado y el sistema nunca lo reembolsa (el reembolso sugerido cubre solo de H en adelante), así que se reactiva sin ticket y
+ *   P' = S0. Lo pagado por adelantado (P > S0) se pierde: los meses de después se cobran desde S0 + 1, como se decidió el 2026-12-18.
+ * - Cualquier otro caso (otro mes, P < S0, nunca pagó, escolar): `pagadoHastaAlReanudar`, como hasta ahora; se cobra.
+ * No se leen solicitudes ni reembolsos: con o sin reembolso, el mismo mes da P' = S0.
+ */
+export interface PagadoAlReanudar {
+  pagadoHasta: Mes;
+  sinCobro: boolean;
+}
+
+export function pagadoAlReanudar(pagadoHasta: Mes | Fecha | null, desde: Mes | Fecha, periodoHoy: Mes | Fecha, tipoTitular: string): PagadoAlReanudar {
+  const s0 = normalizarMes(desde);
+  const cubierto = tipoTitular !== 'escolar' && pagadoHasta !== null && normalizarMes(periodoHoy) === s0 && compararMeses(normalizarMes(pagadoHasta), s0) >= 0;
+  return cubierto ? { pagadoHasta: s0, sinCobro: true } : { pagadoHasta: pagadoHastaAlReanudar(pagadoHasta, desde, periodoHoy), sinCobro: false };
+}
+
 export interface VistaSuspendido {
   /** S0, "AAAA-MM". */
   desde: Mes;
   vigente: boolean;
   adeudoPrevio: AdeudoPrevio | null;
+  /** Spec 036 (M1): el pagado hasta actual (AAAA-MM; nulo si nunca pagó). Con `pagadoAlReanudar`, lo que pase de ahí se pierde al reanudar. */
+  pagadoHasta: Mes | null;
+  /** Spec 036 (M1): con valor, hoy se reactiva sin cobrar y queda pagado hasta ese mes (S0); nulo, se cobra. Informativo: al reanudar se recalcula. */
+  pagadoAlReanudar?: Mes | null;
 }
 
 /** El bloque `suspendido` de las vistas de TAG y casa; nulo si no está suspendido. */
-export function vistaSuspendido(desde: Mes | Fecha | null, pagadoHasta: Mes | Fecha | null, hoy: Fecha, diaInicio: number): VistaSuspendido | null {
+export function vistaSuspendido(desde: Mes | Fecha | null, pagadoHasta: Mes | Fecha | null, hoy: Fecha, diaInicio: number, tipoTitular: string): VistaSuspendido | null {
   if (desde === null) return null;
-  return { desde: normalizarMes(desde), vigente: suspendidoVigente(desde, hoy, diaInicio), adeudoPrevio: adeudoAlSuspender(pagadoHasta, desde) };
+  const r = pagadoAlReanudar(pagadoHasta, desde, periodoDe(hoy, diaInicio), tipoTitular);
+  return {
+    desde: normalizarMes(desde), vigente: suspendidoVigente(desde, hoy, diaInicio), adeudoPrevio: adeudoAlSuspender(pagadoHasta, desde),
+    pagadoHasta: pagadoHasta === null ? null : normalizarMes(pagadoHasta), pagadoAlReanudar: r.sinCobro ? r.pagadoHasta : null,
+  };
 }
 
 /** Acción de suspensión sobre un TAG o una casa. */
@@ -126,13 +154,17 @@ export interface ReanudaAlCobrar {
   pagadoHasta: Mes | null;
   adeudoPrevio: AdeudoPrevio | null;
   pagadoHastaRecalculado: Mes;
+  /** Spec 036 (M1): el mes en curso ya está pagado (`pagadoAlReanudar`): no se reactiva con un ticket sino sin cobrar (422 `REANUDAR_SIN_COBRAR`). */
+  sinCobro: boolean;
 }
 
-export function reanudaAlCobrar(pagadoHasta: Mes | Fecha | null, suspendidoDesde: Mes | Fecha, periodoHoy: Mes | Fecha): ReanudaAlCobrar {
+export function reanudaAlCobrar(pagadoHasta: Mes | Fecha | null, suspendidoDesde: Mes | Fecha, periodoHoy: Mes | Fecha, tipoTitular: string): ReanudaAlCobrar {
+  const r = pagadoAlReanudar(pagadoHasta, suspendidoDesde, periodoHoy, tipoTitular);
   return {
     desde: normalizarMes(suspendidoDesde),
     pagadoHasta: pagadoHasta === null ? null : normalizarMes(pagadoHasta),
     adeudoPrevio: adeudoAlSuspender(pagadoHasta, suspendidoDesde),
-    pagadoHastaRecalculado: pagadoHastaAlReanudar(pagadoHasta, suspendidoDesde, periodoHoy),
+    pagadoHastaRecalculado: r.pagadoHasta,
+    sinCobro: r.sinCobro,
   };
 }
