@@ -71,7 +71,9 @@ export class ResidenteService {
     const conFecha = !t.sinCobro && t.pagadoHasta !== null;
     // Spec 019 (H2 de la 020): con la suspensión vigente el TAG no se cobra ni se suspende por falta de pago; manda el bloque `suspendido`
     // y no sale la etiqueta de SUSPENDER ni la fecha de corte (como en el panel). En `por_unidad`, `espejarCasa` le copia la de su casa.
-    const suspendido = vistaSuspendido(t.suspendidoDesde, t.pagadoHasta, hoy, p.diaInicioPeriodo);
+    const suspendido = vistaSuspendido(t.suspendidoDesde, t.pagadoHasta, hoy, p.diaInicioPeriodo, 'residente');
+    // Spec 036 (M1): el portal del residente no reanuda ni muestra lo que se pierde: sin `pagadoAlReanudar` (ni `pagadoHasta`, que ya trae el TAG).
+    if (suspendido) delete suspendido.pagadoAlReanudar;
     const vigente = suspendido?.vigente === true;
     return {
       id: t.id,

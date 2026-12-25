@@ -126,6 +126,16 @@ export class EditarTagDto {
   @IsOptional() @IsUUID() vehiculoId?: string;
 }
 
+/**
+ * Spec 036 (M1): `POST /tags/{id}/reanudar` y `POST /unidades/{id}/reanudar` (permiso `tag.reanudar`: también el cajero). Reactiva un TAG o una casa
+ * suspendidos SIN ticket cuando el mes en curso ya está pagado (`SuspendidoDto.pagadoAlReanudar` con valor): queda pagado hasta ese mes.
+ * `motivo` es obligatorio (422 `MOTIVO_REQUERIDO`, máx. 300). Si se cobra: 422 `REANUDAR_AL_COBRAR`. Si ya estaba reactivado: 409 `YA_REANUDADO`.
+ * Tarifa $0 (no genera cobro): solo con `tag.estadoAdmin`, el cajero recibe 403.
+ */
+export class ReanudarDto {
+  @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+}
+
 export class CambiarEstadoTagDto {
   /**
    * `activar` solo sirve para un TAG que quedó PENDIENTE DE ACTIVAR de antes de la 003 (REQ-30). `reactivar` (spec 017, S-4):
@@ -172,6 +182,13 @@ export class SuspendidoDto {
   vigente!: boolean;
   /** Lo que debía al suspenderse (de pagado hasta + 1 al periodo anterior a `desde`): se conserva al reanudar; nulo si nada. */
   adeudoPrevio!: AdeudoPrevioDto | null;
+  /** Spec 036 (M1): el pagado hasta actual (AAAA-MM; nulo si nunca pagó). Con `pagadoAlReanudar`, lo que pase de ese mes se pierde al reanudar (sin reembolso). */
+  pagadoHasta!: string | null;
+  /**
+   * Spec 036 (M1): con valor, hoy se reactiva SIN cobrar (`POST /tags/:id/reanudar`, `POST /unidades/:id/reanudar`) y queda pagado hasta ese mes (S0;
+   * regresa en el mismo mes en que lo suspendieron, ya lo tenía pagado y no es escolar). Nulo: se cobra al reanudar. Informativo: al reanudar se recalcula.
+   */
+  pagadoAlReanudar?: string | null;
 }
 
 export class TagVistaDto {

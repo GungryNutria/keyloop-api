@@ -1194,6 +1194,46 @@
         ]
       }
     },
+    "/api/v1/unidades/{id}/reanudar": {
+      "post": {
+        "operationId": "UnidadesController_reanudar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReanudarDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnidadFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Unidades"
+        ]
+      }
+    },
     "/api/v1/titulares": {
       "post": {
         "operationId": "TitularesController_crear_v1",
@@ -1830,6 +1870,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CambiarEstadoTagDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagVistaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tags"
+        ]
+      }
+    },
+    "/api/v1/tags/{id}/reanudar": {
+      "post": {
+        "operationId": "TagsController_reanudar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReanudarDto"
               }
             }
           }
@@ -5919,12 +5999,21 @@
                 "$ref": "#/components/schemas/AdeudoPrevioDto"
               }
             ]
+          },
+          "pagadoHasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "pagadoAlReanudar": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "desde",
           "vigente",
-          "adeudoPrevio"
+          "adeudoPrevio",
+          "pagadoHasta"
         ]
       },
       "TagVistaDto": {
@@ -6204,6 +6293,15 @@
         "required": [
           "accion"
         ]
+      },
+      "ReanudarDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
       },
       "EditarUnidadDto": {
         "type": "object",
@@ -7439,18 +7537,6 @@
         },
         "required": [
           "tags"
-        ]
-      },
-      "ReanudarDto": {
-        "type": "object",
-        "properties": {
-          "motivo": {
-            "type": "string",
-            "maxLength": 300
-          }
-        },
-        "required": [
-          "motivo"
         ]
       },
       "RenglonBorradorDto": {

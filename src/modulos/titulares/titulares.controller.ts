@@ -4,7 +4,7 @@ import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
   AvisosWhatsappDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
-  ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
+  ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, ReanudarDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { HistorialService } from './historial.service';
 import { TitularesService } from './titulares.service';
@@ -165,6 +165,15 @@ export class TagsController {
   @ApiOkResponse({ type: TagVistaDto })
   estado(@Param('id', ParseUUIDPipe) id: string, @Body() d: CambiarEstadoTagDto): Promise<TagVistaDto> {
     return this.titulares.cambiarEstado(id, d);
+  }
+
+  /** Spec 036 (M1): reanuda sin cobrar un TAG suspendido cuyo mes en curso ya está pagado (`SuspendidoDto.pagadoAlReanudar`). Ver `ReanudarDto`. */
+  @Post(':id/reanudar')
+  @HttpCode(200)
+  @Permiso('tag.reanudar')
+  @ApiOkResponse({ type: TagVistaDto })
+  reanudar(@Param('id', ParseUUIDPipe) id: string, @Body() d: ReanudarDto): Promise<TagVistaDto> {
+    return this.titulares.reanudarDirecto(id, d);
   }
 
   @Get(':id/historial')
