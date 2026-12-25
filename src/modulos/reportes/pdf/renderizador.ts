@@ -1,7 +1,10 @@
 import PDFDocument from 'pdfkit';
-import { columnas as dibujarColumnas, COLOR_METODO, GRIS, muestra, pastel as dibujarPastel, TINTA } from './graficas';
+import { columnas as dibujarColumnas, columnasDiarias, COLOR_METODO, GRIS, muestra, pastel as dibujarPastel, TINTA } from './graficas';
 import { paginar, type Colocado, type Elemento, type Pagina } from './paginacion';
-import { NOTA_REDONDEO, type PastelImprimible, type ReporteImprimible } from './reporte-imprimible';
+import {
+  NOTA_AJUSTES, NOTA_GASTO_DIARIO, NOTA_GRAFICA_GASTO, NOTA_GRAFICA_RECAUDACION, NOTA_INGRESOS, NOTA_REDONDEO, NOTA_REEMBOLSOS, SIN_AJUSTES, SIN_COBROS_MES, SIN_GASTOS_MES, SIN_TICKETS,
+  type PastelImprimible, type ReporteImprimible,
+} from './reporte-imprimible';
 
 /**
  * Renderizador pdfkit del reporte de cierre (spec 012, R-8, D-7, D-12). Sus piezas de texto, tabla, `componer` y `planDe` las reusa el
@@ -121,8 +124,10 @@ export function nota(doc: Doc, x: number, y: number, ancho: number, texto = NOTA
 export interface ColumnaTabla {
   ancho: number;
   align: Alineacion;
-  /** Texto largo (Concepto): hasta 2 líneas con "…". */
+  /** Texto largo (Concepto): hasta 2 líneas con "…" (o hasta `lineas`). */
   multilinea?: boolean;
+  /** Spec 037: tope de líneas de una celda multilínea (por omisión 2). Implica `multilinea`. El alto de la fila es el que el texto pida, hasta el tope. */
+  lineas?: number;
   /** Texto corto que se recorta con "…" en vez de forzar la letra chica (Autorizó, Registró). */
   recortable?: boolean;
 }
@@ -147,6 +152,9 @@ export interface LayoutTabla {
   ancho: number;
 }
 
+const esMultilinea = (c: ColumnaTabla | undefined): boolean => c !== undefined && (c.multilinea === true || c.lineas !== undefined);
+const maxLineas = (c: ColumnaTabla): number => c.lineas ?? 2;
+
 /** Mide una tabla: elige la letra (8.5, o 7.5 para toda la tabla si una cifra no cabe) y el alto de cada fila. */
 export function medirTabla(doc: Doc, columnas: ColumnaTabla[], encabezados: string[], filas: FilaTabla[]): LayoutTabla {
   const cabe = (tam: number) =>
@@ -154,7 +162,7 @@ export function medirTabla(doc: Doc, columnas: ColumnaTabla[], encabezados: stri
       f.celdas.every((t, i) => {
         // Con `abarca`, la celda i (> 0) cae en la columna i + abarca − 1.
         const col = columnas[i === 0 || !f.abarca ? i : i + f.abarca - 1];
-        if (!col || col.multilinea || col.recortable || (f.abarca && i === 0)) return true;
+        if (!col || col.multilinea || col.lineas !== undefined || col.recortable || (f.abarca && i === 0)) return true;
         return fuente(doc, f.estilo === 'total' || f.estilo === 'resaltada', tam).widthOfString(t) <= col.ancho - 2 * PAD_X - (f.muestra && i === 0 ? 10 : 0);
       }),
     );
@@ -162,7 +170,7 @@ export function medirTabla(doc: Doc, columnas: ColumnaTabla[], encabezados: stri
   const lh = altoLinea(doc, false, tam);
   const altoEncabezado = Math.max(ENCABEZADO_MIN, ...encabezados.map((t, i) => altoTexto(doc, t, columnas[i].ancho - 2 * PAD_X, { negrita: true, tam }, 2) + 4));
   const altosFilas = filas.map((f) =>
-    Math.max(FILA_MIN, lh + 2, ...f.celdas.map((t, i) => (columnas[i]?.multilinea ? altoTexto(doc, t, columnas[i].ancho - 2 * PAD_X, { tam }, 2) + 4 : 0))),
+    Math.max(FILA_MIN, lh + 2, ...f.celdas.map((t, i) => (esMultilinea(columnas[i]) && !f.abarca ? altoTexto(doc, t, columnas[i].ancho - 2 * PAD_X, { tam }, maxLineas(columnas[i])) + 4 : 0))),
   );
   return { columnas, encabezados, filas, tam, altoEncabezado, altosFilas, ancho: columnas.reduce((s, c) => s + c.ancho, 0) };
 }
@@ -196,9 +204,9 @@ export function dibujarFilas(doc: Doc, t: LayoutTabla, x: number, y: number, des
       const span = i === 0 && f.abarca ? f.abarca : 1;
       const def = t.columnas[col];
       const ancho = t.columnas.slice(col, col + span).reduce((s, c) => s + c.ancho, 0);
-      if (def.multilinea) {
+      if (esMultilinea(def) && span === 1) {
         // Centrado en la fila como las celdas de una línea: el interlineado del último renglón no cuenta.
-        const hTexto = altoTexto(doc, texto, ancho - 2 * PAD_X, { tam: t.tam }, 2);
+        const hTexto = altoTexto(doc, texto, ancho - 2 * PAD_X, { tam: t.tam }, maxLineas(def));
         const gap = altoLinea(doc, false, t.tam) - fuente(doc, false, t.tam).currentLineHeight();
         parrafo(doc, texto, cx + PAD_X, y + (h - hTexto + gap) / 2, ancho - 2 * PAD_X, hTexto, { tam: t.tam, color });
       } else if (i === 0 && f.muestra) {
@@ -355,22 +363,184 @@ function medirDelDia(doc: Doc, r: ReporteImprimible): BloquePdf {
   };
 }
 
-/** Una `tabla` paginable con su título (que va en `altoEncabezado`) y, opcionalmente, la nota de redondeo bajo la fila total. */
-export function bloqueTabla(doc: Doc, id: string, texto: string, t: LayoutTabla, conNota: boolean): BloquePdf {
+/**
+ * Una `tabla` paginable con su título (que va en `altoEncabezado`) y, opcionalmente, una nota bajo la última fila: `true` = la nota de
+ * redondeo; un texto = esa nota. `conTotal` (por omisión sí): la última fila es el total y nunca abre sola un tramo (las tablas de
+ * Ajustes y Reembolsos no llevan total).
+ */
+export function bloqueTabla(doc: Doc, id: string, texto: string, t: LayoutTabla, conNota: boolean | string, conTotal = true): BloquePdf {
   const hTitulo = altoTitulo(doc);
+  const textoNota = typeof conNota === 'string' ? conNota : NOTA_REDONDEO;
   const hNota = conNota ? altoNota(doc) : 0;
   const altosFilas = t.altosFilas.map((a, i) => (i === t.altosFilas.length - 1 ? a + hNota : a));
   return {
     // Título + encabezado + 3 filas para empezar (D-13); la fila total nunca abre sola un tramo.
-    elemento: { tipo: 'tabla', id, altoEncabezado: hTitulo + t.altoEncabezado, altosFilas, filasMinimas: 3, ultimaFilaEsTotal: true },
+    elemento: { tipo: 'tabla', id, altoEncabezado: hTitulo + t.altoEncabezado, altosFilas, filasMinimas: 3, ultimaFilaEsTotal: conTotal },
     dibujar(d, x, y, c) {
       const { desde, hasta } = c.filas ?? { desde: 0, hasta: t.filas.length };
       titulo(d, c.continuacion ? `${texto} (continúa)` : texto, x, y, t.ancho);
       dibujarEncabezado(d, t, x, y + hTitulo);
       const fin = dibujarFilas(d, t, x, y + hTitulo + t.altoEncabezado, desde, hasta);
-      if (conNota && hasta === t.filas.length) nota(d, x, fin, t.ancho);
+      if (conNota && hasta === t.filas.length) nota(d, x, fin, t.ancho, textoNota);
     },
   };
+}
+
+/** Un bloque con su título y una línea (listas vacías: «Sin gastos registrados este día.»). */
+function bloqueVacio(doc: Doc, id: string, texto: string, linea1: string): BloquePdf {
+  const hTitulo = altoTitulo(doc);
+  const h = altoLinea(doc, false, 9);
+  return {
+    elemento: { tipo: 'bloque', id, alto: hTitulo + h },
+    dibujar(d, x, y) {
+      titulo(d, texto, x, y, ANCHO_UTIL);
+      linea(d, linea1, x - PAD_X, y + hTitulo, ANCHO_UTIL, h, { tam: 9 });
+    },
+  };
+}
+
+/** N1 (spec 037, R-2): productividad hora por hora; una hora sin tickets va en gris. */
+function medirHoras(doc: Doc, r: ReporteImprimible): BloquePdf {
+  const texto = 'Productividad hora por hora';
+  if (r.horas.filas.length === 0) return bloqueVacio(doc, 'N1', texto, SIN_TICKETS);
+  const cuarto = ANCHO_UTIL / 4;
+  const t = medirTabla(doc, [{ ancho: cuarto, align: 'left' }, { ancho: cuarto, align: 'right' }, { ancho: cuarto, align: 'right' }, { ancho: cuarto, align: 'right' }], ['Hora', 'Clientes', 'Tickets', 'Cobrado'], [
+    ...r.horas.filas.map((f) => ({ celdas: [...f.celdas], estilo: f.vacia ? ('gris' as const) : undefined })),
+    { celdas: r.horas.total, estilo: 'total' as const },
+  ]);
+  const hTitulo = altoTitulo(doc);
+  const hNota = altoTexto(doc, r.horas.nota, ANCHO_UTIL, { tam: TAM_NOTA }, 2);
+  const alto = hTitulo + altoTabla(t) + 3 + hNota;
+  return {
+    elemento: { tipo: 'bloque', id: 'N1', alto },
+    dibujar(d, x, y) {
+      titulo(d, texto, x, y, ANCHO_UTIL);
+      const fin = dibujarTabla(d, t, x, y + hTitulo);
+      parrafo(d, r.horas.nota, x, fin + 3, ANCHO_UTIL, hNota, { tam: TAM_NOTA, color: GRIS });
+    },
+  };
+}
+
+/** N2 (spec 037, R-1): columnas apiladas por forma de pago, una sola tira de todos los días del mes, antes de la tabla de recaudación. */
+function medirGraficaRecaudacion(doc: Doc, r: ReporteImprimible): BloquePdf {
+  const g = r.recaudacion.grafica;
+  if (!g) return bloqueVacio(doc, 'N2', r.recaudacion.tituloGrafica, SIN_COBROS_MES);
+  const hTitulo = altoTitulo(doc);
+  const hLeyenda = 14;
+  const hGrafica = 212;
+  const alto = hTitulo + hLeyenda + hGrafica + altoNota(doc);
+  return {
+    elemento: { tipo: 'bloque', id: 'N2', alto },
+    dibujar(d, x, y) {
+      titulo(d, r.recaudacion.tituloGrafica, x, y, ANCHO_UTIL);
+      const yl = y + hTitulo;
+      linea(d, 'De abajo hacia arriba:', x - PAD_X, yl, 110, 10, { tam: 8, color: GRIS });
+      let cx = x + 92;
+      for (const m of g.metodos) {
+        muestra(d, m.metodo, cx, yl + 1.5);
+        linea(d, m.etiqueta, cx + 6, yl, 90, 10, { tam: 8 });
+        fuente(d, false, 8);
+        cx += 10 + d.widthOfString(m.etiqueta) + 16;
+      }
+      columnasDiarias(d, x, yl + hLeyenda, ANCHO_UTIL, hGrafica, g.datos.dias, { modo: 'total', hoy: g.datos.hoy, diasDelMes: g.datos.diasDelMes, izq: 40, arriba: 50 });
+      nota(d, x, yl + hLeyenda + hGrafica, ANCHO_UTIL, NOTA_GRAFICA_RECAUDACION);
+    },
+  };
+}
+
+/** N3 (spec 037, R-4): gasto de cada día del mes, tabla (2/5) y columnas de % (3/5); la gráfica mide lo que la tabla, con 170 pt de mínimo. */
+function medirGastoDiario(doc: Doc, r: ReporteImprimible): BloquePdf {
+  const g = r.gastoDiario;
+  if (!g.grafica) return bloqueVacio(doc, 'N3', g.titulo, SIN_GASTOS_MES);
+  const hueco = 18;
+  const anchoTabla = ((ANCHO_UTIL - hueco) * 2) / 5;
+  const anchoGrafica = ANCHO_UTIL - hueco - anchoTabla;
+  const t = medirTabla(doc, [{ ancho: anchoTabla * 0.25, align: 'center' }, { ancho: anchoTabla * 0.4, align: 'right' }, { ancho: anchoTabla * 0.35, align: 'right' }], ['Día', 'Gasto', '% del mes'], [
+    ...g.filas.map((celdas, i) => ({ celdas, estilo: i === g.resaltada ? ('resaltada' as const) : undefined })),
+    { celdas: g.total, estilo: 'total' as const },
+  ]);
+  const hTitulo = altoTitulo(doc);
+  const hTabla = altoTabla(t);
+  const hGrafica = Math.max(170, hTabla - 12);
+  const hCuerpo = Math.max(hTabla, hGrafica + 12);
+  const alto = hTitulo + hCuerpo + altoNota(doc);
+  return {
+    elemento: { tipo: 'bloque', id: 'N3', alto },
+    dibujar(d, x, y) {
+      titulo(d, g.titulo, x, y, ANCHO_UTIL);
+      dibujarTabla(d, t, x, y + hTitulo);
+      const gx = x + anchoTabla + hueco;
+      columnasDiarias(d, gx, y + hTitulo, anchoGrafica, hGrafica, (g.grafica as NonNullable<typeof g.grafica>).dias, {
+        modo: 'pct', hoy: (g.grafica as NonNullable<typeof g.grafica>).hoy, diasDelMes: (g.grafica as NonNullable<typeof g.grafica>).diasDelMes, izq: 0, arriba: 34,
+      });
+      nota(d, gx, y + hTitulo + hGrafica, anchoGrafica, NOTA_GRAFICA_GASTO);
+      nota(d, x, y + hTitulo + hCuerpo, ANCHO_UTIL, `${NOTA_GASTO_DIARIO} ${NOTA_REDONDEO}`);
+    },
+  };
+}
+
+/** N4 (spec 037, R-3): un renglón por ticket; Titular y Meses hasta 2 líneas. */
+function medirIngresos(doc: Doc, r: ReporteImprimible): BloquePdf {
+  const texto = 'Ingresos del día';
+  if (r.ingresos.filas.length === 0) return bloqueVacio(doc, 'N4', texto, SIN_TICKETS);
+  const t = medirTabla(
+    doc,
+    [
+      { ancho: 44, align: 'left' },
+      { ancho: 40, align: 'left' },
+      { ancho: 250, align: 'left', lineas: 2 },
+      { ancho: ANCHO_UTIL - 494, align: 'left', lineas: 2 },
+      { ancho: 80, align: 'left' },
+      { ancho: 80, align: 'right' },
+    ],
+    ['Folio', 'Hora', 'Titular', 'Meses', 'Forma de pago', 'Importe'],
+    [...r.ingresos.filas.map((celdas) => ({ celdas })), { celdas: r.ingresos.total, estilo: 'total' as const, abarca: 5 }],
+  );
+  return bloqueTabla(doc, 'N4', texto, t, NOTA_INGRESOS);
+}
+
+/** N6 (spec 037, R-6): reembolsos del día; sin ninguno el bloque no sale. */
+function medirReembolsos(doc: Doc, r: ReporteImprimible): BloquePdf[] {
+  if (r.reembolsos.length === 0) return [];
+  const t = medirTabla(
+    doc,
+    [
+      { ancho: 40, align: 'left' },
+      { ancho: ANCHO_UTIL - 410, align: 'left', lineas: 2 },
+      { ancho: 100, align: 'left', recortable: true },
+      { ancho: 110, align: 'left', recortable: true },
+      { ancho: 80, align: 'left' },
+      { ancho: 80, align: 'right' },
+    ],
+    ['Hora', 'Concepto', 'Aprobó', 'Tickets', 'Método', 'Monto'],
+    r.reembolsos.map((celdas) => ({ celdas })),
+  );
+  return [bloqueTabla(doc, 'N6', 'Reembolsos del día', t, NOTA_REEMBOLSOS, false)];
+}
+
+/** Tope de líneas del Motivo: 300 caracteres caben en 6 líneas con texto normal; 12 cubre hasta el peor caso (todo en mayúsculas anchas). */
+const LINEAS_MOTIVO = 12;
+
+/** N5 (spec 037, R-5): ajustes y cancelaciones del mes; el motivo nunca se corta (la fila crece lo que pida). */
+function medirAjustes(doc: Doc, r: ReporteImprimible): BloquePdf {
+  const texto = r.ajustes.titulo;
+  if (r.ajustes.filas.length === 0) return bloqueVacio(doc, 'N5', texto, SIN_AJUSTES);
+  const t = medirTabla(
+    doc,
+    [
+      { ancho: 78, align: 'left' },
+      { ancho: 56, align: 'left' },
+      { ancho: 62, align: 'left' },
+      { ancho: 94, align: 'left' },
+      { ancho: 64, align: 'right' },
+      { ancho: 64, align: 'right' },
+      { ancho: 68, align: 'right' },
+      { ancho: ANCHO_UTIL - 486, align: 'left', lineas: LINEAS_MOTIVO },
+    ],
+    ['Operación', 'Tipo', 'Fecha de la operación', 'Fecha y hora del ajuste', 'Importe anterior', 'Importe nuevo', 'Diferencia', 'Motivo'],
+    r.ajustes.filas.map((celdas) => ({ celdas })),
+  );
+  return bloqueTabla(doc, 'N5', texto, t, NOTA_AJUSTES, false);
 }
 
 /** B4: recaudación diaria MTD, con la columna DÍA centrada en el encabezado, las celdas y el total (R-6). */
@@ -446,9 +616,14 @@ function medirGastosDia(doc: Doc, r: ReporteImprimible): BloquePdf {
   return bloqueTabla(doc, 'B6', texto, t, false);
 }
 
-/** Los bloques del reporte en orden (B0..B6), ya medidos sobre `doc`. */
+/** Los bloques del reporte en orden (B0..B6 y los N1..N6 de la spec 037), ya medidos sobre `doc`. */
 export function bloquesDelReporte(doc: Doc, r: ReporteImprimible): BloquePdf[] {
-  return [medirEncabezado(doc, r), medirResultados(doc, r), medirFormaDePago(doc, r), medirDelDia(doc, r), medirRecaudacion(doc, r), medirGastosYtd(doc, r), medirGastosDia(doc, r)];
+  // Orden (spec 037, T-0 §6): resumen primero y listas al final. La gráfica de recaudación va antes de su tabla.
+  return [
+    medirEncabezado(doc, r), medirResultados(doc, r), medirFormaDePago(doc, r), medirDelDia(doc, r),
+    medirHoras(doc, r), medirGraficaRecaudacion(doc, r), medirRecaudacion(doc, r), medirGastoDiario(doc, r), medirGastosYtd(doc, r),
+    medirIngresos(doc, r), medirGastosDia(doc, r), ...medirReembolsos(doc, r), medirAjustes(doc, r),
+  ];
 }
 
 export function planDe(bloques: readonly BloquePdf[]): Pagina[] {

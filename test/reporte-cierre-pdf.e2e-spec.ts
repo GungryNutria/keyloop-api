@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { entradaF1 } from './escenarios/reporte-f1';
+import { entradaNormal, entradaPesada, entradaVacia, ticketsSinteticos } from './escenarios/reporte-completo';
 import { paginasPdf, type PaginaPdf } from './pdf-paginas';
 import { armarReporte, type EntradaReporte } from '../src/modulos/reportes/armar';
 import type { GastoDelDiaDto } from '../src/modulos/reportes/reportes.dto';
@@ -34,10 +35,22 @@ const CASOS: [string, EntradaReporte][] = [
   ['500 gastos con conceptos de 2 líneas', { ...entradaF1(), gastosDelDia: gastos(500, true) }],
   // Spec 020 F2 (AC-20): con pagos en línea la recaudación diaria lleva una columna más y las tablas y los pasteles una fila más.
   ['31 días con pagos en línea', { ...entradaF1({ fecha: '2026-12-31' }), hoy: '2026-12-31', ingresosPorDia: [...entradaF1({ fecha: '2026-12-31' }).ingresosPorDia, { fecha: '2026-12-31', metodo: 'en_linea', centavos: 18_000, tickets: 1 }, { fecha: '2026-12-02', metodo: 'en_linea', centavos: 9_000, tickets: 1 }] }],
+  // Spec 037: los tres escenarios del reporte completo y un día de 400 tickets con 40 ajustes (todo sintético).
+  ['037 día vacío', entradaVacia()],
+  ['037 día normal (meses, ajustes y reembolso)', entradaNormal()],
+  ['037 día pesado (31 días, 200 tickets, motivo de 300 caracteres)', entradaPesada()],
+  [
+    '037 400 tickets y 40 ajustes',
+    {
+      ...entradaPesada(),
+      ticketsDelDia: ticketsSinteticos(400, 5000, 7, 21, [[2, 10]], 11),
+      ajustes: Array.from({ length: 40 }, (_, i) => ({ ...entradaPesada().ajustes[i % 5], folio: 3000 + i, instante: `2026-12-${String(1 + (i % 28)).padStart(2, '0')}T16:00:${String(i).padStart(2, '0')}.000000`, fechaAjuste: `2026-12-${String(1 + (i % 28)).padStart(2, '0')}` })),
+    },
+  ],
 ];
 
-const TITULOS = /^(Resultados: ingresos, gastos y neto|Forma de pago|Efectivo en caja.*|Productividad del día|Recaudación diaria MTD · .*|Gastos YTD por mes · .*|Gastos del día)( \(continúa\))?$/;
-const ENCABEZADOS = new Set(['Método', 'Ingresos', 'Gastos', 'Neto', 'DÍA', 'MTD', 'YTD', 'Efectivo', 'Tarjeta', 'Transferencia', 'En línea', 'Total del día', '% del mes', 'Mes', 'Gasto', '% del año', 'Folio', 'Hora', 'Concepto', 'Autorizó', 'Registró', 'Estado', 'Monto', 'Monto', '%']);
+const TITULOS = /^(Resultados: ingresos, gastos y neto|Forma de pago|Efectivo en caja.*|Productividad del día|Productividad hora por hora|Recaudación por día y forma de pago · .*|Recaudación diaria MTD · .*|Gasto diario del mes · .*|Gastos YTD por mes · .*|Ingresos del día|Gastos del día|Reembolsos del día|Ajustes y cancelaciones del mes · .*)( \(continúa\))?$/;
+const ENCABEZADOS = new Set(['Método', 'Ingresos', 'Gastos', 'Neto', 'DÍA', 'MTD', 'YTD', 'Efectivo', 'Tarjeta', 'Transferencia', 'En línea', 'Total del día', '% del mes', 'Mes', 'Gasto', '% del año', 'Folio', 'Hora', 'Concepto', 'Autorizó', 'Registró', 'Estado', 'Monto', 'Monto', '%', 'Clientes', 'Tickets', 'Cobrado', 'Día', 'Titular', 'Meses', 'Forma de pago', 'Importe', 'Aprobó', 'Método', 'Operación', 'Tipo', 'Motivo', 'Diferencia']);
 const esPie = (texto: string) => texto.startsWith('Reporte de cierre · ') || /^Página \d+ de \d+$/.test(texto);
 const contenido = (p: PaginaPdf) => p.lineas.filter((l) => !esPie(l.texto));
 
@@ -124,7 +137,9 @@ describe('renderizador del reporte de cierre: invariantes de paginación (AC-7, 
 
   it('día vacío: pasteles "Sin cobros", ceros en productividad, "Día sin cerrar" y rayas en %', async () => {
     const texto = paginasPdf(await renderizarReporte(imprimible(CASOS[0][1]))).map((p) => p.texto).join('\n');
-    expect(texto.match(/Sin cobros/g)).toHaveLength(3);
+    // Los tres pasteles; «Sin cobros en el mes.» (spec 037) es la línea de la gráfica vacía, no un pastel.
+    expect(texto.match(/^Sin cobros$/gm)).toHaveLength(3);
+    expect(texto).toContain('Sin cobros en el mes.');
     expect(texto).toContain('Día sin cerrar');
     expect(texto).toContain('Día sin cerrar: el efectivo en caja aparece cuando se cierre el día.');
     expect(texto).toContain('0.0');
@@ -133,15 +148,20 @@ describe('renderizador del reporte de cierre: invariantes de paginación (AC-7, 
   it('AC-5/AC-6: cifras F1 con un decimal en % y promedios, y la columna DÍA centrada en encabezado, celdas y total', async () => {
     const paginas = paginasPdf(await renderizarReporte(imprimible(CASOS[1][1])));
     const texto = paginas.map((p) => p.texto).join('\n');
-    for (const t of ['42.7 %', '24.6 %', '32.8 %', '100.0 %', '$14,650.00', '$181,830.00', '$576,000.00', '2.4', '$861.76', '38.9 %', '$8,689.80 · Faltan $50.00', '+$45.50', 'Efectivo en caja · al cierre, 21:03', 'Día cerrado por super.norte · 14 dic 2026, 21:03']) {
+    for (const t of ['42.7 %', '24.6 %', '32.8 %', '100.0 %', '$14,650.00', '$181,830.00', '$576,000.00', '1.7', '$861.76', '38.9 %', '$8,689.80 · Faltan $50.00', '+$45.50', 'Efectivo en caja · al cierre, 21:03', 'Día cerrado por super.norte · 14 dic 2026, 21:03']) {
       expect([t, texto.includes(t)]).toEqual([t, true]);
     }
     expect(texto).toContain('Los porcentajes se redondean por separado; su suma puede dar 99.9 % o 100.1 %.');
-    expect(texto.match(/Los porcentajes se redondean por separado/g)).toHaveLength(3);
+    // B2, B4, B5 y, desde la spec 037, la nota del gasto diario («No incluye los gastos cancelados. Los porcentajes…»).
+    expect(texto.match(/Los porcentajes se redondean por separado/g)).toHaveLength(4);
 
     const doc = new PDFDocument();
     const centro = (texto: string, negrita: boolean) => {
-      const l = paginas.flatMap((p) => p.lineas).find((x) => x.texto === texto && x.x < MARGEN.izquierda + 60) as { x: number };
+      // Spec 037: «1» y «14» también son los días de la gráfica y de la tabla del gasto; aquí importa la tabla de recaudación diaria
+      // (su encabezado «DÍA» y su «Total MTD»), así que se busca bajo «DÍA» en la página del «Total MTD».
+      const pagina = paginas.find((p) => p.lineas.some((x) => x.texto === 'Total MTD')) as PaginaPdf;
+      const yDia = (pagina.lineas.find((x) => x.texto === 'DÍA') as { y: number }).y;
+      const l = pagina.lineas.find((x) => x.texto === texto && x.x < MARGEN.izquierda + 60 && x.y >= yDia) as { x: number };
       return l.x + doc.font(negrita ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.5).widthOfString(texto) / 2;
     };
     const columnaDia = MARGEN.izquierda + 30;

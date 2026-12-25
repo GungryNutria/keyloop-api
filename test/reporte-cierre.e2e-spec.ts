@@ -128,12 +128,12 @@ describe('reporte de cierre (spec 012: AC-1 a AC-8)', () => {
     expect(r.gastosYtdPorMes.totalCentavos).toBe(E.ytd.gastos);
   });
 
-  it('AC-4: productividad por hora local (D-11) y clientes atendidos (D-2); un día sin tickets da ceros', async () => {
+  it('AC-4: productividad por hora local (spec 037 sustituye D-11: de la primera a la última hora con cobros en caja) y clientes atendidos (D-2); un día sin tickets da ceros', async () => {
     const r = (await reporte('super.norte', FECHA)).body;
     expect(r.productividad).toMatchObject(E.productividad);
-    expect(r.productividad.horas.map((h: { hora: number }) => h.hora)).toEqual([8, 9, 10, 11, 13, 16, 17]);
+    expect(r.productividad.horas.map((h: { hora: number }) => h.hora)).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
     const vacio = (await reporte('super.norte', '2026-12-13')).body;
-    expect(vacio.productividad).toEqual({ clientesAtendidos: 0, tickets: 0, totalCentavos: 0, horasConActividad: 0, ticketsPorHoraDecimas: 0, ticketPromedioCentavos: 0, horas: [] });
+    expect(vacio.productividad).toEqual({ clientesAtendidos: 0, tickets: 0, totalCentavos: 0, horasConActividad: 0, ticketsEnCaja: 0, horasDeReloj: 0, primeraHora: null, ultimaHora: null, ticketsPorHoraDecimas: 0, ticketPromedioCentavos: 0, horas: [] });
     expect(vacio.formaDePago.dia).toEqual({ segmentos: ['efectivo', 'tarjeta', 'transferencia'].map((metodo) => ({ metodo, centavos: 0, porcentajeDecimas: null })), granTotalCentavos: 0 });
   });
 
@@ -195,7 +195,7 @@ describe('reporte de cierre (spec 012: AC-1 a AC-8)', () => {
       expect(p.texto).toContain(`Página ${i + 1} de ${paginas.length}`);
     });
     const texto = paginas.map((p) => p.texto).join('\n');
-    for (const t of ['Reporte de cierre de caja', 'InnovAccess · Demo Norte · lunes 14 de diciembre de 2026', '$14,650.00', '-$1,680.00', '$576,000.00', '42.7 %', '24.6 %', '32.8 %', '2.4', '$861.76',
+    for (const t of ['Reporte de cierre de caja', 'InnovAccess · Demo Norte · lunes 14 de diciembre de 2026', '$14,650.00', '-$1,680.00', '$576,000.00', '42.7 %', '24.6 %', '32.8 %', '1.7', '$861.76',
       'Efectivo en caja · al cierre, 21:03', '$8,689.80 · Faltan $50.00', '+$45.50', 'Total MTD', '$181,830.00', '38.9 %', 'Total del día (sin cancelados)', 'Material de limpieza', 'Cancelado']) {
       expect([t, texto.includes(t)]).toEqual([t, true]);
     }
@@ -212,7 +212,7 @@ describe('reporte de cierre (spec 012: AC-1 a AC-8)', () => {
   it('zona horaria (D-T2): un ticket a las 23:30 locales del 13 (05:30 UTC del 14) es del día 13, en su hora local', async () => {
     await ticket('2026-12-13 23:30', 'tarjeta', 12_345, titulares[0], 9_001);
     const d13 = (await reporte('super.norte', '2026-12-13')).body;
-    expect([d13.resultados.dia.totalesColumna[0], d13.productividad.horas]).toEqual([12_345, [{ hora: 23, tickets: 1, totalCentavos: 12_345, ticketPromedioCentavos: 12_345 }]]);
+    expect([d13.resultados.dia.totalesColumna[0], d13.productividad.horas]).toEqual([12_345, [{ hora: 23, tickets: 1, totalCentavos: 12_345, ticketPromedioCentavos: 12_345, clientes: 1 }]]);
     const d14 = (await reporte('super.norte', FECHA)).body;
     expect(d14.resultados.dia.totalesColumna[0]).toBe(E.dia.efectivo + E.dia.tarjeta + E.dia.transferencia);
     expect(d14.resultados.mtd.totalesColumna[0]).toBe(E.recaudacion.total + 12_345);
