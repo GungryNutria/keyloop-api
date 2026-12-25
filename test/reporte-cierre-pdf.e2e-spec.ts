@@ -28,7 +28,7 @@ function gastos(n: number, largo: boolean): GastoDelDiaDto[] {
 
 /** Los 3 casos de AC-7 más el día F1 del diseño. */
 const CASOS: [string, EntradaReporte][] = [
-  ['día vacío (0 gastos, sin cierre ni cobros)', { ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], horas: [], clientesAtendidos: 0, gastosDelDia: [], datosDesde: null }],
+  ['día vacío (0 gastos, sin cierre ni cobros)', { ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], ticketsDelDia: [], gastosDelDia: [], datosDesde: null }],
   ['día F1 del diseño', entradaF1()],
   ['31 días y 31 gastos', { ...entradaF1({ fecha: '2026-12-31' }), hoy: '2026-12-31', gastosDelDia: gastos(31, false) }],
   ['500 gastos con conceptos de 2 líneas', { ...entradaF1(), gastosDelDia: gastos(500, true) }],

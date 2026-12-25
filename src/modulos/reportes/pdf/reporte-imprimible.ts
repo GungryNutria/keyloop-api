@@ -11,6 +11,12 @@ const MESES_LARGOS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Ju
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 export const ETIQUETA_METODO: Record<Metodo, string> = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia', en_linea: 'En línea' };
 export const RAYA = '—';
+/**
+ * Spec 037 (sustituye D-11): el texto dice lo que calcula el número. Numerador = tickets cobrados en caja (los pagos en línea no
+ * entran); denominador = horas de reloj de la primera a la última con cobros en caja, aunque alguna esté vacía.
+ */
+export const NOTA_PRODUCTIVIDAD =
+  'Tickets por hora = tickets cobrados en caja ÷ horas de reloj de la primera a la última con cobros en caja, aunque alguna esté vacía; los pagos en línea no cuentan. Cliente atendido = titular distinto con un ticket vigente.';
 export const NOTA_REDONDEO = 'Los porcentajes se redondean por separado; su suma puede dar 99.9 % o 100.1 %.';
 
 /** `$1,234.56`; negativo `-$840.00` (signo de `formatoMoneda`, H-8: el dinero conserva centavos). */
@@ -199,15 +205,15 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
         }
       : { titulo: 'Efectivo en caja', filas: null, sinCerrar: 'Día sin cerrar: el efectivo en caja aparece cuando se cierre el día.' },
     productividad: {
-      encabezados: ['Clientes atendidos', 'Tickets', 'Horas con actividad', 'Tickets por hora con actividad', 'Ticket promedio'],
+      encabezados: ['Clientes atendidos', 'Tickets', 'Horas, de la primera a la última', 'Tickets por hora', 'Ticket promedio'],
       valores: [
         String(r.productividad.clientesAtendidos),
         String(r.productividad.tickets),
-        String(r.productividad.horasConActividad),
+        String(r.productividad.horasDeReloj),
         decimal(r.productividad.ticketsPorHoraDecimas),
         dinero(r.productividad.ticketPromedioCentavos),
       ],
-      nota: 'Tickets por hora con actividad = tickets ÷ horas de reloj (zona de la privada) con al menos un ticket vigente. Cliente atendido = titular distinto con ticket vigente.',
+      nota: NOTA_PRODUCTIVIDAD,
     },
     recaudacion: {
       titulo: `Recaudación diaria MTD · ${mesCorto(mes)}`,

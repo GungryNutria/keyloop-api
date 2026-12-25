@@ -1,4 +1,4 @@
-import { formaDePago, gastoYtdPorMes, porcentajeDecimas, productividadPorHora, promedioCentavos, promedioDecimas, tablaConTotales } from './reporte-cierre';
+import { formaDePago, gastoYtdPorMes, horasDeTickets, porcentajeDecimas, productividadPorHora, promedioCentavos, promedioDecimas, tablaConTotales } from './reporte-cierre';
 
 describe('reporte de cierre: redondeo único en décimas (spec 012, D-3, R-7)', () => {
   it('AC-6: 33.333 % → 333 (33.3) y 12.05 % → 121 (12.1), mitad hacia arriba', () => {
@@ -126,28 +126,104 @@ describe('gasto YTD por mes (R-4, AC-3)', () => {
   });
 });
 
-describe('productividad por hora (R-5, D-2, AC-4)', () => {
+describe('productividad por hora (R-5, D-2, AC-4; spec 037 sustituye D-11)', () => {
   it('ordena por hora, ticket promedio con centavos y tickets por hora con un decimal', () => {
     const p = productividadPorHora(
       [
-        { hora: 10, tickets: 3, totalCentavos: 100_000 },
-        { hora: 9, tickets: 2, totalCentavos: 50_000 },
-        { hora: 14, tickets: 0, totalCentavos: 0 },
+        { hora: 10, tickets: 3, totalCentavos: 100_000, clientes: 3 },
+        { hora: 9, tickets: 2, totalCentavos: 50_000, clientes: 2 },
+        { hora: 14, tickets: 0, totalCentavos: 0, clientes: 0 },
       ],
       4,
     );
     expect(p).toEqual({
       horas: [
-        { hora: 9, tickets: 2, totalCentavos: 50_000, ticketPromedioCentavos: 25_000 },
-        { hora: 10, tickets: 3, totalCentavos: 100_000, ticketPromedioCentavos: 33_333 },
+        { hora: 9, tickets: 2, totalCentavos: 50_000, ticketPromedioCentavos: 25_000, clientes: 2 },
+        { hora: 10, tickets: 3, totalCentavos: 100_000, ticketPromedioCentavos: 33_333, clientes: 3 },
       ],
       totalTickets: 5,
       totalCentavos: 150_000,
       horasConActividad: 2,
+      ticketsEnCaja: 5,
+      horasDeReloj: 2,
+      primeraHora: 9,
+      ultimaHora: 10,
       ticketsPorHoraDecimas: 25,
       ticketPromedioCentavos: 30_000,
       clientesAtendidos: 4,
     });
+  });
+
+  it('cuenta las horas vacías entre la primera y la última con cobros en caja (la hora 14 sin tickets de entrada tampoco fija el rango)', () => {
+    const p = productividadPorHora(
+      [
+        { hora: 8, tickets: 3, totalCentavos: 3_000, clientes: 3 },
+        { hora: 11, tickets: 1, totalCentavos: 1_000, clientes: 1 },
+        { hora: 14, tickets: 0, totalCentavos: 0, clientes: 0 },
+      ],
+      4,
+    );
+    expect(p.horas.map((h) => [h.hora, h.tickets, h.clientes, h.totalCentavos, h.ticketPromedioCentavos])).toEqual([
+      [8, 3, 3, 3_000, 1_000], [9, 0, 0, 0, 0], [10, 0, 0, 0, 0], [11, 1, 1, 1_000, 1_000],
+    ]);
+    expect([p.horasConActividad, p.horasDeReloj, p.primeraHora, p.ultimaHora, p.ticketsPorHoraDecimas]).toEqual([2, 4, 8, 11, 10]);
+  });
+
+  it('un solo ticket: una hora de reloj y 1.0 por hora', () => {
+    const p = productividadPorHora([{ hora: 23, tickets: 1, totalCentavos: 12_345, clientes: 1 }], 1);
+    expect([p.horasDeReloj, p.primeraHora, p.ultimaHora, p.ticketsPorHoraDecimas, p.ticketsEnCaja]).toEqual([1, 23, 23, 10, 1]);
+    expect(p.horas).toEqual([{ hora: 23, tickets: 1, totalCentavos: 12_345, ticketPromedioCentavos: 12_345, clientes: 1 }]);
+  });
+
+  it('un pago en línea de madrugada no fija el rango ni entra al numerador, pero sale en su propia hora', () => {
+    const p = productividadPorHora(
+      [
+        { hora: 3, tickets: 1, totalCentavos: 50_000, clientes: 1, ticketsEnLinea: 1 },
+        { hora: 9, tickets: 2, totalCentavos: 20_000, clientes: 2 },
+        { hora: 10, tickets: 2, totalCentavos: 30_000, clientes: 2 },
+        { hora: 22, tickets: 1, totalCentavos: 10_000, clientes: 1, ticketsEnLinea: 1 },
+      ],
+      5,
+    );
+    expect(p.horas.map((h) => h.hora)).toEqual([3, 9, 10, 22]);
+    expect([p.primeraHora, p.ultimaHora, p.horasDeReloj, p.ticketsEnCaja, p.ticketsPorHoraDecimas]).toEqual([9, 10, 2, 4, 20]);
+    expect([p.totalTickets, p.totalCentavos, p.ticketPromedioCentavos, p.horasConActividad]).toEqual([6, 110_000, 18_333, 4]);
+  });
+
+  it('un pago en línea dentro del rango se ve en su hora, no cuenta en el numerador y no altera el rango', () => {
+    const p = productividadPorHora(
+      [
+        { hora: 9, tickets: 1, totalCentavos: 100, clientes: 1 },
+        { hora: 10, tickets: 2, totalCentavos: 200, clientes: 2, ticketsEnLinea: 2 },
+        { hora: 11, tickets: 1, totalCentavos: 100, clientes: 1 },
+      ],
+      4,
+    );
+    expect(p.horas.map((h) => [h.hora, h.tickets])).toEqual([[9, 1], [10, 2], [11, 1]]);
+    expect([p.horasDeReloj, p.ticketsEnCaja, p.ticketsPorHoraDecimas]).toEqual([3, 2, 7]);
+  });
+
+  it('día solo con pagos en línea: sin rango, 0 por hora (sin dividir entre cero), cada pago en su hora', () => {
+    const p = productividadPorHora([{ hora: 2, tickets: 1, totalCentavos: 700, clientes: 1, ticketsEnLinea: 1 }, { hora: 20, tickets: 2, totalCentavos: 900, clientes: 2, ticketsEnLinea: 2 }], 3);
+    expect(p.horas.map((h) => h.hora)).toEqual([2, 20]);
+    expect([p.primeraHora, p.ultimaHora, p.horasDeReloj, p.ticketsEnCaja, p.ticketsPorHoraDecimas, p.horasConActividad, p.totalTickets]).toEqual([null, null, 0, 0, 0, 2, 3]);
+  });
+
+  it('el clientes de una hora no se suma: quien pagó en dos horas cuenta en cada una y una vez en el día', () => {
+    const t = (hora: number, titularId: string) => ({ hora, titularId, metodo: 'efectivo' as const, totalCentavos: 100 });
+    const d = horasDeTickets([t(10, 'a'), t(10, 'b'), t(17, 'a'), t(10, 'a')]);
+    const p = productividadPorHora(d.horas, d.clientesAtendidos);
+    expect(p.horas.filter((h) => h.tickets > 0).map((h) => [h.hora, h.tickets, h.clientes])).toEqual([[10, 3, 2], [17, 1, 1]]);
+    expect([p.clientesAtendidos, p.horas.reduce((s, h) => s + h.clientes, 0)]).toEqual([2, 3]);
+  });
+
+  it('horasDeTickets separa los tickets en línea de cada hora y suma el dinero', () => {
+    const d = horasDeTickets([
+      { hora: 4, titularId: 'a', metodo: 'en_linea', totalCentavos: 500 },
+      { hora: 4, titularId: 'b', metodo: 'tarjeta', totalCentavos: 250 },
+    ]);
+    expect(d).toEqual({ horas: [{ hora: 4, tickets: 2, totalCentavos: 750, clientes: 2, ticketsEnLinea: 1 }], clientesAtendidos: 2 });
+    expect(horasDeTickets([])).toEqual({ horas: [], clientesAtendidos: 0 });
   });
 
   it('AC-4: día sin tickets → ceros, sin división entre cero', () => {
@@ -156,6 +232,10 @@ describe('productividad por hora (R-5, D-2, AC-4)', () => {
       totalTickets: 0,
       totalCentavos: 0,
       horasConActividad: 0,
+      ticketsEnCaja: 0,
+      horasDeReloj: 0,
+      primeraHora: null,
+      ultimaHora: null,
       ticketsPorHoraDecimas: 0,
       ticketPromedioCentavos: 0,
       clientesAtendidos: 0,
@@ -163,14 +243,18 @@ describe('productividad por hora (R-5, D-2, AC-4)', () => {
   });
 
   it('validaciones', () => {
-    const p = (hora: number, tickets = 1, totalCentavos = 1) => () => productividadPorHora([{ hora, tickets, totalCentavos }], 0);
+    const p = (hora: number, tickets = 1, totalCentavos = 1, clientes = 1) => () => productividadPorHora([{ hora, tickets, totalCentavos, clientes }], 0);
     expect(p(24)).toThrow('hora inválida');
     expect(p(-1)).toThrow('hora inválida');
     expect(p(1.5)).toThrow('hora inválida');
-    expect(p(3, 0, 5)).toThrow('sin tickets');
+    expect(p(3, 0, 5, 0)).toThrow('sin tickets');
+    expect(p(3, 0, 0, 1)).toThrow('sin tickets');
     expect(p(3, -1)).toThrow(RangeError);
     expect(p(3, 1, 0.5)).toThrow(RangeError);
-    expect(() => productividadPorHora([{ hora: 1, tickets: 1, totalCentavos: 1 }, { hora: 1, tickets: 1, totalCentavos: 1 }], 0)).toThrow('repetida');
+    expect(p(3, 1, 1, -1)).toThrow(RangeError);
+    expect(() => productividadPorHora([{ hora: 3, tickets: 1, totalCentavos: 1, clientes: 1, ticketsEnLinea: 2 }], 0)).toThrow('en línea');
+    expect(() => productividadPorHora([{ hora: 3, tickets: 1, totalCentavos: 1, clientes: 1, ticketsEnLinea: -1 }], 0)).toThrow(RangeError);
+    expect(() => productividadPorHora([{ hora: 1, tickets: 1, totalCentavos: 1, clientes: 1 }, { hora: 1, tickets: 1, totalCentavos: 1, clientes: 1 }], 0)).toThrow('repetida');
     expect(() => productividadPorHora([], -1)).toThrow(RangeError);
   });
 });

@@ -12025,13 +12025,17 @@
           },
           "ticketPromedioCentavos": {
             "type": "number"
+          },
+          "clientes": {
+            "type": "number"
           }
         },
         "required": [
           "hora",
           "tickets",
           "totalCentavos",
-          "ticketPromedioCentavos"
+          "ticketPromedioCentavos",
+          "clientes"
         ]
       },
       "ProductividadDto": {
@@ -12048,6 +12052,20 @@
           },
           "horasConActividad": {
             "type": "number"
+          },
+          "ticketsEnCaja": {
+            "type": "number"
+          },
+          "horasDeReloj": {
+            "type": "number"
+          },
+          "primeraHora": {
+            "type": "number",
+            "nullable": true
+          },
+          "ultimaHora": {
+            "type": "number",
+            "nullable": true
           },
           "ticketsPorHoraDecimas": {
             "type": "number"
@@ -12067,6 +12085,10 @@
           "tickets",
           "totalCentavos",
           "horasConActividad",
+          "ticketsEnCaja",
+          "horasDeReloj",
+          "primeraHora",
+          "ultimaHora",
           "ticketsPorHoraDecimas",
           "ticketPromedioCentavos",
           "horas"
@@ -12254,6 +12276,183 @@
           "totalCentavos"
         ]
       },
+      "PeriodoMesesDto": {
+        "type": "object",
+        "properties": {
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "desde",
+          "hasta"
+        ]
+      },
+      "TicketDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "folio": {
+            "type": "number"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "titularNombre": {
+            "type": "string"
+          },
+          "periodos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeriodoMesesDto"
+            }
+          },
+          "conceptos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "reposicion",
+                "porta_tag",
+                "nuevo_tag"
+              ]
+            }
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "tarjeta",
+              "efectivo",
+              "transferencia",
+              "en_linea"
+            ]
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "folio",
+          "hora",
+          "titularNombre",
+          "periodos",
+          "conceptos",
+          "metodo",
+          "totalCentavos"
+        ]
+      },
+      "IngresosDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketDelDiaDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tickets",
+          "totalCentavos"
+        ]
+      },
+      "DiaGastoDto": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "type": "number"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "centavos": {
+            "type": "number"
+          },
+          "porcentajeDecimas": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "dia",
+          "fecha",
+          "centavos",
+          "porcentajeDecimas"
+        ]
+      },
+      "GastoDiarioDto": {
+        "type": "object",
+        "properties": {
+          "dias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaGastoDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "dias",
+          "totalCentavos"
+        ]
+      },
+      "AjusteReporteDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "ticket_anulado",
+              "gasto_cancelado",
+              "saldo_ajustado"
+            ]
+          },
+          "folio": {
+            "type": "number",
+            "nullable": true
+          },
+          "fechaOperacion": {
+            "type": "string"
+          },
+          "fechaAjuste": {
+            "type": "string"
+          },
+          "horaAjuste": {
+            "type": "string"
+          },
+          "anteriorCentavos": {
+            "type": "number"
+          },
+          "nuevoCentavos": {
+            "type": "number"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "tipo",
+          "folio",
+          "fechaOperacion",
+          "fechaAjuste",
+          "horaAjuste",
+          "anteriorCentavos",
+          "nuevoCentavos",
+          "diferenciaCentavos",
+          "motivo"
+        ]
+      },
       "ReporteCierreDto": {
         "type": "object",
         "properties": {
@@ -12333,6 +12532,18 @@
             "items": {
               "$ref": "#/components/schemas/ReembolsoDelDiaDto"
             }
+          },
+          "ingresosDelDia": {
+            "$ref": "#/components/schemas/IngresosDelDiaDto"
+          },
+          "gastoDiario": {
+            "$ref": "#/components/schemas/GastoDiarioDto"
+          },
+          "ajustes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AjusteReporteDto"
+            }
           }
         },
         "required": [
@@ -12353,7 +12564,10 @@
           "recaudacionDiaria",
           "gastosYtdPorMes",
           "gastosDelDia",
-          "reembolsosDelDia"
+          "reembolsosDelDia",
+          "ingresosDelDia",
+          "gastoDiario",
+          "ajustes"
         ]
       },
       "CorrerProyeccionDto": {

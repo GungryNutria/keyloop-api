@@ -10,7 +10,7 @@ import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
 import { movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
-import { cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, productividadDelDia, reembolsosPorDia } from './consultas';
+import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
 import { renderizarReporte } from './pdf/renderizador';
 import { reporteImprimible } from './pdf/reporte-imprimible';
 import type { EfectivoEnCajaDto, ReporteCierreDto } from './reportes.dto';
@@ -48,7 +48,8 @@ export class ReportesService {
     const desde = await datosDesde(this.m, privadaId, tz);
     const ingresos = await ingresosPorDia(this.m, privadaId, tz, ytdDesde, dia);
     const gastos = await gastosPorDia(this.m, privadaId, tz, ytdDesde, dia);
-    const prod = await productividadDelDia(this.m, privadaId, tz, dia);
+    const tickets = await ticketsDelDia(this.m, privadaId, tz, dia);
+    const ajustes = await ajustesDelMes(this.m, privadaId, tz, `${dia.slice(0, 7)}-01`, dia);
     const delDia = await gastosDelDia(this.m, privadaId, tz, dia);
     const reembolsos = await reembolsosPorDia(this.m, privadaId, tz, ytdDesde, dia);
     const reembolsosHoy = await reembolsosDelDia(this.m, privadaId, tz, dia);
@@ -65,8 +66,8 @@ export class ReportesService {
       datosDesde: desde,
       ingresosPorDia: ingresos,
       gastosPorDia: gastos,
-      horas: prod.horas,
-      clientesAtendidos: prod.clientesAtendidos,
+      ticketsDelDia: tickets,
+      ajustes,
       gastosDelDia: delDia,
       efectivoEnCaja: cierre ? await this.efectivoEnCaja(cierre, privadaId, tz) : null,
       reembolsosPorDia: reembolsos,
