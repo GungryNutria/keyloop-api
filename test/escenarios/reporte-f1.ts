@@ -108,7 +108,8 @@ export const ESPERADO_F1 = {
   pctYtd: [466, 228, 306],
   gastoMes: { '2026-10': [6_124_000, 389], '2026-11': [7_291_500, 463], '2026-12': [2_347_300, 149] },
   recaudacion: { 12: [869_000, 939_000, 960_000, 152], 14: [625_000, 360_000, 480_000, 81], total: 18_183_000 },
-  productividad: { clientesAtendidos: 15, tickets: 17, horasConActividad: 7, ticketsPorHoraDecimas: 24, ticketPromedioCentavos: 86_176 },
+  // Spec 037 sustituye D-11: 17 tickets en caja ÷ 10 horas de reloj (8 a 17, con la 12, 14 y 15 vacías) = 1.7; `horasConActividad` sigue siendo 7.
+  productividad: { clientesAtendidos: 15, tickets: 17, horasConActividad: 7, ticketsEnCaja: 17, horasDeReloj: 10, primeraHora: 8, ultimaHora: 17, ticketsPorHoraDecimas: 17, ticketPromedioCentavos: 86_176 },
   caja: { saldoInicial: SALDO_INICIAL, efectivo: DIA.efectivo, gastos: G_DIA, retiro: RETIRO, saldoCalculado: ESPERADO - RETIRO, contado: CONTADO, diferencia: -5_000, posteriores: 2, efecto: 4_550 },
 } as const;
 
@@ -126,12 +127,10 @@ export function entradaF1(opciones: { cerrado?: boolean; fecha?: string } = {}):
   const gastosDia = new Map<string, number>();
   for (const g of gastos) if (g.estado === 'registrado') gastosDia.set(g.local.slice(0, 10), (gastosDia.get(g.local.slice(0, 10)) ?? 0) + g.centavos);
   const delDia = tickets.filter((t) => t.local.startsWith(fecha));
-  const horas = new Map<number, { hora: number; tickets: number; totalCentavos: number }>();
-  for (const t of delDia) {
-    const h = Number(t.local.slice(11, 13));
-    const x = horas.get(h) ?? { hora: h, tickets: 0, totalCentavos: 0 };
-    horas.set(h, { hora: h, tickets: x.tickets + 1, totalCentavos: x.totalCentavos + t.centavos });
-  }
+  const ticketsDelDia = delDia.map((t) => ({
+    folio: t.folio, hora: t.local.slice(11, 16), titularId: `titular-${t.titular}`, titularNombre: `Titular Reporte ${t.titular}`, rangos: [], conceptos: [] as ('nuevo_tag' | 'porta_tag' | 'reposicion')[],
+    metodo: t.metodo, totalCentavos: t.centavos,
+  }));
   const c = ESPERADO_F1.caja;
   return {
     fecha,
@@ -143,8 +142,8 @@ export function entradaF1(opciones: { cerrado?: boolean; fecha?: string } = {}):
     datosDesde: '2026-10-01',
     ingresosPorDia: [...ingresos.values()],
     gastosPorDia: [...gastosDia].map(([f, centavos]) => ({ fecha: f, centavos })),
-    horas: [...horas.values()],
-    clientesAtendidos: new Set(delDia.map((t) => t.titular)).size,
+    ticketsDelDia,
+    ajustes: [],
     gastosDelDia: gastos
       .filter((g) => g.local.startsWith(fecha))
       .reverse()

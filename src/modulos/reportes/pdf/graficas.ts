@@ -171,3 +171,103 @@ export function muestraSerie(doc: Doc, s: SerieBarras, x: number, y: number): vo
   doc.rect(x, y, 7, 7).lineWidth(0.5).strokeColor(GRIS).stroke();
   doc.restore();
 }
+
+/** Una columna de `columnasDiarias`: segmentos de abajo hacia arriba y los textos ya formateados. */
+export interface DiaColumna {
+  dia: number;
+  centavos: number;
+  /** Texto girado sobre la columna (monto o %); vacío si no lleva. */
+  rotulo: string;
+  /** Texto bajo el número del día (% del mes); vacío si no lleva. */
+  pie: string;
+  segmentos: readonly { metodo: MetodoGrafica | 'gasto'; centavos: number }[];
+}
+
+export interface OpcionesColumnasDiarias {
+  /** `total` (R-1): segunda línea bajo el eje con el % del mes y rótulo en monto. `pct` (R-4): una sola línea. */
+  modo: 'total' | 'pct';
+  /** Día del reporte: su columna va resaltada y en negritas. */
+  hoy: number;
+  /** Días del mes: el eje los lleva todos; los posteriores al último con datos salen apagados y sin cifra. */
+  diasDelMes: number;
+  /** Ancho reservado a la izquierda para las etiquetas «Día» y «% del mes» (0 si no hay). */
+  izq: number;
+  /** Alto mínimo sobre la columna más alta para su rótulo girado; crece si algún rótulo es más largo. */
+  arriba: number;
+}
+
+const FONDO_HOY = '#E6ECF5';
+const TAM_DIA = 8;
+const TAM_PCT = 7;
+const TAM_ROTULO = 7.5;
+const ALTO_RENGLON = 10;
+/** Ascendente de Helvetica (718/1000): la línea base de `doc.text(…, y)` queda a `y + 0.718 · tamaño`. */
+const ASCENDENTE = 0.718;
+
+/** Texto con su línea base en `base` (pdfkit coloca el borde superior), anclado al centro o al inicio, sin salto de línea. */
+function textoBase(doc: Doc, s: string, x: number, base: number, o: { tam: number; negrita?: boolean; color?: string; ancla?: 'centro' | 'inicio' }): void {
+  doc.font(o.negrita ? 'Helvetica-Bold' : 'Helvetica').fontSize(o.tam).fillColor(o.color ?? TINTA);
+  const tx = o.ancla === 'inicio' ? x : x - doc.widthOfString(s) / 2;
+  doc.text(s, tx, base - ASCENDENTE * o.tam, { lineBreak: false });
+}
+
+/** Alto que pide el rótulo girado más largo sobre la columna más alta: `minimo`, o más si el texto no cabe (p. ej. `$1,234,567.89`). */
+export function arribaNecesario(doc: Doc, dias: readonly Pick<DiaColumna, 'rotulo'>[], minimo: number): number {
+  doc.font('Helvetica-Bold').fontSize(TAM_ROTULO);
+  return Math.max(minimo, ...dias.map((d) => doc.widthOfString(d.rotulo) + TAM_ROTULO * 0.45 + 3));
+}
+
+/**
+ * Columnas por día del mes (spec 037, R-1 y R-4): UNA sola tira con todos los días (la leyenda va fuera, el rótulo girado sobre cada
+ * columna). Las columnas se apilan por forma de pago (orden de `segmentos`, de abajo hacia arriba, igual que la leyenda) con contorno
+ * blanco entre segmentos y contorno gris alrededor; la transferencia va rayada: se lee en gris. Escala lineal sobre el máximo de los
+ * `centavos`; un día sin datos (posterior al del reporte) no lleva columna ni cifra. `arriba` crece lo que haga falta para que el rótulo
+ * más largo (por ejemplo `$1,234,567.89`) no se salga del bloque.
+ */
+export function columnasDiarias(doc: Doc, x: number, y: number, ancho: number, alto: number, dias: readonly DiaColumna[], o: OpcionesColumnasDiarias): void {
+  const lineas = o.modo === 'total' ? 2 : 1;
+  const base = y + alto - lineas * ALTO_RENGLON - 4;
+  const arriba = arribaNecesario(doc, dias, o.arriba);
+  const util = Math.max(0, base - y - arriba);
+  const paso = (ancho - o.izq) / o.diasDelMes;
+  const barra = paso * 0.62;
+  const maximo = Math.max(0, ...dias.map((d) => d.centavos));
+  const cx = (n: number) => x + o.izq + paso * (n - 0.5);
+  doc.save();
+  doc.rect(cx(o.hoy) - paso / 2, y, paso, alto).fill(FONDO_HOY);
+  if (o.modo === 'total') {
+    textoBase(doc, 'Día', x, base + ALTO_RENGLON - 1, { tam: TAM_DIA, color: GRIS, ancla: 'inicio' });
+    textoBase(doc, '% del mes', x, base + 2 * ALTO_RENGLON - 1, { tam: TAM_PCT, color: GRIS, ancla: 'inicio' });
+  }
+  for (let n = 1; n <= o.diasDelMes; n++) {
+    const d = dias.find((q) => q.dia === n);
+    textoBase(doc, String(n), cx(n), base + ALTO_RENGLON - 1, { tam: TAM_DIA, negrita: n === o.hoy, color: d ? TINTA : GRIS });
+    if (!d) continue;
+    if (d.pie) textoBase(doc, d.pie, cx(n), base + 2 * ALTO_RENGLON - 1, { tam: TAM_PCT, negrita: n === o.hoy });
+    let arribaDe = base;
+    if (d.centavos > 0 && maximo > 0) {
+      const h = (util * d.centavos) / maximo;
+      for (const s of d.segmentos.filter((q) => q.centavos > 0)) {
+        const hs = (h * s.centavos) / d.centavos;
+        arribaDe -= hs;
+        const rect = () => doc.rect(cx(n) - barra / 2, arribaDe, barra, hs);
+        rect().fill(s.metodo === 'gasto' ? BARRA : COLOR_METODO[s.metodo]);
+        if (s.metodo === 'transferencia') rayar(doc, rect, cx(n) - barra / 2, arribaDe, barra, hs);
+        if (d.segmentos.length > 1) rect().lineWidth(0.75).strokeColor('#FFFFFF').stroke();
+      }
+      doc.rect(cx(n) - barra / 2, arribaDe, barra, base - arribaDe).lineWidth(0.45).strokeColor(GRIS).stroke();
+    }
+    if (maximo > 0 && d.rotulo) {
+      // Rótulo girado 90° hacia arriba, con su línea base a la derecha del centro para que el cuerpo del texto quede sobre la columna.
+      const tx = cx(n) + TAM_ROTULO * 0.36;
+      const ty = arribaDe - TAM_ROTULO * 0.45;
+      doc.save();
+      doc.rotate(-90, { origin: [tx, ty] });
+      doc.font(d.centavos > 0 ? 'Helvetica-Bold' : 'Helvetica').fontSize(TAM_ROTULO).fillColor(d.centavos > 0 ? TINTA : GRIS);
+      doc.text(d.rotulo, tx, ty - ASCENDENTE * TAM_ROTULO, { lineBreak: false });
+      doc.restore();
+    }
+  }
+  doc.moveTo(x + o.izq, base).lineTo(x + ancho, base).lineWidth(0.75).strokeColor(GRIS).stroke();
+  doc.restore();
+}

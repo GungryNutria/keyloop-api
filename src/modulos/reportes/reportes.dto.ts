@@ -129,27 +129,53 @@ export class EfectivoEnCajaDto {
   efectoPosteriorCentavos!: number;
 }
 
-/** Productividad del día (R-5, D-2, D-11), por hora de reloj en la zona de la privada, con tickets vigentes. */
+/**
+ * Productividad del día (R-5, D-2; spec 037 sustituye D-11), por hora de reloj en la zona de la privada, con tickets vigentes. `horas`
+ * trae todas las horas desde la primera hasta la última con cobros en caja (las vacías en cero) y, además, la hora propia de un pago en
+ * línea que cae fuera de ese horario.
+ */
 export class HoraProductividadDto {
   /** Hora local, 0..23. */
   hora!: number;
+  /** Tickets vigentes de esa hora, en caja y en línea; 0 en una hora vacía. */
   tickets!: number;
   totalCentavos!: number;
+  /** Ticket promedio de la hora con centavos; 0 si no hubo tickets. */
   ticketPromedioCentavos!: number;
+  /**
+   * Spec 037 (R-2): titulares distintos con ticket vigente en esa hora. NO se suma entre horas: quien pagó a las 10 y a las 17 cuenta en
+   * ambas; el total del día es `ProductividadDto.clientesAtendidos`.
+   */
+  clientes!: number;
 }
 
 export class ProductividadDto {
-  /** Titulares distintos con al menos un ticket vigente en el día. */
+  /** Titulares distintos con al menos un ticket vigente en el día (una sola vez, no es la suma de `horas[].clientes`). */
   clientesAtendidos!: number;
+  /** Tickets vigentes del día, en caja y en línea (la suma de `horas[].tickets`). */
   tickets!: number;
   totalCentavos!: number;
-  /** Horas de reloj con al menos un ticket vigente: el denominador de `ticketsPorHoraDecimas`. */
+  /**
+   * Horas de reloj con al menos un ticket vigente (en caja o en línea). Desde la spec 037 YA NO es el denominador de
+   * `ticketsPorHoraDecimas`: ese es `horasDeReloj`. Se conserva igual de verdadero y sin cambio de tipo para la web que ya lo lee.
+   */
   horasConActividad!: number;
-  /** Tickets por hora con actividad (promedio), en décimas; 0 si no hubo tickets. */
+  /** Spec 037: tickets cobrados en caja (todos menos `en_linea`): el numerador de `ticketsPorHoraDecimas`. */
+  ticketsEnCaja!: number;
+  /**
+   * Spec 037: horas de reloj de la primera a la última con cobros en caja, contando las vacías (`ultimaHora - primeraHora + 1`): el
+   * denominador de `ticketsPorHoraDecimas`. 0 si no hubo cobros en caja (por ejemplo, un día con solo pagos en línea).
+   */
+  horasDeReloj!: number;
+  /** Spec 037: primera hora (0..23) con un cobro en caja; nula si no hubo. Un pago en línea no la fija. */
+  primeraHora!: number | null;
+  /** Spec 037: última hora (0..23) con un cobro en caja; nula si no hubo. Un pago en línea no la fija. */
+  ultimaHora!: number | null;
+  /** Spec 037 (sustituye D-11): `ticketsEnCaja ÷ horasDeReloj`, en décimas; 0 si no hubo cobros en caja. */
   ticketsPorHoraDecimas!: number;
-  /** Ticket promedio con centavos; 0 si no hubo tickets. */
+  /** Ticket promedio con centavos (todos los tickets del día); 0 si no hubo tickets. */
   ticketPromedioCentavos!: number;
-  /** Solo las horas con tickets, ordenadas. */
+  /** Spec 037: todas las horas del rango (vacías en cero), más la hora de un pago en línea fuera de él; ascendentes. */
   horas!: HoraProductividadDto[];
 }
 
@@ -215,6 +241,86 @@ export class GastosDelDiaDto {
   totalCentavos!: number;
 }
 
+/** Spec 037 (R-3): un tramo de meses cubiertos (AAAA-MM), ya unido con los contiguos o traslapados de su ticket. */
+export class PeriodoMesesDto {
+  /** AAAA-MM del primer mes. */
+  desde!: string;
+  /** AAAA-MM del último mes (igual a `desde` si es un solo mes). */
+  hasta!: string;
+}
+
+/** Spec 037 (R-3): un ticket vigente del día, un renglón de «Ingresos del día». */
+export class TicketDelDiaDto {
+  folio!: number;
+  /** Hora local de la privada (HH:mm). */
+  hora!: string;
+  /** Titular del ticket (vacío si ya no existe). */
+  titularNombre!: string;
+  /**
+   * Meses cubiertos por los renglones del ticket: unidos si son contiguos o se traslapan (TAG A dic y TAG B dic-mar: un solo
+   * `dic 2026 – mar 2027`) y separados si hay hueco; ordenados. Vacío si el ticket no cubre meses (solo TAG nuevo, reposición o porta TAG).
+   */
+  periodos!: PeriodoMesesDto[];
+  /**
+   * Conceptos de alta que lleva el ticket, en este orden: `nuevo_tag`, `porta_tag`, `reposicion`. Un ticket puede traer periodos Y
+   * conceptos (se muestran ambos: «dic 2026 · TAG nuevo»).
+   */
+  conceptos!: ('nuevo_tag' | 'porta_tag' | 'reposicion')[];
+  metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea';
+  /** Importe del ticket (con descuento, ajuste e IVA; sin el cargo por servicio SPEI). */
+  totalCentavos!: number;
+}
+
+/** Spec 037 (R-3): los tickets vigentes del día por folio. Los anulados no salen aquí (están en `ajustes`). */
+export class IngresosDelDiaDto {
+  tickets!: TicketDelDiaDto[];
+  /** Suma de `tickets[].totalCentavos`; igual a `resultados.dia.totalesColumna[0]` y a `productividad.totalCentavos`. */
+  totalCentavos!: number;
+}
+
+/** Spec 037 (R-4): el gasto registrado de un día del mes. */
+export class DiaGastoDto {
+  /** Día del mes (1..31). */
+  dia!: number;
+  fecha!: string;
+  /** Gastos registrados ese día (sin cancelados); 0 si no hubo. */
+  centavos!: number;
+  /** % del gasto del mes, en décimas; nulo si el mes va en 0. */
+  porcentajeDecimas!: number | null;
+}
+
+/** Spec 037 (R-4): gasto diario del mes, del día 1 al día del reporte (los días en cero incluidos). */
+export class GastoDiarioDto {
+  dias!: DiaGastoDto[];
+  /** Igual a `-resultados.mtd.totalesColumna[1]` y al mes del reporte en `gastosYtdPorMes`. */
+  totalCentavos!: number;
+}
+
+/**
+ * Spec 037 (R-5): un ajuste o cancelación. Entra si se hizo entre el día 1 del mes del reporte y el día del reporte, o si es sobre una
+ * operación de ese mismo rango. Los reembolsos por suspensión y las devoluciones en línea NO son ajustes (van en `reembolsosDelDia`).
+ */
+export class AjusteReporteDto {
+  /** `ticket_anulado`, `gasto_cancelado` o `saldo_ajustado` (ajuste del saldo a continuar de un corte). */
+  tipo!: 'ticket_anulado' | 'gasto_cancelado' | 'saldo_ajustado';
+  /** Folio del ticket o del gasto; nulo en `saldo_ajustado`. */
+  folio!: number | null;
+  /** Día de la operación (AAAA-MM-DD): el del ticket o gasto, o el del corte ajustado. */
+  fechaOperacion!: string;
+  /** Día local del ajuste (AAAA-MM-DD). */
+  fechaAjuste!: string;
+  /** Hora local del ajuste (HH:mm). */
+  horaAjuste!: string;
+  /** Total del ticket, monto del gasto o saldo a continuar antes del ajuste. */
+  anteriorCentavos!: number;
+  /** 0 en un ticket anulado o gasto cancelado; el saldo a continuar nuevo en un saldo ajustado. */
+  nuevoCentavos!: number;
+  /** `nuevoCentavos - anteriorCentavos`. */
+  diferenciaCentavos!: number;
+  /** Texto libre de hasta 300 caracteres (puede traer nombres); nulo si no hay. */
+  motivo!: string | null;
+}
+
 /** `GET /reportes/cierre` (API-5): el reporte del día, recalculado en vivo (D-8). El PDF sale de estos mismos datos (R-9). */
 export class ReporteCierreDto {
   /** Día del reporte (AAAA-MM-DD). */
@@ -246,5 +352,10 @@ export class ReporteCierreDto {
   gastosYtdPorMes!: GastosYtdDto;
   gastosDelDia!: GastosDelDiaDto;
   /** Spec 019: los reembolsos aprobados ese día (efectivo y transferencia), en vivo; solo el efectivo resta en "Efectivo en caja". */
-  reembolsosDelDia!: ReembolsoDelDiaDto[];
+  reembolsosDelDia!: ReembolsoDelDiaDto[];  /** Spec 037 (R-3): un renglón por ticket vigente del día, por folio. */
+  ingresosDelDia!: IngresosDelDiaDto;
+  /** Spec 037 (R-4): el gasto de cada día del mes, del 1 al día del reporte. */
+  gastoDiario!: GastoDiarioDto;
+  /** Spec 037 (R-5): ajustes y cancelaciones del mes, por fecha y hora del ajuste (ascendente). */
+  ajustes!: AjusteReporteDto[];
 }
