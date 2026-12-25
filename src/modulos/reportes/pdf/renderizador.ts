@@ -2,7 +2,7 @@ import PDFDocument from 'pdfkit';
 import { columnas as dibujarColumnas, columnasDiarias, COLOR_METODO, GRIS, muestra, pastel as dibujarPastel, TINTA } from './graficas';
 import { paginar, type Colocado, type Elemento, type Pagina } from './paginacion';
 import {
-  NOTA_AJUSTES, NOTA_GASTO_DIARIO, NOTA_GRAFICA_GASTO, NOTA_GRAFICA_RECAUDACION, NOTA_INGRESOS, NOTA_REDONDEO, NOTA_REEMBOLSOS, SIN_AJUSTES, SIN_COBROS_MES, SIN_GASTOS_MES, SIN_TICKETS,
+  NOTA_AJUSTES, NOTA_GASTO_DIARIO, NOTA_GRAFICA_GASTO, NOTA_GRAFICA_RECAUDACION, NOTA_REDONDEO, NOTA_REEMBOLSOS, SIN_AJUSTES, SIN_COBROS_MES, SIN_GASTOS_MES, SIN_TICKETS,
   type PastelImprimible, type ReporteImprimible,
 } from './reporte-imprimible';
 
@@ -496,7 +496,7 @@ function medirIngresos(doc: Doc, r: ReporteImprimible): BloquePdf {
     ['Folio', 'Hora', 'Titular', 'Meses', 'Forma de pago', 'Importe'],
     [...r.ingresos.filas.map((celdas) => ({ celdas })), { celdas: r.ingresos.total, estilo: 'total' as const, abarca: 5 }],
   );
-  return bloqueTabla(doc, 'N4', texto, t, NOTA_INGRESOS);
+  return bloqueTabla(doc, 'N4', texto, t, r.ingresos.nota);
 }
 
 /** N6 (spec 037, R-6): reembolsos del día; sin ninguno el bloque no sale. */

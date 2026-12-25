@@ -1,6 +1,7 @@
 import { entradaF1, ESPERADO_F1, FECHA } from '../../../test/escenarios/reporte-f1';
+import { entradaPesada } from '../../../test/escenarios/reporte-completo';
 import { armarReporte } from './armar';
-import { decimal, dinero, porcentaje, reporteImprimible, textoMeses } from './pdf/reporte-imprimible';
+import { decimal, dinero, NOTA_AJUSTES, porcentaje, reporteImprimible, textoMeses } from './pdf/reporte-imprimible';
 
 describe('armarReporte: cifras F1 del diseño (frames 14 y 17 a 19)', () => {
   const r = armarReporte(entradaF1());
@@ -415,3 +416,41 @@ describe('reporteImprimible: reporte completo (spec 037)', () => {
   });
 });
 
+
+describe('notas del PDF que dicen lo mismo que la pantalla (spec 037)', () => {
+  const META = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
+  const CARGO = 'Aparte se cobraron $45.00 de cargo por servicio en línea; no es ingreso de la privada.';
+
+  it('sin pagos en línea ni cargo: la nota de productividad no trae el reparto y la de ingresos es solo la de siempre', () => {
+    const imp = reporteImprimible(armarReporte(entradaF1()), META);
+    expect(imp.productividad.nota).not.toContain('Ese día hubo');
+    expect(imp.ingresos.nota).toBe('Los tickets anulados no salen aquí; están en Ajustes y cancelaciones.');
+  });
+
+  it('con pagos en línea: la nota dice cuántos tickets fueron en caja y cuántos en línea (texto de la web)', () => {
+    const imp = reporteImprimible(armarReporte(entradaPesada()), META);
+    expect(imp.productividad.nota).toBe(
+      'Tickets por hora = tickets cobrados en caja ÷ horas de reloj de la primera a la última con cobros en caja, aunque alguna esté vacía; los pagos en línea no cuentan. Ese día hubo 200 tickets en caja y 3 en línea. Cliente atendido = titular distinto con un ticket vigente.',
+    );
+  });
+
+  it('un solo ticket en caja: «1 ticket» en singular', () => {
+    const e = entradaPesada();
+    const unoEnCaja = { ...e, ticketsDelDia: [...e.ticketsDelDia.filter((t) => t.metodo !== 'en_linea').slice(0, 1), ...e.ticketsDelDia.filter((t) => t.metodo === 'en_linea').slice(0, 2)] };
+    expect(reporteImprimible(armarReporte(unoEnCaja), META).productividad.nota).toContain('Ese día hubo 1 ticket en caja y 2 en línea.');
+  });
+
+  it('con cargo por servicio del día mayor que 0: la frase va bajo Ingresos del día con el monto; con 0 o sin dato, no sale', () => {
+    const e = entradaPesada();
+    const con = reporteImprimible(armarReporte({ ...e, cargoServicioPorDia: [{ fecha: e.fecha, centavos: 4500 }] }), META);
+    expect(con.ingresos.nota).toBe(`Los tickets anulados no salen aquí; están en Ajustes y cancelaciones. ${CARGO}`);
+    for (const cargoServicioPorDia of [undefined, [], [{ fecha: e.fecha, centavos: 0 }], [{ fecha: '2026-12-01', centavos: 900 }]]) {
+      const sin = reporteImprimible(armarReporte({ ...e, cargoServicioPorDia }), META);
+      expect(sin.ingresos.nota).not.toContain('Aparte se cobraron');
+    }
+  });
+
+  it('la nota de Ajustes dice «hasta el día del reporte» y manda los reembolsos a su bloque', () => {
+    expect(NOTA_AJUSTES).toBe('Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Los reembolsos van en Reembolsos del día.');
+  });
+});

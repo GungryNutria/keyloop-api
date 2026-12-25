@@ -24,6 +24,7 @@ const generar = async (nombre: string, e: EntradaReporte): Promise<PaginaPdf[]> 
   }
   return paginasPdf(pdf);
 };
+const texto = (ps: PaginaPdf[]) => ps.map((p) => p.texto).join(' ').replace(/\s+/g, ' ');
 const lineas = (ps: PaginaPdf[]) => ps.flatMap((p) => p.lineas.map((l) => l.texto));
 
 const ORDEN = [
@@ -107,6 +108,21 @@ describe('PDF del reporte completo (spec 037)', () => {
         xs.slice(1).forEach((d, i) => expect(d.x - xs[i].x).toBeGreaterThanOrEqual(ancho(xs[i].texto) + 3));
       }
     });
+  });
+
+  it('notas que dicen lo mismo que la pantalla: reparto caja/en línea y cargo por servicio, con y sin el dato, y la paginación sigue bien', async () => {
+    const e = entradaPesada();
+    const sin = texto(await generar('pesado-sin-cargo', e));
+    expect(sin).toContain('Ese día hubo 200 tickets en caja y 3 en línea.');
+    expect(sin).not.toContain('Aparte se cobraron');
+    const conCargo = await generar('pesado-con-cargo', { ...e, cargoServicioPorDia: [{ fecha: e.fecha, centavos: 4500 }] });
+    expect(texto(conCargo)).toContain('Aparte se cobraron $45.00 de cargo por servicio en línea; no es ingreso de la privada.');
+    expect(conCargo).toHaveLength((await generar('pesado-sin-cargo', e)).length); // la frase cabe en la nota: no agrega páginas
+    const normal = texto(await generar('normal', entradaNormal()));
+    expect(normal).not.toContain('Ese día hubo');
+    expect(normal).not.toContain('Aparte se cobraron');
+    expect(texto(await generar('vacio', entradaVacia()))).not.toContain('Ese día hubo');
+    expect(sin).toContain('hasta el día del reporte. Los reembolsos van en Reembolsos del día.');
   });
 
   it('el rótulo girado más largo cabe: `arribaNecesario` crece con textos como $1,234,567.89 y respeta el mínimo', () => {
