@@ -1,6 +1,6 @@
 import { entradaF1, ESPERADO_F1, FECHA } from '../../../test/escenarios/reporte-f1';
 import { armarReporte } from './armar';
-import { decimal, dinero, porcentaje, reporteImprimible } from './pdf/reporte-imprimible';
+import { decimal, dinero, porcentaje, reporteImprimible, textoMeses } from './pdf/reporte-imprimible';
 
 describe('armarReporte: cifras F1 del diseño (frames 14 y 17 a 19)', () => {
   const r = armarReporte(entradaF1());
@@ -348,6 +348,70 @@ describe('armarReporte: reporte completo (spec 037)', () => {
     expect(r.productividad).toMatchObject({ ticketsEnCaja: 17, horasDeReloj: 10, primeraHora: 8, ultimaHora: 17, ticketsPorHoraDecimas: 17, horasConActividad: 7, clientesAtendidos: 15 });
     expect(r.productividad.horas.find((h) => h.hora === 8)).toMatchObject({ tickets: 2, clientes: 2 });
     expect(r.productividad.horas.find((h) => h.hora === 9)).toMatchObject({ tickets: 3, clientes: 3 });
+  });
+});
+
+describe('reporteImprimible: reporte completo (spec 037)', () => {
+  const META = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
+
+  it('textoMeses: tramos, conceptos y los dos juntos («dic 2026 · TAG nuevo»); sin nada, raya', () => {
+    const p = (desde: string, hasta: string) => ({ desde, hasta });
+    expect(textoMeses({ periodos: [p('2027-01', '2027-01')], conceptos: [] })).toBe('ene 2027');
+    expect(textoMeses({ periodos: [p('2027-01', '2027-06')], conceptos: [] })).toBe('ene a jun 2027');
+    expect(textoMeses({ periodos: [p('2026-12', '2027-03')], conceptos: [] })).toBe('dic 2026 a mar 2027');
+    expect(textoMeses({ periodos: [p('2026-10', '2026-10'), p('2026-12', '2026-12')], conceptos: [] })).toBe('oct 2026, dic 2026');
+    expect(textoMeses({ periodos: [p('2026-12', '2026-12')], conceptos: ['nuevo_tag'] })).toBe('dic 2026 · TAG nuevo');
+    expect(textoMeses({ periodos: [p('2026-12', '2027-01')], conceptos: ['nuevo_tag', 'reposicion'] })).toBe('dic 2026 a ene 2027 · TAG nuevo · Reposición');
+    expect(textoMeses({ periodos: [], conceptos: ['porta_tag'] })).toBe('Porta TAG');
+    expect(textoMeses({ periodos: [], conceptos: [] })).toBe('—');
+  });
+
+  it('R-2: horas con las vacías en gris, total con los clientes del día (no la suma) y productividad con horas de reloj', () => {
+    const imp = reporteImprimible(armarReporte(entradaF1()), META);
+    expect(imp.horas.filas).toHaveLength(10);
+    expect(imp.horas.filas.filter((f) => f.vacia).map((f) => f.celdas[0])).toEqual(['12:00–12:59', '14:00–14:59', '15:00–15:59']);
+    expect(imp.horas.filas[0].celdas).toEqual(['08:00–08:59', '2', '2', '$1,850.00']);
+    expect(imp.horas.total).toEqual(['Total del día', '15', '17', '$14,650.00']);
+    expect(imp.productividad.encabezados).toEqual(['Clientes atendidos', 'Tickets', 'Horas, de la primera a la última', 'Tickets por hora', 'Ticket promedio']);
+    expect(imp.productividad.nota).toContain('tickets cobrados en caja ÷ horas de reloj de la primera a la última con cobros en caja');
+  });
+
+  it('R-3/R-5/R-6: ingresos con su total, ajustes marcados «Hecho este día», y reembolsos con folios', () => {
+    const e = entradaF1();
+    const imp = reporteImprimible(
+      armarReporte({
+        ...e,
+        ticketsDelDia: [{ ...e.ticketsDelDia[0], rangos: [{ desde: '2026-12', hasta: '2026-12' }], conceptos: ['nuevo_tag'] }],
+        ajustes: [
+          { tipo: 'ticket_anulado', folio: 1204, fechaOperacion: '2026-12-02', fechaAjuste: '2026-12-14', horaAjuste: '10:12', anteriorCentavos: 87_500, nuevoCentavos: 0, diferenciaCentavos: -87_500, motivo: 'Cobro doble.', instante: '2026-12-14T16:12:00.000000' },
+          { tipo: 'saldo_ajustado', folio: null, fechaOperacion: '2026-12-09', fechaAjuste: '2026-12-10', horaAjuste: '08:31', anteriorCentavos: 100, nuevoCentavos: 5_100, diferenciaCentavos: 5_000, motivo: null, instante: '2026-12-10T14:31:00.000000' },
+        ],
+        reembolsosDelDia: [{ id: 'r', en: '2026-12-14T20:10:00.000Z', hora: '14:10', concepto: 'Suspensión de la casa NOR-A-101', titularNombre: null, autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: 'transferencia', montoCentavos: 43_750, ticketFolios: [10, 12] }],
+      }),
+      META,
+    );
+    expect(imp.ingresos.filas).toEqual([[String(e.ticketsDelDia[0].folio), e.ticketsDelDia[0].hora, e.ticketsDelDia[0].titularNombre, 'dic 2026 · TAG nuevo', 'Efectivo', '$1,000.00']]);
+    expect(imp.ingresos.total).toEqual(['Total del día · 1 ticket', '$1,000.00']);
+    expect(imp.ajustes.titulo).toBe('Ajustes y cancelaciones del mes · dic 2026');
+    expect(imp.ajustes.filas).toEqual([
+      ['Saldo del corte', 'Ajustado', '9 dic 2026', '10 dic 2026, 08:31', '$1.00', '$51.00', '+$50.00', '—'],
+      ['Ticket 1204', 'Anulado', '2 dic 2026', '14 dic 2026, 10:12', '$875.00', '$0.00', '-$875.00', 'Hecho este día. Cobro doble.'],
+    ]);
+    expect(imp.reembolsos).toEqual([['14:10', 'Suspensión de la casa NOR-A-101', 'super.norte', '10, 12', 'Transferencia', '$437.50']]);
+    expect(reporteImprimible(armarReporte(entradaF1()), META).reembolsos).toEqual([]);
+  });
+
+  it('R-1/R-4: gráficas con rótulo y pie, nulas si el mes va sin cobros o sin gastos; días del mes del reporte', () => {
+    const imp = reporteImprimible(armarReporte(entradaF1()), META);
+    const g = imp.recaudacion.grafica?.datos;
+    expect([g?.hoy, g?.diasDelMes, g?.dias.length]).toEqual([14, 31, 14]);
+    expect(g?.dias[13]).toMatchObject({ dia: 14, rotulo: '$14,650.00', pie: '8.1', segmentos: [{ metodo: 'efectivo', centavos: 625_000 }, { metodo: 'tarjeta', centavos: 360_000 }, { metodo: 'transferencia', centavos: 480_000 }] });
+    expect(imp.recaudacion.grafica?.metodos.map((m) => m.etiqueta)).toEqual(['Efectivo', 'Tarjeta', 'Transferencia']);
+    expect(imp.gastoDiario.grafica?.dias[13]).toMatchObject({ rotulo: '7.2 %', pie: '' });
+    const feb = reporteImprimible(armarReporte({ ...entradaF1(), fecha: '2026-02-10', ingresosPorDia: [{ fecha: '2026-02-03', metodo: 'efectivo', centavos: 5_000, tickets: 1 }] }), META);
+    expect([feb.recaudacion.grafica?.datos.diasDelMes, feb.recaudacion.grafica?.datos.hoy]).toEqual([28, 10]);
+    const vacio = reporteImprimible(armarReporte({ ...entradaF1(), ingresosPorDia: [], gastosPorDia: [] }), META);
+    expect([vacio.recaudacion.grafica, vacio.gastoDiario.grafica]).toEqual([null, null]);
   });
 });
 

@@ -2,6 +2,8 @@
  * Volumen de referencia de RNF-9, todo sintético: 6,000 titulares, 6,000 unidades, 15,000 TAGs (2xxxxxxx),
  * 6,000 vehículos y 100,000 tickets con su renglón repartidos en 5 años, más 3,340 gastos del 1 ene al 30 nov 2026 (10 por día,
  * spec 012 D-6), en una empresa nueva ("Volumen Demo").
+ * Spec 037 (T-2): el 30 nov 2026 (`FECHA_REPORTE` de `perf/medir.ts`) se cargan 200 tickets vigentes (4 métodos, el pago en línea con cargo
+ * SPEI, 1 a 3 renglones cada uno), 12 tickets anulados ese día y 10 gastos cancelados, para medir el reporte de cierre completo y su PDF.
  * Se niega con APP_ENV=production. Uso:
  *   DATABASE_URL=... DATABASE_URL_MIGRACIONES=... APP_ENV=development \
  *   npx ts-node --transpile-only scripts/generar-volumen.ts [--muestra perf/muestra.json]
@@ -25,6 +27,11 @@ const TICKETS = 100000;
 const GASTOS_POR_DIA = 10;
 const DIAS_GASTOS = 334;
 const GASTOS = GASTOS_POR_DIA * DIAS_GASTOS;
+/** Spec 037: tickets vigentes del día del reporte (el reparto de 5 años no deja ninguno ese día), anulados y gastos cancelados. */
+const EXTRA_DIA = 200;
+const EXTRA_ANULADOS = 12;
+const EXTRA_CANCELADOS = 10;
+const EXTRA_TICKETS = EXTRA_DIA + EXTRA_ANULADOS;
 export const PASSWORD_VOLUMEN = 'demo-volumen-no-real';
 
 function ds(url: string): DataSource {
@@ -60,7 +67,7 @@ async function main(): Promise<void> {
   await conContexto(app, { empresaId, privadas: [privadaId], rol: 'administrador' }, async (m) => {
     await m.insert(Empresa, { id: empresaId, nombre: 'Volumen Demo' });
     await m.insert(Privada, { id: privadaId, empresaId, nombre: 'Demo Volumen', organizacionCarga: 'VOL' });
-    await m.insert(SerieFolio, { privadaId, empresaId, serie: 'ticket', siguiente: TICKETS + 1 });
+    await m.insert(SerieFolio, { privadaId, empresaId, serie: 'ticket', siguiente: TICKETS + EXTRA_TICKETS + 1 });
     await m.insert(Tarifa, {
       id: tarifaId, empresaId, privadaId, vigenteDesde: '2020-01-01', mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000,
       nuevoTag: 20000, reposicion: 15000, portaTag: 3000, ivaBp: 1600,
@@ -138,7 +145,47 @@ async function main(): Promise<void> {
        FROM generate_series(1, ${GASTOS}) g(i)`,
       [empresaId, privadaId, [usuarios['caja.volumen'], usuarios['super.volumen']]],
     );
-    await m.insert(SerieFolio, { privadaId, empresaId, serie: 'gasto', siguiente: GASTOS + 1 });
+    // Spec 037 (T-2): el día del reporte (30 nov 2026) trae 200 tickets vigentes y anulados y gastos cancelados.
+    // Folios TICKETS+1..: de las 07:00 a las 21:30; cada 10.º es un pago en línea (sin cajero, con cargo
+    // SPEI), cada 4.º va en transferencia; los últimos EXTRA_ANULADOS se anulan ese mismo día. Folios de gasto GASTOS+1.. para los cancelados.
+    const insertarTicketsDelDia = (mm: typeof m, soloEnLinea: boolean) =>
+      mm.query(
+      `INSERT INTO tickets (id, empresa_id, privada_id, folio, estado, titular_id, cajero_id, autor_sistema, metodo, tarifa_id, subtotal_centavos, extras_centavos, base_iva_centavos, iva_bp, iva_centavos,
+                            total_centavos, cargo_servicio_centavos, idempotency_key, creado_en, anulado_en, anulado_por, anulado_motivo, anulado_autorizo_por)
+       SELECT gen_random_uuid(), $1, $2, ${TICKETS} + g.i, CASE WHEN g.i > ${EXTRA_DIA} THEN 'anulado' ELSE 'vigente' END, t.id,
+              CASE WHEN g.i % 10 = 0 THEN NULL ELSE ($3::uuid[])[1 + g.i % 3] END, CASE WHEN g.i % 10 = 0 THEN 'pasarela' END,
+              CASE WHEN g.i % 10 = 0 THEN 'en_linea' WHEN g.i % 4 = 0 THEN 'transferencia' WHEN g.i % 2 = 0 THEN 'tarjeta' ELSE 'efectivo' END, $4,
+              9000 * (1 + g.i % 3), 0, 9000 * (1 + g.i % 3), 1600, 0, 9000 * (1 + g.i % 3), CASE WHEN g.i % 10 = 0 THEN 1500 ELSE 0 END, 'vol-dia-' || g.i,
+              timestamp '2026-11-30 07:00' + g.i * (interval '14 hours 30 minutes' / ${EXTRA_TICKETS}),
+              CASE WHEN g.i > ${EXTRA_DIA} THEN timestamp '2026-11-30 16:00' + (g.i - ${EXTRA_DIA}) * interval '10 minutes' END,
+              CASE WHEN g.i > ${EXTRA_DIA} THEN $5::uuid END, CASE WHEN g.i > ${EXTRA_DIA} THEN 'Anulación sintética de volumen' END, CASE WHEN g.i > ${EXTRA_DIA} THEN $5::uuid END
+       FROM generate_series(1, ${EXTRA_TICKETS}) g(i) JOIN titulares t ON t.privada_id = $2 AND t.clave_externa = 'V-' || (1 + (g.i * 7) % ${TITULARES})
+       WHERE (g.i % 10 = 0) = $6`,
+      [empresaId, privadaId, [usuarios['caja.volumen'], usuarios['caja2.volumen'], usuarios['caja3.volumen']], tarifaId, usuarios['super.volumen'], soloEnLinea],
+      );
+    await insertarTicketsDelDia(m, false);
+    // Los pagos en línea los escribe solo la pasarela (RLS `pasarela_insert`, spec 020): su propio contexto y su propia transacción.
+    await conContexto(app, { ...ctx, rol: 'pasarela' }, (mp) => insertarTicketsDelDia(mp, true));
+    // De 1 a 3 renglones por ticket (mensual de un mes, anual o el TAG nuevo, según el folio); los meses cubiertos rotan para ejercitar «Meses».
+    await m.query(
+      `INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, desde_mes, hasta_mes, meses_cubiertos, meses_cobrados, cantidad, precio_unitario_centavos, importe_centavos, pagado_hasta_anterior)
+       SELECT $1, $2, k.id, g.id, r.tipo, CASE WHEN r.tipo = 'nuevo_tag' THEN NULL ELSE date '2026-12-01' + (k.folio % 5) * interval '1 month' END::date,
+              CASE WHEN r.tipo = 'nuevo_tag' THEN NULL WHEN r.tipo = 'anual' THEN date '2026-12-01' + ((k.folio % 5) + 11) * interval '1 month' ELSE date '2026-12-01' + (k.folio % 5) * interval '1 month' END::date,
+              CASE WHEN r.tipo = 'nuevo_tag' THEN NULL WHEN r.tipo = 'anual' THEN 12 ELSE 1 END, CASE WHEN r.tipo = 'nuevo_tag' THEN NULL WHEN r.tipo = 'anual' THEN 12 ELSE 1 END, 1, 9000, 9000, NULL
+       FROM tickets k
+       JOIN LATERAL (SELECT 'mensual' AS tipo, 0 AS n UNION ALL SELECT 'anual', 1 WHERE k.folio % 3 = 1 UNION ALL SELECT 'nuevo_tag', 2 WHERE k.folio % 3 = 2) r ON true
+       JOIN tags g ON g.privada_id = $2 AND g.numero = lpad((20000000 + ((k.folio * 11 + r.n) % ${TAGS}))::text, 8, '0')
+       WHERE k.privada_id = $2 AND k.folio > ${TICKETS}`,
+      [empresaId, privadaId],
+    );
+    await m.query(
+      `INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, autorizo, usuario_id, idempotency_key, creado_en, estado, cancelado_en, cancelado_por, cancelado_motivo, cancelado_autorizo_por)
+       SELECT $1, $2, ${GASTOS} + g.i, 7000 + g.i * 311, 'Gasto cancelado sintético ' || g.i, 'Administración', $3::uuid, 'vol-gasto-canc-' || g.i,
+              timestamp '2026-11-10 12:00' + g.i * interval '2 days', 'cancelado', timestamp '2026-11-30 10:00' + g.i * interval '20 minutes', $3::uuid, 'Cancelación sintética de volumen', $3::uuid
+       FROM generate_series(1, ${EXTRA_CANCELADOS}) g(i)`,
+      [empresaId, privadaId, usuarios['super.volumen']],
+    );
+    await m.insert(SerieFolio, { privadaId, empresaId, serie: 'gasto', siguiente: GASTOS + EXTRA_CANCELADOS + 1 });
     lap('gastos');
   });
   await analizar(urlDueno, ['tickets', 'ticket_renglones', 'vehiculos', 'gastos']);

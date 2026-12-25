@@ -1,5 +1,6 @@
 import type { Metodo } from '../../../core/tipos';
-import type { FormaDePagoPeriodoDto, ReporteCierreDto, TablaResultadosDto } from '../reportes.dto';
+import { rangoMeses } from '../../cobro/pdf/ticket-imprimible';
+import type { AjusteReporteDto, FormaDePagoPeriodoDto, ReporteCierreDto, TablaResultadosDto, TicketDelDiaDto } from '../reportes.dto';
 
 /**
  * El reporte de cierre ya formateado para el PDF (spec 012, R-7, D-3): solo textos y las cifras que dibujan las gráficas. El redondeo
@@ -17,6 +18,18 @@ export const RAYA = '—';
  */
 export const NOTA_PRODUCTIVIDAD =
   'Tickets por hora = tickets cobrados en caja ÷ horas de reloj de la primera a la última con cobros en caja, aunque alguna esté vacía; los pagos en línea no cuentan. Cliente atendido = titular distinto con un ticket vigente.';
+export const NOTA_HORAS =
+  'Van todas las horas de la primera a la última con cobros en caja, aunque alguna esté vacía, y la hora de un pago en línea fuera de ese horario. La columna Clientes no se suma: quien pagó en dos horas cuenta en cada una, y en el total una sola vez.';
+export const NOTA_GRAFICA_RECAUDACION = 'Arriba de cada columna, el total del día; abajo, su % del total del mes. Los montos por forma de pago están en la tabla siguiente.';
+export const NOTA_GRAFICA_GASTO = 'Porcentaje de cada día sobre el gasto del mes. Los montos están en la tabla.';
+export const NOTA_GASTO_DIARIO = 'No incluye los gastos cancelados.';
+export const NOTA_INGRESOS = 'Los tickets anulados no salen aquí; están en Ajustes y cancelaciones.';
+export const NOTA_REEMBOLSOS = 'Solo el efectivo resta del esperado en caja. La devolución a la tarjeta no sale aquí.';
+export const NOTA_AJUSTES = 'Salen los ajustes hechos en el mes y los de operaciones del mes. Los reembolsos van en Reembolsos del día.';
+export const SIN_TICKETS = 'Sin tickets este día.';
+export const SIN_COBROS_MES = 'Sin cobros en el mes.';
+export const SIN_GASTOS_MES = 'Sin gastos en el mes.';
+export const SIN_AJUSTES = 'Sin ajustes ni cancelaciones en el mes.';
 export const NOTA_REDONDEO = 'Los porcentajes se redondean por separado; su suma puede dar 99.9 % o 100.1 %.';
 
 /** `$1,234.56`; negativo `-$840.00` (signo de `formatoMoneda`, H-8: el dinero conserva centavos). */
@@ -82,6 +95,23 @@ export interface GastoImprimible {
   cancelado: boolean;
 }
 
+/** Una columna de la gráfica por día (R-1 y R-4): segmentos de abajo hacia arriba; `rotulo` va girado sobre la columna y `pie` bajo el día. */
+export interface DiaGrafica {
+  dia: number;
+  centavos: number;
+  rotulo: string;
+  pie: string;
+  segmentos: { metodo: Metodo | 'gasto'; centavos: number }[];
+}
+
+export interface GraficaDiaria {
+  dias: DiaGrafica[];
+  /** Días del mes del reporte: el eje lleva todos; los posteriores al día del reporte salen apagados y sin cifra. */
+  diasDelMes: number;
+  /** Día del reporte (se resalta). */
+  hoy: number;
+}
+
 export interface ReporteImprimible {
   info: { titulo: string };
   encabezado: { titulo: string; subtitulo: string; estado: string; periodos: string };
@@ -98,10 +128,62 @@ export interface ReporteImprimible {
   pagos: PastelImprimible[];
   caja: { titulo: string; filas: { etiqueta: string; valor: string; total?: boolean }[] | null; sinCerrar: string | null };
   productividad: { encabezados: string[]; valores: string[]; nota: string };
+  /** Spec 037 (R-2): productividad hora por hora; sin filas si no hubo tickets. `vacia` marca las horas sin tickets (en gris). */
+  horas: { filas: { celdas: [hora: string, clientes: string, tickets: string, cobrado: string]; vacia: boolean }[]; total: string[]; nota: string };
   /** `encabezados` lleva la columna En línea solo si `metodos` la trae (spec 020 F2): sin pagos en línea, la tabla de siempre. */
-  recaudacion: { titulo: string; encabezados: string[]; filas: string[][]; resaltada: number; total: string[] };
+  recaudacion: {
+    titulo: string;
+    encabezados: string[];
+    filas: string[][];
+    resaltada: number;
+    total: string[];
+    /** Spec 037 (R-1): la gráfica apilada por forma de pago; nula si el mes va sin cobros. Va ANTES de la tabla. */
+    tituloGrafica: string;
+    grafica: { metodos: { metodo: Metodo; etiqueta: string }[]; datos: GraficaDiaria } | null;
+  };
+  /** Spec 037 (R-4): tabla y gráfica del gasto de cada día; sin gráfica ni tabla (solo el título y una línea) si el mes va sin gastos. */
+  gastoDiario: { titulo: string; filas: string[][]; resaltada: number; total: string[]; grafica: GraficaDiaria | null };
   gastosYtd: { titulo: string; filas: { mes: string; gasto: string; porcentaje: string; sinDatos: boolean }[]; total: string[]; barras: BarraImprimible[] };
   gastosDia: { filas: GastoImprimible[]; total: string };
+  /** Spec 037 (R-3): ingresos del día por folio. */
+  ingresos: { filas: string[][]; total: string[] };
+  /** Spec 037 (R-6): reembolsos del día; sin filas el bloque no sale. */
+  reembolsos: string[][];
+  /** Spec 037 (R-5): ajustes y cancelaciones del mes. */
+  ajustes: { titulo: string; filas: string[][] };
+}
+
+const CONCEPTO: Record<TicketDelDiaDto['conceptos'][number], string> = { nuevo_tag: 'TAG nuevo', porta_tag: 'Porta TAG', reposicion: 'Reposición' };
+
+/**
+ * Columna «Meses» de Ingresos del día: los tramos (`dic 2026`, `oct a dic 2026`, `dic 2026 a mar 2027`) separados por coma y, si el ticket
+ * además trae TAG nuevo, porta TAG o reposición, ambos: `dic 2026 · TAG nuevo`. Solo concepto: `TAG nuevo`. Nada de eso: `—`.
+ */
+export function textoMeses(t: Pick<TicketDelDiaDto, 'periodos' | 'conceptos'>): string {
+  const partes = [t.periodos.map((p) => rangoMeses(p.desde, p.hasta)).join(', '), ...t.conceptos.map((c) => CONCEPTO[c])].filter((x) => x !== '');
+  return partes.length === 0 ? RAYA : partes.join(' · ');
+}
+
+const OPERACION: Record<AjusteReporteDto['tipo'], { operacion: (folio: number | null) => string; tipo: string }> = {
+  ticket_anulado: { operacion: (f) => `Ticket ${f}`, tipo: 'Anulado' },
+  gasto_cancelado: { operacion: (f) => `Gasto ${f}`, tipo: 'Cancelado' },
+  saldo_ajustado: { operacion: () => 'Saldo del corte', tipo: 'Ajustado' },
+};
+
+/** Una gráfica por día (R-1 o R-4): el rótulo sale del dinero (R-1) o del % (R-4) y el pie del % del mes (solo R-1). */
+function graficaDiaria(r: ReporteCierreDto, dias: { dia: number; centavos: number; porcentajeDecimas: number | null; segmentos: DiaGrafica['segmentos'] }[], modo: 'total' | 'pct'): GraficaDiaria {
+  const [a, m] = [Number(r.fecha.slice(0, 4)), Number(r.fecha.slice(5, 7))];
+  return {
+    hoy: Number(r.fecha.slice(8, 10)),
+    diasDelMes: new Date(Date.UTC(a, m, 0)).getUTCDate(),
+    dias: dias.map((d) => ({
+      dia: d.dia,
+      centavos: d.centavos,
+      rotulo: modo === 'total' ? dinero(d.centavos) : d.centavos > 0 ? porcentaje(d.porcentajeDecimas) : '',
+      pie: modo === 'total' && d.porcentajeDecimas !== null ? decimal(d.porcentajeDecimas) : '',
+      segmentos: d.segmentos,
+    })),
+  };
 }
 
 export interface MetaImpresion {
@@ -215,6 +297,14 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
       ],
       nota: NOTA_PRODUCTIVIDAD,
     },
+    horas: {
+      filas: r.productividad.horas.map((h) => ({
+        celdas: [`${String(h.hora).padStart(2, '0')}:00–${String(h.hora).padStart(2, '0')}:59`, String(h.clientes), String(h.tickets), dinero(h.totalCentavos)],
+        vacia: h.tickets === 0,
+      })),
+      total: ['Total del día', String(r.productividad.clientesAtendidos), String(r.productividad.tickets), dinero(r.productividad.totalCentavos)],
+      nota: NOTA_HORAS,
+    },
     recaudacion: {
       titulo: `Recaudación diaria MTD · ${mesCorto(mes)}`,
       encabezados: ['DÍA', 'Efectivo', 'Tarjeta', 'Transferencia', ...(conEnLinea ? [ETIQUETA_METODO.en_linea] : []), 'Total del día', '% del mes'],
@@ -226,6 +316,31 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
         'Total MTD', dinero(totalMes.efectivoCentavos), dinero(totalMes.tarjetaCentavos), dinero(totalMes.transferenciaCentavos), ...enLinea(totalMes.enLineaCentavos),
         dinero(totalMes.totalCentavos), totalMes.totalCentavos === 0 ? RAYA : '100.0 %',
       ],
+      tituloGrafica: `Recaudación por día y forma de pago · ${mesCorto(mes)}`,
+      grafica:
+        totalMes.totalCentavos === 0
+          ? null
+          : {
+              metodos: r.metodos.map((m) => ({ metodo: m, etiqueta: ETIQUETA_METODO[m] })),
+              datos: graficaDiaria(
+                r,
+                r.recaudacionDiaria.dias.map((d) => {
+                  const por: Record<Metodo, number> = { efectivo: d.efectivoCentavos, tarjeta: d.tarjetaCentavos, transferencia: d.transferenciaCentavos, en_linea: d.enLineaCentavos };
+                  return { dia: d.dia, centavos: d.totalCentavos, porcentajeDecimas: d.porcentajeDecimas, segmentos: r.metodos.map((metodo) => ({ metodo, centavos: por[metodo] })) };
+                }),
+                'total',
+              ),
+            },
+    },
+    gastoDiario: {
+      titulo: `Gasto diario del mes · ${mesCorto(mes)}`,
+      filas: r.gastoDiario.dias.map((d) => [String(d.dia), dinero(d.centavos), porcentaje(d.porcentajeDecimas)]),
+      resaltada: r.gastoDiario.dias.length - 1,
+      total: ['Total', dinero(r.gastoDiario.totalCentavos), r.gastoDiario.totalCentavos === 0 ? RAYA : '100.0 %'],
+      grafica:
+        r.gastoDiario.totalCentavos === 0
+          ? null
+          : graficaDiaria(r, r.gastoDiario.dias.map((d) => ({ dia: d.dia, centavos: d.centavos, porcentajeDecimas: d.porcentajeDecimas, segmentos: [{ metodo: 'gasto' as const, centavos: d.centavos }] })), 'pct'),
     },
     gastosYtd: {
       titulo: `Gastos YTD por mes · ${anio}`,
@@ -244,6 +359,31 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
         cancelado: g.estado === 'cancelado',
       })),
       total: dinero(r.gastosDelDia.totalCentavos),
+    },
+    ingresos: {
+      filas: r.ingresosDelDia.tickets.map((t) => [String(t.folio), t.hora, t.titularNombre || RAYA, textoMeses(t), ETIQUETA_METODO[t.metodo], dinero(t.totalCentavos)]),
+      total: [`Total del día · ${r.ingresosDelDia.tickets.length} ${r.ingresosDelDia.tickets.length === 1 ? 'ticket' : 'tickets'}`, dinero(r.ingresosDelDia.totalCentavos)],
+    },
+    reembolsos: r.reembolsosDelDia.map((x) => [
+      x.hora,
+      x.titularNombre ? `${x.concepto} · ${x.titularNombre}` : x.concepto,
+      x.autorizoPor.nombre,
+      x.ticketFolios.join(', '),
+      ETIQUETA_METODO[x.metodo],
+      dinero(x.montoCentavos),
+    ]),
+    ajustes: {
+      titulo: `Ajustes y cancelaciones del mes · ${mesCorto(mes)}`,
+      filas: r.ajustes.map((a) => [
+        OPERACION[a.tipo].operacion(a.folio),
+        OPERACION[a.tipo].tipo,
+        fechaCorta(a.fechaOperacion),
+        `${fechaCorta(a.fechaAjuste)}, ${a.horaAjuste}`,
+        dinero(a.anteriorCentavos),
+        dinero(a.nuevoCentavos),
+        dineroConSigno(a.diferenciaCentavos),
+        `${a.fechaAjuste === r.fecha ? 'Hecho este día. ' : ''}${a.motivo || RAYA}`,
+      ]),
     },
   };
 }
