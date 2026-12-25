@@ -111,11 +111,14 @@ export async function bloquearSuspensionTag(
     reanuda = pagadoAlReanudar(tag.pagadoHasta, tag.suspendidoDesde as string, h, titular.tipo);
     // Spec 036 (M1): con el mes en curso ya pagado se reactiva sin cobrar (la misma función que la ficha). Si no, solo lo que no genera cobro
     // (TAG sin cobro o tarifa $0) tiene camino directo; lo demás se reactiva al cobrar.
-    if (!reanuda.sinCobro && tag.estadoAdmin === 'activo' && !tag.sinCobro) {
-      const tarifa = await tarifaDe(m, privadaId, ce.hoy);
-      const tipo = titular.tipo as TipoTitular;
-      const precio = !tarifa ? 0 : tipo === 'escolar' ? tarifa.cicloEscolar : precioMensual(tarifa, tipo);
-      if (!sinCobroDeTipo(tipo, tarifa ?? null) && (precio ?? 0) > 0) throw REANUDAR_AL_COBRAR();
+    if (!reanuda.sinCobro) {
+      if (tag.estadoAdmin === 'activo' && !tag.sinCobro) {
+        const tarifa = await tarifaDe(m, privadaId, ce.hoy);
+        const tipo = titular.tipo as TipoTitular;
+        const precio = !tarifa ? 0 : tipo === 'escolar' ? tarifa.cicloEscolar : precioMensual(tarifa, tipo);
+        if (!sinCobroDeTipo(tipo, tarifa ?? null) && (precio ?? 0) > 0) throw REANUDAR_AL_COBRAR();
+      }
+      // Lo que no genera cobro (TAG sin cobro o tarifa $0) y no está cubierto solo lo reanuda quien tiene `tag.estadoAdmin`.
       if (via && !puede('tag.estadoAdmin', via.rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
     }
   }

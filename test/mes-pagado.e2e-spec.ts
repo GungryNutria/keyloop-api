@@ -171,6 +171,21 @@ describe('reanudar sin cobrar: TAG (spec 036 M1, privada por TAG)', () => {
     expect(prop.renglones.find((x: { numero: string }) => x.numero === '10000003')?.desdeMes ?? '2027-01').toBe('2027-01');
   });
 
+  it('AC-10: TAG sin cobro suspendido y no cubierto (P < S0): el cajero recibe 403 sin escribir nada; el supervisor lo reanuda (200)', async () => {
+    await poner('10000003', '2026-11-01', '2026-12-01');
+    await db.query('UPDATE tags SET sin_cobro = true WHERE id = $1', [tag('10000003')]);
+    try {
+      const antes = (await bitacora('10000003')).length;
+      const c = await reanudar('caja.norte', '10000003');
+      expect(c.status).toBe(403);
+      expect(await fila('10000003')).toEqual({ p: '2026-11', s: '2026-12', estado_admin: 'activo' });
+      expect((await bitacora('10000003')).length).toBe(antes);
+      expect((await reanudar('super.norte', '10000003')).status).toBe(200);
+    } finally {
+      await db.query('UPDATE tags SET sin_cobro = false WHERE id = $1', [tag('10000003')]);
+    }
+  });
+
   it('AC-10: la ruta nueva la usan los tres roles; por `/estado` el cajero sigue en 403', async () => {
     for (const u of ['caja.norte', 'super.norte', 'admin.demo']) {
       await poner('10000003', '2026-12-01', '2026-12-01');
@@ -259,6 +274,10 @@ describe('reanudar sin cobrar: casa (spec 036 M1, privada por casa)', () => {
     expect(Number((await db.query('SELECT count(*) AS n FROM tickets')).rows[0].n)).toBe(antes);
     const bit = (await db.query("SELECT despues FROM bitacora WHERE entidad = 'unidad' AND entidad_id = $1 AND accion = 'reanudar' ORDER BY id DESC LIMIT 1", [casa])).rows[0];
     expect(bit.despues).toMatchObject({ suspendidaDesde: null, pagadoHasta: '2026-12', causa: 'mes_pagado' });
+    for (const numero of ['10000001', '10000002']) {
+      const t = (await db.query("SELECT despues FROM bitacora WHERE entidad = 'tag' AND entidad_id = $1 AND accion = 'reanudar' ORDER BY id DESC LIMIT 1", [e.ids.tags[`norte:${numero}`]])).rows[0];
+      expect(t.despues).toMatchObject({ suspendidoDesde: null, pagadoHasta: '2026-12', causa: 'mes_pagado', clave: 'UNO-A-101' });
+    }
     const otra = await e.api('caja.norte').post(`${V}/unidades/${casa}/reanudar`, { motivo: 'x' });
     expect([otra.status, otra.body.codigo]).toEqual([409, 'YA_REANUDADO']);
   });
