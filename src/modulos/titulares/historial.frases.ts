@@ -32,6 +32,9 @@ const campos = (x: unknown): string =>
   Object.entries(objeto(x)).map(([k, v]) => (k === 'puesto' ? `puesto (${PUESTOS[texto(v)] ?? 'sin dato'})` : CAMPOS[k] ?? k)).join(', ');
 const TIPOS: Record<string, string> = { residente: 'Residente', proveedor: 'Proveedor', escolar: 'Escolar', visita_programada: 'Visita programada', personal_especial: 'Personal especial' };
 const tipo = (x: unknown): string => TIPOS[texto(x)] ?? texto(x);
+/** `2026-12` → `dic 2026` (como los avisos del cobro). */
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const mesCorto = (m: string): string => (/^\d{4}-\d{2}$/.test(m) ? `${MESES_CORTOS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}` : m);
 const porCasa = (d: Record<string, unknown>): string => (texto(d.clave) ? ` (casa ${texto(d.clave)})` : d.unidadId ? ' (por su casa)' : '');
 /** "$1,200.00" (centavos no negativos). */
 const pesos = (x: unknown): string => {
@@ -96,7 +99,10 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       case 'solicitar_suspension': return `TAG ${numero}: suspensión solicitada${porCasa(despues)}`;
       case 'rechazar_suspension': return `TAG ${numero}: solicitud de suspensión rechazada${porCasa(despues)}`;
       case 'reembolsar': return `TAG ${numero}: reembolso de ${pesos(despues.montoCentavos)} en ${texto(despues.metodo)}${texto(despues.clave) ? ` (casa ${texto(despues.clave)})` : ''}`;
-      case 'reanudar': return `TAG ${numero}: reanudado${porCasa(despues)}${texto(despues.pagadoHasta) ? `, pagado hasta ${texto(despues.pagadoHasta)}` : ''}`;
+      // Spec 036 (M1): `causa: 'mes_pagado'` = reanudado sin ticket porque el mes en curso ya estaba pagado.
+      case 'reanudar':
+        if (despues.causa === 'mes_pagado') return `TAG ${numero}: reanudado sin cobro${porCasa(despues)}, pagado hasta ${mesCorto(texto(despues.pagadoHasta))}`;
+        return `TAG ${numero}: reanudado${porCasa(despues)}${texto(despues.pagadoHasta) ? `, pagado hasta ${texto(despues.pagadoHasta)}` : ''}`;
       case 'reponer': return `TAG ${numero}: cancelado por reposición`; // T-20: la reposición activa deja la baja del anterior con esta acción
       case 'editar': return `TAG ${numero}: cambio de unidad o vehículo`;
       case 'convertir': return `TAG ${numero}: ${despues.sinCobro ? 'deja de cobrarse' : 'vuelve a cobrarse'} por cambio de tipo`;
