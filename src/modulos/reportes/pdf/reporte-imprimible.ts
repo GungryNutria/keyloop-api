@@ -16,16 +16,26 @@ export const RAYA = '—';
  * Spec 037 (sustituye D-11): el texto dice lo que calcula el número. Numerador = tickets cobrados en caja (los pagos en línea no
  * entran); denominador = horas de reloj de la primera a la última con cobros en caja, aunque alguna esté vacía.
  */
-export const NOTA_PRODUCTIVIDAD =
-  'Tickets por hora = tickets cobrados en caja ÷ horas de reloj de la primera a la última con cobros en caja, aunque alguna esté vacía; los pagos en línea no cuentan. Cliente atendido = titular distinto con un ticket vigente.';
+const NOTA_CLIENTE = 'Cliente atendido = titular distinto con un ticket vigente.';
+/**
+ * Mismo texto que la pantalla (`notaDeProductividad` de la web). Si hubo pagos en línea dice cuántos tickets son de cada tipo, porque la
+ * columna Tickets los trae juntos y la división no saldría.
+ */
+export function notaProductividad(tickets: number, ticketsEnCaja: number): string {
+  const enLinea = tickets - ticketsEnCaja;
+  const reparto = enLinea > 0 ? ` Ese día hubo ${ticketsEnCaja} ${ticketsEnCaja === 1 ? 'ticket' : 'tickets'} en caja y ${enLinea} en línea.` : '';
+  return `Tickets por hora = tickets cobrados en caja ÷ horas de reloj de la primera a la última con cobros en caja, aunque alguna esté vacía; los pagos en línea no cuentan.${reparto} ${NOTA_CLIENTE}`;
+}
 export const NOTA_HORAS =
   'Van todas las horas de la primera a la última con cobros en caja, aunque alguna esté vacía, y la hora de un pago en línea fuera de ese horario. La columna Clientes no se suma: quien pagó en dos horas cuenta en cada una, y en el total una sola vez.';
 export const NOTA_GRAFICA_RECAUDACION = 'Arriba de cada columna, el total del día; abajo, su % del total del mes. Los montos por forma de pago están en la tabla siguiente.';
 export const NOTA_GRAFICA_GASTO = 'Porcentaje de cada día sobre el gasto del mes. Los montos están en la tabla.';
 export const NOTA_GASTO_DIARIO = 'No incluye los gastos cancelados.';
 export const NOTA_INGRESOS = 'Los tickets anulados no salen aquí; están en Ajustes y cancelaciones.';
+/** Misma frase que la pantalla: el cargo por servicio en línea no está en el total del día. */
+export const notaCargoServicio = (monto: string): string => `Aparte se cobraron ${monto} de cargo por servicio en línea; no es ingreso de la privada.`;
 export const NOTA_REEMBOLSOS = 'Solo el efectivo resta del esperado en caja. La devolución a la tarjeta no sale aquí.';
-export const NOTA_AJUSTES = 'Salen los ajustes hechos en el mes y los de operaciones del mes. Los reembolsos van en Reembolsos del día.';
+export const NOTA_AJUSTES = 'Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Los reembolsos van en Reembolsos del día.';
 export const SIN_TICKETS = 'Sin tickets este día.';
 export const SIN_COBROS_MES = 'Sin cobros en el mes.';
 export const SIN_GASTOS_MES = 'Sin gastos en el mes.';
@@ -146,7 +156,7 @@ export interface ReporteImprimible {
   gastosYtd: { titulo: string; filas: { mes: string; gasto: string; porcentaje: string; sinDatos: boolean }[]; total: string[]; barras: BarraImprimible[] };
   gastosDia: { filas: GastoImprimible[]; total: string };
   /** Spec 037 (R-3): ingresos del día por folio. */
-  ingresos: { filas: string[][]; total: string[] };
+  ingresos: { filas: string[][]; total: string[]; nota: string };
   /** Spec 037 (R-6): reembolsos del día; sin filas el bloque no sale. */
   reembolsos: string[][];
   /** Spec 037 (R-5): ajustes y cancelaciones del mes. */
@@ -295,7 +305,7 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
         decimal(r.productividad.ticketsPorHoraDecimas),
         dinero(r.productividad.ticketPromedioCentavos),
       ],
-      nota: NOTA_PRODUCTIVIDAD,
+      nota: notaProductividad(r.productividad.tickets, r.productividad.ticketsEnCaja),
     },
     horas: {
       filas: r.productividad.horas.map((h) => ({
@@ -363,6 +373,7 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
     ingresos: {
       filas: r.ingresosDelDia.tickets.map((t) => [String(t.folio), t.hora, t.titularNombre || RAYA, textoMeses(t), ETIQUETA_METODO[t.metodo], dinero(t.totalCentavos)]),
       total: [`Total del día · ${r.ingresosDelDia.tickets.length} ${r.ingresosDelDia.tickets.length === 1 ? 'ticket' : 'tickets'}`, dinero(r.ingresosDelDia.totalCentavos)],
+      nota: (r.resultados.dia.cargoServicio?.centavos ?? 0) > 0 ? `${NOTA_INGRESOS} ${notaCargoServicio(dinero(r.resultados.dia.cargoServicio?.centavos ?? 0))}` : NOTA_INGRESOS,
     },
     reembolsos: r.reembolsosDelDia.map((x) => [
       x.hora,

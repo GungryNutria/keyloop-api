@@ -226,6 +226,9 @@ describe('reporte de cierre completo (spec 037)', () => {
     expect(lineas.some((t) => t.startsWith('Reembolsos del día'))).toBe(false);
     // 4 cobros en caja de 9 a 23 → 15 horas, y 4 tickets ÷ 15 = 0.3.
     expect(lineas).toContain('15');
+    const todo = paginas.map((p) => p.texto).join(' ').replace(/\s+/g, ' ');
+    expect(todo).toContain('Ese día hubo 4 tickets en caja y 1 en línea.');
+    expect(todo).toContain('Aparte se cobraron $15.00 de cargo por servicio en línea; no es ingreso de la privada.');
     expect(lineas).toContain('0.3');
   });
 });
