@@ -40,9 +40,10 @@ describe('armarReporte: cifras F1 del diseño (frames 14 y 17 a 19)', () => {
     expect(r.gastosYtdPorMes.totalCentavos).toBe(E.ytd.gastos);
   });
 
-  it('AC-4: productividad con horas con actividad (D-11) y clientes atendidos (D-2)', () => {
+  it('AC-4: productividad de la primera a la última hora con cobros en caja (spec 037, sustituye D-11) y clientes atendidos (D-2)', () => {
     expect(r.productividad).toMatchObject(E.productividad);
-    expect(r.productividad.horas.map((h) => h.hora)).toEqual([8, 9, 10, 11, 13, 16, 17]);
+    expect(r.productividad.horas.map((h) => h.hora)).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(r.productividad.horas.filter((h) => h.tickets === 0).map((h) => h.hora)).toEqual([12, 14, 15]);
   });
 
   it('AC-5: recaudación diaria del 1 al 14 con días en cero y su % del mes', () => {
@@ -63,11 +64,11 @@ describe('armarReporte: cifras F1 del diseño (frames 14 y 17 a 19)', () => {
   });
 
   it('AC-4/AC-6: un día sin tickets ni gastos ni cierre da ceros y porcentajes nulos (sin dividir entre cero)', () => {
-    const v = armarReporte({ ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], horas: [], clientesAtendidos: 0, gastosDelDia: [], datosDesde: null, metodosActivos: ['efectivo'] });
+    const v = armarReporte({ ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], ticketsDelDia: [], gastosDelDia: [], datosDesde: null, metodosActivos: ['efectivo'] });
     expect(v.estado).toBe('abierto');
     expect(v.metodos).toEqual(['efectivo']);
     expect(v.formaDePago.dia).toEqual({ segmentos: [{ metodo: 'efectivo', centavos: 0, porcentajeDecimas: null }], granTotalCentavos: 0 });
-    expect(v.productividad).toMatchObject({ clientesAtendidos: 0, tickets: 0, horasConActividad: 0, ticketsPorHoraDecimas: 0, ticketPromedioCentavos: 0 });
+    expect(v.productividad).toMatchObject({ clientesAtendidos: 0, tickets: 0, horasConActividad: 0, horasDeReloj: 0, primeraHora: null, ultimaHora: null, ticketsPorHoraDecimas: 0, ticketPromedioCentavos: 0 });
     expect(v.recaudacionDiaria.dias.every((d) => d.porcentajeDecimas === null)).toBe(true);
     expect(v.gastosYtdPorMes.meses.every((m) => m.centavos === null)).toBe(true);
   });
@@ -100,7 +101,7 @@ describe('reporteImprimible: un decimal solo en % y promedios; el dinero con cen
     expect(imp.pagos[0].segmentos.map((s) => s.porcentaje)).toEqual(['42.7 %', '24.6 %', '32.8 %']);
     expect(imp.caja.titulo).toBe('Efectivo en caja · al cierre, 21:03');
     expect(imp.caja.filas?.map((f) => f.valor)).toEqual(['$4,215.30', '$6,850.00', '$2,325.50', '$6,000.00', '$2,739.80', '$8,689.80 · Faltan $50.00', '+$45.50']);
-    expect(imp.productividad.valores).toEqual(['15', '17', '7', '2.4', '$861.76']);
+    expect(imp.productividad.valores).toEqual(['15', '17', '10', '1.7', '$861.76']);
     expect(imp.recaudacion.filas[13]).toEqual(['14', '$6,250.00', '$3,600.00', '$4,800.00', '$14,650.00', '8.1 %']);
     expect(imp.recaudacion.total).toEqual(['Total MTD', '$70,640.00', '$48,390.00', '$62,800.00', '$181,830.00', '100.0 %']);
     expect(imp.gastosYtd.filas[0]).toEqual({ mes: 'Enero', gasto: 'Sin datos', porcentaje: '—', sinDatos: true });
@@ -116,7 +117,7 @@ describe('reporteImprimible: un decimal solo en % y promedios; el dinero con cen
 
   it('día sin cerrar y sin datos: rayas en % y "Día sin cerrar"', () => {
     const v = reporteImprimible(
-      armarReporte({ ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], horas: [], clientesAtendidos: 0, gastosDelDia: [], datosDesde: null }),
+      armarReporte({ ...entradaF1({ cerrado: false }), ingresosPorDia: [], gastosPorDia: [], ticketsDelDia: [], gastosDelDia: [], datosDesde: null }),
       { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' },
     );
     expect(v.encabezado.estado).toBe('Día sin cerrar');
@@ -277,3 +278,76 @@ describe('cargo por servicio en línea (spec 025, T-1): renglón informativo fue
     expect(reporteImprimible(sinCargo, meta).resultados.cargoServicio).toBeNull();
   });
 });
+
+describe('armarReporte: reporte completo (spec 037)', () => {
+  const E = ESPERADO_F1;
+  const r = armarReporte(entradaF1());
+
+  it('R-3: Ingresos del día por folio, su total cuadra con DÍA, productividad y el último día de la recaudación (T-0 §4)', () => {
+    const folios = r.ingresosDelDia.tickets.map((t) => t.folio);
+    expect(folios).toEqual([...folios].sort((a, b) => a - b));
+    expect(r.ingresosDelDia.tickets).toHaveLength(17);
+    const total = r.ingresosDelDia.tickets.reduce((s, t) => s + t.totalCentavos, 0);
+    expect(r.ingresosDelDia.totalCentavos).toBe(total);
+    expect([total, r.resultados.dia.totalesColumna[0], r.formaDePago.dia.granTotalCentavos, r.productividad.totalCentavos, r.recaudacionDiaria.dias.at(-1)?.totalCentavos]).toEqual(Array(5).fill(1_465_000));
+    expect(E.dia.efectivo + E.dia.tarjeta + E.dia.transferencia).toBe(total);
+  });
+
+  it('R-3: une los meses de los renglones, ordena conceptos y deja los periodos vacíos si el ticket solo trae concepto', () => {
+    const base = entradaF1();
+    const v = armarReporte({
+      ...base,
+      ticketsDelDia: [
+        { folio: 9, hora: '10:00', titularId: 'a', titularNombre: 'Persona Ficticia', rangos: [{ desde: '2026-12', hasta: '2026-12' }, { desde: '2026-12', hasta: '2027-03' }], conceptos: ['reposicion', 'nuevo_tag'], metodo: 'tarjeta', totalCentavos: 100 },
+        { folio: 3, hora: '09:00', titularId: 'b', titularNombre: 'Otra Persona', rangos: [], conceptos: ['porta_tag'], metodo: 'efectivo', totalCentavos: 50 },
+      ],
+    });
+    expect(v.ingresosDelDia.tickets).toEqual([
+      { folio: 3, hora: '09:00', titularNombre: 'Otra Persona', periodos: [], conceptos: ['porta_tag'], metodo: 'efectivo', totalCentavos: 50 },
+      { folio: 9, hora: '10:00', titularNombre: 'Persona Ficticia', periodos: [{ desde: '2026-12', hasta: '2027-03' }], conceptos: ['nuevo_tag', 'reposicion'], metodo: 'tarjeta', totalCentavos: 100 },
+    ]);
+    expect(v.ingresosDelDia.totalCentavos).toBe(150);
+  });
+
+  it('R-4: gasto diario del 1 al día del reporte; su total es el mes en gastosYtdPorMes y el neto MTD; % nulo si el mes va en 0', () => {
+    expect(r.gastoDiario.dias).toHaveLength(14);
+    expect(r.gastoDiario.dias.every((d, i) => d.dia === i + 1 && d.fecha === `2026-12-${String(i + 1).padStart(2, '0')}`)).toBe(true);
+    expect(r.gastoDiario.totalCentavos).toBe(E.mtd.gastos);
+    expect(r.gastoDiario.totalCentavos).toBe(-r.resultados.mtd.totalesColumna[1]);
+    expect(r.gastoDiario.totalCentavos).toBe(r.gastosYtdPorMes.meses.find((m) => m.mes === '2026-12')?.centavos);
+    expect(r.gastoDiario.dias.reduce((s, d) => s + d.centavos, 0)).toBe(r.gastoDiario.totalCentavos);
+    expect(r.gastoDiario.dias[13]).toMatchObject({ centavos: E.dia.gastos, porcentajeDecimas: Math.round((E.dia.gastos * 1000) / E.mtd.gastos) });
+    const vacio = armarReporte({ ...entradaF1(), gastosPorDia: [] });
+    expect(vacio.gastoDiario.dias.every((d) => d.centavos === 0 && d.porcentajeDecimas === null)).toBe(true);
+  });
+
+  it('R-5: ajustes por fecha y hora del ajuste (dos del mismo minuto por su instante), sin el campo interno', () => {
+    const a = (tipo: 'ticket_anulado' | 'gasto_cancelado' | 'saldo_ajustado', instante: string, hora: string, folio: number | null, anterior: number, nuevo: number) => ({
+      tipo, folio, fechaOperacion: '2026-12-10', fechaAjuste: instante.slice(0, 10), horaAjuste: hora, anteriorCentavos: anterior, nuevoCentavos: nuevo, diferenciaCentavos: nuevo - anterior, motivo: 'Prueba', instante,
+    });
+    const v = armarReporte({
+      ...entradaF1(),
+      ajustes: [
+        a('saldo_ajustado', '2026-12-12T16:00:30.000000', '10:00', null, 1_000, 1_500),
+        a('ticket_anulado', '2026-12-12T16:00:10.000000', '10:00', 77, 60_000, 0),
+        a('gasto_cancelado', '2026-12-11T20:00:00.000000', '14:00', 5, 900, 0),
+        a('saldo_ajustado', '2026-12-12T16:00:50.000000', '10:00', null, 1_500, 1_800),
+      ],
+    });
+    expect(v.ajustes.map((x) => [x.tipo, x.folio, x.anteriorCentavos, x.nuevoCentavos, x.diferenciaCentavos])).toEqual([
+      ['gasto_cancelado', 5, 900, 0, -900],
+      ['ticket_anulado', 77, 60_000, 0, -60_000],
+      ['saldo_ajustado', null, 1_000, 1_500, 500],
+      ['saldo_ajustado', null, 1_500, 1_800, 300],
+    ]);
+    expect(Object.keys(v.ajustes[0])).not.toContain('instante');
+    expect(armarReporte(entradaF1()).ajustes).toEqual([]);
+  });
+
+  it('productividad: las horas vacías y el denominador (spec 037, sustituye D-11) viajan en el DTO', () => {
+    expect(r.productividad).toMatchObject({ ticketsEnCaja: 17, horasDeReloj: 10, primeraHora: 8, ultimaHora: 17, ticketsPorHoraDecimas: 17, horasConActividad: 7, clientesAtendidos: 15 });
+    expect(r.productividad.horas.find((h) => h.hora === 8)).toMatchObject({ tickets: 2, clientes: 2 });
+    expect(r.productividad.horas.find((h) => h.hora === 9)).toMatchObject({ tickets: 3, clientes: 3 });
+  });
+});
+

@@ -2,16 +2,36 @@ import type { Centavos } from '../../core/dinero';
 import { esFecha, rangoMeses, type Fecha } from '../../core/meses';
 import { METODOS, metodosDelCorte } from '../../core/metodos-pago';
 import { METODOS_REEMBOLSO_REPORTE, type MetodoReembolsoReporte } from '../../core/reembolso';
-import { formaDePago, gastoYtdPorMes, porcentajeDecimas, productividadPorHora, tablaConTotales } from '../../core/reporte-cierre';
+import { unirPeriodos, type PeriodoMeses } from '../../core/periodos-meses';
+import { formaDePago, gastoYtdPorMes, horasDeTickets, porcentajeDecimas, productividadPorHora, tablaConTotales } from '../../core/reporte-cierre';
 import type { Metodo } from '../../core/tipos';
 import type { PersonaDto } from '../solicitudes/solicitudes.dto';
 import type { ReembolsoDelDiaDto } from '../cierres/cierres.dto';
-import type { EfectivoEnCajaDto, FormaDePagoPeriodoDto, GastoDelDiaDto, ReporteCierreDto, TablaResultadosDto } from './reportes.dto';
+import type { AjusteReporteDto, EfectivoEnCajaDto, FormaDePagoPeriodoDto, GastoDelDiaDto, ReporteCierreDto, TablaResultadosDto, TicketDelDiaDto } from './reportes.dto';
 
 /**
  * Arma el reporte de cierre (spec 012) a partir de los agregados de SQL. Puro: todo el redondeo sale de `core/reporte-cierre.ts`
  * (D-3), una sola vez. MTD y YTD son de calendario (D-4); las 3 tablas y los 3 pasteles llevan las mismas filas (`metodos`, D-10).
  */
+/**
+ * Spec 037 (R-3): un ticket vigente del día como lo lee `ticketsDelDia`. De esta MISMA lista salen «Ingresos del día», la tabla por hora y
+ * los clientes atendidos (T-0 §4: así no pueden descuadrarse entre sí). `rangos` son los meses de cada renglón, sin unir.
+ */
+export interface TicketDelDiaCrudo {
+  folio: number;
+  /** Hora local, HH:mm. */
+  hora: string;
+  titularId: string;
+  titularNombre: string;
+  rangos: readonly PeriodoMeses[];
+  conceptos: TicketDelDiaDto['conceptos'];
+  metodo: Metodo;
+  totalCentavos: Centavos;
+}
+
+/** Spec 037 (R-5): un ajuste con su instante (ISO 8601) para ordenar por fecha y hora del ajuste, incluso dentro del mismo minuto. */
+export type AjusteCrudo = AjusteReporteDto & { instante: string };
+
 export interface EntradaReporte {
   fecha: Fecha;
   hoy: Fecha;
@@ -24,9 +44,10 @@ export interface EntradaReporte {
   ingresosPorDia: readonly { fecha: Fecha; metodo: Metodo; centavos: Centavos; tickets: number }[];
   /** Gastos registrados (no cancelados) por día local, del 1 de enero al día del reporte. */
   gastosPorDia: readonly { fecha: Fecha; centavos: Centavos }[];
-  /** Tickets vigentes del día por hora local. */
-  horas: readonly { hora: number; tickets: number; totalCentavos: Centavos }[];
-  clientesAtendidos: number;
+  /** Spec 037: los tickets vigentes del día. Alimentan Ingresos del día, la productividad por hora y los clientes atendidos. */
+  ticketsDelDia: readonly TicketDelDiaCrudo[];
+  /** Spec 037 (R-5): ajustes y cancelaciones del mes (1 del mes al día del reporte, hechos o de operaciones de ese rango). */
+  ajustes: readonly AjusteCrudo[];
   gastosDelDia: readonly GastoDelDiaDto[];
   efectivoEnCaja: EfectivoEnCajaDto | null;
   /** Spec 019: reembolsos por día local y método (T-0 019: también `en_linea`), del 1 de enero al día del reporte (vacío o ausente si no hubo). */
@@ -36,6 +57,9 @@ export interface EntradaReporte {
   /** Spec 025: el cargo por servicio en línea por día local, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
   cargoServicioPorDia?: readonly { fecha: Fecha; centavos: Centavos }[];
 }
+
+/** Orden fijo de los conceptos de un ticket en el contrato. */
+const CONCEPTOS: TicketDelDiaDto['conceptos'] = ['nuevo_tag', 'porta_tag', 'reposicion'];
 
 /** % en décimas, nulo si el total es 0 (se pinta "—"). */
 const porcentaje = (parte: Centavos, total: Centavos): number | null => (total === 0 ? null : porcentajeDecimas(parte, total));
@@ -101,7 +125,18 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const mtd = periodo(mtdDesde);
   const ytd = periodo(ytdDesde);
 
-  const prod = productividadPorHora(e.horas, e.clientesAtendidos);
+  const delDia = horasDeTickets(e.ticketsDelDia.map((t) => ({ hora: Number(t.hora.slice(0, 2)), titularId: t.titularId, metodo: t.metodo, totalCentavos: t.totalCentavos })));
+  const prod = productividadPorHora(delDia.horas, delDia.clientesAtendidos);
+  const ticketsOrdenados: TicketDelDiaDto[] = [...e.ticketsDelDia]
+    .sort((a, b) => a.folio - b.folio)
+    .map((t) => ({ folio: t.folio, hora: t.hora, titularNombre: t.titularNombre, periodos: unirPeriodos(t.rangos), conceptos: CONCEPTOS.filter((c) => t.conceptos.includes(c)), metodo: t.metodo, totalCentavos: t.totalCentavos }));
+  const gastoPorFecha = new Map<Fecha, Centavos>();
+  for (const g of e.gastosPorDia) gastoPorFecha.set(g.fecha, (gastoPorFecha.get(g.fecha) ?? 0) + g.centavos);
+  const gastoDias = Array.from({ length: Number(e.fecha.slice(8, 10)) }, (_, i) => {
+    const fecha = `${mes}-${String(i + 1).padStart(2, '0')}`;
+    return { dia: i + 1, fecha, centavos: gastoPorFecha.get(fecha) ?? 0 };
+  });
+  const totalGastoMes = gastoDias.reduce((s, d) => s + d.centavos, 0);
 
   const diasDelMes = Number(e.fecha.slice(8, 10));
   const filasDias = Array.from({ length: diasDelMes }, (_, i) => {
@@ -142,6 +177,10 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
       tickets: prod.totalTickets,
       totalCentavos: prod.totalCentavos,
       horasConActividad: prod.horasConActividad,
+      ticketsEnCaja: prod.ticketsEnCaja,
+      horasDeReloj: prod.horasDeReloj,
+      primeraHora: prod.primeraHora,
+      ultimaHora: prod.ultimaHora,
       ticketsPorHoraDecimas: prod.ticketsPorHoraDecimas,
       ticketPromedioCentavos: prod.ticketPromedioCentavos,
       horas: prod.horas,
@@ -169,5 +208,13 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
       totalCentavos: e.gastosDelDia.reduce((s, g) => s + (g.estado === 'registrado' ? g.montoCentavos : 0), 0),
     },
     reembolsosDelDia: [...(e.reembolsosDelDia ?? [])],
+    ingresosDelDia: { tickets: ticketsOrdenados, totalCentavos: ticketsOrdenados.reduce((s, t) => s + t.totalCentavos, 0) },
+    gastoDiario: { dias: gastoDias.map((d) => ({ ...d, porcentajeDecimas: porcentaje(d.centavos, totalGastoMes) })), totalCentavos: totalGastoMes },
+    ajustes: [...e.ajustes]
+      .sort((a, b) => (a.instante < b.instante ? -1 : a.instante > b.instante ? 1 : a.tipo.localeCompare(b.tipo) || (a.folio ?? 0) - (b.folio ?? 0)))
+      .map((a) => ({
+        tipo: a.tipo, folio: a.folio, fechaOperacion: a.fechaOperacion, fechaAjuste: a.fechaAjuste, horaAjuste: a.horaAjuste,
+        anteriorCentavos: a.anteriorCentavos, nuevoCentavos: a.nuevoCentavos, diferenciaCentavos: a.diferenciaCentavos, motivo: a.motivo,
+      })),
   };
 }
