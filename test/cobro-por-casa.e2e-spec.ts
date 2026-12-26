@@ -431,3 +431,47 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
     }
   });
 });
+
+/**
+ * Spec 038, fix D: anular el pago de un TAG ya repuesto exige anular antes la reposición (ANULAR_POSTERIOR_PRIMERO), salvo que la casa cubra al
+ * titular: entonces el pagado hasta es de la casa y la reposición no lo hereda, y se anula como siempre.
+ */
+describe('cobro por casa: anular el pago de un TAG repuesto (spec 038 D)', () => {
+  let x: Awaited<ReturnType<typeof preparar>>;
+  beforeAll(async () => {
+    x = await preparar(['admin.demo', 'super.norte', 'caja.norte']);
+  });
+  afterAll(async () => {
+    await x.db.end();
+    await x.e.cerrar();
+  });
+  const solicitar = (id: string) => x.e.api('admin.demo').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado' });
+  const cobrar = async (borrador: object, llave: string) => {
+    const previa = await x.vistaPrevia('caja.norte', borrador);
+    expect(previa.status).toBe(200);
+    const r = await x.ticket('caja.norte', borrador, previa.body.totalCentavos, llave);
+    expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+    return r.body as { id: string; folio: number };
+  };
+  const pagar = (titularId: string, numero: string, llave: string) => cobrar({ titularId, renglones: [{ tagId: x.tag(numero), esquema: 'mensual', meses: 1 }] }, llave);
+  const reponer = (titularId: string, numero: string, nuevo: string, llave: string) => cobrar({ titularId, renglones: [], extras: { reposicion: [{ tagAnteriorId: x.tag(numero), numeroNuevo: nuevo }] } }, llave);
+
+  it('un proveedor (ninguna casa lo cubre) recibe el 409; el residente cubierto por su casa queda como siempre, sin ANULAR_POSTERIOR_PRIMERO por la reposición', async () => {
+    // El residente paga por TAG antes de pasar a cobrar por casa; el proveedor ya paga una mensualidad más.
+    const deAna = await pagar(x.e.ids.titulares.ana, '10000003', 'd7-ana');
+    await x.tarifaConCuota();
+    expect((await x.modalidad('por_unidad')).status).toBe(200);
+
+    const deJardines = await pagar(x.e.ids.titulares.jardines, '10000010', 'd7-jardines');
+    const repoJardines = await reponer(x.e.ids.titulares.jardines, '10000010', '10000796', 'd7-jardines-repo');
+    const proveedor = await solicitar(deJardines.id);
+    expect([proveedor.status, proveedor.body.codigo, proveedor.body.mensaje]).toEqual([
+      409, 'ANULAR_POSTERIOR_PRIMERO', `Primero hay que anular el ticket ${repoJardines.folio}, que repuso el TAG 10000010.`,
+    ]);
+
+    await reponer(x.e.ids.titulares.ana, '10000003', '10000797', 'd7-ana-repo');
+    const residente = await solicitar(deAna.id);
+    expect([residente.status, residente.body.codigo]).not.toContainEqual('ANULAR_POSTERIOR_PRIMERO');
+    expect(residente.status).not.toBe(500);
+  });
+});

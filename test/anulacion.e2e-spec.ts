@@ -285,34 +285,90 @@ describe('anular el pago de un TAG que después se repuso (spec 038 D)', () => {
   const V = '/api/v1';
   let llave = 0;
   const tag = (n: string) => e.ids.tags[`norte:${n}`];
-  const MES = 9000;
   beforeAll(async () => {
     e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte']);
   });
   afterAll(() => e.cerrar());
 
-  const cobrar = async (borrador: object, total: number) => {
-    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `ap-${++llave}`);
+  type Creado = { id: string; folio: number; tagsCreados: { tagId: string; numero: string }[] };
+  const cobrar = async (borrador: object): Promise<Creado> => {
+    const previa = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
+    expect(previa.status).toBe(200);
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: previa.body.totalCentavos, ...borrador })).set('Idempotency-Key', `ap-${++llave}`);
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
-    return r.body as { id: string; folio: number; tagsCreados: { tagId: string; numero: string }[] };
+    return r.body;
   };
-  const pagar = (numero: string, meses = 1) => cobrar({ titularId: e.ids.titulares.ana, renglones: [{ tagId: tag(numero), esquema: 'mensual', meses }] }, meses * MES);
-  const reponer = (anteriorId: string, nuevo: string) => cobrar({ titularId: e.ids.titulares.ana, renglones: [], extras: { reposicion: [{ tagAnteriorId: anteriorId, numeroNuevo: nuevo }] } }, 15000);
+  const pagar = (titularId: string, tagId: string, meses = 1) => cobrar({ titularId, renglones: [{ tagId, esquema: 'mensual', meses }] });
+  const reponer = (titularId: string, anteriorId: string, nuevo: string) => cobrar({ titularId, renglones: [], extras: { reposicion: [{ tagAnteriorId: anteriorId, numeroNuevo: nuevo }] } });
   const solicitar = (u: string, ticket: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error' });
-  const tags = async () => ((await e.api('caja.norte').get(`${V}/titulares/${e.ids.titulares.ana}`)).body.tags as { numero: string; estadoAdmin: string; pagadoHasta: string | null }[])
+  const aprobar = (id: string) => e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
+  const tags = async (titular: string) => ((await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body.tags as { numero: string; estadoAdmin: string; pagadoHasta: string | null }[])
     .map((t) => [t.numero, t.estadoAdmin, t.pagadoHasta]).sort();
   const estadoTicket = async (id: string) => (await e.api('caja.norte').get(`${V}/tickets/${id}`)).body.estado;
-  const pendientes = async () => (await e.api('super.norte').get(`${V}/solicitudes?estado=pendiente`)).body.items.length;
+  const pendientes = async () => (await e.api('super.norte').get(`${V}/solicitudes?estado=pendiente`)).body.items as { id: string; estado: string }[];
+  const mensaje = (folio: number, numero: string) => `Primero hay que anular el ticket ${folio}, que repuso el TAG ${numero}.`;
 
   it('D1 y D2: con el pago vigente y la reposición posterior vigente, anular el pago es 409 ANULAR_POSTERIOR_PRIMERO con el folio de la reposición y no cambia nada', async () => {
-    const pago = await pagar('10000003');
-    const repo = await reponer(tag('10000003'), '10000790');
-    const antes = await tags();
+    const ana = e.ids.titulares.ana;
+    const pago = await pagar(ana, tag('10000003'));
+    const repo = await reponer(ana, tag('10000003'), '10000790');
+    const antes = await tags(ana);
     const r = await solicitar('caja.norte', pago.id);
     expect([r.status, r.body.codigo, r.body.mensaje, r.body.detalles]).toEqual([
-      409, 'ANULAR_POSTERIOR_PRIMERO', `Primero hay que anular el ticket ${repo.folio}, que repuso el TAG 10000003.`, { folioPosterior: repo.folio, tagId: tag('10000003') },
+      409, 'ANULAR_POSTERIOR_PRIMERO', mensaje(repo.folio, '10000003'), { folioPosterior: repo.folio, tagId: tag('10000003') },
     ]);
-    expect(await tags()).toEqual(antes);
-    expect([await estadoTicket(pago.id), await estadoTicket(repo.id), await pendientes()]).toEqual(['vigente', 'vigente', 0]);
+    expect(await tags(ana)).toEqual(antes);
+    expect([await estadoTicket(pago.id), await estadoTicket(repo.id), (await pendientes()).length]).toEqual(['vigente', 'vigente', 0]);
+  });
+
+  it('D3: anulada la reposición, el pago se anula: el anterior queda activo con su mes anterior y el nuevo cancelado', async () => {
+    const jose = e.ids.titulares.jose;
+    const inicial = (await tags(jose))[0][2];
+    const pago = await pagar(jose, tag('10000004'));
+    const repo = await reponer(jose, tag('10000004'), '10000791');
+    expect((await solicitar('admin.demo', pago.id)).status).toBe(409);
+    expect((await solicitar('admin.demo', repo.id)).status).toBe(201);
+    const r = await solicitar('admin.demo', pago.id);
+    expect([r.status, r.body.estado]).toEqual([201, 'aprobada']);
+    expect(await tags(jose)).toEqual([['10000004', 'activo', inicial], ['10000791', 'cancelado', null]]);
+    expect([await estadoTicket(pago.id), await estadoTicket(repo.id)]).toEqual(['anulado', 'anulado']);
+  });
+
+  it('D4: A->B->C solo se deshace en orden inverso (reposición 2, reposición 1, pago) y todos terminan anulados', async () => {
+    const maria = e.ids.titulares.maria;
+    const pago = await pagar(maria, tag('10000001'));
+    const r1 = await reponer(maria, tag('10000001'), '10000792');
+    const r2 = await reponer(maria, r1.tagsCreados[0].tagId, '10000793');
+    const bloqueo = async (id: string) => { const r = await solicitar('admin.demo', id); return [r.status, r.body.codigo, r.body.detalles?.folioPosterior]; };
+    expect(await bloqueo(pago.id)).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', r1.folio]);
+    expect((await bloqueo(r1.id)).slice(0, 2)).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO']);
+    for (const t of [r2, r1, pago]) expect([t.id, (await solicitar('admin.demo', t.id)).status]).toEqual([t.id, 201]);
+    expect([await estadoTicket(pago.id), await estadoTicket(r1.id), await estadoTicket(r2.id)]).toEqual(['anulado', 'anulado', 'anulado']);
+    const f = await tags(maria);
+    expect(f.filter((t) => t[0] === '10000001')).toEqual([['10000001', 'activo', '2026-11']]);
+    expect(f.filter((t) => ['10000792', '10000793'].includes(t[0] as string)).map((t) => t[1])).toEqual(['cancelado', 'cancelado']);
+  });
+
+  it('D6: la vista previa, la solicitud del cajero y la anulación del administrador dan el mismo 409; la aprobación de una pendiente también y la solicitud sigue pendiente', async () => {
+    const maria = e.ids.titulares.maria;
+    const pago = await pagar(maria, tag('10000002'));
+    const repo = await reponer(maria, tag('10000002'), '10000794');
+    const esperado = [409, 'ANULAR_POSTERIOR_PRIMERO', mensaje(repo.folio, '10000002')];
+    const forma = (r: { status: number; body: { codigo: string; mensaje: string } }) => [r.status, r.body.codigo, r.body.mensaje];
+    expect(forma(await e.api('caja.norte').get(`${V}/tickets/${pago.id}/regresos`))).toEqual(esperado);
+    expect(forma(await solicitar('caja.norte', pago.id))).toEqual(esperado);
+    expect(forma(await solicitar('admin.demo', pago.id))).toEqual(esperado);
+    expect(await estadoTicket(pago.id)).toBe('vigente');
+
+    // Una pendiente que se pidió antes de la reposición: aprobarla después da el mismo 409 y sigue pendiente.
+    const jardines = e.ids.titulares.jardines;
+    const pago2 = await pagar(jardines, tag('10000010'));
+    const s = await solicitar('caja.norte', pago2.id);
+    expect([s.status, s.body.estado]).toEqual([201, 'pendiente']);
+    const repo2 = await reponer(jardines, tag('10000010'), '10000795');
+    const a = await aprobar(s.body.solicitudId);
+    expect([a.status, a.body.codigo, a.body.mensaje]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', mensaje(repo2.folio, '10000010')]);
+    expect((await pendientes()).find((x) => x.id === s.body.solicitudId)?.estado).toBe('pendiente');
+    expect(await estadoTicket(pago2.id)).toBe('vigente');
   });
 });
