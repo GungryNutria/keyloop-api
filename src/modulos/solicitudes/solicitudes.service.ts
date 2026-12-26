@@ -330,6 +330,24 @@ export class SolicitudesService {
         [ticket.id, LINEAS_DE_TAG, ticket.folio],
       );
       if (posterior) this.bloquear(posterior);
+      // Spec 038 (D): un TAG repuesto hereda el pagado hasta del anterior; anular un cobro del anterior con su reposición vigente dejaría pagado al
+      // nuevo sin ticket que lo respalde. Si la casa cubre al titular, el pagado hasta es de la casa y la reposición no lo hereda: queda como siempre.
+      if (!(await this.casaDelTitular(ticket.titularId))) {
+        const [repuesto]: { folio: string; tag_id: string; numero: string }[] = await this.m.query(
+          `SELECT t2.folio, a.id AS tag_id, a.numero FROM tags g
+           JOIN tags a ON a.id = g.repone_a_tag_id
+           JOIN ticket_renglones r2 ON r2.tag_id = g.id AND r2.tipo = 'reposicion'
+           JOIN tickets t2 ON t2.id = r2.ticket_id
+           WHERE g.privada_id = $1 AND g.repone_a_tag_id = ANY ($2::uuid[]) AND t2.estado = 'vigente' AND t2.folio > $3
+           ORDER BY t2.folio LIMIT 1`,
+          [this.privadaId, [...new Set(lineas.map((l) => l.tagId as string))], ticket.folio],
+        );
+        if (repuesto) {
+          throw new ErrorApi(409, 'ANULAR_POSTERIOR_PRIMERO', `Primero hay que anular el ticket ${repuesto.folio}, que repuso el TAG ${repuesto.numero}.`, {
+            detalles: { folioPosterior: Number(repuesto.folio), tagId: repuesto.tag_id },
+          });
+        }
+      }
     }
     if (creados.length > 0) {
       // Los meses que otro ticket cobra de un TAG que este creó (p. ej. el nuevo de una reposición) o su propia reposición se perderían.
