@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { In, IsNull } from 'typeorm';
+import { In, IsNull, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { puede } from '../../core/matriz';
@@ -46,6 +46,16 @@ const TELEFONO_DE_10 = 'Escriba un teléfono de 10 dígitos';
 const TELEFONO_REAL = 'Escriba el teléfono real del titular';
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NUMERO_TAG = /^\d{8}$/;
+const INDICE_LLAVE = 'titulares_idempotencia_uq';
+const esDuplicadoDeLlave = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string; constraint?: string }).code === '23505' && (e.driverError as { constraint?: string }).constraint === INDICE_LLAVE;
+/** `Idempotency-Key` opcional: ausente es null; vacía o de más de 100 caracteres es 400. */
+function llaveValida(llave: string | undefined): string | null {
+  if (llave === undefined) return null;
+  if (llave.trim() === '' || llave.length > 100) {
+    throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'La cabecera Idempotency-Key debe tener de 1 a 100 caracteres.' }] });
+  }
+  return llave;
+}
 const TENENCIAS = ['propietario', 'inquilino'];
 const NIVELES = ['kinder', 'primaria', 'secundaria'];
 const PUESTOS = ['padre de familia', 'docente'];
@@ -186,12 +196,21 @@ export class TitularesService {
 
   // --- altas ---
 
-  async crear(d: CrearTitularDto): Promise<TitularFichaDto> {
-    return this.ficha((await this.crearInterno(d, false)).id);
+  /**
+   * Spec 038: con `Idempotency-Key` la llave se busca ANTES de validar el cuerpo: si ya hay un titular con ella en la privada se devuelve su
+   * ficha (aunque ya tenga TAG, sin `TAG_DUPLICADO`) y no se da de alta otro. Sin llave, como siempre.
+   */
+  async crear(d: CrearTitularDto, llave?: string): Promise<TitularFichaDto> {
+    const k = llaveValida(llave);
+    if (k) {
+      const previo = await this.m.findOneBy(Titular, { privadaId: this.privadaId, idempotencyKey: k });
+      if (previo) return this.ficha(previo.id);
+    }
+    return this.ficha((await this.crearInterno(d, false, k)).id);
   }
 
   /** Alta de un titular (con vehículos y TAGs). Con `permitirCobrables`, la usa el ticket (REQ-54) y devuelve los TAGs en orden. */
-  async crearInterno(d: CrearTitularDto, permitirCobrables: boolean): Promise<{ id: string; tagIds: string[] }> {
+  async crearInterno(d: CrearTitularDto, permitirCobrables: boolean, llave: string | null = null): Promise<{ id: string; tagIds: string[] }> {
     const s = this.contexto.sesion();
     const vehiculos = d.vehiculos ?? [];
     const tags = d.tags ?? [];
@@ -206,13 +225,19 @@ export class TitularesService {
 
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
     const id = randomUUID();
-    await this.m.insert(Titular, {
-      ...base, id, tipo: d.tipo, nombre: d.nombre.trim(), busqueda: normalizarTexto(`${d.nombre} ${d.razonSocial ?? ''} ${d.alumno ?? ''} ${normalizarCelular(d.celular) ?? ''}`),
-      celular: normalizarCelular(d.celular), correo: normalizarCorreo(d.correo), unidadId: unidad?.id ?? null,
-      tenencia: d.tipo === 'residente' ? textoONulo(d.tenencia) : null, razonSocial: textoONulo(d.razonSocial), conFactura: d.conFactura ?? false,
-      escuela: textoONulo(d.escuela), puesto: textoONulo(d.puesto), alumno: textoONulo(d.alumno), nivel: textoONulo(d.nivel),
-      dependenciaMotivo: d.dependenciaMotivo ?? null, comentarios: d.comentarios ?? null,
-    });
+    try {
+      await this.m.insert(Titular, {
+        ...base, id, idempotencyKey: llave, tipo: d.tipo, nombre: d.nombre.trim(), busqueda: normalizarTexto(`${d.nombre} ${d.razonSocial ?? ''} ${d.alumno ?? ''} ${normalizarCelular(d.celular) ?? ''}`),
+        celular: normalizarCelular(d.celular), correo: normalizarCorreo(d.correo), unidadId: unidad?.id ?? null,
+        tenencia: d.tipo === 'residente' ? textoONulo(d.tenencia) : null, razonSocial: textoONulo(d.razonSocial), conFactura: d.conFactura ?? false,
+        escuela: textoONulo(d.escuela), puesto: textoONulo(d.puesto), alumno: textoONulo(d.alumno), nivel: textoONulo(d.nivel),
+        dependenciaMotivo: d.dependenciaMotivo ?? null, comentarios: d.comentarios ?? null,
+      });
+    } catch (e) {
+      // Dos altas simultáneas con la misma llave: la segunda espera a la primera y choca en el índice único; que reintente.
+      if (llave && esDuplicadoDeLlave(e)) throw new ErrorApi(409, 'SOLICITUD_EN_CURSO', 'Esa alta ya se está registrando; vuelve a intentar con la misma llave.');
+      throw e;
+    }
     const vehiculoIds = vehiculos.map(() => randomUUID());
     if (vehiculos.length > 0) {
       await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, ...datosVehiculo(v) })));
