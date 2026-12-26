@@ -88,7 +88,8 @@ export async function cargoServicioPorDia(m: EntityManager, privadaId: string, t
  * Spec 037 (R-3): los tickets vigentes del día local con su titular y los meses y conceptos de sus renglones, por folio. Es la ÚNICA
  * lectura del día para Ingresos, tabla por hora y clientes (antes `productividadDelDia` leía dos veces): cuadran entre sí aunque entre un
  * cobro mientras se arma el reporte. El importe sale del ticket, nunca de sumar renglones (descuento, ajuste e IVA viven en el ticket).
- * `ticket_renglones` solo se lee por `ticket_id`; con 200 tickets al día no necesita índice propio (medido en T-2).
+ * `ticket_renglones` se lee por `privada_id` + `ticket_id`: lo cubre el índice `renglones_ticket` (migración 1797278800000). Sin él el plan
+ * recorría la tabla entera, aunque el día tuviera pocos tickets (413 ms contra 9.8 ms medidos con datos sintéticos).
  */
 export async function ticketsDelDia(m: EntityManager, privadaId: string, tz: string, dia: Fecha): Promise<TicketDelDiaCrudo[]> {
   const filas: {
