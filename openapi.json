@@ -1237,7 +1237,17 @@
     "/api/v1/titulares": {
       "post": {
         "operationId": "TitularesController_crear_v1",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Opcional, hasta 100 caracteres: la misma llave devuelve la ficha ya creada.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {

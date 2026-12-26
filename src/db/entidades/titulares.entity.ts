@@ -39,6 +39,10 @@ export class Titular extends Operativa {
   @Column('text')
   tipo!: string;
 
+  /** Spec 038: llave del alta (`Idempotency-Key` de `POST /titulares`); nula si el alta no la mandó (ticket, importación, web anterior). Única por privada. */
+  @Column({ type: 'text', nullable: true })
+  idempotencyKey!: string | null;
+
   @Column('text')
   nombre!: string;
 
