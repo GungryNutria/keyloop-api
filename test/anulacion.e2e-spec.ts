@@ -275,3 +275,44 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
     expect((await item('aprobada')).regresos).toEqual([]);
   });
 });
+
+/**
+ * Spec 038, fix D: un TAG repuesto hereda el pagado hasta del anterior, así que anular un cobro del anterior mientras su reposición sigue vigente
+ * dejaría pagado al TAG nuevo sin ticket que lo respalde. Hoy 2026-12-05, mensualidad $90.00, reposición $150.00; privada por TAG.
+ */
+describe('anular el pago de un TAG que después se repuso (spec 038 D)', () => {
+  let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  const V = '/api/v1';
+  let llave = 0;
+  const tag = (n: string) => e.ids.tags[`norte:${n}`];
+  const MES = 9000;
+  beforeAll(async () => {
+    e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte']);
+  });
+  afterAll(() => e.cerrar());
+
+  const cobrar = async (borrador: object, total: number) => {
+    const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', `ap-${++llave}`);
+    expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+    return r.body as { id: string; folio: number; tagsCreados: { tagId: string; numero: string }[] };
+  };
+  const pagar = (numero: string, meses = 1) => cobrar({ titularId: e.ids.titulares.ana, renglones: [{ tagId: tag(numero), esquema: 'mensual', meses }] }, meses * MES);
+  const reponer = (anteriorId: string, nuevo: string) => cobrar({ titularId: e.ids.titulares.ana, renglones: [], extras: { reposicion: [{ tagAnteriorId: anteriorId, numeroNuevo: nuevo }] } }, 15000);
+  const solicitar = (u: string, ticket: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error' });
+  const tags = async () => ((await e.api('caja.norte').get(`${V}/titulares/${e.ids.titulares.ana}`)).body.tags as { numero: string; estadoAdmin: string; pagadoHasta: string | null }[])
+    .map((t) => [t.numero, t.estadoAdmin, t.pagadoHasta]).sort();
+  const estadoTicket = async (id: string) => (await e.api('caja.norte').get(`${V}/tickets/${id}`)).body.estado;
+  const pendientes = async () => (await e.api('super.norte').get(`${V}/solicitudes?estado=pendiente`)).body.items.length;
+
+  it('D1 y D2: con el pago vigente y la reposición posterior vigente, anular el pago es 409 ANULAR_POSTERIOR_PRIMERO con el folio de la reposición y no cambia nada', async () => {
+    const pago = await pagar('10000003');
+    const repo = await reponer(tag('10000003'), '10000790');
+    const antes = await tags();
+    const r = await solicitar('caja.norte', pago.id);
+    expect([r.status, r.body.codigo, r.body.mensaje, r.body.detalles]).toEqual([
+      409, 'ANULAR_POSTERIOR_PRIMERO', `Primero hay que anular el ticket ${repo.folio}, que repuso el TAG 10000003.`, { folioPosterior: repo.folio, tagId: tag('10000003') },
+    ]);
+    expect(await tags()).toEqual(antes);
+    expect([await estadoTicket(pago.id), await estadoTicket(repo.id), await pendientes()]).toEqual(['vigente', 'vigente', 0]);
+  });
+});
