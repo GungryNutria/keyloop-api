@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiOkResponse } from '@nestjs/swagger';
+import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { ApiHeader, ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
@@ -13,12 +13,17 @@ import { TitularesService } from './titulares.service';
 export class TitularesController {
   constructor(private readonly titulares: TitularesService, private readonly historial: HistorialService) {}
 
-  /** Sin TAGs o con TAGs sin cobro; los TAGs que se cobran se dan de alta en `POST /tickets` (REQ-54). */
+  /**
+   * Sin TAGs o con TAGs sin cobro; los TAGs que se cobran se dan de alta en `POST /tickets` (REQ-54). `Idempotency-Key` opcional (hasta 100
+   * caracteres, si no 400): la misma llave en la misma privada devuelve la ficha ya creada sin dar de alta otra; sin cabecera funciona como siempre.
+   * 409 `SOLICITUD_EN_CURSO` si otra petición con la misma llave está a medias.
+   */
   @Post()
   @Permiso('titular.alta')
   @ApiOkResponse({ type: TitularFichaDto })
-  crear(@Body() d: CrearTitularDto): Promise<TitularFichaDto> {
-    return this.titulares.crear(d);
+  @ApiHeader({ name: 'Idempotency-Key', required: false, description: 'Opcional, hasta 100 caracteres: la misma llave devuelve la ficha ya creada.' })
+  crear(@Body() d: CrearTitularDto, @Headers('idempotency-key') llave: string | undefined): Promise<TitularFichaDto> {
+    return this.titulares.crear(d, llave);
   }
 
   /** Los titulares activos de la privada con el teléfono provisional, por tipo, unidad y nombre (REQ-16). Va antes de `:id`. */
