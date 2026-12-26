@@ -195,6 +195,57 @@ describe('reanudar sin cobrar: TAG (spec 036 M1, privada por TAG)', () => {
     expect((await e.api('caja.norte').post(`${V}/tags/${tag('10000003')}/estado`, { accion: 'reanudar', motivo: 'x' })).status).toBe(403);
   });
 
+  // Spec 039 (B): al anular, el pagado hasta nunca sube. Pagado a dic; el ticket 1 paga ene-feb de 2027 y el 2 mar-abr; se suspende en dic
+  // (P = abr) y se reanuda en dic por mes pagado (pierde lo adelantado: P' = dic). El `pagado_hasta_anterior` del ticket 2 (feb) ya no es cierto.
+  const adelantados = async () => {
+    await poner('10000003', '2026-12-01', null);
+    const titularId = e.ids.titulares.ana;
+    const t1 = await cobrar('caja.norte', { titularId, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', desde: '2027-01', meses: 2 }] }, 2 * MES);
+    const t2 = await cobrar('caja.norte', { titularId, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', desde: '2027-03', meses: 2 }] }, 2 * MES);
+    expect([t1.status, t2.status]).toEqual([201, 201]);
+    expect((await fila('10000003')).p).toBe('2027-04');
+    await db.query("UPDATE tags SET suspendido_desde = '2026-12-01' WHERE id = $1", [tag('10000003')]);
+    expect((await reanudar('caja.norte', '10000003')).status).toBe(200);
+    expect(await fila('10000003')).toEqual({ p: '2026-12', s: null, estado_admin: 'activo' });
+    return { t1: t1.body as { id: string; folio: number }, t2: t2.body as { id: string; folio: number } };
+  };
+  const regresaPagado = async (numero: string) => (await bitacora(numero, 'regresar_pagado_hasta')).length;
+
+  it('B1 y B3: reanudó en dic y se anula el ticket 2 (mar-abr): sigue en dic, la vista previa lo dice y no hay entrada `regresar_pagado_hasta`; anular el ticket 1 antes que el 2 es 409', async () => {
+    const { t1, t2 } = await adelantados();
+    const inverso = await anular('admin.demo', t1.id);
+    expect([inverso.status, inverso.body.codigo, inverso.body.detalles?.folioPosterior]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', t2.folio]);
+    const previa = await e.api('admin.demo').get(`${V}/tickets/${t2.id}/regresos`);
+    expect([previa.status, previa.body.regresos.map((r: { pagadoHasta: string | null }) => r.pagadoHasta)]).toEqual([200, ['2026-12']]);
+    const antes = await regresaPagado('10000003');
+    const r = await anular('admin.demo', t2.id);
+    expect([r.status, r.body.estado, r.body.regresos[0].pagadoHasta]).toEqual([201, 'aprobada', '2026-12']);
+    expect(await fila('10000003')).toEqual({ p: '2026-12', s: null, estado_admin: 'activo' });
+    expect(await regresaPagado('10000003')).toBe(antes);
+    // Luego el ticket 1: tampoco sube (su anterior era dic y el actual es dic).
+    expect((await anular('admin.demo', t1.id)).status).toBe(201);
+    expect(await fila('10000003')).toEqual({ p: '2026-12', s: null, estado_admin: 'activo' });
+  });
+
+  it('B4: tras reanudar en dic se cobra el ticket 3 (ene); anular el ticket 2 deja ene, no feb', async () => {
+    const { t2 } = await adelantados();
+    const t3 = await cobrar('caja.norte', { titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', desde: '2027-01', meses: 1 }] }, MES);
+    expect(t3.status).toBe(201);
+    expect((await anular('admin.demo', t2.id)).status).toBe(201);
+    expect(await fila('10000003')).toEqual({ p: '2027-01', s: null, estado_admin: 'activo' });
+  });
+
+  it('supervisor + TAG suspendido y cubierto + POST /tags/:id/estado (reanudar): exige motivo, deja `causa: mes_pagado` y pierde lo adelantado', async () => {
+    await poner('10000003', '2027-02-01', '2026-12-01');
+    const sinMotivo = await e.api('super.norte').post(`${V}/tags/${tag('10000003')}/estado`, { accion: 'reanudar' });
+    expect([sinMotivo.status, sinMotivo.body.codigo]).toEqual([422, 'MOTIVO_REQUERIDO']);
+    expect(await fila('10000003')).toEqual({ p: '2027-02', s: '2026-12', estado_admin: 'activo' });
+    const r = await e.api('super.norte').post(`${V}/tags/${tag('10000003')}/estado`, { accion: 'reanudar', motivo: 'Volvió' });
+    expect([r.status, r.body.pagadoHasta]).toEqual([200, '2026-12']);
+    expect(await fila('10000003')).toEqual({ p: '2026-12', s: null, estado_admin: 'activo' });
+    expect((await bitacora('10000003')).at(-1)).toEqual({ antes: { suspendidoDesde: '2026-12', pagadoHasta: '2027-02' }, despues: { suspendidoDesde: null, pagadoHasta: '2026-12', causa: 'mes_pagado' }, motivo: 'Volvió' });
+  });
+
   it('otro mes que S0 (suspendido en nov, hoy dic): sin `pagadoAlReanudar` y se cobra', async () => {
     // El mes que cambia con el diálogo abierto: la regla se recalcula con H en cada petición, no se congela en la ficha.
     await poner('10000003', '2026-12-01', '2026-11-01');
@@ -280,6 +331,29 @@ describe('reanudar sin cobrar: casa (spec 036 M1, privada por casa)', () => {
     }
     const otra = await e.api('caja.norte').post(`${V}/unidades/${casa}/reanudar`, { motivo: 'x' });
     expect([otra.status, otra.body.codigo]).toEqual([409, 'YA_REANUDADO']);
+  });
+
+  it('B2: la casa reanudó en dic tras pagar ene-feb y mar-abr; anular la cuota 2 deja la casa y sus TAGs en dic y la bitácora de la casa no registra un regreso que no hubo', async () => {
+    await poner('2026-12-01', null);
+    const cuota = (desde: string, n: string) =>
+      e.api('super.norte').post(`${V}/tickets`, { metodo: 'efectivo', titularId: e.ids.titulares.maria, renglones: [], cuotaCasa: { desde, meses: 2 }, totalEsperadoCentavos: 50000 }).set('Idempotency-Key', `mes-pagado-casa-${n}`);
+    const t1 = await cuota('2027-01', 'b2a');
+    const t2 = await cuota('2027-03', 'b2b');
+    expect([t1.status, t2.status]).toEqual([201, 201]);
+    expect(await unidad()).toEqual({ p: '2027-04', s: null });
+    await db.query("UPDATE unidades SET suspendida_desde = '2026-12-01' WHERE id = $1", [casa]);
+    await db.query("UPDATE tags SET suspendido_desde = '2026-12-01' WHERE id = ANY($1::uuid[])", [[e.ids.tags['norte:10000001'], e.ids.tags['norte:10000002']]]);
+    expect((await e.api('caja.norte').post(`${V}/unidades/${casa}/reanudar`, { motivo: 'Terminó la obra' })).status).toBe(200);
+    expect(await unidad()).toEqual({ p: '2026-12', s: null });
+    const regresos = async () => Number((await db.query("SELECT count(*) AS n FROM bitacora WHERE accion = 'regresar_pagado_hasta' AND entidad_id = ANY($1::text[])", [[casa, e.ids.tags['norte:10000001'], e.ids.tags['norte:10000002']]])).rows[0].n);
+    const antes = await regresos();
+    const previa = await e.api('admin.demo').get(`${V}/tickets/${t2.body.id}/regresos`);
+    expect([previa.body.regresoCasa.pagadoHasta, previa.body.regresos.map((r: { pagadoHasta: string }) => r.pagadoHasta)]).toEqual(['2026-12', ['2026-12', '2026-12']]);
+    const r = await e.api('admin.demo').post(`${V}/tickets/${t2.body.id}/solicitar-anulacion`, { motivo: 'Cobro por error' });
+    expect([r.status, r.body.estado, r.body.regresoCasa.pagadoHasta]).toEqual([201, 'aprobada', '2026-12']);
+    expect(await unidad()).toEqual({ p: '2026-12', s: null });
+    expect(await filas()).toEqual([{ numero: '10000001', p: '2026-12', s: null }, { numero: '10000002', p: '2026-12', s: null }]);
+    expect(await regresos()).toBe(antes);
   });
 
   it('con la casa cubierta, la propuesta ignora `reanudarCasa` y la cuota con `reanudar` es 422 REANUDAR_SIN_COBRAR sin escribir', async () => {
