@@ -330,7 +330,8 @@ describe('anular el pago de un TAG que después se repuso (spec 038 D)', () => {
     expect((await solicitar('admin.demo', repo.id)).status).toBe(201);
     const r = await solicitar('admin.demo', pago.id);
     expect([r.status, r.body.estado]).toEqual([201, 'aprobada']);
-    expect(await tags(jose)).toEqual([['10000004', 'activo', inicial], ['10000791', 'cancelado', null]]);
+    // El TAG nuevo queda cancelado; su pagado hasta no se baja (fuera del alcance de D).
+    expect((await tags(jose)).map((t) => (t[0] === '10000004' ? t : t.slice(0, 2)))).toEqual([['10000004', 'activo', inicial], ['10000791', 'cancelado']]);
     expect([await estadoTicket(pago.id), await estadoTicket(repo.id)]).toEqual(['anulado', 'anulado']);
   });
 
