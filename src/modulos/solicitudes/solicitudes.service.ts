@@ -353,7 +353,8 @@ export class SolicitudesService {
       // Una suspensión más nueva que el ticket (la casa ya volvió a suspenderse) manda: anular no la pisa, solo regresa el pagado hasta de antes de cobrar.
       const unidad = await this.m.findOneByOrFail(Unidad, { id: cuota.unidadId as string });
       const recuperaCasa = !!cuota.suspendidoDesdeAnterior && !unidad.suspendidaDesde;
-      const anterior = this.mesAnterior(cuota, recuperaCasa);
+      // Spec 039: si la cuota no devuelve la suspensión, anular nunca sube el pagado hasta de la casa (ni el de sus TAGs, que es el mismo valor).
+      const anterior = recuperaCasa ? this.mesAnterior(cuota, true) : this.sinSubir(this.mesAnterior(cuota, false), unidad.pagadoHasta);
       const suspendidoDesde = recuperaCasa ? normalizarMes(cuota.suspendidoDesdeAnterior as string) : null;
       regresoCasa = { unidadId: unidad.id, clave: unidad.clave, pagadoHasta: anterior, suspendidoDesde };
       for (const t of await tagsCubiertos(this.m, this.privadaId, [cuota.unidadId as string])) {
@@ -379,7 +380,7 @@ export class SolicitudesService {
       const recupera = marca && !cancelado && !tags.find((t) => t.id === tagId)?.suspendidoDesde;
       regresos.set(tagId, {
         tagId, numero: numero(tagId), efecto: 'regresa_pagado', estadoAdminNuevo: null,
-        pagadoHasta: recupera ? this.mesAnterior(marca, true) : l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null,
+        pagadoHasta: recupera ? this.mesAnterior(marca, true) : this.sinSubir(l.pagadoHastaAnterior ? normalizarMes(l.pagadoHastaAnterior) : null, tags.find((t) => t.id === tagId)?.pagadoHasta ?? null),
         suspendidoDesde: recupera ? normalizarMes(marca.suspendidoDesdeAnterior as string) : null,
       });
     }
@@ -405,6 +406,16 @@ export class SolicitudesService {
   private mesAnterior(r: TicketRenglon, recupera: boolean): string | null {
     const x = recupera ? r.pagadoHastaSuspendido : r.pagadoHastaAnterior;
     return x ? normalizarMes(x) : null;
+  }
+
+  /**
+   * Spec 039: el pagado hasta (AAAA-MM) que regresa al anular sin devolver la suspensión nunca sube: el menor entre el de antes de cobrar y el de hoy.
+   * Si el TAG o la casa se suspendió y reanudó en medio, perdió lo adelantado y el `pagado_hasta_anterior` del ticket ya no es cierto. Sin uno de los dos, no hay con qué comparar.
+   */
+  private sinSubir(anterior: string | null, actual: string | null): string | null {
+    if (!anterior || !actual) return anterior;
+    const hoy = normalizarMes(actual);
+    return hoy < anterior ? hoy : anterior;
   }
 
   /**
@@ -886,10 +897,10 @@ export class SolicitudesService {
           entidad: 'unidad', entidadId: regresoCasa.unidadId, privadaId: this.privadaId, accion: 'suspender',
           antes: { suspendidaDesde: mes(antesCasa.suspendidaDesde), pagadoHasta: mes(antesCasa.pagadoHasta) }, despues: { suspendidaDesde: regresoCasa.suspendidoDesde, pagadoHasta: regresoCasa.pagadoHasta }, motivo: motivoTag, ...quien,
         });
-      } else {
+      } else if (mes(antesCasa.pagadoHasta) !== regresoCasa.pagadoHasta) {
         await this.bitacora.registrar({
           entidad: 'unidad', entidadId: regresoCasa.unidadId, privadaId: this.privadaId, accion: 'regresar_pagado_hasta',
-          antes: { pagadoHasta: mes(cuota.hastaMes) }, despues: { pagadoHasta: regresoCasa.pagadoHasta }, motivo: sol.motivo, ...quien,
+          antes: { pagadoHasta: mes(antesCasa.pagadoHasta) }, despues: { pagadoHasta: regresoCasa.pagadoHasta }, motivo: sol.motivo, ...quien,
         });
       }
     }

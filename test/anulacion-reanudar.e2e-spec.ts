@@ -95,6 +95,19 @@ describe('anular un ticket que reactivó: TAG (spec 036 T3)', () => {
     expect((await bitacora(tag('10000003'), 'suspender')).at(-1)?.despues).toEqual({ suspendidoDesde: '2026-11', pagadoHasta: '2027-02' });
   });
 
+  // Spec 039 (B5 y B6): el pagado hasta no sube al anular, pero lo que sí es adelanto sigue regresando (feb).
+  it.each([['sin suspensión en medio (B6)', false], ['anulando estando suspendido, sin reanudar (B5)', true]])('pagado dic, ticket 1 ene-feb y ticket 2 mar-abr, %s: anular el 2 regresa a feb y conserva la suspensión', async (_n, suspende) => {
+    await estado('10000003', '2026-12-01', null);
+    const paga = (desde: string) => cobrar('caja.norte', { titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', desde, meses: 2 }] }, 2 * MES);
+    expect((await paga('2027-01')).status).toBe(201);
+    const t2 = await paga('2027-03');
+    expect(t2.status).toBe(201);
+    if (suspende) await db.query("UPDATE tags SET suspendido_desde = '2026-12-01' WHERE id = $1", [tag('10000003')]);
+    const r = await anular('admin.demo', t2.body.id);
+    expect([r.status, r.body.regresos[0].pagadoHasta]).toEqual([201, '2027-02']);
+    expect(await fila('10000003')).toEqual({ p: '2027-02', s: suspende ? '2026-12' : null, estado_admin: 'activo' });
+  });
+
   it('un TAG cancelado después del cobro sigue cancelado: sin S0 y con pagado hasta el mes anterior al que cobró el ticket', async () => {
     await estado('10000004', '2026-07-01', '2026-10-01');
     const t = await reanudarTag('10000004', e.ids.titulares.jose, '2026-10', 3);
