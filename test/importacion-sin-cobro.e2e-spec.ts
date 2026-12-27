@@ -71,7 +71,7 @@ describe('importación sin cobro: personal especial y visitas (REQ-54, REQ-109)'
     const previa = await importar(datos);
     expect(previaDe(previa)).toEqual({ 66000001: ['nueva', 'OK'], 66000002: ['nueva', 'OK'], 66000003: ['nueva', 'SIN_PAGO'] });
     expect(previa.advertencias).toEqual([]);
-    const alta = await e.api('super.norte').post(`${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial En Caja Demo', tags: [{ numero: '66000009' }] });
+    const alta = await e.api('super.norte').post(`${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial En Caja Demo', celular: '8710000143', dependenciaMotivo: 'Vigilancia Demo', tags: [{ numero: '66000009' }] });
     expect(alta.status).toBe(201);
     const t = await enBase(['66000001', '66000002', '66000003', '66000009']);
     expect(t).toEqual({ 66000001: [true, null, null], 66000002: [true, null, null], 66000003: [false, null, null], 66000009: [true, null, null] });
