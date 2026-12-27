@@ -129,6 +129,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
     }
     const todas = await lista(`privada=todas&desde=${x.lunes}&hasta=${x.hoy}`);
     expect([todas.totalCentavos, todas.totalesPorPrivada.find((p: { privadaId: string }) => p.privadaId === x.norte)]).toEqual([64_000, expect.objectContaining({ tickets: 3, totalCentavos: 64_000 })]);
+    expect(todas.totalesPorPrivada.reduce((n: number, p: { tickets: number }) => n + p.tickets, 0)).toBe(todas.cantidad);
     // Un anulado de antes de la 043 no cuenta, como en el corte.
     await x.db.query('UPDATE tickets SET conserva_cobro = false WHERE id = $1', [t120.id]);
     expect(await lista(`desde=${x.lunes}&hasta=${x.lunes}`)).toMatchObject({ totalCentavos: 10_000, items: expect.arrayContaining([expect.objectContaining({ folio: t120.folio, entroCentavos: 0 })]) });

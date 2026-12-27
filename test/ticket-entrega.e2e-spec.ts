@@ -30,7 +30,7 @@ describe('ticket de entrega (spec 042)', () => {
     const r = e.api(u).post(`${V}/titulares`, cuerpo);
     return key ? r.set('Idempotency-Key', key) : r;
   };
-  const especial = (nombre: string, ...numeros: string[]) => ({ tipo: 'personal_especial', nombre, dependenciaMotivo: 'Vigilancia Demo', tags: numeros.map((numero) => ({ numero })) });
+  const especial = (nombre: string, ...numeros: string[]) => ({ tipo: 'personal_especial', nombre, celular: '8710000299', dependenciaMotivo: 'Vigilancia Demo', tags: numeros.map((numero) => ({ numero })) });
   const previa = (u: string, borrador: object) => e.api(u).post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', renglones: [], ...borrador });
   const enviar = (u: string, borrador: object, total: number, key = `ent-${++llave}`) => e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', renglones: [], totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', key);
   const emitir = async (u: string, borrador: object, total: number): Promise<Ticket> => {
@@ -78,7 +78,7 @@ describe('ticket de entrega (spec 042)', () => {
   it('sin TAG no hay ticket; con dos TAGs, uno solo con los dos', async () => {
     const sin = await alta('super.norte', especial('Sin Tag'));
     expect([sin.status, sin.body.ultimosTickets]).toEqual([201, []]);
-    const dos = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita De Dos', tags: [{ numero: '10000203' }, { numero: '10000204' }] });
+    const dos = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita De Dos', celular: '8710000299', tags: [{ numero: '10000203' }, { numero: '10000204' }] });
     expect(dos.body.ultimosTickets).toHaveLength(1);
     const t = await detalle(dos.body.ultimosTickets[0].id);
     expect([lineas(t), t.entrega]).toEqual([[['nuevo_tag', 2, 0, 0]], { tipo: 'visita_programada', leyenda: 'Visita programada, sin cobro', deTag: true }]);
@@ -86,7 +86,7 @@ describe('ticket de entrega (spec 042)', () => {
 
   it('un cajero no da de alta ni entrega a un especial: 403 en el alta, en el TAG adicional, en la vista previa y en el ticket, sin gastar folio', async () => {
     const antes = await foto();
-    const nuevo = { alta: { titular: { tipo: 'personal_especial', nombre: 'No Pasa' }, tags: [{ numero: '10000205' }] } };
+    const nuevo = { alta: { titular: { tipo: 'personal_especial', nombre: 'No Pasa', celular: '8710000299', dependenciaMotivo: 'Vigilancia Demo' }, tags: [{ numero: '10000205' }] } };
     const adicional = { titularId: pedro(), alta: { tags: [{ numero: '10000205' }] } };
     for (const r of [await alta('caja.norte', especial('No Pasa', '10000205')), await e.api('caja.norte').post(`${V}/titulares/${pedro()}/tags`, { numero: '10000205' }), await previa('caja.norte', nuevo), await enviar('caja.norte', nuevo, 0), await previa('caja.norte', adicional), await enviar('caja.norte', adicional, 0)]) {
       expect([r.status, r.body.codigo]).toEqual([403, 'SIN_PERMISO']);
@@ -113,6 +113,9 @@ describe('ticket de entrega (spec 042)', () => {
   it('a un especial con TAG se le vende después un porta TAG, también un cajero: no es entrega, y sin nada agregado no hay ticket', async () => {
     const t = await emitir('caja.norte', { titularId: pedro(), extras: { portaTag: 2 } }, 6000);
     expect(t.entrega).toEqual({ tipo: 'personal_especial', leyenda: 'Personal especial, sin mensualidad', deTag: false });
+    // Un porta TAG suelto no lleva TAGs: ni «recibe 0» ni, a quien sí paga, «paga 0».
+    const deAna = await enviar('caja.norte', { titularId: e.ids.titulares.ana, extras: { portaTag: 1 } }, 3000);
+    for (const id of [t.id, deAna.body.id]) expect(textoPdf(await pdf(id))).not.toMatch(/TAGs que|Tarjetas que/);
     const vacio = await previa('caja.norte', { titularId: pedro() });
     expect([vacio.status, vacio.body.codigo]).toEqual([422, 'TOTAL_NO_POSITIVO']);
     expect((await enviar('caja.norte', { titularId: pedro() }, 0)).body.codigo).toBe('TOTAL_NO_POSITIVO');
@@ -120,19 +123,48 @@ describe('ticket de entrega (spec 042)', () => {
     await db.query("UPDATE privadas SET metodos_pago_activos = '{tarjeta}', metodo_pago_omision = 'tarjeta' WHERE id = $1", [e.ids.privadas.norte]);
     try {
       expect((await previa('caja.norte', { titularId: pedro(), extras: { portaTag: 1 } })).body.codigo).toBe('METODO_INACTIVO');
-      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Efectivo', tags: [{ numero: '10000211' }] })).status).toBe(201);
+      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Efectivo', celular: '8710000299', tags: [{ numero: '10000211' }] })).status).toBe(201);
     } finally {
       await db.query("UPDATE privadas SET metodos_pago_activos = '{efectivo,tarjeta,transferencia}', metodo_pago_omision = 'efectivo' WHERE id = $1", [e.ids.privadas.norte]);
     }
   });
 
-  it('la reposición de un especial se cobra como a todos (003, AC-81), con su leyenda; entregarle otro TAG en lugar del que canceló va en $0', async () => {
+  it('reposición de un especial o una visita: en $0 con su leyenda y su impreso, o cobrada si la caja lo marca; el anterior queda cancelado; un residente la paga siempre', async () => {
+    const estadoDe = async (id: string) => (await db.query('SELECT estado_admin AS e, motivo_estado AS m FROM tags WHERE id = $1', [id])).rows[0];
+    const idDe = async (numero: string) => (await db.query('SELECT id FROM tags WHERE numero = $1 AND privada_id = $2', [numero, e.ids.privadas.norte])).rows[0].id as string;
     const viejo = e.ids.tags['norte:10000050'];
-    const uno = await emitir('caja.norte', { titularId: pedro(), extras: { reposicion: [{ tagAnteriorId: viejo, numeroNuevo: '10000212' }] } }, 15_000);
-    expect([lineas(uno), uno.entrega]).toEqual([[['reposicion', 1, 15_000, 15_000]], { tipo: 'personal_especial', leyenda: 'Personal especial, sin mensualidad', deTag: true }]);
-    const nuevo = (await db.query("SELECT id FROM tags WHERE numero = '10000212'")).rows[0].id as string;
-    expect((await e.api('super.norte').post(`${V}/tags/${nuevo}/estado`, { accion: 'cancelar', motivo: 'se perdió' })).status).toBe(200);
-    expect((await emitir('super.norte', { titularId: pedro(), alta: { tags: [{ numero: '10000213' }] } }, 0)).entrega).toEqual(SIN_COBRO);
+    // En $0, la de un especial es de supervisor y administrador, como su alta; un cajero la hace si la cobra.
+    const enCero = { titularId: pedro(), extras: { reposicion: [{ tagAnteriorId: viejo, numeroNuevo: '10000212' }] } };
+    const antes = await foto();
+    for (const r of [await previa('caja.norte', enCero), await enviar('caja.norte', enCero, 0)]) expect([r.status, r.body.codigo]).toEqual([403, 'SIN_PERMISO']);
+    expect(await foto()).toEqual(antes);
+    const uno = await emitir('super.norte', enCero, 0);
+    expect([lineas(uno), uno.entrega]).toEqual([[['reposicion', 1, 0, 0]], SIN_COBRO]);
+    expect(await estadoDe(viejo)).toEqual({ e: 'cancelado', m: 'reposición' });
+    const impreso = textoPdf(await pdf(uno.id));
+    for (const t of ['ENTREGA DE TAG', 'Personal especial, sin cobro', 'Reposición$0.00', 'Tarjetas que recibe10000212']) expect([t, impreso.includes(t)]).toEqual([t, true]);
+    const nuevo = await idDe('10000212');
+    const dos = await emitir('caja.norte', { titularId: pedro(), extras: { reposicion: [{ tagAnteriorId: nuevo, numeroNuevo: '10000213', cobrar: true }] } }, 15_000);
+    expect([lineas(dos), dos.entrega?.leyenda]).toEqual([[['reposicion', 1, 15_000, 15_000]], 'Personal especial, sin mensualidad']);
+    expect((await estadoDe(nuevo)).e).toBe('cancelado');
+    // Una reposición en $0 se anula sin hablar de dinero, y el TAG anterior regresa.
+    const tres = await emitir('super.norte', { titularId: pedro(), extras: { reposicion: [{ tagAnteriorId: await idDe('10000213'), numeroNuevo: '10000216' }] } }, 0);
+    const anulada = await e.api('admin.demo').post(`${V}/tickets/${tres.id}/solicitar-anulacion`, { motivo: 'era otro' });
+    expect([anulada.body.estado, anulada.body.regresos.map((x: { numero: string; efecto: string }) => [x.numero, x.efecto])]).toEqual(['aprobada', [['10000213', 'vuelve_a_estado'], ['10000216', 'se_cancela']]]);
+    expect([(await estadoDe(await idDe('10000213'))).e, (await estadoDe(await idDe('10000216'))).e]).toEqual(['activo', 'cancelado']);
+    // Una visita, con los tres roles; en $0 y con un porta TAG cobrado.
+    const visita = await emitir('caja.norte', { titularId: e.ids.titulares.visita, extras: { portaTag: 1, reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000040'], numeroNuevo: '10000215' }] } }, 3000);
+    expect([lineas(visita), visita.entrega?.leyenda]).toEqual([[['reposicion', 1, 0, 0], ['porta_tag', 1, 3000, 3000]], 'Visita programada, sin mensualidad']);
+    // Anularla regresa el TAG anterior.
+    expect((await e.api('admin.demo').post(`${V}/tickets/${visita.id}/solicitar-anulacion`, { motivo: 'x', devolucion: { montoCentavos: 3000, metodo: 'efectivo' } })).body.estado).toBe('aprobada');
+    expect((await estadoDe(e.ids.tags['norte:10000040'])).e).toBe('activo');
+    // A los demás se les cobra, digan lo que digan.
+    for (const cobrar of [undefined, false, true]) {
+      const deAna = await previa('caja.norte', { titularId: e.ids.titulares.ana, extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000003'], numeroNuevo: '10000214', ...(cobrar === undefined ? {} : { cobrar }) }] } });
+      expect([cobrar, deAna.body.totalCentavos, deAna.body.entrega]).toEqual([cobrar, 15_000, undefined]);
+    }
+    const gratis = await enviar('caja.norte', { titularId: e.ids.titulares.ana, extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000003'], numeroNuevo: '10000214', cobrar: false }] } }, 0);
+    expect([gratis.status, gratis.body.codigo]).toEqual([409, 'TOTAL_CAMBIO']);
   });
 
   it('ningún otro tipo logra $0: sin cobrar el plástico es 400, con descuento 422, y la base lo rechaza', async () => {
@@ -175,7 +207,7 @@ describe('ticket de entrega (spec 042)', () => {
     expect([ok.status, ok.body.devolucionPedida, ok.body.devolucionAprobada]).toEqual([200, null, null]);
     const d = await detalle(t.id);
     expect(d).toMatchObject({ estado: 'anulado', devolucion: null, saldoSinDevolver: null, plazoCobrarDeNuevo: { vencido: false }, tagsReutilizables: [expect.objectContaining({ numero: '10000230', origen: 'nuevo' })] });
-    expect((await db.query('SELECT count(*)::int AS n FROM devoluciones_ticket')).rows[0].n).toBe(0);
+    expect((await db.query('SELECT count(*)::int AS n FROM devoluciones_ticket WHERE ticket_id = $1', [t.id])).rows[0].n).toBe(0);
 
     const dos = await emitir('super.norte', { titularId: pedro(), alta: { tags: [{ numero: '10000230' }] }, extras: { portaTag: 1 }, sustituyeTicketId: t.id }, 3000);
     expect(await detalle(dos.id)).toMatchObject({ sustituyeA: { folio: t.folio }, saldoAFavorCentavos: 0, porCobrarCentavos: 3000 });
@@ -204,6 +236,20 @@ describe('ticket de entrega (spec 042)', () => {
     expect((await detalle(enCero)).entrega).toEqual(SIN_COBRO);
   });
 
+  it('una entrega en $0 no impide corregir los precios del día; un cobro sí. La misma llave en el alta y en otro TAG no se confunde', async () => {
+    const { id, vigenteDesde, ...precios } = (await e.api('admin.demo').get(`${V}/tarifas/vigente`)).body;
+    expect(id && vigenteDesde).toBeTruthy();
+    const corregir = (portaTag: number) => e.api('admin.demo').post(`${V}/tarifas`, { ...precios, portaTag });
+    expect((await corregir(3500)).status).toBe(201); // una versión de hoy
+    const a = await alta('super.norte', especial('Misma Llave', '10000260'), 'ent-misma');
+    const b = await e.api('super.norte').post(`${V}/titulares/${a.body.id}/tags`, { numero: '10000261' }).set('Idempotency-Key', 'ent-misma');
+    expect([b.status, b.body.tags.map((t: { numero: string }) => t.numero), b.body.ultimosTickets.length]).toEqual([201, ['10000260', '10000261'], 2]);
+    expect((await corregir(3000)).status).toBe(201);
+    await emitir('caja.norte', { titularId: pedro(), extras: { portaTag: 1 } }, 3000);
+    const r = await corregir(3500);
+    expect([r.status, r.body.codigo]).toEqual([409, 'TARIFA_EN_USO']);
+  });
+
   it('con precio mensual para el especial deja de ser entrega; las visitas siguen; sin tarifa vigente el alta con TAG dice qué falta', async () => {
     const { id, vigenteDesde, ...precios } = (await e.api('admin.demo').get(`${V}/tarifas/vigente`)).body;
     expect(id && vigenteDesde).toBeTruthy();
@@ -212,15 +258,15 @@ describe('ticket de entrega (spec 042)', () => {
       const r = await previa('super.norte', { titularId: pedro(), alta: { tags: [{ numero: '10000250' }] } });
       expect([r.status, r.body.codigo]).toEqual([400, 'TAG_NUEVO_SIN_NUMERO']);
       expect((await alta('super.norte', especial('Con Precio', '10000251'))).body).toMatchObject({ ultimosTickets: [], tags: [{ estadoCobranza: 'SIN_PAGO' }] }); // como siempre
-      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita Igual', tags: [{ numero: '10000252' }] })).body.ultimosTickets).toHaveLength(1);
+      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita Igual', celular: '8710000299', tags: [{ numero: '10000252' }] })).body.ultimosTickets).toHaveLength(1);
     } finally {
       await db.query('UPDATE tarifas SET mensual_personal_especial = $2 WHERE privada_id = $1', [e.ids.privadas.norte, precios.mensualPersonalEspecial]);
     }
     await db.query("UPDATE tarifas SET vigente_desde = vigente_desde + interval '50 years' WHERE privada_id = $1", [e.ids.privadas.norte]);
     try {
-      const r = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa', tags: [{ numero: '10000253' }] });
+      const r = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa', celular: '8710000299', tags: [{ numero: '10000253' }] });
       expect([r.status, r.body.codigo]).toEqual([422, 'SIN_TARIFA']);
-      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa' })).status).toBe(201);
+      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa', celular: '8710000299' })).status).toBe(201);
     } finally {
       await db.query("UPDATE tarifas SET vigente_desde = vigente_desde - interval '50 years' WHERE privada_id = $1", [e.ids.privadas.norte]);
     }
@@ -265,13 +311,15 @@ describe('las entregas en $0 no son dinero (spec 042)', () => {
     await x.cobrar(540);
     await x.cobrar(100, 'tarjeta');
     const entregar = async (numero: string) => {
-      const r = await x.e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Visita ${numero}`, tags: [{ numero }] });
+      const r = await x.e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Visita ${numero}`, celular: '8710000299', tags: [{ numero }] });
       expect(r.status).toBe(201);
       return r.body.ultimosTickets[0] as { id: string; folio: number };
     };
     const lista = async () => {
       const l = (await x.e.api('admin.demo').get(`${V}/tickets?privada=todas&desde=${x.hoy}&hasta=${x.hoy}`)).body;
-      return [l.totalCentavos, l.totalesPorPrivada];
+      const norte = l.totalesPorPrivada.find((p: { privadaId: string }) => p.privadaId === x.norte);
+      expect(l.totalesPorPrivada.reduce((n: number, p: { tickets: number }) => n + p.tickets, 0)).toBe(l.cantidad);
+      return [l.totalCentavos, norte.totalCentavos, norte.tickets - l.items.filter((f: { totalCentavos: number }) => f.totalCentavos === 0).length];
     };
     const sinIngresos = (r: Record<string, unknown>) => ({ ...r, ingresosDelDia: null, ajustes: null });
     const [corte, reporte, tickets] = [await x.corte(x.hoy), await x.reporte(x.hoy), await lista()];

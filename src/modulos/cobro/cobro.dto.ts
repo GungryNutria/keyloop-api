@@ -57,6 +57,12 @@ export class RenglonBorradorDto {
 export class ReposicionDto {
   @IsUUID() tagAnteriorId!: string;
   @IsString() numeroNuevo!: string;
+  /**
+   * Spec 042: solo cuenta en quien no paga mensualidad (visita, personal especial): su reposición va en $0 salvo que aquí venga `true` (sustituye al
+   * AC-81 de la 003). En $0, la de un personal especial solo la hacen supervisor y administrador (403 `SIN_PERMISO`). A los demás siempre se les
+   * cobra, venga lo que venga.
+   */
+  @IsOptional() @IsBoolean() cobrar?: boolean;
 }
 
 export class ExtrasDto {
@@ -484,7 +490,7 @@ export class TicketFilaDto {
 export class TotalPrivadaDto {
   privadaId!: string;
   nombre!: string;
-  /** Los que cuentan dinero: vigentes y anulados que conservan su cobro (spec 043). */
+  /** Todos los del filtro, como `cantidad`: también los anulados y las entregas en $0, que no suman dinero. */
   tickets!: number;
   /** Suma de `entroCentavos`. */
   totalCentavos!: number;

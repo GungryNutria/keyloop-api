@@ -273,7 +273,7 @@ export class TicketsService {
 
     // Spec 043: el mismo dinero que el corte y el reporte (`CUENTA`, `ENTRO`); cada fila lleva lo suyo y suman el total.
     const [filas, cantidad] = await filtros.clone().orderBy('t.creadoEn', 'DESC').addOrderBy('t.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getManyAndCount();
-    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().andWhere(CUENTA('t.')).select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect(`coalesce(sum(${ENTRO('t.')}), 0)`, 'total').groupBy('t.privadaId').getRawMany();
+    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect(`coalesce(sum(${ENTRO('t.')}) FILTER (WHERE ${CUENTA('t.')}), 0)`, 'total').groupBy('t.privadaId').getRawMany();
 
     const titulares = filas.length ? await this.m.find(Titular, { where: { id: In(filas.map((f) => f.titularId)) } }) : [];
     const idsCajeros = [...new Set(filas.map((f) => f.cajeroId).filter((x): x is string => x !== null))];

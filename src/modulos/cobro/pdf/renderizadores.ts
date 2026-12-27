@@ -152,7 +152,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
 
   // 4 y 5. Método, TAGs, anualidad, periodo (o ciclo)
   if (t.metodo !== null) campo('Método de pago', t.metodo);
-  campo(`TAGs que ${t.verbo}`, String(t.numeroDeTags));
+  if (t.numeroDeTags > 0) campo(`TAGs que ${t.verbo}`, String(t.numeroDeTags)); // un porta tag suelto no lleva TAGs
   if (t.anualidad !== null) {
     const h = Math.max(p.casilla, alto('Anualidad', p.texto, false, wEtiqueta));
     fuente(false, p.texto).text('Anualidad', x, y + (h - alto('Anualidad', p.texto, false, wEtiqueta)) / 2, { width: wEtiqueta });
