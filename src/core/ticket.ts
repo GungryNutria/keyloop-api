@@ -67,6 +67,8 @@ export interface Extra {
    * se junta con el suelto en un solo renglón.
    */
   deTagNuevo?: boolean;
+  /** Spec 042: solo en `nuevo_tag` y `reposicion` de una entrega: el plástico que no se cobra va en su renglón, en $0. */
+  sinCobro?: boolean;
 }
 
 /**
@@ -87,6 +89,8 @@ export interface BorradorTicket {
   /** Solo positivo (REQ-62); con motivo obligatorio. */
   ajuste?: { centavos: Centavos; motivo?: string };
   descuento?: DescuentoLibre;
+  /** Spec 042: el titular no paga mensualidad (`entregaDe`): entregarle un TAG puede valer $0. */
+  entrega?: boolean;
 }
 
 export interface ContextoCobro {
@@ -412,7 +416,7 @@ function montoDescuento(d: DescuentoLibre | undefined, lineasTag: RenglonCalcula
 export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): TicketCalculado {
   const { tarifa } = ctx;
   const extras = borrador.extras ?? [];
-  verificarMetodoActivo(borrador.metodo, ctx.metodosActivos);
+  if (!borrador.entrega) verificarMetodoActivo(borrador.metodo, ctx.metodosActivos);
 
   if (new Set(borrador.renglones.map((r) => r.tag.titularId)).size > 1) {
     throw new ErrorNegocio('TITULARES_DISTINTOS', 'Un ticket es de un solo titular.');
@@ -428,7 +432,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
       throw new ErrorNegocio('ESQUEMA_INVALIDO', 'La cantidad de un concepto debe ser un entero de 1 o más.');
     }
   }
-  const lineasExtra: RenglonCalculado[] = extras.flatMap((e) => (e.tipo === 'porta_tag' ? [] : [lineaExtra(e, precioExtra(tarifa, e.tipo), e.cantidad)]));
+  const lineasExtra: RenglonCalculado[] = extras.flatMap((e) => (e.tipo === 'porta_tag' ? [] : [lineaExtra(e, e.sinCobro && borrador.entrega ? 0 : precioExtra(tarifa, e.tipo), e.cantidad)]));
   lineasExtra.push(...lineasPortaTag(extras, tarifa.portaTag, ctx.portaTagGratis));
 
   const ajuste = borrador.ajuste?.centavos ?? 0;
@@ -449,7 +453,10 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
   const baseIva = subtotal + extrasTotal;
   const iva = borrador.requiereFactura ? ivaCentavos(baseIva, tarifa.ivaBp) : 0;
   const total = baseIva + iva;
-  if (total <= 0) throw new ErrorNegocio('TOTAL_NO_POSITIVO', 'El total del ticket debe ser mayor a cero.');
+  // Spec 042: solo la entrega de un TAG a quien no paga mensualidad puede valer $0, y sin meses: un renglón de servicio en $0 los regalaría.
+  const entregaEnCero = borrador.entrega === true && borrador.renglones.length === 0 && !borrador.cuota && extras.some((e) => e.sinCobro);
+  if (total < 0 || (total === 0 && !entregaEnCero)) throw new ErrorNegocio('TOTAL_NO_POSITIVO', 'El total del ticket debe ser mayor a cero.');
+  if (borrador.entrega && total > 0) verificarMetodoActivo(borrador.metodo, ctx.metodosActivos); // en $0 no hay método que revisar
 
   const estadoTras = (pagadoHasta: Mes): EstadoCobranza =>
     estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });

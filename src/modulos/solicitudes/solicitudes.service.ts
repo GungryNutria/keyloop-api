@@ -108,8 +108,13 @@ export class SolicitudesService {
     }
   }
 
-  /** Spec 043: lo que se devuelve al anular, ya validado contra el total; nulo en un pago en línea (Openpay devuelve todo). */
+  /** Spec 043: lo que se devuelve al anular, ya validado contra el total; nulo en un pago en línea (Openpay devuelve todo) y en una entrega en $0 (spec 042). */
   private devolucionDe(ticket: Ticket, d: DevolucionDto | undefined): Devolucion | null {
+    // No entró dinero: no hay qué decidir ni saldo que conservar. Si aun así piden devolver algo, es 422 `DEVOLUCION_EXCEDE`.
+    if (ticket.metodo !== 'en_linea' && ticket.totalCentavos === 0) {
+      if (d) decidirDevolucion(0, d);
+      return null;
+    }
     if (ticket.metodo !== 'en_linea') return decidirDevolucion(ticket.totalCentavos, d);
     if (d) throw new ErrorApi(422, 'DEVOLUCION_NO_APLICA', 'Un pago en línea se devuelve completo por Openpay: no se elige la devolución.');
     return null;

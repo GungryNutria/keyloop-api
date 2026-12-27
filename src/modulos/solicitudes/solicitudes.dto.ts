@@ -25,7 +25,7 @@ export class DevolucionVistaDto {
  */
 export class SolicitarAnulacionDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
-  /** Obligatoria, salvo en un pago en línea (lo devuelve Openpay completo: mandarla es 422 `DEVOLUCION_NO_APLICA`). */
+  /** Obligatoria, salvo en un pago en línea (lo devuelve Openpay completo: mandarla es 422 `DEVOLUCION_NO_APLICA`) y en una entrega en $0 (spec 042: no hay qué devolver). */
   @IsOptional() @ValidateNested() @Type(() => DevolucionDto) devolucion?: DevolucionDto;
 }
 

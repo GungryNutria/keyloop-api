@@ -10,6 +10,7 @@ import { cubiertoPorCasa, ModalidadCobro, verificarCuotaInicial } from '../../co
 import { ErrorNegocio } from '../../core/errores';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
+import { entregaDe, type EntregaTipo, leyendaEntrega } from '../../core/entrega';
 import { sinCobroDeTipo } from '../../core/precios';
 import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, reanudaAlCobrar, type ReanudaAlCobrar, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
@@ -155,6 +156,8 @@ interface Resuelto {
   sustituido: Ticket | null;
   /** Spec 043: lo que quedó sin devolver de `sustituido` y hasta cuándo se puede usar; nulo sin él. */
   saldo: { centavos: number; venceEn: Date | null } | null;
+  /** Spec 042: el titular no paga mensualidad: su tipo, que se congela en el ticket. */
+  entrega: EntregaTipo | null;
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -394,7 +397,7 @@ export class CobroService {
     });
   }
 
-  private async resolver(d: BorradorACobrar, real: boolean, llave?: string): Promise<Resuelto> {
+  private async resolver(d: BorradorACobrar, real: boolean, llave?: string, llaveTitular: string | null = null): Promise<Resuelto> {
     // Spec 036 (T1): solo el ticket de la caja compara `desde` (el borrador congelado del pago en línea y la vista previa no).
     const caja = real && d.metodo !== 'en_linea';
     if (d.requiereFactura) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Las facturas llegan en una fase posterior.');
@@ -408,12 +411,6 @@ export class CobroService {
     const alta = d.alta ?? { tags: [], vehiculos: [] };
     const reposDto = d.extras?.reposicion ?? [];
 
-    // REQ-24: cada TAG nuevo que se cobra lleva su número. A un titular existente se le cobran tantos como TAGs agregue;
-    // en un alta de titular nuevo, a lo más los que trae el alta.
-    const cobradosNuevos = d.extras?.nuevoTag ?? 0;
-    if (d.titularId ? cobradosNuevos !== alta.tags.length : cobradosNuevos > alta.tags.length) {
-      throw new ErrorApi(400, 'TAG_NUEVO_SIN_NUMERO', 'Cada TAG nuevo necesita su número.', { campos: [{ campo: 'extras.nuevoTag', codigo: 'requerido', mensaje: 'Cada TAG nuevo necesita su número.' }] });
-    }
     // Spec 033 (D-1): un porta TAG de TAG nuevo por cada TAG que da de alta el ticket, no más; una reposición no es un alta. Decide el
     // servidor, con la promo o sin ella: el campo no abre un porta TAG sin cobro a quien no vende TAGs nuevos.
     if ((d.extras?.portaTagNuevo ?? 0) > alta.tags.length) {
@@ -446,6 +443,16 @@ export class CobroService {
     const consultaTitular = this.m.createQueryBuilder(Titular, 't').where('t.id = :id AND t.privadaId = :p', { id: d.titularId, p: this.privadaId });
     const existente = d.titularId ? await (this.bloquea ? consultaTitular.setLock('pessimistic_read') : consultaTitular).getOne() : null;
     if (d.titularId && !existente) throw NO_ENCONTRADO();
+    // Spec 042: a quien no paga mensualidad el TAG se le entrega en $0, salvo lo que la caja decida cobrarle. Decide su tipo, ya bloqueado.
+    const entrega = d.metodo === 'en_linea' ? null : entregaDe((existente?.tipo ?? d.alta?.titular?.tipo) as TipoTitular, ctx.tarifa);
+    // REQ-24: cada TAG nuevo que se cobra lleva su número. A un titular existente se le cobran tantos como TAGs agregue;
+    // en un alta de titular nuevo (y en una entrega), a lo más los que trae el alta.
+    const cobradosNuevos = d.extras?.nuevoTag ?? 0;
+    if (d.titularId && !entrega ? cobradosNuevos !== alta.tags.length : cobradosNuevos > alta.tags.length) {
+      throw new ErrorApi(400, 'TAG_NUEVO_SIN_NUMERO', 'Cada TAG nuevo necesita su número.', { campos: [{ campo: 'extras.nuevoTag', codigo: 'requerido', mensaje: 'Cada TAG nuevo necesita su número.' }] });
+    }
+    // Quién puede dar de alta a un especial no cambia: la vista previa ya lo dice, antes de llegar al ticket.
+    if (!real && entrega && (d.alta?.titular || alta.tags.length > 0)) await this.titulares.verificarPuedeDarDeAlta(entrega);
     // Spec 008 (R-7): en cobro por casa, la casa del titular (FOR NO KEY UPDATE) y sus TAGs cubiertos (ORDER BY id) van entre el titular y
     // los TAGs del borrador. Dos titulares de la misma casa se serializan en la casa: ninguno espeja sobre un pago que no vio.
     const titularCasa = existente ?? { tipo: d.alta?.titular?.tipo ?? '', estado: 'activo', unidadId: d.alta?.titular?.unidadId ?? null };
@@ -494,7 +501,7 @@ export class CobroService {
       const nuevo = { ...d.alta.titular, vehiculos: alta.vehiculos ?? [], tags: alta.tags } as CrearTitularDto;
       tipoTitular = nuevo.tipo;
       if (real) {
-        const creado = await this.titulares.crearInterno(nuevo, true);
+        const creado = await this.titulares.crearInterno(nuevo, true, llaveTitular);
         titularId = creado.id;
         altaIds = creado.tagIds;
       } else {
@@ -611,7 +618,8 @@ export class CobroService {
 
     // 5. Extras, reposiciones, descuento libre y ajuste.
     const extras: Extra[] = [];
-    if (d.extras?.nuevoTag) extras.push({ tipo: 'nuevo_tag', cantidad: d.extras.nuevoTag });
+    if (cobradosNuevos > 0) extras.push({ tipo: 'nuevo_tag', cantidad: cobradosNuevos });
+    if (entrega && alta.tags.length > cobradosNuevos) extras.push({ tipo: 'nuevo_tag', cantidad: alta.tags.length - cobradosNuevos, sinCobro: true });
     const reposiciones: Reposicion[] = [];
     for (const [i, r] of reposDto.entries()) {
       const anterior = existentes.find((t) => t.id === r.tagAnteriorId) as Tag;
@@ -621,7 +629,7 @@ export class CobroService {
       }
       if (anterior.titularId !== (titularId ?? anterior.titularId)) throw new ErrorApi(422, 'TITULARES_DISTINTOS', 'Un ticket es de un solo titular.');
       reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
-      extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
+      extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id, ...(entrega && !r.cobrar ? { sinCobro: true } : {}) });
     }
     if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)), reutiliza);
     // Spec 033: los dos van como extras `porta_tag`; el núcleo decide con la promo vigente cuál sale en $0 y cuál se cobra.
@@ -636,14 +644,16 @@ export class CobroService {
       extras,
       metodo: d.metodo,
       descuento,
+      ...(entrega ? { entrega: true } : {}),
       ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
     // Spec 036: el TAG que el ticket reactiva se mide como si no estuviera suspendido (sin `reanudado_periodo` heredado).
     const reanudados = new Map(existentes.map((t) => [t.id, reanudaciones.has(t.id) ? null : t.reanudadoPeriodo]));
-    const vencibles = altasDeExistente > 0 ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
+    // Spec 042: a quien no paga mensualidad no se le detiene por meses vencidos de cuando sí pagaba.
+    const vencibles = altasDeExistente > 0 && !entrega ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
     const altas = alta.tags.map((x, i) => ({ ref: refAlta(i), indice: i, numero: conNumero(x.numero) ? x.numero : null }));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy, sustituido, saldo: sustitucion?.saldo ?? null };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy, sustituido, saldo: sustitucion?.saldo ?? null, entrega };
   }
 
   /**
@@ -862,6 +872,7 @@ export class CobroService {
       ivaCentavos: calc.ivaCentavos,
       totalCentavos: calc.totalCentavos,
       portaTagGratis: r.ctx.portaTagGratis,
+      ...(r.entrega ? { entrega: { tipo: r.entrega, leyenda: leyendaEntrega(r.entrega, calc.totalCentavos), deTag: calc.renglones.some((l) => l.tipo === 'nuevo_tag' || l.tipo === 'reposicion') } } : {}),
       ...(r.saldo ? { ...this.conSaldo(calc, r), saldoVenceEn: r.saldo.venceEn?.toISOString() ?? null } : {}),
     };
   }
@@ -929,9 +940,9 @@ export class CobroService {
 
   /**
    * Crea el ticket. Lo firma `ContextoSolicitud.autor()`: el cajero de la sesión del panel o, en el contexto de escritura del sistema
-   * (spec 020 F2), la pasarela, sin cajero y con método `en_linea`.
+   * (spec 020 F2), la pasarela, sin cajero y con método `en_linea`. `llaveTitular` (spec 042): la llave de `POST /titulares`, para su alta.
    */
-  async crear(d: TicketACrear, llave: string | undefined): Promise<TicketCreadoDto> {
+  async crear(d: TicketACrear, llave: string | undefined, llaveTitular: string | null = null): Promise<TicketCreadoDto> {
     if (!llave || llave.length > 100) throw invalido('Idempotency-Key', 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).');
     const autor = this.contexto.autor();
     verificarAutorDelMetodo(d, autor);
@@ -943,7 +954,7 @@ export class CobroService {
 
     let r: Resuelto;
     try {
-      r = await this.resolver(d, true, llave);
+      r = await this.resolver(d, true, llave, llaveTitular);
     } catch (e) {
       if (e instanceof TicketYaCreado) return this.tickets.respuesta(e.ticketId);
       throw e;
@@ -977,7 +988,9 @@ export class CobroService {
 
     try {
       await this.m.insert(Ticket, {
-        ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: autor.usuarioId, autorSistema: autor.autorSistema, metodo: d.metodo,
+        ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: autor.usuarioId, autorSistema: autor.autorSistema, entregaTipo: r.entrega,
+        // En $0 no se pagó con nada: la columna es obligatoria y va en efectivo, sin contar en ningún lado (`CUENTA`).
+        metodo: calc.totalCentavos === 0 ? 'efectivo' : d.metodo,
         referencia: d.metodo === 'efectivo' || porCobrarCentavos === 0 ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
         ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null,
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
@@ -1099,7 +1112,7 @@ export class CobroService {
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: id, privadaId: this.privadaId, accion: 'crear',
       despues: {
-        folio, totalCentavos: calc.totalCentavos, metodo: d.metodo, tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })),
+        folio, totalCentavos: calc.totalCentavos, metodo: calc.totalCentavos === 0 ? null : d.metodo, ...(r.entrega ? { entrega: r.entrega } : {}), tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })),
         ...(calc.casa && r.casa ? { casa: { unidadId: calc.casa.unidadId, clave: r.casa.unidad.clave, pagadoHastaAnterior: calc.casa.pagadoHastaAnterior, pagadoHasta: calc.casa.pagadoHastaNuevo } } : {}),
         ...(r.sustituido ? { sustituyeA: { ticketId: r.sustituido.id, folio: r.sustituido.folio, saldoAplicadoCentavos, porCobrarCentavos, ...(sobrante ? { sobrante } : {}) } } : {}),
       },

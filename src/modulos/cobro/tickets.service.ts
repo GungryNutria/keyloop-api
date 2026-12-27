@@ -3,6 +3,7 @@ import { Brackets, In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { leyendaEntrega } from '../../core/entrega';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
 import { adeudoAlSuspender } from '../../core/suspendido';
@@ -82,7 +83,8 @@ export class TicketsService {
       const eb = ORDEN_EXTRA.indexOf(b.tipo);
       if (ea >= 0 || eb >= 0) {
         // Spec 033: dos renglones `porta_tag` empatan por tipo y su orden no es estable: el regalado primero, como en la vista previa.
-        return ea - eb || Number(piezasDeRegalo(b) > 0) - Number(piezasDeRegalo(a) > 0);
+        // Spec 042: igual con dos `nuevo_tag` de una entrega: primero los que se cobraron.
+        return ea - eb || Number(piezasDeRegalo(b) > 0) - Number(piezasDeRegalo(a) > 0) || b.importeCentavos - a.importeCentavos;
       }
       return (numero(a.tagId) ?? '').localeCompare(numero(b.tagId) ?? '') || (a.desdeMes ?? '').localeCompare(b.desdeMes ?? '');
     });
@@ -188,6 +190,7 @@ export class TicketsService {
           }
         : null,
       renglones: vista,
+      ...(t.entregaTipo ? { entrega: { tipo: t.entregaTipo, leyenda: leyendaEntrega(t.entregaTipo, t.totalCentavos), deTag: renglones.some((r) => r.tipo === 'nuevo_tag' || r.tipo === 'reposicion') } } : {}),
       ...(cuota && casa
         ? {
             casa: {

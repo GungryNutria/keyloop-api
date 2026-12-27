@@ -379,7 +379,7 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
       total: dinero(r.gastosDelDia.totalCentavos),
     },
     ingresos: {
-      filas: r.ingresosDelDia.tickets.map((t) => [String(t.folio), t.hora, t.titularNombre || RAYA, `${textoMeses(t)}${notaDeTicket(t)}`, ETIQUETA_METODO[t.metodo], dinero(t.totalCentavos)]),
+      filas: r.ingresosDelDia.tickets.map((t) => [String(t.folio), t.hora, t.titularNombre || RAYA, `${textoMeses(t)}${notaDeTicket(t)}`, t.ticketCentavos === 0 ? 'Sin cobro' : ETIQUETA_METODO[t.metodo], dinero(t.totalCentavos)]),
       total: [`Total del día · ${r.ingresosDelDia.tickets.length} ${r.ingresosDelDia.tickets.length === 1 ? 'ticket' : 'tickets'}`, dinero(r.ingresosDelDia.totalCentavos)],
       nota: (r.resultados.dia.cargoServicio?.centavos ?? 0) > 0 ? `${NOTA_INGRESOS} ${notaCargoServicio(dinero(r.resultados.dia.cargoServicio?.centavos ?? 0))}` : NOTA_INGRESOS,
     },

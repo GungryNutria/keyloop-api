@@ -127,7 +127,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
     texto('CONTROL DE ACCESO', p.texto, true, { align: 'center' });
     y += 2;
   }
-  texto('RECIBO PAGO DE SERVICIO', p.titulo, true, { align: 'center' });
+  texto(t.titulo, p.titulo, true, { align: 'center' });
   texto(`Privada: ${t.privada}`, p.texto + 1, false, { align: 'center' });
   y += p.hueco + 2;
 
@@ -144,13 +144,15 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   if (t.sustituyeFolio !== null) campo('Sustituye al ticket', String(t.sustituyeFolio), { align: 'center', negrita: true });
   if (t.sustituidoPorFolio !== null) campo('Sustituido por el ticket', String(t.sustituidoPorFolio), { align: 'center', negrita: true });
 
+  if (t.leyenda !== null) y += caja(x, w, t.leyenda, { negrita: true, align: 'center', pad: p.pad + 2, tam: p.texto + 1 }) + p.hueco; // spec 042
+
   // 3. Datos del titular
   for (const d of t.datos) campo(d.etiqueta, d.valor);
   separador();
 
   // 4 y 5. Método, TAGs, anualidad, periodo (o ciclo)
-  campo('Método de pago', t.metodo);
-  campo('TAGs que paga', String(t.numeroDeTags));
+  if (t.metodo !== null) campo('Método de pago', t.metodo);
+  campo(`TAGs que ${t.verbo}`, String(t.numeroDeTags));
   if (t.anualidad !== null) {
     const h = Math.max(p.casilla, alto('Anualidad', p.texto, false, wEtiqueta));
     fuente(false, p.texto).text('Anualidad', x, y + (h - alto('Anualidad', p.texto, false, wEtiqueta)) / 2, { width: wEtiqueta });
@@ -182,7 +184,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
 
   // 7. Tarjetas que paga
   if (t.tarjetas.length > 0) {
-    texto('Tarjetas que paga', p.texto, false);
+    texto(`Tarjetas que ${t.verbo}`, p.texto, false);
     y += 1;
     y += caja(x, w, t.tarjetas.join('\n'), { pad: p.pad + 1 }) + p.hueco;
   }
@@ -196,7 +198,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   separador();
 
   // 9. Agradecimiento y teléfono de emergencia
-  texto(t.agradecimiento, p.texto + 1, true, { align: 'center' });
+  if (t.agradecimiento !== null) texto(t.agradecimiento, p.texto + 1, true, { align: 'center' });
   y += 1;
   if (t.emergencia) {
     texto('Si tienes una EMERGENCIA llama', p.texto, false, { align: 'center' });
