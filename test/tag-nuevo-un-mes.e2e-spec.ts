@@ -129,9 +129,9 @@ describe('TAG nuevo con al menos un mes de servicio (spec 032)', () => {
 
   it('R2: lo que no paga servicio no lo exige: visita programada (sin cobro) y personal especial a $0', async () => {
     for (const [tipo, nombre, celular] of [['visita_programada', 'Visita Sintetica', '8710000322'], ['personal_especial', 'Personal Sintetico', '8710000323']]) {
-      const p = await previa('super.norte', { alta: { titular: { tipo, nombre, celular }, tags: [{ numero: '10000830' }] }, renglones: [], extras: { nuevoTag: 1 } });
+      const p = await previa('super.norte', { alta: { titular: { tipo, nombre, celular, dependenciaMotivo: 'Servicio Demo' }, tags: [{ numero: '10000830' }] }, renglones: [], extras: { nuevoTag: 1 } });
       expect([tipo, p.status, p.body.codigo]).toEqual([tipo, 200, undefined]);
-      const t = await cobrar('super.norte', { alta: { titular: { tipo, nombre, celular }, tags: [{ numero: tipo === 'visita_programada' ? '10000835' : '10000830' }] }, renglones: [], extras: { nuevoTag: 1 } }, PLASTICO, `un-mes-sc-${tipo}`);
+      const t = await cobrar('super.norte', { alta: { titular: { tipo, nombre, celular, dependenciaMotivo: 'Servicio Demo' }, tags: [{ numero: tipo === 'visita_programada' ? '10000835' : '10000830' }] }, renglones: [], extras: { nuevoTag: 1 } }, PLASTICO, `un-mes-sc-${tipo}`);
       expect([tipo, t.status]).toEqual([tipo, 201]);
     }
   });
