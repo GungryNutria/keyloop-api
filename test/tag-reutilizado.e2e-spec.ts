@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { Client } from 'pg';
-import { conDesde, escenarioHttp, esperarBloqueo } from './arnes';
+import { filasPorTag } from '../src/modulos/proyecciones/consultas';
+import { conDesde, crearDs, escenarioHttp, esperarBloqueo } from './arnes';
 
 /**
  * Spec 041, I1: al cobrar de nuevo un ticket anulado (`sustituyeTicketId`), el número de un TAG que canceló esa anulación se puede usar
@@ -108,7 +109,7 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     expect([reactivar.status, reactivar.body.codigo, reactivar.body.detalles]).toEqual([409, 'TAG_REASIGNADO', { tagId: viejo, numero: '10000601' }]);
   });
 
-  it('no sirve el número de otro titular, ni el que canceló un supervisor (aunque el motivo diga «anulación»), ni el cancelado por reposición o baja', async () => {
+  it('no sirve el número de otro titular, ni el que canceló un supervisor (aunque el motivo diga «anulación»), ni el cancelado por reposición', async () => {
     const ajeno = await cobrar(nuevo('10000602', e.ids.titulares.jardines));
     await anular(ajeno.id);
     const base = await cobrar(porta());
@@ -151,6 +152,43 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     expect((await reutilizables(tres.id)).map((x) => [x.numero, x.repone])).toEqual([['10000611', null]]);
     const cuatro = await cobrar(reponer(anterior.tagId, '10000611'), tres.id);
     expect(cuatro.tagsCreados).toEqual([expect.objectContaining({ numero: '10000611', reemplazaA: anterior })]);
+  });
+
+  it('`repone` solo si el TAG anterior sigue activo', async () => {
+    const base = await cobrar(nuevo('10000613'));
+    const anterior = base.tagsCreados[0].tagId;
+    const uno = await cobrar(reponer(anterior, '10000614'));
+    await anular(uno.id);
+    expect((await reutilizables(uno.id)).map((x) => x.repone)).toEqual([{ tagId: anterior, numero: '10000613' }]);
+    expect((await e.api('super.norte').post(`${V}/tags/${anterior}/estado`, { accion: 'cancelar', motivo: 'Se perdió' })).status).toBe(200);
+    expect((await reutilizables(uno.id)).map((x) => [x.numero, x.repone])).toEqual([['10000614', null]]);
+  });
+
+  it('baja del titular: el TAG que canceló la baja no se reutiliza, y a un titular de baja no se le cobra de nuevo', async () => {
+    const alta = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'proveedor', nombre: 'Proveedor Baja', celular: '8710000162', razonSocial: 'PB SA' });
+    const t = await cobrar(nuevo('10000616', alta.body.id));
+    expect((await e.api('super.norte').post(`${V}/titulares/${alta.body.id}/baja`, { motivo: 'anulación' })).status).toBe(200);
+    await anular(t.id);
+    expect(await reutilizables(t.id)).toEqual([]);
+    const r = await previa(nuevo('10000616', alta.body.id), t.id);
+    expect([r.status, r.body.codigo]).toEqual([422, 'TITULAR_EN_BAJA']);
+    const base = await cobrar(porta());
+    await anular(base.id);
+    await noSirve('10000616', base.id);
+  });
+
+  it('proyección: un número reutilizado cuenta una sola vez, sin sumar la asignación anterior a los excluidos', async () => {
+    const uno = await cobrar(nuevo('10000618'));
+    await anular(uno.id);
+    const dos = await cobrar(nuevo('10000618'), uno.id);
+    const ds = crearDs(e.base.urlAdmin, 1);
+    await ds.initialize();
+    try {
+      const f = await filasPorTag(ds.manager, e.ids.privadas.norte, '2026-12-01', '2027-01-01', 'America/Monterrey');
+      expect(f.filter((x) => x.clave === '10000618').map((x) => [x.id, x.estadoAdmin])).toEqual([[dos.tagsCreados[0].tagId, 'activo']]);
+    } finally {
+      await ds.destroy();
+    }
   });
 
   it('cadena 120 ← 121 ← 122: sirve el número aunque el 121 no lo haya usado; si lo usó y se anula el 121, vuelve a servir', async () => {
@@ -240,5 +278,48 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     expect((await db.query('SELECT estatus_excel AS x FROM tags WHERE id = $1', [nuevoId])).rows[0].x).toBe('OK');
     expect((await db.query('SELECT to_jsonb(g) AS x FROM tags g WHERE id = $1', [uno.tagsCreados[0].tagId])).rows[0].x).toEqual(antes);
     expect((await db.query("SELECT tag_id FROM historial_pagos_importado WHERE mes = '2025-01-01'")).rows).toEqual([{ tag_id: nuevoId }]);
+  });
+});
+
+/** Privada que cobra por casa: el TAG cubierto no lleva pagado propio, lo toma de su casa. */
+describe('usar otra vez el TAG en una privada que cobra por casa (spec 041, I1)', () => {
+  let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  let db: Client;
+  const V = '/api/v1';
+  let llave = 0;
+  beforeAll(async () => {
+    e = await escenarioHttp(['admin.demo', 'caja.norte']);
+    db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+    const tarifa = { mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000, nuevoTag: 20000, reposicion: 15000, portaTag: 3000, ivaBp: 1600, mensualUnidad: 25000 };
+    expect((await e.api('admin.demo').post(`${V}/tarifas`, tarifa)).status).toBe(201);
+    expect((await e.api('admin.demo').patch(`${V}/configuracion`, { modalidadCobro: 'por_unidad' })).status).toBe(200);
+  });
+  afterAll(async () => {
+    await db.end();
+    await e.cerrar();
+  });
+
+  it('nace con el pagado de su casa y la cuota siguiente mueve solo la asignación actual', async () => {
+    const cobrar = async (borrador: object) => {
+      const previa = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador });
+      expect([previa.status, previa.body.codigo]).toEqual([200, undefined]);
+      const r = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: previa.body.totalCentavos, ...borrador })).set('Idempotency-Key', `reu-casa-${++llave}`);
+      expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+      return r.body as { id: string; tagsCreados: { tagId: string; pagadoHasta: string }[] };
+    };
+    const filas = async () => (await db.query("SELECT id, estado_admin AS estado, asignacion_actual AS actual, to_char(pagado_hasta, 'YYYY-MM') AS p FROM tags WHERE numero = '10000660' ORDER BY creado_en")).rows;
+    const plastico = { titularId: e.ids.titulares.ana, renglones: [], alta: { tags: [{ numero: '10000660' }] }, extras: { nuevoTag: 1 } };
+    const uno = await cobrar(plastico);
+    expect((await e.api('admin.demo').post(`${V}/tickets/${uno.id}/solicitar-anulacion`, { motivo: 'se cobró mal' })).body.estado).toBe('aprobada');
+    const [vieja] = await filas();
+    const dos = await cobrar({ ...plastico, sustituyeTicketId: uno.id });
+    const casa = async () => (await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p FROM unidades WHERE clave = 'UNO-B-204'")).rows[0].p as string;
+    expect(dos.tagsCreados[0].pagadoHasta).toBe(await casa());
+    expect(await filas()).toEqual([{ ...vieja, actual: false }, { id: dos.tagsCreados[0].tagId, estado: 'activo', actual: true, p: await casa() }]);
+    const antes = await casa();
+    await cobrar({ titularId: e.ids.titulares.ana, renglones: [], cuotaCasa: { meses: 1 } });
+    expect(await casa()).not.toBe(antes);
+    expect(await filas()).toEqual([{ ...vieja, actual: false }, { id: dos.tagsCreados[0].tagId, estado: 'activo', actual: true, p: await casa() }]);
   });
 });

@@ -33,7 +33,7 @@ const SUSPENDIDO_EN_M = (columna: string): string => `suspendido_vigente(${colum
 /**
  * `por_tag`: un TAG de titular residente por fila (R-2; varias tarjetas o domicilios = varias filas). Pagado al inicio de M (D-1):
  * el `pagado_hasta_anterior` del primer renglón `mensual|anual` de un ticket vigente en la ventana de M (aunque sea nulo: era su
- * primer pago) o, si no pagó en M, el `pagado_hasta` actual.
+ * primer pago) o, si no pagó en M, el `pagado_hasta` actual. Solo la asignación actual de cada número (spec 041).
  */
 export async function filasPorTag(m: EntityManager, privadaId: string, inicio: Fecha, fin: Fecha, tz: string): Promise<FilaLeida[]> {
   const filas: { id: string; clave: string; unidad: string | null; estado_admin: EstadoAdmin; sin_cobro: boolean; suspendido: boolean; pagado_inicio: string | null }[] = await m.query(
@@ -48,7 +48,7 @@ export async function filasPorTag(m: EntityManager, privadaId: string, inicio: F
        WHERE t.privada_id = $1 AND r.privada_id = $1 AND t.estado = 'vigente' AND r.tipo IN ('mensual', 'anual') AND r.tag_id IS NOT NULL AND ${VENTANA}
        ORDER BY r.tag_id, t.creado_en, t.folio
      ) v ON v.tag_id = g.id
-     WHERE g.privada_id = $1
+     WHERE g.privada_id = $1 AND g.asignacion_actual
      ORDER BY g.numero`,
     [privadaId, inicio, fin, tz],
   );
