@@ -4,6 +4,7 @@ import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches,
 export type TipoTitularDto = 'residente' | 'proveedor' | 'escolar' | 'visita_programada' | 'personal_especial';
 export type AccionTag = 'cancelar' | 'activar' | 'reactivar' | 'suspender' | 'reanudar';
 
+/** `placas`: máximo 8 letras o números (spec 040); guiones y espacios no cuentan. Aplica a toda captura, no a la importación. */
 export class VehiculoNuevoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string;
   @IsOptional() @IsString() @MaxLength(20) placas?: string;
@@ -18,6 +19,7 @@ export class TagNuevoDto {
 }
 
 /**
+<<<<<<< HEAD
  * Spec 044: los datos de la Constancia de Situación Fiscal, el uso de CFDI y el correo al que se manda la factura. Todos son obligatorios; lo que falte
  * o esté mal sale en 400 `VALIDACION`, con `campos[].codigo` `requerido`, `invalido`, `generico` (RFC) o `incompatible` (régimen con la persona, o uso
  * con el régimen). Las claves están en `GET /catalogos/fiscales`.
@@ -32,6 +34,12 @@ export class DatosFiscalesDto {
   @IsOptional() @IsString() @MaxLength(254) correo!: string;
 }
 
+=======
+ * Obligatorios del alta (spec 040; también en `alta.titular` del cobro y su vista previa): nombre y `celular` en todos los tipos;
+ * `unidadId` en residente; `puesto` en escolar, con `alumno` y `nivel` si es padre de familia o `escuela` si es docente; y
+ * `dependenciaMotivo` en personal especial. Lo que falte sale en 400 `VALIDACION` con `campos[].codigo` `requerido`.
+ */
+>>>>>>> origin/main
 export class CrearTitularDto {
   @IsIn(['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial']) tipo!: TipoTitularDto;
   @IsString() @MaxLength(120) nombre!: string;
@@ -53,6 +61,7 @@ export class CrearTitularDto {
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => TagNuevoDto) tags?: TagNuevoDto[];
 }
 
+/** Editar no exige lo que ya faltaba (salvo el teléfono de residente, proveedor y escolar), pero no deja vaciar un obligatorio del alta que tenía valor. */
 export class EditarTitularDto {
   @IsOptional() @IsString() @MaxLength(120) nombre?: string;
   @IsOptional() @IsString() celular?: string | null;
@@ -80,6 +89,8 @@ export class CompletarTitularDto {
   @IsOptional() @IsString() puesto?: string | null;
   @IsOptional() @IsString() @MaxLength(120) alumno?: string | null;
   @IsOptional() @IsString() nivel?: string | null;
+  /** Spec 040 (A10): solo en personal especial. */
+  @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string | null;
 }
 
 export class CompletarVehiculoDto {
