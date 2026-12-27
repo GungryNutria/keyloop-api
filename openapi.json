@@ -7954,9 +7954,6 @@
           },
           "numeroNuevo": {
             "type": "string"
-          },
-          "cobrar": {
-            "type": "boolean"
           }
         },
         "required": [
