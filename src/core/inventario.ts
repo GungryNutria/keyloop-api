@@ -14,7 +14,7 @@ export type EstadoDisponibilidad = 'LIBRE' | 'EN_USO' | 'NO_DEVUELTO' | 'BLOQUEA
 
 export const TOPE_BLOQUE = 1000;
 const ULTIMO_POSIBLE = 99_999_999;
-const TEXTO_MOTIVO: Record<MotivoBloqueo, string> = { perdido: 'perdido', robado: 'robado', danado: 'dañado' };
+export const TEXTO_MOTIVO: Record<MotivoBloqueo, string> = { perdido: 'perdido', robado: 'robado', danado: 'dañado' };
 
 /** Si se puede vender un número: manda su asignación actual (`estadoAdmin` de `tags`, nulo si no tiene) y luego el inventario. */
 export function disponibilidad(x: { asignacion: string | null; inventario: EstadoInventario | null }): EstadoDisponibilidad {

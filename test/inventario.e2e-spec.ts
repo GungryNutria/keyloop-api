@@ -130,9 +130,9 @@ describe('inventario de TAGs (spec 041, I3)', () => {
   it('bloque: vista previa, alta, siguiente número, traslape, repetido, topes y rango', async () => {
     expect((await sup().get(`${V}/inventario/bloques`)).body).toMatchObject({ siguienteNumero: '10001001', items: [{ primero: '10000001', ultimo: '10001000', agregados: 992 }] });
     const v = await revisar('10000991', 60);
-    expect([v.status, v.body]).toEqual([200, { primero: '10000991', ultimo: '10001050', cantidad: 60, nuevos: 50, yaRegistrados: 10, numerosRegistrados: ['10000991', '10000992', '10000993', '10000994', '10000995', '10000996', '10000997', '10000998', '10000999', '10001000'] }]);
+    expect([v.status, v.body]).toEqual([200, { primero: '10000991', ultimo: '10001050', cantidad: 60, nuevos: 50, enUsoSinRegistrar: 0, yaRegistrados: 10, numerosRegistrados: ['10000991', '10000992', '10000993', '10000994', '10000995', '10000996', '10000997', '10000998', '10000999', '10001000'] }]);
     const r = await agregar('10000991', 60, 50);
-    expect([r.status, r.body]).toEqual([201, { id: expect.any(String), primero: '10000991', ultimo: '10001050', agregados: 50, en: expect.any(String), por: { id: e.ids.usuarios['super.norte'], nombre: 'super.norte' }, porQuitar: 50, seQuedan: 0, deshechoEn: null }]);
+    expect([r.status, r.body]).toEqual([201, { id: expect.any(String), primero: '10000991', ultimo: '10001050', agregados: 50, en: expect.any(String), por: { id: e.ids.usuarios['super.norte'], nombre: 'super.norte' }, porQuitar: 50, quitados: 0, seQuedan: 0, deshechoEn: null }]);
     expect((await sup().get(`${V}/inventario/bloques`)).body).toMatchObject({ siguienteNumero: '10001051', items: [{ id: r.body.id }, { primero: '10000001' }] });
     expect([forma(await revisar('10001001', 50)), forma(await agregar('10001001', 50, 50))]).toEqual([[422, 'BLOQUE_SIN_NUEVOS'], [422, 'BLOQUE_SIN_NUEVOS']]);
     expect([forma(await agregar('83000001', 1001, 1000)), forma(await revisar('83000001', 0)), forma(await revisar('8300001', 5))]).toEqual([[400, 'VALIDACION'], [400, 'VALIDACION'], [400, 'VALIDACION']]);
@@ -164,7 +164,7 @@ describe('inventario de TAGs (spec 041, I3)', () => {
     expect((await sup().get(`${V}/inventario/bloques`)).body.items[0]).toMatchObject({ id: b, porQuitar: 7, seQuedan: 3, deshechoEn: null });
     const r = await sup().post(`${V}/inventario/bloques/${b}/deshacer`);
     expect([r.status, r.body]).toEqual([200, { id: b, quitados: 7, seQuedaron: 3 }]);
-    expect((await sup().get(`${V}/inventario/bloques`)).body.items[0]).toMatchObject({ id: b, porQuitar: 0, seQuedan: 10, deshechoEn: expect.any(String) });
+    expect((await sup().get(`${V}/inventario/bloques`)).body.items[0]).toMatchObject({ id: b, porQuitar: 0, quitados: 7, seQuedan: 3, deshechoEn: expect.any(String) });
     expect(forma(await sup().post(`${V}/inventario/bloques/${b}/deshacer`))).toEqual([409, 'BLOQUE_SIN_LIBRES']);
     expect((await sup().get(`${V}/inventario/tags/85000001`)).status).toBe(404);
     expect((await e.api('caja.norte').get(`${V}/tags/disponibilidad?numero=85000001`)).body.estado).toBe('NO_REGISTRADO');
@@ -195,9 +195,18 @@ describe('inventario de TAGs (spec 041, I3)', () => {
   it('un número que alguien tiene y no está en el inventario (lo vendió la versión anterior durante el despliegue) no nace libre: queda en uso', async () => {
     await db.query("INSERT INTO tags (empresa_id, privada_id, numero, titular_id) SELECT empresa_id, privada_id, '87000002', id FROM titulares WHERE id = $1", [e.ids.titulares.maria]);
     expect((await e.api('caja.norte').get(`${V}/tags/disponibilidad?numero=87000002`)).body).toMatchObject({ disponible: false, estado: 'EN_USO' });
-    expect((await revisar('87000001', 3)).body).toMatchObject({ nuevos: 2, numerosRegistrados: ['87000002'] });
+    expect((await revisar('87000001', 3)).body).toMatchObject({ nuevos: 2, enUsoSinRegistrar: 1, yaRegistrados: 0, numerosRegistrados: [] });
     expect((await agregar('87000001', 3, 2)).body.agregados).toBe(2);
     expect(await ver('87000002')).toMatchObject({ estado: 'en_uso', persona: { nombre: 'María Ejemplo' } });
+    // También si es el único del bloque; y no mueve el número propuesto.
+    const siguiente = (await sup().get(`${V}/inventario/bloques`)).body.siguienteNumero;
+    await db.query("INSERT INTO tags (empresa_id, privada_id, numero, titular_id) SELECT empresa_id, privada_id, '87000010', id FROM titulares WHERE id = $1", [e.ids.titulares.maria]);
+    expect((await revisar('87000010', 1)).body).toMatchObject({ nuevos: 0, enUsoSinRegistrar: 1 });
+    const solo = await agregar('87000010', 1, 0);
+    expect([solo.status, solo.body.agregados, solo.body.porQuitar, solo.body.seQuedan]).toEqual([201, 0, 0, 0]);
+    expect(await ver('87000010')).toMatchObject({ estado: 'en_uso', persona: { nombre: 'María Ejemplo' } });
+    expect(forma(await agregar('87000010', 1, 0))).toEqual([422, 'BLOQUE_SIN_NUEVOS']);
+    expect((await sup().get(`${V}/inventario/bloques`)).body.siguienteNumero).toBe(siguiente);
   });
 
   it('disponibilidad: los tres roles, los cinco estados y su mensaje; con el ticket anulado, el TAG que canceló su anulación sí se puede usar', async () => {

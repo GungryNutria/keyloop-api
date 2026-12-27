@@ -37,12 +37,12 @@ export class RegresoDto {
   /**
    * Qué le pasa al TAG al anular el ticket (003/REQ-29): `regresa_pagado` solo regresa el pagado hasta; `se_cancela`, un TAG que
    * este ticket dio de alta (nuevo o de reposición), pasa a CANCELADO; `vuelve_a_estado`, el TAG que se repuso, vuelve al estado
-   * administrativo que tenía antes de la reposición (y a su pagado hasta). Uno que ya se devolvió, se bloqueó o es de otra persona (spec 041) se
-   * queda cancelado y no sale con este efecto.
+   * administrativo que tenía antes de la reposición (y a su pagado hasta); `no_regresa` (spec 041), el TAG que se
+   * repuso ya se devolvió, se bloqueó o es de otra persona: se queda cancelado y la persona no recupera ese TAG.
    */
-  efecto!: 'regresa_pagado' | 'se_cancela' | 'vuelve_a_estado';
+  efecto!: 'regresa_pagado' | 'se_cancela' | 'vuelve_a_estado' | 'no_regresa';
   /**
-   * El estado administrativo en que queda el TAG (`cancelado` en `se_cancela`; en `vuelve_a_estado`, `activo` o, si estaba
+   * El estado administrativo en que queda el TAG (`cancelado` en `se_cancela` y en `no_regresa`; en `vuelve_a_estado`, `activo` o, si estaba
    * sacado al reponerse, `cancelado` con motivo `sacado`: spec 017, D-6); nulo en `regresa_pagado`.
    */
   estadoAdminNuevo!: 'activo' | 'cancelado' | null;

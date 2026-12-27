@@ -207,8 +207,8 @@ export class TagVistaDto {
   /** Spec 017 (D-8): ya no hay `sacado`; los sacados son `cancelado` con `motivoEstado` `sacado`. */
   estadoAdmin!: 'activo' | 'cancelado' | 'pendiente_activar';
   /**
-   * Spec 017 (S-4): solo en un `cancelado`, por qué no se puede reactivar: `REPUESTO` (lo reemplazó otro TAG) o `ANULADO` (se
-   * anuló el ticket que lo dio de alta). Nulo si se puede reactivar o si no está cancelado.
+   * Spec 017 (S-4): solo en un `cancelado`, por qué no se puede reactivar: `REASIGNADO` (spec 041: ese número ya no es suyo: se marcó devuelto, se
+   * bloqueó o lo tiene otra persona; gana a los demás), `REPUESTO` (lo reemplazó otro TAG) o `ANULADO` (se anuló el ticket que lo dio de alta). Nulo si se puede reactivar o si no está cancelado.
    */
   noReactivable!: 'REASIGNADO' | 'REPUESTO' | 'ANULADO' | null;
   sinCobro!: boolean;

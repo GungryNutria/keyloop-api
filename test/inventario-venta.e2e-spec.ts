@@ -206,7 +206,7 @@ describe('la caja vende solo TAGs libres (spec 041, I2)', () => {
       await ok(anterior, 'devolver');
       if (otro) await cobrar(nuevo(jose, anterior));
       const previaAnular = (await e.api('admin.demo').get(`${V}/tickets/${repo.id}/regresos`)).body.regresos as { numero: string; efecto: string }[];
-      expect(previaAnular.map((x) => [x.numero, x.efecto])).toEqual([[repuesto, 'se_cancela']]);
+      expect(previaAnular.map((x) => [x.numero, x.efecto])).toEqual([[anterior, 'no_regresa'], [repuesto, 'se_cancela']]);
       expect((await anular(repo.id)).body.estado).toBe('aprobada');
       const [fila, siguiente] = await filas(anterior);
       expect([fila.id, fila.estado, fila.actual]).toEqual([viejo, 'cancelado', false]);
@@ -246,11 +246,12 @@ describe('importación e inventario (spec 041, I2)', () => {
     await e.cerrar();
   });
 
-  const libro = async (tags: (string | number)[][]) => {
+  const libro = async (tags: (string | number)[][], historial: (string | number)[][] = []) => {
     const l = new ExcelJS.Workbook();
     const hojas: Record<string, (string | number)[][]> = {
       Titulares: [['clave_externa', 'tipo', 'nombre', 'celular', 'razon_social'], ['IMP-1', 'proveedor', 'Importado Uno', '8710000301', 'IU SA'], ['IMP-2', 'proveedor', 'Importado Dos', '8710000302', 'ID SA']],
       Tags: [['numero', 'titular', 'pagado_hasta', 'estatus'], ...tags],
+      ...(historial.length ? { Historial: [['tag', 'mes', 'meses_pagados'], ...historial] } : {}),
     };
     for (const [nombre, fs] of Object.entries(hojas)) {
       const ws = l.addWorksheet(nombre);
@@ -258,22 +259,24 @@ describe('importación e inventario (spec 041, I2)', () => {
     }
     return Buffer.from(await l.xlsx.writeBuffer());
   };
-  const subir = async (archivo: Buffer) => {
+  const subir = async (archivo: Buffer, errores: object[] = []) => {
     const v = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, archivo, 'inventario.xlsx');
-    expect([v.status, v.body.errores]).toEqual([201, []]);
+    expect([v.status, v.body.errores]).toEqual([201, errores]);
     return v.body as { id: string; tags: { numero: string; accion: string }[]; advertencias: { motivo: string }[] };
   };
   const confirmar = async (id: string) => {
     const r = await e.api('admin.demo').post(`${V}/importaciones/${id}/confirmar`);
     expect([r.status, r.body.codigo]).toEqual([200, undefined]);
+    ultima = r.body;
     return r.body.conteos;
   };
+  let ultima: { omitidos: { numero: string; motivo: string }[] };
   const NUMEROS = ['81000001', '81000002', '81000003', '10000400'];
   const estado = async () => (await db.query(
     `SELECT n.numero, i.estado, i.origen, (SELECT count(*)::int FROM tags g WHERE g.privada_id = $1 AND g.numero = n.numero) AS filas
      FROM unnest($2::text[]) n(numero) LEFT JOIN inventario_tags i ON i.privada_id = $1 AND i.numero = n.numero ORDER BY 1`, [e.ids.privadas.norte, NUMEROS])).rows;
 
-  it('registra sin exigir que estén libres; reimportar el mismo archivo no duplica nada, tampoco los cancelados, ni los que ya se devolvieron o bloquearon', async () => {
+  it('registra sin exigir que estén libres; reimportar el mismo archivo no duplica nada, tampoco los cancelados ni los que ya se devolvieron; uno bloqueado se rechaza', async () => {
     const archivo = await libro([['81000001', 'IMP-1', '2026-12', 'OK'], ['81000002', 'IMP-1', '2026-01', 'CANCELAR'], ['81000003', 'IMP-2', '2026-02', 'SACAR'], ['10000400', 'IMP-2', '2026-12', 'OK']]);
     await confirmar((await subir(archivo)).id);
     const primera = await estado();
@@ -290,9 +293,9 @@ describe('importación e inventario (spec 041, I2)', () => {
       expect((await e.api('super.norte').post(`${V}/inventario/tags/${numero}/estado`, accion)).status).toBe(200);
     }
     const antes = await estado();
-    const otra = await subir(archivo);
-    expect(otra.tags.map((t) => [t.numero, t.accion])).toEqual(expect.arrayContaining([['81000002', 'conservado'], ['81000003', 'conservado']]));
-    expect(otra.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining(['El TAG 81000002 ya se devolvió o se bloqueó en Inventario: se conserva así.']));
+    const otra = await subir(archivo, [{ hoja: 'Tags', fila: 4, columna: 'numero', motivo: 'Está bloqueado (perdido). Quita el bloqueo en Inventario.' }]);
+    expect(otra.tags.map((t) => [t.numero, t.accion])).toEqual([['81000001', 'sinCambios'], ['81000002', 'conservado'], ['10000400', 'sinCambios']]);
+    expect(otra.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining(['El TAG 81000002 ya se devolvió en Inventario: se conserva así.']));
     await confirmar(otra.id);
     expect(await estado()).toEqual(antes);
     expect(antes.map((x: { estado: string }) => x.estado)).toEqual(['entregado', 'entregado', 'libre', 'bloqueado']);
@@ -309,5 +312,82 @@ describe('importación e inventario (spec 041, I2)', () => {
     await confirmar((await subir(await libro([['81000010', 'IMP-2', '2026-12', 'OK']]))).id);
     expect(await fila()).toEqual([{ nombre: 'Importado Uno', estado: 'cancelado', actual: false }, { nombre: 'Importado Dos', estado: 'activo', actual: true }]);
     expect((await db.query("SELECT estado FROM inventario_tags WHERE numero = '81000010'")).rows).toEqual([{ estado: 'entregado' }]);
+  });
+
+  const accionar = async (numero: string, cuerpo: object) => expect((await e.api('super.norte').post(`${V}/inventario/tags/${numero}/estado`, cuerpo)).status).toBe(200);
+  const inventarioDe = async (numero: string) => (await db.query('SELECT estado, motivo_bloqueo AS motivo FROM inventario_tags WHERE privada_id = $1 AND numero = $2', [e.ids.privadas.norte, numero])).rows[0];
+  const vender = async (numero: string, titularId: string, total = 29_000) => {
+    const r = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, titularId, alta: { tags: [{ numero }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } }).set('Idempotency-Key', `imp-${numero}`);
+    expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+  };
+
+  it('vista previa: un número bloqueado rechaza su fila; uno devuelto que pasa a otra persona avisa quién lo tuvo; uno Libre nunca entregado, sin cambio', async () => {
+    await confirmar((await subir(await libro([['81000020', 'IMP-1', '2026-03', 'CANCELAR'], ['81000021', 'IMP-1', '2026-03', 'CANCELAR']]))).id);
+    await accionar('81000020', { accion: 'devolver' });
+    await accionar('81000021', { accion: 'bloquear', motivo: 'robado' });
+    await accionar('10000420', { accion: 'bloquear', motivo: 'danado' });
+    const error = (fila: number, motivo: string) => ({ hoja: 'Tags', fila, columna: 'numero', motivo: `Está bloqueado (${motivo}). Quita el bloqueo en Inventario.` });
+    const vista = await subir(await libro([['81000020', 'IMP-2', '2026-12', 'OK'], ['81000021', 'IMP-2', '2026-12', 'OK'], ['10000420', 'IMP-2', '2026-12', 'OK'], ['10000421', 'IMP-2', '2026-12', 'OK']]), [error(3, 'robado'), error(4, 'dañado')]);
+    expect(vista.advertencias).toEqual([{ hoja: 'Tags', fila: 2, columna: 'numero', motivo: 'El TAG 81000020 lo tuvo Importado Uno y se devolvió: al importarlo queda asignado a esta persona.' }]);
+    await confirmar(vista.id);
+    expect(ultima.omitidos).toEqual([]);
+    expect([await inventarioDe('81000020'), await inventarioDe('10000421'), await inventarioDe('81000021'), await inventarioDe('10000420')]).toEqual([
+      { estado: 'entregado', motivo: null }, { estado: 'entregado', motivo: null }, { estado: 'bloqueado', motivo: 'robado' }, { estado: 'bloqueado', motivo: 'danado' },
+    ]);
+    expect((await db.query("SELECT count(*)::int AS n FROM tags WHERE numero = '10000420'")).rows[0].n).toBe(0);
+  });
+
+  it('confirmación: lo que se bloqueó o la caja entregó después de la vista previa no se escribe, y se dice cuál y por qué', async () => {
+    const vista = await subir(await libro([['10000430', 'IMP-1', '2026-02', 'OK'], ['10000431', 'IMP-1', '2026-02', 'CANCELAR'], ['10000432', 'IMP-1', '2026-02', 'OK'], ['10000433', 'IMP-1', '2026-02', 'OK']], [['10000431', '2025-05', 1], ['10000433', '2025-05', 1]]));
+    expect(vista.tags.map((t) => t.accion)).toEqual(['nueva', 'nueva', 'nueva', 'nueva']);
+    await accionar('10000430', { accion: 'bloquear', motivo: 'perdido' });
+    await vender('10000431', e.ids.titulares.ana);
+    const uno = (await db.query("SELECT id FROM titulares WHERE nombre = 'Importado Uno'")).rows[0].id as string;
+    await db.query("UPDATE tags SET pagado_hasta = '2026-12-01' WHERE titular_id = $1", [uno]); // sin adeudo, para que la caja le venda
+    await vender('10000432', uno, 31_500); // a la misma persona del archivo
+    const foto = async () => (await db.query("SELECT to_jsonb(g) AS x FROM tags g WHERE numero IN ('10000431', '10000432') ORDER BY numero")).rows;
+    const antes = await foto();
+    const conteos = await confirmar(vista.id);
+    expect(ultima.omitidos).toEqual([
+      { numero: '10000430', motivo: 'Está bloqueado (perdido). Quita el bloqueo en Inventario.' }, { numero: '10000431', motivo: 'La caja lo entregó a Ana Prueba después de la vista previa.' },
+      { numero: '10000432', motivo: 'La caja lo entregó a Importado Uno después de la vista previa.' },
+    ]);
+    expect([conteos.nuevas, conteos.conservados]).toEqual([1, 3]);
+    expect(await foto()).toEqual(antes);
+    expect(await inventarioDe('10000430')).toEqual({ estado: 'bloqueado', motivo: 'perdido' });
+    expect((await db.query("SELECT count(*)::int AS n FROM tags WHERE numero = '10000430'")).rows[0].n).toBe(0);
+    // El historial importado de un número omitido tampoco se le pega a quien lo tiene ahora.
+    expect((await db.query("SELECT g.numero FROM historial_pagos_importado h JOIN tags g ON g.id = h.tag_id WHERE h.mes = '2025-05-01'")).rows).toEqual([{ numero: '10000433' }]);
+  });
+
+  it('confirmación: uno que la persona del archivo devolvió y volvió a recibir en la caja, sin cobro de meses, tampoco se pisa', async () => {
+    const visita = async () => (await db.query("SELECT id FROM titulares WHERE nombre = 'Importado Uno'")).rows[0].id as string;
+    await confirmar((await subir(await libro([['81000040', 'IMP-1', '2026-03', 'CANCELAR']]))).id);
+    const vista = await subir(await libro([['81000040', 'IMP-1', '2026-01', 'OK']]));
+    expect(vista.tags[0].accion).toBe('actualizada');
+    await accionar('81000040', { accion: 'devolver' });
+    await db.query("INSERT INTO tags (empresa_id, privada_id, numero, titular_id, sin_cobro) SELECT empresa_id, privada_id, '81000040', id, true FROM titulares WHERE id = $1", [await visita()]);
+    await db.query("UPDATE inventario_tags SET estado = 'entregado' WHERE numero = '81000040'");
+    expect(await confirmar(vista.id)).toMatchObject({ actualizadas: 0 });
+    expect(ultima.omitidos).toEqual([{ numero: '81000040', motivo: 'La caja lo entregó a Importado Uno después de la vista previa.' }]);
+    expect((await db.query("SELECT estado_admin AS estado, pagado_hasta AS pagado FROM tags WHERE numero = '81000040' AND asignacion_actual")).rows).toEqual([{ estado: 'activo', pagado: null }]);
+  });
+
+  it('confirmar a la vez que la caja vende uno del archivo: la importación espera a la venta y no toca ese TAG', async () => {
+    const vista = await subir(await libro([['10000440', 'IMP-2', '2026-02', 'CANCELAR']]));
+    await db.query('BEGIN');
+    let enCurso: Promise<{ status: number; body: { omitidos?: object[] } }>[] = [];
+    try {
+      await db.query("SELECT 1 FROM series_folio WHERE privada_id = $1 AND serie = 'ticket' FOR UPDATE", [e.ids.privadas.norte]); // detiene la venta ya con su número
+      const venta = Promise.resolve(e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: 29_000, titularId: e.ids.titulares.ana, alta: { tags: [{ numero: '10000440' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } }).set('Idempotency-Key', 'imp-carrera'));
+      await esperarBloqueo(db, 1);
+      enCurso = [venta, Promise.resolve(e.api('admin.demo').post(`${V}/importaciones/${vista.id}/confirmar`))];
+      await esperarBloqueo(db, 2);
+    } finally {
+      await db.query('COMMIT');
+    }
+    const [venta, importacion] = await Promise.all(enCurso);
+    expect([venta.status, importacion.status, importacion.body.omitidos]).toEqual([201, 200, [{ numero: '10000440', motivo: 'La caja lo entregó a Ana Prueba después de la vista previa.' }]]);
+    expect((await db.query("SELECT t.nombre, g.estado_admin AS estado FROM tags g JOIN titulares t ON t.id = g.titular_id WHERE g.numero = '10000440'")).rows).toEqual([{ nombre: 'Ana Prueba', estado: 'activo' }]);
   });
 });

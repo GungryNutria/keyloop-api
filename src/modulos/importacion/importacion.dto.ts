@@ -127,10 +127,21 @@ export class ResumenImportacionDto {
   historial?: HistorialResumenDto;
 }
 
+export class TagOmitidoDto {
+  numero!: string;
+  motivo!: string;
+}
+
 export class ConfirmadaDto {
   id!: string;
   estado!: string;
+  /** Los `omitidos` cuentan en `conservados` y en `sinCambios`. */
   conteos!: ConteosDto;
+  /**
+   * Spec 041: TAGs del archivo que cambiaron después de la vista previa y no se escribieron: se bloquearon, la caja los entregó o su dueño los
+   * devolvió. Vacío si no hubo.
+   */
+  omitidos!: TagOmitidoDto[];
 }
 
 export class ImportacionFilaDto {
