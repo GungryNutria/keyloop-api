@@ -164,6 +164,13 @@ export class Tag extends Operativa {
   @Column({ type: 'text', generatedType: 'STORED', asExpression: 'reverse(numero)' })
   numeroRev!: string;
 
+  /**
+   * Spec 041: una fila es una asignación del número a una persona. `true` en la actual (una por número y privada, `tags_numero_uq`); `false`
+   * en las anteriores, que quedan canceladas (CHECK) con sus tickets, su pagado hasta y su bitácora. Quien busca por número filtra por ella.
+   */
+  @Column({ type: 'boolean', default: true })
+  asignacionActual!: boolean;
+
   @Column('uuid')
   titularId!: string;
 

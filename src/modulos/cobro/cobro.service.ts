@@ -31,6 +31,7 @@ import { mesLargo } from './pdf/ticket-imprimible';
 import type {
   AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, ReanudaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
 } from './cobro.dto';
+import { tagsReutilizables } from './tags-reutilizables';
 import { TicketsService } from './tickets.service';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -230,7 +231,7 @@ export class CobroService {
     const titular = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
     if (!titular) throw NO_ENCONTRADO();
     const { ctx, modalidad } = await this.contextoCobro();
-    const tags = await this.m.find(Tag, { where: { titularId }, order: { numero: 'ASC' } });
+    const tags = await this.m.find(Tag, { where: { titularId, asignacionActual: true }, order: { numero: 'ASC' } });
     const ciclos = await this.m.find(CicloEscolar, { where: { privadaId: this.privadaId, retiradoEn: IsNull() } });
     const tipo = titular.tipo as TipoTitular;
     const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
@@ -415,8 +416,12 @@ export class CobroService {
     const casa = casaId ? await (this.bloquea ? bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : this.casaSinBloquear(casaId)) : null;
     // Spec 026: con altas a un titular existente se bloquean también todos sus TAGs (su adeudo decide si procede el alta).
     const altasDeExistente = d.titularId ? alta.tags.length : 0;
+    // Spec 041: con la liga, también los TAGs cancelados del titular que tienen hoy los números del ticket (los que quizá se reutilicen).
+    const porReutilizar = d.sustituyeTicketId && d.titularId && numerosDelTicket.size > 0
+      ? await this.m.find(Tag, { where: { privadaId: this.privadaId, titularId: d.titularId, numero: In([...numerosDelTicket]), estadoAdmin: 'cancelado', asignacionActual: true }, select: { id: true } })
+      : [];
     await this.bloquear(
-      [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))],
+      [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId), ...porReutilizar.map((t) => t.id)].filter((x): x is string => !!x))],
       altasDeExistente > 0 ? (d.titularId as string) : null,
     );
     // Spec 036 (T1): el reintento de una petición cuya respuesta se perdió puede llegar mientras la original aún tenía los candados. Con
@@ -426,6 +431,12 @@ export class CobroService {
       if (previo) throw new TicketYaCreado(previo.id);
     }
     const sustituido = d.sustituyeTicketId ? await this.verificarSustitucion(d.sustituyeTicketId, d, llave) : null;
+    // Spec 041 (I1): los números del ticket que canceló la anulación del sustituido (o de su cadena) se usan otra vez. Al cobrar, la fila vieja
+    // deja de ser la asignación actual antes de insertar la nueva; la vista previa no escribe y solo no los cuenta como duplicados.
+    const reutiliza = new Set(sustituido
+      ? (await tagsReutilizables(this.m, this.privadaId, sustituido.id, sustituido.titularId)).filter((t) => numerosDelTicket.has(t.numero)).map((t) => t.tagId)
+      : []);
+    if (real && reutiliza.size > 0) await this.m.update(Tag, { id: In([...reutiliza]) }, { asignacionActual: false, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -447,7 +458,7 @@ export class CobroService {
       tipoTitular = t.tipo as TipoTitular;
       if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {
         if (real) altaIds = await this.titulares.agregarTagsInterno(titularId as string, alta.vehiculos ?? [], alta.tags);
-        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string, false);
+        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string, false, reutiliza);
       }
     }
 
@@ -564,7 +575,7 @@ export class CobroService {
       reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
       extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
     }
-    if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)));
+    if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)), reutiliza);
     // Spec 033: los dos van como extras `porta_tag`; el núcleo decide con la promo vigente cuál sale en $0 y cuál se cobra.
     if (d.extras?.portaTagNuevo) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTagNuevo, deTagNuevo: true });
     if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });

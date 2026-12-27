@@ -8483,6 +8483,42 @@
           "puedeVerlo"
         ]
       },
+      "TagReutilizableDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "vehiculoId": {
+            "type": "string",
+            "nullable": true
+          },
+          "repone": {
+            "type": "object",
+            "properties": {
+              "tagId": {
+                "type": "string"
+              },
+              "numero": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tagId",
+              "numero"
+            ]
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "vehiculoId",
+          "repone"
+        ]
+      },
       "TicketDetalleDto": {
         "type": "object",
         "properties": {
@@ -8639,6 +8675,12 @@
               }
             ]
           },
+          "tagsReutilizables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagReutilizableDto"
+            }
+          },
           "descuento": {
             "nullable": true,
             "type": "object",
@@ -8679,6 +8721,7 @@
           "anuladoAutorizoPor",
           "sustituyeA",
           "sustituidoPor",
+          "tagsReutilizables",
           "descuento",
           "cargoServicioCentavos"
         ]
