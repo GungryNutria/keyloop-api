@@ -366,7 +366,7 @@ export class CobroService {
     // El reintento de la misma petición que terminó entre la búsqueda de la llave y esta: es su ticket, no un conflicto.
     if (sustituto && llave && sustituto.idempotencyKey === llave) throw new TicketYaCreado(sustituto.id);
     if (sustituto) {
-      throw new ErrorApi(409, 'TICKET_YA_SUSTITUIDO', `El ticket ${t.folio} ya lo sustituyó el ticket ${sustituto.folio}.`, { detalles: { sustituidoPor: this.tickets.ligado(sustituto) } });
+      throw new ErrorApi(409, 'TICKET_YA_SUSTITUIDO', `El ticket ${t.folio} ya lo sustituyó el ticket ${sustituto.folio}.`, { detalles: { sustituidoPor: await this.tickets.ligado(sustituto) } });
     }
     const plazo = await plazoParaSustituir(this.m, t);
     if (plazo.vencido) {

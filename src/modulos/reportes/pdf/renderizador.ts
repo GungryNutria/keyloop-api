@@ -507,7 +507,7 @@ function medirReembolsos(doc: Doc, r: ReporteImprimible): BloquePdf[] {
     [
       { ancho: 40, align: 'left' },
       { ancho: ANCHO_UTIL - 410, align: 'left', lineas: 2 },
-      { ancho: 100, align: 'left', recortable: true },
+      { ancho: 100, align: 'left', lineas: 2 },
       { ancho: 110, align: 'left', recortable: true },
       { ancho: 80, align: 'left' },
       { ancho: 80, align: 'right' },

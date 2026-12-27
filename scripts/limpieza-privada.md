@@ -7,7 +7,7 @@ prueba: si la privada ya cobró de verdad, no lo uses. Se corre a mano con `psql
 
 | | Tablas |
 |---|---|
-| Borra | `titulares`, `unidades`, `vehiculos`, `tags`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `gastos`, `cierres_caja`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios` |
+| Borra | `titulares`, `unidades`, `vehiculos`, `tags`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios` |
 | Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `calles`, `series_folio`, `bitacora` |
 | Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, tickets en línea, `cuentas_residente` ligadas a la privada |
 | No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `migrations`, `typeorm_metadata` |
@@ -161,7 +161,7 @@ bash <<'FIN'
 set -euo pipefail
 TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cierres_caja turnos tickets tags
   ticket_renglones panel_personas cargas_panel carga_panel_tags proyecciones_historial historial_pagos_importado solicitudes_factura
-  solicitudes reembolsos avisos_whatsapp recordatorios_corridas recordatorios_envios"
+  solicitudes reembolsos devoluciones_ticket avisos_whatsapp recordatorios_corridas recordatorios_envios"
 {
   echo 'BEGIN;'
   for t in $TABLAS; do

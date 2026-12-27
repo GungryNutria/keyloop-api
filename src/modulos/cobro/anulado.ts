@@ -11,11 +11,44 @@ export interface Plazo {
 const SIN_PLAZO: Plazo = { hasta: null, vencido: false };
 const INTERVALO = `interval '${PLAZO_ANULACION_HORAS} hours'`;
 
-/** Spec 043: hasta cuándo se puede pedir la anulación: 48 horas desde que se emitió el ticket, en todos los roles. Un pago en línea no vence. */
+/** Spec 043: hasta cuándo se puede pedir la anulación: 48 horas desde que se emitió el ticket, en todos los roles. No vencen un pago en línea ni el que estorba anular uno con contracargo. */
 export async function plazoParaAnular(m: EntityManager, t: Pick<Ticket, 'id' | 'metodo'>): Promise<Plazo> {
   if (t.metodo === 'en_linea') return SIN_PLAZO;
   const [f]: Plazo[] = await m.query(`SELECT creado_en + ${INTERVALO} AS hasta, now() > creado_en + ${INTERVALO} AS vencido FROM tickets WHERE id = $1`, [t.id]);
-  return f;
+  return f.vencido && (await estorbaContracargo(m, t.id)) ? SIN_PLAZO : f;
+}
+
+/**
+ * Un pago en línea con contracargo o reembolsado fuera de keyloop se quedó sin dinero y su ticket se tiene que poder anular; si un ticket de caja
+ * posterior lo estorba (`ANULAR_POSTERIOR_PRIMERO`), ese no vence. Sigue las mismas relaciones que `calcularRegresos`, de uno en otro: meses del
+ * mismo TAG o de la misma casa, la reposición de uno de sus TAGs y lo cobrado a un TAG que dio de alta. Una alerta de una devolución por
+ * suspensión no cuenta: de ese ticket ya salió dinero y no se anula.
+ */
+async function estorbaContracargo(m: EntityManager, ticketId: string): Promise<boolean> {
+  const servicio = "('mensual', 'anual', 'ciclo')";
+  const [f]: { estorba: boolean }[] = await m.query(
+    `WITH RECURSIVE cadena AS (
+       SELECT t.id, t.folio FROM tickets t JOIN tickets este ON este.id = $1 AND este.privada_id = t.privada_id AND este.titular_id = t.titular_id
+       WHERE t.estado = 'vigente' AND t.metodo = 'en_linea' AND t.folio < este.folio AND EXISTS (
+         SELECT 1 FROM pagos_en_linea p JOIN pagos_en_linea_alertas a ON a.pago_id = p.id
+         WHERE p.privada_id = t.privada_id AND p.ticket_id = t.id AND a.tipo IN ('CONTRACARGO', 'REEMBOLSADO_FUERA') AND a.variante NOT LIKE 'devolucion:%')
+       UNION
+       SELECT t2.id, t2.folio FROM cadena c
+       JOIN tickets este ON este.id = $1
+       JOIN tickets t2 ON t2.privada_id = este.privada_id AND t2.titular_id = este.titular_id AND t2.estado = 'vigente' AND t2.folio > c.folio AND t2.folio <= este.folio
+       JOIN ticket_renglones r2 ON r2.privada_id = t2.privada_id AND r2.ticket_id = t2.id
+       LEFT JOIN tags g ON g.id = r2.tag_id
+       WHERE (r2.tipo IN ${servicio} AND g.creado_por_ticket_id = c.id)
+          OR (r2.tipo = 'reposicion' AND EXISTS (SELECT 1 FROM tags x WHERE x.id = g.repone_a_tag_id AND x.creado_por_ticket_id = c.id))
+          OR EXISTS (SELECT 1 FROM ticket_renglones r1 WHERE r1.privada_id = t2.privada_id AND r1.ticket_id = c.id AND (
+               (r1.tipo IN ${servicio} AND r2.tipo IN ${servicio} AND r2.tag_id = r1.tag_id AND r2.hasta_mes >= r1.desde_mes)
+            OR (r1.tipo = 'cuota_unidad' AND r2.tipo = 'cuota_unidad' AND r2.unidad_id = r1.unidad_id AND r2.hasta_mes >= r1.desde_mes)
+            OR (r1.tipo IN ${servicio} AND r2.tipo = 'reposicion' AND g.repone_a_tag_id = r1.tag_id)))
+     )
+     SELECT EXISTS (SELECT 1 FROM cadena WHERE id = $1) AS estorba`,
+    [ticketId],
+  );
+  return f.estorba;
 }
 
 /** Spec 043: hasta cuándo se puede cobrar el ticket que sustituye a un anulado: 48 horas desde que se autorizó la anulación. Un pago en línea no vence. */

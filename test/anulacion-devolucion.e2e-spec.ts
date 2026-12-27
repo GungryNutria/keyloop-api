@@ -270,4 +270,43 @@ describe('pago en línea abierto con una anulación pendiente (spec 043)', () =>
     const ok = await admin.post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {});
     expect([ok.status, ok.body.devolucionAprobada]).toEqual([200, { montoCentavos: 9000, metodo: 'efectivo' }]);
   });
+
+  it('contracargo (diciembre en línea, enero y febrero en caja, contracargo el 20 de enero): los de caja que estorban se anulan aunque pasaron 48 h; los demás siguen vencidos', async () => {
+    const cobro = await p.pagar('cc-pago');
+    const cargo = f.cobrar(cobro);
+    expect((await p.webhook(p.evento(cargo.id, cobro))).status).toBe(200);
+    const [enLinea] = await p.ticketsDe(cobro);
+    const enCaja = async (borrador: object, total: number, llave: string) => {
+      const r = await caja.post(`${V}/tickets`, await conDesde(caja, { metodo: 'efectivo', totalEsperadoCentavos: total, ...borrador })).set('Idempotency-Key', llave);
+      expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+      return r.body as { id: string; folio: number };
+    };
+    const mes = { titularId: p.e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }] };
+    const enero = await enCaja(mes, 9000, 'cc-enero');
+    const febrero = await enCaja(mes, 9000, 'cc-febrero');
+    const suelto = await enCaja({ titularId: p.e.ids.titulares.maria, renglones: [], extras: { portaTag: 1 } }, 3000, 'cc-suelto'); // posterior, pero no estorba
+    await p.e.admin.query("UPDATE tickets SET creado_en = now() - interval '18 days' WHERE id = ANY ($1::uuid[])", [[enero.id, febrero.id, suelto.id]]);
+    const anular = async (id: string, devolucion?: object) => {
+      const r = await admin.post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'contracargo', ...(devolucion ? { devolucion } : {}) });
+      return [r.status, r.body.codigo ?? r.body.estado];
+    };
+    const nada = { montoCentavos: 0 };
+    const plazo = async (id: string) => (await caja.get(`${V}/tickets/${id}`)).body.plazoAnular;
+
+    // Sin contracargo todos están vencidos, y el de línea no se puede anular por los posteriores.
+    for (const t of [enero, febrero, suelto]) expect([await anular(t.id, nada), (await plazo(t.id)).vencido]).toEqual([[422, 'ANULACION_FUERA_DE_PLAZO'], true]);
+    expect(await anular(enLinea.id)).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO']);
+
+    Object.assign(cargo, { estado: 'chargeback_accepted' });
+    await p.soltarFreno(cobro);
+    expect((await p.webhook(p.evento(cargo.id, cobro, 'chargeback.created'))).status).toBe(200);
+    expect(await anular(suelto.id, nada)).toEqual([422, 'ANULACION_FUERA_DE_PLAZO']);
+    expect([await plazo(enero.id), await plazo(febrero.id)]).toEqual([{ hasta: null, vencido: false }, { hasta: null, vencido: false }]);
+    expect(await anular(enero.id, nada)).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO']); // el orden no cambia
+    // La cajera también lo puede pedir.
+    const s = await caja.post(`${V}/tickets/${febrero.id}/solicitar-anulacion`, { motivo: 'contracargo', devolucion: nada });
+    expect([s.status, (await admin.post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {})).status]).toEqual([201, 200]);
+    expect(await anular(enero.id, nada)).toEqual([201, 'aprobada']);
+    expect(await anular(enLinea.id)).toEqual([201, 'aprobada']);
+  });
 });

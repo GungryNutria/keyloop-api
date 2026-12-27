@@ -1,3 +1,5 @@
+import type { EntityManager } from 'typeorm';
+import { mezclaMetodos } from '../src/modulos/proyecciones/consultas';
 import { esperarBloqueo, textoPdf } from './arnes';
 import { type Cifras, prepararDevoluciones } from './escenarios/devoluciones';
 
@@ -59,7 +61,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
     expect(await x.invariante()).toEqual({ entroMenosDevuelto: 600, vigentes: 600, sinDevolver: 0 });
     await x.anular(t121.id, 100, 'efectivo');
     expect(await x.invariante()).toEqual({ entroMenosDevuelto: 500, vigentes: 0, sinDevolver: 500 });
-    expect((await detalle(t121.id)).saldoAFavor).toMatchObject({ centavos: 50_000, estado: 'disponible' });
+    expect((await detalle(t121.id)).saldoSinDevolver).toMatchObject({ centavos: 50_000, estado: 'disponible' });
     const t122 = await x.cobrar(500, 'efectivo', { sustituye: t121.id });
     const [l, h, i] = [await x.cifras(x.lunes), await x.cifras(x.hoy), await x.invariante()];
     console.log(JSON.stringify({ caso: 'cadena 120-121-122', lunes: l, hoy: h, invariante: i }));
@@ -83,11 +85,90 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
     ]);
   });
 
+  it('otro turno: cualquier cajero abre el anulado ajeno que todavía se puede cobrar de nuevo; vigente, vencido o ya sustituido siguen en 404', async () => {
+    const otra = (id: string) => x.e.api('caja2.norte').get(`${x.V}/tickets/${id}`);
+    const t = await x.cobrar(540); // de caja.norte
+    expect((await otra(t.id)).status).toBe(404); // vigente
+    await x.anular(t.id, 0);
+    const r = await otra(t.id);
+    expect([r.status, r.body.saldoSinDevolver]).toEqual([200, expect.objectContaining({ centavos: 54_000, estado: 'disponible' })]);
+    const vence = (horas: string) => x.db.query('UPDATE tickets SET anulado_en = now() - $2::interval WHERE id = $1', [t.id, horas]);
+    await vence('48 hours 1 minute');
+    expect((await otra(t.id)).status).toBe(404);
+    await vence('47 hours 59 minutes');
+    expect((await otra(t.id)).status).toBe(200);
+    const n = await x.cobrar(540, 'efectivo', { sustituye: t.id }, 'caja2.norte');
+    expect((await otra(t.id)).status).toBe(404); // ya sustituido
+    expect((await otra(n.id)).body.sustituyeA).toMatchObject({ folio: t.folio, puedeVerlo: false });
+    const enlace = async () => (await x.e.api('caja.norte').get(`${x.V}/tickets/${t.id}`)).body.sustituidoPor;
+    expect(await enlace()).toMatchObject({ folio: n.folio, puedeVerlo: false });
+    await x.anular(n.id, 0); // el que lo sustituyó ahora también se puede cobrar de nuevo
+    expect(await enlace()).toMatchObject({ folio: n.folio, puedeVerlo: true });
+    expect((await x.e.api('caja.norte').get(`${x.V}/tickets/${n.id}`)).status).toBe(200);
+    // La lista sigue siendo solo la propia.
+    expect((await x.e.api('caja2.norte').get(`${x.V}/tickets`)).body.items.map((f: { folio: number }) => f.folio)).toEqual([n.folio]);
+  });
+
+  it('la lista de tickets suma lo mismo que el corte y el reporte del día: 120 de $540 el lunes, 121 de $500 el miércoles; las filas suman el total', async () => {
+    const t120 = await anulado(40, 'efectivo');
+    const t121 = await x.cobrar(500, 'efectivo', { sustituye: t120.id });
+    // Uno de las 23:30 del lunes (hora de la privada) es del lunes, no del día siguiente del servidor.
+    const noche = await x.cobrar(100);
+    await x.db.query("UPDATE tickets SET creado_en = ($2::date + time '23:30') AT TIME ZONE 'America/Mexico_City' WHERE id = $1", [noche.id, x.lunes]);
+    const lista = async (q: string) => (await x.e.api('admin.demo').get(`${x.V}/tickets?${q}`)).body;
+    for (const [d, pesos, filas] of [
+      [x.lunes, 640, [[t120.folio, 'anulado', 54_000, 54_000], [noche.folio, 'vigente', 10_000, 10_000]]],
+      [x.hoy, 0, [[t121.folio, 'vigente', 50_000, 0]]],
+    ] as [string, number, unknown[][]][]) {
+      const l = await lista(`desde=${d}&hasta=${d}`);
+      const c = await x.cifras(d);
+      expect([d, l.totalCentavos / 100, c.efectivo, c.ingresosDelDia]).toEqual([d, pesos, pesos, pesos]);
+      const vistas = l.items.map((f: Record<string, unknown>) => [f.folio, f.estado, f.totalCentavos, f.entroCentavos]).sort((p: number[], q: number[]) => p[0] - q[0]);
+      expect(vistas).toEqual(filas);
+      expect(l.items.reduce((s: number, f: { entroCentavos: number }) => s + f.entroCentavos, 0)).toBe(l.totalCentavos);
+    }
+    const todas = await lista(`privada=todas&desde=${x.lunes}&hasta=${x.hoy}`);
+    expect([todas.totalCentavos, todas.totalesPorPrivada.find((p: { privadaId: string }) => p.privadaId === x.norte)]).toEqual([64_000, expect.objectContaining({ tickets: 3, totalCentavos: 64_000 })]);
+    // Un anulado de antes de la 043 no cuenta, como en el corte.
+    await x.db.query('UPDATE tickets SET conserva_cobro = false WHERE id = $1', [t120.id]);
+    expect(await lista(`desde=${x.lunes}&hasta=${x.lunes}`)).toMatchObject({ totalCentavos: 10_000, items: expect.arrayContaining([expect.objectContaining({ folio: t120.folio, entroCentavos: 0 })]) });
+  });
+
+  it('la mezcla por método de la proyección no cuenta lo devuelto: se descuenta del método con que se cobró, también por la cadena', async () => {
+    const mezcla = async () => {
+      const m = { query: async (sql: string, params: unknown[]) => (await x.db.query(sql, params)).rows } as unknown as EntityManager;
+      const r = await mezclaMetodos(m, x.norte, 'America/Mexico_City', x.hoy);
+      const suma: Record<string, number> = {};
+      for (const y of [r.ytd, r.anioAnterior]) for (const [k, v] of Object.entries(y)) suma[k] = (suma[k] ?? 0) + (v as number) / 100; // el lunes puede ser del año anterior
+      return Object.fromEntries(Object.entries(suma).filter(([, v]) => v !== 0));
+    };
+    const t120 = await x.cobrar(540, 'tarjeta');
+    await x.alLunes(t120.id);
+    expect(await mezcla()).toEqual({ tarjeta: 540 });
+    await x.anular(t120.id, 40, 'transferencia');
+    expect(await mezcla()).toEqual({ tarjeta: 500 });
+    // 121 de $600: entran $100 en efectivo. Al anularlo devolviendo $150 salen esos $100 y $50 de los que venían de la tarjeta.
+    const t121 = await x.cobrar(600, 'efectivo', { sustituye: t120.id });
+    expect(await mezcla()).toEqual({ tarjeta: 500, efectivo: 100 });
+    await x.anular(t121.id, 150, 'efectivo');
+    expect(await mezcla()).toEqual({ tarjeta: 450 });
+    // 122 de $300: el sobrante de $150 también sale de la tarjeta.
+    await x.cobrar(300, 'efectivo', { sustituye: t121.id, devolucionMetodo: 'efectivo' });
+    expect(await mezcla()).toEqual({ tarjeta: 300 });
+  });
+
   it('cerrar el día con un sobrante: el snapshot cuadra y el corte dice de dónde salió', async () => {
     const t = await anulado(0);
     const n = await x.cobrar(300, 'efectivo', { sustituye: t.id, devolucionMetodo: 'efectivo' });
     const previo = (await x.corte(x.hoy));
-    expect(previo.reembolsos).toEqual([expect.objectContaining({ tipo: 'sobrante', concepto: `Sobrante del ticket ${t.folio}, al cobrar el ${n.folio}`, montoCentavos: 24_000, ticketFolios: [t.folio], ticketFecha: x.lunes })]);
+    expect(previo.reembolsos).toEqual([expect.objectContaining({ tipo: 'sobrante', concepto: `Sobrante del ticket ${t.folio}, al cobrar el ${n.folio}`, montoCentavos: 24_000, ticketFolios: [t.folio], ticketFecha: x.lunes, autorizoPor: expect.objectContaining({ nombre: 'caja.norte' }) })]); // quién lo entregó
+    expect((await x.reporte(x.hoy)).reembolsosDelDia).toEqual(previo.reembolsos);
+    const reporte = await x.e.api('admin.demo').get(`${x.V}/reportes/cierre/pdf?fecha=${x.hoy}`).buffer(true).parse((res, cb) => {
+      const trozos: Buffer[] = [];
+      res.on('data', (c: Buffer) => trozos.push(c));
+      res.on('end', () => cb(null, Buffer.concat(trozos)));
+    });
+    expect(textoPdf(reporte.body as Buffer)).toContain('Entregó caja.norte');
     const r = await x.e.api('admin.demo').post(`${x.V}/cierres`, { fecha: x.hoy, saldoInicialCentavos: 100_000, esperadoCentavos: 76_000, contadoCentavos: 76_000, retiroBancoCentavos: 0 });
     expect([r.status, r.body.efectivoCobradoCentavos, r.body.reembolsosEfectivoCentavos, r.body.esperadoCentavos, r.body.ticketsEfectivo]).toEqual([201, 0, 24_000, 76_000, 0]);
   });
@@ -106,7 +187,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
       expect([metodo, r.status, r.body.codigo]).toEqual([metodo, 409, 'DIA_CERRADO']);
     }
     expect(await foto()).toEqual(antes);
-    expect((await detalle(t.id)).saldoAFavor).toMatchObject({ centavos: 54_000, estado: 'disponible' });
+    expect((await detalle(t.id)).saldoSinDevolver).toMatchObject({ centavos: 54_000, estado: 'disponible' });
     // Si no sobra nada, sí se cobra: entra como movimiento posterior lo que se pagó.
     const n = await x.cobrar(600, 'efectivo', { sustituye: t.id });
     expect((await x.corte(x.hoy)).movimientosPosteriores.map((m: Record<string, unknown>) => [m.tipo, m.folio, m.montoCentavos, m.efectoCentavos])).toEqual([['ticket_cobrado', n.folio, 6_000, 6_000]]);
@@ -147,7 +228,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
     expect((await x.cifras(x.hoy)).efectivo).toBe(500);
     await x.db.query("UPDATE tickets SET anulado_en = now() - interval '48 hours 1 minute' WHERE id = $1", [t.id]);
     expect((await x.previa(500, 'efectivo', { sustituye: t.id })).body.codigo).toBe('SUSTITUCION_FUERA_DE_PLAZO');
-    expect((await detalle(t.id)).saldoAFavor).toMatchObject({ centavos: 50_000, estado: 'perdido' });
+    expect((await detalle(t.id)).saldoSinDevolver).toMatchObject({ centavos: 50_000, estado: 'perdido' });
 
     const viejo = await x.cobrar(540);
     await x.db.query("UPDATE tickets SET estado = 'anulado', anulado_en = now(), anulado_por = cajero_id, anulado_autorizo_por = cajero_id, anulado_motivo = 'viejo' WHERE id = $1", [viejo.id]);
@@ -158,7 +239,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
     await x.db.query('SET session_replication_role = DEFAULT');
     for (const [id, vence] of [[viejo.id, expect.any(String)], [linea.id, null]]) {
       expect((await x.previa(300, 'efectivo', { sustituye: id as string })).body).toMatchObject({ saldoAFavorCentavos: 0, porCobrarCentavos: 30_000, porDevolverCentavos: 0, saldoVenceEn: vence });
-      expect((await detalle(id as string)).saldoAFavor).toBeNull();
+      expect((await detalle(id as string)).saldoSinDevolver).toBeNull();
     }
   });
 
@@ -184,7 +265,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
       expect(await pdf(c.id, f)).toContain('Devuelto por transferencia$540.00');
     }
     expect(await detalle(devuelto.id)).toMatchObject({ saldoAFavorCentavos: 50_000, saldoAplicadoCentavos: 30_000, porCobrarCentavos: 0, porDevolverCentavos: 20_000, devolucionSobrante: { montoCentavos: 20_000, metodo: 'efectivo', en: expect.any(String) } });
-    expect(await detalle(b.id)).toMatchObject({ devolucion: { montoCentavos: 4_000, metodo: 'efectivo' }, saldoAFavor: { centavos: 50_000, estado: 'usado' }, sustituidoPor: { folio: devuelto.folio }, plazoCobrarDeNuevo: null });
+    expect(await detalle(b.id)).toMatchObject({ devolucion: { montoCentavos: 4_000, metodo: 'efectivo' }, saldoSinDevolver: { centavos: 50_000, estado: 'usado' }, sustituidoPor: { folio: devuelto.folio }, plazoCobrarDeNuevo: null });
     const frases = (await x.e.api('admin.demo').get(`${x.V}/titulares/${x.e.ids.titulares.ana}/historial?tipo=tickets&tamano=200`)).body.items.map((m: { frase: string }) => m.frase);
     expect(frases).toEqual(expect.arrayContaining([
       `Ticket ${pago.folio} emitido, sustituye al ticket ${a.folio} y usa $500.00 de él`,
