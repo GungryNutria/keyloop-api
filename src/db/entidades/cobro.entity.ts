@@ -96,6 +96,13 @@ export class Ticket extends Operativa {
   @Column({ ...centavos, default: 0 })
   cargoServicioCentavos!: number;
 
+  /**
+   * Spec 040 (parte B): el ticket anulado al que sustituye este; nulo en los demás. Mismo titular y misma privada, y a lo más un sustituto
+   * por anulado (`tickets_sustituye_uq`): si el sustituto se anula, el nuevo sustituye a ese.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  sustituyeTicketId!: string | null;
+
   @Column('text')
   idempotencyKey!: string;
 

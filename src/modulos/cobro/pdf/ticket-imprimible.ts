@@ -24,6 +24,8 @@ export interface TicketImprimible {
   /** PNG: en color para `carta`, monocromo para `80mm`; nulo si no hay logo (entonces va "InnovAccess" en texto). */
   logo: Buffer | null;
   folio: number | null;
+  /** Spec 040 (B3): folio del ticket anulado al que sustituye; `null` = sin ese renglón. */
+  sustituyeFolio: number | null;
   fecha: string;
   /** Momento del cobro: fija las fechas del PDF para que reimprimir dé exactamente el mismo archivo. */
   creadoEn: Date;
@@ -135,6 +137,8 @@ export interface EntradaTicket {
   /** Spec 025: `tickets.cargo_servicio_centavos` (0 o ausente: sin cargo). */
   cargoServicioCentavos?: number;
   observaciones: string | null;
+  /** Spec 040 (B3): el folio del ticket anulado al que sustituye este; se imprime bajo el Folio. */
+  sustituyeFolio?: number | null;
   /** Spec 036: lo que el ticket reactivó con adeudo anterior a la suspensión (`etiqueta`: número del TAG o clave de la casa); se imprime como una línea de observaciones. */
   adeudosPrevios?: { etiqueta: string; desde: string; hasta: string }[];
   cajero: string | null;
@@ -278,6 +282,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     privada: e.privada,
     logo: e.logo,
     folio: e.folio,
+    sustituyeFolio: e.sustituyeFolio ?? null,
     fecha: e.fecha,
     creadoEn: e.creadoEn,
     anulado: !!e.anulado,
