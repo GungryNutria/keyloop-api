@@ -141,7 +141,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
     const deNorte = await foto({ solo: norte });
     for (const t of BORRA) expect(r.salida).toMatch(new RegExp(`se borra\\s*\\|\\s*${t}\\s*\\|\\s*${filas(deNorte, t)}\\s`));
     for (const t of CONSERVA) expect(r.salida).toMatch(new RegExp(`se conserva\\s*\\|\\s*${t}\\s*\\|\\s*${filas(deNorte, t)}\\s`));
-    expect(r.salida).toMatch(/emitida\s*\|\s*1\s*\|\s*1\s/);
+    expect(r.salida).toMatch(/hecha\s*\|\s*1\s*\|\s*1\s/);
     expect(r.salida).not.toMatch(/FOLIO-DEMO|Titular Viejo|María|8710000|10000777/);
   });
 
