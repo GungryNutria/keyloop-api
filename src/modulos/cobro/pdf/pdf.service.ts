@@ -76,7 +76,8 @@ export class PdfService {
       fecha: fechaHora(ticket.creadoEn, privada.zonaHoraria),
       creadoEn: ticket.creadoEn,
       anulado: t.estado === 'anulado' ? { fecha: ticket.anuladoEn ? fecha(ticket.anuladoEn, privada.zonaHoraria) : '', motivo: caja ? t.anuladoMotivo : null } : null,
-      titular: { tipo: titular.tipo, nombre: titular.nombre, razonSocial: titular.razonSocial, escuela: titular.escuela, alumno: titular.alumno, celular: celularVisible(titular.celular) },
+      // Spec 042: en una entrega, el tipo que tenía al recibir el TAG: convertirlo después no cambia la reimpresión.
+      titular: { tipo: ticket.entregaTipo ?? titular.tipo, nombre: titular.nombre, razonSocial: titular.razonSocial, escuela: titular.escuela, alumno: titular.alumno, celular: celularVisible(titular.celular) },
       domicilio: unidad && calle ? { calle: calle.nombre, edificio: unidad.edificio, interior: unidad.interior } : null,
       fiscal: fiscal ? { rfc: fiscal.rfc, razonSocial: fiscal.razonSocial } : null,
       metodo: t.metodo,
@@ -94,6 +95,7 @@ export class PdfService {
       cargoServicioCentavos: ticket.cargoServicioCentavos,
       observaciones: t.observaciones,
       sustituyeFolio: t.sustituyeA?.folio ?? null,
+      leyenda: t.entrega?.leyenda ?? null,
       saldo: t.sustituyeA ? { centavos: t.saldoAFavorCentavos ?? 0, cobradoCentavos: t.porCobrarCentavos ?? 0, sobrante: t.devolucionSobrante } : null,
       sustituidoPorFolio: t.sustituidoPor?.folio ?? null,
       devuelto: t.devolucion,

@@ -104,6 +104,13 @@ export class Ticket extends Operativa {
   sustituyeTicketId!: string | null;
 
   /**
+   * Spec 042: el tipo del titular si no pagaba mensualidad al emitirse el ticket; nulo en los demás. Congelado: la leyenda y el título del impreso
+   * salen de aquí. Solo con él el total puede ser $0 (CHECK `tickets_total_positivo_ck`).
+   */
+  @Column({ type: 'text', nullable: true })
+  entregaTipo!: 'personal_especial' | 'visita_programada' | null;
+
+  /**
    * Spec 043: lo que del total venía del ticket anulado al que sustituye (ya entró en su día); lo que entró con este es total − saldo. 0 en los demás.
    */
   @Column({ ...centavos, default: 0 })

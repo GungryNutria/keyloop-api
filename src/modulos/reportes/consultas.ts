@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 import type { Fecha } from '../../core/meses';
 import type { MetodoReembolsoReporte } from '../../core/reembolso';
 import type { Metodo } from '../../core/tipos';
-import { CUENTA, ENTRO } from '../cierres/dinero-ticket';
+import { CUENTA, EN_INGRESOS, ENTRO } from '../cierres/dinero-ticket';
 import type { AjusteCrudo, TicketDelDiaCrudo } from './armar';
 import type { GastoDelDiaDto } from './reportes.dto';
 
@@ -19,7 +19,7 @@ const ENTRE_DIAS = entreDias();
 /** Fecha local del primer ticket o gasto de la privada (riesgo 1: el YTD del primer año sale corto); nula si no hay ninguno. */
 export async function datosDesde(m: EntityManager, privadaId: string, tz: string): Promise<Fecha | null> {
   const [fila]: { desde: string | null }[] = await m.query(
-    `SELECT ((least((SELECT min(creado_en) FROM tickets WHERE privada_id = $1), (SELECT min(creado_en) FROM gastos WHERE privada_id = $1)) AT TIME ZONE $2)::date)::text AS desde`,
+    `SELECT ((least((SELECT min(creado_en) FROM tickets WHERE privada_id = $1 AND total_centavos > 0), (SELECT min(creado_en) FROM gastos WHERE privada_id = $1)) AT TIME ZONE $2)::date)::text AS desde`,
     [privadaId, tz],
   );
   return fila.desde;
@@ -103,7 +103,7 @@ export async function ticketsDelDia(m: EntityManager, privadaId: string, tz: str
   }[] = await m.query(
     `WITH t AS (SELECT id, folio, creado_en, titular_id, metodo, total_centavos, saldo_aplicado_centavos, ${ENTRO()} AS entro, estado = 'anulado' AS anulado,
                        CASE WHEN saldo_aplicado_centavos > 0 THEN (SELECT k.folio FROM tickets k WHERE k.privada_id = $1 AND k.id = tickets.sustituye_ticket_id) END AS sustituye
-                FROM tickets WHERE privada_id = $1 AND ${CUENTA()} AND ${ENTRE_DIAS})
+                FROM tickets WHERE privada_id = $1 AND ${EN_INGRESOS()} AND ${ENTRE_DIAS})
      SELECT t.folio, to_char(t.creado_en AT TIME ZONE $4, 'HH24:MI') AS hora, t.titular_id, ti.nombre AS titular, t.metodo, t.entro::text AS entro, t.total_centavos::text AS total, t.saldo_aplicado_centavos::text AS saldo, t.sustituye, t.anulado,
             coalesce(jsonb_agg(DISTINCT jsonb_build_object('desde', to_char(r.desde_mes, 'YYYY-MM'), 'hasta', to_char(r.hasta_mes, 'YYYY-MM')))
                        FILTER (WHERE r.desde_mes IS NOT NULL AND r.hasta_mes IS NOT NULL), '[]'::jsonb) AS rangos,

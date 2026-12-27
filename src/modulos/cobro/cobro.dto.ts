@@ -57,10 +57,15 @@ export class RenglonBorradorDto {
 export class ReposicionDto {
   @IsUUID() tagAnteriorId!: string;
   @IsString() numeroNuevo!: string;
+  /** Spec 042: solo cuenta en quien no paga mensualidad (visita, personal especial): su reposición va en $0 salvo que aquí venga `true`. A los demás siempre se les cobra. */
+  @IsOptional() @IsBoolean() cobrar?: boolean;
 }
 
 export class ExtrasDto {
-  /** Cuántos TAGs nuevos se venden (concepto de venta). */
+  /**
+   * Cuántos TAGs nuevos se cobran. A un titular existente, tantos como `alta.tags` (si no, 400 `TAG_NUEVO_SIN_NUMERO`). Spec 042: a quien no paga
+   * mensualidad, de 0 a `alta.tags.length`; los demás se le entregan en $0.
+   */
   @IsOptional() @IsInt() @Min(0) @Max(50) nuevoTag?: number;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ReposicionDto) reposicion?: ReposicionDto[];
   /** Porta TAG suelto (o de una reposición): siempre se cobra, también con la promo `porta_tag_gratis` vigente. */
@@ -164,8 +169,8 @@ export type BorradorACobrar = BorradorCon<Metodo>;
  * tiene una anulación por autorizar: 409 `ANULACION_PENDIENTE` (spec 043), también en la vista previa.
  */
 export class CrearTicketDto extends BorradorDto {
-  /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. */
-  @IsInt() @Min(1) totalEsperadoCentavos!: number;
+  /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. 0 solo en una entrega sin cobro (spec 042). */
+  @IsInt() @Min(0) totalEsperadoCentavos!: number;
 }
 
 export class RenglonVistaDto {
@@ -195,6 +200,15 @@ export class RenglonVistaDto {
   unidadClave?: string;
   /** Solo en `cuota_unidad`: lo pagado por la casa antes de este renglón (AAAA-MM; nulo si nunca había pagado). */
   pagadoHastaAnterior?: string | null;
+}
+
+/** Spec 042: un ticket a quien no paga mensualidad. Lo decide el servidor y queda congelado en el ticket. */
+export class EntregaDto {
+  tipo!: 'personal_especial' | 'visita_programada';
+  /** «Personal especial, sin cobro» con total $0; «Personal especial, sin mensualidad» si algo se cobra. Igual para «Visita programada, …». */
+  leyenda!: string;
+  /** Si el ticket entrega un TAG (nuevo o de reposición); `false` si solo se le vendió otra cosa, como un porta TAG. */
+  deTag!: boolean;
 }
 
 /**
@@ -284,6 +298,8 @@ export class VistaPreviaDto {
    * Corrige a la caja cuando su configuración quedó vieja (la cajera no lee `GET /promos`).
    */
   portaTagGratis?: boolean;
+  /** Spec 042: solo si el titular no paga mensualidad (visita programada, o personal especial con precio $0); también en el ticket ya emitido. */
+  entrega?: EntregaDto;
   /**
    * Spec 043: solo con `sustituyeTicketId` (y en el ticket que sustituye a otro). Lo que no se devolvió al anular el ticket sustituido; en este cobro
    * se usa todo lo que alcance. 0 si se devolvió completo o si se anuló antes de la 043 o en línea.
