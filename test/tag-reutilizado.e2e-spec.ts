@@ -50,13 +50,14 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
   const filas = async (numero: string) =>
     (await db.query('SELECT id, titular_id, estado_admin, asignacion_actual AS actual, pagado_hasta::text AS pagado, creado_por_ticket_id AS ticket FROM tags WHERE privada_id = $1 AND numero = $2 ORDER BY creado_en', [e.ids.privadas.norte, numero])).rows as
       { id: string; titular_id: string; estado_admin: string; actual: boolean; pagado: string | null; ticket: string | null }[];
-  const duplicado = (r: Resp) => expect([r.status, r.body.codigo]).toEqual([409, 'TAG_DUPLICADO']);
+  /** En uso, o (spec 041, I2) cancelado y sin marcar devuelto. */
+  const duplicado = (r: Resp, codigo = 'TAG_NO_DISPONIBLE') => expect([r.status, r.body.codigo]).toEqual([409, codigo]);
   /** El número no se puede usar con esa liga: ni en la vista previa ni en el ticket, y no queda otra fila. */
-  const noSirve = async (numero: string, sustituye: string) => {
+  const noSirve = async (numero: string, sustituye: string, codigo?: string) => {
     const antes = await filas(numero);
-    duplicado(await previa(nuevo(numero), sustituye));
-    duplicado(await previa(reponer(tag('10000003'), numero), sustituye));
-    duplicado(await mandar({ ...nuevo(numero), metodo: 'efectivo', totalEsperadoCentavos: 29000, sustituyeTicketId: sustituye }));
+    duplicado(await previa(nuevo(numero), sustituye), codigo);
+    duplicado(await previa(reponer(tag('10000003'), numero), sustituye), codigo);
+    duplicado(await mandar({ ...nuevo(numero), metodo: 'efectivo', totalEsperadoCentavos: 29000, sustituyeTicketId: sustituye }), codigo);
     expect(await filas(numero)).toEqual(antes);
   };
 
@@ -70,7 +71,7 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     const foto = async () => ({
       fila: (await filas('10000601'))[0].pagado,
       renglones: (await e.api('caja.norte').get(`${V}/tickets/${uno.id}`)).body.renglones,
-      bitacora: (await e.api('super.norte').get(`${V}/tags/${viejo}/historial`)).body,
+      bitacora: (await e.api('super.norte').get(`${V}/tags/${viejo}/historial`)).body.filter((b: { accion: string }) => b.accion !== 'soltar_numero'),
     });
     const antes = await foto();
 
@@ -86,6 +87,8 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
       [viejo, 'cancelado', false, expect.anything(), uno.id], [dos.tagsCreados[0].tagId, 'activo', true, '2026-12-01', dos.id],
     ]);
     expect(await foto()).toEqual(antes);
+    const [suelto] = (await e.api('super.norte').get(`${V}/tags/${viejo}/historial`)).body; // I2: queda dicho que el número se soltó
+    expect(suelto).toMatchObject({ accion: 'soltar_numero', despues: { numero: '10000601', causa: 'cobro' } });
     expect([await reutilizables(uno.id), await reutilizables(dos.id)]).toEqual([[], []]); // ya sustituido; vigente
 
     // Lo que ve la caja: una sola vez, la asignación actual.
@@ -109,7 +112,7 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     const base = await cobrar(porta());
     await anular(base.id);
     await noSirve('10000602', base.id); // de otro titular, también anulado
-    await noSirve('10000001', base.id); // de otra persona, en uso
+    await noSirve('10000001', base.id, 'TAG_DUPLICADO'); // de otra persona, en uso
 
     for (const [numero, motivo] of [['10000603', 'anulación'], ['10000604', 'Se anuló el ticket']]) {
       const t = await cobrar(nuevo(numero));

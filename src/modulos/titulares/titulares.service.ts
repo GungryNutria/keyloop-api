@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { In, IsNull, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
+import { disponibilidad, mensajeNoDisponible } from '../../core/inventario';
 import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { cubiertoPorCasa } from '../../core/casa';
@@ -18,9 +19,10 @@ import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, 
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
+import { bloquearNumeros, entregarNumero, situacionDe } from '../../db/inventario';
 import { cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
-import { accesoPadresSuspendido, altasAnuladas, contextoEstado, vistaTag } from './estado-tags';
+import { accesoPadresSuspendido, altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
   AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
@@ -183,16 +185,33 @@ export class TitularesService {
     throw new ErrorApi(422, 'ALTA_REQUIERE_COBRO', 'Un TAG que se cobra se da de alta junto con su primer cobro (ticket).');
   }
 
-  /** 409 `TAG_DUPLICADO` si alguien tiene el número (también cancelado). `salvo` (spec 041): TAGs que el cobro va a reutilizar. */
+  /**
+   * Spec 041: la caja solo entrega números Libres del inventario. 409 `TAG_DUPLICADO` si alguien lo tiene; 409 `TAG_NO_DISPONIBLE`
+   * (`detalles.estado`: `NO_REGISTRADO`, `NO_DEVUELTO` o `BLOQUEADO`) en los demás. `salvo`: TAGs cancelados que el cobro va a usar otra vez.
+   * Sin candado solo sirve para la vista previa; para escribir, `tomarNumeros`.
+   */
   async verificarNumeros(numeros: string[], salvo: ReadonlySet<string> = new Set()): Promise<void> {
-    if (numeros.length === 0) return;
-    const existente = (await this.m.find(Tag, { where: { privadaId: this.privadaId, numero: In(numeros), asignacionActual: true } })).find((t) => !salvo.has(t.id));
-    if (existente) {
-      const t = await this.m.findOneBy(Titular, { id: existente.titularId });
-      throw new ErrorApi(409, 'TAG_DUPLICADO', `El TAG ${existente.numero} ya existe y es de ${t?.nombre ?? 'otro titular'}.`, {
-        detalles: { numero: existente.numero, titularId: existente.titularId, titular: t?.nombre ?? null },
+    for (const x of await situacionDe(this.m, this.privadaId, numeros)) {
+      const estado = disponibilidad(x);
+      if (estado === 'LIBRE' || (x.tagId && salvo.has(x.tagId))) continue;
+      const gestiona = puede('inventario.gestionar', this.contexto.sesion().rol);
+      const mensaje = mensajeNoDisponible(estado, { numero: x.numero, titular: x.titular, motivoBloqueo: x.motivoBloqueo, gestiona }) as string;
+      const persona = { titularId: x.titularId, titular: x.titular };
+      if (estado === 'EN_USO') throw new ErrorApi(409, 'TAG_DUPLICADO', mensaje, { detalles: { numero: x.numero, ...persona } });
+      throw new ErrorApi(409, 'TAG_NO_DISPONIBLE', mensaje, {
+        detalles: { numero: x.numero, estado, ...(estado === 'NO_DEVUELTO' ? persona : {}), ...(x.motivoBloqueo ? { motivoBloqueo: x.motivoBloqueo } : {}) },
       });
     }
+  }
+
+  /**
+   * Bloquea los números en el inventario y revisa que estén Libres: dos cajas con el mismo se forman aquí y la segunda ya ve de quién es. El
+   * inventario va siempre al final, después de los TAGs. En un ticket, `CobroService` ya bloqueó juntos todos sus números. Cada uno se marca
+   * entregado al insertar su TAG (`entregarNumero`).
+   */
+  private async tomarNumeros(numeros: string[]): Promise<void> {
+    await bloquearNumeros(this.m, this.privadaId, numeros);
+    await this.verificarNumeros(numeros);
   }
 
   // --- altas ---
@@ -222,7 +241,14 @@ export class TitularesService {
     const regla = await this.reglaAlta(d.tipo);
     if (tags.length > 0 && !permitirCobrables) this.exigirAltaSinCobro(d.tipo, regla);
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
-    await this.verificarNumeros(tags.map((t) => t.numero));
+    const numeros = tags.map((t) => t.numero);
+    await bloquearNumeros(this.m, this.privadaId, numeros);
+    if (llave && numeros.length > 0) {
+      // La misma petición llegó dos veces y la otra terminó mientras esta esperaba sus números: es su alta, no un TAG repetido.
+      const previo = await this.m.findOneBy(Titular, { privadaId: this.privadaId, idempotencyKey: llave });
+      if (previo) return { id: previo.id, tagIds: [] };
+    }
+    await this.verificarNumeros(numeros);
 
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
     const id = randomUUID();
@@ -256,7 +282,7 @@ export class TitularesService {
     const titular = await this.titularParaAlta(titularId);
     this.lanzar([...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', true), ...(await this.validarVehiculoIds(titularId, tags))]);
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
-    await this.verificarNumeros(tags.map((x) => x.numero));
+    await this.tomarNumeros(tags.map((x) => x.numero));
     const s = this.contexto.sesion();
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
     const vehiculoIds = vehiculos.map(() => randomUUID());
@@ -284,6 +310,7 @@ export class TitularesService {
     const s = this.contexto.sesion();
     const id = randomUUID();
     await this.m.insert(Tag, { id, empresaId: s.empresaId as string, privadaId: this.privadaId, numero, titularId, unidadId, vehiculoId, sinCobro, creadoPor: s.usuarioId });
+    await entregarNumero(this.m, this.privadaId, numero, s.usuarioId);
     await this.bitacora.registrar({ entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { numero, titularId, sinCobro, estadoAdmin: 'activo' } });
     return id;
   }
@@ -294,7 +321,7 @@ export class TitularesService {
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
     this.exigirAltaSinCobro(titular.tipo as TipoTitularDto, regla);
     if (d.vehiculoId && !(await this.m.existsBy(Vehiculo, { id: d.vehiculoId, privadaId: this.privadaId, titularId }))) throw NO_ENCONTRADO();
-    await this.verificarNumeros([d.numero]);
+    await this.tomarNumeros([d.numero]);
     await this.insertarTag(titularId, titular.unidadId, d.numero, d.vehiculoId ?? null, regla.sinCobro);
     return this.ficha(titularId);
   }
@@ -327,13 +354,14 @@ export class TitularesService {
   async ficha(id: string): Promise<TitularFichaDto> {
     const t = await this.titular(id);
     const ce = await contextoEstado(this.m, this.privadaId, this.config);
-    const [unidad, vehiculos, tags, tickets, fiscales] = await Promise.all([
+    const [unidad, vehiculos, todos, tickets, fiscales] = await Promise.all([
       t.unidadId ? this.m.findOneBy(Unidad, { id: t.unidadId }) : null,
       this.m.find(Vehiculo, { where: { titularId: id }, order: { placas: 'ASC', creadoEn: 'ASC' } }),
-      this.m.find(Tag, { where: { titularId: id, asignacionActual: true }, order: { numero: 'ASC' } }),
+      this.m.find(Tag, { where: { titularId: id }, order: { numero: 'ASC', creadoEn: 'ASC' } }),
       this.m.find(Ticket, { where: { titularId: id }, order: { creadoEn: 'DESC' }, take: 20 }),
       this.m.find(DatosFiscales, { where: { titularId: id, activo: true } }),
     ]);
+    const tags = ultimaAsignacion(todos); // «reemplaza a» y «reemplazado por» se buscan en todas
     const marbetes = vehiculos.length ? await this.m.find(Marbete, { where: { vehiculoId: In(vehiculos.map((v) => v.id)) } }) : [];
     const [autor, importacion] = await Promise.all([
       t.creadoPor ? this.m.findOne(Usuario, { where: { id: t.creadoPor }, select: { id: true, nombre: true } }) : null,
@@ -352,7 +380,7 @@ export class TitularesService {
       alumno: t.alumno, nivel: t.nivel, dependenciaMotivo: t.dependenciaMotivo, comentarios: t.comentarios, nota: t.nota,
       unidad: unidad ? { id: unidad.id, clave: unidad.clave } : null,
       vehiculos: vehiculos.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas, marbete: marbetes.find((x) => x.vehiculoId === v.id)?.folio ?? null })),
-      tags: tags.map((x) => vistaTag(x, t, ce, vehiculos, tags, cubre(x), anulados)),
+      tags: tags.map((x) => vistaTag(x, t, ce, vehiculos, todos, cubre(x), anulados)),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
       datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
       alta: {

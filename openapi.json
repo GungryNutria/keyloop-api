@@ -6107,6 +6107,7 @@
           "noReactivable": {
             "nullable": true,
             "enum": [
+              "REASIGNADO",
               "REPUESTO",
               "ANULADO"
             ],
@@ -8658,8 +8659,8 @@
             "type": "string",
             "enum": [
               "disponible",
-              "usado",
-              "perdido"
+              "perdido",
+              "usado"
             ]
           }
         },
@@ -12089,8 +12090,8 @@
           "destino": {
             "type": "string",
             "enum": [
-              "usado",
-              "perdido"
+              "perdido",
+              "usado"
             ]
           },
           "folioNuevo": {

@@ -210,7 +210,7 @@ export class TagVistaDto {
    * Spec 017 (S-4): solo en un `cancelado`, por qué no se puede reactivar: `REPUESTO` (lo reemplazó otro TAG) o `ANULADO` (se
    * anuló el ticket que lo dio de alta). Nulo si se puede reactivar o si no está cancelado.
    */
-  noReactivable!: 'REPUESTO' | 'ANULADO' | null;
+  noReactivable!: 'REASIGNADO' | 'REPUESTO' | 'ANULADO' | null;
   sinCobro!: boolean;
   /** El vehículo al que corresponde el TAG, si lo tiene. */
   vehiculo!: VehiculoDeTagDto | null;
