@@ -4617,6 +4617,290 @@
           "Promos"
         ]
       }
+    },
+    "/api/v1/inventario/tags": {
+      "get": {
+        "operationId": "InventarioController_listar_v1",
+        "parameters": [
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "libre",
+                "en_uso",
+                "no_devuelto",
+                "bloqueado"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4,8}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaInventarioDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
+    "/api/v1/inventario/tags/{numero}": {
+      "get": {
+        "operationId": "InventarioController_detalle_v1",
+        "parameters": [
+          {
+            "name": "numero",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagInventarioDetalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
+    "/api/v1/inventario/tags/{numero}/estado": {
+      "post": {
+        "operationId": "InventarioController_estado_v1",
+        "parameters": [
+          {
+            "name": "numero",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarEstadoInventarioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagInventarioDetalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
+    "/api/v1/inventario/bloques": {
+      "get": {
+        "operationId": "InventarioController_bloques_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaBloquesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      },
+      "post": {
+        "operationId": "InventarioController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearBloqueDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BloqueAgregadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
+    "/api/v1/inventario/bloques/vista-previa": {
+      "post": {
+        "operationId": "InventarioController_vistaPrevia_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BloqueDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaBloqueDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
+    "/api/v1/inventario/bloques/{id}/deshacer": {
+      "post": {
+        "operationId": "InventarioController_deshacer_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BloqueDeshechoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
+    "/api/v1/tags/disponibilidad": {
+      "get": {
+        "operationId": "DisponibilidadController_disponibilidad_v1",
+        "parameters": [
+          {
+            "name": "numero",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sustituyeTicketId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisponibilidadTagDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Disponibilidad"
+        ]
+      }
     }
   },
   "info": {
@@ -15121,6 +15405,508 @@
         },
         "required": [
           "activa"
+        ]
+      },
+      "PersonaDeTagDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "titularId",
+          "nombre"
+        ]
+      },
+      "TagInventarioDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "bloqueado",
+              "libre",
+              "en_uso",
+              "no_devuelto"
+            ]
+          },
+          "motivoBloqueo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "danado",
+              "perdido",
+              "robado"
+            ]
+          },
+          "persona": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDeTagDto"
+              }
+            ]
+          },
+          "desde": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "numero",
+          "estado",
+          "motivoBloqueo",
+          "persona",
+          "desde"
+        ]
+      },
+      "TotalesInventarioDto": {
+        "type": "object",
+        "properties": {
+          "todos": {
+            "type": "number"
+          },
+          "libres": {
+            "type": "number"
+          },
+          "enUso": {
+            "type": "number"
+          },
+          "noDevueltos": {
+            "type": "number"
+          },
+          "bloqueados": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "todos",
+          "libres",
+          "enUso",
+          "noDevueltos",
+          "bloqueados"
+        ]
+      },
+      "ListaInventarioDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagInventarioDto"
+            }
+          },
+          "cantidad": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          },
+          "totales": {
+            "$ref": "#/components/schemas/TotalesInventarioDto"
+          }
+        },
+        "required": [
+          "items",
+          "cantidad",
+          "pagina",
+          "tamano",
+          "totales"
+        ]
+      },
+      "CambioInventarioDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nombre",
+          "en"
+        ]
+      },
+      "AsignacionDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "titularId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "fin": {
+            "type": "string",
+            "enum": [
+              "CANCELADO",
+              "LO_TIENE",
+              "DEVUELTO"
+            ]
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "tagId",
+          "titularId",
+          "nombre",
+          "desde",
+          "hasta",
+          "fin",
+          "motivo"
+        ]
+      },
+      "TagInventarioDetalleDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "estado": {
+            "enum": [
+              "bloqueado",
+              "libre",
+              "en_uso",
+              "no_devuelto"
+            ],
+            "type": "string"
+          },
+          "motivoBloqueo": {
+            "nullable": true,
+            "enum": [
+              "danado",
+              "perdido",
+              "robado"
+            ],
+            "type": "string"
+          },
+          "persona": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDeTagDto"
+              }
+            ]
+          },
+          "desde": {
+            "type": "string"
+          },
+          "cambio": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CambioInventarioDto"
+              }
+            ]
+          },
+          "acciones": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "no_devuelto",
+                "devolver",
+                "bloquear",
+                "desbloquear"
+              ]
+            }
+          },
+          "asignaciones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AsignacionDto"
+            }
+          }
+        },
+        "required": [
+          "numero",
+          "estado",
+          "motivoBloqueo",
+          "persona",
+          "desde",
+          "cambio",
+          "acciones",
+          "asignaciones"
+        ]
+      },
+      "CambiarEstadoInventarioDto": {
+        "type": "object",
+        "properties": {
+          "accion": {
+            "type": "string",
+            "enum": [
+              "devolver",
+              "no_devuelto",
+              "bloquear",
+              "desbloquear"
+            ]
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "perdido",
+              "robado",
+              "danado"
+            ]
+          }
+        },
+        "required": [
+          "accion"
+        ]
+      },
+      "QuienAgregoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "BloqueAgregadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "primero": {
+            "type": "string"
+          },
+          "ultimo": {
+            "type": "string"
+          },
+          "agregados": {
+            "type": "number"
+          },
+          "en": {
+            "type": "string"
+          },
+          "por": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/QuienAgregoDto"
+              }
+            ]
+          },
+          "porQuitar": {
+            "type": "number"
+          },
+          "seQuedan": {
+            "type": "number"
+          },
+          "deshechoEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "primero",
+          "ultimo",
+          "agregados",
+          "en",
+          "por",
+          "porQuitar",
+          "seQuedan",
+          "deshechoEn"
+        ]
+      },
+      "ListaBloquesDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BloqueAgregadoDto"
+            }
+          },
+          "siguienteNumero": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "items",
+          "siguienteNumero"
+        ]
+      },
+      "BloqueDto": {
+        "type": "object",
+        "properties": {
+          "primero": {
+            "type": "string"
+          },
+          "cantidad": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "primero",
+          "cantidad"
+        ]
+      },
+      "VistaPreviaBloqueDto": {
+        "type": "object",
+        "properties": {
+          "primero": {
+            "type": "string"
+          },
+          "ultimo": {
+            "type": "string"
+          },
+          "cantidad": {
+            "type": "number"
+          },
+          "nuevos": {
+            "type": "number"
+          },
+          "yaRegistrados": {
+            "type": "number"
+          },
+          "numerosRegistrados": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "primero",
+          "ultimo",
+          "cantidad",
+          "nuevos",
+          "yaRegistrados",
+          "numerosRegistrados"
+        ]
+      },
+      "CrearBloqueDto": {
+        "type": "object",
+        "properties": {
+          "primero": {
+            "type": "string"
+          },
+          "cantidad": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "nuevosEsperados": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "primero",
+          "cantidad",
+          "nuevosEsperados"
+        ]
+      },
+      "BloqueDeshechoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "quitados": {
+            "type": "number"
+          },
+          "seQuedaron": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "quitados",
+          "seQuedaron"
+        ]
+      },
+      "DisponibilidadTagDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "disponible": {
+            "type": "boolean"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "LIBRE",
+              "EN_USO",
+              "NO_DEVUELTO",
+              "BLOQUEADO",
+              "NO_REGISTRADO"
+            ]
+          },
+          "persona": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDeTagDto"
+              }
+            ]
+          },
+          "motivoBloqueo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "danado",
+              "perdido",
+              "robado"
+            ]
+          },
+          "mensaje": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "numero",
+          "disponible",
+          "estado",
+          "persona",
+          "motivoBloqueo",
+          "mensaje"
         ]
       }
     }
