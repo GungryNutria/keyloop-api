@@ -18,6 +18,7 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'cancelar', { motivo: 'Baja del titular: x' }), 'TAG 10000001: cancelado'],
     [fila('tag', 'regresar_pagado_hasta', { despues: { pagadoHasta: '2026-08' } }), 'TAG 10000001: pagado hasta regresado a 2026-08'],
     [fila('ticket', 'crear', { entidadId: 'k1' }), 'Ticket 40249 emitido'],
+    [fila('ticket', 'crear', { entidadId: 'k1', despues: { folio: 40249, sustituyeA: { ticketId: 'k0', folio: 40240 } } }), 'Ticket 40249 emitido, sustituye al ticket 40240'],
     [fila('ticket', 'anular', { entidadId: 'otro', despues: { folio: 7 } }), 'Ticket 7 anulado'],
     [fila('titular', 'editar', { despues: { nombre: 'x', razonSocial: 'y' } }), 'Cambio de datos: nombre, razón social'],
     [fila('titular', 'completar', { despues: { celular: '8710000001' } }), 'Dato completado: celular'],

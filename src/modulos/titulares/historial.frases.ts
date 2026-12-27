@@ -74,7 +74,10 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();
     case 'vehiculo/completar': return `Dato del vehículo completado: ${campos(f.despues)}`;
-    case 'ticket/crear': return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido`;
+    case 'ticket/crear': {
+      const sustituido = texto(objeto(despues.sustituyeA).folio); // spec 040
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${sustituido ? `, sustituye al ticket ${sustituido}` : ''}`;
+    }
     case 'ticket/anular': return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado`;
     case 'documento/adjuntar': return 'Documento adjuntado';
     case 'documento/reemplazar': return 'Documento reemplazado';

@@ -12,7 +12,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { vistaTagsCubiertos } from '../unidades/casa';
-import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
+import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
@@ -34,13 +34,23 @@ export class TicketsService {
     return this.contexto.manager();
   }
 
+  /** Un cajero solo abre sus propios tickets; supervisor y administrador, los de la privada. Sin sesión (contexto de sistema) no se limita. */
+  private puedeVer(t: Ticket): boolean {
+    const s = this.contexto.sesionOpcional();
+    return s?.rol !== 'cajero' || t.cajeroId === s.usuarioId;
+  }
+
+  /** Spec 040: el otro ticket de una sustitución, como lo ve quien consulta (folio y estado siempre; abrirlo, según `puedeVer`). */
+  ligado(t: Ticket): TicketLigadoDto {
+    return { id: t.id, folio: t.folio as number, estado: t.estado, puedeVerlo: this.puedeVer(t) };
+  }
+
   async detalle(id: string): Promise<TicketDetalleDto> {
     const t = await this.m.findOneBy(Ticket, { id, privadaId: this.contexto.privadaActiva() });
     if (!t) throw NO_ENCONTRADO();
     // Un cajero ve sus propios tickets (matriz: "Reportes: solo su turno"); S y A, los de la privada. En el contexto de sistema (spec 020)
     // no hay sesión: el residente ya verificó con su RLS que el ticket es suyo.
-    const s = this.contexto.sesionOpcional();
-    if (s?.rol === 'cajero' && t.cajeroId !== s.usuarioId) throw NO_ENCONTRADO();
+    if (!this.puedeVer(t)) throw NO_ENCONTRADO();
     // Spec 020 F2: un ticket cobrado en línea no tiene cajero (`autor_sistema = 'pasarela'`).
     const [titular, cajero, renglones] = await Promise.all([
       this.m.findOneByOrFail(Titular, { id: t.titularId }),
@@ -83,6 +93,9 @@ export class TicketsService {
       importeCentavos: r.importeCentavos,
       ...(r.tipo === 'cuota_unidad' && casa ? { unidadId: casa.id, unidadClave: casa.clave, pagadoHastaAnterior: r.pagadoHastaAnterior ? normalizarMes(r.pagadoHastaAnterior) : null } : {}),
     }));
+
+    const sustituido = t.sustituyeTicketId ? await this.m.findOneByOrFail(Ticket, { id: t.sustituyeTicketId, privadaId: t.privadaId }) : null;
+    const sustituto = t.estado === 'anulado' ? await this.m.findOneBy(Ticket, { sustituyeTicketId: t.id, privadaId: t.privadaId }) : null;
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
@@ -130,6 +143,8 @@ export class TicketsService {
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
+      sustituyeA: sustituido ? this.ligado(sustituido) : null,
+      sustituidoPor: sustituto ? this.ligado(sustituto) : null,
       cargoServicioCentavos: t.cargoServicioCentavos,
       // Spec 006: los TAGs con descuento siempre tienen renglón en el ticket, así que su número ya está leído.
       descuento: t.descuentoDetalle

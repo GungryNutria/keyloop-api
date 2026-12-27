@@ -139,6 +139,14 @@ describe('armarTicket: variantes y regla del periodo único (FX-9, REQ-31 a REQ-
     expect(armarTicket({ ...base, adeudosPrevios: [] }).observaciones).toEqual([]);
   });
 
+  it('spec 040 (B3): el que sustituye a uno anulado lleva el folio sustituido aparte de las Observaciones, en 80 mm y carta; sin liga, el ticket es idéntico al de siempre', () => {
+    for (const formato of ['80mm', 'carta'] as const) {
+      const de = (extra: Partial<EntradaTicket>) => armarTicket({ ...base, formato, observaciones: 'Pago de prueba', ...extra });
+      expect(de({ sustituyeFolio: 40240 })).toEqual({ ...de({}), sustituyeFolio: 40240 });
+      expect(de({}).sustituyeFolio).toBeNull();
+    }
+  });
+
   it('ANULADO: la fecha y el motivo van en Observaciones, después de las del ticket', () => {
     const t = armarTicket({ ...base, observaciones: 'Pago de prueba', anulado: { fecha: '7 dic 2026', motivo: 'cobro duplicado' } });
     expect([t.anulado, t.observaciones]).toEqual([true, ['Pago de prueba', 'Anulado 7 dic 2026', 'Motivo: cobro duplicado']]);

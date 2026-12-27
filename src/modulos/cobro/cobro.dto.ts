@@ -132,6 +132,12 @@ export class BorradorDto {
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
   /** Factura: es de la fase E2; con `true` se rechaza. */
   @IsOptional() @IsBoolean() requiereFactura?: boolean;
+  /**
+   * Spec 040: el ticket anulado, del mismo titular, al que sustituye este cobro. Solo liga los dos tickets: no cambia montos ni corte. Se
+   * valida igual en la vista previa y en el ticket. Un anulado admite un solo sustituto (409 `TICKET_YA_SUSTITUIDO`; `detalles.sustituidoPor` dice cuál, salvo que
+   * otra caja lo haya cobrado en ese mismo instante); si ese sustituto también se anuló, se manda el id del sustituto.
+   */
+  @IsOptional() @IsUUID() sustituyeTicketId?: string;
 }
 
 /**
@@ -146,7 +152,8 @@ export type BorradorACobrar = BorradorCon<Metodo>;
  * Errores propios de crear el ticket en la caja (spec 036, T1), además de los de siempre: 422 `DESDE_REQUERIDO` (falta `desde` en una
  * mensualidad, anualidad o cuota de la casa; `campos` lista cuáles), 409 `MESES_CAMBIARON` (`desde` no es el mes que toca; `detalles`
  * trae `esperado`, `recibido` y `tagId`, `tagIndiceAlta` o `unidadId`) y 409 `TOTAL_CAMBIO`. Con la misma `Idempotency-Key` de un
- * ticket ya creado se devuelve ese ticket, aunque los meses ya hayan cambiado.
+ * ticket ya creado se devuelve ese ticket, aunque los meses ya hayan cambiado. Con `sustituyeTicketId` (spec 040), además y también en la vista previa: 404
+ * `NO_ENCONTRADO`, 400 `VALIDACION` (con `alta.titular`), 422 `TITULARES_DISTINTOS`, 422 `TICKET_NO_SUSTITUIBLE` y 409 `TICKET_YA_SUSTITUIDO`.
  */
 export class CrearTicketDto extends BorradorDto {
   /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. */
@@ -430,6 +437,15 @@ export class PaginaTicketsDto {
   totalesPorPrivada!: TotalPrivadaDto[] | null;
 }
 
+/** Spec 040: el otro ticket de una sustitución (el anulado o el que lo sustituye). */
+export class TicketLigadoDto {
+  id!: string;
+  folio!: number;
+  estado!: string;
+  /** `false`: lo cobró otra persona y un cajero no puede abrirlo (`GET /tickets/:id` le da 404); se muestra el folio sin enlace. */
+  puedeVerlo!: boolean;
+}
+
 export class TicketDetalleDto extends VistaPreviaDto {
   id!: string;
   folio!: number | null;
@@ -450,6 +466,10 @@ export class TicketDetalleDto extends VistaPreviaDto {
   anuladoPor!: { id: string; nombre: string } | null;
   /** Quién la autorizó; nulo si el ticket no está anulado. */
   anuladoAutorizoPor!: { id: string; nombre: string } | null;
+  /** Spec 040: el ticket anulado al que sustituye este; nulo si no sustituye a ninguno. */
+  sustituyeA!: TicketLigadoDto | null;
+  /** Spec 040: el ticket que sustituye a este (vigente o también anulado); nulo si no tiene. Un anulado sin él se puede cobrar de nuevo. */
+  sustituidoPor!: TicketLigadoDto | null;
   descuento!: DescuentoTicketDto | null;
   /**
    * Spec 025: el cargo por servicio en línea de un ticket `en_linea` pagado por SPEI ($6.00 con IVA incluido); 0 en los demás. No es un

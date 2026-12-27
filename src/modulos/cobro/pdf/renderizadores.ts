@@ -131,7 +131,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   texto(`Privada: ${t.privada}`, p.texto + 1, false, { align: 'center' });
   y += p.hueco + 2;
 
-  // 2. ANULADO, fecha y hora, folio
+  // 2. ANULADO, fecha y hora, folio (y, spec 040, el ticket al que sustituye)
   if (t.anulado) {
     const ancho = w * 0.67;
     const tam = p.grande;
@@ -141,6 +141,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   campo('Fecha y hora', t.fecha);
   const folio = t.folio === null ? 'EN ESPERA' : String(t.folio);
   campo('Folio', folio, { relleno: true, negrita: true, align: 'center', tam: ajustar(folio, p.grande, wCaja - 2 * p.pad - 2), etiquetaNegrita: true, etiquetaTam: p.texto + 1 });
+  if (t.sustituyeFolio !== null) campo('Sustituye al ticket', String(t.sustituyeFolio), { align: 'center', negrita: true });
 
   // 3. Datos del titular
   for (const d of t.datos) campo(d.etiqueta, d.valor);

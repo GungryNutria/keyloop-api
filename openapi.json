@@ -7768,6 +7768,10 @@
           },
           "requiereFactura": {
             "type": "boolean"
+          },
+          "sustituyeTicketId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -8103,6 +8107,10 @@
           },
           "requiereFactura": {
             "type": "boolean"
+          },
+          "sustituyeTicketId": {
+            "type": "string",
+            "format": "uuid"
           },
           "totalEsperadoCentavos": {
             "type": "number",
@@ -8452,6 +8460,29 @@
           "nombre"
         ]
       },
+      "TicketLigadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "puedeVerlo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "estado",
+          "puedeVerlo"
+        ]
+      },
       "TicketDetalleDto": {
         "type": "object",
         "properties": {
@@ -8590,6 +8621,24 @@
               "nombre"
             ]
           },
+          "sustituyeA": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketLigadoDto"
+              }
+            ]
+          },
+          "sustituidoPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketLigadoDto"
+              }
+            ]
+          },
           "descuento": {
             "nullable": true,
             "type": "object",
@@ -8628,6 +8677,8 @@
           "anuladoMotivo",
           "anuladoPor",
           "anuladoAutorizoPor",
+          "sustituyeA",
+          "sustituidoPor",
           "descuento",
           "cargoServicioCentavos"
         ]
