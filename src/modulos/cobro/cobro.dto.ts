@@ -139,6 +139,11 @@ export class BorradorDto {
    * Con la liga se puede volver a usar el número de `TicketDetalleDto.tagsReutilizables`, como TAG nuevo o como reposición (spec 041).
    */
   @IsOptional() @IsUUID() sustituyeTicketId?: string;
+  /**
+   * Spec 043: cómo se devuelve lo que sobra si este ticket cuesta menos que el saldo del anulado al que sustituye. Obligatorio al crear el
+   * ticket en ese caso (422 `METODO_REQUERIDO`); en los demás se ignora. Con la caja de hoy cerrada, 409 `DIA_CERRADO`.
+   */
+  @IsOptional() @IsIn(['efectivo', 'transferencia']) devolucionMetodo?: 'efectivo' | 'transferencia';
 }
 
 /**
@@ -279,6 +284,19 @@ export class VistaPreviaDto {
    * Corrige a la caja cuando su configuración quedó vieja (la cajera no lee `GET /promos`).
    */
   portaTagGratis?: boolean;
+  /**
+   * Spec 043: solo con `sustituyeTicketId` (y en el ticket que sustituye a otro). Lo que no se devolvió al anular el ticket sustituido; en este cobro
+   * se usa todo lo que alcance. 0 si se devolvió completo o si se anuló antes de la 043 o en línea.
+   */
+  saldoAFavorCentavos?: number;
+  /** Spec 043: la parte del total que paga ese saldo: el menor entre los dos. */
+  saldoAplicadoCentavos?: number;
+  /** Spec 043: lo que se cobra con `metodo`: `totalCentavos` − `saldoAplicadoCentavos`. Con 0 no se cobra nada y `metodo` no cuenta dinero. */
+  porCobrarCentavos?: number;
+  /** Spec 043: lo que sobra del saldo y se devuelve en este cobro, sin otra autorización. */
+  porDevolverCentavos?: number;
+  /** Spec 043: solo en la vista previa: hasta cuándo se puede usar el saldo (ISO 8601); nulo si no vence (pago en línea). */
+  saldoVenceEn?: string | null;
 }
 
 /** Un TAG que este ticket dio de alta (003/REQ-24, REQ-26): ya queda activo. */
@@ -475,6 +493,15 @@ export class DevolucionTicketDto {
   en!: string;
 }
 
+/** Spec 043: lo que quedó sin devolver de un ticket anulado. */
+export class SaldoAFavorDto {
+  centavos!: number;
+  /** ISO 8601. */
+  venceEn!: string;
+  /** `disponible`; `usado`, en el ticket `sustituidoPor`; `perdido`, venció sin que nadie lo usara (se queda en la caja). */
+  estado!: 'disponible' | 'usado' | 'perdido';
+}
+
 /** Spec 043: un plazo de 48 horas, con el reloj de la base. */
 export class PlazoDto {
   /** ISO 8601; nulo si no vence (pago en línea). */
@@ -497,6 +524,8 @@ export class AnulacionPendienteDto {
 export class TagReutilizableDto {
   tagId!: string;
   numero!: string;
+  /** Cómo lo dio de alta el ticket anulado. Con `reposicion`, `repone` puede ser nulo si el TAG al que reponía ya no está activo. */
+  origen!: 'nuevo' | 'reposicion';
   vehiculoId!: string | null;
   /** Si era una reposición: el TAG al que reponía (el que hoy tiene ese número), para armarla otra vez. Nulo si era un TAG nuevo o si ese TAG ya no está activo. */
   repone!: { tagId: string; numero: string } | null;
@@ -528,6 +557,15 @@ export class TicketDetalleDto extends VistaPreviaDto {
   sustituidoPor!: TicketLigadoDto | null;
   /** Spec 043: lo que se devolvió al anular este ticket; nulo si no se devolvió nada, si no está anulado o si se anuló antes de la 043. */
   devolucion!: DevolucionTicketDto | null;
+  /**
+   * Spec 043: lo que no se devolvió de este ticket anulado. Es un dato: solo se usa en el cobro que lo sustituye y la caja lo muestra ahí. Nulo si no
+   * está anulado, si se anuló antes de la 043 o en un pago en línea.
+   */
+  saldoAFavor!: SaldoAFavorDto | null;
+  /** Spec 043: del total de este ticket, lo que venía del anulado al que sustituye; 0 en los demás. Lo que entró con él es `totalCentavos` menos esto. */
+  declare saldoAplicadoCentavos: number;
+  /** Spec 043: lo que sobró del saldo y se devolvió al cobrar este ticket; nulo si no sobró nada. */
+  devolucionSobrante!: DevolucionTicketDto | null;
   /** Spec 043: hasta cuándo se puede pedir la anulación de un ticket vigente; nulo en los demás. */
   plazoAnular!: PlazoDto | null;
   /** Spec 043: hasta cuándo se puede cobrar de nuevo un anulado; nulo si no está anulado o si ya tiene sustituto. */

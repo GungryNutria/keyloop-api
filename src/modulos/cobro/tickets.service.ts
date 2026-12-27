@@ -12,14 +12,15 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { vistaTagsCubiertos } from '../unidades/casa';
-import { devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir } from './anulado';
+import { type DevolucionHecha, devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
-import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto } from './cobro.dto';
+import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto, DevolucionTicketDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
 /** Lo que la lista muestra en la columna del cajero de un ticket cobrado en línea (spec 020 F2). */
 export const CAJERO_EN_LINEA = 'En línea';
+const devolucionDto = (d: DevolucionHecha | undefined): DevolucionTicketDto | null => (d ? { montoCentavos: d.montoCentavos, metodo: d.metodo, en: d.en.toISOString() } : null);
 const plazoDto = (p: Plazo): PlazoDto => ({ hasta: p.hasta?.toISOString() ?? null, vencido: p.vencido });
 
 /** Quién cobró: un usuario del panel (`cajero_id`) o el sistema (`autor_sistema`, la pasarela de pago en línea; spec 020 F2). */
@@ -101,6 +102,9 @@ export class TicketsService {
     const sustituto = t.estado === 'anulado' ? await this.m.findOneBy(Ticket, { sustituyeTicketId: t.id, privadaId: t.privadaId }) : null;
     const devoluciones = t.conservaCobro ? await devolucionesDe(this.m, t.id) : [];
     const devuelta = devoluciones.find((d) => d.tipo === 'anulacion');
+    const plazoNuevo = t.estado === 'anulado' ? await plazoParaSustituir(this.m, t) : null;
+    // Spec 043: lo que sobró del saldo del anulado al que sustituye este ticket, devuelto al cobrarlo.
+    const sobrante = sustituido?.conservaCobro ? (await devolucionesDe(this.m, sustituido.id)).find((d) => d.tipo === 'sobrante') : undefined;
     // Los plazos y la anulación pendiente son de la caja; el PDF del residente (contexto de sistema) no los usa.
     const enPanel = this.contexto.sesionOpcional() !== undefined;
 
@@ -152,9 +156,20 @@ export class TicketsService {
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
       sustituyeA: sustituido ? this.ligado(sustituido) : null,
       sustituidoPor: sustituto ? this.ligado(sustituto) : null,
-      devolucion: devuelta ? { montoCentavos: devuelta.montoCentavos, metodo: devuelta.metodo, en: devuelta.en.toISOString() } : null,
+      devolucion: devolucionDto(devuelta),
+      saldoAFavor: t.conservaCobro && plazoNuevo?.hasta
+        ? { centavos: saldoDe(t, devoluciones), venceEn: plazoNuevo.hasta.toISOString(), estado: sustituto ? 'usado' : plazoNuevo.vencido ? 'perdido' : 'disponible' }
+        : null,
+      devolucionSobrante: devolucionDto(sobrante),
+      saldoAplicadoCentavos: t.saldoAplicadoCentavos,
+      ...(sustituido
+        ? {
+            saldoAFavorCentavos: t.saldoAplicadoCentavos + (sobrante?.montoCentavos ?? 0), porCobrarCentavos: t.totalCentavos - t.saldoAplicadoCentavos,
+            porDevolverCentavos: sobrante?.montoCentavos ?? 0,
+          }
+        : {}),
       plazoAnular: enPanel && t.estado === 'vigente' ? plazoDto(await plazoParaAnular(this.m, t)) : null,
-      plazoCobrarDeNuevo: enPanel && t.estado === 'anulado' && !sustituto ? plazoDto(await plazoParaSustituir(this.m, t)) : null,
+      plazoCobrarDeNuevo: plazoNuevo && !sustituto ? plazoDto(plazoNuevo) : null,
       anulacionPendiente: enPanel && t.estado === 'vigente' ? await this.anulacionPendiente(t.id) : null,
       tagsReutilizables: t.estado === 'anulado' && !sustituto ? await tagsReutilizables(this.m, t.privadaId, t.id, t.titularId) : [],
       cargoServicioCentavos: t.cargoServicioCentavos,

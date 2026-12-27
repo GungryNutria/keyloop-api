@@ -19,6 +19,8 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'regresar_pagado_hasta', { despues: { pagadoHasta: '2026-08' } }), 'TAG 10000001: pagado hasta regresado a 2026-08'],
     [fila('ticket', 'crear', { entidadId: 'k1' }), 'Ticket 40249 emitido'],
     [fila('ticket', 'crear', { entidadId: 'k1', despues: { folio: 40249, sustituyeA: { ticketId: 'k0', folio: 40240 } } }), 'Ticket 40249 emitido, sustituye al ticket 40240'],
+    [fila('ticket', 'crear', { entidadId: 'k1', despues: { sustituyeA: { folio: 40240, saldoAplicadoCentavos: 0 } } }), 'Ticket 40249 emitido, sustituye al ticket 40240'],
+    [fila('ticket', 'crear', { entidadId: 'k1', despues: { sustituyeA: { folio: 40240, saldoAplicadoCentavos: 30000, sobrante: { montoCentavos: 20000, metodo: 'transferencia' } } } }), 'Ticket 40249 emitido, sustituye al ticket 40240 y usa $300.00 de él; se devolvieron $200.00 por transferencia'],
     [fila('ticket', 'anular', { entidadId: 'otro', despues: { folio: 7 } }), 'Ticket 7 anulado'],
     [fila('ticket', 'anular', { entidadId: 'k1', despues: { devolucion: { montoCentavos: 4000, metodo: 'efectivo' } } }), 'Ticket 40249 anulado, se devolvieron $40.00 en efectivo'],
     [fila('ticket', 'anular', { entidadId: 'k1', despues: { devolucion: { montoCentavos: 54000, metodo: 'transferencia' } } }), 'Ticket 40249 anulado, se devolvieron $540.00 por transferencia'],

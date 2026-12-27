@@ -142,6 +142,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   const folio = t.folio === null ? 'EN ESPERA' : String(t.folio);
   campo('Folio', folio, { relleno: true, negrita: true, align: 'center', tam: ajustar(folio, p.grande, wCaja - 2 * p.pad - 2), etiquetaNegrita: true, etiquetaTam: p.texto + 1 });
   if (t.sustituyeFolio !== null) campo('Sustituye al ticket', String(t.sustituyeFolio), { align: 'center', negrita: true });
+  if (t.sustituidoPorFolio !== null) campo('Sustituido por el ticket', String(t.sustituidoPorFolio), { align: 'center', negrita: true });
 
   // 3. Datos del titular
   for (const d of t.datos) campo(d.etiqueta, d.valor);
@@ -172,6 +173,7 @@ function dibujar(doc: PDFKit.PDFDocument, t: TicketImprimible, p: Perfil): numbe
   for (const i of t.importes) campo(i.etiqueta, i.valor, { align: 'right' });
   const tamTotal = ajustar(t.total, p.grande, wCaja - 2 * padX({ grosor: p.grosorFuerte }) - 2);
   campo('Total', t.total, { align: 'right', negrita: true, tam: tamTotal, grosor: p.grosorFuerte, etiquetaNegrita: true, etiquetaTam: p.texto + 3 });
+  for (const b of t.bajoTotal) campo(b.etiqueta, b.valor, { align: 'right', negrita: b.negrita, etiquetaNegrita: b.negrita }); // spec 043
   // Spec 025: el cargo por servicio va después del Total (no es un importe del ticket) y luego lo que pagó el residente.
   if (t.cargoServicio) {
     campo('Cargo por servicio en línea', t.cargoServicio.cargo, { align: 'right' });

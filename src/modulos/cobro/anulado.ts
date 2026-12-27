@@ -41,3 +41,12 @@ export async function devolucionesDe(m: EntityManager, ticketId: string): Promis
   );
   return filas.map((f) => ({ tipo: f.tipo, montoCentavos: Number(f.monto), metodo: f.metodo, en: f.en, ticketNuevoId: f.nuevo }));
 }
+
+/**
+ * Lo que quedó sin devolver al anular el ticket: el saldo que usa el que lo sustituye. 0 en un anulado de antes de la 043 y en un pago en línea
+ * (Openpay lo devuelve completo).
+ */
+export function saldoDe(t: Pick<Ticket, 'conservaCobro' | 'totalCentavos'>, devoluciones: readonly DevolucionHecha[]): number {
+  if (!t.conservaCobro) return 0;
+  return t.totalCentavos - devoluciones.filter((d) => d.tipo === 'anulacion').reduce((s, d) => s + d.montoCentavos, 0);
+}

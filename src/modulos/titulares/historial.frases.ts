@@ -76,8 +76,13 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();
     case 'vehiculo/completar': return `Dato del vehículo completado: ${campos(f.despues)}`;
     case 'ticket/crear': {
-      const sustituido = texto(objeto(despues.sustituyeA).folio); // spec 040
-      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${sustituido ? `, sustituye al ticket ${sustituido}` : ''}`;
+      const a = objeto(despues.sustituyeA); // spec 040
+      const sustituido = texto(a.folio);
+      const sobrante = objeto(a.sobrante);
+      // Spec 043: lo que usó del anulado y lo que sobró.
+      const uso = typeof a.saldoAplicadoCentavos === 'number' && a.saldoAplicadoCentavos > 0 ? ` y usa ${pesos(a.saldoAplicadoCentavos)} de él` : '';
+      const devuelto = sobrante.metodo ? `; se devolvieron ${pesos(sobrante.montoCentavos)} ${FORMA_DEVOLUCION[texto(sobrante.metodo)] ?? ''}`.trimEnd() : '';
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
     }
     case 'ticket/anular': {
       const d = objeto(despues.devolucion); // spec 043; las de antes no la traen
