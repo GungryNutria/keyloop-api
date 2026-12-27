@@ -7339,6 +7339,11 @@
           "nivel": {
             "type": "string",
             "nullable": true
+          },
+          "dependenciaMotivo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 200
           }
         }
       },
