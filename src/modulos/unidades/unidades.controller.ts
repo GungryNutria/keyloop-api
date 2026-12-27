@@ -9,7 +9,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { altasAnuladas, contextoEstado, vistaTag } from '../titulares/estado-tags';
+import { altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from '../titulares/estado-tags';
 import { aplicarSuspensionCasa, bloquearSuspensionCasa } from '../titulares/suspension';
 import { cubiertoPorCasa } from '../../core/casa';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
@@ -117,7 +117,8 @@ export class UnidadesService {
     const ce = await contextoEstado(this.m, this.privadaId, this.config);
     const calle = await this.m.findOneByOrFail(Calle, { id: u.calleId });
     const titulares = await this.m.find(Titular, { where: { unidadId: id }, order: { nombre: 'ASC' } });
-    const tags = await this.m.find(Tag, { where: { unidadId: id, asignacionActual: true }, order: { numero: 'ASC' } });
+    const todos = await this.m.find(Tag, { where: { unidadId: id }, order: { numero: 'ASC', creadoEn: 'ASC' } });
+    const tags = ultimaAsignacion(todos);
     const idsVehiculo = tags.map((x) => x.vehiculoId).filter((x): x is string => !!x);
     const vehiculos = idsVehiculo.length ? await this.m.find(Vehiculo, { where: { id: In(idsVehiculo) } }) : [];
     const anulados = await altasAnuladas(this.m, tags);
@@ -131,7 +132,7 @@ export class UnidadesService {
       calle: calle.nombre,
       edificio: u.edificio,
       interior: u.interior,
-      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, t, ce, vehiculos, tags, cubre(t, x), anulados)) })),
+      titulares: titulares.map((t) => ({ id: t.id, nombre: t.nombre, tipo: t.tipo, estado: t.estado, tags: tags.filter((x) => x.titularId === t.id).map((x) => vistaTag(x, t, ce, vehiculos, todos, cubre(t, x), anulados)) })),
       ...(porCasa ? { casa: vistaCasa(u, ce) } : {}),
     };
   }

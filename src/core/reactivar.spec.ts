@@ -7,6 +7,7 @@ describe('spec 017, S-4: noReactivable', () => {
     [t('cancelado', true), 'REPUESTO'],
     [t('cancelado', false, true), 'ANULADO'],
     [t('cancelado', true, true), 'REPUESTO'],
+    [{ ...t('cancelado', true, true), reasignado: true }, 'REASIGNADO'], // spec 041
     [t('activo', true, true), null],
     [t('pendiente_activar', false, true), null],
   ])('%j → %s', (entrada, esperado) => {
