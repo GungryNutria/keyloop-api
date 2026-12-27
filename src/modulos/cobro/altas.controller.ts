@@ -8,9 +8,11 @@ import { EntregaConTicket, TitularesService } from '../titulares/titulares.servi
 import { CobroService } from './cobro.service';
 import { TicketsService } from './tickets.service';
 
-/** La llave del ticket que emite un alta: `alta:<llave>`; si no cabe en los 100 caracteres de una llave, su huella. */
-const llaveDelTicket = (llave: string | undefined): string =>
-  llave === undefined ? `alta:${randomUUID()}` : llave.length <= 95 ? `alta:${llave}` : `alta:${createHash('sha256').update(llave).digest('hex')}`;
+/** La llave del ticket que emite un alta: `<prefijo>:<llave>`; si no cabe en los 100 caracteres de una llave, su huella. */
+const llaveDelTicket = (prefijo: string, llave: string | undefined): string => {
+  const k = `${prefijo}:${llave ?? randomUUID()}`;
+  return k.length <= 100 ? k : `huella:${createHash('sha256').update(k).digest('hex')}`;
+};
 
 /**
  * Las altas directas de `/titulares` (spec 042). Vive en el módulo del cobro porque entregar un TAG a quien no paga mensualidad emite su ticket, en
@@ -26,7 +28,7 @@ export class AltasService {
 
   async crear(d: CrearTitularDto, llave: string | undefined): Promise<TitularFichaDto> {
     const { tags, vehiculos, ...titular } = d;
-    return this.conEntrega(() => this.titulares.crear(d, llave), () => this.entregar({ alta: { titular, tags: tags ?? [], vehiculos } }, llave, llave ?? null));
+    return this.conEntrega(() => this.titulares.crear(d, llave), () => this.entregar({ alta: { titular, tags: tags ?? [], vehiculos } }, llaveDelTicket('alta', llave), llave ?? null));
   }
 
   async agregarTag(titularId: string, d: CrearTagDto, llave: string | undefined): Promise<TitularFichaDto> {
@@ -35,7 +37,7 @@ export class AltasService {
     }
     return this.conEntrega(
       () => this.titulares.crearTag(titularId, d),
-      () => this.entregar({ titularId, alta: { tags: [{ numero: d.numero, ...(d.vehiculoId ? { vehiculoId: d.vehiculoId } : {}) }] } }, llave, null),
+      () => this.entregar({ titularId, alta: { tags: [{ numero: d.numero, ...(d.vehiculoId ? { vehiculoId: d.vehiculoId } : {}) }] } }, llaveDelTicket(`tag:${titularId}`, llave), null),
     );
   }
 
@@ -49,9 +51,9 @@ export class AltasService {
     return entrega();
   }
 
-  private async entregar(borrador: Pick<Parameters<CobroService['crear']>[0], 'alta' | 'titularId'>, llave: string | undefined, llaveTitular: string | null): Promise<TitularFichaDto> {
+  private async entregar(borrador: Pick<Parameters<CobroService['crear']>[0], 'alta' | 'titularId'>, llave: string, llaveTitular: string | null): Promise<TitularFichaDto> {
     await this.titulares.exigirTarifa();
-    const t = await this.cobro.crear({ ...borrador, renglones: [], metodo: 'efectivo', totalEsperadoCentavos: 0 }, llaveDelTicket(llave), llaveTitular);
+    const t = await this.cobro.crear({ ...borrador, renglones: [], metodo: 'efectivo', totalEsperadoCentavos: 0 }, llave, llaveTitular);
     return this.titulares.ficha(borrador.titularId ?? (await this.tickets.detalle(t.id)).titular.id);
   }
 }

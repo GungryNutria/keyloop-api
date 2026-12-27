@@ -193,6 +193,11 @@ describe('ticket', () => {
 
   it('AC-14: un total de cero se rechaza', () => {
     expect(codigo(() => calcularTicket(base({}), ctx))).toBe('TOTAL_NO_POSITIVO');
+    // Spec 042: $0 solo en una entrega con un TAG sin cobrar; `sinCobro` sin entrega se cobra, y una entrega no regala meses.
+    const sinCobro = [{ tipo: 'nuevo_tag' as const, cantidad: 1, sinCobro: true }];
+    expect(calcularTicket(base({ extras: sinCobro, entrega: true }), ctx).totalCentavos).toBe(0);
+    expect(calcularTicket(base({ extras: sinCobro }), ctx).totalCentavos).toBeGreaterThan(0);
+    expect(codigo(() => calcularTicket(base({ entrega: true }), ctx))).toBe('TOTAL_NO_POSITIVO');
   });
 
   describe('spec 006 AC-1: descuento libre', () => {

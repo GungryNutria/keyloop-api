@@ -67,7 +67,7 @@ export interface Extra {
    * se junta con el suelto en un solo renglón.
    */
   deTagNuevo?: boolean;
-  /** Spec 042: solo en `nuevo_tag` de una entrega: el plástico que no se cobra va en su renglón, en $0. */
+  /** Spec 042: solo en `nuevo_tag` y `reposicion` de una entrega: el plástico que no se cobra va en su renglón, en $0. */
   sinCobro?: boolean;
 }
 

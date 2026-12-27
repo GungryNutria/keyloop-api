@@ -491,8 +491,9 @@ export class CobroService {
       }
     }
 
-    // Quién puede entregarle un TAG a un especial no cambia: la vista previa ya lo dice, antes de llegar al ticket.
-    if (!real && entrega && alta.tags.length > 0) await this.titulares.verificarPuedeDarDeAlta(entrega);
+    // A un especial solo le entregan un TAG sin cobro supervisor y administrador (`titular.altaSinCobro`), nuevo o de reposición; un cajero puede hacer
+    // la reposición si la cobra. La vista previa lo dice antes de llegar al ticket (el alta real lo revisa al crear el TAG).
+    if (entrega && ((!real && alta.tags.length > 0) || reposDto.some((x) => !x.cobrar))) await this.titulares.verificarPuedeDarDeAlta(entrega);
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -630,7 +631,7 @@ export class CobroService {
       }
       if (anterior.titularId !== (titularId ?? anterior.titularId)) throw new ErrorApi(422, 'TITULARES_DISTINTOS', 'Un ticket es de un solo titular.');
       reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
-      extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id }); // la reposición se cobra a todos, también a quien no paga mensualidad (003, AC-81)
+      extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id, ...(entrega && !r.cobrar ? { sinCobro: true } : {}) }); // spec 042: sustituye al AC-81 de la 003
     }
     if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)), reutiliza);
     // Spec 033: los dos van como extras `porta_tag`; el núcleo decide con la promo vigente cuál sale en $0 y cuál se cobra.
