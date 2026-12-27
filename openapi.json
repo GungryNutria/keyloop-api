@@ -7825,6 +7825,13 @@
           "sustituyeTicketId": {
             "type": "string",
             "format": "uuid"
+          },
+          "devolucionMetodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
           }
         },
         "required": [
@@ -8099,6 +8106,22 @@
           },
           "portaTagGratis": {
             "type": "boolean"
+          },
+          "saldoAFavorCentavos": {
+            "type": "number"
+          },
+          "saldoAplicadoCentavos": {
+            "type": "number"
+          },
+          "porCobrarCentavos": {
+            "type": "number"
+          },
+          "porDevolverCentavos": {
+            "type": "number"
+          },
+          "saldoVenceEn": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -8164,6 +8187,13 @@
           "sustituyeTicketId": {
             "type": "string",
             "format": "uuid"
+          },
+          "devolucionMetodo": {
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ],
+            "type": "string"
           },
           "totalEsperadoCentavos": {
             "type": "number",
@@ -8309,6 +8339,22 @@
           },
           "portaTagGratis": {
             "type": "boolean"
+          },
+          "saldoAFavorCentavos": {
+            "type": "number"
+          },
+          "saldoAplicadoCentavos": {
+            "type": "number"
+          },
+          "porCobrarCentavos": {
+            "type": "number"
+          },
+          "porDevolverCentavos": {
+            "type": "number"
+          },
+          "saldoVenceEn": {
+            "type": "string",
+            "nullable": true
           },
           "id": {
             "type": "string"
@@ -8559,6 +8605,30 @@
           "en"
         ]
       },
+      "SaldoAFavorDto": {
+        "type": "object",
+        "properties": {
+          "centavos": {
+            "type": "number"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "disponible",
+              "usado",
+              "perdido"
+            ]
+          }
+        },
+        "required": [
+          "centavos",
+          "venceEn",
+          "estado"
+        ]
+      },
       "PlazoDto": {
         "type": "object",
         "properties": {
@@ -8640,6 +8710,13 @@
           "numero": {
             "type": "string"
           },
+          "origen": {
+            "type": "string",
+            "enum": [
+              "reposicion",
+              "nuevo"
+            ]
+          },
           "vehiculoId": {
             "type": "string",
             "nullable": true
@@ -8663,6 +8740,7 @@
         "required": [
           "tagId",
           "numero",
+          "origen",
           "vehiculoId",
           "repone"
         ]
@@ -8711,6 +8789,22 @@
           },
           "portaTagGratis": {
             "type": "boolean"
+          },
+          "saldoAFavorCentavos": {
+            "type": "number"
+          },
+          "saldoAplicadoCentavos": {
+            "type": "number"
+          },
+          "porCobrarCentavos": {
+            "type": "number"
+          },
+          "porDevolverCentavos": {
+            "type": "number"
+          },
+          "saldoVenceEn": {
+            "type": "string",
+            "nullable": true
           },
           "id": {
             "type": "string"
@@ -8832,6 +8926,24 @@
               }
             ]
           },
+          "saldoAFavor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SaldoAFavorDto"
+              }
+            ]
+          },
+          "devolucionSobrante": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DevolucionTicketDto"
+              }
+            ]
+          },
           "plazoAnular": {
             "nullable": true,
             "type": "object",
@@ -8906,6 +9018,8 @@
           "sustituyeA",
           "sustituidoPor",
           "devolucion",
+          "saldoAFavor",
+          "devolucionSobrante",
           "plazoAnular",
           "plazoCobrarDeNuevo",
           "anulacionPendiente",

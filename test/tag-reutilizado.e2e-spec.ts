@@ -26,8 +26,8 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
 
   type Resp = { status: number; body: { codigo?: string; detalles?: Record<string, unknown> } };
   type Creado = { id: string; folio: number; totalCentavos: number; tagsCreados: { tagId: string; numero: string; pagadoHasta: string | null }[] };
-  type Reutilizable = { tagId: string; numero: string; vehiculoId: string | null; repone: { tagId: string; numero: string } | null };
-  const liga = (id?: string) => (id ? { sustituyeTicketId: id } : {});
+  type Reutilizable = { tagId: string; numero: string; origen: 'nuevo' | 'reposicion'; vehiculoId: string | null; repone: { tagId: string; numero: string } | null };
+  const liga = (id?: string) => (id ? { sustituyeTicketId: id, devolucionMetodo: 'efectivo' } : {}); // spec 043: por si sobra saldo
   const previa = (borrador: object, sustituye?: string) => e.api('caja.norte').post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...borrador, ...liga(sustituye) });
   /** Un TAG nuevo con su mes. */
   const nuevo = (numero: string, titularId = ana(), extra: object = {}) => ({ titularId, alta: { tags: [{ numero, ...extra }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } });
@@ -59,22 +59,16 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     duplicado(await mandar({ ...nuevo(numero), metodo: 'efectivo', totalEsperadoCentavos: 29000, sustituyeTicketId: sustituye }));
     expect(await filas(numero)).toEqual(antes);
   };
-  const pdf = async (id: string) =>
-    (await e.api('admin.demo').get(`${V}/tickets/${id}/pdf`).buffer(true).parse((res, cb) => {
-      const trozos: Buffer[] = [];
-      res.on('data', (c: Buffer) => trozos.push(c));
-      res.on('end', () => cb(null, Buffer.concat(trozos)));
-    })).body as Buffer;
 
-  it('TAG nuevo: con la liga se vende el mismo número (vista previa y ticket) y nace otra fila; la vieja, su PDF, su bitácora y su pagado hasta no cambian', async () => {
+  it('TAG nuevo: con la liga se vende el mismo número (vista previa y ticket) y nace otra fila; la vieja, sus renglones, su bitácora y su pagado hasta no cambian', async () => {
     const vehiculoId = (await e.api('caja.norte').post(`${V}/titulares/${ana()}/vehiculos`, { marcaModelo: 'Auto Reuso' })).body.vehiculos[0].id as string;
     const uno = await cobrar(nuevo('10000601', ana(), { vehiculoId }));
     const viejo = uno.tagsCreados[0].tagId;
     expect(await reutilizables(uno.id)).toEqual([]); // vigente: nada que reutilizar
     await anular(uno.id);
-    expect(await reutilizables(uno.id)).toEqual([{ tagId: viejo, numero: '10000601', vehiculoId, repone: null }]);
+    expect(await reutilizables(uno.id)).toEqual([{ tagId: viejo, numero: '10000601', origen: 'nuevo', vehiculoId, repone: null }]);
     const foto = async () => ({
-      pdf: (await pdf(uno.id)).toString('latin1'), fila: (await filas('10000601'))[0].pagado,
+      fila: (await filas('10000601'))[0].pagado,
       renglones: (await e.api('caja.norte').get(`${V}/tickets/${uno.id}`)).body.renglones,
       bitacora: (await e.api('super.norte').get(`${V}/tags/${viejo}/historial`)).body,
     });
@@ -137,7 +131,7 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     const anterior = { tagId: base.tagsCreados[0].tagId, numero: '10000610' };
     const uno = await cobrar(reponer(anterior.tagId, '10000611'));
     await anular(uno.id);
-    expect(await reutilizables(uno.id)).toEqual([{ tagId: uno.tagsCreados[0].tagId, numero: '10000611', vehiculoId: null, repone: anterior }]);
+    expect(await reutilizables(uno.id)).toEqual([{ tagId: uno.tagsCreados[0].tagId, numero: '10000611', origen: 'reposicion', vehiculoId: null, repone: anterior }]);
     // De reposición a reposición.
     const dos = await cobrar(reponer(anterior.tagId, '10000611'), uno.id);
     expect((await filas('10000611')).map((f) => [f.estado_admin, f.actual, f.ticket])).toEqual([['cancelado', false, uno.id], ['activo', true, dos.id]]);
@@ -161,7 +155,8 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     await anular(uno.id);
     expect((await reutilizables(uno.id)).map((x) => x.repone)).toEqual([{ tagId: anterior, numero: '10000613' }]);
     expect((await e.api('super.norte').post(`${V}/tags/${anterior}/estado`, { accion: 'cancelar', motivo: 'Se perdió' })).status).toBe(200);
-    expect((await reutilizables(uno.id)).map((x) => [x.numero, x.repone])).toEqual([['10000614', null]]);
+    // `origen` lo distingue de un TAG nuevo aunque ya no haya a quién reponer.
+    expect((await reutilizables(uno.id)).map((x) => [x.numero, x.origen, x.repone])).toEqual([['10000614', 'reposicion', null]]);
   });
 
   it('baja del titular: el TAG que canceló la baja no se reutiliza, y a un titular de baja no se le cobra de nuevo', async () => {

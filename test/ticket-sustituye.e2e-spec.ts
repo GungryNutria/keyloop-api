@@ -63,13 +63,15 @@ describe('ticket que sustituye a uno anulado (spec 040, parte B)', () => {
     const log = await e.api('admin.demo').get(`${V}/bitacora?entidad=ticket&entidadId=${dos.id}`);
     expect(log.body.items[0]).toMatchObject({ accion: 'crear', despues: { folio: dos.folio, sustituyeA: { ticketId: uno.id, folio: uno.folio } } });
     const frases = (await e.api('admin.demo').get(`${V}/titulares/${e.ids.titulares.ana}/historial?tipo=tickets`)).body.items.map((x: { frase: string }) => x.frase);
-    expect(frases).toEqual([`Ticket ${dos.folio} emitido, sustituye al ticket ${uno.folio}`, `Ticket ${uno.folio} anulado, sin devolución`, `Ticket ${uno.folio} emitido`]);
+    expect(frases).toEqual([`Ticket ${dos.folio} emitido, sustituye al ticket ${uno.folio} y usa $180.00 de él`, `Ticket ${uno.folio} anulado, sin devolución`, `Ticket ${uno.folio} emitido`]);
 
     // El renglón va justo debajo del Folio y antes de los datos del titular (diseños 16 y 17).
     for (const f of ['80mm', 'carta']) expect(textoPdf(await pdf(dos.id, f))).toContain(`Folio${dos.folio}Sustituye al ticket${uno.folio}Nombre`);
-    // El anulado se reimprime igual, byte a byte, después de tener sustituto.
-    expect([anuladoAntes.mm.equals(await pdf(uno.id, '80mm')), anuladoAntes.carta.equals(await pdf(uno.id, 'carta'))]).toEqual([true, true]);
-    expect(textoPdf(anuladoAntes.mm)).not.toMatch(/sustitu/i);
+    // Spec 043: el anulado no cambia hasta tener sustituto; entonces dice cuál es.
+    for (const [f, antes] of [['80mm', anuladoAntes.mm], ['carta', anuladoAntes.carta]] as [string, Buffer][]) {
+      expect(textoPdf(antes)).not.toMatch(/sustitu/i);
+      expect(textoPdf(await pdf(uno.id, f))).toContain(`Folio${uno.folio}Sustituido por el ticket${dos.folio}`);
+    }
   });
 
   it('B5: a lo más un sustituto; si el sustituto se anula, el nuevo sustituye a ese (cadena), no al primero', async () => {
@@ -108,7 +110,8 @@ describe('ticket que sustituye a uno anulado (spec 040, parte B)', () => {
     expect(forma(await previa(porta('ana'), anulado.id))).toEqual([422, 'TITULARES_DISTINTOS', { folio: anulado.folio, titularId: e.ids.titulares.maria }]);
     expect(forma(await previa(nuevo, anulado.id))).toEqual([400, 'VALIDACION', ['sustituyeTicketId']]);
     const [con, sin] = [await previa(porta('maria'), anulado.id), await previa(porta('maria'))];
-    expect([con.status, con.body]).toEqual([200, sin.body]);
+    // Spec 043: la misma cuenta que sin ella, más lo del saldo.
+    expect([con.status, con.body]).toEqual([200, { ...sin.body, saldoAFavorCentavos: 3000, saldoAplicadoCentavos: 3000, porCobrarCentavos: 0, porDevolverCentavos: 0, saldoVenceEn: expect.any(String) }]);
     expect(await conteo()).toEqual(antes);
   });
 
