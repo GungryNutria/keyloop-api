@@ -452,7 +452,7 @@ export class TagReutilizableDto {
   tagId!: string;
   numero!: string;
   vehiculoId!: string | null;
-  /** Si era una reposición: el TAG al que reponía (el que hoy tiene ese número), para armarla otra vez. Nulo si era un TAG nuevo. */
+  /** Si era una reposición: el TAG al que reponía (el que hoy tiene ese número), para armarla otra vez. Nulo si era un TAG nuevo o si ese TAG ya no está activo. */
   repone!: { tagId: string; numero: string } | null;
 }
 

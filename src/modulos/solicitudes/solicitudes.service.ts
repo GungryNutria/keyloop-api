@@ -24,7 +24,6 @@ import { contextoEstado } from '../titulares/estado-tags';
 import {
   aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende, type SuspensionCasaBloqueada, type SuspensionTagBloqueada,
 } from '../titulares/suspension';
-import { motivoAnulacionTag } from '../cobro/tags-reutilizables';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from './autoaprobacion';
 import { consultaHistorial } from './historial';
@@ -866,7 +865,7 @@ export class SolicitudesService {
   private async aplicarAnulacion(sol: Solicitud, { ticket, cuota, casaId, pago, pasarela }: BloqueoAnulacion, { regresos, regresoCasa }: RegresosAnulacionDto): Promise<void> {
     const s = this.contexto.sesion();
     const mes = (x: string | null): string | null => (x ? normalizarMes(x) : null);
-    const motivoTag = motivoAnulacionTag(ticket.folio);
+    const motivoTag = `Se anuló el ticket ${ticket.folio}`;
     const quien = { usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId };
     const ahora = () => ({ actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     for (const r of regresos) {
@@ -878,7 +877,7 @@ export class SolicitudesService {
         await this.m.update(Tag, { id: r.tagId }, { estadoAdmin: 'cancelado', motivoEstado: 'anulación', reponeATagId: null, ...ahora() });
         await this.bitacora.registrar({
           entidad: 'tag', entidadId: r.tagId, privadaId: this.privadaId, accion: 'cancelar',
-          antes: { estadoAdmin: antes.estadoAdmin, ...(repuesto ? { reponeA: repuesto.numero } : {}) }, despues: { estadoAdmin: 'cancelado' }, motivo: motivoTag, ...quien,
+          antes: { estadoAdmin: antes.estadoAdmin, ...(repuesto ? { reponeA: repuesto.numero } : {}) }, despues: { estadoAdmin: 'cancelado', ticketId: ticket.id, folio: ticket.folio }, motivo: motivoTag, ...quien, // `ticketId`: lo lee `tagsReutilizables`
         });
         continue;
       }
