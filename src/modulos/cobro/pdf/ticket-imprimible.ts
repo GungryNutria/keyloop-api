@@ -160,6 +160,8 @@ export interface EntradaTicket {
   sustituyeFolio?: number | null;
   /** Spec 042: la leyenda de un ticket a quien no paga mensualidad (`entrega.leyenda`). */
   leyenda?: string | null;
+  /** Spec 044: el ticket pidió su factura. Se imprime «Solicitada» y no cambia al reimprimir, aunque ya esté hecha. */
+  pideFactura?: boolean;
   /** Spec 043: el cobro que usó el saldo del ticket `sustituyeFolio`: el saldo completo, lo que se cobró y lo que sobró. */
   saldo?: { centavos: number; cobradoCentavos: number; sobrante: DevolucionImpresa | null } | null;
   /** Spec 043: un anulado que conserva su cobro: lo que se devolvió al anularlo y lo que pasó al ticket que lo sustituye. */
@@ -195,7 +197,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   const dato = (etiqueta: string, valor: string | null | undefined) => {
     if (valor && valor.trim()) datos.push({ etiqueta, valor: valor.trim() });
   };
-  const razon = t.razonSocial ?? e.fiscal?.razonSocial ?? null;
+  const razon = e.fiscal?.razonSocial ?? t.razonSocial ?? null;
   if (esProveedor) {
     dato(razon ? 'Razón social' : 'Nombre', razon ?? t.nombre);
     dato('RFC', e.fiscal?.rfc);
@@ -211,7 +213,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
       dato('Escuela', t.escuela);
       dato('Alumno', t.alumno);
     }
-    if (e.ivaCentavos > 0) {
+    if (e.ivaCentavos > 0 || e.pideFactura) {
       dato('Razón social', razon);
       dato('RFC', e.fiscal?.rfc);
     }
@@ -307,6 +309,8 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
   }
   if (e.devuelto) bajo(etiquetaDevuelto(e.devuelto), pesos(e.devuelto.montoCentavos));
   if (e.sustituidoPorFolio && e.pasoAlNuevoCentavos) bajo(`Pasó al ticket ${e.sustituidoPorFolio}`, pesos(e.pasoAlNuevoCentavos));
+
+  if (e.pideFactura) bajo('Factura', 'Solicitada', false);
 
   // Spec 036: «Incluye sep 2026, adeudo anterior a la suspensión.» (con varios TAGs o la casa, cada línea lleva a quién corresponde).
   const adeudos = e.adeudosPrevios ?? [];

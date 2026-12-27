@@ -5,7 +5,7 @@ import {
 import { METODOS_CAJA } from '../../core/metodos-pago';
 import type { Metodo, MetodoCaja } from '../../core/tipos';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
-import { AdeudoPrevioDto, CrearTitularDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
+import { AdeudoPrevioDto, CrearTitularDto, DatosFiscalesDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
 
 export type EsquemaDto = 'mensual' | 'anual' | 'ciclo';
 /** La caja cobra con `METODOS_CAJA`: `en_linea` es solo de la pasarela (spec 020 F2), así que aquí es 400. */
@@ -139,7 +139,11 @@ export class BorradorDto {
   @IsIn([...METODOS_CAJA]) metodo!: MetodoDto;
   @IsOptional() @IsString() @MaxLength(100) referencia?: string;
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
-  /** Factura: es de la fase E2; con `true` se rechaza. */
+  /**
+   * Spec 044: con `true` se suma el IVA de la privada sobre todo lo cobrado y el ticket pide su factura con los datos del titular (los guardados, o los
+   * de `alta.titular.datosFiscales`). Igual en la vista previa y en el ticket, 422: `FACTURA_NO_DISPONIBLE` (no es residente ni proveedor),
+   * `DATOS_FISCALES_REQUERIDOS` (faltan o están incompletos; `campos` dice cuáles) o `IVA_SIN_CONFIGURAR` (la tasa es 0).
+   */
   @IsOptional() @IsBoolean() requiereFactura?: boolean;
   /**
    * Spec 040: el ticket anulado, del mismo titular, al que sustituye este cobro. Solo liga los dos tickets: no cambia montos ni corte. Se
@@ -344,10 +348,25 @@ export class DescuentoTicketDto {
   tags!: DescuentoTagTicketDto[];
 }
 
+/** Spec 044: la factura que pidió el ticket, con los datos del momento del cobro. */
+export class FacturaTicketDto {
+  id!: string;
+  /** `por_cancelar`: se anuló el ticket con la factura ya hecha y falta cancelarla ante el SAT. */
+  estado!: 'pendiente' | 'hecha' | 'rechazada' | 'cancelada' | 'por_cancelar';
+  datosFiscales!: DatosFiscalesDto;
+  /** Con la factura hecha. */
+  folioFiscal!: string | null;
+  /** Por qué se rechazó. */
+  motivo!: string | null;
+}
+
 export class TicketCreadoDto extends VistaPreviaDto {
   id!: string;
   folio!: number;
   estado!: string;
+  requiereFactura!: boolean;
+  /** Spec 044: la factura que pidió este ticket; nula si no pidió. */
+  factura!: FacturaTicketDto | null;
   tagsCreados!: TagCreadoDto[];
   descuento!: DescuentoTicketDto | null;
   /** La solicitud `descuento_libre` que creó el cobro con descuento (spec 006; pendiente, y aprobada en el cobro de un administrador, 035); nula sin descuento. */
@@ -564,6 +583,9 @@ export class TagReutilizableDto {
 }
 
 export class TicketDetalleDto extends VistaPreviaDto {
+  requiereFactura!: boolean;
+  /** Nula si no pidió factura. */
+  factura!: FacturaTicketDto | null;
   id!: string;
   folio!: number | null;
   estado!: string;

@@ -247,6 +247,24 @@ describe('pagos en línea (spec 020 F2, AC-20)', () => {
   });
 });
 
+describe('IVA incluido (spec 044): renglón informativo que no se suma', () => {
+  const base = entradaF1();
+  const meta = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
+  const sin = armarReporte(base);
+  const con = armarReporte({ ...base, ivaPorDia: [{ fecha: `${FECHA.slice(0, 4)}-01-01`, centavos: 1_440 }, { fecha: FECHA, centavos: 8_640 }] });
+
+  it('sale en los 3 periodos y nada más cambia; sin IVA en el año no aparece', () => {
+    expect([con.resultados.dia.ivaIncluido, con.resultados.mtd.ivaIncluido, con.resultados.ytd.ivaIncluido]).toEqual([{ centavos: 8_640 }, { centavos: 8_640 }, { centavos: 10_080 }]);
+    for (const p of ['dia', 'mtd', 'ytd'] as const) {
+      expect('ivaIncluido' in sin.resultados[p]).toBe(false);
+      expect({ ...con.resultados[p], ivaIncluido: undefined }).toEqual(sin.resultados[p]);
+    }
+    expect({ ...con, resultados: null }).toEqual({ ...sin, resultados: null });
+    expect(reporteImprimible(con, meta).resultados.ivaIncluido).toEqual(['—', '—', '$86.40', '—', '—', '$86.40', '—', '—', '$100.80']);
+    expect(reporteImprimible(sin, meta).resultados.ivaIncluido).toBeNull();
+  });
+});
+
 describe('cargo por servicio en línea (spec 025, T-1): renglón informativo fuera del granTotal', () => {
   const meta = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
   const base = entradaF1();

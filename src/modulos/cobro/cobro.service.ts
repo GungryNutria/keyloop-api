@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { In, IsNull, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { CampoInvalido, ErrorApi } from '../../comun/error-api';
+import type { DatosFiscalesCompletos } from '../../core/datos-fiscales';
+import { datosParaFacturar } from './factura-ticket';
 import { hoyEnZona } from '../../comun/hoy';
 import { CuentaVencible, tagVencible, verificarAltaSinVencidos } from '../../core/adeudo-vencido';
 import { AltaDelTicket, ServicioDeAlta, verificarAltasConServicio, verificarDescuentoSobreServicio } from '../../core/tag-nuevo-un-mes';
@@ -21,7 +23,7 @@ import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibr
 import type { Metodo, TipoTitular } from '../../core/tipos';
 import { type Autor, ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CicloEscolar, DescuentoDetalle, DevolucionTicket, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
+import { CicloEscolar, DescuentoDetalle, DevolucionTicket, Privada, Solicitud, SolicitudFactura, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { bloquearNumeros, cambiarNumero, entregarNumero, soltarAsignacion } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreCompartido, exigirCajaAbierta } from '../gastos/cierre-del-dia';
@@ -158,6 +160,10 @@ interface Resuelto {
   saldo: { centavos: number; venceEn: Date | null } | null;
   /** Spec 042: el titular no paga mensualidad: su tipo, que se congela en el ticket. */
   entrega: EntregaTipo | null;
+  /** Spec 044: los datos con que se pide la factura; nulos si no la pide. */
+  factura: DatosFiscalesCompletos | null;
+  /** Spec 044: lo que se congela en el ticket: `factura` o, en un proveedor sin factura, el RFC y la razón social que imprime. */
+  fiscales: DatosFiscalesCompletos | Pick<DatosFiscalesCompletos, 'rfc' | 'razonSocial'> | null;
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -400,7 +406,7 @@ export class CobroService {
   private async resolver(d: BorradorACobrar, real: boolean, llave?: string, llaveTitular: string | null = null): Promise<Resuelto> {
     // Spec 036 (T1): solo el ticket de la caja compara `desde` (el borrador congelado del pago en línea y la vista previa no).
     const caja = real && d.metodo !== 'en_linea';
-    if (d.requiereFactura) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Las facturas llegan en una fase posterior.');
+    if (d.requiereFactura && d.metodo === 'en_linea') throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Un pago en línea no pide factura.');
     if (d.descuento && !puedeSolicitar('descuento.libre', this.contexto.sesion().rol)) {
       throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
     }
@@ -518,6 +524,12 @@ export class CobroService {
         else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string, false, reutiliza);
       }
     }
+
+    // Spec 044: los datos fiscales de este momento (el titular ya está bloqueado). Con factura, completos o 422 antes de tomar folio; un proveedor los
+    // lleva en su ticket aunque no la pida (su RFC se imprime), así que también se congelan.
+    const guardados = d.requiereFactura || tipoTitular === 'proveedor' ? d.alta?.titular ? d.alta.titular.datosFiscales : await this.titulares.fiscalesDe(titularId as string) : null;
+    const factura = d.requiereFactura ? datosParaFacturar(tipoTitular, guardados, ctx.tarifa.ivaBp) : null;
+    const fiscales = factura ?? (guardados ? { rfc: guardados.rfc, razonSocial: guardados.razonSocial } : null);
 
     // 3. TAGs que intervienen: los existentes (de cualquier titular, para que D-8 los rechace) y los del alta.
     const tags = new Map<string, { numero: string | null; tag: TagCobro }>();
@@ -647,6 +659,7 @@ export class CobroService {
       metodo: d.metodo,
       descuento,
       ...(entrega ? { entrega: true } : {}),
+      ...(factura ? { requiereFactura: true } : {}),
       ajuste: d.ajuste && d.ajuste.montoCentavos > 0 ? { centavos: d.ajuste.montoCentavos, motivo: d.ajuste.motivo } : undefined,
     };
     const sinNumero = !real && (alta.tags.some((x) => !conNumero(x.numero)) || reposiciones.some((x) => !conNumero(x.numeroNuevo)));
@@ -655,7 +668,7 @@ export class CobroService {
     // Spec 042: a quien no paga mensualidad no se le detiene por meses vencidos de cuando sí pagaba.
     const vencibles = altasDeExistente > 0 && !entrega ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
     const altas = alta.tags.map((x, i) => ({ ref: refAlta(i), indice: i, numero: conNumero(x.numero) ? x.numero : null }));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy, sustituido, saldo: sustitucion?.saldo ?? null, entrega };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy, sustituido, saldo: sustitucion?.saldo ?? null, entrega, factura, fiscales };
   }
 
   /**
@@ -993,7 +1006,7 @@ export class CobroService {
         ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: autor.usuarioId, autorSistema: autor.autorSistema, entregaTipo: r.entrega,
         // En $0 no se pagó con nada: la columna es obligatoria y va en efectivo, sin contar en ningún lado (`CUENTA`).
         metodo: calc.totalCentavos === 0 ? 'efectivo' : d.metodo,
-        referencia: d.metodo === 'efectivo' || porCobrarCentavos === 0 ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
+        referencia: d.metodo === 'efectivo' || porCobrarCentavos === 0 ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: r.factura !== null, datosFiscales: r.fiscales && { ...r.fiscales }, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
         ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null,
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
         descuentoId: null, descuentoCentavos: calc.descuentoCentavos, descuentoMotivo: r.borrador.descuento?.motivo?.trim() ?? null, descuentoDetalle: this.detalleDescuento(r.borrador),
@@ -1011,6 +1024,10 @@ export class CobroService {
       throw e;
     }
 
+    // Spec 044: la solicitud de factura nace con el ticket, con los mismos datos e importes.
+    if (r.factura) {
+      await this.m.insert(SolicitudFactura, { ...base, ticketId: id, datosFiscales: { ...r.factura }, baseCentavos: calc.baseIvaCentavos, ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, estado: 'pendiente' });
+    }
     if (sobrante && r.sustituido) {
       await this.m.insert(DevolucionTicket, { ...base, ticketId: r.sustituido.id, tipo: 'sobrante', ticketNuevoId: id, ...sobrante, solicitadoPor: autor.usuarioId as string, autorizoPor: autor.usuarioId as string });
     }
@@ -1114,7 +1131,7 @@ export class CobroService {
     await this.bitacora.registrar({
       entidad: 'ticket', entidadId: id, privadaId: this.privadaId, accion: 'crear',
       despues: {
-        folio, totalCentavos: calc.totalCentavos, metodo: calc.totalCentavos === 0 ? null : d.metodo, ...(r.entrega ? { entrega: r.entrega } : {}), tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })),
+        folio, totalCentavos: calc.totalCentavos, metodo: calc.totalCentavos === 0 ? null : d.metodo, ...(r.entrega ? { entrega: r.entrega } : {}), ...(r.factura ? { requiereFactura: true, ivaCentavos: calc.ivaCentavos } : {}), tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })),
         ...(calc.casa && r.casa ? { casa: { unidadId: calc.casa.unidadId, clave: r.casa.unidad.clave, pagadoHastaAnterior: calc.casa.pagadoHastaAnterior, pagadoHasta: calc.casa.pagadoHastaNuevo } } : {}),
         ...(r.sustituido ? { sustituyeA: { ticketId: r.sustituido.id, folio: r.sustituido.folio, saldoAplicadoCentavos, porCobrarCentavos, ...(sobrante ? { sobrante } : {}) } } : {}),
       },

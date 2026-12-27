@@ -17,6 +17,21 @@ export class TagNuevoDto {
   @IsOptional() @IsUUID() vehiculoId?: string;
 }
 
+/**
+ * Spec 044: los datos de la Constancia de Situación Fiscal, el uso de CFDI y el correo al que se manda la factura. Todos son obligatorios; lo que falte
+ * o esté mal sale en 400 `VALIDACION`, con `campos[].codigo` `requerido`, `invalido`, `generico` (RFC) o `incompatible` (régimen con la persona, o uso
+ * con el régimen). Las claves están en `GET /catalogos/fiscales`.
+ */
+export class DatosFiscalesDto {
+  /** 13 caracteres, o 12 si es empresa; se guarda en mayúsculas. */
+  @IsOptional() @IsString() @MaxLength(40) rfc!: string;
+  @IsOptional() @IsString() @MaxLength(254) razonSocial!: string;
+  @IsOptional() @IsString() @MaxLength(10) regimenFiscal!: string;
+  @IsOptional() @IsString() @MaxLength(10) codigoPostal!: string;
+  @IsOptional() @IsString() @MaxLength(10) usoCfdi!: string;
+  @IsOptional() @IsString() @MaxLength(254) correo!: string;
+}
+
 export class CrearTitularDto {
   @IsIn(['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial']) tipo!: TipoTitularDto;
   @IsString() @MaxLength(120) nombre!: string;
@@ -32,6 +47,8 @@ export class CrearTitularDto {
   @IsOptional() @IsString() nivel?: string;
   @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string;
   @IsOptional() @IsString() @MaxLength(500) comentarios?: string;
+  /** Spec 044, opcional: solo residente y proveedor (422 `FACTURA_NO_DISPONIBLE` en los demás). Sus errores van con prefijo: `datosFiscales.rfc`. */
+  @IsOptional() @ValidateNested() @Type(() => DatosFiscalesDto) datosFiscales?: DatosFiscalesDto;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => VehiculoNuevoDto) vehiculos?: VehiculoNuevoDto[];
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => TagNuevoDto) tags?: TagNuevoDto[];
 }
@@ -254,6 +271,11 @@ export class DatosFiscalesVistaDto {
   id!: string;
   rfc!: string;
   razonSocial!: string;
+  regimenFiscal!: string;
+  codigoPostal!: string;
+  usoCfdi!: string;
+  /** Nulo solo en datos de antes de la spec 044: así no se puede cobrar con factura. */
+  correo!: string | null;
 }
 
 export class UnidadResumenDto {
@@ -336,6 +358,7 @@ export class TitularFichaDto {
   vehiculos!: VehiculoVistaDto[];
   tags!: TagVistaDto[];
   ultimosTickets!: TicketResumenDto[];
+  /** Vacío o un solo juego (spec 044). */
   datosFiscales!: DatosFiscalesVistaDto[];
   alta!: AltaTitularDto;
   /** Spec 021: consentimiento de avisos de pago por WhatsApp. */

@@ -38,7 +38,7 @@ export class Ticket extends Operativa {
   @Column({ type: 'boolean', default: false })
   requiereFactura!: boolean;
 
-  /** Copia de los datos fiscales al cobrar. */
+  /** Spec 044: copia al cobrar. Con factura, todos (`DatosFiscalesCompletos`); en el ticket sin factura de un proveedor, solo su RFC y razón social, que se imprimen. */
   @Column({ type: 'jsonb', nullable: true })
   datosFiscales!: Record<string, unknown> | null;
 
@@ -298,8 +298,16 @@ export class SolicitudFactura extends Operativa {
   @Column({ type: 'text', nullable: true })
   motivoCancelacion!: string | null;
 
+  /** Spec 044: por qué se rechazó. */
+  @Column({ type: 'text', nullable: true })
+  motivoRechazo!: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   gestionadaPor!: string | null;
+
+  /** Cuándo la marcaron hecha, rechazada o cancelada ante el SAT (la última vez). */
+  @Column({ type: 'timestamptz', nullable: true })
+  gestionadaEn!: Date | null;
 }
 
 /** Gasto en efectivo de la caja (spec 010, R-1, D-4). Nunca se borra: se cancela por solicitud y conserva su folio. */

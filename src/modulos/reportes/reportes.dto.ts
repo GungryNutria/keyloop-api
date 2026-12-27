@@ -69,6 +69,11 @@ export class TablaResultadosDto {
    * entonces en los 3 periodos (con 0 donde no hubo); sin cargos la tabla es la de siempre.
    */
   cargoServicio?: CargoServicioResultadoDto;
+  /**
+   * Spec 044: el IVA de los tickets con factura del periodo (vigentes). Informativo: ya está dentro de los ingresos y del `granTotal`. Solo aparece si hubo
+   * en el año (YTD), y entonces en los 3 periodos.
+   */
+  ivaIncluido?: CargoServicioResultadoDto;
   /** Total del periodo: ingresos − gastos − reembolsos (efectivo, transferencia y en línea). Sin reembolsos, el neto de siempre. */
   granTotal!: number;
 }

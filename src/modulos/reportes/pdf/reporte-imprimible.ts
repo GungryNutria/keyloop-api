@@ -135,6 +135,8 @@ export interface ReporteImprimible {
     total: string[];
     /** Spec 025: el renglón informativo del cargo por servicio en línea (solo Neto), después del Total; nulo si en el año no hubo. */
     cargoServicio: string[] | null;
+    /** Spec 044: «IVA incluido»; nulo si no hubo. */
+    ivaIncluido: string[] | null;
   };
   pagos: PastelImprimible[];
   caja: { titulo: string; filas: { etiqueta: string; valor: string; total?: boolean }[] | null; sinCerrar: string | null };
@@ -280,6 +282,9 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
       total: [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => celdasResultado(t, null)),
       cargoServicio: r.resultados.dia.cargoServicio
         ? [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => [RAYA, RAYA, dinero(t.cargoServicio?.centavos ?? 0)])
+        : null,
+      ivaIncluido: r.resultados.dia.ivaIncluido
+        ? [r.resultados.dia, r.resultados.mtd, r.resultados.ytd].flatMap((t) => [RAYA, RAYA, dinero(t.ivaIncluido?.centavos ?? 0)])
         : null,
     },
     pagos: [

@@ -20,6 +20,7 @@ import { cancelarGastoAprobado } from '../gastos/cancelacion';
 import { candadoCierreCompartido, candadoCierreExclusivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { plazoParaAnular } from '../cobro/anulado';
 import { cubiertoPorCasa } from '../../core/casa';
+import { anularFactura } from '../cobro/factura-ticket';
 import { decidirDevolucion, type Devolucion, PLAZO_ANULACION_HORAS } from '../../core/saldo-anulacion';
 import type { EstadoAdmin, Metodo, TipoTitular } from '../../core/tipos';
 import { contextoEstado } from '../titulares/estado-tags';
@@ -976,8 +977,9 @@ export class SolicitudesService {
     }
     if (casaId) await espejarCasa(this.m, this.privadaId, [casaId], s.usuarioId);
     await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', conservaCobro: devolucion !== null, anuladoEn: () => 'now()', anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    const factura = await anularFactura(this.m, ticket, s.usuarioId); // spec 044
     await this.bitacora.registrar({
-      entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio, ...(devolucion ? { devolucion } : {}) },
+      entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio, ...(devolucion ? { devolucion } : {}), ...(factura ? { factura } : {}) },
       motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
     });
     if (devolucion?.metodo) {
