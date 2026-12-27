@@ -5,6 +5,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
+import { type DatoObligatorio, obligatoriosDeAlta, PLACAS_MAX, placasDentroDelTope } from '../../core/obligatorios-alta';
 import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReconvertir } from '../../core/conversion';
 import { pagadoAlReanudar } from '../../core/suspendido';
@@ -40,10 +41,17 @@ export interface AutorResidente {
 /** Datos que se pueden completar y a qué tipos de titular aplican (REQ-126; el correo, a todos). */
 const COMPLETABLES: Record<keyof CompletarTitularDto, TipoTitularDto[] | null> = {
   celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], puesto: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
+  dependenciaMotivo: ['personal_especial'],
 };
 
 const TELEFONO_DE_10 = 'Escriba un teléfono de 10 dígitos';
 const TELEFONO_REAL = 'Escriba el teléfono real del titular';
+/** Spec 040: el aviso junto a cada dato obligatorio que falta. */
+const FALTA: Record<DatoObligatorio, string> = {
+  celular: TELEFONO_DE_10, puesto: 'Elige el puesto: padre de familia o docente.', alumno: 'Escribe el nombre del alumno.',
+  nivel: 'Elige el nivel: kinder, primaria o secundaria.', escuela: 'Escribe la escuela.', dependenciaMotivo: 'Escribe la dependencia o el motivo.',
+};
+const PLACAS_LARGAS = `Las placas llevan máximo ${PLACAS_MAX} letras o números.`;
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NUMERO_TAG = /^\d{8}$/;
 const INDICE_LLAVE = 'titulares_idempotencia_uq';
@@ -90,25 +98,31 @@ export class TitularesService {
 
   // --- validación ---
 
-  /** Solo el nombre es obligatorio (más la unidad del residente, que valida el alta); lo demás se valida si viene lleno (REQ-52). */
+  /**
+   * En el alta son obligatorios el nombre, lo que diga `obligatoriosDeAlta` (spec 040) y la unidad del residente (que valida quien llama); lo
+   * demás se valida si viene lleno (REQ-52).
+   */
   private validar(d: CrearTitularDto | EditarTitularDto, alta: boolean, tipo: string, exigirPresencia = true): Campo[] {
     const errores: Campo[] = [];
     const mal = (campo: string, mensaje: string) => errores.push({ campo, codigo: 'invalido', mensaje });
     if ((alta || d.nombre !== undefined) && !lleno(d.nombre)) mal('nombre', 'El nombre es obligatorio.');
-    if (alta || d.celular !== undefined) errores.push(...this.validarCelular(d.celular, tipo, exigirPresencia));
+    if (alta || d.celular !== undefined) errores.push(...this.validarCelular(d.celular, alta || exigeTelefono(tipo), exigirPresencia));
     if (lleno(d.correo) && normalizarCorreo(d.correo) === null) mal('correo', 'El correo no tiene un formato válido.');
     if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) mal('tenencia', 'La tenencia es propietario o inquilino.');
     if (lleno(d.nivel) && !NIVELES.includes(d.nivel)) mal('nivel', 'El nivel es kinder, primaria o secundaria.');
     if (lleno(d.puesto) && !PUESTOS.includes(d.puesto)) mal('puesto', 'El puesto es padre de familia o docente.');
+    if (alta) {
+      // El celular ya lo revisó `validarCelular`.
+      for (const k of obligatoriosDeAlta(tipo, d.puesto)) if (k !== 'celular' && !lleno(d[k])) errores.push({ campo: k, codigo: 'requerido', mensaje: FALTA[k] });
+    }
     return errores;
   }
 
   /**
-   * Teléfono (003/REQ-10, REQ-11): residente, proveedor y escolar lo exigen de 10 dígitos; en los demás tipos es opcional.
+   * Teléfono de 10 dígitos (003/REQ-10, REQ-11). `exige`: en el alta, siempre (spec 040); en lo demás, según `exigeTelefono`.
    * `0000000000` solo lo pone el sistema: nadie lo captura, en ningún tipo.
    */
-  private validarCelular(celular: string | null | undefined, tipo: string, exigirPresencia: boolean): Campo[] {
-    const exige = exigeTelefono(tipo);
+  private validarCelular(celular: string | null | undefined, exige: boolean, exigirPresencia: boolean): Campo[] {
     if (!lleno(celular)) return exige && exigirPresencia ? [{ campo: 'celular', codigo: 'requerido', mensaje: TELEFONO_DE_10 }] : [];
     const n = normalizarCelular(celular);
     if (n === null) return [{ campo: 'celular', codigo: 'invalido', mensaje: exige ? TELEFONO_DE_10 : 'El celular debe tener exactamente 10 dígitos.' }];
@@ -116,9 +130,12 @@ export class TitularesService {
     return [];
   }
 
-  /** Cada vehículo necesita marca o placas (P-OPC-5). */
+  /** Cada vehículo necesita marca o placas (P-OPC-5), y las placas llevan a lo más `PLACAS_MAX` letras o números (spec 040). */
   private validarVehiculos(vs: { marcaModelo?: string | null; placas?: string | null }[], prefijo = 'vehiculos'): Campo[] {
-    return vs.flatMap((v, i) => (lleno(v.marcaModelo) || lleno(v.placas) ? [] : [{ campo: `${prefijo}.${i}`, codigo: 'invalido', mensaje: 'Escribe la marca o las placas, o quita el vehículo.' }]));
+    return vs.flatMap((v, i) => {
+      if (!lleno(v.marcaModelo) && !lleno(v.placas)) return [{ campo: `${prefijo}.${i}`, codigo: 'invalido', mensaje: 'Escribe la marca o las placas, o quita el vehículo.' }];
+      return placasDentroDelTope(v.placas ?? '') ? [] : [{ campo: `${prefijo}.${i}.placas`, codigo: 'invalido', mensaje: PLACAS_LARGAS }];
+    });
   }
 
   /** `conTitular`: los TAGs se agregan a un titular que ya existe, así que puede indicarse uno de sus vehículos por `vehiculoId`. */
@@ -413,6 +430,11 @@ export class TitularesService {
     const campos = this.validar(d, false, actual.tipo);
     // REQ-14: sin teléfono real no se guarda ninguna edición, aunque se edite otro campo.
     if (d.celular === undefined && exigeTelefono(actual.tipo) && celularVisible(actual.celular) === null) campos.push({ campo: 'celular', codigo: 'requerido', mensaje: TELEFONO_DE_10 });
+    // Spec 040 (A9): editar no pide lo que ya faltaba, pero no deja vacío un obligatorio que tenía valor (con el puesto que quede).
+    for (const k of obligatoriosDeAlta(actual.tipo, d.puesto !== undefined ? textoONulo(d.puesto) : actual.puesto)) {
+      const tenia = lleno(k === 'celular' ? celularVisible(actual.celular) : actual[k]);
+      if (d[k] !== undefined && !lleno(d[k]) && tenia && !campos.some((c) => c.campo === k)) campos.push({ campo: k, codigo: 'requerido', mensaje: FALTA[k] });
+    }
     this.lanzar(campos);
     const s = this.contexto.sesion();
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
@@ -533,7 +555,7 @@ export class TitularesService {
     const motivo = d.motivo.trim();
 
     // Sin celular en el cuerpo se valida el que tiene: el provisional cuenta como ausente (003/REQ-13).
-    const campos = this.validarCelular(lleno(d.celular) ? d.celular : celularVisible(actual.celular), d.tipo, true);
+    const campos = this.validarCelular(lleno(d.celular) ? d.celular : celularVisible(actual.celular), exigeTelefono(d.tipo), true);
     if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) campos.push({ campo: 'tenencia', codigo: 'invalido', mensaje: 'La tenencia es propietario o inquilino.' });
     if (d.tipo === 'residente' && !d.unidadId && !actual.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
@@ -610,7 +632,8 @@ export class TitularesService {
     if (!v) throw NO_ENCONTRADO();
     // Sin el campo no cambia; con "" o null se vacía, mientras quede la marca o las placas.
     const nuevo = datosVehiculo({ marcaModelo: d.marcaModelo !== undefined ? d.marcaModelo : v.marcaModelo, placas: d.placas !== undefined ? d.placas : v.placas });
-    this.lanzar(this.validarVehiculos([nuevo], 'vehiculo'));
+    // Spec 040: unas placas largas de antes (importadas) solo se rechazan si cambian.
+    this.lanzar(this.validarVehiculos([nuevo], 'vehiculo').filter((c) => c.mensaje !== PLACAS_LARGAS || nuevo.placas !== v.placas));
     await this.m.update(Vehiculo, { id }, { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas, placasNorm: nuevo.placasNorm, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes: { marcaModelo: v.marcaModelo, placas: v.placas }, despues: { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas } });
     return this.ficha(v.titularId);
@@ -682,6 +705,7 @@ export class TitularesService {
     const enviados = (['marcaModelo', 'placas'] as const).filter((k) => d[k] !== undefined);
     const campos: Campo[] = enviados.filter((k) => !lleno(d[k])).map((k) => ({ campo: k, codigo: 'invalido', mensaje: 'Escribe el dato que quieres completar.' }));
     if (enviados.length === 0) campos.push({ campo: 'cuerpo', codigo: 'invalido', mensaje: 'Manda al menos un dato para completar.' });
+    if (!placasDentroDelTope(d.placas ?? '')) campos.push({ campo: 'placas', codigo: 'invalido', mensaje: PLACAS_LARGAS });
     this.lanzar(campos);
     const yaCapturados = enviados.filter((k) => lleno(v[k]));
     if (yaCapturados.length > 0) {

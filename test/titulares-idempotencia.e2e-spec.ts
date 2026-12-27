@@ -53,7 +53,7 @@ describe('POST /titulares con Idempotency-Key (spec 038 A1 a A5)', () => {
   });
 
   it('A3: la llave se busca antes de validar: un alta con TAG repetida con la misma llave devuelve la ficha, no TAG_DUPLICADO', async () => {
-    const cuerpo = { tipo: 'personal_especial', nombre: 'Idem Con TAG', tags: [{ numero: '10000081' }] };
+    const cuerpo = { tipo: 'personal_especial', nombre: 'Idem Con TAG', celular: '8710000143', dependenciaMotivo: 'Vigilancia Demo', tags: [{ numero: '10000081' }] };
     const a = await alta('super.norte', 'alta-a3', cuerpo);
     expect([a.status, a.body.tags.map((t: { numero: string }) => t.numero)]).toEqual([201, ['10000081']]);
     const b = await alta('super.norte', 'alta-a3', cuerpo);
