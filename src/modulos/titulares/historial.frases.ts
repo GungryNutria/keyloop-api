@@ -42,6 +42,7 @@ const pesos = (x: unknown): string => {
   return `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
 };
 
+const FORMA_DEVOLUCION: Record<string, string> = { efectivo: 'en efectivo', transferencia: 'por transferencia' };
 const RECORDATORIO: Record<string, string> = { enviado: ' enviado', fallido: ': no se pudo enviar', incierto: ': sin confirmar' };
 
 export function tipoDeEntidad(entidad: string): TipoMovimiento | null {
@@ -78,7 +79,11 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       const sustituido = texto(objeto(despues.sustituyeA).folio); // spec 040
       return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${sustituido ? `, sustituye al ticket ${sustituido}` : ''}`;
     }
-    case 'ticket/anular': return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado`;
+    case 'ticket/anular': {
+      const d = objeto(despues.devolucion); // spec 043; las de antes no la traen
+      const devuelto = despues.devolucion === undefined ? '' : d.metodo ? `, se devolvieron ${pesos(d.montoCentavos)} ${FORMA_DEVOLUCION[texto(d.metodo)] ?? ''}`.trimEnd() : ', sin devolución';
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado${devuelto}`;
+    }
     case 'documento/adjuntar': return 'Documento adjuntado';
     case 'documento/reemplazar': return 'Documento reemplazado';
     case 'documento/abrir': return 'Documento abierto';

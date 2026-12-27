@@ -37,7 +37,7 @@ describe('ticket que sustituye a uno anulado (spec 040, parte B)', () => {
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body;
   };
-  const anular = async (id: string) => expect((await e.api('admin.demo').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'se cobró mal' })).body.estado).toBe('aprobada');
+  const anular = async (id: string) => expect((await e.api('admin.demo').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'se cobró mal', devolucion: { montoCentavos: 0 } })).body.estado).toBe('aprobada');
   const detalle = async (u: string, id: string) => (await e.api(u).get(`${V}/tickets/${id}`)).body as { estado: string; totalCentavos: number; sustituyeA: Ref | null; sustituidoPor: Ref | null };
   const pdf = async (id: string, formato: string) =>
     (await e.api('admin.demo').get(`${V}/tickets/${id}/pdf?formato=${formato}`).buffer(true).parse((res, cb) => {
@@ -63,7 +63,7 @@ describe('ticket que sustituye a uno anulado (spec 040, parte B)', () => {
     const log = await e.api('admin.demo').get(`${V}/bitacora?entidad=ticket&entidadId=${dos.id}`);
     expect(log.body.items[0]).toMatchObject({ accion: 'crear', despues: { folio: dos.folio, sustituyeA: { ticketId: uno.id, folio: uno.folio } } });
     const frases = (await e.api('admin.demo').get(`${V}/titulares/${e.ids.titulares.ana}/historial?tipo=tickets`)).body.items.map((x: { frase: string }) => x.frase);
-    expect(frases).toEqual([`Ticket ${dos.folio} emitido, sustituye al ticket ${uno.folio}`, `Ticket ${uno.folio} anulado`, `Ticket ${uno.folio} emitido`]);
+    expect(frases).toEqual([`Ticket ${dos.folio} emitido, sustituye al ticket ${uno.folio}`, `Ticket ${uno.folio} anulado, sin devolución`, `Ticket ${uno.folio} emitido`]);
 
     // El renglón va justo debajo del Folio y antes de los datos del titular (diseños 16 y 17).
     for (const f of ['80mm', 'carta']) expect(textoPdf(await pdf(dos.id, f))).toContain(`Folio${dos.folio}Sustituye al ticket${uno.folio}Nombre`);

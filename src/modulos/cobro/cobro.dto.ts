@@ -154,7 +154,9 @@ export type BorradorACobrar = BorradorCon<Metodo>;
  * mensualidad, anualidad o cuota de la casa; `campos` lista cuáles), 409 `MESES_CAMBIARON` (`desde` no es el mes que toca; `detalles`
  * trae `esperado`, `recibido` y `tagId`, `tagIndiceAlta` o `unidadId`) y 409 `TOTAL_CAMBIO`. Con la misma `Idempotency-Key` de un
  * ticket ya creado se devuelve ese ticket, aunque los meses ya hayan cambiado. Con `sustituyeTicketId` (spec 040), además y también en la vista previa: 404
- * `NO_ENCONTRADO`, 400 `VALIDACION` (con `alta.titular`), 422 `TITULARES_DISTINTOS`, 422 `TICKET_NO_SUSTITUIBLE` y 409 `TICKET_YA_SUSTITUIDO`.
+ * `NO_ENCONTRADO`, 400 `VALIDACION` (con `alta.titular`), 422 `TITULARES_DISTINTOS`, 422 `TICKET_NO_SUSTITUIBLE`, 409 `TICKET_YA_SUSTITUIDO`
+ * y 422 `SUSTITUCION_FUERA_DE_PLAZO` (más de 48 horas desde que se autorizó la anulación; `detalles.hasta`). Con un TAG o una casa cuyo ticket
+ * tiene una anulación por autorizar: 409 `ANULACION_PENDIENTE` (spec 043), también en la vista previa.
  */
 export class CrearTicketDto extends BorradorDto {
   /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. */
@@ -340,14 +342,25 @@ export class PropuestaRenglonDto {
   reanuda!: ReanudaDto | null;
 }
 
+/** Spec 043: el ticket con una anulación por autorizar que impide cobrar un TAG o una casa. */
+export class AnulacionPorAutorizarDto {
+  solicitudId!: string;
+  ticketId!: string;
+  folio!: number;
+}
+
 export class AvisoPropuestaDto {
   tagId!: string;
   numero!: string;
   /**
    * `CUBIERTO_POR_CASA` (spec 008): lo cubre la cuota de la casa (ver `cuotaCasa`); no se cobra por TAG. `SACADO` ya no existe (spec 017, D-8).
    * `SUSPENDIDO` (spec 019): el TAG o su casa están suspendidos; no se cobra hasta reanudar (y con la casa suspendida no hay `cuotaCasa`).
+   * `ANULACION_PENDIENTE` (spec 043): un ticket que lo cobró o lo dio de alta tiene una anulación por autorizar (`anulacion`); no se cobra ni se
+   * repone hasta que se resuelva.
    */
-  motivo!: 'SIN_COBRO' | 'CANCELADO' | 'PENDIENTE_ACTIVAR' | 'CUBIERTO_POR_CASA' | 'SUSPENDIDO';
+  motivo!: 'SIN_COBRO' | 'CANCELADO' | 'PENDIENTE_ACTIVAR' | 'CUBIERTO_POR_CASA' | 'SUSPENDIDO' | 'ANULACION_PENDIENTE';
+  /** Solo en `ANULACION_PENDIENTE`: el ticket y su solicitud. */
+  anulacion?: AnulacionPorAutorizarDto;
 }
 
 /** Cuota de la casa propuesta (spec 008, R-5): misma regla que la mensualidad de un TAG. */
@@ -370,13 +383,21 @@ export class PropuestaCuotaCasaDto {
   reanuda!: ReanudaDto | null;
 }
 
+/** Spec 043: la casa cuya cuota no se cobra por una anulación pendiente. */
+export class CasaPorAutorizarDto extends AnulacionPorAutorizarDto {
+  unidadId!: string;
+  clave!: string;
+}
+
 export class PropuestaDto {
   titularId!: string;
   nombre!: string;
   renglones!: PropuestaRenglonDto[];
   avisos!: AvisoPropuestaDto[];
-  /** Solo en una privada por casa y con un residente con casa (spec 008). */
+  /** Solo en una privada por casa y con un residente con casa (spec 008); tampoco sale con `casaPorAutorizar`. */
   cuotaCasa?: PropuestaCuotaCasaDto;
+  /** Spec 043: la cuota de la casa no se cobra porque el ticket que la cobró tiene una anulación por autorizar. Solo sale en ese caso. */
+  casaPorAutorizar?: CasaPorAutorizarDto;
 }
 
 /**
@@ -447,6 +468,31 @@ export class TicketLigadoDto {
   puedeVerlo!: boolean;
 }
 
+/** Spec 043: dinero que salió, con su forma y su momento (ISO 8601). */
+export class DevolucionTicketDto {
+  montoCentavos!: number;
+  metodo!: 'efectivo' | 'transferencia';
+  en!: string;
+}
+
+/** Spec 043: un plazo de 48 horas, con el reloj de la base. */
+export class PlazoDto {
+  /** ISO 8601; nulo si no vence (pago en línea). */
+  hasta!: string | null;
+  vencido!: boolean;
+}
+
+/** Spec 043: la anulación por autorizar de un ticket. */
+export class AnulacionPendienteDto {
+  solicitudId!: string;
+  solicitadaPor!: { id: string; nombre: string };
+  motivo!: string;
+  /** Lo que se pidió devolver (0 con `metodo` nulo: nada); nulo en las de antes de la 043 y en un pago en línea. */
+  devolucion!: { montoCentavos: number; metodo: 'efectivo' | 'transferencia' | null } | null;
+  /** ISO 8601. */
+  en!: string;
+}
+
 /** Spec 041: un TAG que canceló la anulación y cuyo número se puede usar otra vez al cobrar de nuevo. */
 export class TagReutilizableDto {
   tagId!: string;
@@ -480,6 +526,14 @@ export class TicketDetalleDto extends VistaPreviaDto {
   sustituyeA!: TicketLigadoDto | null;
   /** Spec 040: el ticket que sustituye a este (vigente o también anulado); nulo si no tiene. Un anulado sin él se puede cobrar de nuevo. */
   sustituidoPor!: TicketLigadoDto | null;
+  /** Spec 043: lo que se devolvió al anular este ticket; nulo si no se devolvió nada, si no está anulado o si se anuló antes de la 043. */
+  devolucion!: DevolucionTicketDto | null;
+  /** Spec 043: hasta cuándo se puede pedir la anulación de un ticket vigente; nulo en los demás. */
+  plazoAnular!: PlazoDto | null;
+  /** Spec 043: hasta cuándo se puede cobrar de nuevo un anulado; nulo si no está anulado o si ya tiene sustituto. */
+  plazoCobrarDeNuevo!: PlazoDto | null;
+  /** Spec 043: la anulación por autorizar de un ticket vigente; nula si no hay. */
+  anulacionPendiente!: AnulacionPendienteDto | null;
   /**
    * Spec 041: los TAGs cuyo número se puede usar otra vez en el cobro que sustituya a este ticket (`sustituyeTicketId`); incluye los de los
    * tickets que este sustituyó. Vacío si no está anulado o si ya tiene sustituto.

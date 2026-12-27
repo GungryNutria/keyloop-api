@@ -118,7 +118,7 @@ describe('Historial de solicitudes (spec 035, T-3)', () => {
   it('AC-15: la anulación trae el monto de su ticket; lo que el administrador anuló sale marcado y primero', async () => {
     const cobro = await e.api('caja.norte').post(`${V}/tickets`, await conDesde(e.api('caja.norte'), { metodo: 'efectivo', totalEsperadoCentavos: 9_000, titularId: e.ids.titulares.jose, renglones: [{ tagId: tag('10000004'), esquema: 'mensual', meses: 1 }] })).set('Idempotency-Key', 'hi-1');
     expect(cobro.status).toBe(201);
-    const anulada = await e.api('admin.demo').post(`${V}/tickets/${cobro.body.id}/solicitar-anulacion`, { motivo: 'Cobro duplicado' });
+    const anulada = await e.api('admin.demo').post(`${V}/tickets/${cobro.body.id}/solicitar-anulacion`, { motivo: 'Cobro duplicado', devolucion: { montoCentavos: 0 } });
     expect([anulada.status, anulada.body.estado]).toEqual([201, 'aprobada']);
     const r = await historial('admin.demo', '?tamano=1');
     expect(r.body.total).toBe(8);

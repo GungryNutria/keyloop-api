@@ -193,7 +193,7 @@ describe('cobro por casa (spec 008)', () => {
   });
 
   it('AC-7: anular la cuota de Ana con una posterior de la casa ⇒ 409; anulando primero la de José, la casa y sus TAGs regresan', async () => {
-    const solicitar = (id: string) => x.e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado' });
+    const solicitar = (id: string) => x.e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado', devolucion: { montoCentavos: 0 } });
     const primero = await solicitar(idCuotaAna);
     expect([primero.status, primero.body.codigo]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO']);
     expect(primero.body.mensaje).toContain('misma casa');
@@ -330,7 +330,7 @@ describe('cobro por casa: anulaciones entre modalidades (spec 008)', () => {
   afterEach(async () => {
     expect(await x.desincronizados()).toBe(0);
   });
-  const solicitar = (id: string) => x.e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado' });
+  const solicitar = (id: string) => x.e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado', devolucion: { montoCentavos: 0 } });
   const aprobar = (id: string) => x.e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
   const cobrarMes = async (titularId: string, numero: string, llave: string) => {
     const borrador = { titularId, renglones: [{ tagId: x.tag(numero), esquema: 'mensual', meses: 1 }] };
@@ -445,7 +445,7 @@ describe('cobro por casa: anular el pago de un TAG repuesto (spec 038 D)', () =>
     await x.db.end();
     await x.e.cerrar();
   });
-  const solicitar = (id: string) => x.e.api('admin.demo').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado' });
+  const solicitar = (id: string) => x.e.api('admin.demo').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro equivocado', devolucion: { montoCentavos: 0 } });
   const cobrar = async (borrador: object, llave: string) => {
     const previa = await x.vistaPrevia('caja.norte', borrador);
     expect(previa.status).toBe(200);
