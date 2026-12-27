@@ -102,6 +102,25 @@ describe('completar un dato opcional vacío (AC-123, REQ-129)', () => {
     expect(final).toMatchObject({ marcaModelo: 'Auto Demo', placas: placas.status === 200 ? 'CON-111-A' : 'CON-222-B' });
   });
 
+  it('spec 040 (A10): a un personal especial ya cargado sin dependencia se le completa; no aplica a otros tipos ni cambia lo capturado', async () => {
+    // Como llega de la importación: sin dependencia ni teléfono.
+    const id = (await db.query(
+      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda)
+       SELECT empresa_id, privada_id, 'personal_especial', 'Especial Importado', 'especial importado' FROM titulares WHERE id = $1 RETURNING id`, [e.ids.titulares.ana],
+    )).rows[0].id as string;
+    const completar = (cuerpo: object, titular = id) => e.api('caja.norte').post(`${V}/titulares/${titular}/completar`, cuerpo);
+    const campo = (r: { status: number; body: { campos?: { campo: string }[] } }) => [r.status, r.body.campos?.[0].campo];
+    expect(campo(await completar({ dependenciaMotivo: ' ' }))).toEqual([400, 'dependenciaMotivo']);
+    expect(campo(await completar({ dependenciaMotivo: 'x'.repeat(201) }))).toEqual([400, 'dependenciaMotivo']);
+    expect(campo(await completar({ dependenciaMotivo: 'Bomberos Demo' }, e.ids.titulares.ana))).toEqual([400, 'dependenciaMotivo']); // es residente
+    const ok = await completar({ dependenciaMotivo: ' Bomberos Demo ' });
+    expect([ok.status, ok.body.dependenciaMotivo]).toEqual([200, 'Bomberos Demo']);
+    const ya = await completar({ dependenciaMotivo: 'Policía Demo' });
+    expect([ya.status, ya.body.codigo, ya.body.detalles.campos]).toEqual([409, 'DATO_YA_CAPTURADO', ['dependenciaMotivo']]);
+    const [mov] = (await e.api('super.norte').get(`${V}/titulares/${id}/historial`)).body.items;
+    expect(mov).toMatchObject({ accion: 'completar', frase: 'Dato completado: dependencia', antes: { dependenciaMotivo: null }, despues: { dependenciaMotivo: 'Bomberos Demo' } });
+  });
+
   it('un titular dado de baja no se completa: 409 TITULAR_EN_BAJA (también sus vehículos)', async () => {
     const caja = e.api('caja.norte');
     const unidadId = (await caja.get(`${V}/titulares/${e.ids.titulares.ana}`)).body.unidad.id;
