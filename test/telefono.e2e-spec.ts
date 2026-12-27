@@ -45,13 +45,15 @@ describe('teléfono obligatorio y provisional (003, AC-9, AC-10, AC-12, AC-13, A
     expect(JSON.stringify((await e.api('super.norte').get(`${V}/bitacora?entidad=titular&entidadId=${ana}`)).body)).not.toContain(PROVISIONAL);
   });
 
-  it('AC-9: residente, proveedor y escolar sin teléfono o con 8 dígitos se rechazan junto al campo; visita y personal especial no lo exigen', async () => {
+  it('AC-9 (spec 040): ningún tipo se da de alta sin teléfono o con 8 dígitos; se rechaza junto al campo', async () => {
     const unidadId = (await ficha(e.ids.titulares.ana)).unidad.id;
-    const alta = (cuerpo: object, u = 'caja.norte') => e.api(u).post(`${V}/titulares`, cuerpo);
+    const alta = (cuerpo: object, u = 'super.norte') => e.api(u).post(`${V}/titulares`, cuerpo);
     const casos = [
       { tipo: 'residente', nombre: 'Sin Tel Residente', unidadId },
       { tipo: 'proveedor', nombre: 'Sin Tel Proveedor', razonSocial: 'ST SA' },
-      { tipo: 'escolar', nombre: 'Sin Tel Escolar', escuela: 'Escuela Demo', alumno: 'Alumno', nivel: 'primaria' },
+      { tipo: 'escolar', nombre: 'Sin Tel Escolar', puesto: 'padre de familia', alumno: 'Alumno', nivel: 'primaria' },
+      { tipo: 'visita_programada', nombre: 'Sin Tel Visita' },
+      { tipo: 'personal_especial', nombre: 'Sin Tel Especial', dependenciaMotivo: 'Vigilancia Demo' },
     ];
     for (const c of casos) {
       const sin = await alta(c);
@@ -63,14 +65,6 @@ describe('teléfono obligatorio y provisional (003, AC-9, AC-10, AC-12, AC-13, A
       const ok = await alta({ ...c, celular: '871 000 0010' });
       expect([c.tipo, ok.status, ok.body.celular, ok.body.telefonoProvisional]).toEqual([c.tipo, 201, '8710000010', false]);
     }
-    // Visita programada y personal especial: opcional (el personal especial sin cobro lo da de alta un supervisor).
-    const visita = await alta({ tipo: 'visita_programada', nombre: 'Visita Sin Tel' });
-    expect([visita.status, visita.body.celular, visita.body.telefonoProvisional]).toEqual([201, null, false]);
-    const especial = await alta({ tipo: 'personal_especial', nombre: 'Especial Sin Tel' }, 'super.norte');
-    expect([especial.status, especial.body.celular]).toEqual([201, null]);
-    // Con un teléfono mal escrito se rechaza igual en los opcionales.
-    const mal = await alta({ tipo: 'visita_programada', nombre: 'Visita Mal Tel', celular: '12' });
-    expect([mal.status, campos(mal)?.[0].campo]).toEqual([400, 'celular']);
   });
 
   it('AC-9 en el alta cobrable: POST /tickets con un titular nuevo exige el teléfono y la vista previa lo avisa', async () => {
