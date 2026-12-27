@@ -9507,7 +9507,8 @@
             "enum": [
               "regresa_pagado",
               "se_cancela",
-              "vuelve_a_estado"
+              "vuelve_a_estado",
+              "no_regresa"
             ]
           },
           "estadoAdminNuevo": {
@@ -10967,6 +10968,21 @@
           "conteos"
         ]
       },
+      "TagOmitidoDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "numero",
+          "motivo"
+        ]
+      },
       "ConfirmadaDto": {
         "type": "object",
         "properties": {
@@ -10978,12 +10994,19 @@
           },
           "conteos": {
             "$ref": "#/components/schemas/ConteosDto"
+          },
+          "omitidos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagOmitidoDto"
+            }
           }
         },
         "required": [
           "id",
           "estado",
-          "conteos"
+          "conteos",
+          "omitidos"
         ]
       },
       "CelularDto": {
@@ -15827,6 +15850,9 @@
           "porQuitar": {
             "type": "number"
           },
+          "quitados": {
+            "type": "number"
+          },
           "seQuedan": {
             "type": "number"
           },
@@ -15843,6 +15869,7 @@
           "en",
           "por",
           "porQuitar",
+          "quitados",
           "seQuedan",
           "deshechoEn"
         ]
@@ -15898,6 +15925,9 @@
           "nuevos": {
             "type": "number"
           },
+          "enUsoSinRegistrar": {
+            "type": "number"
+          },
           "yaRegistrados": {
             "type": "number"
           },
@@ -15913,6 +15943,7 @@
           "ultimo",
           "cantidad",
           "nuevos",
+          "enUsoSinRegistrar",
           "yaRegistrados",
           "numerosRegistrados"
         ]
@@ -15930,7 +15961,7 @@
           },
           "nuevosEsperados": {
             "type": "number",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 1000
           }
         },

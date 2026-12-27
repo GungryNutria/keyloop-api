@@ -64,16 +64,16 @@ export async function soltarAsignacion(m: EntityManager, tagId: string, usuarioI
 }
 
 /**
- * Los números de una importación quedan entregados, estuvieran como estuvieran (el archivo manda). Con `candadoInventario` y los TAGs que ya
- * existen bloqueados, y antes de insertar los nuevos: una caja que venda uno de ellos espera aquí y no al revés.
+ * Los números de una importación quedan entregados sin exigir que estén registrados o Libres; uno bloqueado no se entrega nunca (quien llama ya lo
+ * dejó fuera). Con `candadoInventario`, los TAGs que ya existen y los números bloqueados (`bloquearNumeros`), y antes de insertar los nuevos.
  */
 export async function registrarImportados(m: EntityManager, b: { empresaId: string; privadaId: string; usuarioId: string }, numeros: readonly string[]): Promise<void> {
   if (numeros.length === 0) return;
   await m.query(
     `INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, origen, creado_por)
      SELECT $1, $2, n, 'entregado', 'importacion', $3 FROM unnest($4::text[]) AS n ORDER BY n
-     ON CONFLICT (privada_id, numero) DO UPDATE SET estado = 'entregado', motivo_bloqueo = NULL, estado_desde = now(), actualizado_en = now(), actualizado_por = EXCLUDED.creado_por
-     WHERE inventario_tags.estado <> 'entregado'`,
+     ON CONFLICT (privada_id, numero) DO UPDATE SET estado = 'entregado', estado_desde = now(), actualizado_en = now(), actualizado_por = EXCLUDED.creado_por
+     WHERE inventario_tags.estado IN ('libre', 'retirado')`,
     [b.empresaId, b.privadaId, b.usuarioId, numeros],
   );
 }
@@ -87,29 +87,34 @@ export async function registrarNumeroDeSemilla(m: EntityManager, b: { empresaId:
   );
 }
 
-/** Los números del rango que ya están registrados (o los tiene alguien), en orden; los retirados no cuentan: se pueden volver a agregar. */
-export async function registradosEn(m: EntityManager, privadaId: string, primero: string, ultimo: string): Promise<string[]> {
-  const filas: { numero: string }[] = await m.query(
-    `SELECT numero FROM inventario_tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND estado <> 'retirado'
-     UNION SELECT numero FROM tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND asignacion_actual ORDER BY 1`,
+/**
+ * Cómo está un rango antes de agregarlo: los números ya registrados, en orden (los retirados no cuentan: se pueden volver a agregar), y los que tiene
+ * alguien sin estar en el inventario, que se registran en uso y no Libres.
+ */
+export async function rangoEnInventario(m: EntityManager, privadaId: string, primero: string, ultimo: string): Promise<{ registrados: string[]; enUsoSinRegistrar: string[] }> {
+  const filas: { numero: string; registrado: boolean }[] = await m.query(
+    `SELECT coalesce(i.numero, g.numero) AS numero, i.numero IS NOT NULL AS registrado
+     FROM (SELECT numero FROM inventario_tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND estado <> 'retirado') i
+     FULL JOIN (SELECT numero FROM tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND asignacion_actual) g ON g.numero = i.numero ORDER BY 1`,
     [privadaId, primero, ultimo],
   );
-  return filas.map((f) => f.numero);
+  return { registrados: filas.filter((f) => f.registrado).map((f) => f.numero), enUsoSinRegistrar: filas.filter((f) => !f.registrado).map((f) => f.numero) };
 }
 
 /**
  * Agrega un bloque: sus números nuevos nacen Libres. Con `candadoInventario` ya tomado. `revisar` recibe cuántos son nuevos antes de escribir y
  * lanza si no conviene seguir. Si alguien tiene un número del rango que faltaba en el inventario (lo vendió la versión anterior de la API
- * durante el despliegue), aquí queda registrado como entregado.
+ * durante el despliegue), aquí queda registrado como entregado, aunque sea el único del bloque.
  */
 export async function registrarBloque(
-  m: EntityManager, b: { empresaId: string; privadaId: string; usuarioId: string | null; primero: string; cantidad: number; llave: string }, revisar: (nuevos: number) => void = () => undefined,
+  m: EntityManager, b: { empresaId: string; privadaId: string; usuarioId: string | null; primero: string; cantidad: number; llave: string }, revisar: (nuevos: number, enUsoSinRegistrar: number) => void = () => undefined,
 ): Promise<{ id: string; agregados: number }> {
   const ultimo = ultimoDelBloque(b.primero, b.cantidad);
   if (!ultimo) throw new RangeError('el bloque pasa de 99999999');
   await m.query('SELECT 1 FROM inventario_tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 ORDER BY numero FOR UPDATE', [b.privadaId, b.primero, ultimo]);
-  const agregados = b.cantidad - (await registradosEn(m, b.privadaId, b.primero, ultimo)).length;
-  revisar(agregados);
+  const { registrados, enUsoSinRegistrar } = await rangoEnInventario(m, b.privadaId, b.primero, ultimo);
+  const agregados = b.cantidad - registrados.length - enUsoSinRegistrar.length;
+  revisar(agregados, enUsoSinRegistrar.length);
   await m.query(
     `INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, estado_desde, origen)
      SELECT empresa_id, privada_id, numero, 'entregado', creado_en, 'existente' FROM tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND asignacion_actual ORDER BY numero

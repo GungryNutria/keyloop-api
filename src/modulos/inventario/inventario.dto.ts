@@ -100,8 +100,8 @@ export class BloqueDto {
 }
 
 export class CrearBloqueDto extends BloqueDto {
-  /** `nuevos` de la vista previa que se confirma: si ya son otros, 409 `BLOQUE_CAMBIO` y no se agrega nada. */
-  @IsInt() @Min(1) @Max(TOPE_BLOQUE) nuevosEsperados!: number;
+  /** `nuevos` de la vista previa que se confirma (0 si solo hay `enUsoSinRegistrar`): si ya son otros, 409 `BLOQUE_CAMBIO` y no se agrega nada. */
+  @IsInt() @Min(0) @Max(TOPE_BLOQUE) nuevosEsperados!: number;
 }
 
 export class VistaPreviaBloqueDto {
@@ -110,6 +110,8 @@ export class VistaPreviaBloqueDto {
   cantidad!: number;
   /** Los que se agregarían, Libres. */
   nuevos!: number;
+  /** Los que ya tiene alguien y faltaban en el inventario: se registran en uso, no Libres. Normalmente 0. */
+  enUsoSinRegistrar!: number;
   /** Los que ya están en el inventario, en cualquier estado: no cambian. */
   yaRegistrados!: number;
   /** Los primeros 10 de `yaRegistrados`. */
@@ -125,14 +127,16 @@ export class BloqueAgregadoDto {
   id!: string;
   primero!: string;
   ultimo!: string;
-  /** Los que eran nuevos. */
+  /** Los que eran nuevos y nacieron Libres. 0 si el bloque solo registró números que ya tenía alguien. */
   agregados!: number;
   /** ISO 8601. */
   en!: string;
   por!: QuienAgregoDto | null;
   /** Los que «Deshacer» quitaría: los libres que nunca se han entregado. Con 0 no se puede deshacer. */
   porQuitar!: number;
-  /** Los demás que agregó: se quedan. */
+  /** Los que ya se quitaron al deshacerlo; 0 si no se ha deshecho. */
+  quitados!: number;
+  /** Los que agregó y se quedan aunque se deshaga: vendidos, devueltos o bloqueados. `agregados` = `porQuitar` + `quitados` + `seQuedan`. */
   seQuedan!: number;
   /** Cuándo se deshizo (ISO 8601); nulo si no. */
   deshechoEn!: string | null;

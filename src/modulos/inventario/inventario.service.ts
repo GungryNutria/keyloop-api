@@ -5,7 +5,7 @@ import {
 } from '../../core/inventario';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { bloquearNumeros, cambiarNumero, candadoInventario, registradosEn, registrarBloque, situacionDe, soltarAsignacion } from '../../db/inventario';
+import { bloquearNumeros, cambiarNumero, candadoInventario, rangoEnInventario, registrarBloque, situacionDe, soltarAsignacion } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { tagsReutilizables } from '../cobro/tags-reutilizables';
 import type {
@@ -171,9 +171,12 @@ export class InventarioService {
 
   async vistaPreviaBloque(d: BloqueDto): Promise<VistaPreviaBloqueDto> {
     const ultimo = this.rango(d);
-    const registrados = await registradosEn(this.m, this.privadaId, d.primero, ultimo);
+    const { registrados, enUsoSinRegistrar } = await rangoEnInventario(this.m, this.privadaId, d.primero, ultimo);
     if (registrados.length === d.cantidad) throw SIN_NUEVOS();
-    return { primero: d.primero, ultimo, cantidad: d.cantidad, nuevos: d.cantidad - registrados.length, yaRegistrados: registrados.length, numerosRegistrados: registrados.slice(0, MUESTRA) };
+    return {
+      primero: d.primero, ultimo, cantidad: d.cantidad, nuevos: d.cantidad - registrados.length - enUsoSinRegistrar.length, enUsoSinRegistrar: enUsoSinRegistrar.length,
+      yaRegistrados: registrados.length, numerosRegistrados: registrados.slice(0, MUESTRA),
+    };
   }
 
   /** La misma llave devuelve el mismo bloque. Dos altas a la vez se forman en `candadoInventario`. */
@@ -186,8 +189,8 @@ export class InventarioService {
     const [previo]: { id: string }[] = await this.m.query('SELECT id FROM inventario_bloques WHERE privada_id = $1 AND idempotency_key = $2', [this.privadaId, llave]);
     if (previo) return this.bloque(previo.id);
     const s = this.contexto.sesion();
-    const b = await registrarBloque(this.m, { empresaId: s.empresaId as string, privadaId: this.privadaId, usuarioId: s.usuarioId, primero: d.primero, cantidad: d.cantidad, llave }, (nuevos) => {
-      if (nuevos === 0) throw SIN_NUEVOS();
+    const b = await registrarBloque(this.m, { empresaId: s.empresaId as string, privadaId: this.privadaId, usuarioId: s.usuarioId, primero: d.primero, cantidad: d.cantidad, llave }, (nuevos, enUsoSinRegistrar) => {
+      if (nuevos + enUsoSinRegistrar === 0) throw SIN_NUEVOS();
       if (nuevos !== d.nuevosEsperados) throw new ErrorApi(409, 'BLOQUE_CAMBIO', 'El inventario cambió. Revisa de nuevo.', { detalles: { nuevos, nuevosEsperados: d.nuevosEsperados } });
     });
     await this.bitacora.registrar({ entidad: 'inventario_bloque', entidadId: b.id, privadaId: this.privadaId, accion: 'crear', despues: { primero: d.primero, ultimo, agregados: b.agregados } });
@@ -196,7 +199,7 @@ export class InventarioService {
 
   /** Quita del inventario los que siguen libres y nunca se han entregado; los demás se quedan. */
   async deshacerBloque(id: string): Promise<BloqueDeshechoDto> {
-    const [b]: { agregados: number }[] = await this.m.query('SELECT agregados FROM inventario_bloques WHERE privada_id = $1 AND id = $2', [this.privadaId, id]);
+    const [b]: { id: string }[] = await this.m.query('SELECT id FROM inventario_bloques WHERE privada_id = $1 AND id = $2', [this.privadaId, id]);
     if (!b) throw NO_ENCONTRADO();
     await candadoInventario(this.m, this.privadaId);
     await this.m.query('SELECT 1 FROM inventario_tags WHERE privada_id = $1 AND bloque_id = $2 ORDER BY numero FOR UPDATE', [this.privadaId, id]);
@@ -206,14 +209,18 @@ export class InventarioService {
       [this.privadaId, id, usuarioId],
     );
     if (quitados === 0) throw new ErrorApi(409, 'BLOQUE_SIN_LIBRES', 'De este bloque ya no queda ninguno por quitar.');
-    await this.m.query('UPDATE inventario_bloques SET deshecho_en = now(), deshecho_por = $3, actualizado_en = now(), actualizado_por = $3 WHERE privada_id = $1 AND id = $2', [this.privadaId, id, usuarioId]);
+    const [[total]]: [{ quedan: number }[], number] = await this.m.query(
+      `UPDATE inventario_bloques SET deshecho_en = now(), deshecho_por = $3, quitados = quitados + $4, actualizado_en = now(), actualizado_por = $3
+       WHERE privada_id = $1 AND id = $2 RETURNING agregados - quitados AS quedan`,
+      [this.privadaId, id, usuarioId, quitados],
+    );
     await this.bitacora.registrar({ entidad: 'inventario_bloque', entidadId: id, privadaId: this.privadaId, accion: 'deshacer', despues: { quitados } });
-    return { id, quitados, seQuedaron: b.agregados - quitados };
+    return { id, quitados, seQuedaron: total.quedan };
   }
 
   private async bloques(id: string | null): Promise<BloqueAgregadoDto[]> {
-    const filas: { id: string; primero: string; ultimo: string; agregados: number; creado_en: Date; creado_por: string | null; nombre: string | null; deshecho_en: Date | null; por_quitar: number }[] = await this.m.query(
-      `SELECT b.id, b.primero, b.ultimo, b.agregados, b.creado_en, b.creado_por, u.nombre, b.deshecho_en,
+    const filas: { id: string; primero: string; ultimo: string; agregados: number; quitados: number; creado_en: Date; creado_por: string | null; nombre: string | null; deshecho_en: Date | null; por_quitar: number }[] = await this.m.query(
+      `SELECT b.id, b.primero, b.ultimo, b.agregados, b.quitados, b.creado_en, b.creado_por, u.nombre, b.deshecho_en,
          (SELECT count(*)::int FROM inventario_tags i WHERE i.privada_id = b.privada_id AND i.bloque_id = b.id AND ${POR_QUITAR}) AS por_quitar
        FROM inventario_bloques b LEFT JOIN usuarios u ON u.id = b.creado_por
        WHERE b.privada_id = $1 AND ($2::uuid IS NULL OR b.id = $2) ORDER BY b.creado_en DESC, b.id DESC LIMIT ${BLOQUES}`,
@@ -221,7 +228,7 @@ export class InventarioService {
     );
     return filas.map((f) => ({
       id: f.id, primero: f.primero, ultimo: f.ultimo, agregados: f.agregados, en: f.creado_en.toISOString(), por: f.creado_por ? { id: f.creado_por, nombre: f.nombre ?? '' } : null,
-      porQuitar: f.por_quitar, seQuedan: f.agregados - f.por_quitar, deshechoEn: f.deshecho_en?.toISOString() ?? null,
+      porQuitar: f.por_quitar, quitados: f.quitados, seQuedan: f.agregados - f.quitados - f.por_quitar, deshechoEn: f.deshecho_en?.toISOString() ?? null,
     }));
   }
 
@@ -231,7 +238,7 @@ export class InventarioService {
 
   async listarBloques(): Promise<ListaBloquesDto> {
     const items = await this.bloques(null);
-    const [ultimo]: { ultimo: string }[] = await this.m.query('SELECT ultimo FROM inventario_bloques WHERE privada_id = $1 AND deshecho_en IS NULL ORDER BY creado_en DESC, id DESC LIMIT 1', [this.privadaId]);
+    const [ultimo]: { ultimo: string }[] = await this.m.query('SELECT ultimo FROM inventario_bloques WHERE privada_id = $1 AND deshecho_en IS NULL AND agregados > 0 ORDER BY creado_en DESC, id DESC LIMIT 1', [this.privadaId]);
     return { items, siguienteNumero: ultimo ? siguienteNumero(ultimo.ultimo) : null };
   }
 

@@ -17,14 +17,14 @@ export class InventarioTags1797279200000 implements MigrationInterface {
     const auditoria = 'creado_en timestamptz NOT NULL DEFAULT now(), creado_por uuid, actualizado_en timestamptz NOT NULL DEFAULT now(), actualizado_por uuid';
     await q.query(`CREATE TABLE IF NOT EXISTS inventario_bloques (
       ${auditoria}, id uuid NOT NULL DEFAULT gen_random_uuid(), empresa_id uuid NOT NULL, privada_id uuid NOT NULL,
-      primero char(8) NOT NULL, ultimo char(8) NOT NULL, agregados integer NOT NULL, idempotency_key text NOT NULL, deshecho_en timestamptz, deshecho_por uuid,
+      primero char(8) NOT NULL, ultimo char(8) NOT NULL, agregados integer NOT NULL, quitados integer NOT NULL DEFAULT 0, idempotency_key text NOT NULL, deshecho_en timestamptz, deshecho_por uuid,
       CONSTRAINT inventario_bloques_pk PRIMARY KEY (id),
       CONSTRAINT inventario_bloques_privada_uq UNIQUE (privada_id, id),
       CONSTRAINT inventario_bloques_llave_uq UNIQUE (privada_id, idempotency_key),
       CONSTRAINT inventario_bloques_privada_fk FOREIGN KEY (empresa_id, privada_id) REFERENCES privadas (empresa_id, id),
       CONSTRAINT inventario_bloques_creado_fk FOREIGN KEY (empresa_id, creado_por) REFERENCES usuarios (empresa_id, id),
       CONSTRAINT inventario_bloques_deshecho_fk FOREIGN KEY (empresa_id, deshecho_por) REFERENCES usuarios (empresa_id, id),
-      CONSTRAINT inventario_bloques_rango_ck CHECK (primero ~ '^[0-9]{8}$' AND ultimo ~ '^[0-9]{8}$' AND ultimo::int - primero::int BETWEEN 0 AND 999 AND agregados BETWEEN 1 AND ultimo::int - primero::int + 1))`);
+      CONSTRAINT inventario_bloques_rango_ck CHECK (primero ~ '^[0-9]{8}$' AND ultimo ~ '^[0-9]{8}$' AND ultimo::int - primero::int BETWEEN 0 AND 999 AND agregados BETWEEN 0 AND ultimo::int - primero::int + 1 AND quitados BETWEEN 0 AND agregados))`);
     await q.query(`CREATE TABLE IF NOT EXISTS inventario_tags (
       ${auditoria}, id uuid NOT NULL DEFAULT gen_random_uuid(), empresa_id uuid NOT NULL, privada_id uuid NOT NULL,
       numero char(8) NOT NULL, numero_rev text GENERATED ALWAYS AS (reverse(numero)) STORED, estado text NOT NULL, estado_desde timestamptz NOT NULL DEFAULT now(),
