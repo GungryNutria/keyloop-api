@@ -2,7 +2,8 @@ import type { EntityManager } from 'typeorm';
 import { type HistorialPagos, unirHistorial } from '../../core/historial-pagos';
 import { type Fecha, type Mes, normalizarMes } from '../../core/meses';
 import type { FilaProyeccion, MontosPorMetodo, TicketIngreso, TipoRenglonSubtotal } from '../../core/proyeccion';
-import type { EstadoAdmin } from '../../core/tipos';
+import type { EstadoAdmin, Metodo } from '../../core/tipos';
+import { CUENTA, ENTRO } from '../cierres/dinero-ticket';
 import { arranquePrivada } from '../importacion/historial-pagos';
 import { ingresosPorDia } from '../reportes/consultas';
 
@@ -151,8 +152,39 @@ export async function anualidadesPorMetodo(m: EntityManager, privadaId: string, 
 }
 
 /**
+ * Spec 043: lo devuelto por tickets anulados, con el método y el día del COBRO del que salió (no con los que se entregó: un cobro en tarjeta
+ * devuelto por transferencia deja de contar en tarjeta). Lo que no cabe en lo que entró con el anulado venía de su saldo: se descuenta del
+ * ticket al que sustituyó, y así hacia atrás.
+ */
+async function devueltoPorCobro(m: EntityManager, privadaId: string, tz: string, hasta: Fecha): Promise<{ fecha: Fecha; metodo: Metodo; centavos: number }[]> {
+  const filas: { id: string; ticket_id: string; monto: string; fecha: string; metodo: Metodo; entro: string }[] = await m.query(
+    `WITH RECURSIVE origen AS (
+       SELECT d.id, d.creado_en, d.monto_centavos AS monto, d.ticket_id, 0 AS nivel FROM devoluciones_ticket d
+       WHERE d.privada_id = $1 AND d.creado_en < (($2::date + 1)::timestamp AT TIME ZONE $3)
+       UNION ALL
+       SELECT o.id, o.creado_en, o.monto, t.sustituye_ticket_id, o.nivel + 1 FROM origen o JOIN tickets t ON t.id = o.ticket_id WHERE t.sustituye_ticket_id IS NOT NULL
+     )
+     SELECT o.id, o.ticket_id, o.monto::text AS monto, ((t.creado_en AT TIME ZONE $3)::date)::text AS fecha, t.metodo, ${ENTRO('t.')}::text AS entro
+     FROM origen o JOIN tickets t ON t.id = o.ticket_id WHERE ${CUENTA('t.')} ORDER BY o.creado_en, o.id, o.nivel`,
+    [privadaId, hasta, tz],
+  );
+  const porDevolver = new Map<string, number>();
+  const queda = new Map<string, number>();
+  const salidas: { fecha: Fecha; metodo: Metodo; centavos: number }[] = [];
+  for (const f of filas) {
+    const falta = porDevolver.get(f.id) ?? Number(f.monto);
+    const hay = queda.get(f.ticket_id) ?? Number(f.entro);
+    const centavos = Math.min(falta, hay);
+    porDevolver.set(f.id, falta - centavos);
+    queda.set(f.ticket_id, hay - centavos);
+    if (centavos > 0) salidas.push({ fecha: f.fecha, metodo: f.metodo, centavos });
+  }
+  return salidas;
+}
+
+/**
  * Mezcla por método (R-5, Q4) con la misma consulta del reporte de cierre (012, `ingresosPorDia`: `total_centavos` de los tickets
- * vigentes por día local y método): del 1 de enero del año anterior a `fecha` (inclusive), separado en YTD y año anterior completo.
+ * que cuentan por día local y método) menos lo devuelto al anular (spec 043): del 1 de enero del año anterior a `fecha` (inclusive), separado en YTD y año anterior completo.
  */
 export async function mezclaMetodos(m: EntityManager, privadaId: string, tz: string, fecha: Fecha): Promise<{ ytd: MontosPorMetodo; anioAnterior: MontosPorMetodo }> {
   const inicioAnio = `${fecha.slice(0, 4)}-01-01`;
@@ -161,6 +193,10 @@ export async function mezclaMetodos(m: EntityManager, privadaId: string, tz: str
   for (const d of await ingresosPorDia(m, privadaId, tz, `${Number(fecha.slice(0, 4)) - 1}-01-01`, fecha)) {
     const destino = d.fecha < inicioAnio ? anioAnterior : ytd;
     destino[d.metodo] = (destino[d.metodo] ?? 0) + d.centavos;
+  }
+  for (const d of await devueltoPorCobro(m, privadaId, tz, fecha)) {
+    const destino = d.fecha < inicioAnio ? anioAnterior : ytd;
+    if (d.fecha >= `${Number(fecha.slice(0, 4)) - 1}-01-01` && d.fecha <= fecha) destino[d.metodo] = (destino[d.metodo] ?? 0) - d.centavos;
   }
   return { ytd, anioAnterior };
 }

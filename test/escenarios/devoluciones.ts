@@ -24,7 +24,7 @@ export interface Cifras {
  */
 export async function prepararDevoluciones() {
   const hoy = hoyReal();
-  const e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte'], { hoy });
+  const e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja2.norte'], { hoy });
   const db = new Client({ connectionString: e.base.urlAdmin });
   await db.connect();
   const norte = e.ids.privadas.norte;
@@ -37,10 +37,10 @@ export async function prepararDevoluciones() {
     ...(x.sustituye ? { sustituyeTicketId: x.sustituye } : {}), ...(x.devolucionMetodo ? { devolucionMetodo: x.devolucionMetodo } : {}),
   });
   const previa = (pesos: number, metodo = 'efectivo', x: Nuevo = {}) => e.api('caja.norte').post(`${V}/cobro/vista-previa`, cuerpo(pesos, metodo, x));
-  const enviar = (pesos: number, metodo = 'efectivo', x: Nuevo = {}, key = `dv-${++llave}`) =>
-    e.api('caja.norte').post(`${V}/tickets`, { ...cuerpo(pesos, metodo, x), totalEsperadoCentavos: pesos * 100 }).set('Idempotency-Key', key);
-  const cobrar = async (pesos: number, metodo = 'efectivo', x: Nuevo = {}): Promise<{ id: string; folio: number }> => {
-    const r = await enviar(pesos, metodo, x);
+  const enviar = (pesos: number, metodo = 'efectivo', x: Nuevo = {}, key = `dv-${++llave}`, quien = 'caja.norte') =>
+    e.api(quien).post(`${V}/tickets`, { ...cuerpo(pesos, metodo, x), totalEsperadoCentavos: pesos * 100 }).set('Idempotency-Key', key);
+  const cobrar = async (pesos: number, metodo = 'efectivo', x: Nuevo = {}, quien = 'caja.norte'): Promise<{ id: string; folio: number }> => {
+    const r = await enviar(pesos, metodo, x, undefined, quien);
     if (r.status !== 201) throw new Error(`cobrar ${pesos}: ${r.status} ${JSON.stringify(r.body)}`);
     return r.body;
   };

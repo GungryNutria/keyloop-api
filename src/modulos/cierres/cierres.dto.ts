@@ -126,6 +126,7 @@ export class ReembolsoDelDiaDto {
   concepto!: string;
   /** El titular del TAG o del ticket; nulo en una casa. */
   titularNombre!: string | null;
+  /** Quien aprobó; en un `sobrante`, el cajero que lo entregó al cobrar (no lleva autorización). */
   autorizoPor!: PersonaDto;
   /** Solo el efectivo resta del esperado en caja. */
   metodo!: 'efectivo' | 'transferencia';

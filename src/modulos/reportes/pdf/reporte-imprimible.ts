@@ -386,7 +386,7 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
     reembolsos: r.reembolsosDelDia.map((x) => [
       x.hora,
       x.titularNombre ? `${x.concepto} · ${x.titularNombre}` : x.concepto,
-      x.autorizoPor.nombre,
+      x.tipo === 'sobrante' ? `Entregó ${x.autorizoPor.nombre}` : x.autorizoPor.nombre,
       x.ticketFolios.join(', '),
       ETIQUETA_METODO[x.metodo],
       dinero(x.montoCentavos),

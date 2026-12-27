@@ -8453,6 +8453,9 @@
           "totalCentavos": {
             "type": "number"
           },
+          "entroCentavos": {
+            "type": "number"
+          },
           "privada": {
             "type": "object",
             "properties": {
@@ -8480,6 +8483,7 @@
           "autor",
           "metodo",
           "totalCentavos",
+          "entroCentavos",
           "privada"
         ]
       },
@@ -8605,7 +8609,7 @@
           "en"
         ]
       },
-      "SaldoAFavorDto": {
+      "SaldoSinDevolverDto": {
         "type": "object",
         "properties": {
           "centavos": {
@@ -8926,12 +8930,12 @@
               }
             ]
           },
-          "saldoAFavor": {
+          "saldoSinDevolver": {
             "nullable": true,
             "type": "object",
             "allOf": [
               {
-                "$ref": "#/components/schemas/SaldoAFavorDto"
+                "$ref": "#/components/schemas/SaldoSinDevolverDto"
               }
             ]
           },
@@ -9018,7 +9022,7 @@
           "sustituyeA",
           "sustituidoPor",
           "devolucion",
-          "saldoAFavor",
+          "saldoSinDevolver",
           "devolucionSobrante",
           "plazoAnular",
           "plazoCobrarDeNuevo",

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { In } from 'typeorm';
+import { Brackets, In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
@@ -11,6 +11,7 @@ import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { CUENTA, ENTRO, entroDe } from '../cierres/dinero-ticket';
 import { vistaTagsCubiertos } from '../unidades/casa';
 import { type DevolucionHecha, devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
@@ -38,23 +39,28 @@ export class TicketsService {
     return this.contexto.manager();
   }
 
-  /** Un cajero solo abre sus propios tickets; supervisor y administrador, los de la privada. Sin sesión (contexto de sistema) no se limita. */
-  private puedeVer(t: Ticket): boolean {
+  /**
+   * Un cajero abre sus propios tickets y, de otro cajero, solo el anulado que todavía se puede cobrar de nuevo (spec 043: el cliente puede volver en
+   * otro turno): en plazo y sin sustituto. Supervisor y administrador, los de la privada. Sin sesión (contexto de sistema) no se limita.
+   */
+  private async puedeVer(t: Ticket): Promise<boolean> {
     const s = this.contexto.sesionOpcional();
-    return s?.rol !== 'cajero' || t.cajeroId === s.usuarioId;
+    if (s?.rol !== 'cajero' || t.cajeroId === s.usuarioId) return true;
+    if (t.estado !== 'anulado' || (await plazoParaSustituir(this.m, t)).vencido) return false;
+    return !(await this.m.existsBy(Ticket, { sustituyeTicketId: t.id, privadaId: t.privadaId }));
   }
 
   /** Spec 040: el otro ticket de una sustitución, como lo ve quien consulta (folio y estado siempre; abrirlo, según `puedeVer`). */
-  ligado(t: Ticket): TicketLigadoDto {
-    return { id: t.id, folio: t.folio as number, estado: t.estado, puedeVerlo: this.puedeVer(t) };
+  async ligado(t: Ticket): Promise<TicketLigadoDto> {
+    return { id: t.id, folio: t.folio as number, estado: t.estado, puedeVerlo: await this.puedeVer(t) };
   }
 
   async detalle(id: string): Promise<TicketDetalleDto> {
     const t = await this.m.findOneBy(Ticket, { id, privadaId: this.contexto.privadaActiva() });
     if (!t) throw NO_ENCONTRADO();
-    // Un cajero ve sus propios tickets (matriz: "Reportes: solo su turno"); S y A, los de la privada. En el contexto de sistema (spec 020)
+    // En el contexto de sistema (spec 020)
     // no hay sesión: el residente ya verificó con su RLS que el ticket es suyo.
-    if (!this.puedeVer(t)) throw NO_ENCONTRADO();
+    if (!(await this.puedeVer(t))) throw NO_ENCONTRADO();
     // Spec 020 F2: un ticket cobrado en línea no tiene cajero (`autor_sistema = 'pasarela'`).
     const [titular, cajero, renglones] = await Promise.all([
       this.m.findOneByOrFail(Titular, { id: t.titularId }),
@@ -154,10 +160,10 @@ export class TicketsService {
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
-      sustituyeA: sustituido ? this.ligado(sustituido) : null,
-      sustituidoPor: sustituto ? this.ligado(sustituto) : null,
+      sustituyeA: sustituido ? await this.ligado(sustituido) : null,
+      sustituidoPor: sustituto ? await this.ligado(sustituto) : null,
       devolucion: devolucionDto(devuelta),
-      saldoAFavor: t.conservaCobro && plazoNuevo?.hasta
+      saldoSinDevolver: t.conservaCobro && plazoNuevo?.hasta
         ? { centavos: saldoDe(t, devoluciones), venceEn: plazoNuevo.hasta.toISOString(), estado: sustituto ? 'usado' : plazoNuevo.vencido ? 'perdido' : 'disponible' }
         : null,
       devolucionSobrante: devolucionDto(sobrante),
@@ -253,13 +259,19 @@ export class TicketsService {
     if (s.rol === 'cajero') filtros.andWhere('t.cajeroId = :yo', { yo: s.usuarioId });
     else if (q.cajeroId) filtros.andWhere('t.cajeroId = :cajero', { cajero: q.cajeroId });
     if (q.estado) filtros.andWhere('t.estado = :estado', { estado: q.estado });
-    if (q.desde) filtros.andWhere('t.creadoEn >= :desde', { desde: q.desde });
-    if (q.hasta) filtros.andWhere("t.creadoEn < (:hasta::date + interval '1 day')", { hasta: q.hasta });
-
-    const [filas, cantidad] = await filtros.clone().orderBy('t.creadoEn', 'DESC').addOrderBy('t.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getManyAndCount();
-    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().andWhere("t.estado = 'vigente'").select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect('coalesce(sum(t.totalCentavos), 0)', 'total').groupBy('t.privadaId').getRawMany();
-
     const privadas = await this.m.find(Privada, { where: { id: In(todas ? s.privadas : [s.privadaActivaId as string]) } });
+    // El día es el de cada privada, como en el corte y el reporte (no el del servidor).
+    if (q.desde || q.hasta) {
+      filtros.andWhere(new Brackets((o) => privadas.forEach((p, i) => o.orWhere(
+        [`t.privadaId = :p${i}`, ...(q.desde ? [`t.creadoEn >= (CAST(:desde AS timestamp) AT TIME ZONE :z${i})`] : []), ...(q.hasta ? [`t.creadoEn < ((CAST(:hasta AS timestamp) + interval '1 day') AT TIME ZONE :z${i})`] : [])].join(' AND '),
+        { [`p${i}`]: p.id, [`z${i}`]: p.zonaHoraria, ...(q.desde ? { desde: q.desde } : {}), ...(q.hasta ? { hasta: q.hasta } : {}) },
+      ))));
+    }
+
+    // Spec 043: el mismo dinero que el corte y el reporte (`CUENTA`, `ENTRO`); cada fila lleva lo suyo y suman el total.
+    const [filas, cantidad] = await filtros.clone().orderBy('t.creadoEn', 'DESC').addOrderBy('t.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getManyAndCount();
+    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().andWhere(CUENTA('t.')).select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect(`coalesce(sum(${ENTRO('t.')}), 0)`, 'total').groupBy('t.privadaId').getRawMany();
+
     const titulares = filas.length ? await this.m.find(Titular, { where: { id: In(filas.map((f) => f.titularId)) } }) : [];
     const idsCajeros = [...new Set(filas.map((f) => f.cajeroId).filter((x): x is string => x !== null))];
     const cajeros = idsCajeros.length ? await this.m.find(Usuario, { where: { id: In(idsCajeros) }, select: { id: true, nombre: true } }) : [];
@@ -268,7 +280,7 @@ export class TicketsService {
     return {
       items: filas.map((t) => ({
         id: t.id, folio: t.folio, estado: t.estado, fecha: t.creadoEn.toISOString(), titular: titulares.find((x) => x.id === t.titularId)?.nombre ?? '',
-        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
+        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, entroCentavos: entroDe(t), privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
       })),
       cantidad,
       pagina,

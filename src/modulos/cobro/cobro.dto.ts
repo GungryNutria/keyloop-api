@@ -456,14 +456,23 @@ export class TicketFilaDto {
   autor!: 'usuario' | 'sistema';
   /** `efectivo`, `tarjeta`, `transferencia` o `en_linea` (spec 020 F2). */
   metodo!: string;
+  /** El importe del ticket. */
   totalCentavos!: number;
+  /**
+   * Spec 043: lo que entró con él ese día, igual que en el corte y el reporte: el importe menos el saldo que venía del anulado al que sustituye.
+   * También en un anulado que conserva su cobro (lo devuelto sale aparte, el día en que se entregó). 0 en uno en espera o descartado, en un
+   * anulado de antes de la 043 y en un pago en línea anulado. Las filas suman `totalCentavos` de la página.
+   */
+  entroCentavos!: number;
   privada!: { id: string; nombre: string };
 }
 
 export class TotalPrivadaDto {
   privadaId!: string;
   nombre!: string;
+  /** Los que cuentan dinero: vigentes y anulados que conservan su cobro (spec 043). */
   tickets!: number;
+  /** Suma de `entroCentavos`. */
   totalCentavos!: number;
 }
 
@@ -472,7 +481,7 @@ export class PaginaTicketsDto {
   cantidad!: number;
   pagina!: number;
   tamano!: number;
-  /** Suma de los tickets vigentes del filtro (REQ-121). */
+  /** Lo que entró con los tickets del filtro (REQ-121): la suma de `entroCentavos` de todas las páginas; no resta las devoluciones. */
   totalCentavos!: number;
   totalesPorPrivada!: TotalPrivadaDto[] | null;
 }
@@ -482,7 +491,10 @@ export class TicketLigadoDto {
   id!: string;
   folio!: number;
   estado!: string;
-  /** `false`: lo cobró otra persona y un cajero no puede abrirlo (`GET /tickets/:id` le da 404); se muestra el folio sin enlace. */
+  /**
+   * `false`: lo cobró otra persona y un cajero no puede abrirlo (`GET /tickets/:id` le da 404); se muestra el folio sin enlace. Sí puede abrir el
+   * de otro si está anulado y todavía se puede cobrar de nuevo (spec 043).
+   */
   puedeVerlo!: boolean;
 }
 
@@ -494,7 +506,7 @@ export class DevolucionTicketDto {
 }
 
 /** Spec 043: lo que quedó sin devolver de un ticket anulado. */
-export class SaldoAFavorDto {
+export class SaldoSinDevolverDto {
   centavos!: number;
   /** ISO 8601. */
   venceEn!: string;
@@ -561,7 +573,7 @@ export class TicketDetalleDto extends VistaPreviaDto {
    * Spec 043: lo que no se devolvió de este ticket anulado. Es un dato: solo se usa en el cobro que lo sustituye y la caja lo muestra ahí. Nulo si no
    * está anulado, si se anuló antes de la 043 o en un pago en línea.
    */
-  saldoAFavor!: SaldoAFavorDto | null;
+  saldoSinDevolver!: SaldoSinDevolverDto | null;
   /** Spec 043: del total de este ticket, lo que venía del anulado al que sustituye; 0 en los demás. Lo que entró con él es `totalCentavos` menos esto. */
   declare saldoAplicadoCentavos: number;
   /** Spec 043: lo que sobró del saldo y se devolvió al cobrar este ticket; nulo si no sobró nada. */
