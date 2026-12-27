@@ -256,4 +256,14 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES, OPENPAY_WEBHOOK_USUARIO: 'corto' })).toThrow(/OPENPAY_WEBHOOK_USUARIO: debe ser un usuario/);
     });
   });
+
+  it('045: documentos con las cuatro variables o apagado; a medias no arranca y `memoria` nunca en producción', () => {
+    const s3 = { DOCUMENTOS_S3_ENDPOINT: 'https://almacen.test', DOCUMENTOS_S3_BUCKET: 'documentos-prueba', DOCUMENTOS_S3_LLAVE_ID: 'id-ficticio', DOCUMENTOS_S3_LLAVE_SECRETA: 'no-es-real' };
+    expect(cargarConfig(base).documentos).toBeNull();
+    expect(cargarConfig({ ...base, ...s3 }).documentos).toEqual({ endpoint: 'https://almacen.test', bucket: 'documentos-prueba', llaveId: 'id-ficticio', llaveSecreta: 'no-es-real' });
+    expect(() => cargarConfig({ ...base, ...s3, DOCUMENTOS_S3_BUCKET: undefined })).toThrow(/DOCUMENTOS_S3_BUCKET: van las cuatro/);
+    expect(() => cargarConfig({ ...base, ...s3, DOCUMENTOS_S3_ENDPOINT: 'http://almacen.test' })).toThrow(/DOCUMENTOS_S3_ENDPOINT/);
+    expect(cargarConfig({ ...base, DOCUMENTOS_ALMACEN: 'memoria' }).documentos).toBe('memoria');
+    expect(() => cargarConfig({ ...base, APP_ENV: 'production', DOCUMENTOS_ALMACEN: 'memoria' })).toThrow(/DOCUMENTOS_ALMACEN/);
+  });
 });
