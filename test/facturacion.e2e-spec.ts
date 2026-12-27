@@ -90,6 +90,14 @@ describe('facturación (spec 044)', () => {
     const t = await enviar(0, 36_540, conTicket);
     expect([t.status, t.body.requiereFactura]).toEqual([201, true]);
     expect((await detalle(t.body.id)).factura).toMatchObject({ estado: 'pendiente', datosFiscales: EMPRESA });
+
+    // Sin factura, su RFC también se congela limpio, no como se tecleó.
+    const sinFactura = await enviar(0, 31_500, {
+      ...conTicket, requiereFactura: false,
+      alta: { titular: { ...titular, nombre: 'Proveedor Tecleado', datosFiscales: { ...EMPRESA, rfc: ' dem010101ab1 ', razonSocial: '  Demo   Servicios ' } }, tags: [{ numero: '10000402' }] },
+    });
+    expect([sinFactura.status, sinFactura.body.factura]).toEqual([201, null]);
+    expect((await x.db.query('SELECT datos_fiscales FROM tickets WHERE id = $1', [sinFactura.body.id])).rows[0].datos_fiscales).toEqual({ rfc: EMPRESA.rfc, razonSocial: EMPRESA.razonSocial });
   });
 
   it('3. $90.00 con factura son $104.40: ticket, solicitud y PDF en la misma operación; la misma llave no pide otra', async () => {

@@ -274,7 +274,7 @@ function medirResultados(doc: Doc, r: ReporteImprimible): BloquePdf {
     { celdas: ['Total', ...r.resultados.total], estilo: 'total' as const },
     // Spec 025: el cargo por servicio en línea, informativo, después del Total y en gris: no se suma (lo cobra InnovAccess aparte del
     // ticket). Etiqueta corta: la columna Método mide 80 pt y una más larga reduciría toda la tabla.
-    // Spec 044: igual, el IVA que ya va dentro del Total.
+    // Spec 044: igual, el IVA de los tickets vigentes con factura.
     ...(r.resultados.ivaIncluido ? [{ celdas: ['IVA incluido', ...r.resultados.ivaIncluido], estilo: 'gris' as const }] : []),
     ...(r.resultados.cargoServicio ? [{ celdas: ['Cargo servicio', ...r.resultados.cargoServicio], estilo: 'gris' as const }] : []),
   ]);

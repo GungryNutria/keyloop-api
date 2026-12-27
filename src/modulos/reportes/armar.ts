@@ -97,7 +97,7 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const porDiaCargo = e.cargoServicioPorDia ?? [];
   const conCargo = porDiaCargo.some((x) => enRango(x.fecha, ytdDesde) && x.centavos > 0);
   const cargo = (desde: Fecha): Centavos => porDiaCargo.reduce((s, x) => s + (enRango(x.fecha, desde) ? x.centavos : 0), 0);
-  // Spec 044: el IVA ya va dentro de los ingresos: otro renglón informativo, con la misma regla.
+  // Spec 044: el IVA de los tickets vigentes con factura: otro renglón informativo que no se suma, con la misma regla.
   const porDiaIva = e.ivaPorDia ?? [];
   const conIva = porDiaIva.some((x) => enRango(x.fecha, ytdDesde) && x.centavos > 0);
   const iva = (desde: Fecha): Centavos => porDiaIva.reduce((s, x) => s + (enRango(x.fecha, desde) ? x.centavos : 0), 0);

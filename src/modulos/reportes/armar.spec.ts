@@ -262,6 +262,8 @@ describe('IVA incluido (spec 044): renglón informativo que no se suma', () => {
     expect({ ...con, resultados: null }).toEqual({ ...sin, resultados: null });
     expect(reporteImprimible(con, meta).resultados.ivaIncluido).toEqual(['—', '—', '$86.40', '—', '—', '$86.40', '—', '—', '$100.80']);
     expect(reporteImprimible(sin, meta).resultados.ivaIncluido).toBeNull();
+    const nota = 'IVA de los tickets vigentes con factura; puede no coincidir con lo que entró ese día';
+    expect([reporteImprimible(con, meta).ingresos.nota.includes(nota), reporteImprimible(sin, meta).ingresos.nota.includes('IVA')]).toEqual([true, false]);
   });
 });
 
