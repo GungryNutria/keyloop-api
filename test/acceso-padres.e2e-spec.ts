@@ -277,10 +277,10 @@ describe('switch de acceso de padres: permisos, bitácora, caja y vistas (spec 0
     expect((await x.previa()).entran.map((c: Cambio) => c.numero)).toContain('20000001');
   });
 
-  it('alta de un escolar: la caja puede mandar el puesto; sin él también se acepta (la web actual no lo manda) y cuenta como padre', async () => {
-    const alta = (extra: object) => x.e.api('caja.norte').post(`${V}/titulares`, { tipo: 'escolar', nombre: 'Alta Escolar', celular: '8710000071', ...extra });
+  it('alta de un escolar: la caja manda el puesto, que es obligatorio (spec 040)', async () => {
+    const alta = (extra: object) => x.e.api('caja.norte').post(`${V}/titulares`, { tipo: 'escolar', nombre: 'Alta Escolar', celular: '8710000071', escuela: 'Escuela Demo', ...extra });
     const [con, sin, mal] = [await alta({ puesto: 'docente' }), await alta({}), await alta({ puesto: 'director' })];
-    expect([con.status, con.body.puesto, sin.status, sin.body.puesto]).toEqual([201, 'docente', 201, null]);
+    expect([con.status, con.body.puesto, sin.status, sin.body.campos[0]]).toEqual([201, 'docente', 400, expect.objectContaining({ campo: 'puesto', codigo: 'requerido' })]);
     expect([mal.status, mal.body.campos[0].campo]).toEqual([400, 'puesto']);
     // Cambiarlo cuando ya existe no es del cajero.
     expect((await x.e.api('caja.norte').patch(`${V}/titulares/${con.body.id}`, { puesto: 'padre de familia' })).status).toBe(403);
