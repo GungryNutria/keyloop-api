@@ -8,7 +8,7 @@ describe('altas sin cobro: personal especial y visitas (AC-98, AC-100, REQ-109)'
   });
   afterAll(() => e.cerrar());
 
-  const especial = (numero: string, extra: object = {}) => ({ tipo: 'personal_especial', nombre: `Especial ${numero}`, celular: '8710000050', tags: [{ numero }], ...extra });
+  const especial = (numero: string, extra: object = {}) => ({ tipo: 'personal_especial', nombre: `Especial ${numero}`, celular: '8710000050', dependenciaMotivo: 'Servicio especial demo', tags: [{ numero }], ...extra });
 
   it('AC-100: caja.norte intenta dar de alta un personal especial con precio $0 y se rechaza', async () => {
     const r = await e.api('caja.norte').post(`${V}/titulares`, especial('10000051'));
