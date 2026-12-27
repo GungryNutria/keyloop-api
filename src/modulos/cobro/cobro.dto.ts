@@ -57,8 +57,6 @@ export class RenglonBorradorDto {
 export class ReposicionDto {
   @IsUUID() tagAnteriorId!: string;
   @IsString() numeroNuevo!: string;
-  /** Spec 042: solo cuenta en quien no paga mensualidad (visita, personal especial): su reposición va en $0 salvo que aquí venga `true`. A los demás siempre se les cobra. */
-  @IsOptional() @IsBoolean() cobrar?: boolean;
 }
 
 export class ExtrasDto {

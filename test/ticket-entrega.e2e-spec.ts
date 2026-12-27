@@ -126,15 +126,13 @@ describe('ticket de entrega (spec 042)', () => {
     }
   });
 
-  it('reposición de un especial: en $0 salvo que la caja la cobre; a los demás se les cobra siempre', async () => {
+  it('la reposición de un especial se cobra como a todos (003, AC-81), con su leyenda; entregarle otro TAG en lugar del que canceló va en $0', async () => {
     const viejo = e.ids.tags['norte:10000050'];
-    const uno = await emitir('caja.norte', { titularId: pedro(), extras: { reposicion: [{ tagAnteriorId: viejo, numeroNuevo: '10000212' }] } }, 0);
-    expect([lineas(uno), uno.entrega]).toEqual([[['reposicion', 1, 0, 0]], SIN_COBRO]);
-    const nuevo = (await db.query("SELECT id, estado_admin FROM tags WHERE numero = '10000212'")).rows[0];
-    expect((await db.query('SELECT estado_admin FROM tags WHERE id = $1', [viejo])).rows[0].estado_admin).toBe('cancelado');
-    await emitir('caja.norte', { titularId: pedro(), extras: { reposicion: [{ tagAnteriorId: nuevo.id, numeroNuevo: '10000213', cobrar: true }] } }, 15_000);
-    const deAna = await previa('caja.norte', { titularId: e.ids.titulares.ana, extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000003'], numeroNuevo: '10000214', cobrar: false }] } });
-    expect([deAna.body.totalCentavos, deAna.body.entrega]).toEqual([15_000, undefined]);
+    const uno = await emitir('caja.norte', { titularId: pedro(), extras: { reposicion: [{ tagAnteriorId: viejo, numeroNuevo: '10000212' }] } }, 15_000);
+    expect([lineas(uno), uno.entrega]).toEqual([[['reposicion', 1, 15_000, 15_000]], { tipo: 'personal_especial', leyenda: 'Personal especial, sin mensualidad', deTag: true }]);
+    const nuevo = (await db.query("SELECT id FROM tags WHERE numero = '10000212'")).rows[0].id as string;
+    expect((await e.api('super.norte').post(`${V}/tags/${nuevo}/estado`, { accion: 'cancelar', motivo: 'se perdió' })).status).toBe(200);
+    expect((await emitir('super.norte', { titularId: pedro(), alta: { tags: [{ numero: '10000213' }] } }, 0)).entrega).toEqual(SIN_COBRO);
   });
 
   it('ningún otro tipo logra $0: sin cobrar el plástico es 400, con descuento 422, y la base lo rechaza', async () => {

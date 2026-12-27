@@ -451,8 +451,6 @@ export class CobroService {
     if (d.titularId && !entrega ? cobradosNuevos !== alta.tags.length : cobradosNuevos > alta.tags.length) {
       throw new ErrorApi(400, 'TAG_NUEVO_SIN_NUMERO', 'Cada TAG nuevo necesita su número.', { campos: [{ campo: 'extras.nuevoTag', codigo: 'requerido', mensaje: 'Cada TAG nuevo necesita su número.' }] });
     }
-    // Quién puede dar de alta a un especial no cambia: la vista previa ya lo dice, antes de llegar al ticket.
-    if (!real && entrega && (d.alta?.titular || alta.tags.length > 0)) await this.titulares.verificarPuedeDarDeAlta(entrega);
     // Spec 008 (R-7): en cobro por casa, la casa del titular (FOR NO KEY UPDATE) y sus TAGs cubiertos (ORDER BY id) van entre el titular y
     // los TAGs del borrador. Dos titulares de la misma casa se serializan en la casa: ninguno espeja sobre un pago que no vio.
     const titularCasa = existente ?? { tipo: d.alta?.titular?.tipo ?? '', estado: 'activo', unidadId: d.alta?.titular?.unidadId ?? null };
@@ -492,6 +490,9 @@ export class CobroService {
         await this.bitacora.registrar({ entidad: 'tag', entidadId: t.tagId, privadaId: this.privadaId, accion: 'soltar_numero', despues: { numero: t.numero, causa: 'cobro' } });
       }
     }
+
+    // Quién puede entregarle un TAG a un especial no cambia: la vista previa ya lo dice, antes de llegar al ticket.
+    if (!real && entrega && alta.tags.length > 0) await this.titulares.verificarPuedeDarDeAlta(entrega);
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -629,7 +630,7 @@ export class CobroService {
       }
       if (anterior.titularId !== (titularId ?? anterior.titularId)) throw new ErrorApi(422, 'TITULARES_DISTINTOS', 'Un ticket es de un solo titular.');
       reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
-      extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id, ...(entrega && !r.cobrar ? { sinCobro: true } : {}) });
+      extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id }); // la reposición se cobra a todos, también a quien no paga mensualidad (003, AC-81)
     }
     if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)), reutiliza);
     // Spec 033: los dos van como extras `porta_tag`; el núcleo decide con la promo vigente cuál sale en $0 y cuál se cobra.
