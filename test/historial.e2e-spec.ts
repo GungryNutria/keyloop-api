@@ -23,7 +23,7 @@ describe('historial y fecha de alta del titular (T-29: REQ-46, REQ-47, REQ-48, A
   type Mov = { id: number; en: string; tipo: string; accion: string; frase: string; autor: string; usuario: { id: string; nombre: string } | null; autorizo: { id: string; nombre: string } | null; motivo: string | null; antes: unknown; despues: unknown };
 
   it('AC-44: la ficha de un titular dado de alta en Keyloop trae fecha y hora de alta y quién lo registró, sin importación', async () => {
-    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Alta' });
+    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Alta', celular: '8710000143' });
     expect(r.status).toBe(201);
     const antes = Date.now();
     const ficha = (await e.api('caja.norte').get(`${V}/titulares/${r.body.id}`)).body;

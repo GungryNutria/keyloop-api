@@ -64,7 +64,7 @@ describe('titulares y vehículos (AC-20, AC-52, AC-53, AC-84, AC-90, AC-120)', (
     expect(await campos({ tipo: 'proveedor', nombre: 'P', celular: tel, correo: 'a@demo' })).toEqual(['correo']);
     expect(await campos({ tipo: 'proveedor', nombre: 'P', celular: tel, correo: 'a@b@demo.test' })).toEqual(['correo']);
     expect(await campos({ tipo: 'residente', nombre: 'R', celular: tel, unidadId, tenencia: 'okupa' })).toEqual(['tenencia']);
-    expect(await campos({ tipo: 'escolar', nombre: 'E', celular: tel, nivel: 'prepa' })).toEqual(['nivel']);
+    expect(await campos({ tipo: 'escolar', nombre: 'E', celular: tel, puesto: 'padre de familia', alumno: 'Alumno', nivel: 'prepa' })).toEqual(['nivel']);
     expect(await campos({ tipo: 'proveedor', nombre: 'P', celular: tel, vehiculos: [{}] })).toEqual(['vehiculos.0']);
     expect(await campos({ tipo: 'proveedor', nombre: 'P', celular: tel, vehiculos: [{ marcaModelo: 'Auto' }, { marcaModelo: ' ', placas: '' }] })).toEqual(['vehiculos.1']);
     expect(await campos({ tipo: 'proveedor', nombre: 'P', celular: tel, tags: [{ numero: '1234567' }] })).toEqual(['tags.0.numero']);
@@ -78,7 +78,7 @@ describe('titulares y vehículos (AC-20, AC-52, AC-53, AC-84, AC-90, AC-120)', (
     const residente = await aceptado({ tipo: 'residente', nombre: 'Residente Mínimo', celular: tel, unidadId });
     expect(residente).toMatchObject({ celular: tel, correo: null, tenencia: null, vehiculos: [], tags: [] });
     expect(await aceptado({ tipo: 'proveedor', nombre: 'Proveedor Mínimo', celular: tel })).toMatchObject({ razonSocial: null, conFactura: false });
-    expect(await aceptado({ tipo: 'escolar', nombre: 'Escolar Mínimo', celular: tel })).toMatchObject({ escuela: null, alumno: null, nivel: null });
+    expect(await aceptado({ tipo: 'escolar', nombre: 'Escolar Mínimo', celular: tel, puesto: 'docente', escuela: 'Escuela Demo' })).toMatchObject({ escuela: 'Escuela Demo', alumno: null, nivel: null });
     const vehiculos = (await aceptado({ tipo: 'proveedor', nombre: 'Dos Vehículos', celular: tel, correo: '  Mayus@Demo.Test ', vehiculos: [{ marcaModelo: 'Auto sin placas' }, { placas: 'QWE-111-A' }] }));
     expect(vehiculos.correo).toBe('mayus@demo.test');
     expect(vehiculos.vehiculos.map((v: { marcaModelo: string | null; placas: string | null }) => [v.marcaModelo, v.placas])).toEqual(expect.arrayContaining([['Auto sin placas', null], [null, 'QWE-111-A']]));
@@ -131,18 +131,16 @@ describe('titulares y vehículos (AC-20, AC-52, AC-53, AC-84, AC-90, AC-120)', (
     expect((await e.api('caja.norte').post(`${V}/titulares/${e.ids.titulares.maria}/vehiculos`, {})).body.campos[0].campo).toBe('vehiculo.0');
   });
 
-  it('el celular es opcional en visita y personal especial y obligatorio en residente, proveedor y escolar; si viene lleva 10 dígitos', async () => {
+  it('el celular lleva 10 dígitos en todos los tipos y, una vez capturado, no se vacía (spec 040)', async () => {
     const api = e.api('super.norte');
-    const visita = await api.post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Sin Celular' });
-    expect([visita.status, visita.body.celular]).toEqual([201, null]);
-    const especial = await api.post(`${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Sin Celular', celular: '' });
-    expect([especial.status, especial.body.celular]).toEqual([201, null]);
+    const visita = await api.post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Con Celular', celular: '8710000076' });
+    expect([visita.status, visita.body.celular]).toEqual([201, '8710000076']);
     const mal = await api.post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Mal', celular: '871 000' });
     expect([mal.status, mal.body.campos[0].campo]).toEqual([400, 'celular']);
     const proveedor = await api.post(`${V}/titulares`, { tipo: 'proveedor', nombre: 'P', celular: '8710000031', razonSocial: 'P SA', vehiculos: [{ marcaModelo: 'a', placas: 'b' }] });
     expect([proveedor.status, proveedor.body.celular]).toEqual([201, '8710000031']);
     expect((await api.patch(`${V}/titulares/${visita.body.id}`, { celular: '8710000077' })).body.celular).toBe('8710000077');
-    expect((await api.patch(`${V}/titulares/${visita.body.id}`, { celular: '' })).body.celular).toBeNull();
+    expect((await api.patch(`${V}/titulares/${visita.body.id}`, { celular: '' })).body.campos[0]).toMatchObject({ campo: 'celular', codigo: 'requerido' });
     expect((await api.patch(`${V}/titulares/${e.ids.titulares.jardines}`, { celular: '' })).status).toBe(400); // proveedor: el teléfono es obligatorio (003/REQ-10)
     expect((await api.patch(`${V}/titulares/${visita.body.id}`, { celular: '12345' })).status).toBe(400);
   });
@@ -172,7 +170,7 @@ describe('titulares y vehículos (AC-20, AC-52, AC-53, AC-84, AC-90, AC-120)', (
     expect((await caja.get(`${V}/titulares/${rosa.body.id}`)).body.tags.map((t: { numero: string; pagadoHasta: string }) => [t.numero, t.pagadoHasta])).toEqual([['10000060', '2026-12']]);
 
     // El personal especial a $0 se da de alta sin TAG y sin ticket
-    const especial = await e.api('super.norte').post(`${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Sin TAG' });
+    const especial = await e.api('super.norte').post(`${V}/titulares`, { tipo: 'personal_especial', nombre: 'Especial Sin TAG', celular: '8710000143', dependenciaMotivo: 'Vigilancia Demo' });
     expect([especial.status, especial.body.tags]).toEqual([201, []]);
     // La búsqueda no falla con vehículos sin placas
     await caja.post(`${V}/titulares/${rosa.body.id}/vehiculos`, { marcaModelo: 'Auto Demo' });
