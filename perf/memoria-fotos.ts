@@ -1,0 +1,52 @@
+/**
+ * Memoria al subir documentos con 20 fotos de 12 MP (spec 045, G2), por HTTP y contra la API en un contenedor con la memoria limitada. Las fotos son
+ * ruido generado aquí: no hay ninguna imagen real. Lo usa `.github/workflows/memoria.yml`, que lee el pico del contenedor.
+ *
+ *   BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts <subidas a la vez: 1 a 3>
+ */
+import sharp from 'sharp';
+
+const BASE = process.env.BASE ?? 'http://localhost:3100';
+const ORIGEN = process.env.ORIGEN ?? 'http://localhost:5173';
+const V = '/api/v1';
+const FOTOS = 20;
+
+const foto = (): Promise<Buffer> =>
+  sharp({ create: { width: 4032, height: 3024, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 12 } } }).withMetadata({ orientation: 6 }).jpeg({ quality: 85 }).toBuffer();
+
+async function main(): Promise<void> {
+  const subidas = Number(process.argv[2] ?? 1);
+  const json = { 'content-type': 'application/json', origin: ORIGEN };
+  const exigir = async (paso: string, r: Response, estado: number) => {
+    if (r.status !== estado) throw new Error(`${paso}: ${r.status} ${(await r.text()).slice(0, 300)}`);
+    return r;
+  };
+  const entrada = await exigir('entrar', await fetch(`${BASE}${V}/sesion`, { method: 'POST', headers: json, body: JSON.stringify({ usuario: 'caja.norte', contrasena: 'demo-f1-no-real' }) }), 200);
+  const cookie = (entrada.headers.get('set-cookie') as string).split(';')[0];
+  const titulares: string[] = [];
+  for (const nombre of ['Ana Prueba', 'José Muestra', 'María Ejemplo'].slice(0, subidas)) {
+    const r = await exigir('buscar', await fetch(`${BASE}${V}/busqueda?q=${encodeURIComponent(nombre)}`, { headers: { cookie } }), 200);
+    titulares.push(((await r.json()) as { resultados: { titularId: string }[] }).resultados[0].titularId);
+  }
+
+  const fotos: Buffer[] = [];
+  for (let i = 0; i < FOTOS; i++) fotos.push(await foto());
+  const megas = fotos.reduce((s, f) => s + f.length, 0) / 1_048_576;
+  // Cada corrida usa otra clase: la primera (1 subida) no choca con la segunda (3).
+  const clase = subidas === 1 ? 'comprobante_domicilio' : 'ine';
+  const t0 = performance.now();
+  await Promise.all(titulares.map(async (id) => {
+    const cuerpo = new FormData();
+    cuerpo.append('clase', clase);
+    fotos.forEach((f, i) => cuerpo.append('fotos', new Blob([new Uint8Array(f)]), `${i}.jpg`));
+    await exigir('subir', await fetch(`${BASE}${V}/titulares/${id}/documentos`, { method: 'POST', headers: { origin: ORIGEN, cookie }, body: cuerpo }), 201);
+  }));
+  const segundos = (performance.now() - t0) / 1000;
+  await exigir('salud', await fetch(`${BASE}/api/health`), 200);
+  console.log(`pasa: ${subidas} × ${FOTOS} fotos (${megas.toFixed(0)} MB cada subida) en ${segundos.toFixed(1)} s`);
+}
+
+main().catch((e: unknown) => {
+  console.error(e);
+  process.exit(1);
+});

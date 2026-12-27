@@ -71,6 +71,10 @@ export const MATRIZ = {
   'pago.resolverAlerta': ['no', 'si', 'si'],
   // Spec 044: la bandeja de facturas (marcar hecha, rechazar, cancelada ante el SAT y exportar).
   'factura.gestionar': ['no', 'si', 'si'],
+  // Spec 045: los tres roles suben documentos y ven que ya están; abrirlos (cada apertura queda registrada) y reemplazarlos, supervisor y administrador.
+  'documento.subir': ['si', 'si', 'si'],
+  'documento.abrir': ['no', 'si', 'si'],
+  'documento.eliminar': ['no', 'no', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
   'config.administrar': ['no', 'no', 'si'],
   'usuarios.administrar': ['no', 'no', 'si'],

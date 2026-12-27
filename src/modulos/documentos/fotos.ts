@@ -1,0 +1,53 @@
+import PDFDocument from 'pdfkit';
+import sharp from 'sharp';
+
+/** Fotos de un documento a un solo PDF (spec 045, G2). Todo en memoria: una foto de una identificación nunca toca el disco del servidor. */
+
+export const LADO_FOTO = 2_000;
+/** Las cámaras de 48 MP pasan; una imagen que dice medir más (bomba de descompresión) no se decodifica. */
+const MAX_PIXELES = 50_000_000;
+const FORMATOS = ['jpeg', 'png', 'webp'];
+/** Carta, en puntos, con un margen de media pulgada. */
+const [CORTO, LARGO, MARGEN] = [612, 792, 36];
+
+export interface FotoLista {
+  jpeg: Buffer;
+  ancho: number;
+  alto: number;
+}
+
+/** La foto derecha, de a lo más 2,000 px por lado y sin metadatos (cámara, fecha ni ubicación); nulo si no es una foto que se pueda leer. */
+export async function prepararFoto(original: Buffer): Promise<FotoLista | null> {
+  try {
+    const imagen = sharp(original, { limitInputPixels: MAX_PIXELES, sequentialRead: true });
+    if (!FORMATOS.includes((await imagen.metadata()).format ?? '')) return null;
+    // Sin `keepMetadata`, sharp no copia nada del original; `rotate()` aplica la orientación antes de perderla.
+    const { data, info } = await imagen
+      .rotate()
+      .resize(LADO_FOTO, LADO_FOTO, { fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .toColourspace('srgb')
+      .jpeg({ quality: 80 })
+      .toBuffer({ resolveWithObject: true });
+    return { jpeg: data, ancho: info.width, alto: info.height };
+  } catch {
+    return null;
+  }
+}
+
+/** Una página carta por foto, en el orden en que llegaron, acostada si la foto lo está. */
+export function fotosAPdf(fotos: readonly FotoLista[]): Promise<Buffer> {
+  return new Promise((listo, mal) => {
+    const doc = new PDFDocument({ autoFirstPage: false, info: { Title: 'Documento' } });
+    const partes: Buffer[] = [];
+    doc.on('data', (p: Buffer) => partes.push(p));
+    doc.on('end', () => listo(Buffer.concat(partes)));
+    doc.on('error', mal);
+    for (const f of fotos) {
+      const [ancho, alto] = f.ancho > f.alto ? [LARGO, CORTO] : [CORTO, LARGO];
+      doc.addPage({ size: [ancho, alto], margin: 0 });
+      doc.image(f.jpeg, MARGEN, MARGEN, { fit: [ancho - 2 * MARGEN, alto - 2 * MARGEN], align: 'center', valign: 'center' });
+    }
+    doc.end();
+  });
+}

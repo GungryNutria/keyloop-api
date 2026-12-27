@@ -76,6 +76,9 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'recordatorios.ver': ['get', `${V}/recordatorios/resumen`],
     // Spec 020 F2 (T-4): la lista de pagos en línea (sin escribir nada) y resolver una alerta que no existe (404 sin escribir). El cajero, 403.
     'pago.ver': ['get', `${V}/pagos-en-linea`],
+    // Spec 045: la lista de documentos (sin escribir nada) y abrir uno que no existe (409 con la función apagada; el cajero, 403). Eliminar está en documentos.e2e-spec.ts.
+    'documento.subir': ['get', `${V}/titulares/${ids.titulares.ana}/documentos`],
+    'documento.abrir': ['get', `${V}/documentos/00000000-0000-4000-8000-000000000001/archivo`],
     // Spec 044: la bandeja de facturas (sin escribir nada; el cajero, 403) y la captura con el cuerpo vacío (400 sin escribir, los tres roles).
     'factura.gestionar': ['get', `${V}/facturas`],
     'fiscales.capturar': ['put', `${V}/titulares/${ids.titulares.ana}/datos-fiscales`, {}],

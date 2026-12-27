@@ -3,7 +3,7 @@ import { esMetodoCaja, METODOS, METODOS_CAJA, metodosDelCorte, validarConfigMeto
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(46);
+    expect(ACCIONES).toHaveLength(49);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -32,6 +32,10 @@ describe('matriz de permisos', () => {
   it('020 F2 (T-4): la lista de pagos en línea y la resolución de sus alertas son del supervisor y el administrador', () => {
     expect(ROLES.filter((r) => puede('pago.ver', r))).toEqual(['supervisor', 'administrador']);
     expect(ROLES.filter((r) => puede('pago.resolverAlerta', r))).toEqual(['supervisor', 'administrador']);
+  });
+
+  it('045: los tres roles suben documentos; los abren supervisor y administrador; los elimina el administrador', () => {
+    expect((['documento.subir', 'documento.abrir', 'documento.eliminar'] as const).map((a) => ROLES.filter((r) => puede(a, r)))).toEqual([['cajero', 'supervisor', 'administrador'], ['supervisor', 'administrador'], ['administrador']]);
   });
 
   it('044: los tres roles capturan datos fiscales y cobran con factura; corregirlos y atender las facturas, supervisor y administrador', () => {
