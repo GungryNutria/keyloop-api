@@ -338,7 +338,7 @@ describe('promo Porta TAG gratis (spec 033)', () => {
       expect(await regalados()).toBe(2 + 3);
 
       // Anular el de 3 piezas las saca del conteo (y cancela sus TAGs).
-      const s = await caja().post(`${V}/tickets/${t3.id}/solicitar-anulacion`, { motivo: 'cobro por error' });
+      const s = await caja().post(`${V}/tickets/${t3.id}/solicitar-anulacion`, { motivo: 'cobro por error', devolucion: { montoCentavos: 0 } });
       expect(s.status).toBe(201);
       expect((await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {})).status).toBe(200);
       expect((await caja().get(`${V}/tickets/${t3.id}`)).body.estado).toBe('anulado');

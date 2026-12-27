@@ -49,7 +49,7 @@ describe('ticket en PDF con aprobación automática (035 x 034)', () => {
   it.each(['80mm', 'carta'] as const)('anulado al instante por el administrador (%s): sello ANULADO, fecha y motivo, reimpresión idéntica y los renglones del original', async (formato) => {
     const t = await cobrar({ titularId: e.ids.titulares.ana, renglones: [{ tagId: tag('10000003'), esquema: 'mensual', meses: 1 }] }, 9_000);
     const original = await texto('admin.demo', t.id, formato);
-    const a = await e.api('admin.demo').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'cobro duplicado' });
+    const a = await e.api('admin.demo').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'cobro duplicado', devolucion: { montoCentavos: 0 } });
     expect([a.status, a.body.codigo]).toEqual([201, undefined]);
     const anulado = await texto('admin.demo', t.id, formato);
     expect(faltan(anulado, ['ANULADO', 'Motivo: cobro duplicado'])).toEqual([]);
@@ -62,7 +62,7 @@ describe('ticket en PDF con aprobación automática (035 x 034)', () => {
 
   it.each(['80mm', 'carta'] as const)('con descuento autoaprobado y luego anulado al instante (%s): conserva el descuento y suma el sello', async (formato) => {
     const t = await cobrar({ titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }], descuento: { alcance: 'total', montoCentavos: 500, motivo: 'Cortesía' } }, 8_500);
-    const a = await e.api('admin.demo').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'error de captura' });
+    const a = await e.api('admin.demo').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'error de captura', devolucion: { montoCentavos: 0 } });
     expect([a.status, a.body.codigo]).toEqual([201, undefined]);
     const x = await texto('admin.demo', t.id, formato);
     expect(faltan(x, ['Descuento', 'ANULADO', 'Motivo: error de captura'])).toEqual([]);

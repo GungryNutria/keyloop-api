@@ -38,7 +38,7 @@ describe('reanudar sin cobrar: TAG (spec 036 M1, privada por TAG)', () => {
   const ficha = async (titular: string, numero: string) =>
     (await e.api('super.norte').get(`${V}/titulares/${titular}`)).body.tags.find((t: { numero: string }) => t.numero === numero);
   const cobrar = (u: string, b: object, total: number) => e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...b }).set('Idempotency-Key', `mes-pagado-${++n}`);
-  const anular = (u: string, id: string) => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro por error' });
+  const anular = (u: string, id: string) => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro por error', devolucion: { montoCentavos: 0 } });
 
   it('AC-2 y AC-4: pagó dic, suspendido en dic, regresa en dic: la ficha lo avisa, el cajero lo reanuda sin ticket, queda pagado hasta dic y con una entrada en la bitácora', async () => {
     await poner('10000003', '2026-12-01', '2026-12-01');
@@ -349,7 +349,7 @@ describe('reanudar sin cobrar: casa (spec 036 M1, privada por casa)', () => {
     const antes = await regresos();
     const previa = await e.api('admin.demo').get(`${V}/tickets/${t2.body.id}/regresos`);
     expect([previa.body.regresoCasa.pagadoHasta, previa.body.regresos.map((r: { pagadoHasta: string }) => r.pagadoHasta)]).toEqual(['2026-12', ['2026-12', '2026-12']]);
-    const r = await e.api('admin.demo').post(`${V}/tickets/${t2.body.id}/solicitar-anulacion`, { motivo: 'Cobro por error' });
+    const r = await e.api('admin.demo').post(`${V}/tickets/${t2.body.id}/solicitar-anulacion`, { motivo: 'Cobro por error', devolucion: { montoCentavos: 0 } });
     expect([r.status, r.body.estado, r.body.regresoCasa.pagadoHasta]).toEqual([201, 'aprobada', '2026-12']);
     expect(await unidad()).toEqual({ p: '2026-12', s: null });
     expect(await filas()).toEqual([{ numero: '10000001', p: '2026-12', s: null }, { numero: '10000002', p: '2026-12', s: null }]);

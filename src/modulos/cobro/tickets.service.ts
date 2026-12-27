@@ -12,13 +12,15 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { vistaTagsCubiertos } from '../unidades/casa';
+import { devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
-import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto } from './cobro.dto';
+import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
 /** Lo que la lista muestra en la columna del cajero de un ticket cobrado en línea (spec 020 F2). */
 export const CAJERO_EN_LINEA = 'En línea';
+const plazoDto = (p: Plazo): PlazoDto => ({ hasta: p.hasta?.toISOString() ?? null, vencido: p.vencido });
 
 /** Quién cobró: un usuario del panel (`cajero_id`) o el sistema (`autor_sistema`, la pasarela de pago en línea; spec 020 F2). */
 export const autorTicket = (t: Pick<Ticket, 'autorSistema'>): 'usuario' | 'sistema' => (t.autorSistema ? 'sistema' : 'usuario');
@@ -97,6 +99,10 @@ export class TicketsService {
 
     const sustituido = t.sustituyeTicketId ? await this.m.findOneByOrFail(Ticket, { id: t.sustituyeTicketId, privadaId: t.privadaId }) : null;
     const sustituto = t.estado === 'anulado' ? await this.m.findOneBy(Ticket, { sustituyeTicketId: t.id, privadaId: t.privadaId }) : null;
+    const devoluciones = t.conservaCobro ? await devolucionesDe(this.m, t.id) : [];
+    const devuelta = devoluciones.find((d) => d.tipo === 'anulacion');
+    // Los plazos y la anulación pendiente son de la caja; el PDF del residente (contexto de sistema) no los usa.
+    const enPanel = this.contexto.sesionOpcional() !== undefined;
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
@@ -146,6 +152,10 @@ export class TicketsService {
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
       sustituyeA: sustituido ? this.ligado(sustituido) : null,
       sustituidoPor: sustituto ? this.ligado(sustituto) : null,
+      devolucion: devuelta ? { montoCentavos: devuelta.montoCentavos, metodo: devuelta.metodo, en: devuelta.en.toISOString() } : null,
+      plazoAnular: enPanel && t.estado === 'vigente' ? plazoDto(await plazoParaAnular(this.m, t)) : null,
+      plazoCobrarDeNuevo: enPanel && t.estado === 'anulado' && !sustituto ? plazoDto(await plazoParaSustituir(this.m, t)) : null,
+      anulacionPendiente: enPanel && t.estado === 'vigente' ? await this.anulacionPendiente(t.id) : null,
       tagsReutilizables: t.estado === 'anulado' && !sustituto ? await tagsReutilizables(this.m, t.privadaId, t.id, t.titularId) : [],
       cargoServicioCentavos: t.cargoServicioCentavos,
       // Spec 006: los TAGs con descuento siempre tienen renglón en el ticket, así que su número ya está leído.
@@ -178,6 +188,17 @@ export class TicketsService {
       ivaBp: t.ivaBp,
       ivaCentavos: t.ivaCentavos,
       totalCentavos: t.totalCentavos,
+    };
+  }
+
+  /** Spec 043: la anulación por autorizar del ticket, con quién la pidió y lo que pidió devolver. */
+  private async anulacionPendiente(ticketId: string): Promise<AnulacionPendienteDto | null> {
+    const s = await this.m.findOneBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' });
+    if (!s) return null;
+    const quien = await this.m.findOneBy(Usuario, { id: s.solicitadaPor });
+    return {
+      solicitudId: s.id, solicitadaPor: { id: s.solicitadaPor, nombre: quien?.nombre ?? '' }, motivo: s.motivo, en: s.creadoEn.toISOString(),
+      devolucion: s.devolucionCentavos === null ? null : { montoCentavos: s.devolucionCentavos, metodo: s.devolucionMetodo },
     };
   }
 

@@ -19,7 +19,7 @@ export class AnulacionController {
   @Permiso('ticket.anular')
   @ApiOkResponse({ type: SolicitudCreadaDto })
   solicitar(@Param('id', ParseUUIDPipe) id: string, @Body() d: SolicitarAnulacionDto): Promise<SolicitudCreadaDto> {
-    return this.solicitudes.solicitarAnulacion(id, d.motivo);
+    return this.solicitudes.solicitarAnulacion(id, d.motivo, d.devolucion);
   }
 
   /** Spec 035: qué le pasaría a cada TAG al anular el ticket, sin escribir nada (los tres roles, como `solicitar-anulacion`: la web muestra el efecto real y no lo inventa; solo tickets de la privada activa). */

@@ -44,7 +44,7 @@ describe('usar otra vez el TAG de un ticket anulado (spec 041, I1)', () => {
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body;
   };
-  const anular = async (id: string) => expect((await e.api('admin.demo').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'se cobró mal' })).body.estado).toBe('aprobada');
+  const anular = async (id: string) => expect((await e.api('admin.demo').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'se cobró mal', devolucion: { montoCentavos: 0 } })).body.estado).toBe('aprobada');
   const reutilizables = async (id: string): Promise<Reutilizable[]> => (await e.api('caja.norte').get(`${V}/tickets/${id}`)).body.tagsReutilizables;
   /** Todas las filas del número en Demo Norte, de la más vieja a la más nueva. */
   const filas = async (numero: string) =>
@@ -311,7 +311,7 @@ describe('usar otra vez el TAG en una privada que cobra por casa (spec 041, I1)'
     const filas = async () => (await db.query("SELECT id, estado_admin AS estado, asignacion_actual AS actual, to_char(pagado_hasta, 'YYYY-MM') AS p FROM tags WHERE numero = '10000660' ORDER BY creado_en")).rows;
     const plastico = { titularId: e.ids.titulares.ana, renglones: [], alta: { tags: [{ numero: '10000660' }] }, extras: { nuevoTag: 1 } };
     const uno = await cobrar(plastico);
-    expect((await e.api('admin.demo').post(`${V}/tickets/${uno.id}/solicitar-anulacion`, { motivo: 'se cobró mal' })).body.estado).toBe('aprobada');
+    expect((await e.api('admin.demo').post(`${V}/tickets/${uno.id}/solicitar-anulacion`, { motivo: 'se cobró mal', devolucion: { montoCentavos: 0 } })).body.estado).toBe('aprobada');
     const [vieja] = await filas();
     const dos = await cobrar({ ...plastico, sustituyeTicketId: uno.id });
     const casa = async () => (await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p FROM unidades WHERE clave = 'UNO-B-204'")).rows[0].p as string;

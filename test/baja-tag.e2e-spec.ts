@@ -35,7 +35,7 @@ describe('TAGs dados de baja: datos de la ficha (003, REQ-21, AC-19)', () => {
 
   it('anular el ticket de una reposición da de baja al nuevo con motivo "anulación" y fecha, y el anterior vuelve sin baja', async () => {
     const t = await e.api('caja.norte').post(`${V}/tickets`, { titularId: e.ids.titulares.ana, renglones: [], extras: { reposicion: [{ tagAnteriorId: e.ids.tags['norte:10000003'], numeroNuevo: '10000556' }] }, metodo: 'efectivo', totalEsperadoCentavos: 15000 }).set('Idempotency-Key', 'baja-2');
-    const s = await e.api('caja.norte').post(`${V}/tickets/${t.body.id}/solicitar-anulacion`, { motivo: 'cobro por error' });
+    const s = await e.api('caja.norte').post(`${V}/tickets/${t.body.id}/solicitar-anulacion`, { motivo: 'cobro por error', devolucion: { montoCentavos: 0 } });
     expect((await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {})).status).toBe(200);
     const f = await ficha(e.ids.titulares.ana);
     expect(por(f, '10000556')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'anulación', reemplazaA: null }); // la reposición se deshizo: ya no reemplaza a nadie

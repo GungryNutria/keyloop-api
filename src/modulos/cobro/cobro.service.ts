@@ -31,6 +31,8 @@ import { mesLargo } from './pdf/ticket-imprimible';
 import type {
   AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, ReanudaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
 } from './cobro.dto';
+import { anulacionesPendientes } from './anulacion-pendiente';
+import { plazoParaSustituir } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
 import { TicketsService } from './tickets.service';
 
@@ -253,28 +255,36 @@ export class CobroService {
       tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio) && t.id !== aReanudar?.id && !(reanudaCasa && cubiertos.has(t.id))).map((t) => t.id),
     );
     const paraPropuesta = (t: Tag) => ({ ...this.cobro(t, tipo), numero: t.numero, ...(t.id === aReanudar?.id && reanudaTag ? { pagadoHasta: reanudaTag.pagadoHastaRecalculado } : {}) });
+    // Spec 043: lo que toca un ticket con una anulación por autorizar no se propone, y se dice por qué.
+    const porAutorizar = await anulacionesPendientes(this.m, this.privadaId, tags.map((t) => t.id), unidad?.id ?? null);
+    const anulacionDe = (tagId: string) => porAutorizar.find((x) => x.tagId === tagId);
+    const casaPorAutorizar = unidad ? porAutorizar.find((x) => x.unidadId === unidad.id) : undefined;
     const contextoProp = { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar };
-    let items = proponerCobro(tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id)).map(paraPropuesta), contextoProp);
+    let items = proponerCobro(tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id) && !anulacionDe(t.id)).map(paraPropuesta), contextoProp);
     if (reanudaTag || reanudaCasa) {
       // Spec 036: lo que se reactiva más solo lo que el titular debe (sin el "todos si nadie debe" de la propuesta normal).
       const debe = (e: string) => e === 'MOROSO' || e === 'SUSPENDER' || e === 'SIN_PAGO';
       items = items.filter((i) => i.tagId === aReanudar?.id || debe(i.estado));
-      if (aReanudar && !items.some((i) => i.tagId === aReanudar.id)) {
+      if (aReanudar && !anulacionDe(aReanudar.id) && !items.some((i) => i.tagId === aReanudar.id)) {
         items = [...items, ...proponerCobro([paraPropuesta(aReanudar)], contextoProp)].sort((a, b) => a.numero.localeCompare(b.numero));
       }
     }
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
       const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : suspendidos.has(t.id) ? 'SUSPENDIDO'
-        : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
-      return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
+        : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : anulacionDe(t.id) ? 'ANULACION_PENDIENTE' : null;
+      const x = motivo === 'ANULACION_PENDIENTE' ? anulacionDe(t.id) : undefined;
+      return motivo ? [{ tagId: t.id, numero: t.numero, motivo, ...(x ? { anulacion: { solicitudId: x.solicitudId, ticketId: x.ticketId, folio: x.folio } } : {}) }] : [];
     });
     const casaSuspendida = !!unidad && suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio);
     const pagadoCasa = reanudaCasa ? reanudaCasa.pagadoHastaRecalculado : unidad?.pagadoHasta ?? null;
-    const cuota = unidad && (reanudaCasa || !casaSuspendida) ? proponerCuotaCasa(pagadoCasa, ctx) : null;
+    const cuota = unidad && !casaPorAutorizar && (reanudaCasa || !casaSuspendida) ? proponerCuotaCasa(pagadoCasa, ctx) : null;
     return {
       titularId,
       nombre: titular.nombre,
       avisos,
+      ...(unidad && casaPorAutorizar
+        ? { casaPorAutorizar: { unidadId: unidad.id, clave: unidad.clave, solicitudId: casaPorAutorizar.solicitudId, ticketId: casaPorAutorizar.ticketId, folio: casaPorAutorizar.folio } }
+        : {}),
       ...(unidad && cuota
         ? {
             cuotaCasa: {
@@ -354,7 +364,28 @@ export class CobroService {
     if (sustituto) {
       throw new ErrorApi(409, 'TICKET_YA_SUSTITUIDO', `El ticket ${t.folio} ya lo sustituyó el ticket ${sustituto.folio}.`, { detalles: { sustituidoPor: this.tickets.ligado(sustituto) } });
     }
+    const plazo = await plazoParaSustituir(this.m, t);
+    if (plazo.vencido) {
+      throw new ErrorApi(422, 'SUSTITUCION_FUERA_DE_PLAZO', `El ticket ${t.folio} ya no se puede cobrar de nuevo: el plazo terminó.`, { detalles: { folio: t.folio, hasta: (plazo.hasta as Date).toISOString() } });
+    }
     return t;
+  }
+
+  /**
+   * Spec 043: en la caja no se cobra ni se repone un TAG (ni se cobra la casa) cuyo ticket tiene una anulación por autorizar. Con los candados
+   * puestos: pedir la anulación toma los mismos. El sistema no pasa por aquí: la propuesta ya deja fuera esos TAGs, y un pago en línea que ya
+   * estaba abierto se confirma como siempre (su ticket se anula antes que el otro y Openpay lo devuelve).
+   */
+  private async sinAnulacionPendiente(d: BorradorACobrar, casaId: string | null): Promise<void> {
+    if (!this.contexto.sesionOpcional()) return;
+    const ids = [...d.renglones.map((r) => r.tagId), ...(d.extras?.reposicion ?? []).map((r) => r.tagAnteriorId)].filter((x): x is string => !!x);
+    const [x] = await anulacionesPendientes(this.m, this.privadaId, [...new Set(ids)], d.cuotaCasa ? casaId : null);
+    if (!x) return;
+    const deTag = x.tagId ? await this.m.findOneByOrFail(Tag, { id: x.tagId }) : null;
+    const clave = x.unidadId ? (await this.m.findOneByOrFail(Unidad, { id: x.unidadId })).clave : null;
+    throw new ErrorApi(409, 'ANULACION_PENDIENTE', `El ticket ${x.folio} tiene una anulación por autorizar. ${deTag ? `El TAG ${deTag.numero}` : `La casa ${clave}`} no se puede cobrar hasta que se resuelva.`, {
+      detalles: { solicitudId: x.solicitudId, ticketId: x.ticketId, folio: x.folio, ...(deTag ? { tagId: deTag.id, numero: deTag.numero } : { unidadId: x.unidadId, clave }) },
+    });
   }
 
   private async resolver(d: BorradorACobrar, real: boolean, llave?: string): Promise<Resuelto> {
@@ -431,6 +462,7 @@ export class CobroService {
       if (previo) throw new TicketYaCreado(previo.id);
     }
     const sustituido = d.sustituyeTicketId ? await this.verificarSustitucion(d.sustituyeTicketId, d, llave) : null;
+    await this.sinAnulacionPendiente(d, casaId);
     // Spec 041 (I1): los números del ticket que canceló la anulación del sustituido (o de su cadena) se usan otra vez. Al cobrar, la fila vieja
     // deja de ser la asignación actual antes de insertar la nueva; la vista previa no escribe y solo no los cuenta como duplicados.
     const reutiliza = new Set(sustituido

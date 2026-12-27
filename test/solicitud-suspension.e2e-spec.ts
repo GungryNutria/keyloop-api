@@ -129,7 +129,7 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
 
   it('AC-5: si el sugerido cambió mientras revisaba (se cobró otro mes), 409 SUGERIDO_CAMBIO con el nuevo', async () => {
     t2 = await x.mensual(x.e.ids.titulares.ana, '10000003', 1); // 2027-05
-    anulacionT2 = (await x.e.api('caja.norte').post(`${V}/tickets/${t2.id}/solicitar-anulacion`, { motivo: 'Cobro duplicado' })).body.solicitudId;
+    anulacionT2 = (await x.e.api('caja.norte').post(`${V}/tickets/${t2.id}/solicitar-anulacion`, { motivo: 'Cobro duplicado', devolucion: { montoCentavos: 0 } })).body.solicitudId;
     const r = await x.aprobar('super.norte', solAna, x.reembolso(36_000, 36_000, 'efectivo'));
     expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'SUGERIDO_CAMBIO', { sugeridoCentavos: 45_000, declaradoCentavos: 36_000 }]);
     expect(await x.reembolsos()).toEqual([]);
@@ -158,7 +158,7 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
   });
 
   it('AC-8: un ticket incluido en un reembolso no se anula: 409 TICKET_CON_REEMBOLSO al solicitar y al aprobar una anulación que ya estaba pendiente', async () => {
-    const pedir = await x.e.api('caja.norte').post(`${V}/tickets/${t1.id}/solicitar-anulacion`, { motivo: 'x' });
+    const pedir = await x.e.api('caja.norte').post(`${V}/tickets/${t1.id}/solicitar-anulacion`, { motivo: 'x', devolucion: { montoCentavos: 0 } });
     expect([pedir.status, pedir.body.codigo]).toEqual([409, 'TICKET_CON_REEMBOLSO']);
     // `reembolso` solo aplica a una suspensión
     const otroTipo = await x.aprobar('super.norte', anulacionT2, x.reembolso(1, 1, 'efectivo'));
@@ -185,7 +185,7 @@ describe('solicitud de suspensión con reembolso (spec 019, T-0 complementario: 
    */
   it('AC-8 (carrera): la anulación que esperaba el TAG ve el reembolso que se confirmó mientras tanto y responde 409 TICKET_CON_REEMBOLSO', async () => {
     const t = await x.mensual(x.e.ids.titulares.maria, '10000002', 6); // 2026-10..2027-03
-    const anulacion = (await x.e.api('caja.norte').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'Cobro duplicado' })).body.solicitudId as string;
+    const anulacion = (await x.e.api('caja.norte').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'Cobro duplicado', devolucion: { montoCentavos: 0 } })).body.solicitudId as string;
     expect(anulacion).toEqual(expect.any(String));
     const tx = new Client({ connectionString: x.e.base.urlAdmin });
     await tx.connect();

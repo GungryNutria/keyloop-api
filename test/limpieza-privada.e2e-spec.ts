@@ -12,7 +12,7 @@ const hayPsql = spawnSync(PSQL, ['--version']).status === 0;
 if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten las pruebas de scripts/limpieza-privada.sql');
 
 const BORRA = [
-  'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
+  'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
   'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'tickets', 'turnos', 'cierres_caja', 'gastos',
   'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'titulares', 'unidades', 'importaciones',
 ];
@@ -66,6 +66,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, motivo, solicitada_por, resuelta_por, resuelta_en, tag_id) VALUES (e, p, 'suspension', 'aprobada', 'x', caja, sup, now(), tag1) RETURNING id INTO sol;
       INSERT INTO reembolsos (empresa_id, privada_id, solicitud_id, tag_id, monto_centavos, sugerido_centavos, metodo, ticket_ids, desde_mes, hasta_mes, meses, solicitado_por, autorizo_por)
         VALUES (e, p, sol, tag1, 100, 100, 'efectivo', ARRAY[tik], '2026-02-01', '2026-02-01', 1, caja, sup);
+      INSERT INTO devoluciones_ticket (empresa_id, privada_id, ticket_id, tipo, ticket_nuevo_id, monto_centavos, metodo, solicitado_por, autorizo_por) VALUES (e, p, tik, 'sobrante', tik, 100, 'efectivo', caja, caja);
       INSERT INTO panel_personas (empresa_id, privada_id, titular_id, bloque, person_id) VALUES (e, p, tit, 0, 77);
       INSERT INTO cargas_panel (empresa_id, privada_id, generada_por, filas, tags, archivo) VALUES (e, p, caja, 1, 1, '\\x00') RETURNING id INTO car;
       INSERT INTO carga_panel_tags (empresa_id, privada_id, carga_id, tag_id, numero) VALUES (e, p, car, tag1, '10000777');

@@ -103,6 +103,19 @@ export class Ticket extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   sustituyeTicketId!: string | null;
 
+  /**
+   * Spec 043: lo que del total venía del ticket anulado al que sustituye (ya entró en su día); lo que entró con este es total − saldo. 0 en los demás.
+   */
+  @Column({ ...centavos, default: 0 })
+  saldoAplicadoCentavos!: number;
+
+  /**
+   * Spec 043: un anulado cuyo cobro sigue contando en su día (la devolución sale aparte, el día en que se entrega). Falso en los anulados de
+   * antes y en los pagos en línea, que se cuentan como si no se hubieran cobrado.
+   */
+  @Column({ type: 'boolean', default: false })
+  conservaCobro!: boolean;
+
   @Column('text')
   idempotencyKey!: string;
 
@@ -216,6 +229,13 @@ export class Solicitud extends Operativa {
   /** Solo en `suspension` (spec 019) de una casa: la unidad que se suspende al aprobar (la de un TAG va en `tagId`). */
   @Column({ type: 'uuid', nullable: true })
   unidadId!: string | null;
+
+  /** Solo en `anulacion` (spec 043): lo que pidió devolver quien la solicitó (0 = nada); nulo en las de antes y en un pago en línea. */
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumero })
+  devolucionCentavos!: number | null;
+
+  @Column({ type: 'text', nullable: true })
+  devolucionMetodo!: 'efectivo' | 'transferencia' | null;
 
   @Column({ type: 'uuid', nullable: true })
   resueltaPor!: string | null;
@@ -428,6 +448,37 @@ export class Reembolso extends Operativa {
 
   @Column('int')
   meses!: number;
+
+  @Column('uuid')
+  solicitadoPor!: string;
+
+  @Column('uuid')
+  autorizoPor!: string;
+}
+
+/**
+ * Spec 043: dinero que salió por un ticket anulado (`ticketId`): al autorizar la anulación (`anulacion`, con su solicitud) o al cobrar el
+ * que lo sustituye si costó menos (`sobrante`, con ese ticket). Cuenta en el corte del día de `creado_en`. Solo SELECT e INSERT.
+ */
+@Entity('devoluciones_ticket')
+export class DevolucionTicket extends Operativa {
+  @Column('uuid')
+  ticketId!: string;
+
+  @Column('text')
+  tipo!: 'anulacion' | 'sobrante';
+
+  @Column({ type: 'uuid', nullable: true })
+  solicitudId!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  ticketNuevoId!: string | null;
+
+  @Column(centavos)
+  montoCentavos!: number;
+
+  @Column('text')
+  metodo!: 'efectivo' | 'transferencia';
 
   @Column('uuid')
   solicitadoPor!: string;

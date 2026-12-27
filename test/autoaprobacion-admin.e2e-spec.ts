@@ -21,7 +21,7 @@ describe('aprobación automática del administrador (spec 035)', () => {
   };
   const mensual = (u: string, titular: string, numero: string, meses: number) =>
     cobrar(u, { titularId: titular, renglones: [{ tagId: tag(numero), esquema: 'mensual', meses }] }, 9_000 * meses);
-  const anular = (u: string, id: string, motivo = 'Error de captura') => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo });
+  const anular = (u: string, id: string, motivo = 'Error de captura') => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo, devolucion: { montoCentavos: 0 } });
   const suspender = (u: string, ruta: string, id: string, cuerpo: object = { motivo: 'Se muda' }) => e.api(u).post(`${V}/${ruta}/${id}/solicitar-suspension`, cuerpo);
   const aprobar = (u: string, id: string) => e.api(u).post(`${V}/solicitudes/${id}/aprobar`, {});
   const solicitud = async (id: string) =>

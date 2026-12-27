@@ -33,7 +33,7 @@ describe('anular un ticket que reactivó: TAG (spec 036 T3)', () => {
   const cobrar = (u: string, b: object, total: number) => e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', totalEsperadoCentavos: total, ...b }).set('Idempotency-Key', `anul-r-${++n}`);
   const reanudarTag = (numero: string, titularId: string, desde: string, meses: number, extra: object = {}) =>
     cobrar('caja.norte', { titularId, renglones: [{ tagId: tag(numero), esquema: 'mensual', desde, meses, reanudar: { motivo: 'Regresó' } }], ...extra }, meses * MES);
-  const anular = (u: string, id: string) => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro por error' });
+  const anular = (u: string, id: string) => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro por error', devolucion: { montoCentavos: 0 } });
   const bitacora = async (id: string, accion: string) => (await db.query('SELECT antes, despues, motivo FROM bitacora WHERE entidad_id = $1 AND accion = $2 ORDER BY id', [id, accion])).rows;
 
   it('anular lo regresa a suspendido: pagado hasta original y S0; la vista previa y la respuesta lo dicen; bitácora `suspender` con el folio', async () => {
@@ -154,7 +154,7 @@ describe('anular con una suspensión más nueva que el ticket (spec 036)', () =>
     expect(r.status).toBe(201);
     return r.body as { id: string; folio: number };
   };
-  const anular = (u: string, id: string) => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro por error' });
+  const anular = (u: string, id: string) => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'Cobro por error', devolucion: { montoCentavos: 0 } });
 
   it.each([['en el mismo mes', '2026-12'], ['meses después', '2027-03']])('el TAG se volvió a suspender %s: anular no pisa la suspensión nueva, solo regresa el pagado hasta de antes de cobrar', async (_, s1) => {
     await suspendido('2026-08-01', '2026-10-01');
@@ -223,7 +223,7 @@ describe('anular un ticket que reactivó: casa (spec 036 T3)', () => {
     const previa = await e.api('admin.demo').get(`${V}/tickets/${t.body.id}/regresos`);
     expect([previa.status, previa.body.regresoCasa]).toEqual([200, { unidadId: unidad, clave, pagadoHasta: '2026-08', suspendidoDesde: '2026-10' }]);
     expect(previa.body.regresos.map((r: { suspendidoDesde: string; pagadoHasta: string }) => [r.suspendidoDesde, r.pagadoHasta])).toEqual([['2026-10', '2026-08'], ['2026-10', '2026-08']]);
-    const r = await e.api('admin.demo').post(`${V}/tickets/${t.body.id}/solicitar-anulacion`, { motivo: 'Cobro por error' });
+    const r = await e.api('admin.demo').post(`${V}/tickets/${t.body.id}/solicitar-anulacion`, { motivo: 'Cobro por error', devolucion: { montoCentavos: 0 } });
     expect([r.status, r.body.estado, r.body.regresoCasa]).toEqual([201, 'aprobada', previa.body.regresoCasa]);
     expect([await casa(), await estadoTags()]).toEqual([{ p: '2026-08', s: '2026-10' }, [{ p: '2026-08', s: '2026-10' }, { p: '2026-08', s: '2026-10' }]]);
     const log = (await db.query("SELECT entidad, motivo FROM bitacora WHERE accion = 'suspender' AND (entidad_id = $1 OR entidad_id = ANY ($2)) ORDER BY id", [unidad, ids])).rows;
@@ -243,7 +243,7 @@ describe('anular un ticket que reactivó: casa (spec 036 T3)', () => {
     await db.query("UPDATE tags SET suspendido_desde = '2027-02-01' WHERE id = ANY ($1)", [ids]);
     const previa = await e.api('admin.demo').get(`${V}/tickets/${t.body.id}/regresos`);
     expect([previa.body.regresoCasa.suspendidoDesde, previa.body.regresoCasa.pagadoHasta]).toEqual([null, '2026-10']);
-    expect((await e.api('admin.demo').post(`${V}/tickets/${t.body.id}/solicitar-anulacion`, { motivo: 'x' })).status).toBe(201);
+    expect((await e.api('admin.demo').post(`${V}/tickets/${t.body.id}/solicitar-anulacion`, { motivo: 'x', devolucion: { montoCentavos: 0 } })).status).toBe(201);
     expect((await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p, to_char(suspendida_desde, 'YYYY-MM') AS s FROM unidades WHERE clave = $1", [clave])).rows[0]).toEqual({ p: '2026-10', s: '2027-02' });
     expect((await db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p, to_char(suspendido_desde, 'YYYY-MM') AS s FROM tags WHERE id = ANY ($1) ORDER BY numero", [ids])).rows).toEqual([{ p: '2026-10', s: '2027-02' }, { p: '2026-10', s: '2027-02' }]);
   });

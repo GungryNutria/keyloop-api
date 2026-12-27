@@ -7353,6 +7353,25 @@
           "reanuda"
         ]
       },
+      "AnulacionPorAutorizarDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          },
+          "ticketId": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "solicitudId",
+          "ticketId",
+          "folio"
+        ]
+      },
       "AvisoPropuestaDto": {
         "type": "object",
         "properties": {
@@ -7369,8 +7388,12 @@
               "SUSPENDIDO",
               "SIN_COBRO",
               "PENDIENTE_ACTIVAR",
-              "CUBIERTO_POR_CASA"
+              "CUBIERTO_POR_CASA",
+              "ANULACION_PENDIENTE"
             ]
+          },
+          "anulacion": {
+            "$ref": "#/components/schemas/AnulacionPorAutorizarDto"
           }
         },
         "required": [
@@ -7494,6 +7517,33 @@
           "reanuda"
         ]
       },
+      "CasaPorAutorizarDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          },
+          "ticketId": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "unidadId": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "solicitudId",
+          "ticketId",
+          "folio",
+          "unidadId",
+          "clave"
+        ]
+      },
       "PropuestaDto": {
         "type": "object",
         "properties": {
@@ -7517,6 +7567,9 @@
           },
           "cuotaCasa": {
             "$ref": "#/components/schemas/PropuestaCuotaCasaDto"
+          },
+          "casaPorAutorizar": {
+            "$ref": "#/components/schemas/CasaPorAutorizarDto"
           }
         },
         "required": [
@@ -8483,6 +8536,101 @@
           "puedeVerlo"
         ]
       },
+      "DevolucionTicketDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "montoCentavos",
+          "metodo",
+          "en"
+        ]
+      },
+      "PlazoDto": {
+        "type": "object",
+        "properties": {
+          "hasta": {
+            "type": "string",
+            "nullable": true
+          },
+          "vencido": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hasta",
+          "vencido"
+        ]
+      },
+      "AnulacionPendienteDto": {
+        "type": "object",
+        "properties": {
+          "solicitudId": {
+            "type": "string"
+          },
+          "solicitadaPor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "nombre": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "nombre"
+            ]
+          },
+          "motivo": {
+            "type": "string"
+          },
+          "devolucion": {
+            "type": "object",
+            "properties": {
+              "montoCentavos": {
+                "type": "number"
+              },
+              "metodo": {
+                "nullable": true,
+                "enum": [
+                  "efectivo",
+                  "transferencia"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "montoCentavos",
+              "metodo"
+            ]
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "solicitudId",
+          "solicitadaPor",
+          "motivo",
+          "devolucion",
+          "en"
+        ]
+      },
       "TagReutilizableDto": {
         "type": "object",
         "properties": {
@@ -8675,6 +8823,42 @@
               }
             ]
           },
+          "devolucion": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DevolucionTicketDto"
+              }
+            ]
+          },
+          "plazoAnular": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlazoDto"
+              }
+            ]
+          },
+          "plazoCobrarDeNuevo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlazoDto"
+              }
+            ]
+          },
+          "anulacionPendiente": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AnulacionPendienteDto"
+              }
+            ]
+          },
           "tagsReutilizables": {
             "type": "array",
             "items": {
@@ -8721,6 +8905,10 @@
           "anuladoAutorizoPor",
           "sustituyeA",
           "sustituidoPor",
+          "devolucion",
+          "plazoAnular",
+          "plazoCobrarDeNuevo",
+          "anulacionPendiente",
           "tagsReutilizables",
           "descuento",
           "cargoServicioCentavos"
@@ -8830,12 +9018,35 @@
           "resultados"
         ]
       },
+      "DevolucionDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          }
+        },
+        "required": [
+          "montoCentavos"
+        ]
+      },
       "SolicitarAnulacionDto": {
         "type": "object",
         "properties": {
           "motivo": {
             "type": "string",
             "maxLength": 300
+          },
+          "devolucion": {
+            "$ref": "#/components/schemas/DevolucionDto"
           }
         }
       },
@@ -9416,6 +9627,26 @@
           "hechaEn"
         ]
       },
+      "DevolucionVistaDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number"
+          },
+          "metodo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          }
+        },
+        "required": [
+          "montoCentavos",
+          "metodo"
+        ]
+      },
       "SolicitudDto": {
         "type": "object",
         "properties": {
@@ -9424,9 +9655,9 @@
           },
           "tipo": {
             "enum": [
+              "anulacion",
               "suspension",
               "activacion_reposicion",
-              "anulacion",
               "descuento_libre",
               "gasto_cancelacion",
               "cierre_ajuste"
@@ -9516,6 +9747,24 @@
               "$ref": "#/components/schemas/DevolucionEnLineaSolicitudDto"
             }
           },
+          "devolucionPedida": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DevolucionVistaDto"
+              }
+            ]
+          },
+          "devolucionAprobada": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DevolucionVistaDto"
+              }
+            ]
+          },
           "motivo": {
             "type": "string"
           },
@@ -9584,6 +9833,8 @@
           "suspension",
           "reembolso",
           "devolucionesEnLinea",
+          "devolucionPedida",
+          "devolucionAprobada",
           "motivo",
           "solicitadaPor",
           "resueltaPor",
@@ -9649,6 +9900,9 @@
           },
           "reembolso": {
             "$ref": "#/components/schemas/ReembolsoAprobarDto"
+          },
+          "devolucion": {
+            "$ref": "#/components/schemas/DevolucionDto"
           }
         }
       },
@@ -11172,6 +11426,30 @@
           "importeCentavos"
         ]
       },
+      "EnRevisionDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "ANULACION_PENDIENTE"
+            ]
+          },
+          "numero": {
+            "type": "string",
+            "nullable": true
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "motivo",
+          "numero",
+          "unidad"
+        ]
+      },
       "AdeudoResidenteDto": {
         "type": "object",
         "properties": {
@@ -11179,6 +11457,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConceptoAdeudoDto"
+            }
+          },
+          "enRevision": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnRevisionDto"
             }
           },
           "subtotalCentavos": {

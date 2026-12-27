@@ -17,7 +17,7 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     return r.body as { id: string; folio: number };
   };
   const maria = () => ({ titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }, { tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] });
-  const solicitar = (u: string, ticket: string, motivo?: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo });
+  const solicitar = (u: string, ticket: string, motivo?: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo, devolucion: { montoCentavos: 0 } });
   const aprobar = (u: string, id: string) => e.api(u).post(`${V}/solicitudes/${id}/aprobar`, {});
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
 
@@ -166,7 +166,7 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
   };
   const reponer = (titularId: string, anterior: string, nuevo: string, extra: object = {}, total = 15000) =>
     cobrar('caja.norte', { titularId, renglones: [], extras: { reposicion: [{ tagAnteriorId: anterior, numeroNuevo: nuevo }] }, ...extra }, total);
-  const solicitar = (ticket: string) => e.api('caja.norte').post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error' });
+  const solicitar = (ticket: string) => e.api('caja.norte').post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error', devolucion: { montoCentavos: 0 } });
   const aprobar = (id: string) => e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
   const por = (f: { tags: { numero: string }[] }, numero: string) => f.tags.find((t) => t.numero === numero) as Record<string, unknown>;
@@ -300,7 +300,7 @@ describe('anular el pago de un TAG que después se repuso (spec 038 D)', () => {
   };
   const pagar = (titularId: string, tagId: string, meses = 1) => cobrar({ titularId, renglones: [{ tagId, esquema: 'mensual', meses }] });
   const reponer = (titularId: string, anteriorId: string, nuevo: string) => cobrar({ titularId, renglones: [], extras: { reposicion: [{ tagAnteriorId: anteriorId, numeroNuevo: nuevo }] } });
-  const solicitar = (u: string, ticket: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error' });
+  const solicitar = (u: string, ticket: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error', devolucion: { montoCentavos: 0 } });
   const aprobar = (id: string) => e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
   const tags = async (titular: string) => ((await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body.tags as { numero: string; estadoAdmin: string; pagadoHasta: string | null }[])
     .map((t) => [t.numero, t.estadoAdmin, t.pagadoHasta]).sort();
