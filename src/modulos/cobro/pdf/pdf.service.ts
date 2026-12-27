@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
 import { ContextoSolicitud } from '../../../db/contexto-solicitud';
 import { celularVisible } from '../../../core/contacto';
-import { Bitacora, Calle, CicloEscolar, DatosFiscales, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../../db/entidades';
+import { Bitacora, Calle, CicloEscolar, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../../db/entidades';
 import { LogoService } from '../../configuracion/logo.service';
 import { TicketsService } from '../tickets.service';
 import { renderizar } from './renderizadores';
@@ -55,7 +55,8 @@ export class PdfService {
     ]);
     const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
     const calle = unidad ? await m.findOneBy(Calle, { id: unidad.calleId }) : null;
-    const fiscal = titular.tipo === 'proveedor' || ticket.ivaCentavos > 0 ? await m.findOneBy(DatosFiscales, { titularId: titular.id }) : null;
+    // Spec 044: los congelados en el ticket, nunca los de hoy: corregir un RFC no cambia una reimpresión (REQ-35).
+    const fiscal = ticket.datosFiscales as { rfc: string; razonSocial: string } | null;
     // El ciclo del renglón: el que guardó, o el que contiene su "Vigente hasta". Spec 028: solo de los que existían y
     // no estaban retirados al emitirse el ticket; así ni guardar otras fechas ni agregar un ciclo después cambia una reimpresión.
     const renglonCiclo = renglones.find((r) => r.tipo === 'ciclo');
@@ -96,6 +97,7 @@ export class PdfService {
       observaciones: t.observaciones,
       sustituyeFolio: t.sustituyeA?.folio ?? null,
       leyenda: t.entrega?.leyenda ?? null,
+      pideFactura: ticket.requiereFactura,
       saldo: t.sustituyeA ? { centavos: t.saldoAFavorCentavos ?? 0, cobradoCentavos: t.porCobrarCentavos ?? 0, sobrante: t.devolucionSobrante } : null,
       sustituidoPorFolio: t.sustituidoPor?.folio ?? null,
       devuelto: t.devolucion,

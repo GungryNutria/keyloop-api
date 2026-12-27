@@ -55,7 +55,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, origen, bloque_id) VALUES (e, p, '10000777', 'entregado', 'bloque', blo) ON CONFLICT (privada_id, numero) DO UPDATE SET estado = 'entregado';
       INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, meses_cubiertos, meses_cobrados, cantidad, precio_unitario_centavos, importe_centavos)
         VALUES (e, p, tik, tag1, 'mensual', 1, 1, 1, 9000, 9000);
-      INSERT INTO solicitudes_factura (empresa_id, privada_id, ticket_id, datos_fiscales, base_centavos, iva_centavos, total_centavos, estado, folio_fiscal) VALUES (e, p, tik, '{}', 9000, 0, 9000, 'emitida', 'FOLIO-DEMO');
+      INSERT INTO solicitudes_factura (empresa_id, privada_id, ticket_id, datos_fiscales, base_centavos, iva_centavos, total_centavos, estado, folio_fiscal) VALUES (e, p, tik, '{}', 9000, 0, 9000, 'hecha', 'FOLIO-DEMO');
       INSERT INTO historial_pagos_importado (empresa_id, privada_id, tag_id, mes, meses_pagados, importacion_id) VALUES (e, p, tag1, '2026-01-01', 1, imp);
       INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, usuario_id, idempotency_key) VALUES (e, p, 1, 100, 'Prueba', caja, 'g1') RETURNING id INTO gas;
       INSERT INTO series_folio (empresa_id, privada_id, serie, siguiente) VALUES (e, p, 'gasto', 2);

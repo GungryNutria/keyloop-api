@@ -11,12 +11,12 @@ import { puede } from '../../core/matriz';
 import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { Privada, Solicitud, SolicitudFactura, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { CUENTA, ENTRO, entroDe } from '../cierres/dinero-ticket';
 import { vistaTagsCubiertos } from '../unidades/casa';
 import { type DevolucionHecha, devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
-import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto, DevolucionTicketDto } from './cobro.dto';
+import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto, DevolucionTicketDto, FacturaTicketDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
@@ -116,6 +116,9 @@ export class TicketsService {
     // Los plazos y la anulación pendiente son de la caja; el PDF del residente (contexto de sistema) no los usa.
     const enPanel = this.contexto.sesionOpcional() !== undefined;
 
+    // Spec 044: el estado de la factura es de la caja; el PDF del residente no lo usa.
+    const factura = enPanel && t.requiereFactura ? await this.m.findOneBy(SolicitudFactura, { ticketId: t.id }) : null;
+
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
@@ -158,6 +161,8 @@ export class TicketsService {
       metodo: t.metodo,
       referencia: t.referencia,
       observaciones: t.observaciones,
+      requiereFactura: t.requiereFactura,
+      factura: factura && { id: factura.id, estado: factura.estado as FacturaTicketDto['estado'], datosFiscales: factura.datosFiscales as unknown as FacturaTicketDto['datosFiscales'], folioFiscal: factura.folioFiscal, motivo: factura.motivoRechazo },
       anuladoEn: t.anuladoEn?.toISOString() ?? null,
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
