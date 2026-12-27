@@ -33,7 +33,7 @@ describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', (
     e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte']);
     db = new Client({ connectionString: e.base.urlAdmin });
     await db.connect();
-    const alta = async (nombre: string) => (await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre })).body.id as string;
+    const alta = async (nombre: string) => (await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre, celular: '8710000299' })).body.id as string;
     [especial, otra] = [await alta('Visita De Los Caminos'), await alta('Quien Lo Tuvo')];
   });
   afterAll(async () => {
@@ -79,7 +79,7 @@ describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', (
   };
 
   const CAMINOS: [string, (numero: string) => Promise<string>, Record<Estado, string>][] = [
-    ['alta directa', (numero) => enCaja(e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Alta ${numero}`, tags: [{ numero }] })), EN_CAJA],
+    ['alta directa', (numero) => enCaja(e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Alta ${numero}`, celular: '8710000299', tags: [{ numero }] })), EN_CAJA],
     ['TAG a un titular', (numero) => enCaja(e.api('caja.norte').post(`${V}/titulares/${especial}/tags`, { numero })), EN_CAJA],
     ['alta con cobro', (numero) => ticket({ ...conMes(numero), alta: { titular: { tipo: 'proveedor', nombre: `Proveedor ${numero}`, celular: '8710000401', razonSocial: 'P SA' }, tags: [{ numero }] } }), EN_CAJA],
     ['TAG nuevo a quien ya existe', (numero) => ticket({ titularId: ana(), ...conMes(numero) }), EN_CAJA],
