@@ -6,11 +6,8 @@ import { ErrorApi } from '../../comun/error-api';
 import { disponibilidad, mensajeNoDisponible } from '../../core/inventario';
 import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
-<<<<<<< HEAD
 import { aceptaFactura, type DatosFiscalesCompletos, normalizarFiscales } from '../../core/datos-fiscales';
-=======
 import { type DatoObligatorio, obligatoriosDeAlta, PLACAS_MAX, placasDentroDelTope } from '../../core/obligatorios-alta';
->>>>>>> origin/main
 import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReconvertir } from '../../core/conversion';
 import { pagadoAlReanudar } from '../../core/suspendido';

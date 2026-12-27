@@ -19,7 +19,6 @@ export class TagNuevoDto {
 }
 
 /**
-<<<<<<< HEAD
  * Spec 044: los datos de la Constancia de Situación Fiscal, el uso de CFDI y el correo al que se manda la factura. Todos son obligatorios; lo que falte
  * o esté mal sale en 400 `VALIDACION`, con `campos[].codigo` `requerido`, `invalido`, `generico` (RFC) o `incompatible` (régimen con la persona, o uso
  * con el régimen). Las claves están en `GET /catalogos/fiscales`.
@@ -34,12 +33,11 @@ export class DatosFiscalesDto {
   @IsOptional() @IsString() @MaxLength(254) correo!: string;
 }
 
-=======
+/**
  * Obligatorios del alta (spec 040; también en `alta.titular` del cobro y su vista previa): nombre y `celular` en todos los tipos;
  * `unidadId` en residente; `puesto` en escolar, con `alumno` y `nivel` si es padre de familia o `escuela` si es docente; y
  * `dependenciaMotivo` en personal especial. Lo que falte sale en 400 `VALIDACION` con `campos[].codigo` `requerido`.
  */
->>>>>>> origin/main
 export class CrearTitularDto {
   @IsIn(['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial']) tipo!: TipoTitularDto;
   @IsString() @MaxLength(120) nombre!: string;
