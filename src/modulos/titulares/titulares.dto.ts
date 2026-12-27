@@ -141,7 +141,7 @@ export class CambiarEstadoTagDto {
    * `activar` solo sirve para un TAG que quedó PENDIENTE DE ACTIVAR de antes de la 003 (REQ-30). `reactivar` (spec 017, S-4):
    * un cancelado vuelve a activo con su pagado hasta (debe los meses que estuvo cancelado); no si lo repuso otro TAG (422
    * `TAG_REPUESTO_NO_REACTIVABLE`), si su alta se anuló (422 `TAG_ANULADO_NO_REACTIVABLE`) o si el titular está de baja (409
-   * `TITULAR_EN_BAJA`). `sacar` y `reintegrar` ya no existen (D-8): responden 400.
+   * `TITULAR_EN_BAJA`) ni si su número ya se entregó otra vez (409 `TAG_REASIGNADO`, spec 041). `sacar` y `reintegrar` ya no existen (D-8): responden 400.
    * `suspender` / `reanudar` (spec 019): el TAG deja de cobrarse desde el periodo en curso y sale de la carga; al reanudar se cobra
    * desde el periodo en curso, los meses suspendidos no se deben y el adeudo anterior a la suspensión se conserva (un prepago no se
    * recorre). Solo TAGs activos con cobro; un TAG que cubre su casa (privada por casa) se suspende en la casa: 422

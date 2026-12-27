@@ -117,7 +117,7 @@ export class UnidadesService {
     const ce = await contextoEstado(this.m, this.privadaId, this.config);
     const calle = await this.m.findOneByOrFail(Calle, { id: u.calleId });
     const titulares = await this.m.find(Titular, { where: { unidadId: id }, order: { nombre: 'ASC' } });
-    const tags = await this.m.find(Tag, { where: { unidadId: id }, order: { numero: 'ASC' } });
+    const tags = await this.m.find(Tag, { where: { unidadId: id, asignacionActual: true }, order: { numero: 'ASC' } });
     const idsVehiculo = tags.map((x) => x.vehiculoId).filter((x): x is string => !!x);
     const vehiculos = idsVehiculo.length ? await this.m.find(Vehiculo, { where: { id: In(idsVehiculo) } }) : [];
     const anulados = await altasAnuladas(this.m, tags);

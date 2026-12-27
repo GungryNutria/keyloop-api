@@ -12,6 +12,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { vistaTagsCubiertos } from '../unidades/casa';
+import { tagsReutilizables } from './tags-reutilizables';
 import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -145,6 +146,7 @@ export class TicketsService {
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
       sustituyeA: sustituido ? this.ligado(sustituido) : null,
       sustituidoPor: sustituto ? this.ligado(sustituto) : null,
+      tagsReutilizables: t.estado === 'anulado' && !sustituto ? await tagsReutilizables(this.m, t.privadaId, t.id, t.titularId) : [],
       cargoServicioCentavos: t.cargoServicioCentavos,
       // Spec 006: los TAGs con descuento siempre tienen renglón en el ticket, así que su número ya está leído.
       descuento: t.descuentoDetalle

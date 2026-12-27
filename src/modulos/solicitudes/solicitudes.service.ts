@@ -24,6 +24,7 @@ import { contextoEstado } from '../titulares/estado-tags';
 import {
   aplicarSuspensionCasa, bloquearSuspensionCasa, bloquearSuspensionTag, suspenderTag, type QuienSuspende, type SuspensionCasaBloqueada, type SuspensionTagBloqueada,
 } from '../titulares/suspension';
+import { motivoAnulacionTag } from '../cobro/tags-reutilizables';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from './autoaprobacion';
 import { consultaHistorial } from './historial';
@@ -865,7 +866,7 @@ export class SolicitudesService {
   private async aplicarAnulacion(sol: Solicitud, { ticket, cuota, casaId, pago, pasarela }: BloqueoAnulacion, { regresos, regresoCasa }: RegresosAnulacionDto): Promise<void> {
     const s = this.contexto.sesion();
     const mes = (x: string | null): string | null => (x ? normalizarMes(x) : null);
-    const motivoTag = `Se anuló el ticket ${ticket.folio}`;
+    const motivoTag = motivoAnulacionTag(ticket.folio);
     const quien = { usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId };
     const ahora = () => ({ actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     for (const r of regresos) {

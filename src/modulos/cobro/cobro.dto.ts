@@ -136,6 +136,7 @@ export class BorradorDto {
    * Spec 040: el ticket anulado, del mismo titular, al que sustituye este cobro. Solo liga los dos tickets: no cambia montos ni corte. Se
    * valida igual en la vista previa y en el ticket. Un anulado admite un solo sustituto (409 `TICKET_YA_SUSTITUIDO`; `detalles.sustituidoPor` dice cuál, salvo que
    * otra caja lo haya cobrado en ese mismo instante); si ese sustituto también se anuló, se manda el id del sustituto.
+   * Con la liga se puede volver a usar el número de `TicketDetalleDto.tagsReutilizables`, como TAG nuevo o como reposición (spec 041).
    */
   @IsOptional() @IsUUID() sustituyeTicketId?: string;
 }
@@ -446,6 +447,15 @@ export class TicketLigadoDto {
   puedeVerlo!: boolean;
 }
 
+/** Spec 041: un TAG que canceló la anulación y cuyo número se puede usar otra vez al cobrar de nuevo. */
+export class TagReutilizableDto {
+  tagId!: string;
+  numero!: string;
+  vehiculoId!: string | null;
+  /** Si era una reposición: el TAG al que reponía (el que hoy tiene ese número), para armarla otra vez. Nulo si era un TAG nuevo. */
+  repone!: { tagId: string; numero: string } | null;
+}
+
 export class TicketDetalleDto extends VistaPreviaDto {
   id!: string;
   folio!: number | null;
@@ -470,6 +480,11 @@ export class TicketDetalleDto extends VistaPreviaDto {
   sustituyeA!: TicketLigadoDto | null;
   /** Spec 040: el ticket que sustituye a este (vigente o también anulado); nulo si no tiene. Un anulado sin él se puede cobrar de nuevo. */
   sustituidoPor!: TicketLigadoDto | null;
+  /**
+   * Spec 041: los TAGs cuyo número se puede usar otra vez en el cobro que sustituya a este ticket (`sustituyeTicketId`); incluye los de los
+   * tickets que este sustituyó. Vacío si no está anulado o si ya tiene sustituto.
+   */
+  tagsReutilizables!: TagReutilizableDto[];
   descuento!: DescuentoTicketDto | null;
   /**
    * Spec 025: el cargo por servicio en línea de un ticket `en_linea` pagado por SPEI ($6.00 con IVA incluido); 0 en los demás. No es un
