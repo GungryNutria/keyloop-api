@@ -33,6 +33,7 @@ export const NOTA_GRAFICA_GASTO = 'Porcentaje de cada día sobre el gasto del me
 export const NOTA_GASTO_DIARIO = 'No incluye los gastos cancelados.';
 export const NOTA_INGRESOS = 'Cada ticket cuenta lo que entró ese día. Lo que venía de un ticket anulado no se suma otra vez.';
 /** Misma frase que la pantalla: el cargo por servicio en línea no está en el total del día. */
+export const NOTA_IVA = 'IVA de los tickets vigentes con factura; puede no coincidir con lo que entró ese día.';
 export const notaCargoServicio = (monto: string): string => `Aparte se cobraron ${monto} de cargo por servicio en línea; no es ingreso de la privada.`;
 export const NOTA_REEMBOLSOS = 'Solo el efectivo resta del esperado en caja. La devolución a la tarjeta no sale aquí.';
 export const NOTA_AJUSTES = 'Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Las devoluciones van en Devoluciones del día.';
@@ -386,7 +387,11 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
     ingresos: {
       filas: r.ingresosDelDia.tickets.map((t) => [String(t.folio), t.hora, t.titularNombre || RAYA, `${textoMeses(t)}${notaDeTicket(t)}`, t.ticketCentavos === 0 ? 'Sin cobro' : ETIQUETA_METODO[t.metodo], dinero(t.totalCentavos)]),
       total: [`Total del día · ${r.ingresosDelDia.tickets.length} ${r.ingresosDelDia.tickets.length === 1 ? 'ticket' : 'tickets'}`, dinero(r.ingresosDelDia.totalCentavos)],
-      nota: (r.resultados.dia.cargoServicio?.centavos ?? 0) > 0 ? `${NOTA_INGRESOS} ${notaCargoServicio(dinero(r.resultados.dia.cargoServicio?.centavos ?? 0))}` : NOTA_INGRESOS,
+      nota: [
+        NOTA_INGRESOS,
+        ...((r.resultados.dia.cargoServicio?.centavos ?? 0) > 0 ? [notaCargoServicio(dinero(r.resultados.dia.cargoServicio?.centavos ?? 0))] : []),
+        ...(r.resultados.dia.ivaIncluido ? [NOTA_IVA] : []),
+      ].join(' '),
     },
     reembolsos: r.reembolsosDelDia.map((x) => [
       x.hora,

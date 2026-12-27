@@ -90,7 +90,7 @@ export async function cargoServicioPorDia(m: EntityManager, privadaId: string, t
 }
 
 /**
- * Spec 044: el IVA de los tickets con factura vigentes por día local. Ya va dentro de `ingresosPorDia`: es informativo. Un anulado no cuenta aunque
+ * Spec 044: el IVA de los tickets con factura vigentes por día local. Es informativo y puede no coincidir con lo que entró ese día. Un anulado no cuenta aunque
  * conserve su cobro: su factura se cancela, y si se cobró de nuevo con factura, ese IVA es el del ticket que lo sustituye. Solo los días con IVA.
  */
 export async function ivaPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {

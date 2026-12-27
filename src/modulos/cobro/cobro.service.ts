@@ -526,8 +526,9 @@ export class CobroService {
     }
 
     // Spec 044: los datos fiscales de este momento (el titular ya está bloqueado). Con factura, completos o 422 antes de tomar folio; un proveedor los
-    // lleva en su ticket aunque no la pida (su RFC se imprime), así que también se congelan.
-    const guardados = d.requiereFactura || tipoTitular === 'proveedor' ? d.alta?.titular ? d.alta.titular.datosFiscales : await this.titulares.fiscalesDe(titularId as string) : null;
+    // lleva en su ticket aunque no la pida (su RFC se imprime), así que también se congelan. Al cobrar se leen los guardados, ya limpios, también los
+    // del titular que acaba de dar de alta este ticket; en la vista previa del alta no hay titular y solo sirven para calcular.
+    const guardados = d.requiereFactura || tipoTitular === 'proveedor' ? titularId ? await this.titulares.fiscalesDe(titularId) : d.alta?.titular?.datosFiscales : null;
     const factura = d.requiereFactura ? datosParaFacturar(tipoTitular, guardados, ctx.tarifa.ivaBp) : null;
     const fiscales = factura ?? (guardados ? { rfc: guardados.rfc, razonSocial: guardados.razonSocial } : null);
 

@@ -70,7 +70,8 @@ export class TablaResultadosDto {
    */
   cargoServicio?: CargoServicioResultadoDto;
   /**
-   * Spec 044: el IVA de los tickets con factura del periodo (vigentes). Informativo: ya está dentro de los ingresos y del `granTotal`. Solo aparece si hubo
+   * Spec 044: el IVA de los tickets vigentes con factura emitidos en el periodo. Informativo: no se suma, y puede no coincidir con lo que entró (un ticket
+   * pagado con el saldo de un anulado lleva su IVA completo aunque ese día entrara menos; un anulado que conserva su cobro no lo lleva). Solo aparece si hubo
    * en el año (YTD), y entonces en los 3 periodos.
    */
   ivaIncluido?: CargoServicioResultadoDto;
