@@ -98,7 +98,7 @@ describe('ticket que sustituye a uno anulado (spec 040, parte B)', () => {
     expect(forma(await enviar('caja.norte', porta('maria'), randomUUID()))).toEqual([404, 'NO_ENCONTRADO', undefined]);
     expect(forma(await enviar('caja.norte', porta('maria'), vigente.id))).toEqual([422, 'TICKET_NO_SUSTITUIBLE', { folio: vigente.folio, estado: 'vigente' }]);
     expect(forma(await enviar('caja.norte', porta('ana'), anulado.id))).toEqual([422, 'TITULARES_DISTINTOS', { folio: anulado.folio, titularId: e.ids.titulares.maria }]);
-    const nuevo = { alta: { titular: { tipo: 'personal_especial', nombre: 'Persona Demo', celular: '8710000177' }, tags: [] }, renglones: [], extras: { portaTag: 1 } };
+    const nuevo = { alta: { titular: { tipo: 'personal_especial', nombre: 'Persona Demo', celular: '8710000177', dependenciaMotivo: 'Vigilancia Demo' }, tags: [] }, renglones: [], extras: { portaTag: 1 } };
     expect(forma(await enviar('caja.norte', nuevo, anulado.id))).toEqual([400, 'VALIDACION', ['sustituyeTicketId']]);
     expect(forma(await e.api('caja.norte').post(`${V}/tickets`, { ...(await cuerpo('caja.norte', porta('maria'))), sustituyeTicketId: 'x' }).set('Idempotency-Key', 'sus-x'))).toEqual([400, 'VALIDACION', ['sustituyeTicketId']]);
     // La vista previa recibe la liga y da los mismos rechazos; con una válida, la misma cuenta que sin ella.
