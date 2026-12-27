@@ -40,6 +40,7 @@ export interface AutorResidente {
 /** Datos que se pueden completar y a qué tipos de titular aplican (REQ-126; el correo, a todos). */
 const COMPLETABLES: Record<keyof CompletarTitularDto, TipoTitularDto[] | null> = {
   celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], puesto: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
+  dependenciaMotivo: ['personal_especial'],
 };
 
 const TELEFONO_DE_10 = 'Escriba un teléfono de 10 dígitos';

@@ -63,6 +63,8 @@ export class CompletarTitularDto {
   @IsOptional() @IsString() puesto?: string | null;
   @IsOptional() @IsString() @MaxLength(120) alumno?: string | null;
   @IsOptional() @IsString() nivel?: string | null;
+  /** Spec 040 (A10): solo en personal especial. */
+  @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string | null;
 }
 
 export class CompletarVehiculoDto {
