@@ -147,7 +147,7 @@ describe('spec 019: fila "− Reembolsos" y reembolsos en efectivo en caja', () 
     { fecha: FECHA, metodo: 'transferencia' as const, centavos: 90_000 },
   ];
   const delDia = [
-    { id: 'r1', en: '2026-12-14T22:10:00.000Z', hora: '16:10', concepto: 'Suspensión del TAG 10000001', titularNombre: 'María', autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: 'efectivo' as const, montoCentavos: 120_000, ticketFolios: [1301, 1342] },
+    { id: 'r1', tipo: 'suspension' as const, en: '2026-12-14T22:10:00.000Z', hora: '16:10', concepto: 'Suspensión del TAG 10000001', titularNombre: 'María', autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: 'efectivo' as const, montoCentavos: 120_000, ticketFolios: [1301, 1342], ticketFecha: null },
   ];
   const base = entradaF1();
   const conCaja = base.efectivoEnCaja ? { ...base.efectivoEnCaja, reembolsosEfectivoCentavos: 120_000 } : null;
@@ -204,10 +204,10 @@ describe('spec 019: fila "− Reembolsos" y reembolsos en efectivo en caja', () 
       ],
     });
     expect(imp.resultados.total[2]).toBe(dinero(E.dia.efectivo + E.dia.tarjeta + E.dia.transferencia - E.dia.gastos - 210_000));
-    expect(imp.caja.filas?.map((f) => f.etiqueta).slice(0, 5)).toEqual(['Saldo inicial', '+ Efectivo cobrado', '– Gastos en efectivo', '– Reembolsos en efectivo', '– Retiro al banco']);
+    expect(imp.caja.filas?.map((f) => f.etiqueta).slice(0, 5)).toEqual(['Saldo inicial', '+ Efectivo cobrado', '– Gastos en efectivo', '– Devoluciones en efectivo', '– Retiro al banco']);
     expect(imp.caja.filas?.[3].valor).toBe('$1,200.00');
     // discriminante: sin reembolsos en efectivo no hay línea
-    expect(reporteImprimible(armarReporte(base), meta).caja.filas?.map((f) => f.etiqueta)).not.toContain('– Reembolsos en efectivo');
+    expect(reporteImprimible(armarReporte(base), meta).caja.filas?.map((f) => f.etiqueta)).not.toContain('– Devoluciones en efectivo');
   });
 });
 
@@ -299,13 +299,13 @@ describe('armarReporte: reporte completo (spec 037)', () => {
     const v = armarReporte({
       ...base,
       ticketsDelDia: [
-        { folio: 9, hora: '10:00', titularId: 'a', titularNombre: 'Persona Ficticia', rangos: [{ desde: '2026-12', hasta: '2026-12' }, { desde: '2026-12', hasta: '2027-03' }], conceptos: ['reposicion', 'nuevo_tag'], metodo: 'tarjeta', totalCentavos: 100 },
-        { folio: 3, hora: '09:00', titularId: 'b', titularNombre: 'Otra Persona', rangos: [], conceptos: ['porta_tag'], metodo: 'efectivo', totalCentavos: 50 },
+        { folio: 9, hora: '10:00', titularId: 'a', titularNombre: 'Persona Ficticia', rangos: [{ desde: '2026-12', hasta: '2026-12' }, { desde: '2026-12', hasta: '2027-03' }], conceptos: ['reposicion', 'nuevo_tag'], metodo: 'tarjeta', totalCentavos: 100, ticketCentavos: 100, saldoAplicadoCentavos: 0, sustituyeFolio: null, anulado: false },
+        { folio: 3, hora: '09:00', titularId: 'b', titularNombre: 'Otra Persona', rangos: [], conceptos: ['porta_tag'], metodo: 'efectivo', totalCentavos: 50, ticketCentavos: 50, saldoAplicadoCentavos: 0, sustituyeFolio: null, anulado: false },
       ],
     });
     expect(v.ingresosDelDia.tickets).toEqual([
-      { folio: 3, hora: '09:00', titularNombre: 'Otra Persona', periodos: [], conceptos: ['porta_tag'], metodo: 'efectivo', totalCentavos: 50 },
-      { folio: 9, hora: '10:00', titularNombre: 'Persona Ficticia', periodos: [{ desde: '2026-12', hasta: '2027-03' }], conceptos: ['nuevo_tag', 'reposicion'], metodo: 'tarjeta', totalCentavos: 100 },
+      { folio: 3, hora: '09:00', titularNombre: 'Otra Persona', periodos: [], conceptos: ['porta_tag'], metodo: 'efectivo', totalCentavos: 50, ticketCentavos: 50, saldoAplicadoCentavos: 0, sustituyeFolio: null, anulado: false },
+      { folio: 9, hora: '10:00', titularNombre: 'Persona Ficticia', periodos: [{ desde: '2026-12', hasta: '2027-03' }], conceptos: ['nuevo_tag', 'reposicion'], metodo: 'tarjeta', totalCentavos: 100, ticketCentavos: 100, saldoAplicadoCentavos: 0, sustituyeFolio: null, anulado: false },
     ]);
     expect(v.ingresosDelDia.totalCentavos).toBe(150);
   });
@@ -387,7 +387,7 @@ describe('reporteImprimible: reporte completo (spec 037)', () => {
           { tipo: 'ticket_anulado', folio: 1204, fechaOperacion: '2026-12-02', fechaAjuste: '2026-12-14', horaAjuste: '10:12', anteriorCentavos: 87_500, nuevoCentavos: 0, diferenciaCentavos: -87_500, motivo: 'Cobro doble.', instante: '2026-12-14T16:12:00.000000' },
           { tipo: 'saldo_ajustado', folio: null, fechaOperacion: '2026-12-09', fechaAjuste: '2026-12-10', horaAjuste: '08:31', anteriorCentavos: 100, nuevoCentavos: 5_100, diferenciaCentavos: 5_000, motivo: null, instante: '2026-12-10T14:31:00.000000' },
         ],
-        reembolsosDelDia: [{ id: 'r', en: '2026-12-14T20:10:00.000Z', hora: '14:10', concepto: 'Suspensión de la casa NOR-A-101', titularNombre: null, autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: 'transferencia', montoCentavos: 43_750, ticketFolios: [10, 12] }],
+        reembolsosDelDia: [{ id: 'r', tipo: 'suspension', en: '2026-12-14T20:10:00.000Z', hora: '14:10', concepto: 'Suspensión de la casa NOR-A-101', titularNombre: null, autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: 'transferencia', montoCentavos: 43_750, ticketFolios: [10, 12], ticketFecha: null }],
       }),
       META,
     );
@@ -424,7 +424,7 @@ describe('notas del PDF que dicen lo mismo que la pantalla (spec 037)', () => {
   it('sin pagos en línea ni cargo: la nota de productividad no trae el reparto y la de ingresos es solo la de siempre', () => {
     const imp = reporteImprimible(armarReporte(entradaF1()), META);
     expect(imp.productividad.nota).not.toContain('Ese día hubo');
-    expect(imp.ingresos.nota).toBe('Los tickets anulados no salen aquí; están en Ajustes y cancelaciones.');
+    expect(imp.ingresos.nota).toBe('Cada ticket cuenta lo que entró ese día. Lo que venía de un ticket anulado no se suma otra vez.');
   });
 
   it('con pagos en línea: la nota dice cuántos tickets fueron en caja y cuántos en línea (texto de la web)', () => {
@@ -443,7 +443,7 @@ describe('notas del PDF que dicen lo mismo que la pantalla (spec 037)', () => {
   it('con cargo por servicio del día mayor que 0: la frase va bajo Ingresos del día con el monto; con 0 o sin dato, no sale', () => {
     const e = entradaPesada();
     const con = reporteImprimible(armarReporte({ ...e, cargoServicioPorDia: [{ fecha: e.fecha, centavos: 4500 }] }), META);
-    expect(con.ingresos.nota).toBe(`Los tickets anulados no salen aquí; están en Ajustes y cancelaciones. ${CARGO}`);
+    expect(con.ingresos.nota).toBe(`Cada ticket cuenta lo que entró ese día. Lo que venía de un ticket anulado no se suma otra vez. ${CARGO}`);
     for (const cargoServicioPorDia of [undefined, [], [{ fecha: e.fecha, centavos: 0 }], [{ fecha: '2026-12-01', centavos: 900 }]]) {
       const sin = reporteImprimible(armarReporte({ ...e, cargoServicioPorDia }), META);
       expect(sin.ingresos.nota).not.toContain('Aparte se cobraron');
@@ -451,6 +451,6 @@ describe('notas del PDF que dicen lo mismo que la pantalla (spec 037)', () => {
   });
 
   it('la nota de Ajustes dice «hasta el día del reporte» y manda los reembolsos a su bloque', () => {
-    expect(NOTA_AJUSTES).toBe('Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Los reembolsos van en Reembolsos del día.');
+    expect(NOTA_AJUSTES).toBe('Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Las devoluciones van en Devoluciones del día.');
   });
 });

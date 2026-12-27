@@ -49,7 +49,7 @@ const CASOS: [string, EntradaReporte][] = [
   ],
 ];
 
-const TITULOS = /^(Resultados: ingresos, gastos y neto|Forma de pago|Efectivo en caja.*|Productividad del día|Productividad hora por hora|Recaudación por día y forma de pago · .*|Recaudación diaria MTD · .*|Gasto diario del mes · .*|Gastos YTD por mes · .*|Ingresos del día|Gastos del día|Reembolsos del día|Ajustes y cancelaciones del mes · .*)( \(continúa\))?$/;
+const TITULOS = /^(Resultados: ingresos, gastos y neto|Forma de pago|Efectivo en caja.*|Productividad del día|Productividad hora por hora|Recaudación por día y forma de pago · .*|Recaudación diaria MTD · .*|Gasto diario del mes · .*|Gastos YTD por mes · .*|Ingresos del día|Gastos del día|Devoluciones del día|Ajustes y cancelaciones del mes · .*)( \(continúa\))?$/;
 const ENCABEZADOS = new Set(['Método', 'Ingresos', 'Gastos', 'Neto', 'DÍA', 'MTD', 'YTD', 'Efectivo', 'Tarjeta', 'Transferencia', 'En línea', 'Total del día', '% del mes', 'Mes', 'Gasto', '% del año', 'Folio', 'Hora', 'Concepto', 'Autorizó', 'Registró', 'Estado', 'Monto', 'Monto', '%', 'Clientes', 'Tickets', 'Cobrado', 'Día', 'Titular', 'Meses', 'Forma de pago', 'Importe', 'Aprobó', 'Método', 'Operación', 'Tipo', 'Motivo', 'Diferencia']);
 const esPie = (texto: string) => texto.startsWith('Reporte de cierre · ') || /^Página \d+ de \d+$/.test(texto);
 const contenido = (p: PaginaPdf) => p.lineas.filter((l) => !esPie(l.texto));

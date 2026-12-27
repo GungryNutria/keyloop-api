@@ -8,7 +8,7 @@ import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
-import { movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
+import { dineroRetenidoDelDia, movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
 import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
 import { renderizarReporte } from './pdf/renderizador';
@@ -53,6 +53,7 @@ export class ReportesService {
     const delDia = await gastosDelDia(this.m, privadaId, tz, dia);
     const reembolsos = await reembolsosPorDia(this.m, privadaId, tz, ytdDesde, dia);
     const reembolsosHoy = await reembolsosDelDia(this.m, privadaId, tz, dia);
+    const retenido = await dineroRetenidoDelDia(this.m, privadaId, tz, dia);
     const cargos = await cargoServicioPorDia(this.m, privadaId, tz, ytdDesde, dia);
     const cierre = await this.m.findOneBy(CierreCaja, { privadaId, fecha: dia });
 
@@ -72,6 +73,7 @@ export class ReportesService {
       efectivoEnCaja: cierre ? await this.efectivoEnCaja(cierre, privadaId, tz) : null,
       reembolsosPorDia: reembolsos,
       reembolsosDelDia: reembolsosDto(reembolsosHoy),
+      dineroRetenido: retenido,
       cargoServicioPorDia: cargos,
     });
   }

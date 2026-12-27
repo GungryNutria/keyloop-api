@@ -2,7 +2,7 @@ import PDFDocument from 'pdfkit';
 import { columnas as dibujarColumnas, columnasDiarias, COLOR_METODO, GRIS, muestra, pastel as dibujarPastel, TINTA } from './graficas';
 import { paginar, type Colocado, type Elemento, type Pagina } from './paginacion';
 import {
-  NOTA_AJUSTES, NOTA_GASTO_DIARIO, NOTA_GRAFICA_GASTO, NOTA_GRAFICA_RECAUDACION, NOTA_REDONDEO, NOTA_REEMBOLSOS, SIN_AJUSTES, SIN_COBROS_MES, SIN_GASTOS_MES, SIN_TICKETS,
+  NOTA_AJUSTES, NOTA_GASTO_DIARIO, NOTA_GRAFICA_GASTO, NOTA_GRAFICA_RECAUDACION, NOTA_REDONDEO, NOTA_REEMBOLSOS, NOTA_RETENIDO, SIN_AJUSTES, SIN_COBROS_MES, SIN_GASTOS_MES, SIN_TICKETS,
   type PastelImprimible, type ReporteImprimible,
 } from './reporte-imprimible';
 
@@ -267,7 +267,7 @@ function medirResultados(doc: Doc, r: ReporteImprimible): BloquePdf {
     // Spec 019: la fila "– Reembolsos" (solo Neto; raya corta: Helvetica estándar no trae el signo menos) y su desglose por método en gris, antes del Total.
     ...(r.resultados.reembolsos
       ? [
-          { celdas: ['– Reembolsos', ...r.resultados.reembolsos.celdas] },
+          { celdas: ['– Devoluciones', ...r.resultados.reembolsos.celdas] },
           ...r.resultados.reembolsos.metodos.map((m) => ({ celdas: [`  ${m.metodo}`, ...m.celdas], estilo: 'gris' as const })),
         ]
       : []),
@@ -515,7 +515,19 @@ function medirReembolsos(doc: Doc, r: ReporteImprimible): BloquePdf[] {
     ['Hora', 'Concepto', 'Aprobó', 'Tickets', 'Método', 'Monto'],
     r.reembolsos.map((celdas) => ({ celdas })),
   );
-  return [bloqueTabla(doc, 'N6', 'Reembolsos del día', t, NOTA_REEMBOLSOS, false)];
+  return [bloqueTabla(doc, 'N6', 'Devoluciones del día', t, NOTA_REEMBOLSOS, false)];
+}
+
+/** N8 (spec 043): dinero de tickets anulados que se usó o se perdió ese día; informativo, sin total. Sin ninguno el bloque no sale. */
+function medirRetenido(doc: Doc, r: ReporteImprimible): BloquePdf[] {
+  if (r.retenido.length === 0) return [];
+  const t = medirTabla(
+    doc,
+    [{ ancho: 60, align: 'left' }, { ancho: 170, align: 'left' }, { ancho: 90, align: 'right' }, { ancho: 90, align: 'right' }, { ancho: ANCHO_UTIL - 410, align: 'left', lineas: 2 }],
+    ['Ticket', 'Cobrado', 'Devuelto', 'Se quedó', 'Qué pasó'],
+    r.retenido.map((celdas) => ({ celdas })),
+  );
+  return [bloqueTabla(doc, 'N8', 'Dinero que se quedó de tickets anulados', t, NOTA_RETENIDO, false)];
 }
 
 /** Tope de líneas del Motivo: 300 caracteres caben en 6 líneas con texto normal; 12 cubre hasta el peor caso (todo en mayúsculas anchas). */
@@ -622,7 +634,7 @@ export function bloquesDelReporte(doc: Doc, r: ReporteImprimible): BloquePdf[] {
   return [
     medirEncabezado(doc, r), medirResultados(doc, r), medirFormaDePago(doc, r), medirDelDia(doc, r),
     medirHoras(doc, r), medirGraficaRecaudacion(doc, r), medirRecaudacion(doc, r), medirGastoDiario(doc, r), medirGastosYtd(doc, r),
-    medirIngresos(doc, r), medirGastosDia(doc, r), ...medirReembolsos(doc, r), medirAjustes(doc, r),
+    medirIngresos(doc, r), medirGastosDia(doc, r), ...medirReembolsos(doc, r), ...medirRetenido(doc, r), medirAjustes(doc, r),
   ];
 }
 
