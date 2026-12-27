@@ -129,7 +129,7 @@ export function entradaF1(opciones: { cerrado?: boolean; fecha?: string } = {}):
   const delDia = tickets.filter((t) => t.local.startsWith(fecha));
   const ticketsDelDia = delDia.map((t) => ({
     folio: t.folio, hora: t.local.slice(11, 16), titularId: `titular-${t.titular}`, titularNombre: `Titular Reporte ${t.titular}`, rangos: [], conceptos: [] as ('nuevo_tag' | 'porta_tag' | 'reposicion')[],
-    metodo: t.metodo, totalCentavos: t.centavos,
+    metodo: t.metodo, totalCentavos: t.centavos, ticketCentavos: t.centavos, saldoAplicadoCentavos: 0, sustituyeFolio: null, anulado: false,
   }));
   const c = ESPERADO_F1.caja;
   return {

@@ -6,7 +6,7 @@ import { unirPeriodos, type PeriodoMeses } from '../../core/periodos-meses';
 import { formaDePago, gastoYtdPorMes, horasDeTickets, porcentajeDecimas, productividadPorHora, tablaConTotales } from '../../core/reporte-cierre';
 import type { Metodo } from '../../core/tipos';
 import type { PersonaDto } from '../solicitudes/solicitudes.dto';
-import type { ReembolsoDelDiaDto } from '../cierres/cierres.dto';
+import type { DineroRetenidoDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
 import type { AjusteReporteDto, EfectivoEnCajaDto, FormaDePagoPeriodoDto, GastoDelDiaDto, ReporteCierreDto, TablaResultadosDto, TicketDelDiaDto } from './reportes.dto';
 
 /**
@@ -14,7 +14,7 @@ import type { AjusteReporteDto, EfectivoEnCajaDto, FormaDePagoPeriodoDto, GastoD
  * (D-3), una sola vez. MTD y YTD son de calendario (D-4); las 3 tablas y los 3 pasteles llevan las mismas filas (`metodos`, D-10).
  */
 /**
- * Spec 037 (R-3): un ticket vigente del día como lo lee `ticketsDelDia`. De esta MISMA lista salen «Ingresos del día», la tabla por hora y
+ * Spec 037 (R-3): un ticket del día (vigente, o anulado que conserva su cobro: spec 043) como lo lee `ticketsDelDia`. De esta MISMA lista salen «Ingresos del día», la tabla por hora y
  * los clientes atendidos (T-0 §4: así no pueden descuadrarse entre sí). `rangos` son los meses de cada renglón, sin unir.
  */
 export interface TicketDelDiaCrudo {
@@ -26,7 +26,12 @@ export interface TicketDelDiaCrudo {
   rangos: readonly PeriodoMeses[];
   conceptos: TicketDelDiaDto['conceptos'];
   metodo: Metodo;
+  /** Lo que entró ese día (spec 043). */
   totalCentavos: Centavos;
+  ticketCentavos: Centavos;
+  saldoAplicadoCentavos: Centavos;
+  sustituyeFolio: number | null;
+  anulado: boolean;
 }
 
 /** Spec 037 (R-5): un ajuste con su instante (ISO 8601) para ordenar por fecha y hora del ajuste, incluso dentro del mismo minuto. */
@@ -54,6 +59,8 @@ export interface EntradaReporte {
   reembolsosPorDia?: readonly { fecha: Fecha; metodo: MetodoReembolsoReporte; centavos: Centavos }[];
   /** Spec 019: los reembolsos del día, para la sección "Reembolsos del día". */
   reembolsosDelDia?: readonly ReembolsoDelDiaDto[];
+  /** Spec 043: el dinero de tickets anulados que se usó o se perdió ese día (ausente si no hubo). */
+  dineroRetenido?: readonly DineroRetenidoDto[];
   /** Spec 025: el cargo por servicio en línea por día local, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
   cargoServicioPorDia?: readonly { fecha: Fecha; centavos: Centavos }[];
 }
@@ -129,7 +136,8 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const prod = productividadPorHora(delDia.horas, delDia.clientesAtendidos);
   const ticketsOrdenados: TicketDelDiaDto[] = [...e.ticketsDelDia]
     .sort((a, b) => a.folio - b.folio)
-    .map((t) => ({ folio: t.folio, hora: t.hora, titularNombre: t.titularNombre, periodos: unirPeriodos(t.rangos), conceptos: CONCEPTOS.filter((c) => t.conceptos.includes(c)), metodo: t.metodo, totalCentavos: t.totalCentavos }));
+    .map((t) => ({ folio: t.folio, hora: t.hora, titularNombre: t.titularNombre, periodos: unirPeriodos(t.rangos), conceptos: CONCEPTOS.filter((c) => t.conceptos.includes(c)), metodo: t.metodo, totalCentavos: t.totalCentavos,
+      ticketCentavos: t.ticketCentavos, saldoAplicadoCentavos: t.saldoAplicadoCentavos, sustituyeFolio: t.sustituyeFolio, anulado: t.anulado }));
   const gastoPorFecha = new Map<Fecha, Centavos>();
   for (const g of e.gastosPorDia) gastoPorFecha.set(g.fecha, (gastoPorFecha.get(g.fecha) ?? 0) + g.centavos);
   const gastoDias = Array.from({ length: Number(e.fecha.slice(8, 10)) }, (_, i) => {
@@ -208,6 +216,7 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
       totalCentavos: e.gastosDelDia.reduce((s, g) => s + (g.estado === 'registrado' ? g.montoCentavos : 0), 0),
     },
     reembolsosDelDia: [...(e.reembolsosDelDia ?? [])],
+    dineroRetenido: [...(e.dineroRetenido ?? [])],
     ingresosDelDia: { tickets: ticketsOrdenados, totalCentavos: ticketsOrdenados.reduce((s, t) => s + t.totalCentavos, 0) },
     gastoDiario: { dias: gastoDias.map((d) => ({ ...d, porcentajeDecimas: porcentaje(d.centavos, totalGastoMes) })), totalCentavos: totalGastoMes },
     ajustes: [...e.ajustes]

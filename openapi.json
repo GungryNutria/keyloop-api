@@ -11763,6 +11763,14 @@
           "id": {
             "type": "string"
           },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "anulacion",
+              "sobrante",
+              "suspension"
+            ]
+          },
           "en": {
             "type": "string"
           },
@@ -11794,10 +11802,15 @@
             "items": {
               "type": "number"
             }
+          },
+          "ticketFecha": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "id",
+          "tipo",
           "en",
           "hora",
           "concepto",
@@ -11805,7 +11818,85 @@
           "autorizoPor",
           "metodo",
           "montoCentavos",
-          "ticketFolios"
+          "ticketFolios",
+          "ticketFecha"
+        ]
+      },
+      "TicketConSaldoDto": {
+        "type": "object",
+        "properties": {
+          "folio": {
+            "type": "number"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "tarjeta",
+              "efectivo",
+              "transferencia",
+              "en_linea"
+            ]
+          },
+          "entroCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "saldoCentavos": {
+            "type": "number"
+          },
+          "sustituyeFolio": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "folio",
+          "metodo",
+          "entroCentavos",
+          "totalCentavos",
+          "saldoCentavos",
+          "sustituyeFolio"
+        ]
+      },
+      "DineroRetenidoDto": {
+        "type": "object",
+        "properties": {
+          "folio": {
+            "type": "number"
+          },
+          "cobradoEl": {
+            "type": "string"
+          },
+          "cobradoCentavos": {
+            "type": "number"
+          },
+          "devueltoCentavos": {
+            "type": "number"
+          },
+          "quedoCentavos": {
+            "type": "number"
+          },
+          "destino": {
+            "type": "string",
+            "enum": [
+              "usado",
+              "perdido"
+            ]
+          },
+          "folioNuevo": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "folio",
+          "cobradoEl",
+          "cobradoCentavos",
+          "devueltoCentavos",
+          "quedoCentavos",
+          "destino",
+          "folioNuevo"
         ]
       },
       "AjusteAplicadoDto": {
@@ -12015,6 +12106,18 @@
           "ticketsEfectivo": {
             "type": "number"
           },
+          "ticketsConSaldo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketConSaldoDto"
+            }
+          },
+          "dineroRetenido": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DineroRetenidoDto"
+            }
+          },
           "gastosRegistrados": {
             "type": "number"
           },
@@ -12076,6 +12179,8 @@
           "reembolsos",
           "esperadoCentavos",
           "ticketsEfectivo",
+          "ticketsConSaldo",
+          "dineroRetenido",
           "gastosRegistrados",
           "gastosCancelados",
           "cierre",
@@ -12719,6 +12824,19 @@
           },
           "totalCentavos": {
             "type": "number"
+          },
+          "ticketCentavos": {
+            "type": "number"
+          },
+          "saldoAplicadoCentavos": {
+            "type": "number"
+          },
+          "sustituyeFolio": {
+            "type": "number",
+            "nullable": true
+          },
+          "anulado": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -12728,7 +12846,11 @@
           "periodos",
           "conceptos",
           "metodo",
-          "totalCentavos"
+          "totalCentavos",
+          "ticketCentavos",
+          "saldoAplicadoCentavos",
+          "sustituyeFolio",
+          "anulado"
         ]
       },
       "IngresosDelDiaDto": {
@@ -12921,6 +13043,12 @@
               "$ref": "#/components/schemas/ReembolsoDelDiaDto"
             }
           },
+          "dineroRetenido": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DineroRetenidoDto"
+            }
+          },
           "ingresosDelDia": {
             "$ref": "#/components/schemas/IngresosDelDiaDto"
           },
@@ -12953,6 +13081,7 @@
           "gastosYtdPorMes",
           "gastosDelDia",
           "reembolsosDelDia",
+          "dineroRetenido",
           "ingresosDelDia",
           "gastoDiario",
           "ajustes"

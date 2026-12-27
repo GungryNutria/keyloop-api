@@ -47,6 +47,8 @@ export function ticketsSinteticos(n: number, folio0: number, desdeHora: number, 
     const enLinea = i >= n;
     const [h, m] = enLinea ? extraLinea[i - n] : [desdeHora + Math.floor(r() * (hastaHora - desdeHora + 1)), Math.floor(r() * 60)];
     const rangos = rangosPosibles[Math.floor(r() * rangosPosibles.length)];
+    const metodo: TicketDelDiaCrudo['metodo'] = enLinea ? 'en_linea' : METODOS[Math.floor(r() * 3)];
+    const monto = MONTOS[Math.floor(r() * MONTOS.length)];
     lista.push({
       folio: 0,
       hora: hhmm(h, m),
@@ -55,8 +57,8 @@ export function ticketsSinteticos(n: number, folio0: number, desdeHora: number, 
       titularNombre: nombreFicticio(i % Math.max(1, Math.floor(n * 0.8))),
       rangos,
       conceptos: rangos.length === 0 ? [i % 2 ? 'porta_tag' : 'nuevo_tag'] : i % 9 === 0 ? ['nuevo_tag'] : [],
-      metodo: enLinea ? 'en_linea' : METODOS[Math.floor(r() * 3)],
-      totalCentavos: MONTOS[Math.floor(r() * MONTOS.length)],
+      metodo,
+      totalCentavos: monto, ticketCentavos: monto, saldoAplicadoCentavos: 0, sustituyeFolio: null, anulado: false,
     });
   }
   lista.sort((a, b) => a.hora.localeCompare(b.hora));
@@ -71,8 +73,8 @@ const aIngresos = (fecha: string, tickets: readonly TicketDelDiaCrudo[]) =>
   });
 
 const reembolsoEjemplo = (i: number): ReembolsoDelDiaDto => ({
-  id: `r${i}`, en: '2026-12-31T20:10:00.000Z', hora: hhmm(14, 10 + i), concepto: `Suspensión del TAG 1000${i}`, titularNombre: nombreFicticio(30 + i),
-  autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: i % 2 ? 'transferencia' : 'efectivo', montoCentavos: 43_750 * (i + 1), ticketFolios: i === 0 ? [2385] : [2386, 2390],
+  id: `r${i}`, tipo: 'suspension', en: '2026-12-31T20:10:00.000Z', hora: hhmm(14, 10 + i), concepto: `Suspensión del TAG 1000${i}`, titularNombre: nombreFicticio(30 + i),
+  autorizoPor: { id: 's', nombre: 'super.norte' }, metodo: i % 2 ? 'transferencia' : 'efectivo', montoCentavos: 43_750 * (i + 1), ticketFolios: i === 0 ? [2385] : [2386, 2390], ticketFecha: null,
 });
 
 /** Día vacío: 1 de diciembre sin cobros, gastos ni cierre. */

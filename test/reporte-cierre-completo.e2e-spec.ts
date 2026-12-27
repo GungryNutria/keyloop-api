@@ -223,7 +223,7 @@ describe('reporte de cierre completo (spec 037)', () => {
     expect(lineas).toContain('Saldo del corte');
     expect(lineas.some((t) => t.startsWith('Hecho este día. Prueba de anulación'))).toBe(true);
     expect(lineas.indexOf('Recaudación por día y forma de pago · dic 2026')).toBeLessThan(lineas.indexOf('Recaudación diaria MTD · dic 2026'));
-    expect(lineas.some((t) => t.startsWith('Reembolsos del día'))).toBe(false);
+    expect(lineas.some((t) => t.startsWith('Devoluciones del día'))).toBe(false);
     // 4 cobros en caja de 9 a 23 → 15 horas, y 4 tickets ÷ 15 = 0.3.
     expect(lineas).toContain('15');
     const todo = paginas.map((p) => p.texto).join(' ').replace(/\s+/g, ' ');

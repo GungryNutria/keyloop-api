@@ -29,7 +29,7 @@ const lineas = (ps: PaginaPdf[]) => ps.flatMap((p) => p.lineas.map((l) => l.text
 
 const ORDEN = [
   'Resultados: ingresos, gastos y neto', 'Forma de pago', 'Productividad del día', 'Productividad hora por hora', 'Recaudación por día y forma de pago · dic 2026',
-  'Recaudación diaria MTD · dic 2026', 'Gasto diario del mes · dic 2026', 'Gastos YTD por mes · 2026', 'Ingresos del día', 'Gastos del día', 'Reembolsos del día',
+  'Recaudación diaria MTD · dic 2026', 'Gasto diario del mes · dic 2026', 'Gastos YTD por mes · 2026', 'Ingresos del día', 'Gastos del día', 'Devoluciones del día',
   'Ajustes y cancelaciones del mes · dic 2026',
 ];
 
@@ -39,14 +39,14 @@ describe('PDF del reporte completo (spec 037)', () => {
     const l = lineas(ps);
     expect(l.filter((t) => t === 'Sin tickets este día.')).toHaveLength(2); // productividad hora por hora e ingresos
     for (const t of ['Sin cobros en el mes.', 'Sin gastos en el mes.', 'Sin gastos registrados este día.', 'Sin ajustes ni cancelaciones en el mes.']) expect([t, l.includes(t)]).toEqual([t, true]);
-    expect(l.some((t) => t.startsWith('Reembolsos del día'))).toBe(false);
+    expect(l.some((t) => t.startsWith('Devoluciones del día'))).toBe(false);
     expect(l.some((t) => t.endsWith('…'))).toBe(false);
   });
 
-  it('día normal: hay Reembolsos del día (R-6) y el ajuste hecho el día del reporte lo dice con texto', async () => {
+  it('día normal: hay Devoluciones del día (R-6) y el ajuste hecho el día del reporte lo dice con texto', async () => {
     const ps = await generar('normal', entradaNormal());
     const l = lineas(ps);
-    expect(l).toContain('Reembolsos del día');
+    expect(l).toContain('Devoluciones del día');
     expect(l).toContain('Solo el efectivo resta del esperado en caja. La devolución a la tarjeta no sale aquí.');
     expect(l.some((t) => t.startsWith('Hecho este día. Aparecieron $50.00'))).toBe(true);
     expect(l).toContain('Total del día · 17 tickets');
@@ -71,7 +71,7 @@ describe('PDF del reporte completo (spec 037)', () => {
       const faltan = e.ticketsDelDia.map((t) => String(t.folio)).filter((f) => !l.has(f));
       expect(faltan).toEqual([]);
       expect(l.has('Total del día · 203 tickets')).toBe(true);
-      expect(l.has('Los tickets anulados no salen aquí; están en Ajustes y cancelaciones.')).toBe(true);
+      expect(l.has('Cada ticket cuenta lo que entró ese día. Lo que venía de un ticket anulado no se suma otra vez.')).toBe(true);
     });
 
     it('el motivo de 300 caracteres sale completo, sin «…», y tabla y gráficas no desbordan', () => {
@@ -122,7 +122,7 @@ describe('PDF del reporte completo (spec 037)', () => {
     expect(normal).not.toContain('Ese día hubo');
     expect(normal).not.toContain('Aparte se cobraron');
     expect(texto(await generar('vacio', entradaVacia()))).not.toContain('Ese día hubo');
-    expect(sin).toContain('hasta el día del reporte. Los reembolsos van en Reembolsos del día.');
+    expect(sin).toContain('hasta el día del reporte. Las devoluciones van en Devoluciones del día.');
   });
 
   it('el rótulo girado más largo cabe: `arribaNecesario` crece con textos como $1,234,567.89 y respeta el mínimo', () => {
