@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateBy, ValidateNested } from 'class-validator';
+import { letrasSinFuente } from '../../comun/fuente-pdf';
 import { MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
 import { METODOS_CAJA } from '../../core/metodos-pago';
 import { DATO_PRIVADA } from '../../core/textos-firma';
@@ -36,13 +37,14 @@ const publicidadValida = (v: unknown): boolean =>
 export const TextoPublicitario = () =>
   ValidateBy({ name: 'textoPublicitario', validator: { validate: publicidadValida, defaultMessage: () => `textoPublicitario admite hasta ${RENGLONES_PUBLICIDAD} renglones de ${CARACTERES_PUBLICIDAD} caracteres, solo letras, números y signos del alfabeto latino (sin emojis ni símbolos como €)` } });
 
-/** Spec 045: vacío (lo borra) o un texto que no pueda cambiar el formato del documento donde se pone. */
+/** Spec 045: vacío (lo borra) o un texto que no pueda cambiar el formato del documento donde se pone, con letras que el PDF pueda escribir. */
+const datoValido = (v: string): boolean => v === '' || (DATO_PRIVADA.test(v) && letrasSinFuente(v).length === 0);
 const DatoPrivada = () =>
   ValidateBy({
     name: 'datoPrivada',
     constraints: [],
-    validator: { validate: (v: unknown) => v === null || (typeof v === 'string' && (v.trim() === '' || DATO_PRIVADA.test(v.trim()))) },
-  }, { context: { mensaje: 'Empieza con una letra y usa solo letras, números y signos comunes, hasta 120.' } });
+    validator: { validate: (v: unknown) => v === null || (typeof v === 'string' && datoValido(v.trim().normalize('NFC'))) },
+  }, { context: { mensaje: 'Empieza con una letra y usa solo letras del español, números y signos comunes, hasta 120.' } });
 
 const DIA_FUERA_DE_RANGO = { context: { mensaje: 'El día de inicio del periodo va del 1 al 28.' } };
 const DIAS_PARA_PAGAR_FUERA_DE_RANGO = { context: { mensaje: MENSAJE_DIAS_PARA_PAGAR } };
