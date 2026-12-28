@@ -7,12 +7,15 @@ export const LADO_FOTO = 2_000;
 /** Las cámaras de 48 MP pasan; una imagen que dice medir más (bomba de descompresión) no se decodifica. */
 const MAX_PIXELES = 50_000_000;
 /**
- * Un JPEG progresivo o un PNG entrelazado no se puede reducir mientras se lee: ocupa la imagen entera (medido: 107 MB con 16 MP y 202 MB con 48 MP,
- * contra 62 MB de una de 48 MP normal). Con 16 MP, tres subidas tumban la API de 384 MB aunque se conviertan de uno en uno; con 8 MP
- * quedan a 51 MB del límite. Las cámaras no los generan y los que reducen las aplicaciones de mensajes rondan 2 MP. Más grandes que esto se rechazan; `perf/memoria-fotos.ts` mide el máximo que se acepta.
+ * Un JPEG normal se reduce mientras se lee; lo demás ocupa mucho más y por eso tiene su tope y se convierte de uno en uno, entre todas las subidas:
+ * - un JPEG progresivo o un PNG entrelazado ocupa la imagen entera (202 MB con 48 MP). Con 16 MP, tres subidas tumbaban la API de 384 MB. Las cámaras no
+ *   los generan y lo que reducen las aplicaciones de mensajes ronda 2 MP;
+ * - un PNG o un WebP de 48 MP ocupa unos 130 MB: tres a la vez, 408.
+ * `perf/memoria-fotos.ts` mide siempre el máximo que se acepta.
  */
 export const MAX_PIXELES_PROGRESIVA = 4_000_000;
-let progresivas: Promise<unknown> = Promise.resolve();
+export const MAX_PIXELES_PNG_WEBP = 24_000_000;
+let pesadas: Promise<unknown> = Promise.resolve();
 const FORMATOS = ['jpeg', 'png', 'webp'];
 /** Carta, en puntos, con un margen de media pulgada. */
 const [CORTO, LARGO, MARGEN] = [612, 792, 36];
@@ -29,10 +32,10 @@ export async function prepararFoto(original: Buffer): Promise<FotoLista | null> 
     const imagen = sharp(original, { limitInputPixels: MAX_PIXELES, sequentialRead: true });
     const { format, isProgressive, width, height } = await imagen.metadata();
     if (!FORMATOS.includes(format ?? '')) return null;
-    if (!isProgressive) return await convertir(imagen);
-    if (width * height > MAX_PIXELES_PROGRESIVA) return null;
-    const turno = progresivas.then(() => convertir(imagen));
-    progresivas = turno.catch(() => undefined);
+    if (format === 'jpeg' && !isProgressive) return await convertir(imagen);
+    if (width * height > (isProgressive ? MAX_PIXELES_PROGRESIVA : MAX_PIXELES_PNG_WEBP)) return null;
+    const turno = pesadas.then(() => convertir(imagen));
+    pesadas = turno.catch(() => undefined);
     return await turno;
   } catch {
     return null;
