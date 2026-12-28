@@ -10432,6 +10432,107 @@
           "accion"
         ]
       },
+      "DatosTitularDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true
+          },
+          "claveExterna": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "nombre",
+          "celular",
+          "razonSocial",
+          "claveExterna"
+        ]
+      },
+      "TitularQueCambiaDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string"
+          },
+          "fila": {
+            "type": "number"
+          },
+          "reconocidoPor": {
+            "type": "string",
+            "enum": [
+              "clave",
+              "tag"
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "nullable": true
+          },
+          "otraPersona": {
+            "type": "boolean"
+          },
+          "campos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "nombre",
+                "celular",
+                "razonSocial",
+                "claveExterna"
+              ]
+            }
+          },
+          "antes": {
+            "$ref": "#/components/schemas/DatosTitularDto"
+          },
+          "despues": {
+            "$ref": "#/components/schemas/DatosTitularDto"
+          }
+        },
+        "required": [
+          "titularId",
+          "fila",
+          "reconocidoPor",
+          "tag",
+          "otraPersona",
+          "campos",
+          "antes",
+          "despues"
+        ]
+      },
+      "TitularesQueCambianDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number"
+          },
+          "otraPersona": {
+            "type": "number"
+          },
+          "lista": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitularQueCambiaDto"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "otraPersona",
+          "lista"
+        ]
+      },
       "RangoMesesDto": {
         "type": "object",
         "properties": {
@@ -10609,6 +10710,9 @@
           },
           "titularesNuevos": {
             "type": "number"
+          },
+          "titularesQueCambian": {
+            "$ref": "#/components/schemas/TitularesQueCambianDto"
           },
           "diferenciasEstatus": {
             "type": "object",

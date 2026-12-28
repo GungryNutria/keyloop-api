@@ -4,6 +4,7 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { avisoOtraPersona, type CampoTitular, camposQueCambian, type DatosTitular, pareceOtraPersona } from '../../core/cambios-titular';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { coincideEstatusExcel, estadoCobranza, estadoParaTotales, suspension } from '../../core/estado-cobranza';
 import { CONSERVAR, MotivoOmision, PlanHistorial, planearHistorial, rangoHistorial, validarHistorial } from '../../core/historial-pagos';
@@ -104,6 +105,10 @@ export interface ConteosResumen extends Conteos {
   /** TAGs con cobros en Keyloop que no cambian su pagado hasta ni su estado (REQ-128); también cuentan en `sinCambios`. */
   conservados: number;
 }
+/** Una persona que ya existe y cambiaría al confirmar (spec 046). `otraPersona`: se le reconoció por el TAG y el nombre es otro. */
+export interface TitularQueCambia {
+  titularId: string; fila: number; reconocidoPor: 'clave' | 'tag'; tag: string | null; otraPersona: boolean; campos: CampoTitular[]; antes: DatosTitular; despues: DatosTitular;
+}
 export interface Resumen {
   conteos: ConteosResumen;
   porHoja: Record<string, Conteos>;
@@ -117,6 +122,8 @@ export interface Resumen {
   diferenciasEstatus: { porTag: number; totales: { excel: Record<string, number>; keyloop: Record<string, number> } };
   /** Titulares agrupados por clave, para que se revise (plan.md §Importación). */
   titularesNuevos: number;
+  /** Spec 046: las personas que ya existen y a las que se les cambiarían los datos; ausente en las importaciones anteriores a la 046. */
+  titularesQueCambian: { total: number; otraPersona: number; lista: TitularQueCambia[] };
   /** Solo si el archivo trae la hoja Historial (spec 015). */
   historial?: ResumenHistorial;
 }
@@ -263,6 +270,7 @@ export class ImportacionService {
     const noNormalizadas: Resumen['noNormalizadas'] = [];
     const clavesVistas = new Set<string>();
     const titularesUsados = new Set<string>();
+    const queCambian: TitularQueCambia[] = [];
     const unidadesNuevas = new Map<string, PlanUnidad>();
     const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo que tendrá y titular de Keyloop
     for (const f of por('Titulares')) {
@@ -327,12 +335,19 @@ export class ImportacionService {
       }
       // Identidad: clave, y si no existe en Keyloop, el titular dueño de sus TAGs.
       let previo = titularesDb.get(claveExterna);
+      let porTag: string | null = null; // el TAG por el que se le reconoció
       if (!previo && errores.length === antes) {
         const duenos = new Set((numerosPorClave.get(claveExterna) ?? []).map((n) => (tagsDb.get(n) as Tag).titularId));
         if (duenos.size > 1) falla(f, 'clave_externa', 'Sus TAGs están en varios titulares del sistema: revisa la agrupación.');
-        else if (duenos.size === 1) previo = titularPorId.get([...duenos][0]);
+        else if (duenos.size === 1) {
+          previo = titularPorId.get([...duenos][0]);
+          porTag = (numerosPorClave.get(claveExterna) as string[])[0];
+        }
       }
       if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en el sistema.`);
+      // Spec 046: hoy solo avisa y la fila se importa. Si se decide no dejarla importar, basta cambiar `avisa` por `falla`.
+      const otraPersona = previo !== undefined && errores.length === antes && pareceOtraPersona(porTag !== null, previo.nombre, v.nombre);
+      if (otraPersona) avisa(f, 'nombre', avisoOtraPersona(porTag as string, (previo as Titular).nombre, v.nombre.trim()));
       if (errores.length > antes) { contar(f.hoja, 'conError'); continue; }
       if (previo) titularesUsados.add(previo.id);
       // El tipo de un titular que ya existe no cambia al importar: la conversión (spec 005) lleva motivo y se hace en su ficha.
@@ -364,6 +379,10 @@ export class ImportacionService {
           && previo.conFactura === fila.conFactura && previo.escuela === (fila.escuela ?? previo.escuela) && previo.puesto === (fila.puesto ?? previo.puesto) && previo.alumno === final.alumno
           && previo.nivel === (fila.nivel ?? previo.nivel) && previo.dependenciaMotivo === (fila.dependenciaMotivo ?? previo.dependenciaMotivo) && previo.comentarios === (fila.comentarios ?? previo.comentarios);
         fila.accion = igual ? 'sinCambios' : 'actualizada';
+        const datosAntes: DatosTitular = { nombre: previo.nombre, celular: celularVisible(previo.celular), razonSocial: previo.razonSocial, claveExterna: previo.claveExterna };
+        const datosDespues: DatosTitular = { nombre: fila.nombre, celular: final.celular, razonSocial: final.razonSocial, claveExterna };
+        const campos = camposQueCambian(datosAntes, datosDespues);
+        if (campos.length > 0) queCambian.push({ titularId: previo.id, fila: f.fila, reconocidoPor: porTag ? 'tag' : 'clave', tag: porTag, otraPersona, campos, antes: datosAntes, despues: datosDespues });
       }
       cuenta(f, fila.accion);
       titularesValidos.set(claveExterna, { tipo: previo?.tipo ?? tipo, existenteId: previo?.id ?? null });
@@ -535,6 +554,7 @@ export class ImportacionService {
       conteos, porHoja, errores, advertencias: advertenciasValidas, unidadesNuevas: plan.unidades.map((u) => u.clave), noNormalizadas, tags: resumenTags,
       diferenciasEstatus: { porTag: resumenTags.filter((t) => t.diferencia).length, totales: { excel: totalesExcel, keyloop: totalesKeyloop } },
       titularesNuevos: plan.titulares.filter((t) => t.accion === 'nueva').length,
+      titularesQueCambian: { total: queCambian.length, otraPersona: queCambian.filter((t) => t.otraPersona).length, lista: queCambian },
       ...(historial ? { historial } : {}),
     };
     return { resumen, plan };
