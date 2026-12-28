@@ -11,12 +11,16 @@ describe('cambios de un titular al importar (spec 046)', () => {
     expect(camposQueCambian(ana, { ...ana, casa: 'UNO-16', correo: 'a@ejemplo.test', conFactura: false, comentarios: 'x' })).toEqual({ campos: ['casa', 'correo'], otrosDatos: ['conFactura', 'comentarios'] });
   });
 
+  it('la dirección se escribe igual con o sin edificio', () => {
+    expect([domicilio('Calle Uno', 'B', '204'), domicilio('Calle Uno', null, 'Z99'), domicilio('Calle Uno', '', 'Z99')]).toEqual(['Calle Uno, B, 204', 'Calle Uno, Z99', 'Calle Uno, Z99']);
+  });
+
   it('la advertencia: por el TAG, por una clave con el TAG de otra persona, con casa nueva y de baja', () => {
     const x: PosibleOtraPersona = { actual: 'Ana Prueba', enBaja: false, nuevo: 'Importada Nueve', casaNueva: null, clave: 'X-9', tag: '10000003', tagAjeno: null };
     expect(avisoOtraPersona(x)).toBe('El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve.');
-    expect(avisoOtraPersona({ ...x, casaNueva: domicilio('Calle Uno', null, '15'), enBaja: true })).toBe('El TAG 10000003 es de Ana Prueba, que está dada de baja. Al importar, esa persona pasará a llamarse Importada Nueve y a vivir en Calle Uno 15.');
+    expect(avisoOtraPersona({ ...x, casaNueva: domicilio('Calle Uno', null, '15'), enBaja: true })).toBe('El TAG 10000003 es de Ana Prueba, que está dada de baja. Al importar, esa persona pasará a llamarse Importada Nueve y a vivir en Calle Uno, 15.');
     const ajeno: PosibleOtraPersona = { ...x, clave: 'J-1', actual: 'José Muestra', tag: null, tagAjeno: { numero: '10000003', dueno: 'Ana Prueba' }, casaNueva: domicilio('Calle Uno', 'Torre B', '204') };
-    expect(avisoOtraPersona(ajeno)).toBe('La clave J-1 es de José Muestra y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Importada Nueve y a vivir en Calle Uno, Torre B 204.');
+    expect(avisoOtraPersona(ajeno)).toBe('La clave J-1 es de José Muestra y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Importada Nueve y a vivir en Calle Uno, Torre B, 204.');
     expect(avisoOtraPersona({ ...ajeno, enBaja: true, casaNueva: null })).toBe('La clave J-1 es de José Muestra, que está dada de baja, y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Importada Nueve.');
   });
 
