@@ -110,6 +110,7 @@ export default async function globalSetup(): Promise<void> {
   await c.connect();
   await c.query('DROP DATABASE IF EXISTS keyloop_plantilla');
   await c.query('DROP DATABASE IF EXISTS keyloop_test');
+  await c.query('DROP ROLE IF EXISTS keyloop_acceso'); // lo crea una migración, con keyloop_owner
   await c.query('DROP ROLE IF EXISTS keyloop_app');
   await c.query('DROP ROLE IF EXISTS keyloop_owner');
   await c.query("CREATE ROLE keyloop_owner LOGIN PASSWORD 'owner' CREATEROLE");

@@ -49,6 +49,8 @@ jobs:
       - run: npm ci
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-actual.xlsx
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 1.76 --historial 1.51
+      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/cambiado-actual.xlsx --cambiado
+      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/cambiado-tope.xlsx --catalogo 1.76 --historial 1.51 --cambiado
       - run: docker build -f perf/Dockerfile -t keyloop-api-perf .
       - name: La imagen de producción lleva los textos que se firman (spec 045)
         run: |
@@ -78,6 +80,7 @@ jobs:
           docker run --rm --network keyloop-perf --env-file "$RUNNER_TEMP/api.env" keyloop-api-perf sh -c "node dist/migrar.js && node dist/sembrar-f1.js"
           # Una copia por límite: cada corrida importa sobre la base recién sembrada.
           for libro in actual tope; do for mb in 384 320; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_${libro}_$mb TEMPLATE keyloop OWNER keyloop_owner"; done; done
+          for libro in actual tope; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_cambiado_$libro TEMPLATE keyloop OWNER keyloop_owner"; done
           for caso in progresivas png firmas; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_$caso TEMPLATE keyloop OWNER keyloop_owner"; done
 
       - name: Importar con cada límite
@@ -102,6 +105,30 @@ jobs:
               if [ "$mb" = 384 ] && [ "$bien" != 0 ]; then falla=1; fi
               docker rm -f "kl-api-$mb"
             done
+          done
+          exit "$falla"
+
+      - name: Importar otra vez con nombres y casas cambiados (spec 046)
+        run: |
+          echo '| Importar, confirmar y volver a importar | Resultado de la segunda | Pico tras la primera | Pico final (384 MB) |' >> "$GITHUB_STEP_SUMMARY"
+          echo '|---|---|---|---|' >> "$GITHUB_STEP_SUMMARY"
+          falla=0
+          for libro in actual tope; do
+            docker run -d --name kl-api-otra --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
+              -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_cambiado_$libro" keyloop-api-perf
+            for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
+            resultado='no pasa'; primera=0
+            if BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "perf/importacion-$libro.xlsx"; then
+              primera=$(docker exec kl-api-otra cat /sys/fs/cgroup/memory.peak)
+              if BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "perf/cambiado-$libro.xlsx" > salida.txt 2>&1; then resultado="pasa: $(tail -1 salida.txt)"; fi
+              cat salida.txt
+            fi
+            pico=$(docker exec kl-api-otra cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+            docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}} salida={{.State.ExitCode}}' kl-api-otra
+            docker logs --tail 5 kl-api-otra
+            echo "| $libro | $resultado | $((primera / 1048576)) MB | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$resultado" != 'no pasa' ] || falla=1
+            docker rm -f kl-api-otra
           done
           exit "$falla"
 
