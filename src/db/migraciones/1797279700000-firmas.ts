@@ -3,9 +3,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 /**
  * Firma del aviso de privacidad y de los reglamentos (spec 045, G3a y G3b). Los textos viven en el código (`src/legal`), no en la base.
  * - `privadas`: los cuatro datos que el texto toma de cada una; nulos hasta capturarlos. `copiar_configuracion` no los copia.
- * - `firmas_impresiones`: qué texto se imprimió para firmar en papel, con los datos que llevaba. De solo inserción.
- * - `firmas_titular`: la evidencia de cada firma, de solo inserción (trigger, también para el dueño). En pantalla lleva el trazo y lo impreso; en papel,
- *   la impresión. Una por titular, documento y versión; en papel, una foto que salió mal se corrige con otra que dice a cuál reemplaza.
+ * - `firmas_impresiones`: qué texto se imprimió para firmar en papel, con los datos que llevaba (los de la privada y los de la persona). De solo inserción.
+ * - `firmas_titular`: la evidencia de cada firma, de solo inserción (trigger, también para el dueño). Siempre lleva lo impreso; en pantalla, el trazo, y en
+ *   papel, la impresión. Una por titular, documento y versión; en papel, una foto que salió mal se corrige con otra que dice a cuál reemplaza.
  * - `documentos_titular` recibe los firmados (`origen = 'firma'`), que no cuentan para «uno activo por clase»: una versión nueva no quita la anterior.
  * `down` falla con 55000 si ya se imprimió o se firmó algo.
  */
@@ -43,7 +43,7 @@ export class Firmas1797279700000 implements MigrationInterface {
       CONSTRAINT ${t}_titular_fk FOREIGN KEY (privada_id, titular_id) REFERENCES titulares (privada_id, id),
       CONSTRAINT ${t}_creado_fk FOREIGN KEY (empresa_id, creado_por) REFERENCES usuarios (empresa_id, id),
       CONSTRAINT ${t}_clase_ck CHECK (clase IN (${FIRMADOS}) AND tipo_persona IN ('residente', 'proveedor', 'escolar'))`;
-    await q.query(`CREATE TABLE IF NOT EXISTS firmas_impresiones (${comunes}, ${candados('firmas_impresiones')})`);
+    await q.query(`CREATE TABLE IF NOT EXISTS firmas_impresiones (${comunes}, impreso jsonb NOT NULL, ${candados('firmas_impresiones')})`);
     await q.query('CREATE INDEX IF NOT EXISTS firmas_impresiones_titular ON firmas_impresiones (titular_id, creado_en)');
     await q.query(`CREATE TABLE IF NOT EXISTS firmas_titular (${comunes},
       documento_id uuid NOT NULL, medio text NOT NULL, atendio_por uuid NOT NULL, firmado_en timestamptz NOT NULL, huella_firmado text NOT NULL,
@@ -57,7 +57,7 @@ export class Firmas1797279700000 implements MigrationInterface {
       CONSTRAINT firmas_titular_reemplaza_fk FOREIGN KEY (reemplaza_a) REFERENCES firmas_titular (id),
       CONSTRAINT firmas_titular_medio_ck CHECK (
         (medio IN ('caja', 'celular') AND trazo IS NOT NULL AND impreso IS NOT NULL AND impresion_id IS NULL AND reemplaza_a IS NULL)
-        OR (medio = 'papel' AND trazo IS NULL AND impreso IS NULL AND impresion_id IS NOT NULL)))`);
+        OR (medio = 'papel' AND trazo IS NULL AND impreso IS NOT NULL AND impresion_id IS NOT NULL)))`);
     await q.query(`CREATE UNIQUE INDEX IF NOT EXISTS firmas_titular_una_uq ON firmas_titular (titular_id, clase, (CASE WHEN clase = 'reglamento' THEN tipo_persona ELSE '' END), version) WHERE reemplaza_a IS NULL`);
 
     await q.query("CREATE OR REPLACE FUNCTION firmas_inmutables() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'La evidencia de una firma es de solo inserción' USING ERRCODE = '42501'; END $$");

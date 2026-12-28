@@ -40,7 +40,7 @@ export class FirmasController {
   @ApiParam({ name: 'clase', enum: CLASES_FIRMA })
   @ApiOkResponse({ type: TextoFirmaCajaDto })
   texto(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Param('clase', new ParseEnumPipe(CLASES_FIRMA)) clase: ClaseFirma): Promise<TextoFirmaCajaDto> {
-    return this.firmas.texto(s.privadaActivaId as string, id, clase);
+    return this.firmas.texto({ privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId }, id, clase);
   }
 
   /**

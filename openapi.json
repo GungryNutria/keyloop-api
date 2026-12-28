@@ -17515,6 +17515,9 @@
           "impreso": {
             "$ref": "#/components/schemas/DatosImpresosDto"
           },
+          "huellaImpreso": {
+            "type": "string"
+          },
           "clase": {
             "type": "string",
             "enum": [
@@ -17540,6 +17543,7 @@
         },
         "required": [
           "impreso",
+          "huellaImpreso",
           "clase",
           "titulo",
           "version",
@@ -17579,6 +17583,9 @@
       "FirmarDto": {
         "type": "object",
         "properties": {
+          "huellaImpreso": {
+            "type": "string"
+          },
           "clase": {
             "type": "string",
             "enum": [
@@ -17600,6 +17607,7 @@
           }
         },
         "required": [
+          "huellaImpreso",
           "clase",
           "version",
           "huella",
