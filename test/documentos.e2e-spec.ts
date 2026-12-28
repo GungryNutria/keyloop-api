@@ -246,8 +246,10 @@ describe('documentos del titular (spec 045)', () => {
       cuarta = await subir('caja.norte', 'jose', 'ine', []);
     }
     expect([cuarta.status, cuarta.body.codigo]).toEqual([429, 'SUBIDAS_OCUPADAS']);
-    const ocupadas = (await db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'keyloop_app' AND state <> 'idle'")).rows[0].n;
-    expect(ocupadas).toBe(0);
+    // Antes de recibir el archivo, cada una hace una consulta breve: se espera a que acabe. Si alguna retuviera su conexión, nunca bajaría a cero.
+    const ocupadas = async () => (await db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'keyloop_app' AND state <> 'idle'")).rows[0].n as number;
+    for (let i = 0; i < 40 && (await ocupadas()) > 0; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(await ocupadas()).toBe(0);
     expect((await Promise.all(Array.from({ length: 12 }, () => lista('jose')))).every((x) => x.habilitado)).toBe(true);
     for (const r of abiertas) r.destroy();
     let bien = await subir('caja.norte', 'jose', 'ine', [['archivo', pdf, 'a.pdf']]);
