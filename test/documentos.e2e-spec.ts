@@ -77,7 +77,7 @@ describe('documentos del titular (spec 045)', () => {
   const filas = async () => (await db.query('SELECT estado, count(*)::int AS n FROM documentos_titular GROUP BY 1 ORDER BY 1')).rows;
 
   it('la caja sube un PDF, ve que ya está y lo que falta, pero no lo abre; supervisor y administrador sí, y queda registrado', async () => {
-    expect(await lista('maria')).toEqual({ habilitado: true, acepta: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], faltan: ['ine', 'comprobante_domicilio'], documentos: [] });
+    expect(await lista('maria')).toEqual({ habilitado: true, acepta: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], faltan: ['ine', 'comprobante_domicilio'], documentos: [], firmas: [], firmasPendientes: expect.any(Array) });
     const r = await subir('caja.norte', 'maria', 'ine', [['archivo', pdf, 'INE de Maria Ejemplo.pdf']]);
     expect([r.status, r.body.faltan, r.body.documentos]).toEqual([201, ['comprobante_domicilio'], [
       { id: expect.any(String), clase: 'ine', origen: 'pdf', paginas: null, bytes: pdf.length, subidoEn: expect.any(String), subidoPor: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' } },
@@ -165,6 +165,8 @@ describe('documentos del titular (spec 045)', () => {
       // Progresivo de 9 MP: pequeño como archivo, enorme al abrirlo.
       ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 3500, height: 2600, channels: 3, background: '#808080' } }).jpeg({ progressive: true }).toBuffer(), 'a.jpg']]],
       ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 3500, height: 2600, channels: 3, background: '#808080' } }).png({ progressive: true }).toBuffer(), 'a.png']]],
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 6000, height: 4100, channels: 3, background: '#808080' } }).png().toBuffer(), 'a.png']]],
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 6000, height: 4100, channels: 3, background: '#808080' } }).webp().toBuffer(), 'a.webp']]],
       ['DEMASIADAS_FOTOS', Array.from({ length: 21 }, (): Archivo => ['fotos', Buffer.from('x'), 'a.jpg'])],
       ['ARCHIVO_REQUERIDO', []],
       ['ARCHIVO_REQUERIDO', [['archivo', pdf, 'a.pdf'], ['fotos', await foto(), 'b.jpg']]],
@@ -292,7 +294,7 @@ describe('sin las variables del almacén (spec 045)', () => {
     const e = await escenarioHttp(['admin.demo']);
     try {
       const ruta = `${V}/titulares/${e.ids.titulares.maria}/documentos`;
-      expect((await e.api('admin.demo').get(ruta)).body).toEqual({ habilitado: false, acepta: [], requeridos: [], faltan: [], documentos: [] });
+      expect((await e.api('admin.demo').get(ruta)).body).toEqual({ habilitado: false, acepta: [], requeridos: [], faltan: [], documentos: [], firmas: [], firmasPendientes: [] });
       const id = '00000000-0000-4000-8000-000000000001';
       for (const r of [await e.api('admin.demo').enviarArchivo(ruta, Buffer.from('x'), 'a.pdf'), await e.api('admin.demo').get(`${V}/documentos/${id}/archivo`), await e.api('admin.demo').delete(`${V}/documentos/${id}`).send({ motivo: 'x' })]) {
         expect([r.status, r.body.codigo]).toEqual([409, 'DOCUMENTOS_APAGADOS']);

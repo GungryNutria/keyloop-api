@@ -155,6 +155,21 @@ Solo con `PAGOS_EN_LINEA_MODO` en `sandbox` (dev) o `produccion`. En Coolify, re
 - Webhook: `https://<dominio>/api/v1/pasarela/openpay/notificaciones`, con Basic: el usuario de `OPENPAY_WEBHOOK_USUARIO` y la clave cuyo SHA-256 está en `OPENPAY_WEBHOOK_CLAVE_SHA256` (la clave en claro solo se captura en el dashboard de Openpay). Al registrarlo, Openpay manda un código de verificación que la API escribe en el log (`Webhook de Openpay: código de verificación …`). Para rotar la clave: agrega el hash nuevo separado por coma, redeploy, cambia la clave en el dashboard y quita el hash viejo.
 - Las líneas `ALERTA pago …` del log (monto distinto, reembolso fallido 3 veces) se revisan a mano hasta que salga la lista «Pagos en línea» (T-4).
 
+### Documentos de titulares: borrado programado (spec 045, G6)
+
+Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Scheduled Tasks**:
+
+| Campo | Valor |
+|---|---|
+| Comando | `node dist/documentos-borrado.js` |
+| Frecuencia (cron) | `30 9 * * *` (diario; 3:30 a. m. en el centro de México si el servidor usa UTC) |
+
+- A los 30 días borra del almacén lo eliminado, lo reemplazado y las subidas que fallaron o se interrumpieron. Nunca borra un documento vigente ni uno firmado, aunque se haya reemplazado.
+- Sale con 1 si algo falló o si queda algo con más de 30 días: activa en Coolify el aviso de tareas programadas fallidas. Esas líneas llevan `ALERTA` en el log.
+- El administrador lo ve en `GET /api/v1/documentos/borrado`, que también avisa si la tarea lleva más de 48 horas sin correr.
+- Antes de borrar comprueba que el almacén tenga los documentos vigentes. Si no los encuentra, no toca nada y avisa.
+- Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
+
 ### Arranque de una instalación nueva (spec 003, T-40)
 
 Solo para una base **vacía y ya migrada** (0 empresas). Dentro del contenedor de la API (terminal de Coolify), con `DATABASE_URL_MIGRACIONES` ya puesta (es el rol que migra):

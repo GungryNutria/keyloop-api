@@ -74,6 +74,8 @@ export const MATRIZ = {
   // Spec 045: los tres roles suben documentos y ven que ya están; abrirlos (cada apertura queda registrada) y reemplazarlos, supervisor y administrador.
   'documento.subir': ['si', 'si', 'si'],
   'documento.abrir': ['no', 'si', 'si'],
+  // Leer y recabar la firma del aviso y del reglamento, en pantalla o en papel. Los textos se publican con el código.
+  'documento.firmar': ['si', 'si', 'si'],
   'documento.eliminar': ['no', 'no', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
   'config.administrar': ['no', 'no', 'si'],

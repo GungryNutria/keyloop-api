@@ -42,7 +42,8 @@ const pesos = (x: unknown): string => {
   return `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
 };
 
-const CLASES: Record<string, string> = { ine: 'INE', comprobante_domicilio: 'comprobante de domicilio', contrato_arrendamiento: 'contrato de arrendamiento' };
+const CLASES: Record<string, string> = { ine: 'INE', comprobante_domicilio: 'comprobante de domicilio', contrato_arrendamiento: 'contrato de arrendamiento', aviso_privacidad: 'aviso de privacidad firmado', reglamento: 'reglamento firmado' };
+const POR_FIRMAR: Record<string, string> = { aviso_privacidad: 'aviso de privacidad', reglamento: 'reglamento' };
 const clase = (d: Record<string, unknown>): string => (CLASES[texto(d.clase)] ? `: ${CLASES[texto(d.clase)]}` : '');
 const FORMA_DEVOLUCION: Record<string, string> = { efectivo: 'en efectivo', transferencia: 'por transferencia' };
 const RECORDATORIO: Record<string, string> = { enviado: ' enviado', fallido: ': no se pudo enviar', incierto: ': sin confirmar' };
@@ -98,6 +99,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'documento/adjuntar': return `Documento adjuntado${clase(despues)}`;
     case 'documento/reemplazar': return `Documento reemplazado${clase(despues)}`;
     case 'documento/abrir': return `Documento abierto${clase(despues)}`;
+    case 'documento/firmar': return `Documento firmado${despues.medio === 'papel' ? ' en papel' : despues.medio === 'celular' ? ' en su celular' : ''}: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
+    case 'documento/imprimir_para_firmar': return `Documento impreso para firmar: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
     case 'documento/eliminar': return `Documento eliminado${clase(despues)}`;
     case 'documento/descargar': return 'Documento descargado';
   }

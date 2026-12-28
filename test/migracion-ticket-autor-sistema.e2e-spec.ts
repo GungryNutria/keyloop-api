@@ -112,6 +112,7 @@ describe('migración ticket con autor de sistema (spec 020 F2, T-1)', () => {
       await alertas.down(qr());
       await terminos.down(qr());
       await siguiente.down(qr());
+      await migracion.up(qr()); // la 045 (G6) agrega el autor `documentos`: se parte de lo que deja esta migración
       const antes = await estado();
       await migracion.down(qr());
       const abajo = await estado();

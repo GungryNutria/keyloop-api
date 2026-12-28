@@ -3,7 +3,7 @@ import { esMetodoCaja, METODOS, METODOS_CAJA, metodosDelCorte, validarConfigMeto
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(49);
+    expect(ACCIONES).toHaveLength(50);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -34,7 +34,8 @@ describe('matriz de permisos', () => {
     expect(ROLES.filter((r) => puede('pago.resolverAlerta', r))).toEqual(['supervisor', 'administrador']);
   });
 
-  it('045: los tres roles suben documentos; los abren supervisor y administrador; los elimina el administrador', () => {
+  it('045: los tres roles suben documentos y recaban firmas; los abren supervisor y administrador; los elimina el administrador', () => {
+    expect(ROLES.filter((r) => puede('documento.firmar', r))).toEqual(['cajero', 'supervisor', 'administrador']);
     expect((['documento.subir', 'documento.abrir', 'documento.eliminar'] as const).map((a) => ROLES.filter((r) => puede(a, r)))).toEqual([['cajero', 'supervisor', 'administrador'], ['supervisor', 'administrador'], ['administrador']]);
   });
 

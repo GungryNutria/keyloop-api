@@ -81,6 +81,19 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'text', nullable: true })
   textoPublicitario!: string | null;
 
+  /** Spec 045: los cuatro datos que toman los textos que se firman, completos («Fraccionamiento …»); nulos hasta capturarlos. */
+  @Column({ type: 'text', nullable: true })
+  fraccionamientoNombre!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  casetaResidentes!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  casetaVisitas!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  asociacionColonos!: string | null;
+
   /** 10 dígitos o nulo (nulo = no se imprime en el ticket, REQ-34). */
   @Column({ type: 'text', nullable: true })
   telefonoEmergencia!: string | null;
