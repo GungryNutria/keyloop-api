@@ -19,6 +19,8 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'regresar_pagado_hasta', { despues: { pagadoHasta: '2026-08' } }), 'TAG 10000001: pagado hasta regresado a 2026-08'],
     [fila('ticket', 'crear', { entidadId: 'k1' }), 'Ticket 40249 emitido'],
     [fila('ticket', 'crear', { entidadId: 'k1', despues: { folio: 40249, sustituyeA: { ticketId: 'k0', folio: 40240 } } }), 'Ticket 40249 emitido, sustituye al ticket 40240'],
+    [fila('ticket', 'crear', { entidadId: 'k1', despues: { totalCentavos: 0, entrega: 'personal_especial' } }), 'Ticket 40249 emitido por entrega de TAG, sin cobro'],
+    [fila('ticket', 'crear', { entidadId: 'k1', despues: { totalCentavos: 3000, entrega: 'personal_especial' } }), 'Ticket 40249 emitido'],
     [fila('tag', 'soltar_numero', { despues: { numero: '10000001', causa: 'devuelto' } }), 'TAG 10000001: devuelto'],
     [fila('tag', 'soltar_numero', { despues: { numero: '10000001', causa: 'bloqueado', motivoBloqueo: 'danado' } }), 'TAG 10000001: bloqueado (dañado)'],
     [fila('tag', 'soltar_numero', { despues: { numero: '10000001', causa: 'cobro' } }), 'TAG 10000001: se usó otra vez al cobrar de nuevo'],

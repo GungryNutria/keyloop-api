@@ -215,7 +215,7 @@ export async function movimientosPosteriores(
   const tickets: { tipo: 'ticket_anulado' | 'ticket_cobrado'; folio: string | null; metodo: Metodo; monto: string; en: Date; hora: string }[] = await m.query(
     `WITH del_dia AS (
        SELECT id, folio, metodo, ${ENTRO()} AS entro, estado, conserva_cobro, creado_en, coalesce(anulado_en, actualizado_en) AS anulado_en, id = ANY ($5::uuid[]) AS en_snapshot
-       FROM tickets WHERE privada_id = $1 AND estado IN ('vigente', 'anulado') AND ${ENTRE_DIAS}
+       FROM tickets WHERE privada_id = $1 AND estado IN ('vigente', 'anulado') AND total_centavos > 0 AND ${ENTRE_DIAS}
      )
      SELECT 'ticket_anulado' AS tipo, folio, metodo, entro AS monto, anulado_en AS en, to_char(anulado_en AT TIME ZONE $4, 'HH24:MI') AS hora
      FROM del_dia WHERE estado = 'anulado' AND NOT conserva_cobro AND (en_snapshot OR anulado_en > $6)
