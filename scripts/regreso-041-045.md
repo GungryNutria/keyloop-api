@@ -9,7 +9,10 @@ deshacer migraciones ni restaurar el respaldo. Pero no conoce el inventario ni l
 - para regresar: primero la **web** anterior y después la **API** anterior;
 - para volver a publicar: primero la **API** nueva y después la **web** nueva.
 
-## Antes de publicar la 041
+## Antes de publicar
+
+De la 041 a la 045 sale en **una sola publicación por repo**: primero la API (`release/041-045`) y, ya encendida, la web. Así nunca queda la API con inventario y la web sin él más que esos
+minutos, y solo hay una versión anterior a la cual regresar.
 
 ### Anota a qué versión se regresaría
 
@@ -18,7 +21,7 @@ deshacer migraciones ni restaurar el respaldo. Pero no conoce el inventario ni l
 | API (`keyloop-api`) | `95ac01aaf72e34eaca911bdd5081b8b1d6eb5f76` | |
 | Web (`keyloop-web`) | `94d2fcf4fee2b4a93a78ad586deff3da3e4484ff` | |
 
-La web o la API pueden cambiar antes de publicar: compruébalo justo antes de integrar el primer cambio a `main` y anótalo en la última columna. Es el commit de la última
+La web o la API pueden cambiar antes de publicar: compruébalo justo antes de integrar la publicación a `main` y anótalo en la última columna. Es el commit de la última
 publicación que terminó bien:
 
 ```text
@@ -36,8 +39,8 @@ docker inspect --format '{{.Image}}' <contenedor-de-la-api>
 
 ### Guarda las dos imágenes
 
-`release.yml` conserva solo las últimas 20 versiones de cada imagen y cada publicación usa 3, contando las de `develop`. Después de unas 7 publicaciones la imagen anterior **ya no
-está** en el registro, y publicar de la 041 a la 045 son más. Guárdalas antes de empezar, y saca la copia del servidor:
+Con una sola publicación por repo, la imagen anterior sigue en el registro. Pero `release.yml` conserva solo las últimas 20 versiones y cada publicación usa 3, contando las de `develop`:
+unas 7 publicaciones después, por ejemplo de correcciones, **ya no está**. Por seguridad, guárdalas antes de empezar y saca la copia del servidor:
 
 ```text
 docker pull ghcr.io/gungrynutria/keyloop-web:<commit>
