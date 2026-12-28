@@ -30,7 +30,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     await db.connect();
     const [u] = (await db.query('SELECT u.id, c.nombre AS calle, u.edificio, u.interior FROM titulares t JOIN unidades u ON u.id = t.unidad_id JOIN calles c ON c.id = u.calle_id WHERE t.id = $1', [e.ids.titulares.ana])).rows;
     unidadDeAna = u.id;
-    casaDeAna = `${u.calle}${u.edificio ? `, ${u.edificio}` : ''} ${u.interior}`;
+    casaDeAna = `${u.calle}${u.edificio ? `, ${u.edificio}` : ''}, ${u.interior}`;
     casa = [u.calle, u.edificio ?? '', u.interior, 'propietario'];
     for (const nivel of ['log', 'warn', 'error', 'debug'] as const) jest.spyOn(Logger.prototype, nivel).mockImplementation((...x: unknown[]) => void logs.push(x.map(String).join(' ')));
   });
@@ -48,7 +48,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
   };
   const deNombre = (r: { advertencias: { columna: string; motivo: string }[] }) => r.advertencias.filter((a) => a.columna === 'nombre');
   const ana = async () => (await db.query(
-    `SELECT t.nombre, t.celular, t.razon_social AS "razonSocial", t.clave_externa AS "claveExterna", t.correo, t.tenencia, c.nombre || CASE WHEN u.edificio IS NULL THEN '' ELSE ', ' || u.edificio END || ' ' || u.interior AS casa
+    `SELECT t.nombre, t.celular, t.razon_social AS "razonSocial", t.clave_externa AS "claveExterna", t.correo, t.tenencia, c.nombre || CASE WHEN u.edificio IS NULL THEN '' ELSE ', ' || u.edificio END || ', ' || u.interior AS casa
      FROM titulares t LEFT JOIN unidades u ON u.id = t.unidad_id LEFT JOIN calles c ON c.id = u.calle_id WHERE t.id = $1`, [e.ids.titulares.ana])).rows[0];
 
   it('una clave desconocida con el TAG de Ana: dice cómo se llamará, con sus datos de antes y después, y confirmar hace justo eso', async () => {
@@ -74,11 +74,11 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     const r = await previa(
       [['X-9', 'residente', 'Importada Nueve', '', 'Calle Mudanza', '', '15', 'inquilino', '', 'nueve@ejemplo.test', 'Escuela Nueve', 'docente', 'Alumno Nueve', 'primaria', 'Motivo nueve', 'Comentario nueve', 'si']], [['10000003', 'X-9']], [['Calle Mudanza', 'MUD']],
     );
-    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve y a vivir en Calle Mudanza 15.']);
+    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve y a vivir en Calle Mudanza, 15.']);
     const [x] = r.titularesQueCambian.lista;
     expect(x).toMatchObject({
       campos: ['nombre', 'claveExterna', 'casa', 'correo', 'tenencia'], otrosDatos: ['conFactura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependenciaMotivo', 'comentarios'],
-      antes: { casa: casaDeAna, correo: null, tenencia: 'propietario' }, despues: { casa: 'Calle Mudanza 15', correo: 'nueve@ejemplo.test', tenencia: 'inquilino' },
+      antes: { casa: casaDeAna, correo: null, tenencia: 'propietario' }, despues: { casa: 'Calle Mudanza, 15', correo: 'nueve@ejemplo.test', tenencia: 'inquilino' },
     });
     // De los otros datos, solo el nombre del campo.
     expect(JSON.stringify(r.titularesQueCambian)).not.toMatch(/Escuela Nueve|Alumno Nueve|Motivo nueve|Comentario nueve/);
