@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { encajarTrazo, paraFuente, type Trazo } from '../core/firmas';
+import { JUEGO } from './fuente-pdf';
 import { type Bloque, type EnLinea, leerMarkdown } from '../core/markdown';
 
 /** El PDF de un documento firmado, o para firmar en papel (spec 045): logo, texto con los datos de la privada y, al final, el bloque de firma. */
@@ -36,8 +37,6 @@ const FONDO = ALTO - MARGEN - PIE;
 const CUERPO = 10.5;
 const TAMANOS = [16, 13, 11.5];
 const [NORMAL, NEGRITA] = ['Helvetica', 'Helvetica-Bold'];
-/** Lo que Helvetica puede escribir en un PDF (WinAnsi); lo demás saldría como otra letra, sin error. */
-const JUEGO: ReadonlySet<number> = new Set([...new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 224 }, (_, i) => i + 32))].map((c) => c.codePointAt(0) as number).filter((c) => c < 0x7f || c > 0x9f));
 
 type Doc = PDFKit.PDFDocument;
 interface Tramo {
@@ -74,14 +73,17 @@ function dibujarBloque(doc: Doc, b: Bloque, x = MARGEN, ancho = UTIL): void {
     return;
   }
   if (b.tipo === 'lista') {
+    const marcas = b.ordenada ? b.numeros.map((n) => `${n}.`) : b.elementos.map(() => '•');
+    doc.font(NORMAL).fontSize(CUERPO);
+    const sangria = Math.max(20, ...marcas.map((x) => doc.widthOfString(x) + 6));
     b.elementos.forEach((e, i) => {
       const partes = tramos(e);
-      caben(doc, Math.min(alto(doc, partes, ancho - 20, CUERPO), CUERPO * 3));
+      caben(doc, Math.min(alto(doc, partes, ancho - sangria, CUERPO), CUERPO * 3));
       const y = doc.y;
       const hoja = doc.bufferedPageRange().count;
-      doc.font(NORMAL).fontSize(CUERPO).text(b.ordenada ? `${i + 1}.` : '•', x, y, { width: 18, lineBreak: false });
+      doc.font(NORMAL).fontSize(CUERPO).text(marcas[i], x, y, { lineBreak: false });
       doc.y = hoja === doc.bufferedPageRange().count ? y : doc.y;
-      escribir(doc, partes, x + 20, ancho - 20, CUERPO);
+      escribir(doc, partes, x + sangria, ancho - sangria, CUERPO);
       doc.y += 2;
     });
     doc.y += 6;

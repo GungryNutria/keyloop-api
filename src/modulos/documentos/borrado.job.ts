@@ -9,7 +9,7 @@ import { TareaDb } from '../../db/tarea';
 import type { EstadoBorradoDto } from './documentos.dto';
 
 const LOTE = 100;
-/** Con el almacén caído no tiene caso insistir con todos: sigue la próxima corrida. */
+/** Fallos seguidos en una privada: con el almacén caído no tiene caso insistir con todos. Los que fallan pasan al final de la fila de la próxima corrida. */
 const MAX_SEGUIDOS = 5;
 
 /**
@@ -53,10 +53,9 @@ export class BorradoDocumentos {
         await this.db.latir({ ...total, equivocado: true });
         return 'almacen_equivocado';
       }
-      const racha = { seguidos: 0 };
       for (const p of privadas) {
         try {
-          const r = await this.privada(almacen, p, lote, racha);
+          const r = await this.privada(almacen, p, lote);
           for (const k of ['borrados', 'fallidos', 'vencidos'] as const) total[k] += r[k];
         } catch {
           // Una privada con problemas no detiene a las demás.
@@ -84,25 +83,28 @@ export class BorradoDocumentos {
     return true;
   }
 
-  private async privada(almacen: AlmacenArchivos, p: ContextoSistema, lote: number, racha: { seguidos: number }): Promise<ConteoBorrado> {
+  private async privada(almacen: AlmacenArchivos, p: ContextoSistema, lote: number): Promise<ConteoBorrado> {
     const r: ConteoBorrado = { borrados: 0, fallidos: 0, vencidos: 0 };
-    let desde = '00000000-0000-0000-0000-000000000000';
-    while (racha.seguidos < MAX_SEGUIDOS) {
-      const filas = await this.tarea.escribir(p, (m) => this.apartar(m, p.privadaId, desde, lote));
+    const [{ inicio }]: { inicio: string }[] = await this.tarea.escribir(p, (m) => m.query('SELECT now()::text AS inicio'));
+    let seguidos = 0;
+    while (seguidos < MAX_SEGUIDOS) {
+      const filas = await this.tarea.escribir(p, (m) => this.apartar(m, p.privadaId, inicio, lote));
       if (filas.length === 0) break;
-      desde = filas[filas.length - 1].id;
-      const listos: string[] = [];
+      const [listos, fallidos]: [string[], string[]] = [[], []];
       for (const f of filas) {
         try {
           await almacen.borrar(f.clave);
           listos.push(f.id);
-          racha.seguidos = 0;
+          seguidos = 0;
         } catch (e) {
           r.fallidos++;
+          fallidos.push(f.id);
           this.log.warn(`documentos-borrado privada=${p.privadaId} ${e instanceof ErrorAlmacen ? e.message : 'falló'}`);
-          if (++racha.seguidos >= MAX_SEGUIDOS) break;
+          if (++seguidos >= MAX_SEGUIDOS) break;
         }
       }
+      // Al final de la fila: así unos cuantos que siempre fallan no impiden llegar a los demás.
+      if (fallidos.length > 0) await this.tarea.escribir(p, (m) => m.query("UPDATE documentos_titular SET actualizado_en = clock_timestamp() WHERE privada_id = $1 AND id = ANY($2) AND objeto_borrado_en IS NULL", [p.privadaId, fallidos]));
       if (listos.length > 0) {
         await this.tarea.escribir(p, (m) => m.query("UPDATE documentos_titular SET objeto_borrado_en = now(), actualizado_en = now() WHERE privada_id = $1 AND id = ANY($2) AND estado <> 'activo' AND objeto_borrado_en IS NULL", [p.privadaId, listos]));
         r.borrados += listos.length;
@@ -118,9 +120,9 @@ export class BorradoDocumentos {
     return r;
   }
 
-  /** El siguiente lote. Bloquea las filas y deja en `fallido` las subidas interrumpidas: desde aquí ninguna puede quedar vigente. */
-  private async apartar(m: EntityManager, privadaId: string, desde: string, lote: number): Promise<{ id: string; clave: string }[]> {
-    const filas: { id: string; clave: string }[] = await m.query(`SELECT id, clave FROM documentos_titular WHERE ${VENCIDO} AND privada_id = $2 AND id > $3 ORDER BY id LIMIT $4 FOR UPDATE`, [DIAS_BORRADO, privadaId, desde, lote]);
+  /** El siguiente lote, primero lo que lleva más sin tocarse; lo ya intentado en esta corrida no vuelve a salir. Bloquea las filas y deja en `fallido` las subidas interrumpidas: desde aquí ninguna puede quedar vigente. */
+  private async apartar(m: EntityManager, privadaId: string, inicio: string, lote: number): Promise<{ id: string; clave: string }[]> {
+    const filas: { id: string; clave: string }[] = await m.query(`SELECT id, clave FROM documentos_titular WHERE ${VENCIDO} AND privada_id = $2 AND actualizado_en < $3 ORDER BY actualizado_en, id LIMIT $4 FOR UPDATE`, [DIAS_BORRADO, privadaId, inicio, lote]);
     if (filas.length > 0) await m.query("UPDATE documentos_titular SET estado = 'fallido', actualizado_en = now() WHERE privada_id = $1 AND id = ANY($2) AND estado = 'pendiente'", [privadaId, filas.map((f) => f.id)]);
     return filas;
   }

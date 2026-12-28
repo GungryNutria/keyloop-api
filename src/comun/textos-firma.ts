@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { letrasSinFuente } from './fuente-pdf';
 import { DOCUMENTOS_FIRMA, type DocumentoFirma, MANIFIESTO, revisarVariables, type VersionTexto } from '../core/textos-firma';
 
 /** Los `.md` de `src/legal`; `nest build` los copia a `dist/legal` (`assets` de `nest-cli.json`). */
@@ -27,8 +28,8 @@ export class CatalogoTextos {
 }
 
 /**
- * Lee y comprueba todos los textos al arrancar. Lanza, con todos los problemas juntos, si falta un archivo, si cambió sin cambiar de versión o si sus
- * variables no son las declaradas: es mejor no arrancar que dar a firmar otro texto. En producción los borradores se comprueban pero no se usan.
+ * Lee y comprueba todos los textos al arrancar. Lanza, con todos los problemas juntos, si falta un archivo, si cambió sin cambiar de versión, si sus
+ * variables no son las declaradas o si trae letras que el PDF no puede escribir: es mejor no arrancar que dar a firmar otro texto. En producción los borradores se comprueban pero no se usan.
  */
 export function cargarTextos(produccion: boolean, manifiesto: Record<DocumentoFirma, readonly VersionTexto[]> = MANIFIESTO, carpeta = CARPETA): CatalogoTextos {
   const problemas: string[] = [];
@@ -45,6 +46,8 @@ export function cargarTextos(produccion: boolean, manifiesto: Record<DocumentoFi
       if (sha256(datos) !== v.sha256) problemas.push(`${archivo}: cambió sin cambiar de versión`);
       const texto = datos.toString('utf8');
       problemas.push(...revisarVariables(texto, v.variables).map((p) => `${archivo}: ${p}`));
+      const letras = letrasSinFuente(texto);
+      if (letras.length > 0) problemas.push(`${archivo}: el PDF no puede escribir ${letras.join(' ')}`);
       return v.borrador && produccion ? [] : [{ ...v, texto }];
     });
   const documentos = Object.fromEntries(DOCUMENTOS_FIRMA.map((d) => [d, cargar(d)])) as Record<DocumentoFirma, TextoCargado[]>;

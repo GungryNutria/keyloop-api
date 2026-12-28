@@ -7,13 +7,15 @@ export type EnLinea = { tipo: 'texto'; texto: string } | { tipo: 'negrita'; hijo
 export type Bloque =
   | { tipo: 'titulo'; nivel: number; hijos: EnLinea[] }
   | { tipo: 'parrafo'; hijos: EnLinea[] }
-  | { tipo: 'lista'; ordenada: boolean; elementos: EnLinea[][] }
+  | { tipo: 'lista'; ordenada: false; elementos: EnLinea[][] }
+  /** `numeros`: los escritos, uno por elemento; pueden saltarse y no siempre empiezan en 1. */
+  | { tipo: 'lista'; ordenada: true; numeros: number[]; elementos: EnLinea[][] }
   | { tipo: 'cita'; bloques: Bloque[] };
 
 const TITULO = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const CITA = /^>\s?(.*)$/;
 const VINETA = /^\s*[-*+]\s+(.*)$/;
-const NUMERO = /^\s*\d+[.)]\s+(.*)$/;
+const NUMERO = /^\s*(\d{1,9})[.)]\s+(.*)$/;
 const iniciaBloque = (l: string): boolean => [TITULO, CITA, VINETA, NUMERO].some((r) => r.test(l));
 
 export function leerMarkdown(texto: string): Bloque[] {
@@ -38,12 +40,19 @@ export function leerMarkdown(texto: string): Bloque[] {
       bloques.push({ tipo: 'cita', bloques: leerMarkdown(cita.join('\n')) });
       continue;
     }
-    const ordenada = !VINETA.test(l) && NUMERO.test(l);
-    if (ordenada || VINETA.test(l)) {
-      const re = ordenada ? NUMERO : VINETA;
+    if (VINETA.test(l)) {
       const elementos: EnLinea[][] = [];
-      while (i < lineas.length && re.test(lineas[i])) elementos.push(leerEnLinea((re.exec(lineas[i++]) as RegExpExecArray)[1]));
-      bloques.push({ tipo: 'lista', ordenada, elementos });
+      for (let m; i < lineas.length && (m = VINETA.exec(lineas[i])); i++) elementos.push(leerEnLinea(m[1]));
+      bloques.push({ tipo: 'lista', ordenada: false, elementos });
+      continue;
+    }
+    if (NUMERO.test(l)) {
+      const [numeros, elementos]: [number[], EnLinea[][]] = [[], []];
+      for (let m; i < lineas.length && (m = NUMERO.exec(lineas[i])); i++) {
+        numeros.push(Number(m[1]));
+        elementos.push(leerEnLinea(m[2]));
+      }
+      bloques.push({ tipo: 'lista', ordenada: true, numeros, elementos });
       continue;
     }
     const parrafo: string[] = [];
