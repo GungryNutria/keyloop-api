@@ -310,7 +310,7 @@ describe('documentos para firmar (spec 045)', () => {
   it('en papel con una versión que ya no es la vigente: se acepta si la nueva no exige firmar otra vez; si la exige, 409', async () => {
     const impresa = await vigente('residente');
     const papel: [string, Buffer, string][] = [['archivo', await original(1, 'Hoja escaneada'), 'a.pdf']];
-    await db.query("UPDATE titulares SET tipo = 'residente' WHERE id = $1", [e.ids.titulares.luis]);
+    await db.query("UPDATE titulares SET tipo = 'residente', tenencia = 'propietario', unidad_id = (SELECT unidad_id FROM titulares WHERE id = $2) WHERE id = $1", [e.ids.titulares.luis, e.ids.titulares.ana]);
     await imprimir('luis', impresa.id);
     await nuevaVersion('residente', 'Reglamento seis');
     const r = await enPapel('luis', impresa.id, papel);
