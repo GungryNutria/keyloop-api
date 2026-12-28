@@ -26,6 +26,9 @@ export class Firmas1797279700000 implements MigrationInterface {
     await q.query(`ALTER TABLE documentos_titular ADD CONSTRAINT documentos_titular_clase_ck CHECK ((origen = 'firma' AND clase IN (${FIRMADOS})) OR (origen <> 'firma' AND clase IN (${SUBIDOS})))`);
     await q.query(`ALTER TABLE documentos_titular ADD CONSTRAINT documentos_titular_origen_ck CHECK (
       (origen = 'pdf' AND paginas IS NULL) OR (origen = 'fotos' AND paginas IS NOT NULL AND paginas BETWEEN 1 AND 20) OR (origen = 'firma' AND (paginas IS NULL OR paginas > 0)))`);
+    // Lo firmado se conserva: solo se borra el archivo suelto de una firma que no se completó.
+    await q.query('ALTER TABLE documentos_titular DROP CONSTRAINT IF EXISTS documentos_titular_firma_conserva_ck');
+    await q.query("ALTER TABLE documentos_titular ADD CONSTRAINT documentos_titular_firma_conserva_ck CHECK (origen <> 'firma' OR objeto_borrado_en IS NULL OR estado = 'fallido')");
     // La usa una llave foránea de `firmas_titular`: al repetir `up` no se quita ni se pone otra vez.
     await q.query("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'documentos_titular_privada_uq') THEN ALTER TABLE documentos_titular ADD CONSTRAINT documentos_titular_privada_uq UNIQUE (privada_id, id); END IF; END $$");
     await q.query('DROP INDEX IF EXISTS documentos_titular_activo_uq');
@@ -94,7 +97,7 @@ export class Firmas1797279700000 implements MigrationInterface {
     await q.query('DROP FUNCTION IF EXISTS firmas_inmutables()');
     await q.query('DROP INDEX IF EXISTS documentos_titular_activo_uq');
     await q.query("CREATE UNIQUE INDEX documentos_titular_activo_uq ON documentos_titular (titular_id, clase) WHERE estado = 'activo'");
-    for (const c of ['documentos_titular_clase_ck', 'documentos_titular_origen_ck', 'documentos_titular_privada_uq']) await q.query(`ALTER TABLE documentos_titular DROP CONSTRAINT IF EXISTS ${c}`);
+    for (const c of ['documentos_titular_firma_conserva_ck', 'documentos_titular_clase_ck', 'documentos_titular_origen_ck', 'documentos_titular_privada_uq']) await q.query(`ALTER TABLE documentos_titular DROP CONSTRAINT IF EXISTS ${c}`);
     await q.query(`ALTER TABLE documentos_titular ADD CONSTRAINT documentos_titular_clase_ck CHECK (clase IN (${SUBIDOS}))`);
     await q.query("ALTER TABLE documentos_titular ADD CONSTRAINT documentos_titular_origen_ck CHECK ((origen = 'pdf' AND paginas IS NULL) OR (origen = 'fotos' AND paginas BETWEEN 1 AND 20))");
     await q.query('ALTER TABLE privadas DROP CONSTRAINT IF EXISTS privadas_datos_firma_ck');
