@@ -4939,6 +4939,68 @@
         ]
       }
     },
+    "/api/v1/inventario/base/vista-previa": {
+      "post": {
+        "operationId": "InventarioController_vistaPreviaBase_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaBaseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
+    "/api/v1/inventario/base": {
+      "post": {
+        "operationId": "InventarioController_crearBase_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearBaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BloqueAgregadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inventario"
+        ]
+      }
+    },
     "/api/v1/inventario/bloques/{id}/deshacer": {
       "post": {
         "operationId": "InventarioController_deshacer_v1",
@@ -16784,6 +16846,19 @@
           },
           "desde": {
             "type": "string"
+          },
+          "origen": {
+            "type": "string",
+            "enum": [
+              "bloque",
+              "existente",
+              "importacion",
+              "generado"
+            ]
+          },
+          "generadoEn": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -16791,7 +16866,9 @@
           "estado",
           "motivoBloqueo",
           "persona",
-          "desde"
+          "desde",
+          "origen",
+          "generadoEn"
         ]
       },
       "TotalesInventarioDto": {
@@ -16944,6 +17021,19 @@
           "desde": {
             "type": "string"
           },
+          "origen": {
+            "enum": [
+              "bloque",
+              "existente",
+              "importacion",
+              "generado"
+            ],
+            "type": "string"
+          },
+          "generadoEn": {
+            "type": "string",
+            "nullable": true
+          },
           "cambio": {
             "nullable": true,
             "type": "object",
@@ -16978,6 +17068,8 @@
           "motivoBloqueo",
           "persona",
           "desde",
+          "origen",
+          "generadoEn",
           "cambio",
           "acciones",
           "asignaciones"
@@ -17029,6 +17121,13 @@
           "id": {
             "type": "string"
           },
+          "tipo": {
+            "enum": [
+              "bloque",
+              "base"
+            ],
+            "type": "string"
+          },
           "primero": {
             "type": "string"
           },
@@ -17036,6 +17135,15 @@
             "type": "string"
           },
           "agregados": {
+            "type": "number"
+          },
+          "rellenados": {
+            "type": "number"
+          },
+          "generados": {
+            "type": "number"
+          },
+          "pasados": {
             "type": "number"
           },
           "en": {
@@ -17066,9 +17174,13 @@
         },
         "required": [
           "id",
+          "tipo",
           "primero",
           "ultimo",
           "agregados",
+          "rellenados",
+          "generados",
+          "pasados",
           "en",
           "por",
           "porQuitar",
@@ -17128,6 +17240,9 @@
           "nuevos": {
             "type": "number"
           },
+          "generados": {
+            "type": "number"
+          },
           "enUsoSinRegistrar": {
             "type": "number"
           },
@@ -17146,6 +17261,7 @@
           "ultimo",
           "cantidad",
           "nuevos",
+          "generados",
           "enUsoSinRegistrar",
           "yaRegistrados",
           "numerosRegistrados"
@@ -17171,6 +17287,95 @@
         "required": [
           "primero",
           "cantidad",
+          "nuevosEsperados"
+        ]
+      },
+      "BaseDto": {
+        "type": "object",
+        "properties": {
+          "siguientes": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "desde": {
+            "type": "string"
+          }
+        }
+      },
+      "VistaPreviaBaseDto": {
+        "type": "object",
+        "properties": {
+          "registrados": {
+            "type": "number"
+          },
+          "ultimoRegistrado": {
+            "type": "string",
+            "nullable": true
+          },
+          "desdeSugerido": {
+            "type": "string",
+            "nullable": true
+          },
+          "huecos": {
+            "type": "number"
+          },
+          "rellenados": {
+            "type": "number"
+          },
+          "siguientes": {
+            "type": "number"
+          },
+          "primero": {
+            "type": "string",
+            "nullable": true
+          },
+          "ultimo": {
+            "type": "string",
+            "nullable": true
+          },
+          "yaRegistrados": {
+            "type": "number"
+          },
+          "enOtraPrivada": {
+            "type": "number"
+          },
+          "nuevos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "registrados",
+          "ultimoRegistrado",
+          "desdeSugerido",
+          "huecos",
+          "rellenados",
+          "siguientes",
+          "primero",
+          "ultimo",
+          "yaRegistrados",
+          "enOtraPrivada",
+          "nuevos"
+        ]
+      },
+      "CrearBaseDto": {
+        "type": "object",
+        "properties": {
+          "siguientes": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "desde": {
+            "type": "string"
+          },
+          "nuevosEsperados": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50000
+          }
+        },
+        "required": [
           "nuevosEsperados"
         ]
       },
