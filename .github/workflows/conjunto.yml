@@ -15,14 +15,20 @@ concurrency:
 
 jobs:
   publicar:
-    name: Publicar sobre una base con datos
+    name: Publicar sobre una base con datos (${{ matrix.ambiente }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ambiente: [development, production]
     timeout-minutes: 25
     defaults:
       run:
         shell: bash
     env:
       ADMIN_URL: postgres://postgres:postgres@localhost:5432/keyloop
+      ORIGEN: https://keyloop.example
+      PROXIES: ${{ matrix.ambiente == 'production' && '2' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,31 +44,60 @@ jobs:
           git worktree add ../publicada "$publicada"
           docker build -q -t kl-publicada ../publicada
           docker build -q -t kl-conjunto .
+      - name: Ayudas
+        run: |
+          cat > "$RUNNER_TEMP/ayudas.sh" <<'FIN'
+          listo() { for i in $(seq 90); do curl -sf "http://localhost:$1/api/health" && return; sleep 1; done; docker logs --tail 60 "$2"; return 1; }
+          # $1 nombre, $2 puerto, $3 imagen, $4 archivo de variables. WhatsApp apunta a la propia máquina: nada sale de aquí.
+          api() { docker run -d --name "$1" --network host --add-host graph.facebook.com:127.0.0.1 --env-file "$RUNNER_TEMP/$4" -e "PORT=$2" -e NODE_EXTRA_CA_CERTS=/ca.pem -v "$RUNNER_TEMP/ca.pem:/ca.pem:ro" "$3" && listo "$2" "$1"; }
+          FIN
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$RUNNER_TEMP/llave.pem" -out "$RUNNER_TEMP/ca.pem" 2> /dev/null
+          chmod 644 "$RUNNER_TEMP/ca.pem"
+          nohup node prueba/almacen.mjs "$RUNNER_TEMP/ca.pem" "$RUNNER_TEMP/llave.pem" > "$RUNNER_TEMP/almacen.log" 2>&1 &
       - name: La API publicada llena la base
         run: |
+          . "$RUNNER_TEMP/ayudas.sh"
           docker run -d --name kl-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:17
           for i in $(seq 60); do docker exec kl-db pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
           docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE ROLE keyloop_owner LOGIN PASSWORD 'owner' CREATEROLE" -c "CREATE ROLE keyloop_app LOGIN PASSWORD 'app'" -c "CREATE DATABASE keyloop OWNER keyloop_owner"
           cat > "$RUNNER_TEMP/api.env" <<'FIN'
           APP_ENV=development
-          APP_ORIGEN=http://localhost:5173
+          APP_ORIGEN=https://keyloop.example
           KEYLOOP_HOY=2026-12-05
           DATABASE_URL=postgres://keyloop_app:app@localhost:5432/keyloop
           DATABASE_URL_MIGRACIONES=postgres://keyloop_owner:owner@localhost:5432/keyloop
           FIN
-          listo() { for i in $(seq 90); do curl -sf "http://localhost:$1/api/health" && return; sleep 1; done; docker logs --tail 60 "$2"; return 1; }
           docker run --rm --network host --env-file "$RUNNER_TEMP/api.env" kl-publicada sh -c 'node dist/migrar.js && node dist/sembrar-f1.js && node dist/sembrar-f1r.js'
-          docker run -d --name vieja --network host --env-file "$RUNNER_TEMP/api.env" -e PORT=3100 kl-publicada
-          listo 3100 vieja
+          # Lo de producción, con valores ficticios. `sembrar-f1` se niega a correr ahí: solo la siembra va como desarrollo.
+          cp "$RUNNER_TEMP/api.env" "$RUNNER_TEMP/vieja.env"
+          if [ "${{ matrix.ambiente }}" = production ]; then
+            sed -i 's/^APP_ENV=.*/APP_ENV=production/' "$RUNNER_TEMP/vieja.env"
+            printf '%s\n' RESIDENTES_HABILITADO=true CODIGO_MODO=whatsapp WHATSAPP_TOKEN=no-es-real WHATSAPP_NUMERO_ID=1000000001 WHATSAPP_PLANTILLA=codigo_ficticio PAGOS_EN_LINEA_MODO=apagado RECORDATORIOS_MODO=apagado >> "$RUNNER_TEMP/vieja.env"
+          fi
+          cp "$RUNNER_TEMP/vieja.env" "$RUNNER_TEMP/nueva.env"
+          if [ "${{ matrix.ambiente }}" = production ]; then
+            printf '%s\n' DOCUMENTOS_S3_ENDPOINT=https://localhost:9443 DOCUMENTOS_S3_BUCKET=documentos-prueba DOCUMENTOS_S3_LLAVE_ID=id-ficticio DOCUMENTOS_S3_LLAVE_SECRETA=no-es-real >> "$RUNNER_TEMP/nueva.env"
+          else
+            echo DOCUMENTOS_ALMACEN=memoria >> "$RUNNER_TEMP/nueva.env"
+          fi
+          api vieja 3100 kl-publicada vieja.env
           npx ts-node --transpile-only perf/memoria-importacion.ts --generar "$RUNNER_TEMP/volumen.xlsx" --catalogo 0.2 --historial 0.1
           npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "$RUNNER_TEMP/volumen.xlsx"
           npx ts-node --transpile-only prueba/conjunto.ts sembrar "$RUNNER_TEMP"
           npx ts-node --transpile-only prueba/conjunto.ts foto
       - name: El conjunto migra al arrancar, con la publicada todavía encendida
         run: |
-          listo() { for i in $(seq 90); do curl -sf "http://localhost:$1/api/health" && return; sleep 1; done; docker logs --tail 60 "$2"; return 1; }
-          docker run -d --name nueva --network host --env-file "$RUNNER_TEMP/api.env" -e PORT=3200 -e DOCUMENTOS_ALMACEN=memoria kl-conjunto
-          listo 3200 nueva
+          . "$RUNNER_TEMP/ayudas.sh"
+          if [ "${{ matrix.ambiente }}" = production ]; then
+            # Con los documentos y sin CONFIAR_PROXIES no arranca. Si alguien lo olvida, ¿la base queda sin migrar? Va sobre una copia.
+            docker exec kl-db sh -c 'createdb -U postgres -O keyloop_owner olvido && pg_dump -U postgres keyloop | psql -q -v ON_ERROR_STOP=1 -U postgres olvido' > /dev/null
+            sed 's#/keyloop$#/olvido#' "$RUNNER_TEMP/nueva.env" > "$RUNNER_TEMP/olvido.env"
+            if docker run --rm --network host --env-file "$RUNNER_TEMP/olvido.env" -e PORT=3400 kl-conjunto > olvido.txt 2>&1; then echo 'arrancó sin CONFIAR_PROXIES'; exit 1; fi
+            grep -o 'CONFIAR_PROXIES: en producción.*' olvido.txt | head -1
+            grep 'Migraciones aplicadas' olvido.txt && echo 'OJO: migró antes de fallar' || echo 'no migró'
+            echo CONFIAR_PROXIES=2 >> "$RUNNER_TEMP/nueva.env"
+          fi
+          api nueva 3200 kl-conjunto nueva.env
           docker logs nueva | grep "Migraciones aplicadas"
           npx ts-node --transpile-only prueba/conjunto.ts comparar
           docker run --rm --network host --env-file "$RUNNER_TEMP/api.env" kl-conjunto node dist/migrar.js | grep "Sin migraciones pendientes"
@@ -70,47 +105,16 @@ jobs:
         run: BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts despues "$RUNNER_TEMP"
       - name: Los minutos del despliegue, con la publicada sobre la base migrada
         run: npx ts-node --transpile-only prueba/conjunto.ts vieja
+      - name: El regreso, la imagen publicada vuelve a arrancar sobre la base migrada y usada
+        run: |
+          . "$RUNNER_TEMP/ayudas.sh"
+          docker rm -f vieja
+          api regreso 3300 kl-publicada vieja.env
+          docker logs regreso 2>&1 | grep -i "migraciones"
+          BASE=http://localhost:3300 npx ts-node --transpile-only prueba/conjunto.ts regreso "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Lo que deja el regreso al publicar otra vez
+        if: success() || failure()
+        run: BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts secuelas "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Registros
         if: always()
-        run: docker logs --tail 40 nueva; docker logs --tail 40 vieja
-
-  limites:
-    name: Memoria del libro tope según el límite
-    if: github.base_ref == 'main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: docker build -q -t kl-conjunto .
-      - name: Heap que Node elige en la imagen de producción
-        run: |
-          docker inspect -f 'env de la imagen: {{.Config.Env}}' kl-conjunto
-          for mb in 384 448 512 640 768 1024 2048; do docker run --rm --memory=${mb}m --memory-swap=${mb}m kl-conjunto node -p "'contenedor $mb MB: tope del heap ' + Math.round(require('v8').getHeapStatistics().heap_size_limit / 1048576) + ' MB'"; done
-      - name: Importar y volver a importar el libro tope
-        run: |
-          npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 1.76 --historial 1.51
-          npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/cambiado-tope.xlsx --catalogo 1.76 --historial 1.51 --cambiado
-          docker run -d --name kl-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:17
-          for i in $(seq 60); do docker exec kl-db pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
-          docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE ROLE keyloop_owner LOGIN PASSWORD 'owner' CREATEROLE" -c "CREATE ROLE keyloop_app LOGIN PASSWORD 'app'" -c "CREATE DATABASE keyloop OWNER keyloop_owner"
-          cat > "$RUNNER_TEMP/api.env" <<'FIN'
-          APP_ENV=development
-          APP_ORIGEN=http://localhost:5173
-          KEYLOOP_HOY=2026-12-05
-          DATABASE_URL_MIGRACIONES=postgres://keyloop_owner:owner@localhost:5432/keyloop
-          FIN
-          docker run --rm --network host --env-file "$RUNNER_TEMP/api.env" -e DATABASE_URL=postgres://keyloop_app:app@localhost:5432/keyloop kl-conjunto sh -c 'node dist/migrar.js && node dist/sembrar-f1.js'
-          for caso in 384:1 384:2 384:3 512:1 512:2 512:3 2048:1 2048:2; do
-            mb=${caso%%:*}; b="keyloop_l_${mb}_${caso##*:}"
-            docker exec kl-db psql -q -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE $b TEMPLATE keyloop OWNER keyloop_owner"
-            docker run -d --name kl-l --network host --memory=${mb}m --memory-swap=${mb}m --env-file "$RUNNER_TEMP/api.env" -e PORT=3100 -e "DATABASE_URL=postgres://keyloop_app:app@localhost:5432/$b" kl-conjunto node dist/main.js > /dev/null
-            for i in $(seq 60); do curl -sf http://localhost:3100/api/health > /dev/null && break; sleep 1; done
-            r=pasa; npx ts-node --transpile-only perf/memoria-importacion.ts --flujo perf/importacion-tope.xlsx perf/cambiado-tope.xlsx > salida.txt 2>&1 || r='NO PASA'
-            echo "limite $mb MB, vez ${caso##*:}: $r, pico $(( $(docker exec kl-l cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0) / 1048576 )) MB, $(tail -1 salida.txt) $(docker inspect -f 'OOM={{.State.OOMKilled}}' kl-l)"
-            docker rm -f kl-l > /dev/null
-          done
+        run: for c in nueva regreso; do docker logs "$c" 2>&1 | grep -v "RouterExplorer\|RoutesResolver\|InstanceLoader" | tail -40; done
