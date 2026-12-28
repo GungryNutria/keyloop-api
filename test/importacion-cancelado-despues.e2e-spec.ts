@@ -24,7 +24,7 @@ describe('confirmar una importación con un TAG que se canceló después de la v
   });
   beforeEach(() => db.query("UPDATE tags SET estado_admin = 'activo', motivo_estado = NULL, pagado_hasta = '2026-11-01', estatus_excel = NULL WHERE id = $1", [e.ids.tags['norte:10000003']]));
 
-  const previa = async (pagado: string, estatus: string) => {
+  const previa = async (pagado: string, estatus: string, historial: Fila[] = []) => {
     const libro = new ExcelJS.Workbook();
     const hoja = (nombre: string, filas: Fila[]) => {
       const ws = libro.addWorksheet(nombre);
@@ -32,6 +32,7 @@ describe('confirmar una importación con un TAG que se canceló después de la v
     };
     hoja('Titulares', [['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia'], ['K-ANA', 'residente', 'Ana Prueba', '', ...casa]]);
     hoja('Tags', [['numero', 'titular', 'pagado_hasta', 'estatus'], ['10000003', 'K-ANA', pagado, estatus]]);
+    if (historial.length > 0) hoja('Historial', [['tag', 'mes', 'meses_pagados'], ...historial]);
     const r = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, Buffer.from(await libro.xlsx.writeBuffer()), 'cancelado.xlsx');
     expect([r.status, r.body.codigo, r.body.errores]).toEqual([201, undefined, []]);
     return r.body as { id: string; conteos: Record<string, number> };
@@ -54,6 +55,17 @@ describe('confirmar una importación con un TAG que se canceló después de la v
     expect(await tag()).toEqual({ estado: 'cancelado', motivo: 'robado', pagado: '2026-11' });
     const [b] = (await db.query("SELECT despues FROM bitacora WHERE entidad = 'importacion' AND entidad_id = $1 AND accion = 'confirmar'", [p.id])).rows;
     expect(b.despues.omitidos).toEqual(OMITIDO);
+  });
+
+  it('su historial de pagos sí se guarda: la asignación es la misma y esos pagos son suyos', async () => {
+    const p = await previa('2026-12', 'OK', [['10000003', '2025-05', 1], ['10000003', '2025-06', 2]]);
+    await cancelar();
+    expect((await confirmar(p.id)).omitidos).toEqual(OMITIDO);
+    expect(await tag()).toEqual({ estado: 'cancelado', motivo: 'robado', pagado: '2026-11' });
+    const { rows } = await db.query("SELECT to_char(mes, 'YYYY-MM') AS mes, meses_pagados AS meses FROM historial_pagos_importado WHERE tag_id = $1 ORDER BY 1", [e.ids.tags['norte:10000003']]);
+    expect(rows).toEqual([{ mes: '2025-05', meses: 1 }, { mes: '2025-06', meses: 2 }]);
+    const [b] = (await db.query("SELECT despues FROM bitacora WHERE entidad = 'importacion' AND entidad_id = $1 AND accion = 'confirmar'", [p.id])).rows;
+    expect(b.despues.historial).toMatchObject({ nuevas: 2, tagsSinAlta: 0 });
   });
 
   it('también sin estatus en el archivo, y cuando la vista previa no veía cambios', async () => {
