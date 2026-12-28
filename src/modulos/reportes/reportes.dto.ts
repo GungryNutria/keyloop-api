@@ -69,6 +69,12 @@ export class TablaResultadosDto {
    * entonces en los 3 periodos (con 0 donde no hubo); sin cargos la tabla es la de siempre.
    */
   cargoServicio?: CargoServicioResultadoDto;
+  /**
+   * Spec 044: el IVA de los tickets vigentes con factura emitidos en el periodo. Informativo: no se suma, y puede no coincidir con lo que entró (un ticket
+   * pagado con el saldo de un anulado lleva su IVA completo aunque ese día entrara menos; un anulado que conserva su cobro no lo lleva). Solo aparece si hubo
+   * en el año (YTD), y entonces en los 3 periodos.
+   */
+  ivaIncluido?: CargoServicioResultadoDto;
   /** Total del periodo: ingresos − gastos − reembolsos (efectivo, transferencia y en línea). Sin reembolsos, el neto de siempre. */
   granTotal!: number;
 }
@@ -272,7 +278,7 @@ export class TicketDelDiaDto {
    * venía del anulado al que sustituye. Puede ser 0.
    */
   totalCentavos!: number;
-  /** Spec 043: el importe completo del ticket: `totalCentavos` + `saldoAplicadoCentavos`. */
+  /** Spec 043: el importe completo del ticket: `totalCentavos` + `saldoAplicadoCentavos`. En 0 es una entrega sin cobro (spec 042): `metodo` no aplica y no cuenta en la productividad. */
   ticketCentavos!: number;
   /** Spec 043: lo que venía del ticket `sustituyeFolio` y no se suma otra vez; 0 en los demás. */
   saldoAplicadoCentavos!: number;

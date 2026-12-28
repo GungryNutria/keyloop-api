@@ -4,6 +4,7 @@
  * Lo siembra `dist/sembrar-f1.js` (`npm run sembrar:f1:dist`; se niega con APP_ENV=production) y lo usan las pruebas de integración.
  * Corre con el rol de la app (`keyloop_app`) y pone el contexto de la empresa y sus dos privadas, como la API para un administrador.
  */
+import { registrarBloque } from './inventario';
 import { hash } from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
@@ -148,6 +149,8 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
     await m.insert(Titular, { id: titulares.sur, ...sur, tipo: 'proveedor', nombre: 'Titular Sur Demo', busqueda: 'titular sur demo', celular: '8710000007' });
     tags['sur:10000001'] = id();
     await m.insert(Tag, { id: tags['sur:10000001'], ...sur, numero: '10000001', titularId: titulares.sur, pagadoHasta: '2026-11-01' });
+    // Spec 041: en las dos privadas, el bloque 10000001 a 10001000; los que ya tiene alguien quedan entregados y los demás, Libres.
+    for (const b of [base, sur]) await registrarBloque(m, { ...b, usuarioId: null, primero: '10000001', cantidad: 1000, llave: 'semilla-f1' });
   });
 
   return { empresas: e, privadas: p, usuarios, titulares, tags };

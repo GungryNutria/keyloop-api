@@ -9,6 +9,7 @@ import { TitularesModule } from '../titulares/titulares.controller';
 import {
   BorradorDto, ConsultaPdfDto, ConsultaPropuestaDto, ConsultaTicketsDto, CrearTicketDto, PaginaTicketsDto, PropuestaDto, TicketCreadoDto, TicketDetalleDto, VistaPreviaDto,
 } from './cobro.dto';
+import { AltasController, AltasService } from './altas.controller';
 import { CobroService } from './cobro.service';
 import { PdfService } from './pdf/pdf.service';
 import { TicketsService } from './tickets.service';
@@ -94,8 +95,8 @@ export class ConfiguracionTicketController {
 
 @Module({
   imports: [CatalogosModule, TitularesModule, ConfiguracionModule],
-  controllers: [CobroController, TicketsController, ConfiguracionTicketController],
-  providers: [CobroService, TicketsService, PdfService],
+  controllers: [CobroController, TicketsController, AltasController, ConfiguracionTicketController],
+  providers: [AltasService, CobroService, TicketsService, PdfService],
   exports: [TicketsService, CobroService, PdfService],
 })
 export class CobroModule {}

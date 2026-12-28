@@ -7,10 +7,10 @@ prueba: si la privada ya cobró de verdad, no lo uses. Se corre a mano con `psql
 
 | | Tablas |
 |---|---|
-| Borra | `titulares`, `unidades`, `vehiculos`, `tags`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios` |
+| Borra | `titulares`, `enlaces_firma`, `unidades`, `vehiculos`, `tags`, `inventario_tags`, `inventario_bloques`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios` |
 | Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `calles`, `series_folio`, `bitacora` |
-| Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, tickets en línea, `cuentas_residente` ligadas a la privada |
-| No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `migrations`, `typeorm_metadata` |
+| Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, `documentos_titular` (sus archivos están en el almacén), `firmas_impresiones`, `firmas_titular`, tickets en línea, `cuentas_residente` ligadas a la privada |
+| No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `documentos_borrado_latido`, `migrations`, `typeorm_metadata` |
 
 Una migración que agregue una tabla con `privada_id` hace fallar el script hasta que se clasifique en él. También falla si una llave foránea hacia
 lo que se borra tiene `CASCADE` o `SET NULL`.
@@ -23,6 +23,8 @@ lo que se borra tiene `CASCADE` o `SET NULL`.
 - **Caja:** al borrar los cierres, el siguiente vuelve a pedir el saldo inicial.
 - **Panel:** se pierde la relación titular → Person ID y la carga anterior, así que la siguiente carga no avisa qué TAGs salen y reutiliza Person ID.
   Si alguna carga ya se subió al panel, descárgala antes, y después reemplaza la lista completa del panel en lugar de agregarle la nueva.
+- **Inventario de TAGs:** se borra completo, también los bloques. La caja no vende TAGs nuevos ni repone hasta registrarlos otra vez, después de importar:
+  limpiar, importar, registrar bloques, vender. Un bloque registrado antes de limpiar se pierde.
 - **WhatsApp:** se borra el consentimiento de cada titular (la decisión queda en la bitácora) y hay que volver a pedirlo.
 - **Calles:** las que creó la importación vieja se quedan; las que sobren se dan de baja desde el panel.
 
@@ -126,7 +128,7 @@ Termina con `== LISTO`. Con cualquier error no borró nada. Si es `lock timeout`
 
 ### 6. Verifica e importa
 
-Repite el paso 2: todo lo de "se borra" debe estar en 0. Luego importa desde el panel. El script se puede repetir si hay que reintentar la importación.
+Repite el paso 2: todo lo de "se borra" debe estar en 0. Luego importa desde el panel y registra los bloques de TAGs que hay en la caja (Inventario). El script se puede repetir si hay que reintentar la importación.
 
 ### 7. Quita los archivos y la base de prueba
 
@@ -160,6 +162,7 @@ Va en una transacción. No revierte las calles ni la bitácora: lo que la import
 bash <<'FIN'
 set -euo pipefail
 TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cierres_caja turnos tickets tags
+  inventario_bloques inventario_tags
   ticket_renglones panel_personas cargas_panel carga_panel_tags proyecciones_historial historial_pagos_importado solicitudes_factura
   solicitudes reembolsos devoluciones_ticket avisos_whatsapp recordatorios_corridas recordatorios_envios"
 {

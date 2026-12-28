@@ -5,7 +5,7 @@ import {
 import { METODOS_CAJA } from '../../core/metodos-pago';
 import type { Metodo, MetodoCaja } from '../../core/tipos';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
-import { AdeudoPrevioDto, CrearTitularDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
+import { AdeudoPrevioDto, CrearTitularDto, DatosFiscalesDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
 
 export type EsquemaDto = 'mensual' | 'anual' | 'ciclo';
 /** La caja cobra con `METODOS_CAJA`: `en_linea` es solo de la pasarela (spec 020 F2), así que aquí es 400. */
@@ -57,10 +57,19 @@ export class RenglonBorradorDto {
 export class ReposicionDto {
   @IsUUID() tagAnteriorId!: string;
   @IsString() numeroNuevo!: string;
+  /**
+   * Spec 042: solo cuenta en quien no paga mensualidad (visita, personal especial): su reposición va en $0 salvo que aquí venga `true` (sustituye al
+   * AC-81 de la 003). En $0, la de un personal especial solo la hacen supervisor y administrador (403 `SIN_PERMISO`). A los demás siempre se les
+   * cobra, venga lo que venga.
+   */
+  @IsOptional() @IsBoolean() cobrar?: boolean;
 }
 
 export class ExtrasDto {
-  /** Cuántos TAGs nuevos se venden (concepto de venta). */
+  /**
+   * Cuántos TAGs nuevos se cobran. A un titular existente, tantos como `alta.tags` (si no, 400 `TAG_NUEVO_SIN_NUMERO`). Spec 042: a quien no paga
+   * mensualidad, de 0 a `alta.tags.length`; los demás se le entregan en $0.
+   */
   @IsOptional() @IsInt() @Min(0) @Max(50) nuevoTag?: number;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ReposicionDto) reposicion?: ReposicionDto[];
   /** Porta TAG suelto (o de una reposición): siempre se cobra, también con la promo `porta_tag_gratis` vigente. */
@@ -130,7 +139,11 @@ export class BorradorDto {
   @IsIn([...METODOS_CAJA]) metodo!: MetodoDto;
   @IsOptional() @IsString() @MaxLength(100) referencia?: string;
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
-  /** Factura: es de la fase E2; con `true` se rechaza. */
+  /**
+   * Spec 044: con `true` se suma el IVA de la privada sobre todo lo cobrado y el ticket pide su factura con los datos del titular (los guardados, o los
+   * de `alta.titular.datosFiscales`). Igual en la vista previa y en el ticket, 422: `FACTURA_NO_DISPONIBLE` (no es residente ni proveedor),
+   * `DATOS_FISCALES_REQUERIDOS` (faltan o están incompletos; `campos` dice cuáles) o `IVA_SIN_CONFIGURAR` (la tasa es 0).
+   */
   @IsOptional() @IsBoolean() requiereFactura?: boolean;
   /**
    * Spec 040: el ticket anulado, del mismo titular, al que sustituye este cobro. Solo liga los dos tickets: no cambia montos ni corte. Se
@@ -164,8 +177,8 @@ export type BorradorACobrar = BorradorCon<Metodo>;
  * tiene una anulación por autorizar: 409 `ANULACION_PENDIENTE` (spec 043), también en la vista previa.
  */
 export class CrearTicketDto extends BorradorDto {
-  /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. */
-  @IsInt() @Min(1) totalEsperadoCentavos!: number;
+  /** El total que vio el cajero; si el servidor calcula otro, 409 TOTAL_CAMBIO con la vista previa nueva. 0 solo en una entrega sin cobro (spec 042). */
+  @IsInt() @Min(0) totalEsperadoCentavos!: number;
 }
 
 export class RenglonVistaDto {
@@ -195,6 +208,15 @@ export class RenglonVistaDto {
   unidadClave?: string;
   /** Solo en `cuota_unidad`: lo pagado por la casa antes de este renglón (AAAA-MM; nulo si nunca había pagado). */
   pagadoHastaAnterior?: string | null;
+}
+
+/** Spec 042: un ticket a quien no paga mensualidad. Lo decide el servidor y queda congelado en el ticket. */
+export class EntregaDto {
+  tipo!: 'personal_especial' | 'visita_programada';
+  /** «Personal especial, sin cobro» con total $0; «Personal especial, sin mensualidad» si algo se cobra. Igual para «Visita programada, …». */
+  leyenda!: string;
+  /** Si el ticket entrega un TAG (nuevo o de reposición); `false` si solo se le vendió otra cosa, como un porta TAG. */
+  deTag!: boolean;
 }
 
 /**
@@ -284,6 +306,8 @@ export class VistaPreviaDto {
    * Corrige a la caja cuando su configuración quedó vieja (la cajera no lee `GET /promos`).
    */
   portaTagGratis?: boolean;
+  /** Spec 042: solo si el titular no paga mensualidad (visita programada, o personal especial con precio $0); también en el ticket ya emitido. */
+  entrega?: EntregaDto;
   /**
    * Spec 043: solo con `sustituyeTicketId` (y en el ticket que sustituye a otro). Lo que no se devolvió al anular el ticket sustituido; en este cobro
    * se usa todo lo que alcance. 0 si se devolvió completo o si se anuló antes de la 043 o en línea.
@@ -324,10 +348,25 @@ export class DescuentoTicketDto {
   tags!: DescuentoTagTicketDto[];
 }
 
+/** Spec 044: la factura que pidió el ticket, con los datos del momento del cobro. */
+export class FacturaTicketDto {
+  id!: string;
+  /** `por_cancelar`: se anuló el ticket con la factura ya hecha y falta cancelarla ante el SAT. */
+  estado!: 'pendiente' | 'hecha' | 'rechazada' | 'cancelada' | 'por_cancelar';
+  datosFiscales!: DatosFiscalesDto;
+  /** Con la factura hecha. */
+  folioFiscal!: string | null;
+  /** Por qué se rechazó. */
+  motivo!: string | null;
+}
+
 export class TicketCreadoDto extends VistaPreviaDto {
   id!: string;
   folio!: number;
   estado!: string;
+  requiereFactura!: boolean;
+  /** Spec 044: la factura que pidió este ticket; nula si no pidió. */
+  factura!: FacturaTicketDto | null;
   tagsCreados!: TagCreadoDto[];
   descuento!: DescuentoTicketDto | null;
   /** La solicitud `descuento_libre` que creó el cobro con descuento (spec 006; pendiente, y aprobada en el cobro de un administrador, 035); nula sin descuento. */
@@ -464,13 +503,15 @@ export class TicketFilaDto {
    * anulado de antes de la 043 y en un pago en línea anulado. Las filas suman `totalCentavos` de la página.
    */
   entroCentavos!: number;
+  /** Spec 044: si se cobró con factura; en qué va está en el detalle (`factura`). */
+  requiereFactura!: boolean;
   privada!: { id: string; nombre: string };
 }
 
 export class TotalPrivadaDto {
   privadaId!: string;
   nombre!: string;
-  /** Los que cuentan dinero: vigentes y anulados que conservan su cobro (spec 043). */
+  /** Todos los del filtro, como `cantidad`: también los anulados y las entregas en $0, que no suman dinero. */
   tickets!: number;
   /** Suma de `entroCentavos`. */
   totalCentavos!: number;
@@ -544,6 +585,9 @@ export class TagReutilizableDto {
 }
 
 export class TicketDetalleDto extends VistaPreviaDto {
+  requiereFactura!: boolean;
+  /** Nula si no pidió factura. */
+  factura!: FacturaTicketDto | null;
   id!: string;
   folio!: number | null;
   estado!: string;

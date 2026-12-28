@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { IsNull, QueryFailedError } from 'typeorm';
+import { IsNull, MoreThan, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
@@ -78,7 +78,8 @@ export class TarifasService {
     const misma = await m.findOneBy(Tarifa, { privadaId: s.privadaActivaId as string, vigenteDesde });
     let id: string;
     if (misma) {
-      if (await m.existsBy(Ticket, { tarifaId: misma.id })) {
+      // Spec 042: una entrega en $0 no usó ningún precio: no impide corregir los del día.
+      if (await m.existsBy(Ticket, { tarifaId: misma.id, totalCentavos: MoreThan(0) })) {
         throw new ErrorApi(409, 'TARIFA_EN_USO', 'Ya hay tickets con la versión de esa fecha; elige una fecha posterior.');
       }
       await m.update(Tarifa, { id: misma.id }, { ...valores, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });

@@ -25,7 +25,7 @@ export class DevolucionVistaDto {
  */
 export class SolicitarAnulacionDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
-  /** Obligatoria, salvo en un pago en línea (lo devuelve Openpay completo: mandarla es 422 `DEVOLUCION_NO_APLICA`). */
+  /** Obligatoria, salvo en un pago en línea (lo devuelve Openpay completo: mandarla es 422 `DEVOLUCION_NO_APLICA`) y en una entrega en $0 (spec 042: no hay qué devolver). */
   @IsOptional() @ValidateNested() @Type(() => DevolucionDto) devolucion?: DevolucionDto;
 }
 
@@ -37,11 +37,12 @@ export class RegresoDto {
   /**
    * Qué le pasa al TAG al anular el ticket (003/REQ-29): `regresa_pagado` solo regresa el pagado hasta; `se_cancela`, un TAG que
    * este ticket dio de alta (nuevo o de reposición), pasa a CANCELADO; `vuelve_a_estado`, el TAG que se repuso, vuelve al estado
-   * administrativo que tenía antes de la reposición (y a su pagado hasta).
+   * administrativo que tenía antes de la reposición (y a su pagado hasta); `no_regresa` (spec 041), el TAG que se
+   * repuso ya se devolvió, se bloqueó o es de otra persona: se queda cancelado y la persona no recupera ese TAG.
    */
-  efecto!: 'regresa_pagado' | 'se_cancela' | 'vuelve_a_estado';
+  efecto!: 'regresa_pagado' | 'se_cancela' | 'vuelve_a_estado' | 'no_regresa';
   /**
-   * El estado administrativo en que queda el TAG (`cancelado` en `se_cancela`; en `vuelve_a_estado`, `activo` o, si estaba
+   * El estado administrativo en que queda el TAG (`cancelado` en `se_cancela` y en `no_regresa`; en `vuelve_a_estado`, `activo` o, si estaba
    * sacado al reponerse, `cancelado` con motivo `sacado`: spec 017, D-6); nulo en `regresa_pagado`.
    */
   estadoAdminNuevo!: 'activo' | 'cancelado' | null;

@@ -47,6 +47,17 @@ export const domicilio = (calle: string, edificio: string | null, interior: stri
 /** Mayúsculas, acentos y espacios no hacen a otra persona. */
 export const esOtroNombre = (actual: string, nuevo: string): boolean => normalizarTexto(actual) !== normalizarTexto(nuevo);
 
+/** Lo que sigue siendo de la persona aunque la importación le cambie el nombre: no lo escribe, pero hay que saberlo. */
+const CONSERVA = { datosFacturacion: 'los datos de facturación', documentos: 'los documentos', firmas: 'las firmas' } as const;
+export type DatoConservado = keyof typeof CONSERVA;
+
+/** « y conserva los datos de facturación, los documentos y las firmas de Ana Prueba», según lo que tenga. */
+function loQueConserva(datos: readonly DatoConservado[], de: string): string {
+  if (datos.length === 0) return '';
+  const nombres = datos.map((d) => CONSERVA[d]);
+  return ` y conserva ${nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres.at(-1)}` : nombres[0]} de ${de}`;
+}
+
 export interface PosibleOtraPersona {
   /** Con quién se empareja la fila, y si está dada de baja. */
   actual: string;
@@ -59,6 +70,7 @@ export interface PosibleOtraPersona {
   tag: string | null;
   /** Un TAG de la fila que es de alguien más, si se le reconoció por su clave. */
   tagAjeno: { numero: string; dueno: string } | null;
+  conserva: readonly DatoConservado[];
 }
 
 /**
@@ -67,7 +79,7 @@ export interface PosibleOtraPersona {
  */
 export function avisoOtraPersona(x: PosibleOtraPersona): string | null {
   if (!esOtroNombre(x.actual, x.nuevo) || (!x.tag && !x.tagAjeno)) return null;
-  const cambio = `pasará a llamarse ${x.nuevo}${x.casaNueva ? ` y a vivir en ${x.casaNueva}` : ''}.`;
+  const cambio = `pasará a llamarse ${x.nuevo}${x.casaNueva ? ` y a vivir en ${x.casaNueva}${x.conserva.length > 0 ? ',' : ''}` : ''}${loQueConserva(x.conserva, x.actual)}.`;
   if (x.tag) return `El TAG ${x.tag} es de ${x.actual}${x.enBaja ? ', que está dada de baja' : ''}. Al importar, esa persona ${cambio}`;
   const ajeno = x.tagAjeno as { numero: string; dueno: string };
   return `La clave ${x.clave} es de ${x.actual}${x.enBaja ? ', que está dada de baja,' : ''} y el TAG ${ajeno.numero} es de ${ajeno.dueno}. Al importar, ${x.actual} ${cambio}`;

@@ -14,6 +14,8 @@ interface Almacen {
   sistema?: ContextoSistema;
   /** Spec 020 F2: tramo de escritura del sistema (`ejecutarAutorSistema`), p. ej. el ticket de un pago en línea; sin sesión. */
   autorSistema?: ContextoAutorSistema;
+  /** Spec 045 (G5): la página pública de firma, a nombre de quien creó el código; sin sesión. */
+  firma?: ContextoSistema & { usuarioId: string };
 }
 
 /** Quién firma una escritura: el usuario del panel o el sistema (spec 020 F2). Exactamente uno de los dos no es nulo. */
@@ -54,6 +56,11 @@ export class ContextoSolicitud {
     return conContextoAutorSistema(manager, ctx, () => almacen.run({ manager, autorSistema: { ...ctx } }, fn));
   }
 
+  /** Spec 045 (G5): corre `fn` a nombre de quien creó el código de firma. `ctx` sale de nuestra base, nunca del cuerpo de la petición. */
+  ejecutarFirma<T>(manager: EntityManager, { empresaId, privadaId, usuarioId }: ContextoSistema & { usuarioId: string }, fn: () => Promise<T>): Promise<T> {
+    return almacen.run({ manager, firma: { empresaId, privadaId, usuarioId } }, fn);
+  }
+
   manager(): EntityManager {
     const a = almacen.getStore();
     if (!a) throw new Error('No hay contexto de base de datos: la ruta no es autenticada.');
@@ -79,6 +86,7 @@ export class ContextoSolicitud {
     const a = almacen.getStore();
     if (a?.sesion) return { usuarioId: a.sesion.usuarioId, autorSistema: null };
     if (a?.autorSistema) return { usuarioId: null, autorSistema: a.autorSistema.autor };
+    if (a?.firma) return { usuarioId: a.firma.usuarioId, autorSistema: null };
     throw new Error('No hay sesión del panel ni contexto de escritura del sistema.');
   }
 
@@ -93,6 +101,7 @@ export class ContextoSolicitud {
     if (a?.sesion) return a.sesion.privadaActivaId as string;
     if (a?.sistema) return a.sistema.privadaId;
     if (a?.autorSistema) return a.autorSistema.privadaId;
+    if (a?.firma) return a.firma.privadaId;
     throw new Error('No hay sesión del panel ni contexto de sistema.');
   }
 
@@ -102,6 +111,7 @@ export class ContextoSolicitud {
     if (a?.sesion) return a.sesion.empresaId;
     if (a?.sistema) return a.sistema.empresaId;
     if (a?.autorSistema) return a.autorSistema.empresaId;
+    if (a?.firma) return a.firma.empresaId;
     throw new Error('No hay sesión del panel ni contexto de sistema.');
   }
 

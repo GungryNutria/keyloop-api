@@ -42,6 +42,9 @@ const pesos = (x: unknown): string => {
   return `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
 };
 
+const CLASES: Record<string, string> = { ine: 'INE', comprobante_domicilio: 'comprobante de domicilio', contrato_arrendamiento: 'contrato de arrendamiento', aviso_privacidad: 'aviso de privacidad firmado', reglamento: 'reglamento firmado' };
+const POR_FIRMAR: Record<string, string> = { aviso_privacidad: 'aviso de privacidad', reglamento: 'reglamento' };
+const clase = (d: Record<string, unknown>): string => (CLASES[texto(d.clase)] ? `: ${CLASES[texto(d.clase)]}` : '');
 const FORMA_DEVOLUCION: Record<string, string> = { efectivo: 'en efectivo', transferencia: 'por transferencia' };
 const RECORDATORIO: Record<string, string> = { enviado: ' enviado', fallido: ': no se pudo enviar', incierto: ': sin confirmar' };
 
@@ -64,6 +67,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'titular/completar': return `Dato completado: ${campos(f.despues)}`;
     case 'titular/baja': return 'Baja del titular';
     case 'titular/nota': return 'Nota actualizada';
+    case 'titular/agregar_fiscales': return 'Datos de facturación agregados'; // spec 044
+    case 'titular/corregir_fiscales': return 'Datos de facturación corregidos';
     // Spec 021: el consentimiento de avisos de pago por WhatsApp (caja o portal; el autor dice quién).
     // Spec 021: cada aviso que mandó la tarea de recordatorios (autor "Sistema"), con cómo terminó.
     case 'titular/recordatorio_whatsapp': return `${despues.tipo === 'plazo' ? 'Aviso de último día' : 'Aviso de vencimiento'} por WhatsApp${RECORDATORIO[texto(despues.estado)] ?? ''}`;
@@ -82,16 +87,23 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       // Spec 043: lo que usó del anulado y lo que sobró.
       const uso = typeof a.saldoAplicadoCentavos === 'number' && a.saldoAplicadoCentavos > 0 ? ` y usa ${pesos(a.saldoAplicadoCentavos)} de él` : '';
       const devuelto = sobrante.metodo ? `; se devolvieron ${pesos(sobrante.montoCentavos)} ${FORMA_DEVOLUCION[texto(sobrante.metodo)] ?? ''}`.trimEnd() : '';
-      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
+      const entrega = despues.entrega && despues.totalCentavos === 0 ? ' por entrega de TAG, sin cobro' : ''; // spec 042
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${entrega}${despues.requiereFactura ? ' con factura' : ''}${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
     }
     case 'ticket/anular': {
       const d = objeto(despues.devolucion); // spec 043; las de antes no la traen
       const devuelto = despues.devolucion === undefined ? '' : d.metodo ? `, se devolvieron ${pesos(d.montoCentavos)} ${FORMA_DEVOLUCION[texto(d.metodo)] ?? ''}`.trimEnd() : ', sin devolución';
       return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado${devuelto}`;
     }
-    case 'documento/adjuntar': return 'Documento adjuntado';
-    case 'documento/reemplazar': return 'Documento reemplazado';
-    case 'documento/abrir': return 'Documento abierto';
+    // Spec 045: con la clase del documento.
+    case 'documento/adjuntar': return `Documento adjuntado${clase(despues)}`;
+    case 'documento/reemplazar': return `Documento reemplazado${clase(despues)}`;
+    case 'documento/abrir': return `Documento abierto${clase(despues)}`;
+    case 'documento/firmar': return `Documento firmado${despues.medio === 'papel' ? ' en papel' : despues.medio === 'celular' ? ' en su celular' : ''}: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
+    case 'documento/imprimir_para_firmar': return `Documento impreso para firmar: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
+    case 'documento/crear_codigo_firma': return 'Código para firmar en su celular';
+    case 'documento/cancelar_codigo_firma': return 'Código para firmar en su celular: cancelado';
+    case 'documento/eliminar': return `Documento eliminado${clase(despues)}`;
     case 'documento/descargar': return 'Documento descargado';
   }
   if (f.entidad === 'tag') {
@@ -106,6 +118,9 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
         if (f.motivo === 'reposición') return `TAG ${numero}: cancelado por reposición`;
         return antes.estadoAdmin === 'sacado' ? `TAG ${numero}: cancelado (era SACADO)` : `TAG ${numero}: cancelado`; // spec 017: la migración fin-sacado
       case 'reactivar': return `TAG ${numero}: reactivado`; // spec 017, S-4
+      // Spec 041: el número deja de ser de esta persona (o vuelve a ella, si se marcó por error).
+      case 'soltar_numero': return `TAG ${numero}: ${despues.causa === 'cobro' ? 'se usó otra vez al cobrar de nuevo' : despues.causa === 'bloqueado' ? `bloqueado (${despues.motivoBloqueo === 'danado' ? 'dañado' : texto(despues.motivoBloqueo)})` : 'devuelto'}`;
+      case 'recuperar_numero': return `TAG ${numero}: no estaba devuelto, se corrigió`;
       // Spec 019: por TAG o por su casa (`despues.clave`, o `despues.unidadId` cuando lo espeja un cambio de casa).
       case 'suspender': return `TAG ${numero}: suspendido${porCasa(despues)}`;
       // Spec 019 (T-0 complementario): la solicitud y, al aprobarla, el reembolso (en la casa, una entrada por TAG cubierto).

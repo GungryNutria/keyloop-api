@@ -51,6 +51,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.convertir': ['post', `${V}/titulares/${ids.titulares.ana}/tipo`, {}],
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
     'panel.exportar': ['get', `${V}/cargas`],
+    // Spec 041: el inventario de TAGs (sin escribir nada). El cajero recibe 403.
+    'inventario.gestionar': ['get', `${V}/inventario/tags`],
     'ticket.anular': ['post', `${V}/tickets/00000000-0000-4000-8000-000000000001/solicitar-anulacion`, { motivo: 'x' }],
     'reporte.sinTelefono': ['get', `${V}/titulares/sin-telefono`],
     'solicitud.autorizar': ['post', `${V}/solicitudes/00000000-0000-4000-8000-000000000001/aprobar`, {}],
@@ -74,6 +76,13 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'recordatorios.ver': ['get', `${V}/recordatorios/resumen`],
     // Spec 020 F2 (T-4): la lista de pagos en línea (sin escribir nada) y resolver una alerta que no existe (404 sin escribir). El cajero, 403.
     'pago.ver': ['get', `${V}/pagos-en-linea`],
+    // Spec 045: la lista de documentos (sin escribir nada) y abrir uno que no existe (409 con la función apagada; el cajero, 403). Eliminar está en documentos.e2e-spec.ts.
+    'documento.subir': ['get', `${V}/titulares/${ids.titulares.ana}/documentos`],
+    'documento.firmar': ['get', `${V}/titulares/${ids.titulares.ana}/firmas/reglamento/texto`],
+    'documento.abrir': ['get', `${V}/documentos/00000000-0000-4000-8000-000000000001/archivo`],
+    // Spec 044: la bandeja de facturas (sin escribir nada; el cajero, 403) y la captura con el cuerpo vacío (400 sin escribir, los tres roles).
+    'factura.gestionar': ['get', `${V}/facturas`],
+    'fiscales.capturar': ['put', `${V}/titulares/${ids.titulares.ana}/datos-fiscales`, {}],
     'pago.resolverAlerta': ['post', `${V}/pagos-en-linea/alertas/00000000-0000-4000-8000-000000000001/resolver`, { motivo: 'Revisado' }],
   };
 
