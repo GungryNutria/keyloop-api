@@ -102,6 +102,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'documento/firmar': return `Documento firmado${despues.medio === 'papel' ? ' en papel' : despues.medio === 'celular' ? ' en su celular' : ''}: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
     case 'documento/imprimir_para_firmar': return `Documento impreso para firmar: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
     case 'documento/crear_codigo_firma': return 'Código para firmar en su celular';
+    case 'documento/cancelar_codigo_firma': return 'Código para firmar en su celular: cancelado';
     case 'documento/eliminar': return `Documento eliminado${clase(despues)}`;
     case 'documento/descargar': return 'Documento descargado';
   }

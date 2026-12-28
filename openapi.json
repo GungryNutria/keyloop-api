@@ -5597,6 +5597,27 @@
         "tags": [
           "EnlacesFirma"
         ]
+      },
+      "delete": {
+        "operationId": "EnlacesFirmaController_cancelar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EnlacesFirma"
+        ]
       }
     },
     "/api/v1/firma/abrir": {

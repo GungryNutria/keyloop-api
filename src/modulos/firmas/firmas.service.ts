@@ -18,6 +18,7 @@ import { DocumentosService } from '../documentos/documentos.service';
 import { archivoRecibido, GuardadoDocumentos, YaEstaba } from '../documentos/guardado';
 import type { Recibidos } from '../documentos/recepcion';
 import type { FirmaEnPapelDto, FirmarDto, TextoFirmaDto } from './firmas.dto';
+import { firmasDe } from './pendientes';
 import { TEXTOS_FIRMA } from './textos.provider';
 
 /** Quién recaba la firma: en la caja, la sesión del panel; en el celular, quien dio el código. El resto del camino es el mismo. */
@@ -129,8 +130,8 @@ export class FirmasService {
   async firmar(f: Firmante, titularId: string, d: Omit<FirmarDto, 'trazo'> & { trazo: unknown }): Promise<void> {
     this.guardado.almacen();
     const trazo = revisarTrazo(d.trazo);
-    if (!trazo) throw new ErrorApi(422, 'TRAZO_INVALIDO', 'La firma quedó muy corta. Repítela.');
-    const huella = sha256(JSON.stringify([d.version, d.huella, trazo]));
+    const huella = this.huellaEnvio(d);
+    if (!trazo || !huella) throw new ErrorApi(422, 'TRAZO_INVALIDO', 'La firma quedó muy corta. Repítela.');
     let primera: Lectura | null = null;
     await this.guardado.guardar<Lectura>({
       tramo: f.tramo, empresaId: f.empresaId, privadaId: f.privadaId, usuarioId: f.usuarioId, titularId, clase: d.clase, origen: 'firma', paginas: null, huella,
@@ -156,6 +157,12 @@ export class FirmasService {
       datos: async (l) => this.pdf(l, trazo),
       activar: (l, documentoId, datos) => this.registrar(f, titularId, l.resuelto, documentoId, datos.datos, { trazo, impreso: l.textos, firmadoEn: l.firmadoEn }),
     });
+  }
+
+  /** Para reconocer el mismo envío repetido; nula si el trazo no sirve. */
+  huellaEnvio(d: { version: string; huella: string; trazo: unknown }): string | null {
+    const trazo = revisarTrazo(d.trazo);
+    return trazo && sha256(JSON.stringify([d.version, d.huella, trazo]));
   }
 
   private async pdf(l: Lectura, trazo: Trazo | null): Promise<{ datos: Buffer; paginas: number }> {
@@ -296,5 +303,13 @@ export class FirmasService {
       entidad: 'documento', entidadId: documentoId, privadaId: f.privadaId, usuarioId: f.usuarioId, accion: evidencia.reemplazaA ? 'reemplazar' : 'firmar',
       despues: { titularId, clase: r.clase, version: r.version, medio: f.medio, ...(evidencia.reemplazaA ? { reemplazaA: evidencia.reemplazaA } : {}) },
     });
+    await this.terminarCodigo(f.privadaId, titularId);
+  }
+
+  /** Firmado lo último que faltaba, donde haya sido, el código del celular ya cumplió: no revive si después falta otra cosa. */
+  private async terminarCodigo(privadaId: string, titularId: string): Promise<void> {
+    const { firmasPendientes } = await firmasDe(this.m, this.textos, await this.m.findOneByOrFail(Titular, { id: titularId, privadaId }));
+    if (firmasPendientes.some((p) => p.faltanDatos.length === 0)) return;
+    await this.m.query('UPDATE enlaces_firma SET cancelado_en = now(), terminado_en = now(), actualizado_en = now() WHERE privada_id = $1 AND titular_id = $2 AND cancelado_en IS NULL', [privadaId, titularId]);
   }
 }

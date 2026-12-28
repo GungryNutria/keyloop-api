@@ -12,6 +12,8 @@ export interface EnlaceVigente {
   titularId: string;
   /** Quien lo creó: es quien atendió. */
   usuarioId: string;
+  /** Ya se firmó todo: solo sirve para repetir el último envío. */
+  terminado: boolean;
 }
 
 /** Lo que hace en la base la página pública de firma (spec 045, G5): resolver la huella de un token y trabajar en la privada de ese código. */
@@ -25,7 +27,7 @@ export class EnlacesFirmaDb {
   /** Nulo si no existe, venció, se canceló, su creador ya no puede o el titular está de baja: una sola consulta en todos los casos. */
   async resolver(tokenSha256: string): Promise<EnlaceVigente | null> {
     const [f]: EnlaceVigente[] = await this.ds.query(
-      `SELECT enlace_id AS id, empresa_id AS "empresaId", privada_id AS "privadaId", titular_id AS "titularId", usuario_id AS "usuarioId" FROM enlace_firma_resolver($1, interval '0')`, [tokenSha256],
+      `SELECT enlace_id AS id, empresa_id AS "empresaId", privada_id AS "privadaId", titular_id AS "titularId", usuario_id AS "usuarioId", terminado FROM enlace_firma_resolver($1, interval '0')`, [tokenSha256],
     );
     return f ?? null;
   }

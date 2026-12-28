@@ -1,4 +1,4 @@
-import { Body, Controller, Header, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Header, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Permiso, Publico, SinTransaccion } from '../../comun/decoradores';
 import { EnlacesFirmaService } from './enlaces.service';
@@ -20,11 +20,19 @@ export class EnlacesFirmaController {
   crear(@Param('id', ParseUUIDPipe) id: string): Promise<EnlaceCreadoDto> {
     return this.enlaces.crear(id);
   }
+
+  /** Cancela el código sin crear otro. Si no hay ninguno vivo también responde 204. */
+  @Delete()
+  @HttpCode(204)
+  cancelar(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.enlaces.cancelar(id);
+  }
 }
 
 /**
  * La página pública de firma (spec 045, G5): sin sesión ni cookies y con el código en el cuerpo. Vencido, usado, cancelado o inventado: siempre 410
- * `ENLACE_NO_VIGENTE`. 429 `DEMASIADOS_INTENTOS` (`detalles.reintentarEn`, en segundos). El tope del cuerpo y las cabeceras están en `app.ts`.
+ * `ENLACE_NO_VIGENTE`. 429 `DEMASIADOS_INTENTOS` (`detalles.reintentarEn`, en segundos). Solo JSON (415 `FORMATO_NO_ADMITIDO`). El tope del cuerpo y las
+ * cabeceras están en `app.ts`.
  */
 @Controller('firma')
 @Publico()
