@@ -503,6 +503,8 @@ export class TicketFilaDto {
    * anulado de antes de la 043 y en un pago en línea anulado. Las filas suman `totalCentavos` de la página.
    */
   entroCentavos!: number;
+  /** Spec 044: si se cobró con factura; en qué va está en el detalle (`factura`). */
+  requiereFactura!: boolean;
   privada!: { id: string; nombre: string };
 }
 
