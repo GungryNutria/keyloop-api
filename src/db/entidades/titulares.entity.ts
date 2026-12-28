@@ -380,4 +380,14 @@ export class FirmaTitular extends SobreUnTexto {
   /** La firma en papel que esta corrige. */
   @Column({ type: 'uuid', nullable: true })
   reemplazaA!: string | null;
+
+  /** G5: solo en el celular, el código con que se firmó y desde dónde. */
+  @Column({ type: 'uuid', nullable: true })
+  enlaceId!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  ip!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  navegador!: string | null;
 }
