@@ -292,6 +292,11 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
   const conS3 = faltanDocumentos.length === 0;
   if (!conS3 && faltanDocumentos.length < DOCUMENTOS_REQUERIDAS.length) problemas.push(`${faltanDocumentos.join(', ')}: van las cuatro DOCUMENTOS_S3_* o ninguna`);
   if (vars.DOCUMENTOS_ALMACEN && vars.APP_ENV === 'production') problemas.push('DOCUMENTOS_ALMACEN: "memoria" pierde los documentos al reiniciar y no se permite en producción');
+  // Spec 045 (G5): sin esto, todos los celulares contarían como una sola red y la evidencia de cada firma llevaría la IP del proxy. Solo con los documentos
+  // encendidos: apagados, producción arranca igual que siempre.
+  if (vars.APP_ENV === 'production' && conS3 && Number(vars.CONFIAR_PROXIES ?? 0) < 1) {
+    problemas.push('CONFIAR_PROXIES: en producción, con los documentos encendidos, es obligatoria: sin ella la firma en el celular guarda la IP del proxy y no la del cliente (2 con Traefik y nginx delante de la API)');
+  }
   if (problemas.length > 0) throw new Error(`Configuración inválida: ${problemas.join('; ')}`);
   return {
     appEnv: vars.APP_ENV,

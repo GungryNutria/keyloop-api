@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
+import { EnlacesFirma1797279800000 } from '../src/db/migraciones/1797279800000-enlaces-firma';
 import { Firmas1797279700000 } from '../src/db/migraciones/1797279700000-firmas';
 import { escenarioHttp } from './arnes';
 
@@ -27,6 +28,10 @@ describe('migración firmas (spec 045)', () => {
     db = new Client({ connectionString: e.base.urlAdmin });
     await owner.connect();
     await db.connect();
+    // La siguiente agrega columnas a estas tablas: primero se quita, como al revertir de verdad.
+    await owner.query('BEGIN');
+    await new EnlacesFirma1797279800000().down(qr());
+    await owner.query('COMMIT');
   });
   afterAll(async () => {
     await owner.end();

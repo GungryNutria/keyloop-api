@@ -257,6 +257,15 @@ describe('cargarConfig', () => {
     });
   });
 
+  it('045: en producción, con los documentos encendidos, exige CONFIAR_PROXIES y dice por qué; apagados, arranca como antes', () => {
+    const s3 = { DOCUMENTOS_S3_ENDPOINT: 'https://almacen.test', DOCUMENTOS_S3_BUCKET: 'documentos-prueba', DOCUMENTOS_S3_LLAVE_ID: 'id-ficticio', DOCUMENTOS_S3_LLAVE_SECRETA: 'no-es-real' };
+    const prod = { ...base, APP_ENV: 'production' };
+    for (const v of [undefined, '0']) expect(() => cargarConfig({ ...prod, ...s3, CONFIAR_PROXIES: v })).toThrow(/CONFIAR_PROXIES: .*documentos.*IP.*2/);
+    expect(cargarConfig({ ...prod, ...s3, CONFIAR_PROXIES: '2' })).toMatchObject({ confiarProxies: 2, documentos: { bucket: 'documentos-prueba' } });
+    expect(cargarConfig(prod)).toMatchObject({ confiarProxies: 0, documentos: null });
+    expect(cargarConfig({ ...base, ...s3 }).confiarProxies).toBe(0); // fuera de producción no hace falta
+  });
+
   it('045: documentos con las cuatro variables o apagado; a medias no arranca y `memoria` nunca en producción', () => {
     const s3 = { DOCUMENTOS_S3_ENDPOINT: 'https://almacen.test', DOCUMENTOS_S3_BUCKET: 'documentos-prueba', DOCUMENTOS_S3_LLAVE_ID: 'id-ficticio', DOCUMENTOS_S3_LLAVE_SECRETA: 'no-es-real' };
     expect(cargarConfig(base).documentos).toBeNull();
