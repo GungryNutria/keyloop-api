@@ -123,8 +123,8 @@ export class EnlacesFirmaService {
         const pendientes = await this.pendientes(await this.firmas.titular(e.privadaId, e.titularId, false));
         if (pendientes.length === 0) throw noVigente();
         if (!pendientes.some((p) => p.clase === clase)) throw noDisponible();
-        const { texto, impreso } = await this.firmas.textoConImpreso(e, e.titularId, clase);
-        await this.m.query('UPDATE enlaces_firma SET leido = leido || jsonb_build_object($2::text, jsonb_build_object($3::text, $4::text)), actualizado_en = now() WHERE id = $1', [e.id, clase, texto.huella, impreso]);
+        const { texto, huellaImpreso } = await this.firmas.textoConHuella(e, e.titularId, clase);
+        await this.m.query('UPDATE enlaces_firma SET leido = leido || jsonb_build_object($2::text, jsonb_build_object($3::text, $4::text)), actualizado_en = now() WHERE id = $1', [e.id, clase, texto.huella, huellaImpreso]);
         return texto;
       }),
     );

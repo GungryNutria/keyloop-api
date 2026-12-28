@@ -12,7 +12,7 @@ import { DocumentosTitularDto } from '../documentos/documentos.dto';
 import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
 import { EnlacesFirmaController, FirmaCelularController } from './enlaces.controller';
 import { EnlacesFirmaService } from './enlaces.service';
-import { FirmaEnPapelDto, FirmarDto, ImprimirFirmaDto, TextoFirmaDto } from './firmas.dto';
+import { FirmaEnPapelDto, FirmarDto, ImprimirFirmaDto, TextoFirmaCajaDto } from './firmas.dto';
 import { FirmasService } from './firmas.service';
 
 /** Revisa que el titular sea de la privada y firme documentos antes de leer el archivo. Va entre `CupoSubidas` y multer. */
@@ -37,12 +37,12 @@ export class TitularFirma implements NestInterceptor {
 export class FirmasController {
   constructor(private readonly firmas: FirmasService) {}
 
-  /** El texto vigente para esta persona, ya con los datos de su privada. */
+  /** El texto vigente para esta persona, ya con los datos de su privada, y el nombre y domicilio que irán impresos. */
   @Get(':clase/texto')
   @ApiParam({ name: 'clase', enum: CLASES_FIRMA })
-  @ApiOkResponse({ type: TextoFirmaDto })
-  texto(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Param('clase', new ParseEnumPipe(CLASES_FIRMA)) clase: ClaseFirma): Promise<TextoFirmaDto> {
-    return this.firmas.texto(s.privadaActivaId as string, id, clase);
+  @ApiOkResponse({ type: TextoFirmaCajaDto })
+  texto(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Param('clase', new ParseEnumPipe(CLASES_FIRMA)) clase: ClaseFirma): Promise<TextoFirmaCajaDto> {
+    return this.firmas.texto({ privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId }, id, clase);
   }
 
   /**

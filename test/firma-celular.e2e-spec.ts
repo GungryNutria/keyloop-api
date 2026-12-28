@@ -87,6 +87,11 @@ describe('firma en el celular (spec 045, G5)', () => {
     expect(Object.keys(t.body).sort()).toEqual(['borrador', 'clase', 'huella', 'texto', 'titulo', 'version']);
     expect(sha256(t.body.texto)).toBe(t.body.huella);
     const calle = (await db.query('SELECT c.nombre FROM titulares t JOIN unidades u ON u.id = t.unidad_id JOIN calles c ON c.id = u.calle_id WHERE t.id = $1', [e.ids.titulares.maria])).rows[0].nombre;
+    // Lo que la caja sí recibe para enseñarlo, aquí no va (firmar responde lo mismo que abrir: abajo se compara completo).
+    const enCaja = (await e.api('caja.norte').get(`${V}/titulares/${e.ids.titulares.maria}/firmas/reglamento/texto`)).body;
+    expect(enCaja).toEqual({ ...t.body, impreso: { nombre: 'María Ejemplo Ficticia', domicilio: expect.stringContaining(calle) }, huellaImpreso: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    for (const x of ['impreso', 'huellaImpreso', enCaja.impreso.nombre, enCaja.impreso.domicilio, enCaja.huellaImpreso]) expect([x, (a.text + t.text).includes(x)]).toEqual([x, false]);
+    expect((await firmar(r.body.token, t.body, 'reglamento', { huellaImpreso: enCaja.huellaImpreso })).status).toBe(400); // ni la acepta
     for (const x of ['Ficticia', '8710000077', calle, e.ids.titulares.maria, r.body.id, 'caja.norte']) expect([x, (a.text + t.text).includes(x)]).toEqual([x, false]);
     // En la base solo está su huella.
     expect((await db.query('SELECT token_sha256 FROM enlaces_firma')).rows.map((f) => f.token_sha256)).toEqual([sha256(r.body.token)]);
@@ -383,7 +388,7 @@ describe('firma en el celular (spec 045, G5)', () => {
     for (const clase of ['aviso_privacidad', 'reglamento']) {
       expect((await firmar(enCelular, await leer(enCelular, clase), clase)).status).toBe(200);
       const l = (await e.api('caja.norte').get(`${V}/titulares/${e.ids.titulares[b]}/firmas/${clase}/texto`)).body;
-      expect((await e.api('caja.norte').post(`${V}/titulares/${e.ids.titulares[b]}/firmas`, { clase, version: l.version, huella: l.huella, leidoCompleto: true, trazo: TRAZO })).status).toBe(201);
+      expect((await e.api('caja.norte').post(`${V}/titulares/${e.ids.titulares[b]}/firmas`, { clase, version: l.version, huella: l.huella, huellaImpreso: l.huellaImpreso, leidoCompleto: true, trazo: TRAZO })).status).toBe(201);
     }
     expect([(await lista(a)).enlaceFirma, (await lista(b)).enlaceFirma]).toEqual([null, null]);
     const texto = '# Reglamento\n\nOtra versión.';

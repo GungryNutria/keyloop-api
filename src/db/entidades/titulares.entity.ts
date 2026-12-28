@@ -338,7 +338,11 @@ abstract class SobreUnTexto extends Operativa {
 
 /** Spec 045: qué texto se imprimió para firmar en papel (`creadoPor`, `creadoEn`). Solo se inserta. */
 @Entity('firmas_impresiones')
-export class ImpresionFirma extends SobreUnTexto {}
+export class ImpresionFirma extends SobreUnTexto {
+  /** El nombre, el domicilio y quien atendió que llevaba la hoja: es lo que la persona firma, aunque después se corrijan. */
+  @Column({ type: 'jsonb' })
+  impreso!: { nombre: string; domicilio: string; atendio: string; fecha: string };
+}
 
 /** Spec 045: la evidencia de una firma. Solo se inserta. */
 @Entity('firmas_titular')
@@ -366,9 +370,9 @@ export class FirmaTitular extends SobreUnTexto {
   @Column({ type: 'jsonb', nullable: true })
   trazo!: Record<string, unknown> | null;
 
-  /** Los textos que se imprimieron, tal cual; nulo en papel. */
-  @Column({ type: 'jsonb', nullable: true })
-  impreso!: Record<string, unknown> | null;
+  /** Los textos que se imprimieron, tal cual. En papel, los de la hoja, con la fecha vacía: se escribe a mano. */
+  @Column({ type: 'jsonb' })
+  impreso!: Record<string, unknown>;
 
   @Column({ type: 'uuid', nullable: true })
   impresionId!: string | null;
