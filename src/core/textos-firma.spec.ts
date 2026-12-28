@@ -1,7 +1,7 @@
 import { AVISO_PRIVACIDAD_VIGENTE } from './aviso-privacidad';
 import { DATO_PRIVADA, datosUsados, documentoDe, estaFirmado, faltanDatos, firmaDocumentos, MANIFIESTO, resolverTexto, revisarVariables, sigueValiendo } from './textos-firma';
 
-const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo', casetaResidentes: 'Caseta Norte', casetaVisitas: null, asociacionColonos: ' ' };
+const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo' };
 
 describe('textos que se firman (spec 045)', () => {
   it('quién firma y qué documento le toca', () => {
@@ -14,15 +14,26 @@ describe('textos que se firman (spec 045)', () => {
   });
 
   it('una variable que no existe, sin declarar, declarada de más o mal cerrada se nota', () => {
-    expect(revisarVariables('En {{fraccionamiento}} y {{ caseta_visitas }}.', ['fraccionamiento', 'caseta_visitas'])).toEqual([]);
-    expect(revisarVariables('{{colegios}} {{asociacion}} {{fraccionamiento', ['caseta_visitas'])).toEqual(['usa {{colegios}}, que no existe', 'usa {{asociacion}} sin declararla', 'declara {{caseta_visitas}} y no la usa', 'tiene llaves sin cerrar']);
+    expect(revisarVariables('En {{fraccionamiento}} y {{ fraccionamiento }}.', ['fraccionamiento'])).toEqual([]);
+    expect(revisarVariables('{{colegios}} {{fraccionamiento}} {{fraccionamiento', [])).toEqual(['usa {{colegios}}, que no existe', 'usa {{fraccionamiento}} sin declararla', 'tiene llaves sin cerrar']);
+    expect(revisarVariables('Nada', ['fraccionamiento'])).toEqual(['declara {{fraccionamiento}} y no la usa']);
+  });
+
+  it('las casetas y la asociación ya no son datos: solo las puede llevar una versión anterior, que no se edita', () => {
+    const viejo = ['{{fraccionamiento}}: {{caseta_visitas}}', ['fraccionamiento', 'caseta_visitas']] as const;
+    expect([revisarVariables(...viejo, true), revisarVariables(...viejo)]).toEqual([[], ['usa {{caseta_visitas}}, que no existe']]);
+    for (const d of ['reglamento_residente', 'reglamento_proveedor', 'reglamento_escolar'] as const) {
+      expect([d, MANIFIESTO[d].at(-1)?.variables, MANIFIESTO[d][0].version]).toEqual([d, ['fraccionamiento'], '2026-12-27']);
+      // Lo que ya se firmó en pruebas sigue valiendo: nadie vuelve a firmar por este cambio.
+      expect(estaFirmado(['2026-12-27'], MANIFIESTO[d])).toBe(true);
+    }
   });
 
   it('dice qué dato falta, pone los que hay y guarda solo los que usó', () => {
-    expect(faltanDatos(['asociacion', 'fraccionamiento', 'caseta_visitas'], DATOS)).toEqual(['casetaVisitas', 'asociacionColonos']);
-    expect(faltanDatos(['caseta_residentes'], DATOS)).toEqual([]);
-    expect(resolverTexto('{{fraccionamiento}}: {{caseta_residentes}}, {{fraccionamiento}}', DATOS)).toBe('Fraccionamiento Ejemplo: Caseta Norte, Fraccionamiento Ejemplo');
-    expect(datosUsados(['caseta_residentes'], DATOS)).toEqual({ casetaResidentes: 'Caseta Norte' });
+    for (const vacio of [null, ' ']) expect(faltanDatos(['fraccionamiento'], { fraccionamientoNombre: vacio })).toEqual(['fraccionamientoNombre']);
+    expect([faltanDatos(['fraccionamiento'], DATOS), faltanDatos([], { fraccionamientoNombre: null })]).toEqual([[], []]);
+    expect(resolverTexto('{{fraccionamiento}}, {{ fraccionamiento }}.', DATOS)).toBe('Fraccionamiento Ejemplo, Fraccionamiento Ejemplo.');
+    expect([datosUsados(['fraccionamiento'], DATOS), datosUsados([], DATOS)]).toEqual([DATOS, {}]);
   });
 
   it('un dato de la privada no puede cambiar el formato del texto', () => {

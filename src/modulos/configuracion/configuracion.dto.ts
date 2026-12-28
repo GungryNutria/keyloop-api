@@ -65,13 +65,22 @@ export class EditarConfiguracionDto {
   @IsOptional() @IsString() @MaxLength(300) textoAgradecimiento?: string;
   @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string;
   /**
-   * Spec 045: lo que llevan el aviso y los reglamentos que se firman en esta privada, completo como debe leerse («Fraccionamiento …», «Caseta …»). `""` o
-   * `null` lo borra. Cambiarlo no obliga a firmar otra vez.
+   * Spec 045: el nombre que llevan los reglamentos que se firman en esta privada, completo como debe leerse («Fraccionamiento …»). `""` o `null` lo borra.
+   * Cambiarlo no obliga a firmar otra vez.
    */
   @IsOptional() @DatoPrivada() fraccionamientoNombre?: string | null;
-  @IsOptional() @DatoPrivada() casetaResidentes?: string | null;
-  @IsOptional() @DatoPrivada() casetaVisitas?: string | null;
-  @IsOptional() @DatoPrivada() asociacionColonos?: string | null;
+  /** Obsoleto (spec 045): los reglamentos ya no llevan casetas ni asociación. Se acepta, sin validar, y se ignora, para la web anterior. */
+  @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
+  @IsOptional()
+  casetaResidentes?: string | null;
+  /** Obsoleto (spec 045): los reglamentos ya no llevan casetas ni asociación. Se acepta, sin validar, y se ignora, para la web anterior. */
+  @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
+  @IsOptional()
+  casetaVisitas?: string | null;
+  /** Obsoleto (spec 045): los reglamentos ya no llevan casetas ni asociación. Se acepta, sin validar, y se ignora, para la web anterior. */
+  @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
+  @IsOptional()
+  asociacionColonos?: string | null;
   /** Obsoleto: el teléfono de emergencia del ticket va fijo (`TELEFONO_EMERGENCIA_TICKET`). Se acepta, sin validar, y se ignora, para la web anterior. */
   @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
   @IsOptional()
@@ -130,8 +139,14 @@ export class ConfiguracionDto {
   textoPublicitario!: string | null;
   /** Spec 045: los datos de la privada que llevan los documentos que se firman; nulos si faltan. */
   fraccionamientoNombre!: string | null;
+  /** Obsoleto (spec 045): ya no se usa ni se puede cambiar; se conserva para no romper el contrato de la web anterior. */
+  @ApiProperty({ deprecated: true, type: String, nullable: true })
   casetaResidentes!: string | null;
+  /** Obsoleto (spec 045): ya no se usa ni se puede cambiar; se conserva para no romper el contrato de la web anterior. */
+  @ApiProperty({ deprecated: true, type: String, nullable: true })
   casetaVisitas!: string | null;
+  /** Obsoleto (spec 045): ya no se usa ni se puede cambiar; se conserva para no romper el contrato de la web anterior. */
+  @ApiProperty({ deprecated: true, type: String, nullable: true })
   asociacionColonos!: string | null;
   /** Obsoleto: siempre el fijo del ticket (`TELEFONO_EMERGENCIA_TICKET`); se conserva para no romper el contrato de la web anterior. */
   @ApiProperty({ deprecated: true, type: String, nullable: true })
