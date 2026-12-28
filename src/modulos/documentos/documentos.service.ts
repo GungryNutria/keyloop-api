@@ -13,9 +13,12 @@ import { DocumentoTitular, Titular, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import type { DocumentosTitularDto, SubirDocumentoDto } from './documentos.dto';
 import { fotosAPdf } from './fotos';
-import { apagado, type Recibidos } from './recepcion';
+import { apagado } from './errores';
+import type { Recibidos } from './recepcion';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const EN_BAJA = () => new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se le agregan documentos.');
+const NO_APLICA = () => new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');
 const RECHAZOS_PDF = {
   PDF_INVALIDO: 'El archivo no es un PDF que se pueda leer.',
   PDF_CON_CONTRASENA: 'El PDF tiene contraseña o está protegido. Guárdalo sin protección y súbelo otra vez.',
@@ -113,10 +116,21 @@ export class DocumentosService {
         return this.listar(titularId);
       });
     } catch (e) {
-      await this.descartar(s, almacen, id, clave);
-      if (e instanceof YaEstaba) return this.tramo(s, () => this.listar(titularId));
+      // Si no se pudo descartar porque ya quedó activo, la base sí confirmó y solo se perdió su respuesta: la subida está hecha.
+      const quedo = await this.descartar(s, almacen, id, clave);
+      if (quedo === 'activo' || e instanceof YaEstaba) return this.tramo(s, () => this.listar(titularId));
       throw this.traducir(e);
     }
+  }
+
+  /** Antes de recibir el archivo: el titular es de la privada, está activo y se le piden documentos. */
+  exigirQueReciba(s: SesionActual, titularId: string): Promise<void> {
+    return this.tramo(s, async () => {
+      const t = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
+      if (!t) throw NO_ENCONTRADO();
+      if (t.estado === 'baja') throw EN_BAJA();
+      if (archivosAceptados(t.tipo, t.tenencia).length === 0) throw NO_APLICA();
+    });
   }
 
   /** Las reglas de una subida, antes de mandar el archivo y otra vez al activarlo con el titular bloqueado. Devuelve el que se reemplaza. */
@@ -124,8 +138,8 @@ export class DocumentosService {
     const q = this.m.createQueryBuilder(Titular, 't').where('t.id = :id AND t.privadaId = :p', { id: titularId, p: this.privadaId });
     const t = await (bloquea ? q.setLock('pessimistic_write') : q).getOne();
     if (!t) throw NO_ENCONTRADO();
-    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se le agregan documentos.');
-    if (!archivosAceptados(t.tipo, t.tenencia).includes(d.clase)) throw new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');
+    if (t.estado === 'baja') throw EN_BAJA();
+    if (!archivosAceptados(t.tipo, t.tenencia).includes(d.clase)) throw NO_APLICA();
     const actual = await this.m.findOneBy(DocumentoTitular, { titularId, clase: d.clase, estado: 'activo' });
     if (actual?.huella === huella) throw new YaEstaba();
     if ((actual?.id ?? undefined) !== d.reemplaza) {
@@ -137,11 +151,25 @@ export class DocumentosService {
     return actual;
   }
 
-  /** Lo que ya no se va a usar. Si tampoco esto se puede, la fila `pendiente` o `fallido` conserva la clave para limpiarlo después. */
-  private async descartar(s: SesionActual, almacen: AlmacenArchivos, id: string, clave: string): Promise<void> {
-    const borrado = await almacen.borrar(clave).then(() => true, (e: unknown) => (this.anotar(e), false));
-    await this.tramo(s, () => this.m.update(DocumentoTitular, { id }, { estado: 'fallido', ...(borrado ? { objetoBorradoEn: () => 'now()' } : {}), actualizadoEn: new Date() }))
-      .catch(() => this.log.error('No se pudo marcar como fallida una subida'));
+  /**
+   * Lo que ya no se va a usar. La base decide primero: solo lo que sigue `pendiente` pasa a `fallido`, y solo entonces se borra el objeto. Así nunca se
+   * borra un archivo vigente, aunque la confirmación se haya perdido en el camino. Lo que no se pueda borrar conserva su clave para limpiarlo (G6).
+   */
+  private async descartar(s: SesionActual, almacen: AlmacenArchivos, id: string, clave: string): Promise<'fallido' | 'activo' | 'desconocido'> {
+    try {
+      const estado = await this.tramo(s, async () => {
+        const r = await this.m.update(DocumentoTitular, { id, estado: 'pendiente' }, { estado: 'fallido', actualizadoEn: new Date() });
+        return r.affected ? 'fallido' : (await this.m.findOneBy(DocumentoTitular, { id }))?.estado;
+      });
+      if (estado !== 'fallido') return estado === 'activo' ? 'activo' : 'desconocido';
+    } catch {
+      this.log.error('No se pudo descartar una subida: su archivo queda sin borrar');
+      return 'desconocido';
+    }
+    await almacen.borrar(clave)
+      .then(() => this.tramo(s, () => this.m.update(DocumentoTitular, { id }, { objetoBorradoEn: () => 'now()' })))
+      .catch((e: unknown) => this.anotar(e));
+    return 'fallido';
   }
 
   // --- abrir ---

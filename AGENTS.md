@@ -31,7 +31,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 | integración (Postgres 17) | `integracion` | `npm run build && npm run test:integracion` | Tester |
 | secretos en historial | `gitleaks` | n/a | CI-only |
 | rendimiento p95 (API 384 MB, base 512 MB; solo PR a main y workflow_dispatch) | `p95` (`perf.yml`) | `perf/README.md` (requiere Docker) | CI-only |
-| memoria de la importación (~162 mil filas y un libro junto a los topes, API 384 MB; solo PR que tocan la importación) | `memoria` (`memoria.yml`) | `perf/memoria-importacion.ts` (requiere Docker) | CI-only |
+| memoria con API de 384 MB: importación (~162 mil filas y un libro junto a los topes) y documentos (3 subidas de 20 fotos a la vez, también progresivas); solo PR que tocan `core`, importación o documentos | `memoria` (`memoria.yml`) | `perf/memoria-importacion.ts` y `perf/memoria-fotos.ts` (requieren Docker) | CI-only |
 
 ## Conventions
 - Capas forzadas por ESLint: `src/core` solo importa archivos de `src/core` (sin `process`, `fetch`, Nest ni pg). Fuera de `src/db` están prohibidos `@InjectRepository`, `@InjectDataSource`, `@InjectEntityManager`, `getRepositoryToken` y `dataSource.query/manager`: todo acceso pasa por `src/db` con contexto RLS.

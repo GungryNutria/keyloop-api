@@ -6,6 +6,7 @@ import { Client } from 'pg';
 import sharp from 'sharp';
 import request from 'supertest';
 import { ALMACEN_ARCHIVOS, AlmacenMemoria, ErrorAlmacen } from '../src/comun/almacen-archivos';
+import { DocumentosService } from '../src/modulos/documentos/documentos.service';
 import { entrar, escenarioHttp, ORIGEN } from './arnes';
 
 /** Spec 045 (G1 y G2): los archivos del titular. Todo se genera aquí: ni fotos ni PDF reales, y el almacén es el de memoria. */
@@ -101,6 +102,9 @@ describe('documentos del titular (spec 045)', () => {
   });
 
   it('otra privada no los ve, no los abre ni los sube', async () => {
+    // Se rechaza antes de leer el archivo: el cuerpo ni siquiera es un formulario válido.
+    const sinLeer = await e.api('caja.sur').post(ruta('maria')).set('Content-Type', 'multipart/form-data; boundary=x').send('esto no se lee' as never);
+    expect(sinLeer.status).toBe(404);
     const { id } = await deClase('maria', 'ine');
     expect((await e.api('caja.sur').get(ruta('maria'))).status).toBe(404);
     expect((await subir('caja.sur', 'maria', 'comprobante_domicilio', [['archivo', pdf, 'x.pdf']])).status).toBe(404);
@@ -158,6 +162,9 @@ describe('documentos del titular (spec 045)', () => {
       ['ARCHIVO_DEMASIADO_GRANDE', [['archivo', Buffer.concat([pdf, Buffer.alloc(10 * 1024 * 1024)]), 'ine.pdf']]],
       ['FOTO_INVALIDA', [['fotos', await foto(), 'a.jpg'], ['fotos', Buffer.from('no es una foto'), 'b.jpg']]],
       ['FOTO_INVALIDA', [['fotos', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'), 'a.svg']]],
+      // Progresivo de 17 MP: pequeño como archivo, enorme al abrirlo.
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 5000, height: 3400, channels: 3, background: '#808080' } }).jpeg({ progressive: true }).toBuffer(), 'a.jpg']]],
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 5000, height: 3400, channels: 3, background: '#808080' } }).png({ progressive: true }).toBuffer(), 'a.png']]],
       ['DEMASIADAS_FOTOS', Array.from({ length: 21 }, (): Archivo => ['fotos', Buffer.from('x'), 'a.jpg'])],
       ['ARCHIVO_REQUERIDO', []],
       ['ARCHIVO_REQUERIDO', [['archivo', pdf, 'a.pdf'], ['fotos', await foto(), 'b.jpg']]],
@@ -182,6 +189,25 @@ describe('documentos del titular (spec 045)', () => {
     jest.spyOn(almacen, 'abrir').mockImplementationOnce(() => Promise.reject(new ErrorAlmacen('abrir', 'tiempo')));
     expect((await e.api('super.norte').get(`${V}/documentos/${id}/archivo`)).body.codigo).toBe('ALMACEN_NO_DISPONIBLE');
     expect((await bitacora(id)).map((b) => b.accion)).toEqual(['adjuntar', 'abrir']);
+  });
+
+  it('si la base confirmó pero se perdió su respuesta, el archivo vigente no se borra y la subida cuenta como hecha', async () => {
+    const servicio = e.app.get(DocumentosService) as unknown as { tramo: (s: unknown, fn: () => Promise<unknown>) => Promise<unknown> };
+    const original = servicio.tramo.bind(servicio);
+    const borrar = jest.spyOn(almacen, 'borrar');
+    let vez = 0;
+    // El tercer tramo de una subida (titular, fila pendiente, activar) confirma y luego «se cae la conexión».
+    const espia = jest.spyOn(servicio, 'tramo').mockImplementation(async (s, fn) => {
+      const r = await original(s, fn);
+      if (++vez === 3) throw new Error('Connection terminated unexpectedly');
+      return r;
+    });
+    const r = await subir('caja.norte', 'jose', 'comprobante_domicilio', [['archivo', pdf, 'a.pdf']]);
+    espia.mockRestore();
+    const doc = r.body.documentos?.find((d: { clase: string }) => d.clase === 'comprobante_domicilio');
+    expect([r.status, doc !== undefined, borrar.mock.calls.length]).toEqual([201, true, 0]);
+    borrar.mockRestore();
+    expect((await binario('super.norte', doc.id)).body.equals(pdf)).toBe(true);
   });
 
   it('la apertura se registra antes de entregar: ya está aunque el cliente corte a la mitad', async () => {

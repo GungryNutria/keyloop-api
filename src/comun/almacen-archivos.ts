@@ -116,14 +116,15 @@ export class AlmacenS3 implements AlmacenArchivos {
 
   private async pedir(operacion: OperacionAlmacen, metodo: string, clave: string, cuerpo: Buffer = Buffer.alloc(0)): Promise<Response> {
     const url = new URL(`${this.config.endpoint}/${this.config.bucket}/${clave}`);
-    const tipo: Record<string, string> = metodo === 'PUT' ? { 'content-type': 'application/pdf' } : { 'accept-encoding': 'identity' };
+    const tipo: Record<string, string> = metodo === 'PUT' ? { 'content-type': 'application/pdf' } : {};
+    // `accept-encoding` va sin firmar: un proxy en el camino lo puede cambiar y la firma dejaría de coincidir.
     const headers = firmarV4({ metodo, url, cabeceras: tipo, cuerpo, region: 'auto', llave: { id: this.config.llaveId, secreta: this.config.llaveSecreta }, ahora: new Date() });
     // El límite es hasta que contesta; después, la descarga va al paso de quien la recibe.
     const corte = new AbortController();
     const reloj = setTimeout(() => corte.abort(), metodo === 'PUT' ? this.limites.subida : this.limites.respuesta);
     let r: Response;
     try {
-      r = await fetch(url, { method: metodo, headers, signal: corte.signal, redirect: 'error', ...(metodo === 'PUT' ? { body: new Uint8Array(cuerpo.buffer as ArrayBuffer, cuerpo.byteOffset, cuerpo.byteLength) } : {}) });
+      r = await fetch(url, { method: metodo, headers: { ...headers, 'accept-encoding': 'identity' }, signal: corte.signal, redirect: 'error', ...(metodo === 'PUT' ? { body: new Uint8Array(cuerpo.buffer as ArrayBuffer, cuerpo.byteOffset, cuerpo.byteLength) } : {}) });
     } catch {
       throw new ErrorAlmacen(operacion, corte.signal.aborted ? 'tiempo' : 'red');
     } finally {

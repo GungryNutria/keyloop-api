@@ -1,11 +1,17 @@
 import PDFDocument from 'pdfkit';
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 
 /** Fotos de un documento a un solo PDF (spec 045, G2). Todo en memoria: una foto de una identificación nunca toca el disco del servidor. */
 
 export const LADO_FOTO = 2_000;
 /** Las cámaras de 48 MP pasan; una imagen que dice medir más (bomba de descompresión) no se decodifica. */
 const MAX_PIXELES = 50_000_000;
+/**
+ * Un JPEG progresivo o un PNG entrelazado no se puede reducir mientras se lee: ocupa la imagen entera (medido: 107 MB con 16 MP y 202 MB con 48 MP,
+ * contra 62 MB de una de 48 MP normal). Las cámaras no los generan. Más grandes que esto se rechazan y los demás se convierten de uno en uno.
+ */
+export const MAX_PIXELES_PROGRESIVA = 16_000_000;
+let progresivas: Promise<unknown> = Promise.resolve();
 const FORMATOS = ['jpeg', 'png', 'webp'];
 /** Carta, en puntos, con un margen de media pulgada. */
 const [CORTO, LARGO, MARGEN] = [612, 792, 36];
@@ -20,19 +26,28 @@ export interface FotoLista {
 export async function prepararFoto(original: Buffer): Promise<FotoLista | null> {
   try {
     const imagen = sharp(original, { limitInputPixels: MAX_PIXELES, sequentialRead: true });
-    if (!FORMATOS.includes((await imagen.metadata()).format ?? '')) return null;
-    // Sin `keepMetadata`, sharp no copia nada del original; `rotate()` aplica la orientación antes de perderla.
-    const { data, info } = await imagen
-      .rotate()
-      .resize(LADO_FOTO, LADO_FOTO, { fit: 'inside', withoutEnlargement: true })
-      .flatten({ background: '#ffffff' })
-      .toColourspace('srgb')
-      .jpeg({ quality: 80 })
-      .toBuffer({ resolveWithObject: true });
-    return { jpeg: data, ancho: info.width, alto: info.height };
+    const { format, isProgressive, width, height } = await imagen.metadata();
+    if (!FORMATOS.includes(format ?? '')) return null;
+    if (!isProgressive) return await convertir(imagen);
+    if (width * height > MAX_PIXELES_PROGRESIVA) return null;
+    const turno = progresivas.then(() => convertir(imagen));
+    progresivas = turno.catch(() => undefined);
+    return await turno;
   } catch {
     return null;
   }
+}
+
+async function convertir(imagen: Sharp): Promise<FotoLista> {
+  // Sin `keepMetadata`, sharp no copia nada del original; `rotate()` aplica la orientación antes de perderla.
+  const { data, info } = await imagen
+    .rotate()
+    .resize(LADO_FOTO, LADO_FOTO, { fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#ffffff' })
+    .toColourspace('srgb')
+    .jpeg({ quality: 80 })
+    .toBuffer({ resolveWithObject: true });
+  return { jpeg: data, ancho: info.width, alto: info.height };
 }
 
 /** Una página carta por foto, en el orden en que llegaron, acostada si la foto lo está. */
