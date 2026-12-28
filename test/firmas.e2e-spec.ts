@@ -101,7 +101,7 @@ describe('firmar los textos (spec 045)', () => {
 
   it('los datos de la privada los captura solo el administrador, con bitácora; lo que cambiaría el formato se rechaza', async () => {
     for (const u of ['caja.norte', 'super.norte']) expect((await e.api(u).patch(`${V}/configuracion`, DATOS)).status).toBe(403);
-    for (const mal of ['**Caseta**', '1. Caseta', 'Caseta\nDos', '{{asociacion}}', 'a'.repeat(121), 5]) expect([mal, (await configurar({ casetaVisitas: mal })).status]).toEqual([mal, 400]);
+    for (const mal of ['**Caseta**', '1. Caseta', 'Caseta\nDos', '{{asociacion}}', 'Caseta Łódź', 'Caseta 李', 'a'.repeat(121), 5]) expect([mal, (await configurar({ casetaVisitas: mal })).status]).toEqual([mal, 400]);
     const r = await configurar({ ...DATOS, casetaVisitas: '  Caseta Sur ' });
     expect([r.status, r.body]).toEqual([200, expect.objectContaining(DATOS)]);
     const [b] = (await e.api('super.norte').get(`${V}/bitacora?entidad=configuracion`)).body.items;
