@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { leerMarkdown } from '../core/markdown';
 import { DOCUMENTOS_FIRMA, type DocumentoFirma, MANIFIESTO, type VersionTexto } from '../core/textos-firma';
 import { cargarTextos, sha256 } from './textos-firma';
 
@@ -43,7 +44,18 @@ describe('cargarTextos (spec 045)', () => {
     expect([cargar(versiones, true), cargar(versiones, false)].map((c) => c.vigente('reglamento_escolar')?.version)).toEqual(['2027-02-01', '2027-02-02']);
     const solo = cargar([versiones[1]], true);
     expect([solo.vigente('reglamento_escolar'), solo.versiones('reglamento_escolar')]).toEqual([undefined, []]);
-    expect(cargarTextos(true).vigente('aviso_privacidad')?.version).toBe(MANIFIESTO.aviso_privacidad.at(-1)?.version);
-    expect(cargarTextos(true).vigente('reglamento_residente')).toBeUndefined(); // hasta que se publique el revisado
+  });
+
+  it('en producción se firman el aviso y los tres reglamentos aprobados, sin los de ejemplo', () => {
+    const c = cargarTextos(true);
+    expect(DOCUMENTOS_FIRMA.map((d) => c.versiones(d).map((v) => v.version))).toEqual([['2026-12-20'], ['2026-12-28-2'], ['2026-12-28-2'], ['2026-12-28-2']]);
+  });
+
+  it('los reglamentos aprobados conservan su numeración, que salta: «1.-» es texto del párrafo, no una lista que se vuelva a numerar', () => {
+    const numeros = (d: DocumentoFirma) =>
+      leerMarkdown(cargarTextos(true).vigente(d)?.texto as string).flatMap((b) => (b.tipo === 'titulo' ? ['|'] : b.tipo === 'parrafo' && b.hijos[0].tipo === 'texto' ? /^\d+(\.-|-\.)/.exec(b.hijos[0].texto)?.[0] ?? [] : [])).join(' ');
+    expect(numeros('reglamento_residente')).toBe('| | | 1.- 2.- 3.- 6.- 7.- | 1.- 2.- | 1.- 2.- 3.- 5.- | 1.- 2.- 3-. | 1.- 2.-');
+    expect(numeros('reglamento_proveedor')).toBe('| | | 1.- 2.- 3.- 4.- 5.- 6.- 7.- 8.- | 1.- 2.- | 1.- 2.- 3.- 5.- | 1.- 2.- | 1.- 2.-');
+    expect(numeros('reglamento_escolar')).toBe('| | | 1.- 2.- 3.- 4.- 5.- 6.- 7.- | 1.- 2.- | 1.- 2.- 3.- 5.- 6.- | 1.- 2.- | 1.- 2.-');
   });
 });

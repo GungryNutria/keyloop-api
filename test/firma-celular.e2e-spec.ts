@@ -81,7 +81,7 @@ describe('firma en el celular (spec 045, G5)', () => {
     expect(Date.parse(r.body.venceEn) - Date.now()).toBeLessThanOrEqual(30 * 60_000 + 2_000);
     tokens.push(r.body.token);
     const a = await celular('abrir', { token: r.body.token });
-    expect([a.status, a.body]).toEqual([200, { nombre: 'María E.', privada: 'Demo Norte', venceEn: r.body.venceEn, documentos: [{ clase: 'aviso_privacidad', titulo: 'Aviso de privacidad', borrador: false }, { clase: 'reglamento', titulo: 'Reglamento de residentes', borrador: true }] }]);
+    expect([a.status, a.body]).toEqual([200, { nombre: 'María E.', privada: 'Demo Norte', venceEn: r.body.venceEn, documentos: [{ clase: 'aviso_privacidad', titulo: 'Aviso de privacidad', borrador: false }, { clase: 'reglamento', titulo: 'Reglamento de residentes', borrador: false }] }]);
     expect([a.headers['cache-control'], a.headers['referrer-policy'], a.headers['x-content-type-options'], a.headers['set-cookie'], a.headers['access-control-allow-origin']]).toEqual(['no-store', 'no-referrer', 'nosniff', undefined, undefined]);
     const t = await celular('texto', { token: r.body.token, clase: 'reglamento' });
     expect(Object.keys(t.body).sort()).toEqual(['borrador', 'clase', 'huella', 'texto', 'titulo', 'version']);
@@ -103,7 +103,7 @@ describe('firma en el celular (spec 045, G5)', () => {
     await celular('abrir', { token });
     expect((await lista('maria')).enlaceFirma.abiertoEn).toEqual(expect.any(String));
     const aviso = await firmar(token, await leer(token));
-    expect([aviso.status, aviso.body]).toEqual([200, { nombre: 'María E.', privada: 'Demo Norte', venceEn: expect.any(String), documentos: [{ clase: 'reglamento', titulo: 'Reglamento de residentes', borrador: true }] }]);
+    expect([aviso.status, aviso.body]).toEqual([200, { nombre: 'María E.', privada: 'Demo Norte', venceEn: expect.any(String), documentos: [{ clase: 'reglamento', titulo: 'Reglamento de residentes', borrador: false }] }]);
     expect((await lista('maria')).firmasPendientes.map((p: { clase: string }) => p.clase)).toEqual(['reglamento']); // avanza mientras el código sigue vivo
     const l = await leer(token, 'reglamento');
     const r = await firmar(token, l, 'reglamento');
