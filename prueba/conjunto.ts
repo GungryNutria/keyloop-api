@@ -240,6 +240,10 @@ async function despues(dir: string): Promise<void> {
 
   // La privada que cobra por casa.
   const cuota = await vender(sur, cuotaCasa(g.casa), 'conj-casa-3');
+  // Recién publicada la 041 no se puede vender un TAG nuevo hasta registrar su bloque en Inventario.
+  const sinBloque = await vender(sur, { titularId: g.casa, alta: { tags: [{ numero: '10000500' }] }, renglones: [], extras: { nuevoTag: 1 } } as unknown as Json, 'conj-sin-bloque').then(() => 'vendido', (e: Error) => e.message);
+  if (!sinBloque.includes('TAG_NO_DISPONIBLE')) throw new Error(`sin bloque: ${sinBloque}`);
+  await sur('POST', '/inventario/bloques', { primero: '10000500', cantidad: 5, nuevosEsperados: 5 }, 201, 'conj-bloque-sur');
   await vender(sur, { titularId: g.casa, alta: { tags: [{ numero: '10000500' }] }, renglones: [], extras: { nuevoTag: 1 } } as unknown as Json, 'conj-casa-tag');
 
   // Para el regreso: cosas que solo hizo la versión nueva.
