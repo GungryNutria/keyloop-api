@@ -94,3 +94,18 @@ export class DocumentosTitularDto {
   firmas!: FirmaTitularDto[];
   firmasPendientes!: FirmaPendienteDto[];
 }
+
+/** Spec 045 (G6): el borrado diario de lo que ya no se usa. */
+export class EstadoBorradoDto {
+  /** Falso mientras el almacén no esté configurado. */
+  habilitado!: boolean;
+  /** Nulo si nunca ha corrido. */
+  ultimaCorridaEn!: string | null;
+  /** De la última corrida. */
+  borrados!: number;
+  fallidos!: number;
+  /** Lo que hoy tiene más de 30 días y sigue en el almacén. */
+  vencidos!: number;
+  /** Hay que revisarlo: la última corrida falló, lleva más de 48 horas sin correr o algo lleva más de 32 días. */
+  alerta!: boolean;
+}

@@ -23,6 +23,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - Contrato: `npm run openapi:generar` (reescribe `openapi.json`)
 - Smoke de llaves de Openpay (spec 020 F2, S3; tras cada deploy con el pago en línea encendido): `node dist/pagos-verificar.js` (0 = las llaves responden, 1 = no, 2 = modo apagado)
 - Barrido del pago en línea (spec 020 F2, T-3; tarea programada de Coolify cada 15 min): `node dist/pagos-barrido.js` (T-4: cada corrida completa deja su latido; sin latido en 45 min el panel marca «barrido atrasado»)
+- Borrado de documentos de titulares (spec 045, G6; tarea programada de Coolify, diaria): `node dist/documentos-borrado.js` (sale con 1 si algo falló o se pasó de 30 días; nunca borra lo vigente ni lo firmado)
 
 ## Required checks
 | Check | CI job | Local command | Owner |

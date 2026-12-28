@@ -7,6 +7,7 @@ import { type CatalogoTextos, sha256, type TextoCargado } from '../src/comun/tex
 import { AVISO_PRIVACIDAD_VIGENTE } from '../src/core/aviso-privacidad';
 import type { Trazo } from '../src/core/firmas';
 import type { DocumentoFirma } from '../src/core/textos-firma';
+import { BorradoDocumentos } from '../src/modulos/documentos/borrado.job';
 import { TEXTOS_FIRMA } from '../src/modulos/firmas/textos.provider';
 import { esperarBloqueo, escenarioHttp, paginasPdf } from './arnes';
 
@@ -279,6 +280,15 @@ describe('firmar los textos (spec 045)', () => {
     expect((await enPapel('jose', { reemplaza: mala.documentoId }, await hoja('Otra más'), 'super.norte')).body.codigo).toBe('DOCUMENTO_CAMBIO'); // ya se había reemplazado
     expect((await e.api('admin.demo').delete(`${V}/documentos/${nueva.documentoId}`).send({ motivo: 'x' })).body.codigo).toBe('DOCUMENTO_FIRMADO');
     expect((await enPapel('maria', { reemplaza: deMaria.documentoId }, buena, 'admin.demo')).body.codigo).toBe('DOCUMENTO_FIRMADO');
+  });
+
+  it('el borrado programado nunca toca un firmado: ni el de pantalla, ni el de papel, ni el de papel ya reemplazado', async () => {
+    const firmados: { clave: string; estado: string }[] = (await db.query("SELECT clave, estado FROM documentos_titular WHERE origen = 'firma' AND estado IN ('activo', 'reemplazado')")).rows;
+    expect(firmados.filter((f) => f.estado === 'reemplazado')).toHaveLength(1);
+    await db.query("UPDATE documentos_titular SET creado_en = now() - interval '400 days', activo_en = now() - interval '400 days', baja_en = CASE WHEN estado = 'reemplazado' THEN now() - interval '399 days' END WHERE origen = 'firma' AND estado IN ('activo', 'reemplazado')");
+    expect(await e.app.get(BorradoDocumentos).correr()).toEqual({ borrados: 0, fallidos: 0, vencidos: 0 });
+    expect(await Promise.all(firmados.map((f) => almacen.existe(f.clave)))).toEqual(firmados.map(() => true));
+    expect((await db.query("SELECT 1 FROM documentos_titular WHERE origen = 'firma' AND estado <> 'fallido' AND objeto_borrado_en IS NOT NULL")).rowCount).toBe(0);
   });
 
   it('proveedor y escolar también firman en papel; sin casa registrada el domicilio va vacío', async () => {

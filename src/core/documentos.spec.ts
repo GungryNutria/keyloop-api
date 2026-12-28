@@ -1,4 +1,4 @@
-import { archivosAceptados, archivosFaltantes, archivosRequeridos, revisarPdf } from './documentos';
+import { archivosAceptados, archivosFaltantes, archivosRequeridos, borradoAtrasado, hayAlerta, revisarPdf } from './documentos';
 
 describe('archivos del titular (spec 045)', () => {
   it('lo que se pide depende del tipo y de la tenencia', () => {
@@ -30,5 +30,16 @@ describe('revisarPdf: decide el contenido, no el nombre ni el tipo que dice el n
   it('rechaza el que tiene contraseña', () => {
     expect(revisarPdf(pdf('trailer << /Encrypt 5 0 R >>'))).toBe('PDF_CON_CONTRASENA');
     expect(revisarPdf(pdf('(texto /EncryptMetadata)'))).toBeNull();
+  });
+});
+
+describe('borrado programado: cuándo avisar (G6)', () => {
+  it('si algo falló, si algo se pasó de tiempo o si el almacén es otro', () => {
+    const c = (fallidos: number, vencidos: number) => ({ borrados: 9, fallidos, vencidos });
+    expect([c(0, 0), c(1, 0), c(0, 1), 'almacen_equivocado' as const, 'ocupado' as const, 'apagado' as const].map(hayAlerta)).toEqual([false, true, true, true, false, false]);
+  });
+  it('si lleva más de 48 horas sin correr, o nunca ha corrido', () => {
+    const ahora = new Date('2027-01-10T12:00:00Z');
+    expect([null, new Date('2027-01-08T12:00:00Z'), new Date('2027-01-08T11:59:59Z')].map((u) => borradoAtrasado(u, ahora))).toEqual([true, false, true]);
   });
 });
