@@ -543,6 +543,10 @@ export class ImportacionService {
       }
       const conservado = accion === 'conservado';
       const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'cancelado') : estadoAdminArchivo;
+      // Spec 046: un TAG cancelado puede estar perdido o ser robado. Solo avisa: el archivo sigue mandando.
+      if (previo?.estadoAdmin === 'cancelado' && estadoAdmin === 'activo') {
+        avisa(f, 'estatus', `El TAG ${numero} de ${titularPorId.get(previo.titularId)?.nombre ?? 'otro titular'} está cancelado${previo.motivoEstado ? ` (${previo.motivoEstado})` : ''}. Al importar, vuelve a servir.`);
+      }
       const pagadoFinal = conservado ? previoPagado : pagadoHasta;
       cuenta(f, accion);
       plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(suelto ? { yaDevuelto: true } : {}), ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
