@@ -72,7 +72,8 @@ jobs:
           cp "$RUNNER_TEMP/api.env" "$RUNNER_TEMP/vieja.env"
           if [ "${{ matrix.ambiente }}" = production ]; then
             sed -i 's/^APP_ENV=.*/APP_ENV=production/' "$RUNNER_TEMP/vieja.env"
-            printf '%s\n' RESIDENTES_HABILITADO=true CODIGO_MODO=whatsapp WHATSAPP_TOKEN=no-es-real WHATSAPP_NUMERO_ID=1000000001 WHATSAPP_PLANTILLA=codigo_ficticio PAGOS_EN_LINEA_MODO=apagado RECORDATORIOS_MODO=apagado >> "$RUNNER_TEMP/vieja.env"
+            # En develop los términos del portal son un borrador y producción se niega a encenderlo: ahí va apagado.
+            printf '%s\n' RESIDENTES_HABILITADO=${{ github.base_ref == 'main' }} CODIGO_MODO=whatsapp WHATSAPP_TOKEN=no-es-real WHATSAPP_NUMERO_ID=1000000001 WHATSAPP_PLANTILLA=codigo_ficticio PAGOS_EN_LINEA_MODO=apagado RECORDATORIOS_MODO=apagado >> "$RUNNER_TEMP/vieja.env"
           fi
           cp "$RUNNER_TEMP/vieja.env" "$RUNNER_TEMP/nueva.env"
           if [ "${{ matrix.ambiente }}" = production ]; then

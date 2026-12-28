@@ -186,7 +186,11 @@ async function despues(dir: string): Promise<void> {
   const { guardado: g, lecturas: antes } = JSON.parse(readFileSync(`${dir}/antes.json`, 'utf8')) as { guardado: Json; lecturas: Record<string, Json> };
   const [caja, admin, supervisor, sur] = [await entrar('caja.norte'), await entrar('admin.demo'), await entrar('super.norte'), await entrar('admin.demo', 'Demo Sur')];
   const ahora = await lecturas(caja, admin, sur, g);
-  const mal = Object.keys(antes).flatMap((k) => diferencias(antes[k], ahora[k], k));
+  // La 042 ya no imprime «TAGs que paga» si es 0, y un ticket de solo cuota de casa siempre lo traía en 0. Es lo único que puede cambiar.
+  const texto = (pdf: string) => [...pdf.matchAll(/<([0-9a-f]{2,})>/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join('');
+  const mal = Object.keys(antes).flatMap((k) => k.startsWith('pdf casa')
+    ? diferencias(texto(antes[k].texto).replace('TAGs que paga0', ''), texto(ahora[k].texto), k)
+    : diferencias(antes[k], ahora[k], k));
   if (mal.length) throw new Error(`Se lee distinto que antes:\n${mal.slice(0, 40).join('\n')}`);
   console.log(`${Object.keys(antes).length} lecturas iguales, incluidos los PDF`);
 
