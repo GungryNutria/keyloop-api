@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 import type { CatalogoTextos } from '../../comun/textos-firma';
 import { CLASES_FIRMA, type ClaseFirma, documentoDe, estaFirmado, faltanDatos, firmaDocumentos, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
 import { Privada, type Titular } from '../../db/entidades';
-import type { FirmaPendienteDto, FirmaTitularDto } from '../documentos/documentos.dto';
+import type { EnlaceFirmaDto, FirmaPendienteDto, FirmaTitularDto } from '../documentos/documentos.dto';
 
 /** Lo que el titular firmó y lo que le falta, según el tipo que tiene hoy. Un documento sin versión vigente en este ambiente no se pide. */
 export async function firmasDe(m: EntityManager, textos: CatalogoTextos, t: Titular): Promise<{ firmas: FirmaTitularDto[]; firmasPendientes: FirmaPendienteDto[] }> {
@@ -40,4 +40,14 @@ export async function firmasDe(m: EntityManager, textos: CatalogoTextos, t: Titu
     }];
   });
   return { firmas, firmasPendientes };
+}
+
+/** El código para firmar en el celular que sigue vivo. */
+export async function enlaceDe(m: EntityManager, t: Titular): Promise<EnlaceFirmaDto | null> {
+  const [f]: { id: string; expira_en: Date; abierto_en: Date | null; creado_por: string; nombre: string | null }[] = await m.query(
+    `SELECT e.id, e.expira_en, e.abierto_en, e.creado_por, u.nombre FROM enlaces_firma e LEFT JOIN usuarios u ON u.id = e.creado_por
+     WHERE e.privada_id = $1 AND e.titular_id = $2 AND e.cancelado_en IS NULL AND e.expira_en > now()`,
+    [t.privadaId, t.id],
+  );
+  return f ? { id: f.id, venceEn: f.expira_en.toISOString(), abiertoEn: f.abierto_en?.toISOString() ?? null, por: { id: f.creado_por, nombre: f.nombre ?? '' } } : null;
 }

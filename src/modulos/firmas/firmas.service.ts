@@ -28,6 +28,14 @@ export interface Firmante {
   /** Quien atendió: sale impreso y en la evidencia. */
   usuarioId: string;
   medio: 'caja' | 'celular';
+  /** Solo en el celular (G5). */
+  enlace?: {
+    id: string;
+    ip: string;
+    navegador: string | null;
+    /** En cada vuelta, dentro de la transacción: lanza si el código ya no sirve. Devuelve la huella de lo que se imprimiría cuando se leyó ese texto. */
+    comprobar: (bloquea: boolean) => Promise<string | null>;
+  };
 }
 
 /** Un texto ya con los datos de la privada: lo que se muestra, se imprime y queda en la evidencia. */
@@ -79,8 +87,19 @@ export class FirmasService {
   /** Lo que se va a firmar. No usa la sesión: también sirve para el celular. */
   async texto(privadaId: string, titularId: string, clase: ClaseFirma): Promise<TextoFirmaDto> {
     this.guardado.almacen();
-    const t = await this.titular(privadaId, titularId, false);
-    const r = await this.resolver(t, clase, false);
+    return this.mostrar(await this.resolver(await this.titular(privadaId, titularId, false), clase, false));
+  }
+
+  /** Para el celular: además del texto, la huella de los datos que irán impresos, que ahí no se muestran completos. */
+  async textoConImpreso(f: Pick<Firmante, 'privadaId' | 'usuarioId'>, titularId: string, clase: ClaseFirma): Promise<{ texto: TextoFirmaDto; impreso: string }> {
+    const l = await this.leer(f, await this.titular(f.privadaId, titularId, false), clase, null);
+    return { texto: this.mostrar(l.resuelto), impreso: this.huellaImpreso(l.textos) };
+  }
+
+  private huellaImpreso = (t: TextosFirma) => sha256(JSON.stringify([t.nombre, t.domicilio, t.atendio]));
+
+  private mostrar(r: Resuelto): TextoFirmaDto {
+    const { clase } = r;
     return { clase, titulo: TITULOS[documentoDe(clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto };
   }
 
@@ -119,6 +138,7 @@ export class FirmasService {
         // La privada antes que el titular, como en el cobro: así dos caminos nunca se esperan uno al otro.
         if (bloquea) await this.m.createQueryBuilder(Privada, 'p').setLock('pessimistic_read').where('p.id = :id', { id: f.privadaId }).getOneOrFail();
         const t = await this.titular(f.privadaId, titularId, bloquea);
+        const leido = await f.enlace?.comprobar(bloquea);
         if (!firmaDocumentos(t.tipo)) throw this.noAplica();
         const previa = await this.firmaDe(titularId, d.clase, t.tipo, d.version);
         if (previa?.huella === huella) throw new YaEstaba();
@@ -126,7 +146,7 @@ export class FirmasService {
         const vigente = this.textos.vigente(documentoDe(d.clase, t.tipo));
         if (vigente && vigente.version !== d.version) throw new ErrorApi(409, 'DOCUMENTO_NO_VIGENTE', 'Hay una versión nueva de este documento. Vuelve a abrirlo para leerla y firmarla.', { detalles: { version: vigente.version } });
         const lectura = await this.leer(f, t, d.clase, primera);
-        if (lectura.resuelto.huellaTexto !== d.huella) throw this.datosCambiaron();
+        if (lectura.resuelto.huellaTexto !== d.huella || (f.enlace && leido !== this.huellaImpreso(lectura.textos))) throw this.datosCambiaron();
         if (d.leidoCompleto !== true) throw new ErrorApi(422, 'LECTURA_INCOMPLETA', 'Falta texto por leer para poder firmar.');
         // El PDF ya se generó con lo de la primera vuelta: si alguien cambió el nombre o la casa, lo impreso ya no es cierto.
         if (primera && JSON.stringify(primera.textos) !== JSON.stringify(lectura.textos)) throw this.datosCambiaron();
@@ -236,7 +256,7 @@ export class FirmasService {
     });
   }
 
-  private async titular(privadaId: string, id: string, bloquea: boolean): Promise<Titular> {
+  async titular(privadaId: string, id: string, bloquea: boolean): Promise<Titular> {
     const q = this.m.createQueryBuilder(Titular, 't').where('t.id = :id AND t.privadaId = :p', { id, p: privadaId });
     const t = await (bloquea ? q.setLock('pessimistic_write') : q).getOne();
     if (!t) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -270,6 +290,7 @@ export class FirmasService {
     await this.m.insert(FirmaTitular, {
       empresaId: f.empresaId, privadaId: f.privadaId, creadoPor: f.usuarioId, titularId, ...this.columnas(r), documentoId, medio: f.medio, atendioPor: f.usuarioId, firmadoEn: evidencia.firmadoEn ?? (() => 'now()'), huellaFirmado: sha256(datos),
       trazo: evidencia.trazo ? { ...evidencia.trazo } : null, impreso: evidencia.impreso ? { ...evidencia.impreso } : null, impresionId: evidencia.impresionId ?? null, reemplazaA: evidencia.reemplazaA ?? null,
+      enlaceId: f.enlace?.id ?? null, ip: f.enlace?.ip ?? null, navegador: f.enlace?.navegador ?? null,
     });
     await this.bitacora.registrar({
       entidad: 'documento', entidadId: documentoId, privadaId: f.privadaId, usuarioId: f.usuarioId, accion: evidencia.reemplazaA ? 'reemplazar' : 'firmar',

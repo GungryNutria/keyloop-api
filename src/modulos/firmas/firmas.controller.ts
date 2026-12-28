@@ -10,6 +10,8 @@ import { ConfiguracionModule } from '../configuracion/configuracion.controller';
 import { DocumentosModule } from '../documentos/documentos.controller';
 import { DocumentosTitularDto } from '../documentos/documentos.dto';
 import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
+import { EnlacesFirmaController, FirmaCelularController } from './enlaces.controller';
+import { EnlacesFirmaService } from './enlaces.service';
 import { FirmaEnPapelDto, FirmarDto, ImprimirFirmaDto, TextoFirmaDto } from './firmas.dto';
 import { FirmasService } from './firmas.service';
 
@@ -89,5 +91,5 @@ export class FirmasController {
   }
 }
 
-@Module({ imports: [DocumentosModule, ConfiguracionModule], controllers: [FirmasController], providers: [FirmasService, TitularFirma], exports: [FirmasService] })
+@Module({ imports: [DocumentosModule, ConfiguracionModule], controllers: [FirmasController, EnlacesFirmaController, FirmaCelularController], providers: [FirmasService, TitularFirma, EnlacesFirmaService], exports: [FirmasService] })
 export class FirmasModule {}

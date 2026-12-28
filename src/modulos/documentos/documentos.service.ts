@@ -10,7 +10,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { DocumentoTitular, Titular, Usuario } from '../../db/entidades';
 import { tramosDe } from '../../db/tramo';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { firmasDe } from '../firmas/pendientes';
+import { enlaceDe, firmasDe } from '../firmas/pendientes';
 import { TEXTOS_FIRMA } from '../firmas/textos.provider';
 import type { DocumentosTitularDto, SubirDocumentoDto } from './documentos.dto';
 import { archivoRecibido, GuardadoDocumentos, YaEstaba } from './guardado';
@@ -51,7 +51,7 @@ export class DocumentosService {
   async listar(titularId: string): Promise<DocumentosTitularDto> {
     const t = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
     if (!t) throw NO_ENCONTRADO();
-    if (!this.guardado.habilitado) return { habilitado: false, acepta: [], requeridos: [], faltan: [], documentos: [], firmas: [], firmasPendientes: [] };
+    if (!this.guardado.habilitado) return { habilitado: false, acepta: [], requeridos: [], faltan: [], documentos: [], firmas: [], firmasPendientes: [], enlaceFirma: null };
     const filas = await this.m.find(DocumentoTitular, { where: { titularId, privadaId: this.privadaId, estado: 'activo', origen: Not('firma') }, order: { activoEn: 'ASC' } });
     const personas = filas.length ? await this.m.find(Usuario, { where: { id: In(filas.map((f) => f.creadoPor)) }, select: { id: true, nombre: true } }) : [];
     return {
@@ -61,6 +61,7 @@ export class DocumentosService {
         subidoPor: { id: f.creadoPor as string, nombre: personas.find((p) => p.id === f.creadoPor)?.nombre ?? '' },
       })),
       ...(await firmasDe(this.m, this.textos, t)),
+      enlaceFirma: await enlaceDe(this.m, t),
     };
   }
 

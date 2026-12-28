@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateNested } from 'class-validator';
 import { SHA256_HEX } from '../../core/aviso-privacidad';
 import { CLASES_FIRMA } from '../../core/textos-firma';
 
@@ -46,4 +46,47 @@ export class FirmaEnPapelDto {
   @IsOptional() @IsUUID() impresionId?: string;
   /** El `documentoId` del firmado en papel que se corrige (supervisor y administrador). */
   @IsOptional() @IsUUID() reemplaza?: string;
+}
+
+// --- en el celular (G5) ---
+
+export class DocumentoPorFirmarDto {
+  clase!: 'aviso_privacidad' | 'reglamento';
+  titulo!: string;
+}
+
+export class EnlaceCreadoDto {
+  /** El de `enlaceFirma.id` en la lista: si ahí sale otro, alguien pidió uno nuevo. */
+  id!: string;
+  /** Para el QR, `/firma#<token>`. No se puede volver a consultar. */
+  token!: string;
+  venceEn!: string;
+  documentos!: DocumentoPorFirmarDto[];
+}
+
+export class AbrirEnCelularDto {
+  /** Lo que sigue a `#` en la dirección. */
+  @IsString() @MaxLength(200) token!: string;
+}
+
+export class LeerEnCelularDto extends AbrirEnCelularDto {
+  @IsIn([...CLASES_FIRMA]) clase!: 'aviso_privacidad' | 'reglamento';
+}
+
+export class FirmarEnCelularDto extends FirmarDto {
+  @IsString() @MaxLength(200) token!: string;
+}
+
+export class DocumentoCelularDto extends DocumentoPorFirmarDto {
+  /** De ejemplo: nunca sale en producción. */
+  borrador!: boolean;
+}
+
+export class FirmaCelularDto {
+  /** Incompleto a propósito: «María E.». */
+  nombre!: string;
+  privada!: string;
+  venceEn!: string;
+  /** Lo que falta, en orden. */
+  documentos!: DocumentoCelularDto[];
 }

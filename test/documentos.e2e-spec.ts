@@ -77,7 +77,7 @@ describe('documentos del titular (spec 045)', () => {
   const filas = async () => (await db.query('SELECT estado, count(*)::int AS n FROM documentos_titular GROUP BY 1 ORDER BY 1')).rows;
 
   it('la caja sube un PDF, ve que ya está y lo que falta, pero no lo abre; supervisor y administrador sí, y queda registrado', async () => {
-    expect(await lista('maria')).toEqual({ habilitado: true, acepta: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], faltan: ['ine', 'comprobante_domicilio'], documentos: [], firmas: [], firmasPendientes: expect.any(Array) });
+    expect(await lista('maria')).toEqual({ habilitado: true, acepta: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], faltan: ['ine', 'comprobante_domicilio'], documentos: [], firmas: [], firmasPendientes: expect.any(Array), enlaceFirma: null });
     const r = await subir('caja.norte', 'maria', 'ine', [['archivo', pdf, 'INE de Maria Ejemplo.pdf']]);
     expect([r.status, r.body.faltan, r.body.documentos]).toEqual([201, ['comprobante_domicilio'], [
       { id: expect.any(String), clase: 'ine', origen: 'pdf', paginas: null, bytes: pdf.length, subidoEn: expect.any(String), subidoPor: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' } },
@@ -292,7 +292,7 @@ describe('sin las variables del almacén (spec 045)', () => {
     const e = await escenarioHttp(['admin.demo']);
     try {
       const ruta = `${V}/titulares/${e.ids.titulares.maria}/documentos`;
-      expect((await e.api('admin.demo').get(ruta)).body).toEqual({ habilitado: false, acepta: [], requeridos: [], faltan: [], documentos: [], firmas: [], firmasPendientes: [] });
+      expect((await e.api('admin.demo').get(ruta)).body).toEqual({ habilitado: false, acepta: [], requeridos: [], faltan: [], documentos: [], firmas: [], firmasPendientes: [], enlaceFirma: null });
       const id = '00000000-0000-4000-8000-000000000001';
       for (const r of [await e.api('admin.demo').enviarArchivo(ruta, Buffer.from('x'), 'a.pdf'), await e.api('admin.demo').get(`${V}/documentos/${id}/archivo`), await e.api('admin.demo').delete(`${V}/documentos/${id}`).send({ motivo: 'x' })]) {
         expect([r.status, r.body.codigo]).toEqual([409, 'DOCUMENTOS_APAGADOS']);

@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { DocumentosTitular1797279600000 } from '../src/db/migraciones/1797279600000-documentos-titular';
+import { EnlacesFirma1797279800000 } from '../src/db/migraciones/1797279800000-enlaces-firma';
 import { Firmas1797279700000 } from '../src/db/migraciones/1797279700000-firmas';
 import { escenarioHttp } from './arnes';
 
@@ -30,7 +31,10 @@ describe('migración documentos del titular (spec 045)', () => {
     db = new Client({ connectionString: e.base.urlAdmin });
     await owner.connect();
     await db.connect();
-    // La siguiente migración se apoya en esta tabla: primero se quita, como al revertir de verdad.
+    // Las siguientes se apoyan en esta tabla: primero se quitan, como al revertir de verdad.
+    await owner.query('BEGIN');
+    await new EnlacesFirma1797279800000().down(qr());
+    await owner.query('COMMIT');
     await new Firmas1797279700000().down(qr());
   });
   afterAll(async () => {
