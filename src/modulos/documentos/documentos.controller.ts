@@ -9,7 +9,7 @@ import type { SesionActual } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
 import { DocumentosTitularDto, EliminarDocumentoDto, SubirDocumentoDto } from './documentos.dto';
 import { DocumentosService } from './documentos.service';
-import { CupoSubidas, MAX_ARCHIVO, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from './recepcion';
+import { CupoSubidas, MAX_ARCHIVO, MAX_FOTOS, RecepcionDocumentos, type Recibidos, TitularRecibe } from './recepcion';
 
 /** Los archivos del titular (spec 045). Sin el almacén configurado, la lista dice `habilitado: false` y lo demás responde 409 `DOCUMENTOS_APAGADOS`. */
 @Controller('titulares/:id/documentos')
@@ -46,6 +46,7 @@ export class DocumentosTitularController {
   @ApiOkResponse({ type: DocumentosTitularDto })
   @UseInterceptors(
     CupoSubidas,
+    TitularRecibe,
     FileFieldsInterceptor([{ name: 'archivo', maxCount: 1 }, { name: 'fotos', maxCount: MAX_FOTOS }], {
       storage: new RecepcionDocumentos(),
       limits: { fileSize: MAX_ARCHIVO, files: MAX_FOTOS + 1, fields: 4, fieldSize: 200, parts: MAX_FOTOS + 5 },
@@ -87,6 +88,7 @@ export class DocumentosController {
   providers: [
     DocumentosService,
     CupoSubidas,
+    TitularRecibe,
     {
       provide: ALMACEN_ARCHIVOS,
       inject: [CONFIG],

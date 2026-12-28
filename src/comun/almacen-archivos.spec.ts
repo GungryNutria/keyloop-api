@@ -21,14 +21,14 @@ describe('firma AWS4 (la que usa R2)', () => {
 describe('AlmacenS3 contra un servidor local', () => {
   let servidor: Server;
   let almacen: AlmacenS3;
-  const pedidos: { metodo?: string; url?: string; autorizacion?: string; cuerpo: string }[] = [];
+  const pedidos: { metodo?: string; url?: string; autorizacion?: string; compresion?: unknown; cuerpo: string }[] = [];
   let responder: (req: IncomingMessage) => { estado: number; cuerpo?: string; destino?: string } | null = () => ({ estado: 200 });
   beforeAll(async () => {
     servidor = createServer((req, res) => {
       const partes: Buffer[] = [];
       req.on('data', (p: Buffer) => partes.push(p));
       req.on('end', () => {
-        pedidos.push({ metodo: req.method, url: req.url, autorizacion: req.headers.authorization, cuerpo: Buffer.concat(partes).toString() });
+        pedidos.push({ metodo: req.method, url: req.url, autorizacion: req.headers.authorization, compresion: req.headers['accept-encoding'], cuerpo: Buffer.concat(partes).toString() });
         const r = responder(req);
         if (!r) return; // nunca responde
         res.writeHead(r.estado, r.destino ? { location: r.destino } : {}).end(r.cuerpo ?? '');
@@ -47,6 +47,7 @@ describe('AlmacenS3 contra un servidor local', () => {
     await almacen.guardar('a/b/c.pdf', Buffer.from('contenido'));
     expect(pedidos.at(-1)).toMatchObject({ metodo: 'PUT', url: '/prueba/a/b/c.pdf', cuerpo: 'contenido', autorizacion: expect.stringMatching(/^AWS4-HMAC-SHA256 Credential=id-ficticio\/\d{8}\/auto\/s3\/aws4_request, /) });
     expect(await leer(await almacen.abrir('a/b/c.pdf'))).toBe('contenido');
+    expect([pedidos.at(-1)?.compresion, pedidos.at(-1)?.autorizacion?.includes('accept-encoding')]).toEqual(['identity', false]);
     await almacen.borrar('a/b/c.pdf');
     expect(pedidos.at(-1)?.metodo).toBe('DELETE');
   });

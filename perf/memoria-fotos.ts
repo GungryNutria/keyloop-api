@@ -2,7 +2,9 @@
  * Memoria al subir documentos con 20 fotos de 12 MP (spec 045, G2), por HTTP y contra la API en un contenedor con la memoria limitada. Las fotos son
  * ruido generado aquí: no hay ninguna imagen real. Lo usa `.github/workflows/memoria.yml`, que lee el pico del contenedor.
  *
- *   BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts <subidas a la vez: 1 a 3>
+ *   BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts <subidas a la vez: 1 a 3> [progresivas]
+ *
+ * `progresivas`: las fotos son JPEG progresivos de 16 MP, los más pesados que se aceptan, y uno de 48 MP que se debe rechazar.
  */
 import sharp from 'sharp';
 
@@ -11,11 +13,12 @@ const ORIGEN = process.env.ORIGEN ?? 'http://localhost:5173';
 const V = '/api/v1';
 const FOTOS = 20;
 
-const foto = (): Promise<Buffer> =>
-  sharp({ create: { width: 4032, height: 3024, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 12 } } }).withMetadata({ orientation: 6 }).jpeg({ quality: 85 }).toBuffer();
+const foto = (ancho = 4032, alto = 3024, progressive = false): Promise<Buffer> =>
+  sharp({ create: { width: ancho, height: alto, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 12 } } }).withMetadata({ orientation: 6 }).jpeg({ quality: progressive ? 75 : 85, progressive }).toBuffer();
 
 async function main(): Promise<void> {
   const subidas = Number(process.argv[2] ?? 1);
+  const progresivas = process.argv[3] === 'progresivas';
   const json = { 'content-type': 'application/json', origin: ORIGEN };
   const exigir = async (paso: string, r: Response, estado: number) => {
     if (r.status !== estado) throw new Error(`${paso}: ${r.status} ${(await r.text()).slice(0, 300)}`);
@@ -30,20 +33,27 @@ async function main(): Promise<void> {
   }
 
   const fotos: Buffer[] = [];
-  for (let i = 0; i < FOTOS; i++) fotos.push(await foto());
+  for (let i = 0; i < FOTOS; i++) fotos.push(await (progresivas ? foto(4600, 3450, true) : foto()));
   const megas = fotos.reduce((s, f) => s + f.length, 0) / 1_048_576;
-  // Cada corrida usa otra clase: la primera (1 subida) no choca con la segunda (3).
-  const clase = subidas === 1 ? 'comprobante_domicilio' : 'ine';
+  // Cada corrida usa otra clase u otra base, para no chocar con lo ya subido.
+  const clase = process.env.CLASE ?? 'ine';
+  const subir = (id: string, cuerpo: FormData) => fetch(`${BASE}${V}/titulares/${id}/documentos`, { method: 'POST', headers: { origin: ORIGEN, cookie }, body: cuerpo });
   const t0 = performance.now();
   await Promise.all(titulares.map(async (id) => {
     const cuerpo = new FormData();
     cuerpo.append('clase', clase);
     fotos.forEach((f, i) => cuerpo.append('fotos', new Blob([new Uint8Array(f)]), `${i}.jpg`));
-    await exigir('subir', await fetch(`${BASE}${V}/titulares/${id}/documentos`, { method: 'POST', headers: { origin: ORIGEN, cookie }, body: cuerpo }), 201);
+    await exigir('subir', await subir(id, cuerpo), 201);
   }));
   const segundos = (performance.now() - t0) / 1000;
+  if (progresivas) {
+    const enorme = new FormData();
+    enorme.append('clase', 'comprobante_domicilio');
+    enorme.append('fotos', new Blob([new Uint8Array(await foto(8064, 6048, true))]), 'enorme.jpg');
+    await exigir('rechazar la de 48 MP', await subir(titulares[0], enorme), 422);
+  }
   await exigir('salud', await fetch(`${BASE}/api/health`), 200);
-  console.log(`pasa: ${subidas} × ${FOTOS} fotos (${megas.toFixed(0)} MB cada subida) en ${segundos.toFixed(1)} s`);
+  console.log(`pasa: ${subidas} × ${FOTOS} fotos${progresivas ? ' progresivas de 16 MP' : ''} (${megas.toFixed(0)} MB cada subida) en ${segundos.toFixed(1)} s`);
 }
 
 main().catch((e: unknown) => {

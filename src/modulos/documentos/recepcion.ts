@@ -1,10 +1,13 @@
-import { BadRequestException, CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor, ParseUUIDPipe, PayloadTooLargeException } from '@nestjs/common';
 import type { Request } from 'express';
 import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { catchError, finalize, type Observable } from 'rxjs';
 import { ALMACEN_ARCHIVOS, type AlmacenArchivos } from '../../comun/almacen-archivos';
 import { ErrorApi } from '../../comun/error-api';
+import type { SesionActual } from '../../comun/sesion';
+import { DocumentosService } from './documentos.service';
+import { apagado } from './errores';
 import { type FotoLista, prepararFoto } from './fotos';
 
 /** Un PDF de hasta 10 MB, o hasta 20 fotos de hasta 10 MB cada una. */
@@ -13,8 +16,6 @@ export const MAX_FOTOS = 20;
 export const MAX_SUBIDAS = 3;
 /** Sin recibir nada en este tiempo, la subida se corta (Node ya corta a los 5 minutos la que nunca termina). */
 const SIN_DATOS_MS = 30_000;
-
-export const apagado = (): ErrorApi => new ErrorApi(409, 'DOCUMENTOS_APAGADOS', 'Los documentos no están disponibles todavía.');
 
 /** Lo que `RecepcionDocumentos` deja en `req.files`. `huella`: SHA-256 de lo recibido, para reconocer un reintento. */
 export interface PdfRecibido {
@@ -67,7 +68,7 @@ export class RecepcionDocumentos {
     const huella = createHash('sha256').update(datos).digest('hex');
     if (numero === 0) return { huella, pdf: datos } satisfies PdfRecibido;
     const foto = await prepararFoto(datos);
-    if (!foto) throw new ErrorApi(422, 'FOTO_INVALIDA', `La foto ${numero} no se puede leer. Usa una foto JPG o PNG.`, { detalles: { foto: numero } });
+    if (!foto) throw new ErrorApi(422, 'FOTO_INVALIDA', `La foto ${numero} no se pudo leer. Tómala otra vez o sube un PDF.`, { detalles: { foto: numero } });
     return { huella, foto } satisfies FotoRecibida;
   }
 }
@@ -97,5 +98,17 @@ export class CupoSubidas implements NestInterceptor {
         req.setTimeout(0);
       }),
     );
+  }
+}
+
+/** Revisa que el titular sea de la privada y se le reciban documentos antes de leer el archivo. Va entre `CupoSubidas` y multer. */
+@Injectable()
+export class TitularRecibe implements NestInterceptor {
+  constructor(private readonly documentos: DocumentosService) {}
+
+  async intercept(ctx: ExecutionContext, siguiente: CallHandler): Promise<Observable<unknown>> {
+    const req = ctx.switchToHttp().getRequest<Request & { sesion: SesionActual }>();
+    await this.documentos.exigirQueReciba(req.sesion, await new ParseUUIDPipe().transform(req.params.id as string, { type: 'param' }));
+    return siguiente.handle();
   }
 }
