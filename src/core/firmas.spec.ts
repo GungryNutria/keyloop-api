@@ -1,4 +1,4 @@
-import { encajarTrazo, paraFuente, revisarTrazo } from './firmas';
+import { encajarTrazo, nombreIncompleto, paraFuente, revisarTrazo } from './firmas';
 
 describe('trazo (spec 045)', () => {
   const bien = { ancho: 400, alto: 200, lineas: [[[20, 100], [120, 60.5], [380, 150]], [[200, 20], [200, 180]]] };
@@ -22,5 +22,11 @@ describe('texto que la fuente puede escribir', () => {
     expect(paraFuente('José Ñandú', juego)).toBe('José Ñandú');
     expect(paraFuente('Zoé Łucja Đặng\n Ngô 李 😀', juego)).toBe('Zoé Lucja Dang Ngo ? ?');
     expect(paraFuente(' al borde ', juego)).toBe(' al borde ');
+  });
+});
+
+describe('nombreIncompleto', () => {
+  it('el primer nombre y la inicial de lo que sigue; si es una sola palabra, su inicial', () => {
+    expect(['María Ejemplo Ficticia', '  José   luis Prueba', 'Ángel Ñandú', 'Jardines', 'ñandú', ''].map(nombreIncompleto)).toEqual(['María E.', 'José L.', 'Ángel Ñ.', 'J.', 'Ñ.', '']);
   });
 });
