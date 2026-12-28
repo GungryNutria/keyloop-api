@@ -50,6 +50,12 @@ describe('AlmacenS3 contra un servidor local', () => {
     expect([pedidos.at(-1)?.compresion, pedidos.at(-1)?.autorizacion?.includes('accept-encoding')]).toEqual(['identity', false]);
     await almacen.borrar('a/b/c.pdf');
     expect(pedidos.at(-1)?.metodo).toBe('DELETE');
+    responder = () => ({ estado: 200 });
+    expect(await almacen.existe('a/b/c.pdf')).toBe(true);
+    responder = () => ({ estado: 404 });
+    expect([await almacen.existe('a/b/c.pdf'), pedidos.at(-1)?.metodo]).toEqual([false, 'HEAD']);
+    responder = () => ({ estado: 403 });
+    await expect(almacen.existe('a/b/c.pdf')).rejects.toMatchObject({ operacion: 'comprobar', causa: 'HTTP 403' });
   });
 
   it('un rechazo, una redirección, un almacén que no contesta o uno caído dan ErrorAlmacen, sin la llave ni la clave del archivo', async () => {
@@ -71,8 +77,10 @@ describe('AlmacenMemoria', () => {
     const m = new AlmacenMemoria();
     await m.guardar('k', Buffer.from('hola'));
     expect(await leer(await m.abrir('k'))).toBe('hola');
+    expect(await m.existe('k')).toBe(true);
     await m.borrar('k');
     await m.borrar('k');
+    expect(await m.existe('k')).toBe(false);
     await expect(m.abrir('k')).rejects.toMatchObject({ operacion: 'abrir', causa: 'HTTP 404' });
   });
 });
