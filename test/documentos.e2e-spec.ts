@@ -165,6 +165,8 @@ describe('documentos del titular (spec 045)', () => {
       // Progresivo de 9 MP: pequeño como archivo, enorme al abrirlo.
       ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 3500, height: 2600, channels: 3, background: '#808080' } }).jpeg({ progressive: true }).toBuffer(), 'a.jpg']]],
       ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 3500, height: 2600, channels: 3, background: '#808080' } }).png({ progressive: true }).toBuffer(), 'a.png']]],
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 6000, height: 4100, channels: 3, background: '#808080' } }).png().toBuffer(), 'a.png']]],
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 6000, height: 4100, channels: 3, background: '#808080' } }).webp().toBuffer(), 'a.webp']]],
       ['DEMASIADAS_FOTOS', Array.from({ length: 21 }, (): Archivo => ['fotos', Buffer.from('x'), 'a.jpg'])],
       ['ARCHIVO_REQUERIDO', []],
       ['ARCHIVO_REQUERIDO', [['archivo', pdf, 'a.pdf'], ['fotos', await foto(), 'b.jpg']]],

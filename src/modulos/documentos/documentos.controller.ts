@@ -8,7 +8,8 @@ import { Permiso, Sesion, SinTransaccion } from '../../comun/decoradores';
 import type { SesionActual } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
 import { TEXTOS_FIRMA, textosFirma } from '../firmas/textos.provider';
-import { DocumentosTitularDto, EliminarDocumentoDto, SubirDocumentoDto } from './documentos.dto';
+import { BorradoDocumentos } from './borrado.job';
+import { DocumentosTitularDto, EliminarDocumentoDto, EstadoBorradoDto, SubirDocumentoDto } from './documentos.dto';
 import { DocumentosService } from './documentos.service';
 import { GuardadoDocumentos } from './guardado';
 import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos, TitularRecibe } from './recepcion';
@@ -61,7 +62,18 @@ export class DocumentosTitularController {
 
 @Controller('documentos')
 export class DocumentosController {
-  constructor(private readonly documentos: DocumentosService) {}
+  constructor(
+    private readonly documentos: DocumentosService,
+    private readonly borrado: BorradoDocumentos,
+  ) {}
+
+  /** Cómo va el borrado programado, con su alerta. Solo el administrador. */
+  @Get('borrado')
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: EstadoBorradoDto })
+  estadoBorrado(): Promise<EstadoBorradoDto> {
+    return this.borrado.estado();
+  }
 
   /** Supervisor y administrador. La apertura queda en la bitácora antes de entregar el archivo. 503 `ALMACEN_NO_DISPONIBLE`. */
   @Get(':id/archivo')
@@ -93,6 +105,7 @@ export class DocumentosController {
     TitularRecibe,
     GuardadoDocumentos,
     textosFirma,
+    BorradoDocumentos,
     {
       provide: ALMACEN_ARCHIVOS,
       inject: [CONFIG],

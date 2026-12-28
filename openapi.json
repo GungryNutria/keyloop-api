@@ -5309,6 +5309,27 @@
         ]
       }
     },
+    "/api/v1/documentos/borrado": {
+      "get": {
+        "operationId": "DocumentosController_estadoBorrado_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoBorradoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Documentos"
+        ]
+      }
+    },
     "/api/v1/documentos/{id}/archivo": {
       "get": {
         "operationId": "DocumentosController_archivo_v1",
@@ -17429,6 +17450,38 @@
         },
         "required": [
           "clase"
+        ]
+      },
+      "EstadoBorradoDto": {
+        "type": "object",
+        "properties": {
+          "habilitado": {
+            "type": "boolean"
+          },
+          "ultimaCorridaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "borrados": {
+            "type": "number"
+          },
+          "fallidos": {
+            "type": "number"
+          },
+          "vencidos": {
+            "type": "number"
+          },
+          "alerta": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "habilitado",
+          "ultimaCorridaEn",
+          "borrados",
+          "fallidos",
+          "vencidos",
+          "alerta"
         ]
       },
       "EliminarDocumentoDto": {
