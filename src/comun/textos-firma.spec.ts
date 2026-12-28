@@ -33,6 +33,11 @@ describe('cargarTextos (spec 045)', () => {
     expect(() => cargar([{ ...cambiado, borrador: true }], true)).toThrow(/cambió/);
   });
 
+  it('un texto con letras que la fuente del PDF no tiene no deja arrancar, y se dice cuáles', () => {
+    expect(() => cargar([escribir('2027-01-10', 'Señal ≥ 3 → «Łódź» 😀, bien: áéñ “x” – …')])).toThrow(/2027-01-10\.md: el PDF no puede escribir ≥ → Ł ź 😀$/);
+    expect(cargar([escribir('2027-01-11', 'Acento suelto: Zoe\u0301\n\ty «bien» “x” – … • €')]).vigente('reglamento_escolar')?.version).toBe('2027-01-11');
+  });
+
   it('un borrador no se usa en producción ni impide arrancar; la anterior sigue vigente', () => {
     const versiones = [escribir('2027-02-01', 'Definitivo'), escribir('2027-02-02', 'Borrador', { borrador: true })];
     expect([cargar(versiones, true), cargar(versiones, false)].map((c) => c.vigente('reglamento_escolar')?.version)).toEqual(['2027-02-01', '2027-02-02']);

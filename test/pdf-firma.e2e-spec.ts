@@ -21,6 +21,14 @@ describe('PDF del documento firmado (spec 045)', () => {
     expect(plano((await paginas({ ...base, borrador: true }))[0].texto)).toContain('BORRADOR · Reglamento');
   });
 
+  it('imprime los números escritos, con saltos y de varias cifras, sin encimarlos con el texto', async () => {
+    const [p] = await paginas({ ...base, texto: '3. Tres\n5. Cinco\n\nTexto.\n\n118. Largo' });
+    const lineas = p.lineas.map((l) => l.texto.trim());
+    expect(lineas.filter((l) => /^\d+\.$/.test(l))).toEqual(['3.', '5.', '118.']);
+    const [numero, texto] = ['118.', 'Largo'].map((t) => p.lineas.find((l) => l.texto.trim() === t)?.x as number);
+    expect(texto - numero).toBeGreaterThan(24); // «118.» mide 20.4 puntos
+  });
+
   it('el bloque de firma queda completo en una sola hoja, sea cual sea el largo del texto y de los datos', async () => {
     const largos = { nombre: 'Nombre Larguísimo De Persona Ficticia '.repeat(3).trim(), fecha: '27 dic 2026 11:05', domicilio: 'Calle Con Un Nombre Muy Largo De Ejemplo Número Mil Doscientos, edificio B, int. 402, Privada De Nombre También Largo', atendio: 'Persona Que Atiende Con Nombre Largo' };
     const total = new Set<number>();

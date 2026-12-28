@@ -116,6 +116,29 @@ describe('borrado programado de documentos (spec 045, G6)', () => {
     espia.mockRestore();
   });
 
+  it('cinco archivos que siempre fallan no impiden llegar a los demás en las siguientes corridas, ni a los de otra privada', async () => {
+    const malos: string[] = [];
+    for (let i = 0; i < 5; i++) malos.push(await documento('eliminado', 40));
+    // Los malos van primero, sea cual sea su id.
+    await db.query("UPDATE documentos_titular SET actualizado_en = now() - interval '40 days'");
+    const buenos = [await documento('eliminado', 31), await documento('eliminado', 31)];
+    const sur = await documento('eliminado', 31, { privada: 'sur' });
+    const original = almacen.borrar.bind(almacen);
+    const espia = jest.spyOn(almacen, 'borrar').mockImplementation((c) => (malos.includes(c) ? Promise.reject(new ErrorAlmacen('borrar', 'HTTP 403')) : original(c)));
+    await job.correr();
+    expect(await quedan([sur])).toEqual([false]);
+    const r = await job.correr();
+    expect([await quedan(buenos), await quedan(malos), hayAlerta(r)]).toEqual([[false, false], malos.map(() => true), true]);
+    espia.mockRestore();
+    expect(await job.correr()).toEqual({ borrados: 5, fallidos: 0, vencidos: 0 });
+  });
+
+  it('un firmado no se puede marcar como borrado, ni con el rol dueño; el suelto de una firma interrumpida sí', async () => {
+    const marcar = (clave: string) => db.query('UPDATE documentos_titular SET objeto_borrado_en = now() WHERE clave = $1', [clave]).then(() => null, (x: { constraint: string }) => x.constraint);
+    const de = (estadoDoc: string) => documento(estadoDoc, 40, { origen: 'firma' });
+    expect([await marcar(await de('reemplazado')), await marcar(await de('eliminado')), await marcar(await de('fallido'))]).toEqual(['documentos_titular_firma_conserva_ck', 'documentos_titular_firma_conserva_ck', null]);
+  });
+
   it('si el borrado se hizo pero no se alcanzó a anotar, la siguiente corrida solo lo anota', async () => {
     const clave = await documento('eliminado', 31);
     await almacen.borrar(clave);
