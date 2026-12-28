@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import request from 'supertest';
 import { ALMACEN_ARCHIVOS, AlmacenMemoria, ErrorAlmacen } from '../src/comun/almacen-archivos';
 import { DocumentosService } from '../src/modulos/documentos/documentos.service';
+import { CupoSubidas, RecepcionDocumentos } from '../src/modulos/documentos/recepcion';
 import { entrar, escenarioHttp, ORIGEN } from './arnes';
 
 /** Spec 045 (G1 y G2): los archivos del titular. Todo se genera aquí: ni fotos ni PDF reales, y el almacén es el de memoria. */
@@ -234,6 +235,13 @@ describe('documentos del titular (spec 045)', () => {
   });
 
   it('tres subidas lentas no ocupan conexiones de la base; la cuarta espera su turno y, al cortarse, se liberan', async () => {
+    // Se mira por dentro en lugar de sondear con otra subida: esa también ocupa un lugar y le puede quitar el suyo a una de las lentas.
+    const cupo = jest.spyOn(CupoSubidas.prototype, 'intercept');
+    const recibiendo = jest.spyOn(RecepcionDocumentos.prototype, '_handleFile');
+    const enCurso = () => (cupo.mock.contexts[0] as unknown as { enCurso: number }).enCurso;
+    const hasta = async (listo: () => boolean | Promise<boolean>) => {
+      for (let i = 0; i < 200 && !(await listo()); i++) await new Promise((r) => setTimeout(r, 50));
+    };
     const abiertas: ClientRequest[] = [];
     const lenta = () => {
       const r = pedir({ method: 'POST', port: puerto, path: ruta('jose'), headers: { cookie: cookies['caja.norte'], origin: ORIGEN, 'content-type': 'multipart/form-data; boundary=lim' } });
@@ -242,23 +250,22 @@ describe('documentos del titular (spec 045)', () => {
       abiertas.push(r);
     };
     for (let i = 0; i < 3; i++) lenta();
-    let cuarta = await subir('caja.norte', 'jose', 'ine', []);
-    for (let i = 0; i < 40 && cuarta.body.codigo !== 'SUBIDAS_OCUPADAS'; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      cuarta = await subir('caja.norte', 'jose', 'ine', []);
-    }
+    // Las tres ya pasaron su consulta y están recibiendo el archivo, que no termina de llegar.
+    await hasta(() => recibiendo.mock.calls.length === 3);
+    expect([recibiendo.mock.calls.length, enCurso()]).toEqual([3, 3]);
+    const cuarta = await subir('caja.norte', 'jose', 'ine', []);
     expect([cuarta.status, cuarta.body.codigo]).toEqual([429, 'SUBIDAS_OCUPADAS']);
     // Antes de recibir el archivo, cada una hace una consulta breve: se espera a que acabe. Si alguna retuviera su conexión, nunca bajaría a cero.
     const ocupadas = async () => (await db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = 'keyloop_app' AND state <> 'idle'")).rows[0].n as number;
-    for (let i = 0; i < 40 && (await ocupadas()) > 0; i++) await new Promise((r) => setTimeout(r, 50));
+    await hasta(async () => (await ocupadas()) === 0);
     expect(await ocupadas()).toBe(0);
     expect((await Promise.all(Array.from({ length: 12 }, () => lista('jose')))).every((x) => x.habilitado)).toBe(true);
     for (const r of abiertas) r.destroy();
-    let bien = await subir('caja.norte', 'jose', 'ine', [['archivo', pdf, 'a.pdf']]);
-    for (let i = 0; i < 40 && bien.status === 429; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      bien = await subir('caja.norte', 'jose', 'ine', [['archivo', pdf, 'a.pdf']]);
-    }
+    await hasta(() => enCurso() === 0);
+    expect(enCurso()).toBe(0);
+    cupo.mockRestore();
+    recibiendo.mockRestore();
+    const bien = await subir('caja.norte', 'jose', 'ine', [['archivo', pdf, 'a.pdf']]);
     expect(bien.status).toBe(201);
     // Las tres a la vez vuelven a caber.
     const tres = await Promise.all(['a', 'b', 'c'].map(() => subir('caja.norte', 'jose', 'ine', [['archivo', pdf, 'a.pdf']])));
