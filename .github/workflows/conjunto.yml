@@ -73,3 +73,44 @@ jobs:
       - name: Registros
         if: always()
         run: docker logs --tail 40 nueva; docker logs --tail 40 vieja
+
+  limites:
+    name: Memoria del libro tope según el límite
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: docker build -q -t kl-conjunto .
+      - name: Heap que Node elige en la imagen de producción
+        run: |
+          docker inspect -f 'env de la imagen: {{.Config.Env}}' kl-conjunto
+          for mb in 384 448 512 640 768 1024 2048; do docker run --rm --memory=${mb}m --memory-swap=${mb}m kl-conjunto node -p "'contenedor $mb MB: tope del heap ' + Math.round(require('v8').getHeapStatistics().heap_size_limit / 1048576) + ' MB'"; done
+      - name: Importar y volver a importar el libro tope
+        run: |
+          npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 1.76 --historial 1.51
+          npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/cambiado-tope.xlsx --catalogo 1.76 --historial 1.51 --cambiado
+          docker run -d --name kl-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:17
+          for i in $(seq 60); do docker exec kl-db pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
+          docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE ROLE keyloop_owner LOGIN PASSWORD 'owner' CREATEROLE" -c "CREATE ROLE keyloop_app LOGIN PASSWORD 'app'" -c "CREATE DATABASE keyloop OWNER keyloop_owner"
+          cat > "$RUNNER_TEMP/api.env" <<'FIN'
+          APP_ENV=development
+          APP_ORIGEN=http://localhost:5173
+          KEYLOOP_HOY=2026-12-05
+          DATABASE_URL_MIGRACIONES=postgres://keyloop_owner:owner@localhost:5432/keyloop
+          FIN
+          docker run --rm --network host --env-file "$RUNNER_TEMP/api.env" -e DATABASE_URL=postgres://keyloop_app:app@localhost:5432/keyloop kl-conjunto sh -c 'node dist/migrar.js && node dist/sembrar-f1.js'
+          for caso in 384:1 384:2 384:3 512:1 512:2 512:3 2048:1 2048:2; do
+            mb=${caso%%:*}; b="keyloop_l_${mb}_${caso##*:}"
+            docker exec kl-db psql -q -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE $b TEMPLATE keyloop OWNER keyloop_owner"
+            docker run -d --name kl-l --network host --memory=${mb}m --memory-swap=${mb}m --env-file "$RUNNER_TEMP/api.env" -e PORT=3100 -e "DATABASE_URL=postgres://keyloop_app:app@localhost:5432/$b" kl-conjunto node dist/main.js > /dev/null
+            for i in $(seq 60); do curl -sf http://localhost:3100/api/health > /dev/null && break; sleep 1; done
+            r=pasa; npx ts-node --transpile-only perf/memoria-importacion.ts --flujo perf/importacion-tope.xlsx perf/cambiado-tope.xlsx > salida.txt 2>&1 || r='NO PASA'
+            echo "limite $mb MB, vez ${caso##*:}: $r, pico $(( $(docker exec kl-l cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0) / 1048576 )) MB, $(tail -1 salida.txt) $(docker inspect -f 'OOM={{.State.OOMKilled}}' kl-l)"
+            docker rm -f kl-l > /dev/null
+          done
