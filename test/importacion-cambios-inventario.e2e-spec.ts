@@ -72,7 +72,9 @@ describe('importar con TAGs ajenos, bloqueados y devueltos (specs 041 y 046)', (
 
     // Entre la vista previa y confirmar, uno más se bloquea: no se escribe, y lo anunciado de las personas sí.
     await estado('82000002', { accion: 'bloquear', motivo: 'perdido' });
-    expect((await confirmar(r.id)).omitidos).toEqual([{ numero: '82000002', motivo: expect.stringContaining('Está bloqueado') }]);
+    expect((await confirmar(r.id)).omitidos).toEqual([
+      { numero: '82000001', motivo: 'Ya se devolvió en Inventario: se conserva así.' }, { numero: '82000002', motivo: 'Está bloqueado (perdido). Quita el bloqueo en Inventario.' },
+    ]);
     expect(await Promise.all(['10000003', '10000001', '10000420', '82000001', '82000002'].map(quienTiene))).toEqual([['Importada Nueve'], ['María Ejemplo'], [], [], []]);
     expect((await db.query("SELECT nombre FROM titulares WHERE clave_externa IN ('X-9', 'P-1') ORDER BY nombre")).rows).toEqual([{ nombre: 'Importada Nueve' }, { nombre: 'Persona Distinta' }]);
   });
