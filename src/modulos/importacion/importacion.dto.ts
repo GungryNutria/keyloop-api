@@ -148,7 +148,7 @@ export class TitularQueCambiaDto {
    * Lo que ya tiene y se queda con ella: importar no lo toca. Si `otraPersona`, la advertencia también lo dice. Ausente en las vistas previas guardadas
    * antes de que existiera: ahí no se sabe.
    */
-  @ApiPropertyOptional({ enum: ['datosFacturacion'], isArray: true }) conserva?: 'datosFacturacion'[];
+  @ApiPropertyOptional({ enum: ['datosFacturacion', 'documentos', 'firmas'], isArray: true }) conserva?: ('datosFacturacion' | 'documentos' | 'firmas')[];
   antes!: DatosTitularDto;
   despues!: DatosTitularDto;
 }
