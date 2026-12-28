@@ -18,6 +18,8 @@ import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } 
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
+import { type MotivoBloqueo, TEXTO_MOTIVO } from '../../core/inventario';
+import { bloquearNumeros, candadoInventario, registrarImportados, type SituacionNumero, situacionDe } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
@@ -114,6 +116,11 @@ export interface ConteosResumen extends Conteos {
   conAdvertencia: number;
   /** TAGs con cobros en Keyloop que no cambian su pagado hasta ni su estado (REQ-128); también cuentan en `sinCambios`. */
   conservados: number;
+}
+/** Un TAG del archivo que no se escribió al confirmar porque cambió después de la vista previa (spec 041). */
+export interface TagOmitido {
+  numero: string;
+  motivo: string;
 }
 /** Lo que se ve antes y después; `casa` es la dirección. */
 export type DatosTitular = { nombre: string } & Record<Exclude<CampoConDetalle, 'nombre'>, string | null>;
@@ -246,6 +253,10 @@ export class ImportacionService {
     const unidadesDb = new Map(unidades.map((u) => [u.clave, u]));
     const titularesDb = new Map(titulares.filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t]));
     const tagsDb = new Map(tags.map((t) => [t.numero, t]));
+    // Spec 041: los números que ya no tiene nadie (devueltos o bloqueados), con quien los tuvo al final.
+    const numerosTags = [...new Set(filas.filter((f) => f.hoja === 'Tags').map((f) => vacio(f.v.numero)).filter((n): n is string => n !== null && /^\d{8}$/.test(n)))];
+    const sueltosDb = new Map((await this.sueltos(numerosTags)).map((t) => [t.numero, t]));
+    const bloqueados = new Map((await situacionDe(this.m, this.privadaId, numerosTags)).filter((x) => x.inventario === 'bloqueado').map((x) => [x.numero, x.motivoBloqueo as MotivoBloqueo]));
     const titularPorId = new Map(titulares.map((t) => [t.id, t]));
     const tagsConCobros = new Set(conCobros.map((x) => x.id));
     const vehiculosDeTitular = new Map<string, Vehiculo[]>();
@@ -489,7 +500,11 @@ export class ImportacionService {
       }
       const estatus = vacio(f.v.estatus)?.toUpperCase() ?? null;
       if (estatus && !ESTATUS_CONOCIDOS.includes(estatus)) falla(f, 'estatus', `El estatus debe ser ${ESTATUS_CONOCIDOS.join(', ')}.`);
-      const previo = tagsDb.get(numero);
+      // Spec 041: un número bloqueado no se entrega, tampoco por importación: primero se quita el bloqueo.
+      if (bloqueados.has(numero)) falla(f, 'numero', `Está bloqueado (${TEXTO_MOTIVO[bloqueados.get(numero) as MotivoBloqueo]}). Quita el bloqueo en Inventario.`);
+      // Un TAG de esta misma persona que ya se devolvió no se le vuelve a dar por reimportar: se conserva. Con otra persona, manda el archivo.
+      const suelto = existeTitular(titular) && sueltosDb.get(numero)?.titularId === idDeClave(titular) ? sueltosDb.get(numero) : undefined;
+      const previo = tagsDb.get(numero) ?? suelto;
       if (previo && existeTitular(titular) && idDeClave(titular) !== previo.titularId && errores.length === antes) {
         falla(f, 'numero', `El TAG ya pertenece a ${titularPorId.get(previo.titularId)?.nombre ?? 'otro titular'}.`);
       }
@@ -513,8 +528,13 @@ export class ImportacionService {
       const otrosCambios = previo !== undefined && ((previo.estatusExcel ?? null) !== estatus || (previo.vehiculoId === null && vehiculoLiga));
       let accion: AccionTag;
       if (!previo) accion = 'nueva';
+      else if (suelto) accion = 'conservado';
       else if (cambiaCobro && conCobros) accion = 'conservado'; // tiene cobros en Keyloop: manda Keyloop (P-OPC-7)
       else accion = !cambiaCobro && !pasaASinCobro && !otrosCambios ? 'sinCambios' : 'actualizada';
+      if (suelto) avisa(f, 'numero', `El TAG ${numero} ya se devolvió en Inventario: se conserva así.`);
+      if (accion === 'nueva' && sueltosDb.has(numero)) {
+        avisa(f, 'numero', `El TAG ${numero} lo tuvo ${titularPorId.get((sueltosDb.get(numero) as Tag).titularId)?.nombre ?? 'otra persona'} y se devolvió: al importarlo queda asignado a esta persona.`);
+      }
       const conservado = accion === 'conservado';
       const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'cancelado') : estadoAdminArchivo;
       const pagadoFinal = conservado ? previoPagado : pagadoHasta;
@@ -592,7 +612,7 @@ export class ImportacionService {
 
   // --- confirmar: una sola transacción (la de la petición), por lotes ---
 
-  async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen }> {
+  async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen; omitidos: TagOmitido[] }> {
     const s = this.contexto.sesion();
     // Spec 008 (R-7): la privada FOR SHARE es el primer bloqueo (orden global privada → titular → unidad → TAGs); la modalidad no
     // cambia hasta que termine la importación.
@@ -680,9 +700,20 @@ export class ImportacionService {
     // El vehículo solo se llena si estaba vacío; un TAG con cobros en Keyloop conserva su pagado hasta y su estado.
     const vehiculoDe = (t: PlanTag, titularId: string): string | null =>
       elegirVehiculo(vehiculosPorTitular.get(titularId) ?? [], t.placas, t.marcaModelo)?.id ?? null;
-    const conCobroAntes = await this.bloquearConCobro(plan.tags.map((t) => t.numero), tiposSinCobro);
+    // Spec 041: todos los TAGs que ya existen, después el inventario y al final los nuevos. Con los candados se vuelve a ver de quién es cada número:
+    // una caja que estaba vendiendo uno ya terminó, y su TAG no se toca.
+    const numerosDelArchivo = plan.tags.map((t) => t.numero);
+    const bloqueadas: { id: string }[] = await this.m.query('SELECT id FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual ORDER BY id FOR UPDATE', [this.privadaId, numerosDelArchivo]);
+    await candadoInventario(this.m, this.privadaId);
+    await bloquearNumeros(this.m, this.privadaId, numerosDelArchivo);
+    const omitidos = await this.omitirAlConfirmar(plan.tags, idsTitular, id, new Set(bloqueadas.map((t) => t.id)));
+    const seOmite = new Set(omitidos.map((x) => x.numero));
+    const omitidosDe = (accion: AccionTag) => plan.tags.filter((t) => t.accion === accion && seOmite.has(t.numero)).length;
+    const numerosQueEscribe = numerosDelArchivo.filter((n) => !seOmite.has(n));
+    await registrarImportados(this.m, { ...base, usuarioId: s.usuarioId }, numerosQueEscribe);
+    const conCobroAntes = await this.bloquearConCobro(numerosQueEscribe, tiposSinCobro);
     // Un TAG que la vista previa daba por actualizado y se cobró desde entonces queda conservado: la confirmación lo cuenta como tal.
-    const aActualizar = plan.tags.filter((t) => t.accion === 'actualizada');
+    const aActualizar = plan.tags.filter((t) => t.accion === 'actualizada' && !seOmite.has(t.numero));
     const cobrados: { numero: string; pagado_hasta: string | null; estado_admin: string }[] = aActualizar.length
       ? await this.m.query(`SELECT numero, pagado_hasta::text AS pagado_hasta, estado_admin FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual AND ${CON_COBROS}`, [this.privadaId, aActualizar.map((t) => t.numero)])
       : [];
@@ -691,8 +722,9 @@ export class ImportacionService {
       const t = porNumero.get(c.numero) as PlanTag;
       return (c.pagado_hasta?.slice(0, 7) ?? null) !== t.pagadoHasta || c.estado_admin !== adminDe(t).estadoAdmin;
     }).map((c) => c.numero));
-    const nuevosConservados = conservadosAhora.size;
-    await lotes(plan.tags.filter((t) => t.accion === 'nueva' || t.accion === 'actualizada'), (parte) =>
+    const nuevosConservados = conservadosAhora.size + omitidosDe('actualizada');
+    const nuevasOmitidas = omitidosDe('nueva');
+    await lotes(plan.tags.filter((t) => (t.accion === 'nueva' || t.accion === 'actualizada') && !seOmite.has(t.numero)), (parte) =>
       upsert(
         'tags',
         ['empresa_id', 'privada_id', 'numero', 'titular_id', 'vehiculo_id', 'pagado_hasta', 'pagado_hasta_importado', 'estado_admin', 'motivo_estado', 'estatus_excel', 'sin_cobro', 'creado_por'],
@@ -711,26 +743,65 @@ export class ImportacionService {
         'asignacion_actual', // `tags_numero_uq` es parcial (spec 041)
       ),
     );
-    for (const t of plan.tags.filter((x) => x.accion === 'conservado')) {
+    for (const t of plan.tags.filter((x) => x.accion === 'conservado' && !seOmite.has(x.numero))) {
       await this.m.query('UPDATE tags SET estatus_excel = $1, vehiculo_id = COALESCE(vehiculo_id, $2) WHERE privada_id = $3 AND numero = $4 AND asignacion_actual', [t.estatus, vehiculoDe(t, idsTitular.get(t.titular) as string), this.privadaId, t.numero]);
     }
 
     const marcados = await this.marcarSinCobro(conCobroAntes);
     // La tarifa que vale es la de este momento: si cambió desde la vista previa, los conteos se ajustan a lo que pasó.
-    const yaNoCambian = plan.tags.filter((t) => t.soloSinCobro && !marcados.has(t.numero) && !conservadosAhora.has(t.numero)).length;
+    const yaNoCambian = plan.tags.filter((t) => t.soloSinCobro && !marcados.has(t.numero) && !conservadosAhora.has(t.numero) && !seOmite.has(t.numero)).length;
     const cambianAhora = plan.tags.filter((t) => t.accion === 'sinCambios' && marcados.has(t.numero)).length;
 
     if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true);
 
     // 6. Historial (spec 015): al final, ordenado por tag_id y mes, sin tomar `tags` para escritura (D-4, Q-7).
     const omitidasPrevia = (imp.resultado as unknown as { resumen: Resumen }).resumen.historial?.omitidas;
-    const historial = plan.historial && omitidasPrevia ? await this.escribirHistorial(plan.historial, omitidasPrevia, id, base, s.usuarioId, lotes) : null;
+    const historial = plan.historial && omitidasPrevia ? await this.escribirHistorial(plan.historial, omitidasPrevia, id, base, s.usuarioId, lotes, seOmite) : null;
 
     const previos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
-    const conteos: ConteosResumen = { ...previos, actualizadas: previos.actualizadas - nuevosConservados - yaNoCambian + cambianAhora, sinCambios: previos.sinCambios + nuevosConservados + yaNoCambian - cambianAhora, conservados: previos.conservados + nuevosConservados };
+    const conteos: ConteosResumen = {
+      ...previos, nuevas: previos.nuevas - nuevasOmitidas, actualizadas: previos.actualizadas - nuevosConservados - yaNoCambian + cambianAhora,
+      sinCambios: previos.sinCambios + nuevosConservados + nuevasOmitidas + yaNoCambian - cambianAhora, conservados: previos.conservados + nuevosConservados + nuevasOmitidas,
+    };
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}) } });
-    return { id, estado: 'confirmada', conteos };
+    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}), ...(omitidos.length > 0 ? { omitidos } : {}) } });
+    return { id, estado: 'confirmada', conteos, omitidos };
+  }
+
+  /**
+   * Spec 041: los TAGs del archivo que cambiaron después de la vista previa y no se escriben, con los números ya bloqueados: se bloquearon en
+   * Inventario, los tiene otra persona, se los llevó la misma persona en la caja, o ella los devolvió. Una asignación es
+   * de después si su TAG nació luego de la vista previa, si el plan decía `nueva`, o si no estaba entre las `yaBloqueadas` por esta transacción (una
+   * venta que terminó mientras esperaba el inventario).
+   */
+  private async omitirAlConfirmar(tags: readonly PlanTag[], idsTitular: ReadonlyMap<string, string>, importacionId: string, yaBloqueadas: ReadonlySet<string>): Promise<TagOmitido[]> {
+    const numeros = tags.map((t) => t.numero);
+    const situacion = new Map((await situacionDe(this.m, this.privadaId, numeros)).map((x) => [x.numero, x]));
+    const devueltos = new Map((await this.sueltos(numeros)).map((t) => [t.numero, t.titularId]));
+    const recientes: { id: string }[] = await this.m.query(
+      'SELECT id FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual AND creado_en > (SELECT creado_en FROM importaciones WHERE id = $3)', [this.privadaId, numeros, importacionId],
+    );
+    const deDespues = new Set(recientes.map((t) => t.id));
+    return tags.flatMap((t): TagOmitido[] => {
+      const x = situacion.get(t.numero) as SituacionNumero;
+      const titularId = idsTitular.get(t.titular);
+      const porque = x.inventario === 'bloqueado' ? `Está bloqueado (${TEXTO_MOTIVO[x.motivoBloqueo as MotivoBloqueo]}). Quita el bloqueo en Inventario.`
+        : x.tagId && (x.titularId !== titularId || t.accion === 'nueva' || deDespues.has(x.tagId) || !yaBloqueadas.has(x.tagId)) ? `La caja lo entregó a ${x.titular ?? 'otra persona'} después de la vista previa.`
+          : !x.tagId && devueltos.has(t.numero) && devueltos.get(t.numero) === titularId ? 'Ya se devolvió en Inventario: se conserva así.' : null;
+      return porque ? [{ numero: t.numero, motivo: porque }] : [];
+    });
+  }
+
+  /** De esos números, los que no tienen asignación actual pero sí una anterior: la más reciente. */
+  private async sueltos(numeros: string[]): Promise<Tag[]> {
+    const ids: { id: string }[] = numeros.length
+      ? await this.m.query(
+        `SELECT DISTINCT ON (g.numero) g.id FROM tags g WHERE g.privada_id = $1 AND g.numero = ANY ($2) AND NOT g.asignacion_actual
+           AND NOT EXISTS (SELECT 1 FROM tags a WHERE a.privada_id = $1 AND a.numero = g.numero AND a.asignacion_actual) ORDER BY g.numero, g.creado_en DESC`,
+        [this.privadaId, numeros],
+      )
+      : [];
+    return ids.length ? this.m.find(Tag, { where: { id: In(ids.map((x) => x.id)) } }) : [];
   }
 
   /**
@@ -777,12 +848,12 @@ export class ImportacionService {
    */
   private async escribirHistorial(
     ph: PlanHistorial, omitidas: ResumenHistorial['omitidas'], importacionId: string, base: { empresaId: string; privadaId: string }, usuarioId: string,
-    lotes: <T>(items: T[], escribir: (parte: T[]) => Promise<void>) => Promise<void>,
+    lotes: <T>(items: T[], escribir: (parte: T[]) => Promise<void>) => Promise<void>, omitidos: ReadonlySet<string>,
   ): Promise<HistorialConfirmado> {
     const { arranque } = await arranquePrivada(this.m, this.privadaId);
     const hasta = arranque !== null && compararMeses(ph.hasta, sumarMeses(arranque, -1)) > 0 ? sumarMeses(arranque, -1) : ph.hasta;
     const ids = new Map<string, string>(
-      ((await this.m.query('SELECT id, numero FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual', [this.privadaId, ph.numeros])) as { id: string; numero: string }[]).map((t) => [t.numero, t.id]),
+      ((await this.m.query('SELECT id, numero FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual', [this.privadaId, ph.numeros])) as { id: string; numero: string }[]).filter((t) => !omitidos.has(t.numero)).map((t) => [t.numero, t.id]),
     );
     const resultado: HistorialConfirmado = { arranque, desde: ph.desde, hasta, nuevas: 0, actualizadas: 0, aCero: 0, omitidas: { ...omitidas }, tagsSinAlta: ph.numeros.filter((n) => !ids.has(n)).length };
     const escribir: { tagId: string; mes: string; meses: number }[] = [];

@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { Client } from 'pg';
 import { crearDs } from './arnes';
+import { conContexto } from '../src/db/contexto';
+import { registrarBloque } from '../src/db/inventario';
 import { sembrarF1 } from './escenarios/f1';
 import { Restricciones1795716400000 } from '../src/db/migraciones/1795716400000-restricciones';
 import { Seguridad1795716500000 } from '../src/db/migraciones/1795716500000-seguridad';
@@ -62,6 +64,7 @@ import { IndiceRenglonesTicket1797278800000 } from '../src/db/migraciones/179727
 import { TitularIdempotencia1797278900000 } from '../src/db/migraciones/1797278900000-titular-idempotencia';
 import { TicketSustituye1797279000000 } from '../src/db/migraciones/1797279000000-ticket-sustituye';
 import { AsignacionActual1797279100000 } from '../src/db/migraciones/1797279100000-asignacion-actual';
+import { InventarioTags1797279200000 } from '../src/db/migraciones/1797279200000-inventario-tags';
 import { AnulacionDevolucion1797279400000 } from '../src/db/migraciones/1797279400000-anulacion-devolucion';
 import { Tablas1795716301415 } from '../src/db/migraciones/1795716301415-tablas';
 
@@ -117,7 +120,7 @@ export default async function globalSetup(): Promise<void> {
   process.env.TEST_DB_APP_URL = url('keyloop_app', 'app');
 
   const owner = crearDs(process.env.TEST_DB_OWNER_URL, 2);
-  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000, CallesBaja1797274600000, TitularNota1797274700000, DescuentoLibre1797274800000, ConversionTipo1797274900000, DiaInicioPeriodo1797275000000, CobroPorUnidad1797275100000, Gastos1797275300000, CierresCaja1797275400000, HistorialPagosImportado1797275500000, ProyeccionesHistorial1797275600000, DiasParaPagar1797275700000, PanelNumeroNombreDefault1797275750000, FinSacado1797275800000, Suspender1797275900000, SolicitudSuspension1797276000000, ResidenteCelular1797276100000, ResidenteSesionWeb1797276200000, Recordatorios1797276300000, RecordatoriosTarea1797276400000, RecordatoriosCasa1797276500000, RetiroBot1797276700000, TicketAutorSistema1797276800000, PagosEnLinea1797276900000, AvisoPrivacidad1797277000000, PagosEnLineaConciliar1797277100000, PagosTerminos1797277200000, PagosAlertas1797277300000, DevolucionesEnLinea1797277400000, Promos1797277500000, PagosSpei1797277600000, DevolucionManual1797277800000, SuspensionSinPagos1797277900000, RevertirSuspensionSinPagos1797278000000, AccesoPadres1797278100000, CicloUnico1797278200000, AccesoSinCodigo1797278300000, PromoPortaTag1797278400000, AutoaprobacionAdmin1797278500000, HistorialSolicitudes1797278600000, ReanudarAlCobrar1797278700000, IndiceRenglonesTicket1797278800000, TitularIdempotencia1797278900000, TicketSustituye1797279000000, AsignacionActual1797279100000, AnulacionDevolucion1797279400000] });
+  Object.assign(owner.options, { migrations: [Tablas1795716301415, Restricciones1795716400000, Seguridad1795716500000, Acceso1795716600000, Vigencia1795733061174, Anualidad1795733300000, Operador1795733400000, Contrasena1795733500000, CamposOpcionales1795733600000, Residentes1795733700000, ResidentesEndurecer1795733800000, EmpresaUnica1795734000000, BajaTag1795734100000, TelefonoProvisional1795734200000, ReposicionActiva1795734300000, TicketInnovaccess1795734400000, TitularOrigen1795734500000, CallesBaja1797274600000, TitularNota1797274700000, DescuentoLibre1797274800000, ConversionTipo1797274900000, DiaInicioPeriodo1797275000000, CobroPorUnidad1797275100000, Gastos1797275300000, CierresCaja1797275400000, HistorialPagosImportado1797275500000, ProyeccionesHistorial1797275600000, DiasParaPagar1797275700000, PanelNumeroNombreDefault1797275750000, FinSacado1797275800000, Suspender1797275900000, SolicitudSuspension1797276000000, ResidenteCelular1797276100000, ResidenteSesionWeb1797276200000, Recordatorios1797276300000, RecordatoriosTarea1797276400000, RecordatoriosCasa1797276500000, RetiroBot1797276700000, TicketAutorSistema1797276800000, PagosEnLinea1797276900000, AvisoPrivacidad1797277000000, PagosEnLineaConciliar1797277100000, PagosTerminos1797277200000, PagosAlertas1797277300000, DevolucionesEnLinea1797277400000, Promos1797277500000, PagosSpei1797277600000, DevolucionManual1797277800000, SuspensionSinPagos1797277900000, RevertirSuspensionSinPagos1797278000000, AccesoPadres1797278100000, CicloUnico1797278200000, AccesoSinCodigo1797278300000, PromoPortaTag1797278400000, AutoaprobacionAdmin1797278500000, HistorialSolicitudes1797278600000, ReanudarAlCobrar1797278700000, IndiceRenglonesTicket1797278800000, TitularIdempotencia1797278900000, TicketSustituye1797279000000, AsignacionActual1797279100000, InventarioTags1797279200000, AnulacionDevolucion1797279400000] });
   await owner.initialize();
   await owner.runMigrations({ transaction: 'each' });
   await owner.destroy();
@@ -125,7 +128,18 @@ export default async function globalSetup(): Promise<void> {
   // F1 se siembra con el rol de la app: las políticas de RLS son TO keyloop_app, así que el dueño no escribe datos.
   const app = crearDs(process.env.TEST_DB_APP_URL as string, 2);
   await app.initialize();
-  process.env.TEST_F1_IDS = JSON.stringify(await sembrarF1(app));
+  const ids = await sembrarF1(app);
+  process.env.TEST_F1_IDS = JSON.stringify(ids);
+  // Spec 041: la caja solo vende números Libres. Además del bloque de la semilla (10000001 a 10001000), los rangos que usan las pruebas cuyo
+  // tema es otro. Las del inventario usan números 8xxxxxxx, que nadie registra aquí.
+  const norte = { empresaId: ids.empresas.innovaccess, privadaId: ids.privadas.norte };
+  await conContexto(app, { empresaId: norte.empresaId, privadas: [norte.privadaId], privadaId: norte.privadaId, rol: 'administrador' }, async (m) => {
+    for (const [primero, cantidad] of [['20000001', 100], ['30000001', 700], ['50000001', 30], ['65000001', 10], ['66000001', 30], ['70000001', 10], ['99999999', 1]] as const) {
+      await registrarBloque(m, { ...norte, usuarioId: null, primero, cantidad, llave: `pruebas-${primero}` });
+    }
+    // El último bloque de la lista es el de la semilla, para que el número propuesto sea el de siempre.
+    await m.query("UPDATE inventario_bloques SET creado_en = creado_en - interval '1 day' WHERE idempotency_key LIKE 'pruebas-%'");
+  });
   await app.destroy();
 
   // Plantilla intacta de F1: cada prueba que escribe copia esta base (ver baseAislada en arnes.ts).

@@ -21,6 +21,7 @@ import type { Metodo, TipoTitular } from '../../core/tipos';
 import { type Autor, ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, DevolucionTicket, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
+import { bloquearNumeros, cambiarNumero, entregarNumero, soltarAsignacion } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreCompartido, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { TarifasService } from '../catalogos/catalogos.service';
@@ -460,6 +461,9 @@ export class CobroService {
       [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId), ...porReutilizar.map((t) => t.id)].filter((x): x is string => !!x))],
       altasDeExistente > 0 ? (d.titularId as string) : null,
     );
+    // Spec 041: el inventario, al final y todos los números del ticket juntos (TAGs nuevos y reposiciones): dos cajas con los mismos en otro orden
+    // no se cruzan.
+    if (real) await bloquearNumeros(this.m, this.privadaId, [...numerosDelTicket]);
     // Spec 036 (T1): el reintento de una petición cuya respuesta se perdió puede llegar mientras la original aún tenía los candados. Con
     // ellos ya tomados se busca otra vez la llave: si la original terminó, se devuelve su ticket (no un 409 porque los meses ya cambiaron).
     if (llave) {
@@ -471,10 +475,16 @@ export class CobroService {
     await this.sinAnulacionPendiente(d, casaId);
     // Spec 041 (I1): los números del ticket que canceló la anulación del sustituido (o de su cadena) se usan otra vez. Al cobrar, la fila vieja
     // deja de ser la asignación actual antes de insertar la nueva; la vista previa no escribe y solo no los cuenta como duplicados.
-    const reutiliza = new Set(sustituido
-      ? (await tagsReutilizables(this.m, this.privadaId, sustituido.id, sustituido.titularId)).filter((t) => numerosDelTicket.has(t.numero)).map((t) => t.tagId)
-      : []);
-    if (real && reutiliza.size > 0) await this.m.update(Tag, { id: In([...reutiliza]) }, { asignacionActual: false, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
+    const otraVez = sustituido ? (await tagsReutilizables(this.m, this.privadaId, sustituido.id, sustituido.titularId)).filter((t) => numerosDelTicket.has(t.numero)) : [];
+    const reutiliza = new Set(otraVez.map((t) => t.tagId));
+    if (real) {
+      for (const t of otraVez) {
+        const usuarioId = this.contexto.sesion().usuarioId;
+        await soltarAsignacion(this.m, t.tagId, usuarioId);
+        await cambiarNumero(this.m, this.privadaId, t.numero, 'libre', null, usuarioId);
+        await this.bitacora.registrar({ entidad: 'tag', entidadId: t.tagId, privadaId: this.privadaId, accion: 'soltar_numero', despues: { numero: t.numero, causa: 'cobro' } });
+      }
+    }
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -1000,6 +1010,7 @@ export class CobroService {
         ...base, id: n.nuevoId, numero: n.numeroNuevo, titularId: n.anterior.titularId, unidadId: n.anterior.unidadId, vehiculoId: n.anterior.vehiculoId,
         pagadoHasta: final ? primerDia(final) : n.anterior.pagadoHasta, sinCobro: n.anterior.sinCobro, sinCobroDesde: n.anterior.sinCobroDesde, estadoAdmin: 'activo', reponeATagId: n.anterior.id, creadoPorTicketId: id,
       });
+      await entregarNumero(this.m, this.privadaId, n.numeroNuevo, autor.usuarioId);
     }
 
     let rep = 0;
