@@ -11624,7 +11624,9 @@
             "items": {
               "type": "string",
               "enum": [
-                "datosFacturacion"
+                "datosFacturacion",
+                "documentos",
+                "firmas"
               ]
             }
           },

@@ -145,7 +145,7 @@ export class TitularQueCambiaDto {
   /** Los demás que también cambiarían, sin sus valores. */
   otrosDatos!: ('conFactura' | 'escuela' | 'puesto' | 'alumno' | 'nivel' | 'dependenciaMotivo' | 'comentarios')[];
   /** Lo que ya tiene y se queda con ella: importar no lo toca. Si `otraPersona`, la advertencia también lo dice. */
-  @ApiProperty({ enum: ['datosFacturacion'], isArray: true }) conserva!: 'datosFacturacion'[];
+  @ApiProperty({ enum: ['datosFacturacion', 'documentos', 'firmas'], isArray: true }) conserva!: ('datosFacturacion' | 'documentos' | 'firmas')[];
   antes!: DatosTitularDto;
   despues!: DatosTitularDto;
 }
