@@ -37,7 +37,7 @@ describe('situación de miles de números sin estadísticas (spec 041)', () => {
     await ds.initialize();
     try {
       const [{ empresa_id: empresaId }] = (await db.query('SELECT empresa_id FROM privadas WHERE id = $1', [ids.privadas.norte])).rows;
-      const pedidos = [...Array.from({ length: N }, (_, i) => numero(N - 1 - i)), '89999999', '70000001', numero(5)];
+      const pedidos = [...Array.from({ length: N }, (_, i) => numero(N - 1 - i)), '89999999', '60000001', numero(5)];
       const t0 = performance.now();
       const r = await conContexto(ds, { empresaId, privadas: [ids.privadas.norte], privadaId: ids.privadas.norte, rol: 'administrador' }, (m) => situacionDe(m, ids.privadas.norte, pedidos));
       const ms = performance.now() - t0;
@@ -46,7 +46,7 @@ describe('situación de miles de números sin estadísticas (spec 041)', () => {
       const deAna = { inventario: 'entregado', motivoBloqueo: null, tagId: expect.any(String), asignacion: 'activo', titularId: ids.titulares.ana, titular: 'Ana Prueba' };
       const nada = { tagId: null, asignacion: null, titularId: null, titular: null };
       expect(r[0]).toEqual({ numero: numero(N - 1), ...deAna });
-      expect(r.slice(-3)).toEqual([{ numero: '89999999', inventario: 'bloqueado', motivoBloqueo: 'robado', ...nada }, { numero: '70000001', inventario: null, motivoBloqueo: null, ...nada }, { numero: numero(5), ...deAna }]);
+      expect(r.slice(-3)).toEqual([{ numero: '89999999', inventario: 'bloqueado', motivoBloqueo: 'robado', ...nada }, { numero: '60000001', inventario: null, motivoBloqueo: null, ...nada }, { numero: numero(5), ...deAna }]);
       expect(ms).toBeLessThan(1_500);
     } finally {
       await ds.destroy();
