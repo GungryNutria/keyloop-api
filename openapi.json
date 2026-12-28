@@ -11819,6 +11819,7 @@
           "reconocidoPor": {
             "type": "string",
             "enum": [
+              "nombre",
               "clave",
               "tag"
             ]
@@ -11963,6 +11964,9 @@
           },
           "mesInvalido": {
             "type": "number"
+          },
+          "tagMovido": {
+            "type": "number"
           }
         },
         "required": [
@@ -12091,6 +12095,9 @@
           "titularesQueCambian": {
             "$ref": "#/components/schemas/TitularesQueCambianDto"
           },
+          "tagsQueCambianDePersona": {
+            "type": "number"
+          },
           "diferenciasEstatus": {
             "type": "object",
             "properties": {
@@ -12200,13 +12207,17 @@
             "items": {
               "$ref": "#/components/schemas/TagOmitidoDto"
             }
+          },
+          "tagsQueCambiaronDePersona": {
+            "type": "number"
           }
         },
         "required": [
           "id",
           "estado",
           "conteos",
-          "omitidos"
+          "omitidos",
+          "tagsQueCambiaronDePersona"
         ]
       },
       "CelularDto": {

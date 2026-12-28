@@ -53,6 +53,8 @@ jobs:
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-actual.xlsx
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 1.76 --historial 1.51
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/cambiado-actual.xlsx --cambiado
+      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/otros-actual.xlsx --otros
+      - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/otros-tope.xlsx --catalogo 1.76 --historial 1.51 --otros
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/cambiado-tope.xlsx --catalogo 1.76 --historial 1.51 --cambiado
       - run: docker build -f perf/Dockerfile -t keyloop-api-perf .
       - name: La imagen de producción lleva los textos que se firman (spec 045)
@@ -111,7 +113,7 @@ jobs:
           done
           exit "$falla"
 
-      - name: Importar otra vez con nombres y casas cambiados (spec 046)
+      - name: Importar otra vez con nombres y casas cambiados (spec 046), y después con otras personas (spec 047)
         run: |
           echo '| Importar, confirmar y volver a importar | Resultado de la segunda | Pico tras la primera | Pico final (512 MB) |' >> "$GITHUB_STEP_SUMMARY"
           echo '|---|---|---|---|' >> "$GITHUB_STEP_SUMMARY"
@@ -123,7 +125,7 @@ jobs:
             resultado='no pasa'; primera=0
             if BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "perf/importacion-$libro.xlsx"; then
               primera=$(docker exec kl-api-otra cat /sys/fs/cgroup/memory.peak)
-              if BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "perf/cambiado-$libro.xlsx" > salida.txt 2>&1; then resultado="pasa: $(tail -1 salida.txt)"; fi
+              if BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "perf/cambiado-$libro.xlsx" "perf/otros-$libro.xlsx" > salida.txt 2>&1; then resultado="pasa: $(tail -1 salida.txt)"; fi
               cat salida.txt
             fi
             pico=$(docker exec kl-api-otra cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)

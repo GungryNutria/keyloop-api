@@ -33,6 +33,8 @@ export class OmitidasHistorialDto {
   tagInvalido!: number;
   /** El mes no es AAAA-MM. */
   mesInvalido!: number;
+  /** Spec 047: el TAG cambia de persona en este archivo, o cambió en una importación anterior: lo guardado sigue con quien lo tenía. Ausente si no hubo. */
+  tagMovido?: number;
 }
 
 export class RangoMesesDto {
@@ -127,15 +129,18 @@ export class TitularQueCambiaDto {
   titularId!: string;
   /** De la hoja Titulares. */
   fila!: number;
-  /** `tag`: la clave del archivo no existe en el sistema y se le reconoció por uno de sus TAGs. */
-  reconocidoPor!: 'clave' | 'tag';
-  /** El TAG por el que se le reconoció; nulo si fue por su clave. */
+  /**
+   * `tag`: la clave del archivo no existe en el sistema y quien tiene uno de sus TAGs parece la misma persona. `nombre` (spec 047): sus TAGs son de otra
+   * persona y se encontró su propia ficha por su nombre y además su teléfono o su casa.
+   */
+  reconocidoPor!: 'clave' | 'tag' | 'nombre';
+  /** El TAG por el que se le reconoció; nulo si fue por su clave o su nombre. */
   tag!: string | null;
-  /** Se le reconoció por su clave, pero la fila trae este TAG, que es de alguien más (y sale como error en la hoja Tags). */
+  /** Se le reconoció por su clave, pero la fila trae este TAG, que es de alguien más y pasa a ella (spec 047; el aviso está en la hoja Tags). */
   tagAjeno!: string | null;
   /**
-   * El nombre es otro (sin contar mayúsculas, acentos ni espacios) y sus TAGs no respaldan la clave: se le reconoció por el TAG, o trae un `tagAjeno`.
-   * Lleva también su advertencia en la columna `nombre`.
+   * Su clave es conocida, pero el nombre es otro (sin contar mayúsculas, acentos ni espacios) y trae un `tagAjeno`. Lleva también su advertencia en la
+   * columna `nombre`. Desde la 047, a quien se reconoce por el TAG es la misma persona: si su nombre cambia lleva la advertencia, pero aquí va `false`.
    */
   otraPersona!: boolean;
   /** Está dada de baja; importar no la reactiva. */
@@ -172,6 +177,11 @@ export class ResumenImportacionDto {
   /** Spec 046. Ausente al consultar una importación anterior. */
   titularesQueCambian?: TitularesQueCambianDto;
   /**
+   * Spec 047: cuántos TAGs de `tags` pasan de una persona a otra. Cada uno lleva su advertencia en la hoja Tags, columna `numero`: «El TAG N pasa de A a B.»,
+   * con hasta cuándo lo tenía pagado A. Van en `tags` como `actualizada`. Ausente al consultar una importación anterior.
+   */
+  tagsQueCambianDePersona?: number;
+  /**
    * `totales.keyloop` cuenta cada TAG en la columna de su ESTATUS del Excel cuando coincide con él (un Moroso de Keyloop
    * marcado MOROSO en el Excel cuenta en MOROSO; spec 017) y, si no, en su `estadoCobranza`.
    */
@@ -191,10 +201,12 @@ export class ConfirmadaDto {
   /** Los `omitidos` cuentan en `conservados` y en `sinCambios`. */
   conteos!: ConteosDto;
   /**
-   * Spec 041: TAGs del archivo que cambiaron después de la vista previa y no se escribieron: se bloquearon, se cancelaron, la caja los entregó o su
-   * dueño los devolvió. Los que ya estaban devueltos en la vista previa no salen: ella ya lo avisó. Vacío si no hubo.
+   * Spec 041: TAGs del archivo que cambiaron después de la vista previa y no se escribieron: se bloquearon, se cancelaron, la caja los entregó, su
+   * dueño los devolvió, o iban a cambiar de persona y ya tienen un trámite o cambió lo pagado (spec 047). Los que ya estaban devueltos en la vista previa no salen: ella ya lo avisó. Vacío si no hubo.
    */
   omitidos!: TagOmitidoDto[];
+  /** Spec 047: los que sí pasaron de una persona a otra. */
+  tagsQueCambiaronDePersona!: number;
 }
 
 export class ImportacionFilaDto {

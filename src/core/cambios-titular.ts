@@ -1,3 +1,5 @@
+import { mesCorto } from './adeudo-vencido';
+import type { Mes } from './meses';
 import { normalizarTexto } from './unidad';
 
 /**
@@ -74,8 +76,8 @@ export interface PosibleOtraPersona {
 }
 
 /**
- * La advertencia de una fila que parece hablar de otra persona, o nulo. Parece otra si el nombre es distinto y los TAGs no respaldan la clave: se le
- * reconoció por el TAG, o su clave es de una persona y su TAG de otra. Con su clave y sus TAGs, un nombre distinto es una corrección.
+ * La advertencia de una fila que le cambia el nombre a alguien sin que sus TAGs respalden la clave, o nulo: se le reconoció por el TAG (spec 047: solo si
+ * parece la misma persona, `esMismoTitular`), o su clave es de una persona y su TAG de otra. Con su clave y sus TAGs, un nombre distinto es una corrección.
  */
 export function avisoOtraPersona(x: PosibleOtraPersona): string | null {
   if (!esOtroNombre(x.actual, x.nuevo) || (!x.tag && !x.tagAjeno)) return null;
@@ -83,4 +85,9 @@ export function avisoOtraPersona(x: PosibleOtraPersona): string | null {
   if (x.tag) return `El TAG ${x.tag} es de ${x.actual}${x.enBaja ? ', que está dada de baja' : ''}. Al importar, esa persona ${cambio}`;
   const ajeno = x.tagAjeno as { numero: string; dueno: string };
   return `La clave ${x.clave} es de ${x.actual}${x.enBaja ? ', que está dada de baja,' : ''} y el TAG ${ajeno.numero} es de ${ajeno.dueno}. Al importar, ${x.actual} ${cambio}`;
+}
+
+/** Spec 047: el TAG cambia de persona y nada más. Los meses pagados se quedan con quien los pagó. */
+export function avisoMovimiento(x: { numero: string; de: string; a: string; pagadoHasta: Mes | null }): string {
+  return `El TAG ${x.numero} pasa de ${x.de} a ${x.a}.${x.pagadoHasta ? ` ${x.de} lo tenía pagado hasta ${mesCorto(x.pagadoHasta)}: esos meses no pasan, cuenta lo del archivo.` : ''}`;
 }

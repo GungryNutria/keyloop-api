@@ -1,4 +1,4 @@
-import { avisoOtraPersona, camposQueCambian, domicilio, type PosibleOtraPersona, valoresFinales, type ValoresTitular } from './cambios-titular';
+import { avisoMovimiento, avisoOtraPersona, camposQueCambian, domicilio, type PosibleOtraPersona, valoresFinales, type ValoresTitular } from './cambios-titular';
 
 describe('cambios de un titular al importar (spec 046)', () => {
   const nada: ValoresTitular = { nombre: null, celular: null, razonSocial: null, claveExterna: null, casa: null, correo: null, tenencia: null, conFactura: null, escuela: null, puesto: null, alumno: null, nivel: null, dependenciaMotivo: null, comentarios: null };
@@ -33,5 +33,11 @@ describe('cambios de un titular al importar (spec 046)', () => {
     const x: PosibleOtraPersona = { actual: 'Ana Prueba', enBaja: false, nuevo: 'x', casaNueva: null, clave: 'X-9', tag: '10000003', tagAjeno: null, conserva: [] };
     expect(['ANA PRUEBA', 'Ána  Prueba', ' ana prueba '].map((nuevo) => avisoOtraPersona({ ...x, nuevo }))).toEqual([null, null, null]);
     expect(avisoOtraPersona({ ...x, nuevo: 'Importada Nueve', tag: null })).toBeNull();
+  });
+
+  it('spec 047: el aviso de un TAG que cambia de persona, con hasta cuándo lo tenía pagado', () => {
+    const x = { numero: '10000003', de: 'Ana Prueba', a: 'Importada Nueve' };
+    expect(avisoMovimiento({ ...x, pagadoHasta: null })).toBe('El TAG 10000003 pasa de Ana Prueba a Importada Nueve.');
+    expect(avisoMovimiento({ ...x, pagadoHasta: '2026-06' })).toBe('El TAG 10000003 pasa de Ana Prueba a Importada Nueve. Ana Prueba lo tenía pagado hasta jun 2026: esos meses no pasan, cuenta lo del archivo.');
   });
 });
