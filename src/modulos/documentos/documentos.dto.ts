@@ -32,6 +32,49 @@ export class DocumentoDto {
   subidoPor!: PersonaDocumentoDto;
 }
 
+/** Lo que esta persona firmó. */
+export class FirmaTitularDto {
+  id!: string;
+  /** Para abrirlo con `GET /documentos/:id/archivo` (supervisor y administrador). */
+  documentoId!: string;
+  clase!: 'aviso_privacidad' | 'reglamento';
+  /** El tipo que tenía al firmar. */
+  tipoPersona!: 'residente' | 'proveedor' | 'escolar';
+  version!: number;
+  /** En papel, cuándo se subió: la hora de la firma no se conoce. */
+  firmadoEn!: string;
+  medio!: 'caja' | 'celular' | 'papel';
+  /** Hojas del documento o, en papel, cuántas fotos; nulo si en papel se subió un PDF. */
+  paginas!: number | null;
+  /** Quien atendió o, en papel, quien lo subió. */
+  atendio!: PersonaDocumentoDto;
+  /** Falso si después se publicó una versión que exige firmar otra vez. */
+  alCorriente!: boolean;
+}
+
+export class ImpresionFirmaDto {
+  /** La versión que se imprimió: va en `documentoFirmaId` al subir lo firmado. */
+  documentoFirmaId!: string;
+  version!: number;
+  en!: string;
+  por!: PersonaDocumentoDto;
+  /** Falso si una versión posterior exige firmar otra vez: hay que imprimirla de nuevo. */
+  vale!: boolean;
+}
+
+/** Lo que falta firmar: la versión vigente. */
+export class FirmaPendienteDto {
+  documentoFirmaId!: string;
+  clase!: 'aviso_privacidad' | 'reglamento';
+  version!: number;
+  paginas!: number;
+  bytes!: number;
+  /** Ya había firmado una versión anterior. */
+  volverAFirmar!: boolean;
+  /** Se imprimió para firmar en papel y falta subirlo; nulo si no se ha impreso. */
+  impreso!: ImpresionFirmaDto | null;
+}
+
 export class DocumentosTitularDto {
   /** Falso mientras el almacén no esté configurado: lo demás va vacío y no se muestra nada. */
   habilitado!: boolean;
@@ -39,8 +82,11 @@ export class DocumentosTitularDto {
   acepta!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
   /** Las que debe tener, según su tipo y su tenencia. */
   requeridos!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
-  /** Las que debe tener y no están: con alguna, la ficha dice «Faltan documentos». */
+  /** Las que debe tener y no están: con alguna, o con algo en `firmasPendientes`, la ficha dice «Faltan documentos». */
   faltan!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
-  /** Los vigentes, a lo más uno por clase. */
+  /** Los vigentes que se subieron, a lo más uno por clase. Lo firmado va en `firmas`. */
   documentos!: DocumentoDto[];
+  /** De la más reciente a la más antigua; una versión nueva no quita la que ya firmó. */
+  firmas!: FirmaTitularDto[];
+  firmasPendientes!: FirmaPendienteDto[];
 }
