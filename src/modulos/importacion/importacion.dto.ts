@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 
 export class ConsultaImportacionDto {
@@ -144,8 +144,11 @@ export class TitularQueCambiaDto {
   campos!: ('nombre' | 'celular' | 'razonSocial' | 'claveExterna' | 'casa' | 'correo' | 'tenencia')[];
   /** Los demás que también cambiarían, sin sus valores. */
   otrosDatos!: ('conFactura' | 'escuela' | 'puesto' | 'alumno' | 'nivel' | 'dependenciaMotivo' | 'comentarios')[];
-  /** Lo que ya tiene y se queda con ella: importar no lo toca. Si `otraPersona`, la advertencia también lo dice. */
-  @ApiProperty({ enum: ['datosFacturacion'], isArray: true }) conserva!: 'datosFacturacion'[];
+  /**
+   * Lo que ya tiene y se queda con ella: importar no lo toca. Si `otraPersona`, la advertencia también lo dice. Ausente en las vistas previas guardadas
+   * antes de que existiera: ahí no se sabe.
+   */
+  @ApiPropertyOptional({ enum: ['datosFacturacion'], isArray: true }) conserva?: 'datosFacturacion'[];
   antes!: DatosTitularDto;
   despues!: DatosTitularDto;
 }
