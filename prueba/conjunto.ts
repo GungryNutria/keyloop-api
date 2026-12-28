@@ -168,7 +168,7 @@ async function despues(dir: string): Promise<void> {
   const maria = await titularDe(caja, 'María Ejemplo');
   const nuevo = await cobrar(caja, maria, ['10000001'], 'conj-despues');
   const inventario = await admin('GET', '/inventario/tags');
-  const bloque = await admin('POST', '/inventario/bloques', { primero: '86000001', cantidad: 10 }, 201, 'conj-bloque');
+  const bloque = await admin('POST', '/inventario/bloques', { primero: '86000001', cantidad: 10, nuevosEsperados: 10 }, 201, 'conj-bloque');
   const cancelado = await admin('GET', '/inventario/tags/10000004');
   if (cancelado.estado !== 'no_devuelto') throw new Error(`10000004 cancelado antes de publicar: ${cancelado.estado}`);
   await supervisor('POST', '/inventario/tags/10000004/estado', { accion: 'devolver' }, 200);
