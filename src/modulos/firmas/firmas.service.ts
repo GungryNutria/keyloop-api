@@ -17,7 +17,7 @@ import type { DocumentosTitularDto } from '../documentos/documentos.dto';
 import { DocumentosService } from '../documentos/documentos.service';
 import { archivoRecibido, GuardadoDocumentos, YaEstaba } from '../documentos/guardado';
 import type { Recibidos } from '../documentos/recepcion';
-import type { FirmaEnPapelDto, FirmarDto, TextoFirmaDto } from './firmas.dto';
+import type { FirmaEnPapelDto, FirmarDto, TextoFirmaCajaDto } from './firmas.dto';
 import { TEXTOS_FIRMA } from './textos.provider';
 
 /** Quién recaba la firma: en la caja, la sesión del panel; en el celular, quien dio el código. El resto del camino es el mismo. */
@@ -76,12 +76,22 @@ export class FirmasService {
 
   // --- leer ---
 
-  /** Lo que se va a firmar. No usa la sesión: también sirve para el celular. */
-  async texto(privadaId: string, titularId: string, clase: ClaseFirma): Promise<TextoFirmaDto> {
+  /** Lo que se va a firmar en la caja, con el nombre y el domicilio que irán impresos. El celular del cliente no los recibe. */
+  async texto(privadaId: string, titularId: string, clase: ClaseFirma): Promise<TextoFirmaCajaDto> {
     this.guardado.almacen();
     const t = await this.titular(privadaId, titularId, false);
     const r = await this.resolver(t, clase, false);
-    return { clase, titulo: TITULOS[documentoDe(clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto };
+    const { nombre, domicilio } = await this.datosImpresos(t);
+    return { clase, titulo: TITULOS[documentoDe(clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto, impreso: { nombre, domicilio: domicilio || null } };
+  }
+
+  /** El nombre y el domicilio del bloque de firma: la única regla, para el PDF y para lo que enseña la caja. El domicilio va vacío si no tiene casa. */
+  private async datosImpresos(t: Titular): Promise<Pick<TextosFirma, 'nombre' | 'domicilio'>> {
+    const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
+    if (!unidad) return { nombre: t.nombre, domicilio: '' };
+    const calle = await this.m.findOneBy(Calle, { id: unidad.calleId });
+    const privada = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
+    return { nombre: t.nombre, domicilio: [calle?.nombre, unidad.edificio && `edificio ${unidad.edificio}`, unidad.interior && `int. ${unidad.interior}`, privada.nombre].filter(Boolean).join(', ') };
   }
 
   /** El texto vigente de ese documento para esa persona, con los datos de su privada. */
@@ -152,12 +162,9 @@ export class FirmasService {
     const resuelto = await this.resolver(t, clase, antes !== null);
     const privada = await this.m.findOneByOrFail(Privada, { id: f.privadaId });
     const usuario = await this.m.findOneByOrFail(Usuario, { id: f.usuarioId });
-    const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
-    const calle = unidad ? await this.m.findOneBy(Calle, { id: unidad.calleId }) : null;
     const firmadoEn = antes?.firmadoEn ?? ((await this.m.query('SELECT now() AS en')) as { en: Date }[])[0].en;
-    const domicilio = unidad ? [calle?.nombre, unidad.edificio && `edificio ${unidad.edificio}`, unidad.interior && `int. ${unidad.interior}`, privada.nombre].filter(Boolean).join(', ') : '';
     const logo = antes ? antes.logo : (await this.logo.resolver('color'))?.datos ?? null;
-    return { resuelto, firmadoEn, logo, textos: { nombre: t.nombre, fecha: fechaHora(firmadoEn, privada.zonaHoraria), domicilio, atendio: usuario.nombre } };
+    return { resuelto, firmadoEn, logo, textos: { ...(await this.datosImpresos(t)), fecha: fechaHora(firmadoEn, privada.zonaHoraria), atendio: usuario.nombre } };
   }
 
   // --- en papel ---

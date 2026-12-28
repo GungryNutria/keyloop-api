@@ -5388,7 +5388,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TextoFirmaDto"
+                  "$ref": "#/components/schemas/TextoFirmaCajaDto"
                 }
               }
             }
@@ -17392,9 +17392,28 @@
           }
         }
       },
-      "TextoFirmaDto": {
+      "DatosImpresosDto": {
         "type": "object",
         "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "domicilio": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "nombre",
+          "domicilio"
+        ]
+      },
+      "TextoFirmaCajaDto": {
+        "type": "object",
+        "properties": {
+          "impreso": {
+            "$ref": "#/components/schemas/DatosImpresosDto"
+          },
           "clase": {
             "type": "string",
             "enum": [
@@ -17419,6 +17438,7 @@
           }
         },
         "required": [
+          "impreso",
           "clase",
           "titulo",
           "version",
