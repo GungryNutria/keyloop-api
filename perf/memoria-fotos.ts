@@ -4,14 +4,18 @@
  *
  *   BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts <subidas a la vez: 1 a 3> [progresivas]
  *
- * `progresivas`: las fotos son JPEG progresivos de 16 MP, los más pesados que se aceptan, y uno de 48 MP que se debe rechazar.
+ * `progresivas`: las fotos son JPEG progresivos del tamaño máximo que se acepta, y uno de 48 MP que se debe rechazar.
  */
 import sharp from 'sharp';
+import { MAX_PIXELES_PROGRESIVA } from '../src/modulos/documentos/fotos';
 
 const BASE = process.env.BASE ?? 'http://localhost:3100';
 const ORIGEN = process.env.ORIGEN ?? 'http://localhost:5173';
 const V = '/api/v1';
 const FOTOS = 20;
+/** 4:3, justo bajo el límite. */
+const ANCHO_PROGRESIVA = Math.floor(Math.sqrt((MAX_PIXELES_PROGRESIVA * 4) / 3));
+const ALTO_PROGRESIVA = Math.floor(MAX_PIXELES_PROGRESIVA / ANCHO_PROGRESIVA);
 
 const foto = (ancho = 4032, alto = 3024, progressive = false): Promise<Buffer> =>
   sharp({ create: { width: ancho, height: alto, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 12 } } }).withMetadata({ orientation: 6 }).jpeg({ quality: progressive ? 75 : 85, progressive }).toBuffer();
@@ -33,7 +37,7 @@ async function main(): Promise<void> {
   }
 
   const fotos: Buffer[] = [];
-  for (let i = 0; i < FOTOS; i++) fotos.push(await (progresivas ? foto(4600, 3450, true) : foto()));
+  for (let i = 0; i < FOTOS; i++) fotos.push(await (progresivas ? foto(ANCHO_PROGRESIVA, ALTO_PROGRESIVA, true) : foto()));
   const megas = fotos.reduce((s, f) => s + f.length, 0) / 1_048_576;
   // Cada corrida usa otra clase u otra base, para no chocar con lo ya subido.
   const clase = process.env.CLASE ?? 'ine';
@@ -48,12 +52,12 @@ async function main(): Promise<void> {
   const segundos = (performance.now() - t0) / 1000;
   if (progresivas) {
     const enorme = new FormData();
-    enorme.append('clase', 'comprobante_domicilio');
+    enorme.append('clase', clase === 'ine' ? 'comprobante_domicilio' : 'ine');
     enorme.append('fotos', new Blob([new Uint8Array(await foto(8064, 6048, true))]), 'enorme.jpg');
     await exigir('rechazar la de 48 MP', await subir(titulares[0], enorme), 422);
   }
   await exigir('salud', await fetch(`${BASE}/api/health`), 200);
-  console.log(`pasa: ${subidas} × ${FOTOS} fotos${progresivas ? ' progresivas de 16 MP' : ''} (${megas.toFixed(0)} MB cada subida) en ${segundos.toFixed(1)} s`);
+  console.log(`pasa: ${subidas} × ${FOTOS} fotos${progresivas ? ` progresivas de ${MAX_PIXELES_PROGRESIVA / 1e6} MP` : ''} (${megas.toFixed(0)} MB cada subida) en ${segundos.toFixed(1)} s`);
 }
 
 main().catch((e: unknown) => {

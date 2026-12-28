@@ -162,9 +162,9 @@ describe('documentos del titular (spec 045)', () => {
       ['ARCHIVO_DEMASIADO_GRANDE', [['archivo', Buffer.concat([pdf, Buffer.alloc(10 * 1024 * 1024)]), 'ine.pdf']]],
       ['FOTO_INVALIDA', [['fotos', await foto(), 'a.jpg'], ['fotos', Buffer.from('no es una foto'), 'b.jpg']]],
       ['FOTO_INVALIDA', [['fotos', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'), 'a.svg']]],
-      // Progresivo de 17 MP: pequeño como archivo, enorme al abrirlo.
-      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 5000, height: 3400, channels: 3, background: '#808080' } }).jpeg({ progressive: true }).toBuffer(), 'a.jpg']]],
-      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 5000, height: 3400, channels: 3, background: '#808080' } }).png({ progressive: true }).toBuffer(), 'a.png']]],
+      // Progresivo de 9 MP: pequeño como archivo, enorme al abrirlo.
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 3500, height: 2600, channels: 3, background: '#808080' } }).jpeg({ progressive: true }).toBuffer(), 'a.jpg']]],
+      ['FOTO_INVALIDA', [['fotos', await sharp({ create: { width: 3500, height: 2600, channels: 3, background: '#808080' } }).png({ progressive: true }).toBuffer(), 'a.png']]],
       ['DEMASIADAS_FOTOS', Array.from({ length: 21 }, (): Archivo => ['fotos', Buffer.from('x'), 'a.jpg'])],
       ['ARCHIVO_REQUERIDO', []],
       ['ARCHIVO_REQUERIDO', [['archivo', pdf, 'a.pdf'], ['fotos', await foto(), 'b.jpg']]],

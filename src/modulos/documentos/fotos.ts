@@ -8,9 +8,10 @@ export const LADO_FOTO = 2_000;
 const MAX_PIXELES = 50_000_000;
 /**
  * Un JPEG progresivo o un PNG entrelazado no se puede reducir mientras se lee: ocupa la imagen entera (medido: 107 MB con 16 MP y 202 MB con 48 MP,
- * contra 62 MB de una de 48 MP normal). Las cámaras no los generan. Más grandes que esto se rechazan y los demás se convierten de uno en uno.
+ * contra 62 MB de una de 48 MP normal). Con 16 MP, tres subidas tumban la API de 384 MB aunque se conviertan de uno en uno. Las cámaras no los
+ * generan. Más grandes que esto se rechazan; `perf/memoria-fotos.ts` mide el máximo que se acepta.
  */
-export const MAX_PIXELES_PROGRESIVA = 16_000_000;
+export const MAX_PIXELES_PROGRESIVA = 8_000_000;
 let progresivas: Promise<unknown> = Promise.resolve();
 const FORMATOS = ['jpeg', 'png', 'webp'];
 /** Carta, en puntos, con un margen de media pulgada. */
