@@ -32,6 +32,53 @@ export class DocumentoDto {
   subidoPor!: PersonaDocumentoDto;
 }
 
+/** Lo que esta persona firmó. */
+export class FirmaTitularDto {
+  id!: string;
+  /** Para abrirlo con `GET /documentos/:id/archivo` (supervisor y administrador). */
+  documentoId!: string;
+  clase!: 'aviso_privacidad' | 'reglamento';
+  /** «Reglamento de residentes», «Aviso de privacidad»… */
+  titulo!: string;
+  /** El tipo que tenía al firmar. */
+  tipoPersona!: 'residente' | 'proveedor' | 'escolar';
+  version!: string;
+  /** En papel, cuándo se subió: la hora de la firma no se conoce. */
+  firmadoEn!: string;
+  medio!: 'caja' | 'celular' | 'papel';
+  /** Hojas del PDF o, en papel, cuántas fotos; nulo si en papel se subió un PDF. */
+  paginas!: number | null;
+  /** Quien atendió o, en papel, quien lo subió. */
+  atendio!: PersonaDocumentoDto;
+  /** Falso si después salió una versión que exige firmar otra vez. */
+  alCorriente!: boolean;
+}
+
+export class ImpresionFirmaDto {
+  /** Va en `impresionId` al subir lo firmado. */
+  id!: string;
+  version!: string;
+  en!: string;
+  por!: PersonaDocumentoDto;
+  /** Falso si una versión posterior exige firmar otra vez: hay que imprimirla de nuevo. */
+  vale!: boolean;
+}
+
+/** Lo que falta firmar: la versión vigente. */
+export class FirmaPendienteDto {
+  clase!: 'aviso_privacidad' | 'reglamento';
+  titulo!: string;
+  version!: string;
+  /** De ejemplo: nunca sale en producción. */
+  borrador!: boolean;
+  /** Ya había firmado una versión anterior. */
+  volverAFirmar!: boolean;
+  /** Los campos de `/configuracion` que el texto usa y la privada no tiene: con alguno no se puede firmar. */
+  faltanDatos!: ('fraccionamientoNombre' | 'casetaResidentes' | 'casetaVisitas' | 'asociacionColonos')[];
+  /** Se imprimió para firmar en papel y falta subirlo; nulo si no se ha impreso. */
+  impreso!: ImpresionFirmaDto | null;
+}
+
 export class DocumentosTitularDto {
   /** Falso mientras el almacén no esté configurado: lo demás va vacío y no se muestra nada. */
   habilitado!: boolean;
@@ -39,8 +86,26 @@ export class DocumentosTitularDto {
   acepta!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
   /** Las que debe tener, según su tipo y su tenencia. */
   requeridos!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
-  /** Las que debe tener y no están: con alguna, la ficha dice «Faltan documentos». */
+  /** Las que debe tener y no están: con alguna, o con algo en `firmasPendientes`, la ficha dice «Faltan documentos». */
   faltan!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
-  /** Los vigentes, a lo más uno por clase. */
+  /** Los vigentes que se subieron, a lo más uno por clase. Lo firmado va en `firmas`. */
   documentos!: DocumentoDto[];
+  /** De la más reciente a la más antigua; una versión nueva no quita la que ya firmó. */
+  firmas!: FirmaTitularDto[];
+  firmasPendientes!: FirmaPendienteDto[];
+}
+
+/** Spec 045 (G6): el borrado diario de lo que ya no se usa. */
+export class EstadoBorradoDto {
+  /** Falso mientras el almacén no esté configurado. */
+  habilitado!: boolean;
+  /** Nulo si nunca ha corrido. */
+  ultimaCorridaEn!: string | null;
+  /** De la última corrida. */
+  borrados!: number;
+  fallidos!: number;
+  /** Lo que hoy tiene más de 30 días y sigue en el almacén. */
+  vencidos!: number;
+  /** Hay que revisarlo: la última corrida falló, lleva más de 48 horas sin correr o algo lleva más de 32 días. */
+  alerta!: boolean;
 }

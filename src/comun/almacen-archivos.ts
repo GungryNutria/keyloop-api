@@ -15,9 +15,10 @@ export interface AlmacenArchivos {
   abrir(clave: string): Promise<Readable>;
   /** Borrar lo que ya no está no es error. */
   borrar(clave: string): Promise<void>;
+  existe(clave: string): Promise<boolean>;
 }
 
-export type OperacionAlmacen = 'guardar' | 'abrir' | 'borrar';
+export type OperacionAlmacen = 'guardar' | 'abrir' | 'borrar' | 'comprobar';
 
 export class ErrorAlmacen extends Error {
   constructor(
@@ -46,6 +47,10 @@ export class AlmacenMemoria implements AlmacenArchivos {
 
   async borrar(clave: string): Promise<void> {
     this.archivos.delete(clave);
+  }
+
+  async existe(clave: string): Promise<boolean> {
+    return this.archivos.has(clave);
   }
 
   cuantos(): number {
@@ -109,6 +114,12 @@ export class AlmacenS3 implements AlmacenArchivos {
     await this.vaciar(await this.pedir('borrar', 'DELETE', clave));
   }
 
+  async existe(clave: string): Promise<boolean> {
+    const r = await this.pedir('comprobar', 'HEAD', clave);
+    await this.vaciar(r);
+    return r.ok;
+  }
+
   /** Suelta la conexión sin leer lo que contestó. */
   private async vaciar(r: Response): Promise<void> {
     await r.body?.cancel().catch(() => undefined);
@@ -130,7 +141,7 @@ export class AlmacenS3 implements AlmacenArchivos {
     } finally {
       clearTimeout(reloj);
     }
-    if (r.ok || (operacion === 'borrar' && r.status === 404)) return r;
+    if (r.ok || ((operacion === 'borrar' || operacion === 'comprobar') && r.status === 404)) return r;
     await this.vaciar(r);
     throw new ErrorAlmacen(operacion, `HTTP ${r.status}`);
   }

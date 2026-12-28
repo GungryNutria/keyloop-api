@@ -3,20 +3,11 @@ import { In } from 'typeorm';
 import { ContextoSolicitud } from '../../../db/contexto-solicitud';
 import { celularVisible } from '../../../core/contacto';
 import { Bitacora, Calle, CicloEscolar, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../../db/entidades';
+import { fechaHora } from '../../../comun/fecha-hora';
 import { LogoService } from '../../configuracion/logo.service';
 import { TicketsService } from '../tickets.service';
 import { renderizar } from './renderizadores';
 import { armarTicket, EntradaTicket, FormatoTicket, TicketImprimible } from './ticket-imprimible';
-
-/** Formato de fecha y hora del ticket: `6 dic 2026 11:05` (sin coma), en la zona de la privada. */
-function fechaHora(d: Date, zona: string): string {
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat('es-MX', { timeZone: zona, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-      .formatToParts(d)
-      .map((x) => [x.type, x.value.replace(/\./g, '')]),
-  );
-  return `${p.day} ${p.month} ${p.year} ${p.hour}:${p.minute}`;
-}
 
 function fecha(d: Date, zona: string): string {
   return fechaHora(d, zona).split(' ').slice(0, 3).join(' ');

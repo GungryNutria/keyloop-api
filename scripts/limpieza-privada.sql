@@ -54,7 +54,7 @@ SELECT
   set_config('limpieza.conserva', 'calles,tarifas,ciclos_escolares,descuentos,promos,logos,series_folio,usuario_privadas,bitacora', true) AS x4,
   -- Evidencia que sus triggers no dejan borrar, y los documentos de titulares: borrar la fila perdería dónde está su archivo en el almacén. Con una
   -- sola fila, la limpieza no procede.
-  set_config('limpieza.detiene', 'pagos_en_linea,pagos_en_linea_devoluciones,pagos_en_linea_alertas,pagos_terminos_aceptaciones,documentos_titular', true) AS x5
+  set_config('limpieza.detiene', 'pagos_en_linea,pagos_en_linea_devoluciones,pagos_en_linea_alertas,pagos_terminos_aceptaciones,documentos_titular,firmas_impresiones,firmas_titular', true) AS x5
 \gset
 
 -- Revisiones y conteo. No escribe: corre igual en los dos modos.
