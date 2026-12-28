@@ -115,9 +115,13 @@ async function main(): Promise<void> {
        FROM generate_series(0, ${TAGS - 1}) n JOIN titulares t ON t.privada_id = $2 AND t.clave_externa = 'V-' || (1 + n % ${TITULARES})`,
       p,
     );
-    lap('tags y vehículos');
+    await m.query(
+      "INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, estado_desde, origen) SELECT empresa_id, privada_id, numero, 'entregado', creado_en, 'existente' FROM tags WHERE privada_id = $1 ORDER BY numero",
+      [privadaId],
+    );
+    lap('tags, vehículos e inventario');
   });
-  await analizar(urlDueno, ['titulares', 'tags', 'unidades']);
+  await analizar(urlDueno, ['titulares', 'tags', 'unidades', 'inventario_tags']);
 
   await conContexto(app, ctx, async (m) => {
     // un ticket por cada uno de los 100,000 folios, repartidos en 5 años; el renglón paga un mes de uno de los TAGs del titular

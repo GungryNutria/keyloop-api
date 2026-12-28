@@ -434,6 +434,12 @@ export class SolicitudesService {
     // El TAG repuesto vuelve al estado que tenía; sus meses (si el ticket también los cobró) regresan con él.
     for (const nuevo of creados.filter((t) => t.reponeATagId)) {
       const anterior = tags.find((t) => t.id === nuevo.reponeATagId) as Tag;
+      // Spec 041: si el anterior ya se devolvió, se bloqueó o es de otra persona, no vuelve: se queda cancelado y la anulación procede.
+      if (!anterior.asignacionActual) {
+        const pagadoHasta = regresos.get(anterior.id)?.pagadoHasta ?? (anterior.pagadoHasta ? normalizarMes(anterior.pagadoHasta) : null);
+        regresos.set(anterior.id, { tagId: anterior.id, numero: anterior.numero, efecto: 'no_regresa', estadoAdminNuevo: 'cancelado', suspendidoDesde: null, pagadoHasta });
+        continue;
+      }
       // Spec 017 (D-6): SACADO ya no existe; el que estaba sacado al reponerse vuelve a cancelado (con motivo `sacado`, al anular).
       const anteriorEstado = renglones.find((r) => r.tipo === 'reposicion' && r.tagId === nuevo.id)?.estadoAdminAnterior ?? 'activo';
       const estado = anteriorEstado === 'sacado' ? 'cancelado' : anteriorEstado;

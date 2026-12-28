@@ -3,6 +3,7 @@
  * Es aditiva: no cambia F1 ni lo que usan las pruebas de la 001 (por eso no va en `sembrarF1`). Corre con el rol
  * de la app sobre una base que ya tiene F1 (Demo Norte) y se puede repetir sin duplicar nada.
  */
+import { registrarNumeroDeSemilla } from './inventario';
 import { hash } from '@node-rs/argon2';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
@@ -40,7 +41,9 @@ export async function sembrarF1R(ds: DataSource): Promise<void> {
     if (!sedan) sedan = await m.save(Vehiculo, { ...base, titularId: ana.id, marcaModelo: 'Sedán Demo', placas: null, placasNorm: null });
 
     const tag = async (numero: string, datos: Partial<Tag>) => {
-      if (!(await m.existsBy(Tag, { privadaId: norte.id, numero }))) await m.insert(Tag, { ...base, numero, ...datos } as Tag);
+      if (await m.existsBy(Tag, { privadaId: norte.id, numero })) return;
+      await m.insert(Tag, { ...base, numero, ...datos } as Tag);
+      await registrarNumeroDeSemilla(m, { ...base, numero });
     };
     await tag('10000005', { titularId: ana.id, unidadId: ana.unidadId, vehiculoId: sedan.id, pagadoHasta: '2027-03-01' });
     // Frame 09: un TAG pendiente de activar, sin pago y sin vehículo.
