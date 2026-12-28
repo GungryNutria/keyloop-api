@@ -1,75 +1,20 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Min, ValidateNested } from 'class-validator';
-import { CLASES_FIRMA, TIPOS_CAMPO, TIPOS_QUE_FIRMAN } from '../../core/firma-pdf';
-import { VERSION_AVISO } from '../../core/aviso-privacidad';
+import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, ValidateNested } from 'class-validator';
+import { SHA256_HEX } from '../../core/aviso-privacidad';
+import { CLASES_FIRMA } from '../../core/textos-firma';
 
-/** Campos del formulario; el PDF va en `archivo` (hasta 4 MB y 30 hojas). */
-export class SubirDocumentoFirmaDto {
-  @IsIn([...CLASES_FIRMA]) clase!: 'aviso_privacidad' | 'reglamento';
-  /** Obligatorio en un reglamento; el aviso no lo lleva. */
-  @IsOptional() @IsIn([...TIPOS_QUE_FIRMAN]) tipoPersona?: 'residente' | 'proveedor' | 'escolar';
-  /** Obligatorio en el aviso: la versión del texto (`AAAA-MM-DD`). Solo se publica si es la vigente. */
-  @IsOptional() @Matches(VERSION_AVISO, { message: 'AAAA-MM-DD' }) versionAviso?: string;
-}
-
-/** Un recuadro, en fracciones (0 a 1) de la hoja como se ve, desde arriba a la izquierda. */
-export class CampoFirmaDto {
-  @IsIn([...TIPOS_CAMPO]) tipo!: 'firma' | 'nombre' | 'fecha' | 'domicilio' | 'atendio';
-  /** Desde 1. */
-  @IsInt() @Min(1) pagina!: number;
-  @IsNumber() x!: number;
-  @IsNumber() y!: number;
-  @IsNumber() ancho!: number;
-  @IsNumber() alto!: number;
-}
-
-export class GuardarCamposDto {
-  @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => CampoFirmaDto) campos!: CampoFirmaDto[];
-}
-
-export class VistaPreviaFirmaDto {
-  /** Para verlos sin guardarlos; sin ellos, los guardados. */
-  @IsOptional() @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => CampoFirmaDto) campos?: CampoFirmaDto[];
-}
-
-export class PublicarDocumentoFirmaDto {
-  /** ¿Quienes ya firmaron una versión anterior tienen que firmar otra vez? En la primera versión no importa. */
-  @IsBoolean() exigeFirmarOtraVez!: boolean;
-}
-
-export class HojaDto {
-  ancho!: number;
-  alto!: number;
-}
-
-export class PersonaFirmaDto {
-  id!: string;
-  nombre!: string;
-}
-
-/** Una versión del aviso o de un reglamento, igual en todas las privadas. */
-export class DocumentoFirmaDto {
-  id!: string;
+/** El texto que se lee y se firma, ya con los datos de la privada. */
+export class TextoFirmaDto {
   clase!: 'aviso_privacidad' | 'reglamento';
-  tipoPersona!: 'residente' | 'proveedor' | 'escolar' | null;
-  versionAviso!: string | null;
-  estado!: 'borrador' | 'vigente' | 'retirada';
-  /** Consecutiva por documento; nula en un borrador. */
-  version!: number | null;
-  bytes!: number;
-  paginas!: number;
-  /** Cada hoja como se ve, en puntos. */
-  hojas!: HojaDto[];
-  campos!: CampoFirmaDto[];
-  /** Los recuadros que faltan: con alguno no se publica. */
-  sinMarcar!: ('firma' | 'nombre' | 'fecha' | 'domicilio' | 'atendio')[];
-  exigeFirmarOtraVez!: boolean;
-  subidoEn!: string;
-  publicadaEn!: string | null;
-  publicadaPor!: PersonaFirmaDto | null;
-  /** Cuántas personas firmaron esta versión, en las privadas que ve quien consulta. */
-  firmas!: number;
+  titulo!: string;
+  version!: string;
+  /** De ejemplo: nunca sale en producción. */
+  borrador!: boolean;
+  /** Markdown: títulos, párrafos, listas, citas, negritas y ligas; se pinta igual que el aviso del portal. */
+  texto!: string;
+  /** SHA-256 de `texto`: se manda de vuelta al firmar. */
+  huella!: string;
 }
 
 export class TrazoDto {
@@ -82,21 +27,23 @@ export class TrazoDto {
 }
 
 export class FirmarDto {
-  /** La versión que leyó: debe seguir vigente. */
-  @IsUUID() documentoFirmaId!: string;
-  /** Cuántas hojas se mostraron: todas, si no 422 `LECTURA_INCOMPLETA`. */
-  @IsInt() @Min(0) paginasMostradas!: number;
+  @IsIn([...CLASES_FIRMA]) clase!: 'aviso_privacidad' | 'reglamento';
+  /** La versión y la huella que devolvió `GET …/firmas/:clase/texto`: debe ser exactamente lo que se mostró. */
+  @IsString() version!: string;
+  @Matches(SHA256_HEX, { message: 'debe ser la huella del texto' }) huella!: string;
+  /** Se mostró hasta el final; si no, 422 `LECTURA_INCOMPLETA`. */
+  @IsBoolean() leidoCompleto!: boolean;
   @ValidateNested() @Type(() => TrazoDto) trazo!: TrazoDto;
 }
 
 export class ImprimirFirmaDto {
-  @IsUUID() documentoFirmaId!: string;
+  @IsIn([...CLASES_FIRMA]) clase!: 'aviso_privacidad' | 'reglamento';
 }
 
 /** Campos del formulario; los archivos van en `archivo` o en `fotos`, con los mismos límites que los demás documentos. */
 export class FirmaEnPapelDto {
-  /** La versión que se imprimió. */
-  @IsUUID() documentoFirmaId!: string;
+  /** `firmasPendientes[].impreso.id`. Sin él, o si no es de esta persona, 409 `SIN_IMPRIMIR`. Al reemplazar no hace falta. */
+  @IsOptional() @IsUUID() impresionId?: string;
   /** El `documentoId` del firmado en papel que se corrige (supervisor y administrador). */
-  @IsOptional() @IsString() @IsUUID() reemplaza?: string;
+  @IsOptional() @IsUUID() reemplaza?: string;
 }

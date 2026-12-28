@@ -38,24 +38,26 @@ export class FirmaTitularDto {
   /** Para abrirlo con `GET /documentos/:id/archivo` (supervisor y administrador). */
   documentoId!: string;
   clase!: 'aviso_privacidad' | 'reglamento';
+  /** «Reglamento de residentes», «Aviso de privacidad»… */
+  titulo!: string;
   /** El tipo que tenía al firmar. */
   tipoPersona!: 'residente' | 'proveedor' | 'escolar';
-  version!: number;
+  version!: string;
   /** En papel, cuándo se subió: la hora de la firma no se conoce. */
   firmadoEn!: string;
   medio!: 'caja' | 'celular' | 'papel';
-  /** Hojas del documento o, en papel, cuántas fotos; nulo si en papel se subió un PDF. */
+  /** Hojas del PDF o, en papel, cuántas fotos; nulo si en papel se subió un PDF. */
   paginas!: number | null;
   /** Quien atendió o, en papel, quien lo subió. */
   atendio!: PersonaDocumentoDto;
-  /** Falso si después se publicó una versión que exige firmar otra vez. */
+  /** Falso si después salió una versión que exige firmar otra vez. */
   alCorriente!: boolean;
 }
 
 export class ImpresionFirmaDto {
-  /** La versión que se imprimió: va en `documentoFirmaId` al subir lo firmado. */
-  documentoFirmaId!: string;
-  version!: number;
+  /** Va en `impresionId` al subir lo firmado. */
+  id!: string;
+  version!: string;
   en!: string;
   por!: PersonaDocumentoDto;
   /** Falso si una versión posterior exige firmar otra vez: hay que imprimirla de nuevo. */
@@ -64,13 +66,15 @@ export class ImpresionFirmaDto {
 
 /** Lo que falta firmar: la versión vigente. */
 export class FirmaPendienteDto {
-  documentoFirmaId!: string;
   clase!: 'aviso_privacidad' | 'reglamento';
-  version!: number;
-  paginas!: number;
-  bytes!: number;
+  titulo!: string;
+  version!: string;
+  /** De ejemplo: nunca sale en producción. */
+  borrador!: boolean;
   /** Ya había firmado una versión anterior. */
   volverAFirmar!: boolean;
+  /** Los campos de `/configuracion` que el texto usa y la privada no tiene: con alguno no se puede firmar. */
+  faltanDatos!: ('fraccionamientoNombre' | 'casetaResidentes' | 'casetaVisitas' | 'asociacionColonos')[];
   /** Se imprimió para firmar en papel y falta subirlo; nulo si no se ha impreso. */
   impreso!: ImpresionFirmaDto | null;
 }

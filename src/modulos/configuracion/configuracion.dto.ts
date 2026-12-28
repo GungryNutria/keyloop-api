@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateBy, ValidateNested } from 'class-validator';
 import { MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
 import { METODOS_CAJA } from '../../core/metodos-pago';
+import { DATO_PRIVADA } from '../../core/textos-firma';
 import type { MetodoCaja } from '../../core/tipos';
 
 /** Los de la caja (`METODOS_CAJA`): la privada nunca configura `en_linea` (spec 020 F2). */
@@ -35,6 +36,14 @@ const publicidadValida = (v: unknown): boolean =>
 export const TextoPublicitario = () =>
   ValidateBy({ name: 'textoPublicitario', validator: { validate: publicidadValida, defaultMessage: () => `textoPublicitario admite hasta ${RENGLONES_PUBLICIDAD} renglones de ${CARACTERES_PUBLICIDAD} caracteres, solo letras, números y signos del alfabeto latino (sin emojis ni símbolos como €)` } });
 
+/** Spec 045: vacío (lo borra) o un texto que no pueda cambiar el formato del documento donde se pone. */
+const DatoPrivada = () =>
+  ValidateBy({
+    name: 'datoPrivada',
+    constraints: [],
+    validator: { validate: (v: unknown) => v === null || (typeof v === 'string' && (v.trim() === '' || DATO_PRIVADA.test(v.trim()))) },
+  }, { context: { mensaje: 'Empieza con una letra y usa solo letras, números y signos comunes, hasta 120.' } });
+
 const DIA_FUERA_DE_RANGO = { context: { mensaje: 'El día de inicio del periodo va del 1 al 28.' } };
 const DIAS_PARA_PAGAR_FUERA_DE_RANGO = { context: { mensaje: MENSAJE_DIAS_PARA_PAGAR } };
 const HORA_FUERA_DE_RANGO = { context: { mensaje: 'La hora de los recordatorios va de las 6 a las 20.' } };
@@ -53,6 +62,14 @@ export class EditarConfiguracionDto {
   @IsOptional() @IsIn(['carta', '80mm']) formatoTicket?: 'carta' | '80mm';
   @IsOptional() @IsString() @MaxLength(300) textoAgradecimiento?: string;
   @IsOptional() @IsString() @MaxLength(300) @TextoPublicitario() textoPublicitario?: string;
+  /**
+   * Spec 045: lo que llevan el aviso y los reglamentos que se firman en esta privada, completo como debe leerse («Fraccionamiento …», «Caseta …»). `""` o
+   * `null` lo borra. Cambiarlo no obliga a firmar otra vez.
+   */
+  @IsOptional() @DatoPrivada() fraccionamientoNombre?: string | null;
+  @IsOptional() @DatoPrivada() casetaResidentes?: string | null;
+  @IsOptional() @DatoPrivada() casetaVisitas?: string | null;
+  @IsOptional() @DatoPrivada() asociacionColonos?: string | null;
   /** Obsoleto: el teléfono de emergencia del ticket va fijo (`TELEFONO_EMERGENCIA_TICKET`). Se acepta, sin validar, y se ignora, para la web anterior. */
   @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
   @IsOptional()
@@ -109,6 +126,11 @@ export class ConfiguracionDto {
   formatoTicket!: 'carta' | '80mm';
   textoAgradecimiento!: string | null;
   textoPublicitario!: string | null;
+  /** Spec 045: los datos de la privada que llevan los documentos que se firman; nulos si faltan. */
+  fraccionamientoNombre!: string | null;
+  casetaResidentes!: string | null;
+  casetaVisitas!: string | null;
+  asociacionColonos!: string | null;
   /** Obsoleto: siempre el fijo del ticket (`TELEFONO_EMERGENCIA_TICKET`); se conserva para no romper el contrato de la web anterior. */
   @ApiProperty({ deprecated: true, type: String, nullable: true })
   telefonoEmergencia!: string | null;

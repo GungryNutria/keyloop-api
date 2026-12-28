@@ -7,6 +7,7 @@ import type { Config } from '../../comun/config';
 import { Permiso, Sesion, SinTransaccion } from '../../comun/decoradores';
 import type { SesionActual } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
+import { TEXTOS_FIRMA, textosFirma } from '../firmas/textos.provider';
 import { DocumentosTitularDto, EliminarDocumentoDto, SubirDocumentoDto } from './documentos.dto';
 import { DocumentosService } from './documentos.service';
 import { GuardadoDocumentos } from './guardado';
@@ -91,12 +92,13 @@ export class DocumentosController {
     CupoSubidas,
     TitularRecibe,
     GuardadoDocumentos,
+    textosFirma,
     {
       provide: ALMACEN_ARCHIVOS,
       inject: [CONFIG],
       useFactory: ({ documentos }: Config): AlmacenArchivos | null => (documentos === null ? null : documentos === 'memoria' ? new AlmacenMemoria() : new AlmacenS3(documentos)),
     },
   ],
-  exports: [DocumentosService, GuardadoDocumentos, CupoSubidas, ALMACEN_ARCHIVOS],
+  exports: [DocumentosService, GuardadoDocumentos, CupoSubidas, ALMACEN_ARCHIVOS, TEXTOS_FIRMA],
 })
 export class DocumentosModule {}

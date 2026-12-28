@@ -1,27 +1,24 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { createHash } from 'node:crypto';
-import type { Readable } from 'node:stream';
 import { DataSource } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
 import { fechaHora } from '../../comun/fecha-hora';
-import type { TextosFirma } from '../../comun/pdf-firma';
+import { generarDocumento, type TextosFirma } from '../../comun/pdf-firma';
 import type { SesionActual } from '../../comun/sesion';
-import { type ClaseFirma, firmaDocumentos, minimaExigida, revisarTrazo, type Trazo } from '../../core/firma-pdf';
+import { type CatalogoTextos, sha256, type TextoCargado } from '../../comun/textos-firma';
+import { revisarTrazo, type Trazo } from '../../core/firmas';
 import { puede } from '../../core/matriz';
+import { type ClaseFirma, type DatosPrivada, datosUsados, documentoDe, faltanDatos, firmaDocumentos, resolverTexto, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Calle, DocumentoFirma, DocumentoTitular, FirmaTitular, ImpresionFirma, Privada, Titular, Unidad, Usuario } from '../../db/entidades';
+import { Calle, DocumentoTitular, FirmaTitular, ImpresionFirma, Privada, Titular, Unidad, Usuario } from '../../db/entidades';
 import { type Tramo, tramosDe } from '../../db/tramo';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { LogoService } from '../configuracion/logo.service';
 import type { DocumentosTitularDto } from '../documentos/documentos.dto';
 import { DocumentosService } from '../documentos/documentos.service';
 import { archivoRecibido, GuardadoDocumentos, YaEstaba } from '../documentos/guardado';
 import type { Recibidos } from '../documentos/recepcion';
-import { DocumentosFirmaService } from './documentos-firma.service';
-import type { FirmaEnPapelDto, FirmarDto } from './firmas.dto';
-import { publicadas } from './pendientes';
-
-const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
-const huellaDe = (x: string | Buffer): string => createHash('sha256').update(x).digest('hex');
+import type { FirmaEnPapelDto, FirmarDto, TextoFirmaDto } from './firmas.dto';
+import { TEXTOS_FIRMA } from './textos.provider';
 
 /** Quién recaba la firma: en la caja, la sesión del panel; en el celular, quien dio el código. El resto del camino es el mismo. */
 export interface Firmante {
@@ -33,14 +30,34 @@ export interface Firmante {
   medio: 'caja' | 'celular';
 }
 
-interface Lectura {
-  documento: DocumentoFirma;
-  tipo: string;
-  textos: TextosFirma;
-  firmadoEn: Date;
+/** Un texto ya con los datos de la privada: lo que se muestra, se imprime y queda en la evidencia. */
+interface Resuelto {
+  clase: ClaseFirma;
+  tipo: TipoQueFirma;
+  version: string;
+  borrador: boolean;
+  texto: string;
+  huellaOriginal: string;
+  huellaTexto: string;
+  datosPrivada: Partial<DatosPrivada>;
 }
 
-/** Firmar los documentos publicados (spec 045, G3b): en pantalla o en papel. Cada firma deja su evidencia, que no se edita ni se borra. */
+interface Lectura {
+  resuelto: Resuelto;
+  textos: TextosFirma;
+  firmadoEn: Date;
+  logo: Buffer | null;
+}
+
+interface Previa {
+  id: string;
+  documentoId: string;
+  medio: string;
+  huella: string;
+  impresionId: string | null;
+}
+
+/** Firmar los textos vigentes (spec 045, G3b): en pantalla o en papel. Cada firma deja su evidencia, que no se edita ni se borra. */
 @Injectable()
 export class FirmasService {
   constructor(
@@ -48,12 +65,37 @@ export class FirmasService {
     private readonly bitacora: BitacoraService,
     private readonly guardado: GuardadoDocumentos,
     private readonly documentos: DocumentosService,
-    private readonly paraFirmar: DocumentosFirmaService,
+    private readonly logo: LogoService,
+    @Inject(TEXTOS_FIRMA) private readonly textos: CatalogoTextos,
     @Inject(DataSource) private readonly ds: DataSource,
   ) {}
 
   private get m() {
     return this.contexto.manager();
+  }
+
+  // --- leer ---
+
+  /** Lo que se va a firmar. No usa la sesión: también sirve para el celular. */
+  async texto(privadaId: string, titularId: string, clase: ClaseFirma): Promise<TextoFirmaDto> {
+    this.guardado.almacen();
+    const t = await this.titular(privadaId, titularId, false);
+    const r = await this.resolver(t, clase, false);
+    return { clase, titulo: TITULOS[documentoDe(clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto };
+  }
+
+  /** El texto vigente de ese documento para esa persona, con los datos de su privada. */
+  private async resolver(t: Titular, clase: ClaseFirma, bloquea: boolean): Promise<Resuelto> {
+    const { tipo } = t;
+    if (!firmaDocumentos(tipo)) throw this.noAplica();
+    const vigente: TextoCargado | undefined = this.textos.vigente(documentoDe(clase, tipo));
+    if (!vigente) throw new ErrorApi(409, 'DOCUMENTO_NO_DISPONIBLE', 'Ese documento todavía no se puede firmar.');
+    const q = this.m.createQueryBuilder(Privada, 'p').where('p.id = :id', { id: t.privadaId });
+    const privada = await (bloquea ? q.setLock('pessimistic_read') : q).getOneOrFail();
+    const faltan = faltanDatos(vigente.variables, privada);
+    if (faltan.length > 0) throw new ErrorApi(409, 'FALTAN_DATOS_PRIVADA', 'A la privada le faltan datos que lleva este documento. Avisa al administrador.', { detalles: { faltan } });
+    const texto = resolverTexto(vigente.texto, privada);
+    return { clase, tipo, version: vigente.version, borrador: vigente.borrador, texto, huellaOriginal: vigente.sha256, huellaTexto: sha256(texto), datosPrivada: datosUsados(vigente.variables, privada) };
   }
 
   // --- en pantalla ---
@@ -65,108 +107,124 @@ export class FirmasService {
   }
 
   /** El camino de toda firma en pantalla. No usa la sesión: el firmante trae su contexto. Repetir el mismo envío no firma otra vez. */
-  async firmar(f: Firmante, titularId: string, d: Pick<FirmarDto, 'documentoFirmaId' | 'paginasMostradas'> & { trazo: unknown }): Promise<void> {
+  async firmar(f: Firmante, titularId: string, d: Omit<FirmarDto, 'trazo'> & { trazo: unknown }): Promise<void> {
     this.guardado.almacen();
     const trazo = revisarTrazo(d.trazo);
     if (!trazo) throw new ErrorApi(422, 'TRAZO_INVALIDO', 'La firma quedó muy corta. Repítela.');
-    const huella = huellaDe(JSON.stringify(trazo));
-    // Se necesita la clase y las hojas para la fila pendiente; `revisar` vuelve a comprobar todo, también con candados.
-    const vista = await f.tramo(() => this.porId(d.documentoFirmaId, false));
+    const huella = sha256(JSON.stringify([d.version, d.huella, trazo]));
     let primera: Lectura | null = null;
     await this.guardado.guardar<Lectura>({
-      tramo: f.tramo, empresaId: f.empresaId, privadaId: f.privadaId, usuarioId: f.usuarioId, titularId, clase: vista.clase, origen: 'firma', paginas: vista.paginas, huella,
+      tramo: f.tramo, empresaId: f.empresaId, privadaId: f.privadaId, usuarioId: f.usuarioId, titularId, clase: d.clase, origen: 'firma', paginas: null, huella,
       revisar: async (bloquea) => {
+        // La privada antes que el titular, como en el cobro: así dos caminos nunca se esperan uno al otro.
+        if (bloquea) await this.m.createQueryBuilder(Privada, 'p').setLock('pessimistic_read').where('p.id = :id', { id: f.privadaId }).getOneOrFail();
         const t = await this.titular(f.privadaId, titularId, bloquea);
-        const documento = await this.porId(d.documentoFirmaId, bloquea);
-        this.exigirQueAplique(t, documento);
-        const previa = await this.firmaVigente(titularId, documento.id);
+        if (!firmaDocumentos(t.tipo)) throw this.noAplica();
+        const previa = await this.firmaDe(titularId, d.clase, t.tipo, d.version);
         if (previa?.huella === huella) throw new YaEstaba();
-        if (previa) throw new ErrorApi(409, 'YA_FIRMADO', 'Esta persona ya firmó esta versión.', { detalles: { documentoId: previa.documentoId } });
-        if (documento.estado !== 'vigente') throw await this.noVigente(documento, 'Hay una versión nueva de este documento. Vuelve a abrirlo para leerla y firmarla.');
-        if (d.paginasMostradas !== documento.paginas) throw new ErrorApi(422, 'LECTURA_INCOMPLETA', 'Faltan hojas por ver para poder firmar.');
-        const lectura = await this.leer(f, t, documento, primera?.firmadoEn);
+        if (previa) throw this.yaFirmado(previa);
+        const vigente = this.textos.vigente(documentoDe(d.clase, t.tipo));
+        if (vigente && vigente.version !== d.version) throw new ErrorApi(409, 'DOCUMENTO_NO_VIGENTE', 'Hay una versión nueva de este documento. Vuelve a abrirlo para leerla y firmarla.', { detalles: { version: vigente.version } });
+        const lectura = await this.leer(f, t, d.clase, primera);
+        if (lectura.resuelto.huellaTexto !== d.huella) throw this.datosCambiaron();
+        if (d.leidoCompleto !== true) throw new ErrorApi(422, 'LECTURA_INCOMPLETA', 'Falta texto por leer para poder firmar.');
         // El PDF ya se generó con lo de la primera vuelta: si alguien cambió el nombre o la casa, lo impreso ya no es cierto.
-        if (primera && JSON.stringify(primera.textos) !== JSON.stringify(lectura.textos)) throw new ErrorApi(409, 'DATOS_CAMBIARON', 'Los datos de la persona cambiaron mientras firmaba. Vuelve a intentar.');
+        if (primera && JSON.stringify(primera.textos) !== JSON.stringify(lectura.textos)) throw this.datosCambiaron();
         primera = lectura;
         return lectura;
       },
-      datos: (l) => this.paraFirmar.generar(l.documento, l.documento.campos, trazo, l.textos),
-      activar: (l, documentoId, datos) => this.registrar(f, titularId, l, documentoId, datos, { trazo, impreso: l.textos, paginasMostradas: d.paginasMostradas }),
+      datos: async (l) => this.pdf(l, trazo),
+      activar: (l, documentoId, datos) => this.registrar(f, titularId, l.resuelto, documentoId, datos.datos, { trazo, impreso: l.textos, firmadoEn: l.firmadoEn }),
     });
   }
 
-  /** Los textos que se imprimen, con la hora de la base. En la segunda vuelta se conserva la hora de la primera, que es la impresa. */
-  private async leer(f: Firmante, t: Titular, documento: DocumentoFirma, firmadoEn?: Date): Promise<Lectura> {
+  private async pdf(l: Lectura, trazo: Trazo | null): Promise<{ datos: Buffer; paginas: number }> {
+    const r = l.resuelto;
+    const { pdf, paginas } = await generarDocumento({
+      titulo: TITULOS[documentoDe(r.clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto, logo: l.logo, trazo, textos: l.textos,
+      declaracion: r.clase === 'aviso_privacidad' ? 'Leí el aviso de privacidad.' : 'Leí el reglamento y lo acepto.',
+    });
+    return { datos: pdf, paginas };
+  }
+
+  /** El texto y los datos que se imprimen, con la hora de la base. En la segunda vuelta se conserva la hora de la primera, que es la impresa. */
+  private async leer(f: Pick<Firmante, 'privadaId' | 'usuarioId'>, t: Titular, clase: ClaseFirma, antes: Lectura | null): Promise<Lectura> {
+    const resuelto = await this.resolver(t, clase, antes !== null);
     const privada = await this.m.findOneByOrFail(Privada, { id: f.privadaId });
     const usuario = await this.m.findOneByOrFail(Usuario, { id: f.usuarioId });
     const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
     const calle = unidad ? await this.m.findOneBy(Calle, { id: unidad.calleId }) : null;
-    const en = firmadoEn ?? ((await this.m.query('SELECT now() AS en')) as { en: Date }[])[0].en;
+    const firmadoEn = antes?.firmadoEn ?? ((await this.m.query('SELECT now() AS en')) as { en: Date }[])[0].en;
     const domicilio = unidad ? [calle?.nombre, unidad.edificio && `edificio ${unidad.edificio}`, unidad.interior && `int. ${unidad.interior}`, privada.nombre].filter(Boolean).join(', ') : '';
-    return { documento, tipo: t.tipo, firmadoEn: en, textos: { nombre: t.nombre, fecha: fechaHora(en, privada.zonaHoraria), domicilio, atendio: usuario.nombre } };
+    const logo = antes ? antes.logo : (await this.logo.resolver('color'))?.datos ?? null;
+    return { resuelto, firmadoEn, logo, textos: { nombre: t.nombre, fecha: fechaHora(firmadoEn, privada.zonaHoraria), domicilio, atendio: usuario.nombre } };
   }
 
   // --- en papel ---
 
-  /** Registra qué versión se imprime para esta persona, antes de entregar el PDF sin firmar. */
-  async imprimir(s: SesionActual, titularId: string, documentoFirmaId: string): Promise<{ flujo: Readable; bytes: number }> {
+  /** El PDF para firmar con pluma. Antes de entregarlo registra qué texto llevaba, con qué datos, quién lo imprimió y cuándo; el archivo no se guarda. */
+  async imprimir(s: SesionActual, titularId: string, clase: ClaseFirma): Promise<Buffer> {
     this.guardado.almacen();
-    await tramosDe(this.ds, this.contexto, s)(async () => {
-      const t = await this.titular(s.privadaActivaId as string, titularId, false);
-      const documento = await this.porId(documentoFirmaId, false);
-      this.exigirQueAplique(t, documento);
-      if (documento.estado !== 'vigente') throw await this.noVigente(documento, 'Hay una versión nueva. Imprímela otra vez.');
-      await this.m.insert(ImpresionFirma, { empresaId: s.empresaId, privadaId: s.privadaActivaId as string, creadoPor: s.usuarioId, titularId, documentoFirmaId });
-      await this.bitacora.registrar({ entidad: 'documento', entidadId: documentoFirmaId, privadaId: s.privadaActivaId, accion: 'imprimir_para_firmar', despues: { titularId, clase: documento.clase, version: documento.version } });
+    const privadaId = s.privadaActivaId as string;
+    const lectura = await tramosDe(this.ds, this.contexto, s)(async () => {
+      const t = await this.titular(privadaId, titularId, false);
+      const l = await this.leer({ privadaId, usuarioId: s.usuarioId }, t, clase, null);
+      await this.m.insert(ImpresionFirma, { empresaId: s.empresaId, privadaId, creadoPor: s.usuarioId, titularId, ...this.columnas(l.resuelto) });
+      await this.bitacora.registrar({ entidad: 'documento', entidadId: titularId, privadaId, accion: 'imprimir_para_firmar', despues: { titularId, clase, version: l.resuelto.version } });
+      return l;
     });
-    return this.paraFirmar.archivo(s, documentoFirmaId);
+    return (await this.pdf({ ...lectura, textos: { ...lectura.textos, fecha: '' } }, null)).datos;
   }
 
-  /** Lo firmado con pluma, en PDF o fotos, ligado a la versión que se imprimió. Con `reemplaza` corrige una foto que salió mal; la anterior se conserva. */
+  /** Lo firmado con pluma, en PDF o fotos: vale por el texto que se imprimió. Con `reemplaza` corrige una foto que salió mal; la anterior se conserva. */
   async subirPapel(s: SesionActual, titularId: string, d: FirmaEnPapelDto, recibidos: Recibidos): Promise<DocumentosTitularDto> {
     this.guardado.almacen();
     const archivo = archivoRecibido(recibidos);
     const tramo = tramosDe(this.ds, this.contexto, s);
     const f = { tramo, empresaId: s.empresaId, privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId };
-    const vista = await tramo(() => this.porId(d.documentoFirmaId, false));
-    type Papel = { lectura: Lectura; impresionId: string; previa: Awaited<ReturnType<FirmasService['firmaVigente']>> };
-    await this.guardado.guardar<Papel>({
-      ...f, titularId, clase: vista.clase, origen: 'firma', paginas: archivo.paginas, huella: archivo.huella,
+    const clase = await tramo(async () => (await this.impresion(titularId, d)).clase);
+    await this.guardado.guardar<{ impresion: ImpresionFirma; previa: Previa | null }>({
+      ...f, titularId, clase, origen: 'firma', paginas: archivo.paginas, huella: archivo.huella,
       revisar: async (bloquea) => {
         const t = await this.titular(f.privadaId, titularId, bloquea);
-        const documento = await this.porId(d.documentoFirmaId, bloquea);
-        const previa = await this.firmaVigente(titularId, documento.id);
+        const impresion = await this.impresion(titularId, d);
+        const previa = await this.firmaDe(titularId, impresion.clase as ClaseFirma, impresion.tipoPersona, impresion.version);
         if (previa?.huella === archivo.huella) throw new YaEstaba();
         if (previa || d.reemplaza) this.exigirReemplazo(previa, d.reemplaza);
-        const impresion = previa?.impresionId ?? (await this.m.findOne(ImpresionFirma, { where: { titularId, documentoFirmaId: documento.id }, order: { creadoEn: 'DESC' } }))?.id;
-        if (!previa) {
-          this.exigirQueAplique(t, documento);
-          if (!impresion) throw new ErrorApi(409, 'SIN_IMPRIMIR', 'Primero imprímelo.');
-          if (!(await this.sigueValiendo(documento, bloquea))) throw await this.noVigente(documento, 'Hay una versión nueva. Imprímela otra vez.');
+        else {
+          if (!firmaDocumentos(t.tipo) || (impresion.clase === 'reglamento' && impresion.tipoPersona !== t.tipo)) throw this.noAplica();
+          const documento = documentoDe(impresion.clase as ClaseFirma, t.tipo);
+          if (!sigueValiendo(impresion.version, this.textos.versiones(documento))) {
+            throw new ErrorApi(409, 'DOCUMENTO_NO_VIGENTE', 'Hay una versión nueva. Imprímela otra vez.', { detalles: { version: this.textos.vigente(documento)?.version ?? null } });
+          }
         }
-        return { lectura: { documento, tipo: previa?.tipoPersona ?? t.tipo, textos: { nombre: '', fecha: '', domicilio: '', atendio: '' }, firmadoEn: new Date() }, impresionId: impresion as string, previa };
+        return { impresion, previa };
       },
-      datos: () => archivo.datos(),
-      activar: async ({ lectura, impresionId, previa }, documentoId, datos) => {
+      datos: async () => ({ datos: await archivo.datos(), paginas: archivo.paginas }),
+      activar: async ({ impresion: i, previa }, documentoId, { datos }) => {
         if (previa) await this.m.update(DocumentoTitular, { id: previa.documentoId }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-        await this.registrar({ ...f, medio: 'papel' }, titularId, lectura, documentoId, datos, { impresionId, reemplazaA: previa?.id ?? null });
+        const impreso = { clase: i.clase as ClaseFirma, tipo: i.tipoPersona as TipoQueFirma, version: i.version, huellaOriginal: i.huellaOriginal, huellaTexto: i.huellaTexto, datosPrivada: i.datosPrivada };
+        await this.registrar({ ...f, medio: 'papel' }, titularId, impreso, documentoId, datos, { impresionId: i.id, reemplazaA: previa?.id ?? null });
       },
     });
     return tramo(() => this.documentos.listar(titularId));
   }
 
-  private exigirReemplazo(previa: { documentoId: string; medio: string } | null, reemplaza: string | undefined): void {
-    if (previa && !reemplaza) throw new ErrorApi(409, 'YA_FIRMADO', 'Esta persona ya firmó esta versión.', { detalles: { documentoId: previa.documentoId } });
-    if (previa?.documentoId !== reemplaza) throw new ErrorApi(409, 'DOCUMENTO_CAMBIO', 'El documento que ibas a reemplazar ya no está. Actualiza y vuelve a intentar.');
-    if (previa?.medio !== 'papel') throw new ErrorApi(409, 'DOCUMENTO_FIRMADO', 'Lo firmado en pantalla no se reemplaza.');
-    if (!puede('documento.abrir', this.contexto.sesion().rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { accion: 'documento.abrir', rolRequerido: ['supervisor', 'administrador'] } });
+  /** La impresión que se está subiendo o, al reemplazar, la del firmado que se corrige. */
+  private async impresion(titularId: string, d: FirmaEnPapelDto): Promise<ImpresionFirma> {
+    const anterior = d.reemplaza ? await this.m.findOneBy(FirmaTitular, { titularId, documentoId: d.reemplaza }) : null;
+    if (d.reemplaza && !anterior) throw this.documentoCambio();
+    if (anterior && anterior.medio !== 'papel') throw new ErrorApi(409, 'DOCUMENTO_FIRMADO', 'Lo firmado en pantalla no se reemplaza.');
+    const id = anterior?.impresionId ?? d.impresionId;
+    const i = id ? await this.m.findOneBy(ImpresionFirma, { id, titularId }) : null;
+    if (!i) throw new ErrorApi(409, 'SIN_IMPRIMIR', 'Primero imprímelo.');
+    return i;
   }
 
-  /** Lo impreso vale mientras ninguna versión posterior exija firmar otra vez. */
-  private async sigueValiendo(documento: DocumentoFirma, bloquea: boolean): Promise<boolean> {
-    // Publicar cambia la vigente: con ella bloqueada, nadie publica otra hasta que esta firma quede guardada.
-    if (bloquea) await this.m.query("SELECT id FROM documentos_firma WHERE clase = $1 AND tipo_persona IS NOT DISTINCT FROM $2 AND estado = 'vigente' FOR SHARE", [documento.clase, documento.tipoPersona]);
-    return (documento.version as number) >= minimaExigida(await publicadas(this.m, documento));
+  private exigirReemplazo(previa: Previa | null, reemplaza: string | undefined): void {
+    if (previa && !reemplaza) throw this.yaFirmado(previa);
+    if (previa?.documentoId !== reemplaza) throw this.documentoCambio();
+    if (!puede('documento.abrir', this.contexto.sesion().rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { accion: 'documento.abrir', rolRequerido: ['supervisor', 'administrador'] } });
   }
 
   // --- comunes ---
@@ -174,62 +232,48 @@ export class FirmasService {
   /** Antes de recibir el archivo de una firma en papel. */
   exigirQueFirme(s: SesionActual, titularId: string): Promise<void> {
     return tramosDe(this.ds, this.contexto, s)(async () => {
-      const t = await this.titular(s.privadaActivaId as string, titularId, false);
-      if (!firmaDocumentos(t.tipo)) throw this.noAplica();
+      if (!firmaDocumentos((await this.titular(s.privadaActivaId as string, titularId, false)).tipo)) throw this.noAplica();
     });
   }
 
   private async titular(privadaId: string, id: string, bloquea: boolean): Promise<Titular> {
     const q = this.m.createQueryBuilder(Titular, 't').where('t.id = :id AND t.privadaId = :p', { id, p: privadaId });
     const t = await (bloquea ? q.setLock('pessimistic_write') : q).getOne();
-    if (!t) throw NO_ENCONTRADO();
+    if (!t) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no firma documentos.');
     return t;
   }
 
-  /** Una versión publicada. Con `bloquea`, nadie la retira hasta que termine esta transacción. */
-  private async porId(id: string, bloquea: boolean): Promise<DocumentoFirma> {
-    const q = this.m.createQueryBuilder(DocumentoFirma, 'd').where('d.id = :id', { id });
-    const d = await (bloquea ? q.setLock('pessimistic_read') : q).getOne();
-    if (!d || d.version === null) throw NO_ENCONTRADO();
-    return d;
-  }
-
-  private noAplica(): ErrorApi {
-    return new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');
-  }
-
-  private exigirQueAplique(t: Titular, d: DocumentoFirma): void {
-    if (!firmaDocumentos(t.tipo) || (d.clase === 'reglamento' && d.tipoPersona !== t.tipo)) throw this.noAplica();
-  }
-
-  private async noVigente(d: DocumentoFirma, mensaje: string): Promise<ErrorApi> {
-    return new ErrorApi(409, 'DOCUMENTO_NO_VIGENTE', mensaje, { detalles: { vigenteId: (await publicadas(this.m, d)).find((v) => v.vigente)?.id ?? null } });
-  }
+  private noAplica = () => new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');
+  private datosCambiaron = () => new ErrorApi(409, 'DATOS_CAMBIARON', 'Los datos cambiaron mientras se leía. Vuelve a abrir el documento.');
+  private documentoCambio = () => new ErrorApi(409, 'DOCUMENTO_CAMBIO', 'El documento que ibas a reemplazar ya no está. Actualiza y vuelve a intentar.');
+  private yaFirmado = (p: Previa) => new ErrorApi(409, 'YA_FIRMADO', 'Esta persona ya firmó esta versión.', { detalles: { documentoId: p.documentoId } });
 
   /** La firma del titular a esa versión; de las corregidas en papel, la última. */
-  private async firmaVigente(titularId: string, documentoFirmaId: string): Promise<{ id: string; documentoId: string; medio: string; huella: string; impresionId: string | null; tipoPersona: string } | null> {
-    const [f] = await this.m.query(
-      `SELECT f.id, f.documento_id AS "documentoId", f.medio, d.huella, f.impresion_id AS "impresionId", f.tipo_persona AS "tipoPersona" FROM firmas_titular f JOIN documentos_titular d ON d.id = f.documento_id
-       WHERE f.titular_id = $1 AND f.documento_firma_id = $2 AND NOT EXISTS (SELECT 1 FROM firmas_titular r WHERE r.reemplaza_a = f.id)`,
-      [titularId, documentoFirmaId],
+  private async firmaDe(titularId: string, clase: ClaseFirma, tipo: string, version: string): Promise<Previa | null> {
+    const [f]: Previa[] = await this.m.query(
+      `SELECT f.id, f.documento_id AS "documentoId", f.medio, d.huella, f.impresion_id AS "impresionId" FROM firmas_titular f JOIN documentos_titular d ON d.id = f.documento_id
+       WHERE f.titular_id = $1 AND f.clase = $2 AND f.version = $3 AND (f.clase <> 'reglamento' OR f.tipo_persona = $4) AND NOT EXISTS (SELECT 1 FROM firmas_titular r WHERE r.reemplaza_a = f.id)`,
+      [titularId, clase, version, tipo],
     );
     return f ?? null;
   }
 
+  private columnas(r: Omit<Resuelto, 'texto' | 'borrador'>) {
+    return { clase: r.clase, tipoPersona: r.tipo, version: r.version, huellaOriginal: r.huellaOriginal, huellaTexto: r.huellaTexto, datosPrivada: { ...r.datosPrivada } };
+  }
+
   private async registrar(
-    f: Omit<Firmante, 'medio'> & { medio: Firmante['medio'] | 'papel' }, titularId: string, l: Lectura, documentoId: string, datos: Buffer,
-    evidencia: { trazo?: Trazo; impreso?: TextosFirma; paginasMostradas?: number; impresionId?: string; reemplazaA?: string | null },
+    f: Omit<Firmante, 'medio'> & { medio: Firmante['medio'] | 'papel' }, titularId: string, r: Omit<Resuelto, 'texto' | 'borrador'>, documentoId: string, datos: Buffer,
+    evidencia: { trazo?: Trazo; impreso?: TextosFirma; firmadoEn?: Date; impresionId?: string; reemplazaA?: string | null },
   ): Promise<void> {
-    const { documento: d } = l;
     await this.m.insert(FirmaTitular, {
-      empresaId: f.empresaId, privadaId: f.privadaId, creadoPor: f.usuarioId, titularId, documentoFirmaId: d.id, documentoId, clase: d.clase, tipoPersona: l.tipo, version: d.version as number, medio: f.medio, atendioPor: f.usuarioId,
-      firmadoEn: f.medio === 'papel' ? () => 'now()' : l.firmadoEn, huellaOriginal: d.huella, huellaFirmado: huellaDe(datos),
-      trazo: evidencia.trazo ? { ...evidencia.trazo } : null, impreso: evidencia.impreso ? { ...evidencia.impreso } : null, paginasMostradas: evidencia.paginasMostradas ?? null, impresionId: evidencia.impresionId ?? null, reemplazaA: evidencia.reemplazaA ?? null,
+      empresaId: f.empresaId, privadaId: f.privadaId, creadoPor: f.usuarioId, titularId, ...this.columnas(r), documentoId, medio: f.medio, atendioPor: f.usuarioId, firmadoEn: evidencia.firmadoEn ?? (() => 'now()'), huellaFirmado: sha256(datos),
+      trazo: evidencia.trazo ? { ...evidencia.trazo } : null, impreso: evidencia.impreso ? { ...evidencia.impreso } : null, impresionId: evidencia.impresionId ?? null, reemplazaA: evidencia.reemplazaA ?? null,
     });
     await this.bitacora.registrar({
       entidad: 'documento', entidadId: documentoId, privadaId: f.privadaId, usuarioId: f.usuarioId, accion: evidencia.reemplazaA ? 'reemplazar' : 'firmar',
-      despues: { titularId, clase: d.clase as ClaseFirma, version: d.version, medio: f.medio, ...(evidencia.reemplazaA ? { reemplazaA: evidencia.reemplazaA } : {}) },
+      despues: { titularId, clase: r.clase, version: r.version, medio: f.medio, ...(evidencia.reemplazaA ? { reemplazaA: evidencia.reemplazaA } : {}) },
     });
   }
 }

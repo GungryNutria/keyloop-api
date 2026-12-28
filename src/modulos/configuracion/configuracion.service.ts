@@ -31,6 +31,10 @@ const vista = (p: Privada): Base => ({
   formatoTicket: p.formatoTicket as 'carta' | '80mm',
   textoAgradecimiento: p.textoAgradecimiento,
   textoPublicitario: p.textoPublicitario,
+  fraccionamientoNombre: p.fraccionamientoNombre,
+  casetaResidentes: p.casetaResidentes,
+  casetaVisitas: p.casetaVisitas,
+  asociacionColonos: p.asociacionColonos,
   // Obsoleto: siempre el fijo del ticket, sin importar lo guardado en la columna (que ya no se escribe).
   telefonoEmergencia: TELEFONO_EMERGENCIA_TICKET,
   categoriasCarga: p.categoriasCarga,
@@ -98,6 +102,8 @@ export class ConfiguracionService {
     if (dto.formatoTicket !== undefined) cambios.formatoTicket = dto.formatoTicket;
     if (dto.textoAgradecimiento !== undefined) cambios.textoAgradecimiento = dto.textoAgradecimiento;
     if (dto.textoPublicitario !== undefined) cambios.textoPublicitario = dto.textoPublicitario;
+    // Spec 045: vacío o nulo lo borra; lo ya firmado conserva el que llevaba.
+    for (const k of ['fraccionamientoNombre', 'casetaResidentes', 'casetaVisitas', 'asociacionColonos'] as const) if (dto[k] !== undefined) cambios[k] = dto[k]?.trim().normalize('NFC') || null;
     // `dto.telefonoEmergencia` (obsoleto) se acepta y se ignora: la web anterior aún lo manda.
     if (dto.topeVigenciaEscolarMeses !== undefined) cambios.topeVigenciaEscolarMeses = dto.topeVigenciaEscolarMeses;
     for (const k of ['recordatoriosActivos', 'recordatoriosHora', 'avisoVenceDias', 'avisoPlazoActivo', 'avisoPlazoDias'] as const) {
