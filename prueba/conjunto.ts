@@ -226,8 +226,9 @@ async function despues(dir: string): Promise<void> {
     if (x.status >= 300) throw new Error(`celular, ${ruta}: ${x.status} ${(await x.text()).slice(0, 300)}`);
     return (await x.json()) as Json;
   };
-  const doc = (await celular('abrir', {})).documentos.find((x: Json) => x.clase === 'aviso_privacidad');
-  await celular('firmar', { clase: doc.clase, version: doc.version, huella: doc.huella, leidoCompleto: true, trazo });
+  await celular('abrir', {});
+  const doc = await celular('texto', { clase: 'aviso_privacidad' });
+  await celular('firmar', { clase: 'aviso_privacidad', version: doc.version, huella: doc.huella, leidoCompleto: true, trazo });
   const [{ ip }] = (await base((c) => c.query("SELECT ip FROM firmas_titular WHERE medio = 'celular'"))).rows;
   if (process.env.PROXIES === '2' && ip !== CLIENTE) throw new Error(`la firma guardó la IP ${ip} y no la del cliente`);
 
