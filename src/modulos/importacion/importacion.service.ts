@@ -5,32 +5,37 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import {
-  avisoOtraPersona, type CampoConDetalle, CAMPOS_IMPORTADOS, camposQueCambian, type DatoConservado, domicilio, type OtroDato, valoresFinales, type ValoresTitular,
+  avisoMovimiento, avisoOtraPersona, type CampoConDetalle, CAMPOS_IMPORTADOS, camposQueCambian, type DatoConservado, domicilio, esOtroNombre, type OtroDato, valoresFinales,
+  type ValoresTitular,
 } from '../../core/cambios-titular';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { coincideEstatusExcel, estadoCobranza, estadoParaTotales, suspension } from '../../core/estado-cobranza';
 import { CONSERVAR, MotivoOmision, PlanHistorial, planearHistorial, rangoHistorial, validarHistorial } from '../../core/historial-pagos';
 import { compararMeses, Mes, normalizarMes, sumarMeses } from '../../core/meses';
+import { esMismoTitular, podriaSerLaMisma } from '../../core/mismo-titular';
 import { sinCobroDeTipo } from '../../core/precios';
 import { estadoAdminDesdeEstatus, motivoDesdeEstatus } from '../../core/precalculo-inovaccess';
+import type { NoReactivable } from '../../core/reactivar';
 import type { TipoTitular } from '../../core/tipos';
 import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { type MotivoBloqueo, TEXTO_MOTIVO } from '../../core/inventario';
-import { bloquearNumeros, candadoInventario, registrarImportados, type SituacionNumero, situacionDe } from '../../db/inventario';
+import { bloquearNumeros, candadoInventario, registrarImportados, type SituacionNumero, situacionDe, soltarParaMover } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
 import { datosQueConservan } from './conserva';
 import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
+import { enTramite, movidosAntes, noReactivables, textoNoReactivable, textoTramite } from './mover-tags';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
 const DEVUELTO = 'Ya se devolvió en Inventario: se conserva así.';
 const CANCELADO = 'Se canceló después de la vista previa.';
+const CAMBIO = 'Cambió después de la vista previa: vuelve a subir el archivo.';
 /** Tope de números de TAG inexistentes en la respuesta (AC-14: respuestas acotadas). */
 const TOPE_INEXISTENTES = 100;
 const TIPOS: string[] = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'] satisfies TipoTitular[];
@@ -65,7 +70,7 @@ interface PlanCalle { nombre: string; nombreNorm: string; claveCorta: string; ac
 interface PlanUnidad { clave: string; calleNorm: string; edificio: string | null; interior: string; busqueda: string }
 interface PlanTitular {
   claveExterna: string;
-  /** Titular de Keyloop al que corresponde la fila (por clave o por ancla de TAG), o nulo si es nuevo (REQ-128). */
+  /** Titular de Keyloop al que corresponde la fila (por clave, por ancla de TAG o por nombre), o nulo si es nuevo (REQ-128). */
   existenteId: string | null;
   tipo: string; nombre: string; celular: string | null; correo: string | null; unidadClave: string | null; tenencia: string | null;
   razonSocial: string | null; conFactura: boolean; escuela: string | null; puesto: string | null; alumno: string | null; nivel: string | null;
@@ -86,12 +91,17 @@ interface PlanTag {
   yaDevuelto?: boolean;
   /** Estaba cancelado en la vista previa, que avisó que vuelve a servir (spec 046). Ausente también en los planes de antes: ante la duda, no se reactiva. */
   reactiva?: boolean;
+  /** Spec 047: hoy es de otra persona. Cómo estaba esa asignación en la vista previa: si al confirmar es otra o cambió, no se mueve. */
+  mueve?: { tagId: string; pagadoHasta: Mes | null; cancelado: boolean };
 }
 /** Estado administrativo y motivo que escribe la confirmación (spec 017, D-7). */
 const adminDe = (t: PlanTag): { estadoAdmin: 'activo' | 'cancelado'; motivoEstado: 'sacado' | null } =>
   t.estadoAdmin === 'sacado' ? { estadoAdmin: 'cancelado', motivoEstado: 'sacado' } : { estadoAdmin: t.estadoAdmin, motivoEstado: t.motivoEstado ?? null };
-/** `historial`: plan compacto de la hoja Historial (spec 015, D-8); ausente en las importaciones anteriores a la 015. */
-export interface Plan { calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[]; historial?: PlanHistorial | null }
+/**
+ * `historial`: plan compacto de la hoja Historial (spec 015, D-8); ausente en las importaciones anteriores a la 015. `mueveTags`: hecho con las reglas de
+ * la 047; sin él, una fila de otra persona le cambiaría el nombre a quien tiene el TAG y no se confirma.
+ */
+export interface Plan { mueveTags?: true; calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[]; historial?: PlanHistorial | null }
 
 /** Agregados de la hoja Historial (spec 015, D-8): por celda TAG × mes, nunca filas; no se suman en `conteos`. */
 export interface ResumenHistorial {
@@ -104,7 +114,8 @@ export interface ResumenHistorial {
   actualizadas: number;
   aCero: number;
   sinCambios: number;
-  omitidas: Record<MotivoOmision | 'traslape', number>;
+  /** `tagMovido` (spec 047): solo si hubo. */
+  omitidas: Record<MotivoOmision | 'traslape', number> & { tagMovido?: number };
   tagsInexistentes: string[];
   tagsInexistentesTotal: number;
 }
@@ -133,7 +144,7 @@ export interface TagOmitido {
 export type DatosTitular = { nombre: string } & Record<Exclude<CampoConDetalle, 'nombre'>, string | null>;
 /** Una persona que ya existe y cambiaría al confirmar (spec 046). `otraPersona`: lleva la advertencia de `avisoOtraPersona`. */
 export interface TitularQueCambia {
-  titularId: string; fila: number; reconocidoPor: 'clave' | 'tag'; tag: string | null; tagAjeno: string | null; otraPersona: boolean; enBaja: boolean;
+  titularId: string; fila: number; reconocidoPor: 'clave' | 'tag' | 'nombre'; tag: string | null; tagAjeno: string | null; otraPersona: boolean; enBaja: boolean;
   campos: CampoConDetalle[]; otrosDatos: OtroDato[]; conserva: DatoConservado[]; antes: DatosTitular; despues: DatosTitular;
 }
 export interface Resumen {
@@ -151,6 +162,8 @@ export interface Resumen {
   titularesNuevos: number;
   /** Spec 046: las personas que ya existen y a las que se les cambiarían los datos; ausente en las importaciones anteriores a la 046. */
   titularesQueCambian: { total: number; otraPersona: number; lista: TitularQueCambia[] };
+  /** Spec 047: cuántos TAGs pasan de una persona a otra; ausente en las importaciones anteriores a la 047. */
+  tagsQueCambianDePersona: number;
   /** Solo si el archivo trae la hoja Historial (spec 015). */
   historial?: ResumenHistorial;
 }
@@ -270,7 +283,7 @@ export class ImportacionService {
     for (const v of vehiculos) vehiculosDeTitular.set(v.titularId, [...(vehiculosDeTitular.get(v.titularId) ?? []), v]);
     const por = (hoja: Hoja) => filas.filter((f) => f.hoja === hoja);
 
-    const plan: Plan = { calles: [], unidades: [], titulares: [], vehiculos: [], tags: [] };
+    const plan: Plan = { mueveTags: true, calles: [], unidades: [], titulares: [], vehiculos: [], tags: [] };
 
     // Calles
     const callesArchivo = new Map<string, string>(); // nombreNorm -> claveCorta
@@ -291,7 +304,10 @@ export class ImportacionService {
     }
     const claveDeCalle = (norm: string): string | undefined => callesArchivo.get(norm) ?? callesDb.get(norm)?.claveCorta;
 
-    // Titulares. La identidad (REQ-128): por clave y, si no existe, por el ancla de sus TAGs.
+    // Titulares. La identidad (REQ-128): por clave y, si no existe, por el ancla de sus TAGs, si quien los tiene parece la misma persona (spec 047). Si es
+    // otra, por su nombre y además su teléfono o su casa; y si no está, entra como nueva. Lo único que cambia de manos es el TAG.
+    const porNombre = new Map<string, Titular[]>();
+    for (const t of titulares) porNombre.set(normalizarTexto(t.nombre), [...(porNombre.get(normalizarTexto(t.nombre)) ?? []), t]);
     const numerosPorClave = new Map<string, string[]>();
     for (const f of por('Tags')) {
       const clave = vacio(f.v.titular);
@@ -315,7 +331,7 @@ export class ImportacionService {
       return calle ? domicilio(calle, (u ?? nueva)?.edificio ?? null, (u ?? nueva)?.interior ?? '') : clave;
     };
     const unidadesNuevas = new Map<string, PlanUnidad>();
-    const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo que tendrá y titular de Keyloop
+    const titularesValidos = new Map<string, { tipo: string; existenteId: string | null; nombre: string }>(); // claveExterna -> tipo y nombre que tendrá y titular de Keyloop
     for (const f of por('Titulares')) {
       const v = f.v;
       const claveExterna = vacio(v.clave_externa) as string;
@@ -376,15 +392,27 @@ export class ImportacionService {
           }
         }
       }
-      // Identidad: clave, y si no existe en Keyloop, el titular dueño de sus TAGs.
+      // Identidad: clave, y si no existe en Keyloop, quien tiene sus TAGs (si parece la misma persona) o su propia ficha.
       let previo = titularesDb.get(claveExterna);
       let porTag: string | null = null; // el TAG por el que se le reconoció
       if (!previo && errores.length === antes) {
-        const duenos = new Set((numerosPorClave.get(claveExterna) ?? []).map((n) => (tagsDb.get(n) as Tag).titularId));
-        if (duenos.size > 1) falla(f, 'clave_externa', 'Sus TAGs están en varios titulares del sistema: revisa la agrupación.');
-        else if (duenos.size === 1) {
-          previo = titularPorId.get([...duenos][0]);
-          porTag = (numerosPorClave.get(claveExterna) as string[])[0];
+        const numeros = numerosPorClave.get(claveExterna) ?? [];
+        const duenos = [...new Set(numeros.map((n) => (tagsDb.get(n) as Tag).titularId))].map((id) => titularPorId.get(id) as Titular);
+        const persona = { nombre: v.nombre, tipo, celular };
+        const de = (t: Titular) => ({ nombre: t.nombre, tipo: t.tipo, celular: celularVisible(t.celular) });
+        const mismos = duenos.filter((t) => esMismoTitular(persona, de(t)));
+        if (mismos.length > 1) falla(f, 'clave_externa', 'Sus TAGs están en varios titulares del sistema: revisa la agrupación.');
+        else if (mismos.length === 1) {
+          previo = mismos[0];
+          porTag = numeros.find((n) => (tagsDb.get(n) as Tag).titularId === mismos[0].id) as string;
+        } else if (duenos.length > 0) {
+          const tocayos = porNombre.get(normalizarTexto(v.nombre)) ?? [];
+          const mismaCasa = (t: Titular) => unidadClave !== null && t.unidadId !== null && unidadPorId.get(t.unidadId)?.clave === unidadClave;
+          const suyas = tocayos.filter((t) => t.estado === 'activo' && t.tipo === tipo && ((celular !== null && celularVisible(t.celular) === celular) || mismaCasa(t)));
+          const parecido = duenos.find((t) => podriaSerLaMisma(persona, de(t)));
+          if (suyas.length === 1) previo = suyas[0];
+          else if (tocayos.length > 0) avisa(f, 'nombre', `Ya hay otra ficha a nombre de ${tocayos[0].nombre}: esta entra aparte. Si es la misma persona, corrige su tipo, teléfono o casa en el archivo y vuelve a subirlo.`);
+          else if (parecido) avisa(f, 'nombre', `${v.nombre.trim()} entra en su propia ficha, aparte de ${parecido.nombre}. Si es la misma persona, corrige el nombre en su ficha y vuelve a subir el archivo.`);
         }
       }
       if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en el sistema.`);
@@ -392,7 +420,7 @@ export class ImportacionService {
       const enBaja = previo?.estado === 'baja';
       const conserva = (previo && conservan.get(previo.id)) ?? [];
       const tagAjeno = previo && !porTag ? (numerosPorClave.get(claveExterna) ?? []).find((n) => (tagsDb.get(n) as Tag).titularId !== previo?.id) ?? null : null;
-      // Spec 046: hoy solo avisa y la fila se importa. Si se decide no dejarla importar, basta cambiar `avisa` por `falla`.
+      // Spec 046: solo avisa y la fila se importa.
       const aviso = previo && errores.length === antes
         ? avisoOtraPersona({
           actual: previo.nombre, enBaja, nuevo: v.nombre.trim(), casaNueva: unidadClave !== null && unidadClave !== unidadPrevia ? direccionDe(unidadClave) : null, clave: claveExterna, tag: porTag,
@@ -432,10 +460,10 @@ export class ImportacionService {
         fila.accion = cambia ? 'actualizada' : 'sinCambios';
         const ver = (x: ValoresTitular) =>
           Object.fromEntries(CAMPOS_IMPORTADOS.filter((c) => c.detalle).map(({ campo }) => [campo, campo === 'casa' ? direccionDe(x.casa as string | null) : x[campo]])) as DatosTitular;
-        if (cambia) queCambian.push({ titularId: previo.id, fila: f.fila, reconocidoPor: porTag ? 'tag' : 'clave', tag: porTag, tagAjeno, otraPersona: aviso !== null, enBaja, campos, otrosDatos, conserva, antes: ver(actual), despues: ver(final) });
+        if (cambia) queCambian.push({ titularId: previo.id, fila: f.fila, reconocidoPor: porTag ? 'tag' : titularesDb.has(claveExterna) ? 'clave' : 'nombre', tag: porTag, tagAjeno, otraPersona: aviso !== null && porTag === null, enBaja, campos, otrosDatos, conserva, antes: ver(actual), despues: ver(final) });
       }
       cuenta(f, fila.accion);
-      titularesValidos.set(claveExterna, { tipo: previo?.tipo ?? tipo, existenteId: previo?.id ?? null });
+      titularesValidos.set(claveExterna, { tipo: previo?.tipo ?? tipo, existenteId: previo?.id ?? null, nombre: v.nombre.trim() });
       plan.titulares.push(fila);
     }
     plan.unidades = [...unidadesNuevas.values()];
@@ -487,7 +515,19 @@ export class ImportacionService {
     const vehiculosFinales = (titular: string): (VehiculoLista & { id: string | null })[] =>
       finales.get(titular) ?? (vehiculosDeTitular.get(idDeClave(titular) ?? '') ?? []).map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas }));
 
-    // TAGs
+    // TAGs. De los que ya existen, los que no se pueden reactivar y los que se moverían pero tienen un trámite (spec 047), en una consulta para todos.
+    const nombreDe = (clave: string): string => titularesValidos.get(clave)?.nombre ?? titularesDb.get(clave)?.nombre ?? 'otra persona';
+    const deOtro: string[] = [];
+    const cancelados: string[] = [];
+    for (const f of por('Tags')) {
+      const g = tagsDb.get(vacio(f.v.numero) ?? '');
+      const clave = vacio(f.v.titular);
+      if (!g || !clave || !existeTitular(clave)) continue;
+      if (idDeClave(clave) !== g.titularId) deOtro.push(g.id);
+      if (g.estadoAdmin === 'cancelado') cancelados.push(g.id);
+    }
+    const tramites = await enTramite(this.m, this.privadaId, deOtro);
+    const sinVuelta = await noReactivables(this.m, this.privadaId, cancelados);
     const numerosVistos = new Set<string>();
     const resumenTags: Resumen['tags'] = [];
     const totalesExcel: Record<string, number> = {};
@@ -514,8 +554,14 @@ export class ImportacionService {
       // Un TAG de esta misma persona que ya se devolvió no se le vuelve a dar por reimportar: se conserva. Con otra persona, manda el archivo.
       const suelto = existeTitular(titular) && sueltosDb.get(numero)?.titularId === idDeClave(titular) ? sueltosDb.get(numero) : undefined;
       const previo = tagsDb.get(numero) ?? suelto;
-      if (previo && existeTitular(titular) && idDeClave(titular) !== previo.titularId && errores.length === antes) {
-        falla(f, 'numero', `El TAG ya pertenece a ${titularPorId.get(previo.titularId)?.nombre ?? 'otro titular'}.`);
+      // Spec 047: si es de otra persona se mueve solo el TAG. Para quien lo recibe es nuevo: lo pagado, la suspensión y los cobros se quedan con quien lo tenía.
+      const mueve = previo && existeTitular(titular) && idDeClave(titular) !== previo.titularId ? previo : undefined;
+      const propio = mueve ? undefined : previo;
+      const dueno = mueve ? titularPorId.get(mueve.titularId)?.nombre ?? 'otra persona' : '';
+      if (mueve && errores.length === antes) {
+        const [porque, tramite] = [sinVuelta.get(mueve.id), tramites.get(mueve.id)];
+        if (porque) falla(f, 'numero', textoNoReactivable(numero, porque));
+        else if (tramite) falla(f, 'numero', textoTramite(numero, dueno, tramite));
       }
       const placas = vacio(f.v.placas);
       const marca = vacio(f.v.marca_modelo);
@@ -527,16 +573,17 @@ export class ImportacionService {
       const vehiculoLiga = elegirVehiculo(vehiculosDelTitular, placas, marca) !== undefined;
       if (!placas && marca && !vehiculoLiga) avisa(f, 'marca_modelo', `La marca ${marca} no identifica un solo vehículo sin placas del titular: el TAG se importa sin vehículo.`);
 
-      const estadoAdminArchivo = estatus ? estadoAdminDesdeEstatus(estatus) : (previo?.estadoAdmin as 'activo' | 'cancelado' | undefined) ?? 'activo';
-      const previoPagado = previo?.pagadoHasta?.slice(0, 7) ?? null;
-      const cambiaCobro = previo !== undefined && (previoPagado !== pagadoHasta || previo.estadoAdmin !== estadoAdminArchivo);
-      const conCobros = previo !== undefined && tagsConCobros.has(previo.id);
+      const estadoAdminArchivo = estatus ? estadoAdminDesdeEstatus(estatus) : (propio?.estadoAdmin as 'activo' | 'cancelado' | undefined) ?? 'activo';
+      const previoPagado = propio?.pagadoHasta?.slice(0, 7) ?? null;
+      const cambiaCobro = propio !== undefined && (previoPagado !== pagadoHasta || propio.estadoAdmin !== estadoAdminArchivo);
+      const conCobros = propio !== undefined && tagsConCobros.has(propio.id);
       // Un TAG existente solo puede pasar a sin cobro (mismas condiciones que `marcarSinCobro`); nunca vuelve a cobrarse por importar.
       const tipoSinCobro = tiposSinCobro.has(tipoTitular(titular));
-      const pasaASinCobro = previo !== undefined && !previo.sinCobro && tipoSinCobro && !conCobros && estadoAdminArchivo !== 'cancelado';
-      const otrosCambios = previo !== undefined && ((previo.estatusExcel ?? null) !== estatus || (previo.vehiculoId === null && vehiculoLiga));
+      const pasaASinCobro = propio !== undefined && !propio.sinCobro && tipoSinCobro && !conCobros && estadoAdminArchivo !== 'cancelado';
+      const otrosCambios = propio !== undefined && ((propio.estatusExcel ?? null) !== estatus || (propio.vehiculoId === null && vehiculoLiga));
       let accion: AccionTag;
       if (!previo) accion = 'nueva';
+      else if (mueve) accion = 'actualizada';
       else if (suelto) accion = 'conservado';
       else if (cambiaCobro && conCobros) accion = 'conservado'; // tiene cobros en Keyloop: manda Keyloop (P-OPC-7)
       else accion = !cambiaCobro && !pasaASinCobro && !otrosCambios ? 'sinCambios' : 'actualizada';
@@ -545,16 +592,25 @@ export class ImportacionService {
         avisa(f, 'numero', `El TAG ${numero} lo tuvo ${titularPorId.get((sueltosDb.get(numero) as Tag).titularId)?.nombre ?? 'otra persona'} y se devolvió: al importarlo queda asignado a esta persona.`);
       }
       const conservado = accion === 'conservado';
-      const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'cancelado') : estadoAdminArchivo;
+      const estadoAdmin = conservado ? (propio?.estadoAdmin as 'activo' | 'cancelado') : estadoAdminArchivo;
+      // Decisión del Chief (spec 047): importar no reactiva un TAG reemplazado, ni uno cuya venta se anuló.
+      const sinReactivar = propio && estadoAdmin === 'activo' ? sinVuelta.get(propio.id) : undefined;
+      if (sinReactivar) {
+        falla(f, 'estatus', textoNoReactivable(numero, sinReactivar));
+        contar(f.hoja, 'conError');
+        continue;
+      }
+      const pagadoAntes = mueve?.pagadoHasta ? normalizarMes(mueve.pagadoHasta) : null;
+      if (mueve) avisa(f, 'numero', avisoMovimiento({ numero, de: dueno, a: nombreDe(titular), pagadoHasta: pagadoAntes }));
       // Spec 046: un TAG cancelado puede estar perdido o ser robado. Solo avisa: el archivo sigue mandando.
       if (previo?.estadoAdmin === 'cancelado' && estadoAdmin === 'activo') {
         avisa(f, 'estatus', `El TAG ${numero} de ${titularPorId.get(previo.titularId)?.nombre ?? 'otro titular'} está cancelado${previo.motivoEstado ? ` (${previo.motivoEstado})` : ''}. Al importar, vuelve a servir.`);
       }
       const pagadoFinal = conservado ? previoPagado : pagadoHasta;
       cuenta(f, accion);
-      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(suelto ? { yaDevuelto: true } : {}), ...(previo?.estadoAdmin === 'cancelado' && estadoAdmin === 'activo' ? { reactiva: true } : {}), ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
+      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(suelto ? { yaDevuelto: true } : {}), ...(propio?.estadoAdmin === 'cancelado' && estadoAdmin === 'activo' ? { reactiva: true } : {}), ...(mueve ? { mueve: { tagId: mueve.id, pagadoHasta: pagadoAntes, cancelado: mueve.estadoAdmin === 'cancelado' } } : {}), ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
-      const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: previo ? previo.sinCobro || pasaASinCobro : tipoSinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+      const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: propio ? propio.sinCobro || pasaASinCobro : tipoSinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       if (tipoTitular(titular) === 'personal_especial' && !tipoSinCobro && !entradaEstado.sinCobro && estadoAdmin !== 'cancelado') especialesConCobro.push(f);
       const estadoKeyloop = estadoCobranza(entradaEstado);
       const comparable = estatus !== null && ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER'].includes(estatus);
@@ -577,6 +633,13 @@ export class ImportacionService {
     if (filasHistorial.length > 0) {
       const tagsDelArchivo = new Set(plan.tags.map((t) => t.numero));
       const v = validarHistorial(filasHistorial.map((f) => ({ fila: f.fila, tag: f.v.tag, mes: f.v.mes, meses: f.v.meses_pagados })), (n) => tagsDb.has(n) || tagsDelArchivo.has(n));
+      // El Historial va por número y no dice de quién era: el de un TAG que cambia de persona, ahora o en una importación anterior, no se escribe (spec 047).
+      // Lo que ya estaba guardado sigue con quien lo tenía, y el ingreso de cada mes no se cuenta dos veces.
+      const movidos = await movidosAntes(this.m, this.privadaId, [...new Set(v.celdas.map((c) => c.numero))]);
+      for (const t of plan.tags) if (t.mueve) movidos.add(t.numero);
+      const leidas = v.celdas.length;
+      v.celdas = v.celdas.filter((c) => !movidos.has(c.numero));
+      const tagMovido = leidas - v.celdas.length;
       const a = await arranquePrivada(this.m, this.privadaId);
       const rango = rangoHistorial(v.celdas);
       const guardado = new Map<string, Map<Mes, number>>();
@@ -601,7 +664,7 @@ export class ImportacionService {
         rango, arranque: a.arranque ? { mes: a.arranque, tickets: await ticketsEnArranque(this.m, this.privadaId, a) } : null,
         hastaGuardado: ph?.hasta ?? null, diaInicio: a.diaInicio, zonaHoraria: a.zonaHoraria,
         nuevas: ch.nuevas, actualizadas: ch.actualizadas, aCero: ch.aCero, sinCambios: ch.sinCambios,
-        omitidas: { traslape: ch.traslape, ...v.omitidas },
+        omitidas: { traslape: ch.traslape, ...v.omitidas, ...(tagMovido > 0 ? { tagMovido } : {}) },
         tagsInexistentes: [...v.inexistentes.keys()].slice(0, TOPE_INEXISTENTES), tagsInexistentesTotal: v.inexistentes.size,
       };
     }
@@ -618,6 +681,7 @@ export class ImportacionService {
       diferenciasEstatus: { porTag: resumenTags.filter((t) => t.diferencia).length, totales: { excel: totalesExcel, keyloop: totalesKeyloop } },
       titularesNuevos: plan.titulares.filter((t) => t.accion === 'nueva').length,
       titularesQueCambian: { total: queCambian.length, otraPersona: queCambian.filter((t) => t.otraPersona).length, lista: queCambian },
+      tagsQueCambianDePersona: plan.tags.filter((t) => t.mueve).length,
       ...(historial ? { historial } : {}),
     };
     return { resumen, plan };
@@ -625,7 +689,7 @@ export class ImportacionService {
 
   // --- confirmar: una sola transacción (la de la petición), por lotes ---
 
-  async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen; omitidos: TagOmitido[] }> {
+  async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen; omitidos: TagOmitido[]; tagsQueCambiaronDePersona: number }> {
     const s = this.contexto.sesion();
     // Spec 008 (R-7): la privada FOR SHARE es el primer bloqueo (orden global privada → titular → unidad → TAGs); la modalidad no
     // cambia hasta que termine la importación.
@@ -634,6 +698,7 @@ export class ImportacionService {
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     if (imp.estado !== 'vista_previa') throw new ErrorApi(409, 'IMPORTACION_RESUELTA', 'Esta importación ya se confirmó.', { detalles: { estado: imp.estado } });
     const { plan } = imp.resultado as unknown as { plan: Plan };
+    if (!plan.mueveTags) await this.exigirSinOtraPersona(plan, (imp.resultado as unknown as { resumen: Partial<Resumen> }).resumen);
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId };
     let lote = 0;
     const lotes = async <T>(items: T[], escribir: (parte: T[]) => Promise<void>) => {
@@ -681,16 +746,22 @@ export class ImportacionService {
       ),
     );
     // FOR SHARE (como el alta de TAGs) antes de leerlos: su tipo real decide `sin_cobro` y qué casas se bloquean, y una conversión en curso no se cuela.
+    // También a quienes pierden un TAG (spec 047): su casa y su tipo no cambian mientras tanto.
+    const anteriores = await this.titularesDe(plan.tags.flatMap((t) => (t.mueve ? [t.mueve.tagId] : [])));
     const delArchivo = new Set([...plan.titulares.map((t) => t.claveExterna), ...plan.tags.map((t) => t.titular)]);
-    await this.m.query('SELECT id FROM titulares WHERE privada_id = $1 AND clave_externa = ANY ($2) ORDER BY id FOR SHARE', [this.privadaId, [...delArchivo]]);
+    await this.m.query('SELECT id FROM titulares WHERE privada_id = $1 AND (clave_externa = ANY ($2) OR id = ANY ($3::uuid[])) ORDER BY id FOR SHARE', [this.privadaId, [...delArchivo], [...new Set(anteriores.values())]]);
     const titularesPrivada = await this.m.find(Titular, { where: { privadaId: this.privadaId } });
     const idsTitular = new Map(titularesPrivada.filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t.id]));
     const { tipos: tiposSinCobro } = await this.tiposSinCobro();
     const tipoDe = new Map(titularesPrivada.map((t) => [t.id, t.tipo]));
     // Spec 008 (P-14, R-7): en una privada por casa, las casas de los titulares del archivo se bloquean (por id) después de los
     // titulares y antes que los TAGs; al final arrancan con el pagado más reciente de sus TAGs, como al activar el cobro por casa.
+    // Las de quienes pierden un TAG (spec 047) también se bloquean; si no están en el archivo, no se tocan.
+    const casaDe = new Map(titularesPrivada.filter((t) => t.tipo === 'residente' && t.unidadId).map((t) => [t.id, t.unidadId as string]));
+    const casasDe = (ids: Iterable<string>) => new Set([...ids].flatMap((x) => casaDe.get(x) ?? []));
+    const casasDelArchivo = casasDe(titularesPrivada.filter((t) => t.claveExterna && delArchivo.has(t.claveExterna)).map((t) => t.id));
     const casas = modalidad === 'por_unidad'
-      ? await bloquearUnidades(this.m, this.privadaId, [...new Set(titularesPrivada.filter((t) => t.claveExterna && delArchivo.has(t.claveExterna) && tipoDe.get(t.id) === 'residente' && t.unidadId).map((t) => t.unidadId as string))])
+      ? (await bloquearUnidades(this.m, this.privadaId, [...new Set([...casasDelArchivo, ...casasDe(anteriores.values())])])).filter((u) => casasDelArchivo.has(u))
       : [];
     // 4. Vehículos: los emparejados se completan (sin borrar), los demás son nuevos
     const nuevos = plan.vehiculos.filter((v) => v.accion === 'nueva');
@@ -726,10 +797,18 @@ export class ImportacionService {
     const cambiaronDespues = omitidos.filter((x) => !(x.motivo === DEVUELTO && yaAvisados.has(x.numero)));
     const omitidosDe = (accion: AccionTag) => plan.tags.filter((t) => t.accion === accion && seOmite.has(t.numero)).length;
     const numerosQueEscribe = numerosDelArchivo.filter((n) => !seOmite.has(n));
+    // Spec 047: primero se sueltan todos los que cambian de persona y después se crean sus asignaciones nuevas.
+    const movidos = plan.tags.flatMap((t) => (t.mueve && !seOmite.has(t.numero) ? [t.mueve.tagId] : []));
+    for (const g of await soltarParaMover(this.m, this.privadaId, movidos, s.usuarioId)) {
+      await this.bitacora.registrar({
+        entidad: 'tag', entidadId: g.id, privadaId: this.privadaId, accion: 'soltar_numero',
+        antes: { estadoAdmin: g.estadoAdmin, motivoEstado: g.motivoEstado, pagadoHasta: g.pagadoHasta }, despues: { numero: g.numero, causa: 'importacion', importacionId: id },
+      });
+    }
     await registrarImportados(this.m, { ...base, usuarioId: s.usuarioId }, numerosQueEscribe);
     const conCobroAntes = await this.bloquearConCobro(numerosQueEscribe, tiposSinCobro);
     // Un TAG que la vista previa daba por actualizado y se cobró desde entonces queda conservado: la confirmación lo cuenta como tal.
-    const aActualizar = plan.tags.filter((t) => t.accion === 'actualizada' && !seOmite.has(t.numero));
+    const aActualizar = plan.tags.filter((t) => t.accion === 'actualizada' && !t.mueve && !seOmite.has(t.numero));
     const cobrados: { numero: string; pagado_hasta: string | null; estado_admin: string }[] = aActualizar.length
       ? await this.m.query(`SELECT numero, pagado_hasta::text AS pagado_hasta, estado_admin FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual AND ${CON_COBROS}`, [this.privadaId, aActualizar.map((t) => t.numero)])
       : [];
@@ -768,7 +847,7 @@ export class ImportacionService {
     const yaNoCambian = plan.tags.filter((t) => t.soloSinCobro && !marcados.has(t.numero) && !conservadosAhora.has(t.numero) && !seOmite.has(t.numero)).length;
     const cambianAhora = plan.tags.filter((t) => t.accion === 'sinCambios' && marcados.has(t.numero)).length;
 
-    if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true);
+    if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true, casasDe(movidos.map((x) => anteriores.get(x) as string)));
 
     // El de uno que se canceló sí se guarda: la asignación es la misma. Los demás omitidos son de otra persona o están bloqueados.
     // 6. Historial (spec 015): al final, ordenado por tag_id y mes, sin tomar `tags` para escritura (D-4, Q-7).
@@ -781,13 +860,34 @@ export class ImportacionService {
       sinCambios: previos.sinCambios + nuevosConservados + nuevasOmitidas + yaNoCambian - cambianAhora, conservados: previos.conservados + nuevosConservados + nuevasOmitidas,
     };
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}), ...(cambiaronDespues.length > 0 ? { omitidos: cambiaronDespues } : {}) } });
-    return { id, estado: 'confirmada', conteos, omitidos: cambiaronDespues };
+    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}), ...(cambiaronDespues.length > 0 ? { omitidos: cambiaronDespues } : {}), ...(movidos.length > 0 ? { tagsQueCambiaronDePersona: movidos.length } : {}) } });
+    return { id, estado: 'confirmada', conteos, omitidos: cambiaronDespues, tagsQueCambiaronDePersona: movidos.length };
+  }
+
+  /** De quién es cada TAG (id → titular). */
+  private async titularesDe(tagIds: string[]): Promise<Map<string, string>> {
+    const filas: { id: string; titular: string }[] = tagIds.length ? await this.m.query('SELECT id, titular_id AS titular FROM tags WHERE privada_id = $1 AND id = ANY ($2::uuid[])', [this.privadaId, tagIds]) : [];
+    return new Map(filas.map((g) => [g.id, g.titular]));
+  }
+
+  /**
+   * Una vista previa de antes de la 047 guardó el plan de renombrar a quien tiene el TAG: con filas de otra persona no se confirma. Las de antes de la 046
+   * tampoco las contaron, así que se vuelven a mirar: alguien reconocido por su TAG (su clave cambiaría) y con otro nombre.
+   */
+  private async exigirSinOtraPersona(plan: Plan, resumen: Partial<Resumen>): Promise<void> {
+    const existentes = plan.titulares.filter((t) => t.existenteId);
+    const actuales = resumen.titularesQueCambian || existentes.length === 0 ? [] : await this.m.find(Titular, { where: { privadaId: this.privadaId }, select: { id: true, nombre: true, claveExterna: true } });
+    const porId = new Map(actuales.map((t) => [t.id, t]));
+    const hay = (resumen.titularesQueCambian?.otraPersona ?? 0) > 0 || existentes.some((t) => {
+      const x = porId.get(t.existenteId as string);
+      return x !== undefined && x.claveExterna !== t.claveExterna && esOtroNombre(x.nombre, t.nombre);
+    });
+    if (hay) throw new ErrorApi(409, 'VISTA_PREVIA_ANTERIOR', 'Esta vista previa es de antes de un cambio en la importación y trae filas de otra persona. Vuelve a subir el archivo.');
   }
 
   /**
    * Spec 041: los TAGs del archivo que cambiaron después de la vista previa y no se escriben, con los números ya bloqueados: se bloquearon en
-   * Inventario, los tiene otra persona, se los llevó la misma persona en la caja, ella los devolvió, o se cancelaron y el plan los
+   * Inventario, iban a cambiar de persona y ya no están como en la vista previa (spec 047), los tiene otra persona, se los llevó la misma persona en la caja, ella los devolvió, o se cancelaron y el plan los
    * reactivaría sin haberlo avisado. Una asignación es de después si su TAG nació luego de la vista previa, si el plan decía `nueva`, o si no estaba entre las `yaBloqueadas` por esta transacción (una
    * venta que terminó mientras esperaba el inventario).
    */
@@ -799,13 +899,32 @@ export class ImportacionService {
       'SELECT id FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual AND creado_en > (SELECT creado_en FROM importaciones WHERE id = $3)', [this.privadaId, numeros, importacionId],
     );
     const deDespues = new Set(recientes.map((t) => t.id));
+    const queMueven = tags.flatMap((t) => (t.mueve ? [t.mueve.tagId] : []));
+    const tramites = await enTramite(this.m, this.privadaId, queMueven);
+    const sinVuelta = await noReactivables(this.m, this.privadaId, [...situacion.values()].flatMap((x) => (x.tagId && x.asignacion === 'cancelado' ? [x.tagId] : [])));
+    const pagados = new Map<string, string | null>(
+      queMueven.length ? ((await this.m.query("SELECT id, to_char(pagado_hasta, 'YYYY-MM') AS p FROM tags WHERE privada_id = $1 AND id = ANY ($2::uuid[])", [this.privadaId, queMueven])) as { id: string; p: string | null }[]).map((g) => [g.id, g.p]) : [],
+    );
+    /** Uno que va a cambiar de persona: solo si sigue siendo la misma asignación, sin trámites, sin cancelar y con lo mismo pagado que decía el aviso. */
+    const noSeMueve = (numero: string, m: NonNullable<PlanTag['mueve']>, x: SituacionNumero): string | null => {
+      const de = x.titular ?? 'otra persona';
+      if (!x.tagId) return CAMBIO;
+      if (x.tagId !== m.tagId) return `La caja lo entregó a ${de} después de la vista previa.`;
+      const [porque, tramite] = [sinVuelta.get(m.tagId), tramites.get(m.tagId)];
+      if (porque) return textoNoReactivable(numero, porque);
+      if (tramite) return textoTramite(numero, de, tramite);
+      if (x.asignacion === 'cancelado' && !m.cancelado) return CANCELADO;
+      return pagados.get(m.tagId) !== m.pagadoHasta ? CAMBIO : null;
+    };
     return tags.flatMap((t): TagOmitido[] => {
       const x = situacion.get(t.numero) as SituacionNumero;
       const titularId = idsTitular.get(t.titular);
       const porque = x.inventario === 'bloqueado' ? `Está bloqueado (${TEXTO_MOTIVO[x.motivoBloqueo as MotivoBloqueo]}). Quita el bloqueo en Inventario.`
+        : t.mueve ? noSeMueve(t.numero, t.mueve, x)
         : x.tagId && (x.titularId !== titularId || t.accion === 'nueva' || deDespues.has(x.tagId) || !yaBloqueadas.has(x.tagId)) ? `La caja lo entregó a ${x.titular ?? 'otra persona'} después de la vista previa.`
           : !x.tagId && devueltos.has(t.numero) && devueltos.get(t.numero) === titularId ? DEVUELTO
-            : x.asignacion === 'cancelado' && t.accion !== 'conservado' && !t.reactiva && adminDe(t).estadoAdmin === 'activo' ? CANCELADO : null;
+            : x.asignacion === 'cancelado' && t.accion !== 'conservado' && !t.reactiva && adminDe(t).estadoAdmin === 'activo' ? CANCELADO
+              : x.tagId && t.reactiva && sinVuelta.has(x.tagId) ? textoNoReactivable(t.numero, sinVuelta.get(x.tagId) as NoReactivable) : null;
       return porque ? [{ numero: t.numero, motivo: porque }] : [];
     });
   }

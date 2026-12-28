@@ -119,7 +119,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
         return antes.estadoAdmin === 'sacado' ? `TAG ${numero}: cancelado (era SACADO)` : `TAG ${numero}: cancelado`; // spec 017: la migración fin-sacado
       case 'reactivar': return `TAG ${numero}: reactivado`; // spec 017, S-4
       // Spec 041: el número deja de ser de esta persona (o vuelve a ella, si se marcó por error).
-      case 'soltar_numero': return `TAG ${numero}: ${despues.causa === 'cobro' ? 'se usó otra vez al cobrar de nuevo' : despues.causa === 'bloqueado' ? `bloqueado (${despues.motivoBloqueo === 'danado' ? 'dañado' : texto(despues.motivoBloqueo)})` : 'devuelto'}`;
+      case 'soltar_numero': return `TAG ${numero}: ${despues.causa === 'cobro' ? 'se usó otra vez al cobrar de nuevo' : despues.causa === 'importacion' ? 'pasó a otra persona al importar' : despues.causa === 'bloqueado' ? `bloqueado (${despues.motivoBloqueo === 'danado' ? 'dañado' : texto(despues.motivoBloqueo)})` : 'devuelto'}`;
       case 'recuperar_numero': return `TAG ${numero}: no estaba devuelto, se corrigió`;
       // Spec 019: por TAG o por su casa (`despues.clave`, o `despues.unidadId` cuando lo espeja un cambio de casa).
       case 'suspender': return `TAG ${numero}: suspendido${porCasa(despues)}`;
