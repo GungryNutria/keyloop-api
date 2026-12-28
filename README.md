@@ -216,6 +216,7 @@ La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una 
 
 - **Solo código:** en Coolify, volver a desplegar la imagen anterior (`:<sha>` previo de GHCR). Si la versión nueva no migró nada, es todo.
 - **Con migración:** las migraciones de TypeORM tienen `down`, pero con datos de caja la vía segura es restaurar el respaldo tomado antes del despliegue (T-16) y desplegar la imagen anterior. No ejecutes `down` a mano sobre datos reales sin respaldo.
+- **De la 041 a la 045:** la imagen anterior trabaja sobre la base ya migrada; antes de volver a publicar hay que reparar: `scripts/regreso-041-045.md`.
 - **La migración falla al arrancar:** el contenedor sale con error y Coolify conserva la versión anterior; revisa los logs, corrige y vuelve a desplegar.
 
 ### Verificación local (T-14 (1))
