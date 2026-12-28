@@ -10,7 +10,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - `src/comun/` — config (validación de env), guards, sesión, `ErrorApi`, OpenAPI.
 - `src/migrar.ts`, `arranque.ts`, `sembrar-f1*.ts`, `openapi.ts` — CLIs compiladas a `dist/`.
 - `test/` — integración `*.e2e-spec.ts` contra Postgres real (`arnes.ts`, `global-setup.ts`).
-- `scripts/`, `perf/` — convertidor InnovAccess, generador de volumen y medición de rendimiento; `scripts/limpieza-privada.{sql,md}` borra a mano los datos operativos de una privada.
+- `scripts/`, `perf/` — convertidor InnovAccess, generador de volumen y medición de rendimiento; `scripts/limpieza-privada.{sql,md}` borra a mano los datos operativos de una privada; `scripts/regreso-041-045.{sql,md}`: volver a la versión anterior a la 041 y publicar otra vez.
 
 ## Commands
 - Install: `npm ci` con Node >=24 (copia `.env.example` a `.env` para `dev`).
