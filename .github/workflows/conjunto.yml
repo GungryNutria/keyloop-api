@@ -106,31 +106,49 @@ jobs:
         run: BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts despues "$RUNNER_TEMP"
       - name: Los minutos del despliegue, con la publicada sobre la base migrada
         run: npx ts-node --transpile-only prueba/conjunto.ts vieja
-      - name: El regreso, la imagen publicada vuelve a arrancar sobre la base migrada y usada
+      # Desde aquí se sigue scripts/regreso-041-045.md en orden: `guia` ejecuta los comandos de cada paso tal como están escritos.
+      - name: Guía, parte 1. Regresar
+        run: |
+          cat >> "$RUNNER_TEMP/ayudas.sh" <<'FIN'
+          guia() { echo "== Guía, $1"; node prueba/guia.mjs "$1" keyloop > "$RUNNER_TEMP/paso.sh"; docker exec -i kl-db bash < "$RUNNER_TEMP/paso.sh" | tee paso.txt; }
+          FIN
+          . "$RUNNER_TEMP/ayudas.sh"
+          docker stop nueva; docker rm -f vieja
+          guia 1.2; grep -q '(0 rows)' paso.txt
+          guia 1.3; grep -q 'RESPALDO RESTAURADO' paso.txt
+          docker cp kl-db:/tmp/antes-de-regresar.dump . ; test "$(sha256sum < antes-de-regresar.dump | cut -c1-64)" = "$(tail -1 paso.txt | cut -c1-64)"
+          api regreso 3300 kl-publicada vieja.env
+          docker logs regreso 2>&1 | grep "Sin migraciones pendientes"
+          BASE=http://localhost:3300 npx ts-node --transpile-only prueba/conjunto.ts regreso "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Qué pasaría al publicar otra vez sin reparar
+        if: success() || failure()
         run: |
           . "$RUNNER_TEMP/ayudas.sh"
-          docker rm -f vieja
-          api regreso 3300 kl-publicada vieja.env
-          docker logs regreso 2>&1 | grep -i "migraciones"
-          BASE=http://localhost:3300 npx ts-node --transpile-only prueba/conjunto.ts regreso "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Lo que deja el regreso al publicar otra vez
-        if: success() || failure()
-        run: BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts secuelas "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: La reparación después de un regreso
+          docker start nueva; listo 3200 nueva
+          BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts secuelas "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Guía, parte 2. Volver a publicar
         run: |
-          # Los pasos de scripts/regreso-041-045.md.
           . "$RUNNER_TEMP/ayudas.sh"
           docker stop nueva regreso
-          test "$(docker exec kl-db psql -U postgres -At keyloop -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")" = 0
-          docker exec kl-db sh -c 'pg_dump -U postgres -d keyloop -Fc -f /tmp/antes-reparar.dump && createdb -U postgres -T template0 -O keyloop_owner keyloop_respaldo && pg_restore -U postgres --exit-on-error -d keyloop_respaldo /tmp/antes-reparar.dump'
+          guia 2.1; grep -q '(0 rows)' paso.txt
+          guia 2.2; grep -q 'RESPALDO RESTAURADO' paso.txt
           docker cp scripts/regreso-041-045.sql kl-db:/tmp/regreso-041-045.sql
-          for bd in keyloop_respaldo keyloop; do docker exec kl-db psql -X -U postgres -d "$bd" -v lista=/tmp/vendidos-bloqueados.csv -f /tmp/regreso-041-045.sql; done
-          docker exec kl-db cat /tmp/vendidos-bloqueados.csv | tee lista.csv
-          grep -q '^Demo Norte,86000002,robado,' lista.csv
-          docker rm nueva
-          api nueva 3200 kl-conjunto nueva.env
-          docker logs nueva | grep "Sin migraciones pendientes"
+          guia 2.3; test "$(grep -c '^== LISTO' paso.txt)" = 2; grep '^Demo Norte,86000002,robado,' paso.txt
+          docker start nueva; listo 3200 nueva
+          docker logs --tail 400 nueva | grep "Sin migraciones pendientes"
           BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts reparado "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
+          guia 2.6; grep -qE '^ +0$' paso.txt
+      - name: Guía, si algo sale mal
+        run: |
+          . "$RUNNER_TEMP/ayudas.sh"
+          docker stop nueva
+          cuenta() { docker exec kl-db psql -U postgres -At "$1" -c "SELECT count(*) FROM bitacora WHERE accion = 'regreso'"; }
+          test "$(cuenta keyloop)" = 1
+          guia 'Si algo sale mal'; grep -q 'BASE RESTAURADA' paso.txt
+          test "$(cuenta keyloop)" = 0; test "$(cuenta keyloop_reemplazada)" = 1
+          docker start regreso; listo 3300 regreso
+          guia 2.7
+          docker exec kl-db sh -c '! ls /tmp/*.dump /tmp/*.csv /tmp/*.sql'
       - name: Registros
         if: always()
         run: for c in nueva regreso; do docker logs "$c" 2>&1 | grep -v "RouterExplorer\|RoutesResolver\|InstanceLoader" | tail -40; done
