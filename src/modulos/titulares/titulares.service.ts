@@ -200,9 +200,10 @@ export class TitularesService {
     throw new ErrorApi(422, 'ALTA_REQUIERE_COBRO', 'Un TAG que se cobra se da de alta junto con su primer cobro (ticket).');
   }
 
-  async verificarNumeros(numeros: string[]): Promise<void> {
+  /** 409 `TAG_DUPLICADO` si alguien tiene el número (también cancelado). `salvo` (spec 041): TAGs que el cobro va a reutilizar. */
+  async verificarNumeros(numeros: string[], salvo: ReadonlySet<string> = new Set()): Promise<void> {
     if (numeros.length === 0) return;
-    const existente = await this.m.findOne(Tag, { where: { privadaId: this.privadaId, numero: In(numeros) } });
+    const existente = (await this.m.find(Tag, { where: { privadaId: this.privadaId, numero: In(numeros), asignacionActual: true } })).find((t) => !salvo.has(t.id));
     if (existente) {
       const t = await this.m.findOneBy(Titular, { id: existente.titularId });
       throw new ErrorApi(409, 'TAG_DUPLICADO', `El TAG ${existente.numero} ya existe y es de ${t?.nombre ?? 'otro titular'}.`, {
@@ -286,14 +287,14 @@ export class TitularesService {
 
   /** Validaciones del alta sin escribir nada (vista previa del cobro). */
   /** `exigirNumeros=false` (vista previa): un número vacío o mal formado no es error; los bien formados se validan igual. */
-  async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[], titularId?: string, exigirNumeros = true): Promise<void> {
+  async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[], titularId?: string, exigirNumeros = true, reutiliza: ReadonlySet<string> = new Set()): Promise<void> {
     const campos = [
       ...(titular ? this.validar(titular, true, titular.tipo) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', !titular, exigirNumeros),
       ...(titularId ? await this.validarVehiculoIds(titularId, tags) : []),
     ];
     if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
-    await this.verificarNumeros(tags.map((x) => x.numero).filter((n) => exigirNumeros || NUMERO_TAG.test(n ?? '')));
+    await this.verificarNumeros(tags.map((x) => x.numero).filter((n) => exigirNumeros || NUMERO_TAG.test(n ?? '')), reutiliza);
   }
 
   private async insertarTag(titularId: string, unidadId: string | null, numero: string, vehiculoId: string | null, sinCobro: boolean): Promise<string> {
@@ -346,7 +347,7 @@ export class TitularesService {
     const [unidad, vehiculos, tags, tickets, fiscales] = await Promise.all([
       t.unidadId ? this.m.findOneBy(Unidad, { id: t.unidadId }) : null,
       this.m.find(Vehiculo, { where: { titularId: id }, order: { placas: 'ASC', creadoEn: 'ASC' } }),
-      this.m.find(Tag, { where: { titularId: id }, order: { numero: 'ASC' } }),
+      this.m.find(Tag, { where: { titularId: id, asignacionActual: true }, order: { numero: 'ASC' } }),
       this.m.find(Ticket, { where: { titularId: id }, order: { creadoEn: 'DESC' }, take: 20 }),
       this.m.find(DatosFiscales, { where: { titularId: id, activo: true } }),
     ]);
@@ -798,11 +799,11 @@ export class TitularesService {
     const casa = await this.casaParaEspejo(titular.tipo, titular.estado, titular.unidadId);
     const tag = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
     const rechazo = rechazoReactivar({
-      motivo, estadoAdmin: tag.estadoAdmin, titularEnBaja: titular.estado === 'baja',
+      motivo, estadoAdmin: tag.estadoAdmin, titularEnBaja: titular.estado === 'baja', reasignado: !tag.asignacionActual,
       repuesto: await this.m.existsBy(Tag, { privadaId: this.privadaId, reponeATagId: id }), anulado: (await altasAnuladas(this.m, [tag])).has(id),
     });
     if (rechazo) {
-      const detalles = rechazo.codigo === 'TRANSICION_INVALIDA' ? { detalles: { estadoAdmin: tag.estadoAdmin, accion: 'reactivar' } } : {};
+      const detalles = rechazo.codigo === 'TRANSICION_INVALIDA' ? { detalles: { estadoAdmin: tag.estadoAdmin, accion: 'reactivar' } } : rechazo.codigo === 'TAG_REASIGNADO' ? { detalles: { tagId: id, numero: tag.numero } } : {};
       throw new ErrorApi(rechazo.estado, rechazo.codigo, rechazo.mensaje, detalles);
     }
     const texto = (motivo as string).trim();

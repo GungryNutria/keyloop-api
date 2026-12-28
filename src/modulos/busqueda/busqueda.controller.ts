@@ -61,7 +61,7 @@ export class BusquedaService {
       const completo = digitos.length === 8;
       const filas: { id: string; numero: string; titular_id: string }[] = await m.query(
         `SELECT g.id, g.numero, g.titular_id FROM tags g JOIN titulares t ON t.id = g.titular_id
-         WHERE g.privada_id = $1 AND ${completo ? 'g.numero = $2' : 'g.numero_rev LIKE $2'} ${visible} AND ($4::uuid[] IS NULL OR g.titular_id = ANY ($4)) ORDER BY g.numero LIMIT ${MAXIMO}`,
+         WHERE g.privada_id = $1 AND g.asignacion_actual AND ${completo ? 'g.numero = $2' : 'g.numero_rev LIKE $2'} ${visible} AND ($4::uuid[] IS NULL OR g.titular_id = ANY ($4)) ORDER BY g.numero LIMIT ${MAXIMO}`,
         [p, completo ? digitos : `${[...digitos].reverse().join('')}%`, incluirBajas, conEstado],
       );
       for (const f of filas) agregar({ tipo: 'tag', id: f.id, titulo: `TAG ${f.numero}`, coincide: 'TAG', exacta: completo, score: completo ? 100 : 60, titularId: f.titular_id });

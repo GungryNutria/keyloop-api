@@ -22,7 +22,7 @@ async function detalle(filas: object[]) {
     findOneByOrFail: async (e: unknown) => (e === Titular ? { id: 'ti1', nombre: 'Titular' } : e === Privada ? { zonaHoraria: 'America/Monterrey', mesesGracia: 1, diasAviso: 7, diaInicioPeriodo: 1, diasParaPagar: 0 } : null),
     find: async (e: unknown) => (e === TicketRenglon ? filas : []),
   };
-  const contexto = { manager: () => m, privadaActiva: () => 'p1', sesionOpcional: () => null };
+  const contexto = { manager: () => m, privadaActiva: () => 'p1', sesionOpcional: () => undefined };
   const config = { keyloopHoy: '2026-12-05' } as unknown as Config;
   const d = await new TicketsService(contexto as unknown as ContextoSolicitud, config).detalle('t1');
   return d.renglones.map((r) => [r.tipo, r.cantidad, r.importeCentavos, r.cantidadRegalo]);

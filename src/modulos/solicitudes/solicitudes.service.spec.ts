@@ -6,8 +6,8 @@ import type { BitacoraService } from '../bitacora/bitacora.service';
 import { SolicitudesService } from './solicitudes.service';
 
 const SESION = { usuarioId: 'u-super', rol: 'supervisor', empresaId: 'e', privadas: ['p1'], privadaActivaId: 'p1' };
-const TICKET = { id: 'tk1', folio: '1042', estado: 'vigente', titularId: 't1', cajeroId: null } as unknown as Ticket;
-const SOL = { id: 'sol1', ticketId: 'tk1', solicitadaPor: 'u-caja', motivo: 'Pagó dos veces' } as unknown as Solicitud;
+const TICKET = { id: 'tk1', folio: '1042', estado: 'vigente', titularId: 't1', cajeroId: null, metodo: 'en_linea' } as unknown as Ticket;
+const SOL = { id: 'sol1', ticketId: 'tk1', solicitadaPor: 'u-caja', motivo: 'Pagó dos veces', devolucionCentavos: null } as unknown as Solicitud;
 
 /**
  * Spec 020 F2, T-4 (Q4; mutante 2 del tester sobre el PR #95): anular un ticket «En línea» pasa su pago a `por_reembolsar`

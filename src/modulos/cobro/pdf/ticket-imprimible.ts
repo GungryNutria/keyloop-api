@@ -24,6 +24,10 @@ export interface TicketImprimible {
   /** PNG: en color para `carta`, monocromo para `80mm`; nulo si no hay logo (entonces va "InnovAccess" en texto). */
   logo: Buffer | null;
   folio: number | null;
+  /** Spec 040 (B3): folio del ticket anulado al que sustituye; `null` = sin ese renglón. */
+  sustituyeFolio: number | null;
+  /** Spec 043: folio del ticket que sustituye a este anulado; `null` = sin ese renglón. */
+  sustituidoPorFolio: number | null;
   fecha: string;
   /** Momento del cobro: fija las fechas del PDF para que reimprimir dé exactamente el mismo archivo. */
   creadoEn: Date;
@@ -45,6 +49,8 @@ export interface TicketImprimible {
   ciclo: CampoTicket[];
   importes: CampoTicket[];
   total: string;
+  /** Spec 043: renglones bajo el Total: el saldo usado y lo pagado o devuelto (ticket nuevo), o lo devuelto y a cuál pasó lo demás (anulado). Vacío en los demás. */
+  bajoTotal: (CampoTicket & { negrita: boolean })[];
   /**
    * Spec 025: «Cargo por servicio en línea» y «Total pagado» bajo el Total, solo si el ticket lleva cargo por servicio (pago SPEI). El
    * cargo no es un importe del ticket: el Total sigue siendo el de las cuotas.
@@ -105,6 +111,13 @@ export const nombreMetodo = (m: string): string => NOMBRE_METODO[m] ?? m;
 
 const indice = (mes: string): number => Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 1;
 
+/** Spec 043: dinero devuelto, como se imprime («Devuelto en efectivo»). */
+export interface DevolucionImpresa {
+  montoCentavos: number;
+  metodo: 'efectivo' | 'transferencia';
+}
+const etiquetaDevuelto = (d: DevolucionImpresa): string => (d.metodo === 'efectivo' ? 'Devuelto en efectivo' : 'Devuelto por transferencia');
+
 /** Entrada de `armarTicket`: lo que el servicio leyó de la base, sin formato. */
 export interface EntradaTicket {
   formato: FormatoTicket;
@@ -135,6 +148,14 @@ export interface EntradaTicket {
   /** Spec 025: `tickets.cargo_servicio_centavos` (0 o ausente: sin cargo). */
   cargoServicioCentavos?: number;
   observaciones: string | null;
+  /** Spec 040 (B3): el folio del ticket anulado al que sustituye este; se imprime bajo el Folio. */
+  sustituyeFolio?: number | null;
+  /** Spec 043: el cobro que usó el saldo del ticket `sustituyeFolio`: el saldo completo, lo que se cobró y lo que sobró. */
+  saldo?: { centavos: number; cobradoCentavos: number; sobrante: DevolucionImpresa | null } | null;
+  /** Spec 043: un anulado que conserva su cobro: lo que se devolvió al anularlo y lo que pasó al ticket que lo sustituye. */
+  sustituidoPorFolio?: number | null;
+  devuelto?: DevolucionImpresa | null;
+  pasoAlNuevoCentavos?: number;
   /** Spec 036: lo que el ticket reactivó con adeudo anterior a la suspensión (`etiqueta`: número del TAG o clave de la casa); se imprime como una línea de observaciones. */
   adeudosPrevios?: { etiqueta: string; desde: string; hasta: string }[];
   cajero: string | null;
@@ -265,6 +286,18 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     importe(`IVA ${e.ivaBp / 100}%`, e.ivaCentavos);
   }
 
+  // Spec 043: bajo el Total. Un cobro cubierto por completo con el saldo no lleva método de pago.
+  const saldo = e.saldo && e.saldo.centavos > 0 ? e.saldo : null;
+  const bajoTotal: TicketImprimible['bajoTotal'] = [];
+  const bajo = (etiqueta: string, valor: string, negrita = true) => bajoTotal.push({ etiqueta, valor, negrita });
+  if (saldo) {
+    bajo(`Saldo del ticket ${e.sustituyeFolio}`, `-${pesos(saldo.centavos)}`, false);
+    if (saldo.cobradoCentavos > 0) bajo('Pagado', pesos(saldo.cobradoCentavos));
+    if (saldo.sobrante) bajo(etiquetaDevuelto(saldo.sobrante), pesos(saldo.sobrante.montoCentavos));
+  }
+  if (e.devuelto) bajo(etiquetaDevuelto(e.devuelto), pesos(e.devuelto.montoCentavos));
+  if (e.sustituidoPorFolio && e.pasoAlNuevoCentavos) bajo(`Pasó al ticket ${e.sustituidoPorFolio}`, pesos(e.pasoAlNuevoCentavos));
+
   // Spec 036: «Incluye sep 2026, adeudo anterior a la suspensión.» (con varios TAGs o la casa, cada línea lleva a quién corresponde).
   const adeudos = e.adeudosPrevios ?? [];
   const observaciones = [
@@ -278,11 +311,14 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     privada: e.privada,
     logo: e.logo,
     folio: e.folio,
+    sustituyeFolio: e.sustituyeFolio ?? null,
+    sustituidoPorFolio: e.sustituidoPorFolio ?? null,
+    bajoTotal,
     fecha: e.fecha,
     creadoEn: e.creadoEn,
     anulado: !!e.anulado,
     datos,
-    metodo: `${nombreMetodo(e.metodo)}${e.referencia ? ` · ref. ${e.referencia}` : ''}`,
+    metodo: saldo && saldo.cobradoCentavos === 0 ? 'Saldo a favor' : `${nombreMetodo(e.metodo)}${e.referencia ? ` · ref. ${e.referencia}` : ''}`,
     numeroDeTags: tags.length,
     anualidad: esResidente ? anuales.length > 0 : null,
     periodo,

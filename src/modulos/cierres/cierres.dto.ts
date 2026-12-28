@@ -94,7 +94,10 @@ export class CierreDto {
 }
 
 export class MovimientoPosteriorDto {
-  /** `ticket_anulado`, `ticket_cobrado` (cobrado después del cierre) o `gasto_cancelado`. */
+  /**
+   * `ticket_anulado` (desde la spec 043, solo un pago en línea o uno anulado de antes: los demás no cambian el día cerrado), `ticket_cobrado`
+   * (cobrado después del cierre) o `gasto_cancelado`.
+   */
   tipo!: 'ticket_anulado' | 'ticket_cobrado' | 'gasto_cancelado';
   folio!: number | null;
   /** Método del ticket; nulo en `gasto_cancelado` (todo gasto es en efectivo). `en_linea` (spec 020 F2): un pago en línea, efecto 0. */
@@ -108,23 +111,59 @@ export class MovimientoPosteriorDto {
   efectoCentavos!: number;
 }
 
-/** Spec 019: un reembolso del día, registrado al aprobar una solicitud de suspensión (no se captura en el corte). */
+/**
+ * Una devolución del día (no se captura en el corte): el reembolso al aprobar una suspensión (spec 019), lo que se devolvió al anular un ticket
+ * o el sobrante al cobrar el que lo sustituye (spec 043).
+ */
 export class ReembolsoDelDiaDto {
   id!: string;
+  tipo!: 'suspension' | 'anulacion' | 'sobrante';
   /** Instante en que se aprobó (ISO 8601). */
   en!: string;
   /** Hora local de la privada (HH:mm). */
   hora!: string;
-  /** "Suspensión del TAG 10000001" o "Suspensión de la casa NOR-A-101". */
+  /** "Suspensión del TAG 10000001", "Suspensión de la casa NOR-A-101", "Anulación del ticket 120" o "Sobrante del ticket 120, al cobrar el 121". */
   concepto!: string;
-  /** El titular del TAG; nulo en una casa. */
+  /** El titular del TAG o del ticket; nulo en una casa. */
   titularNombre!: string | null;
+  /** Quien aprobó; en un `sobrante`, el cajero que lo entregó al cobrar (no lleva autorización). */
   autorizoPor!: PersonaDto;
   /** Solo el efectivo resta del esperado en caja. */
   metodo!: 'efectivo' | 'transferencia';
   montoCentavos!: number;
-  /** Folios de los tickets de donde sale el reembolso. */
+  /** Folios de los tickets de donde sale el dinero; en una anulación o un sobrante, el del anulado. */
   ticketFolios!: number[];
+  /** Spec 043: día en que se cobró el ticket anulado (AAAA-MM-DD); nulo en una suspensión. */
+  ticketFecha!: string | null;
+}
+
+/** Spec 043: un ticket del día que usó el saldo del anulado al que sustituye; cuenta solo lo que entró. */
+export class TicketConSaldoDto {
+  folio!: number;
+  metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea';
+  /** Lo que entró ese día: `totalCentavos` − `saldoCentavos`. Puede ser 0. */
+  entroCentavos!: number;
+  totalCentavos!: number;
+  saldoCentavos!: number;
+  sustituyeFolio!: number;
+}
+
+/**
+ * Spec 043: dinero de un ticket anulado que se quedó en la caja. Sale el día en que se usó o se perdió (48 horas después de autorizar la
+ * anulación) y no se suma: ya contó en el corte del día en que se cobró.
+ */
+export class DineroRetenidoDto {
+  folio!: number;
+  /** AAAA-MM-DD. */
+  cobradoEl!: string;
+  cobradoCentavos!: number;
+  /** Lo devuelto al anular más el sobrante al cobrar de nuevo. */
+  devueltoCentavos!: number;
+  /** `cobradoCentavos` − `devueltoCentavos`; siempre más de 0. */
+  quedoCentavos!: number;
+  /** `usado`: en el ticket `folioNuevo`; `perdido`: nadie lo usó a tiempo. */
+  destino!: 'usado' | 'perdido';
+  folioNuevo!: number | null;
 }
 
 export class AjustePendienteDto {
@@ -151,17 +190,21 @@ export class CierreDiaDto {
   saldoInicial!: SaldoInicialDto | null;
   efectivoCobradoCentavos!: number;
   gastosEfectivoCentavos!: number;
-  /** Spec 019: reembolsos en efectivo del día (del cierre si está cerrado). */
+  /** Reembolsos (spec 019) y devoluciones de tickets anulados (spec 043) en efectivo del día (del cierre si está cerrado). */
   reembolsosEfectivoCentavos!: number;
-  /** Spec 019: todos los reembolsos del día (efectivo y transferencia), por hora. */
+  /** Todo el dinero que salió en el día (efectivo y transferencia), por hora: reembolsos (spec 019) y devoluciones de tickets anulados (spec 043). */
   reembolsos!: ReembolsoDelDiaDto[];
   /**
    * Saldo inicial + efectivo − gastos − reembolsos en efectivo; nulo si no hay saldo inicial. Es el que se manda como `esperadoCentavos`
    * al cerrar.
    */
   esperadoCentavos!: number | null;
-  /** Tickets vigentes en efectivo del día (del snapshot si está cerrado). */
+  /** Tickets del día que cobraron algo en efectivo (del snapshot si está cerrado); también los anulados que conservan su cobro (spec 043). */
   ticketsEfectivo!: number;
+  /** Spec 043: los que usaron el saldo de un ticket anulado y cuentan solo lo que entró; vacío si no hay. */
+  ticketsConSaldo!: TicketConSaldoDto[];
+  /** Spec 043: informativo, no entra en ninguna suma; vacío si no hay. */
+  dineroRetenido!: DineroRetenidoDto[];
   gastosRegistrados!: number;
   /** Gastos del día cancelados (en un día cerrado, sin los que salen como movimiento posterior). */
   gastosCancelados!: number;
