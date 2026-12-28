@@ -59,7 +59,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     expect(r.titularesQueCambian).toEqual({
       total: 1, otraPersona: 1,
       lista: [{
-        titularId: e.ids.titulares.ana, fila: 2, reconocidoPor: 'tag', tag: '10000003', tagAjeno: null, otraPersona: true, enBaja: false, campos: ['nombre', 'celular', 'razonSocial', 'claveExterna'], otrosDatos: [],
+        titularId: e.ids.titulares.ana, fila: 2, reconocidoPor: 'tag', tag: '10000003', tagAjeno: null, otraPersona: true, enBaja: false, campos: ['nombre', 'celular', 'razonSocial', 'claveExterna'], otrosDatos: [], conserva: [],
         antes: { nombre: 'Ana Prueba', celular: '8710000091', razonSocial: null, claveExterna: null, ...igual }, despues: { nombre: 'Importada Nueve', celular: '8710000999', razonSocial: 'Razón Nueve SA', claveExterna: 'X-9', ...igual },
       }],
     });
@@ -105,6 +105,19 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     expect(cambiadas.sort()).toEqual(anunciadas.sort());
   });
 
+  it('si tiene datos de facturación, la advertencia dice que los conserva, y se quedan con ella al confirmar', async () => {
+    await db.query("INSERT INTO datos_fiscales (empresa_id, privada_id, titular_id, rfc, razon_social, regimen, cp, uso_cfdi, correo) SELECT empresa_id, privada_id, id, 'XAXX010101000', 'Ana Prueba', '612', '27000', 'G03', 'ana@ejemplo.test' FROM titulares WHERE id = $1", [e.ids.titulares.ana]);
+    const r = await previa([['X-9', 'residente', 'Importada Nueve', '', ...casa]], [['10000003', 'X-9']]);
+    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve y conserva los datos de facturación de Ana Prueba.']);
+    expect(r.titularesQueCambian.lista[0].conserva).toEqual(['datosFacturacion']);
+    expect(JSON.stringify(r)).not.toMatch(/XAXX010101000|ana@ejemplo/);
+    await e.api('admin.demo').post(`${V}/importaciones/${r.id}/confirmar`);
+    expect((await db.query('SELECT rfc FROM datos_fiscales WHERE titular_id = $1 AND activo', [e.ids.titulares.ana])).rows).toEqual([{ rfc: 'XAXX010101000' }]);
+    // Un juego que ya no se usa no cuenta.
+    await db.query('UPDATE datos_fiscales SET activo = false WHERE titular_id = $1', [e.ids.titulares.ana]);
+    expect((await previa([['X-9', 'residente', 'Ana Prueba', '', ...casa]], [['10000003', 'X-9']])).titularesQueCambian.lista[0].conserva).toEqual([]);
+  });
+
   it('una clave conocida con otro nombre y un TAG de otra persona: el TAG no se mueve, y se avisa que a la de la clave le cambiará el nombre', async () => {
     const jose = e.ids.titulares.jose;
     await db.query("UPDATE titulares SET clave_externa = 'J-1', nombre = 'José Muestra' WHERE id = $1", [jose]);
@@ -141,7 +154,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     const antes = { nombre: 'Ana Prueba', celular: '8710000091', razonSocial: 'Ana SA', claveExterna: 'A-1', casa: casaDeAna, correo: null, tenencia: 'propietario' };
     expect(r.titularesQueCambian).toEqual({
       total: 1, otraPersona: 0,
-      lista: [{ titularId: e.ids.titulares.ana, fila: 2, reconocidoPor: 'clave', tag: null, tagAjeno: null, otraPersona: false, enBaja: false, campos: ['nombre'], otrosDatos: [], antes, despues: { ...antes, nombre: 'Ana Prueba Gómez' } }],
+      lista: [{ titularId: e.ids.titulares.ana, fila: 2, reconocidoPor: 'clave', tag: null, tagAjeno: null, otraPersona: false, enBaja: false, campos: ['nombre'], otrosDatos: [], conserva: [], antes, despues: { ...antes, nombre: 'Ana Prueba Gómez' } }],
     });
   });
 

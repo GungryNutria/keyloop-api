@@ -11619,6 +11619,15 @@
       "TitularQueCambiaDto": {
         "type": "object",
         "properties": {
+          "conserva": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "datosFacturacion"
+              ]
+            }
+          },
           "titularId": {
             "type": "string"
           },
@@ -11684,6 +11693,7 @@
           }
         },
         "required": [
+          "conserva",
           "titularId",
           "fila",
           "reconocidoPor",
