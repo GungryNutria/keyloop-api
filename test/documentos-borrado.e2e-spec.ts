@@ -119,8 +119,8 @@ describe('borrado programado de documentos (spec 045, G6)', () => {
   it('cinco archivos que siempre fallan no impiden llegar a los demás en las siguientes corridas, ni a los de otra privada', async () => {
     const malos: string[] = [];
     for (let i = 0; i < 5; i++) malos.push(await documento('eliminado', 40));
-    // Los malos van primero, sea cual sea su id.
-    await db.query("UPDATE documentos_titular SET actualizado_en = now() - interval '40 days'");
+    // Los malos van primero, por id y por fecha.
+    await db.query("UPDATE documentos_titular SET actualizado_en = now() - interval '40 days', id = ('00000000-0000-4000-8000-' || lpad(split_part(split_part(clave, '/', 2), '.', 1), 12, '0'))::uuid");
     const buenos = [await documento('eliminado', 31), await documento('eliminado', 31)];
     const sur = await documento('eliminado', 31, { privada: 'sur' });
     const original = almacen.borrar.bind(almacen);
