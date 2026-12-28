@@ -79,6 +79,15 @@ export class FirmaPendienteDto {
   impreso!: ImpresionFirmaDto | null;
 }
 
+/** El código vivo para firmar en el celular (G5). */
+export class EnlaceFirmaDto {
+  id!: string;
+  venceEn!: string;
+  /** Cuándo se abrió por primera vez en un celular; nulo si todavía no. */
+  abiertoEn!: string | null;
+  por!: PersonaDocumentoDto;
+}
+
 export class DocumentosTitularDto {
   /** Falso mientras el almacén no esté configurado: lo demás va vacío y no se muestra nada. */
   habilitado!: boolean;
@@ -93,6 +102,8 @@ export class DocumentosTitularDto {
   /** De la más reciente a la más antigua; una versión nueva no quita la que ya firmó. */
   firmas!: FirmaTitularDto[];
   firmasPendientes!: FirmaPendienteDto[];
+  /** Nulo si no hay o ya venció. Mientras la caja espera, basta consultar esta lista cada 3 a 5 segundos. */
+  enlaceFirma!: EnlaceFirmaDto | null;
 }
 
 /** Spec 045 (G6): el borrado diario de lo que ya no se usa. */

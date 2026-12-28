@@ -258,7 +258,7 @@ describe('firma en el celular (spec 045, G5)', () => {
     await e.api('admin.demo').patch(`${V}/configuracion`, { casetaResidentes: 'Caseta Poniente' });
     expect(await cambio()).toEqual(aviso);
     await e.api('admin.demo').patch(`${V}/configuracion`, DATOS);
-    await db.query('UPDATE titulares SET unidad_id = NULL, tipo = $2 WHERE id = $1', [e.ids.titulares[t], 'proveedor']);
+    await db.query('UPDATE titulares SET unidad_id = NULL, tenencia = NULL, tipo = $2 WHERE id = $1', [e.ids.titulares[t], 'proveedor']);
     const p = await leer(token, 'reglamento');
     await db.query("UPDATE titulares SET nombre = 'Otra Persona' WHERE id = $1", [e.ids.titulares[t]]);
     const r = await firmar(token, p, 'reglamento');

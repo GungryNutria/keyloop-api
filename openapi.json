@@ -5568,6 +5568,129 @@
           "Firmas"
         ]
       }
+    },
+    "/api/v1/titulares/{id}/enlaces-firma": {
+      "post": {
+        "operationId": "EnlacesFirmaController_crear_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnlaceCreadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EnlacesFirma"
+        ]
+      }
+    },
+    "/api/v1/firma/abrir": {
+      "post": {
+        "operationId": "FirmaCelularController_abrir_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbrirEnCelularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirmaCelularDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FirmaCelular"
+        ]
+      }
+    },
+    "/api/v1/firma/texto": {
+      "post": {
+        "operationId": "FirmaCelularController_texto_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeerEnCelularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextoFirmaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FirmaCelular"
+        ]
+      }
+    },
+    "/api/v1/firma/firmar": {
+      "post": {
+        "operationId": "FirmaCelularController_firmar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirmarEnCelularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirmaCelularDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FirmaCelular"
+        ]
+      }
     }
   },
   "info": {
@@ -17364,6 +17487,30 @@
           "impreso"
         ]
       },
+      "EnlaceFirmaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "abiertoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "por": {
+            "$ref": "#/components/schemas/PersonaDocumentoDto"
+          }
+        },
+        "required": [
+          "id",
+          "venceEn",
+          "abiertoEn",
+          "por"
+        ]
+      },
       "DocumentosTitularDto": {
         "type": "object",
         "properties": {
@@ -17420,6 +17567,15 @@
             "items": {
               "$ref": "#/components/schemas/FirmaPendienteDto"
             }
+          },
+          "enlaceFirma": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnlaceFirmaDto"
+              }
+            ]
           }
         },
         "required": [
@@ -17429,7 +17585,8 @@
           "faltan",
           "documentos",
           "firmas",
-          "firmasPendientes"
+          "firmasPendientes",
+          "enlaceFirma"
         ]
       },
       "SubirDocumentoDto": {
@@ -17497,11 +17654,11 @@
         "type": "object",
         "properties": {
           "clase": {
-            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ]
+            ],
+            "type": "string"
           },
           "titulo": {
             "type": "string"
@@ -17614,6 +17771,168 @@
             "format": "uuid"
           }
         }
+      },
+      "DocumentoPorFirmarDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          },
+          "titulo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clase",
+          "titulo"
+        ]
+      },
+      "EnlaceCreadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "documentos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentoPorFirmarDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "token",
+          "venceEn",
+          "documentos"
+        ]
+      },
+      "AbrirEnCelularDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "DocumentoCelularDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ],
+            "type": "string"
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "borrador": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "clase",
+          "titulo",
+          "borrador"
+        ]
+      },
+      "FirmaCelularDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "privada": {
+            "type": "string"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "documentos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentoCelularDto"
+            }
+          }
+        },
+        "required": [
+          "nombre",
+          "privada",
+          "venceEn",
+          "documentos"
+        ]
+      },
+      "LeerEnCelularDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          }
+        },
+        "required": [
+          "token",
+          "clase"
+        ]
+      },
+      "FirmarEnCelularDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "huella": {
+            "type": "string"
+          },
+          "leidoCompleto": {
+            "type": "boolean"
+          },
+          "trazo": {
+            "$ref": "#/components/schemas/TrazoDto"
+          },
+          "token": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "clase",
+          "version",
+          "huella",
+          "leidoCompleto",
+          "trazo",
+          "token"
+        ]
       }
     }
   }
