@@ -29,12 +29,13 @@ const SIN_TEXTO = { nombre: '', fecha: '', domicilio: '', atendio: '' };
     const { data, info } = await sharp(readFileSync(join(carpeta, 'x.png'))).greyscale().raw().toBuffer({ resolveWithObject: true });
     let [x0, y0, x1, y1] = [info.width, info.height, -1, -1];
     for (let y = 0; y < info.height; y++) for (let x = 0; x < info.width; x++) if (data[(y * info.width + x) * info.channels] < 128) [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
-    return { data, info, tinta: { x0, y0, x1, y1 } };
+    // Las orillas de la tinta: la derecha y la de abajo terminan después de su último píxel.
+    return { data, info, tinta: { x0, y0, x1: x1 + 1, y1: y1 + 1 } };
   };
   /** La tinta recortada y llevada a 60 × 30: dice si quedó derecha y sin espejo. */
   const dibujo = ({ data, info, tinta }: Awaited<ReturnType<typeof ver>>) =>
     sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
-      .extract({ left: tinta.x0, top: tinta.y0, width: tinta.x1 - tinta.x0 + 1, height: tinta.y1 - tinta.y0 + 1 }).resize(60, 30, { fit: 'fill' }).greyscale().raw().toBuffer();
+      .extract({ left: tinta.x0, top: tinta.y0, width: tinta.x1 - tinta.x0, height: tinta.y1 - tinta.y0 }).resize(60, 30, { fit: 'fill' }).greyscale().raw().toBuffer();
 
   it.each(casos)('%s %s a %i grados', async (tamano, recorte, giro) => {
     const hoja = await hojaGirada(TAMANOS[tamano], giro, recorte === 'con recorte');
