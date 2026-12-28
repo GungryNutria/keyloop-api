@@ -1,27 +1,31 @@
 import { Injectable } from '@nestjs/common';
 import { ErrorApi } from '../../comun/error-api';
 import {
-  type AccionInventario, ACCIONES_INVENTARIO, disponibilidad, type EstadoInventario, type EstadoVisible, estadoVisible, mensajeNoDisponible, type MotivoBloqueo, siguienteNumero, transicionInventario, ultimoDelBloque,
+  type AccionInventario, ACCIONES_INVENTARIO, comoNumero, disponibilidad, type EstadoInventario, type EstadoVisible, estadoVisible, mensajeNoDisponible, type MotivoBloqueo, planearBase, siguienteNumero, SIGUIENTES_POR_OMISION,
+  TOPE_BASE, transicionInventario, ultimoDelBloque,
 } from '../../core/inventario';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { bloquearNumeros, cambiarNumero, candadoInventario, rangoEnInventario, registrarBloque, situacionDe, soltarAsignacion } from '../../db/inventario';
+import {
+  bloquearNumeros, GENERADO_SIN_USAR, cambiarNumero, candadoBase, candadoInventario, numerosDeOtras, numerosDePrivada, rangoEnInventario, registrarBase, registrarBloque, situacionDe, soltarAsignacion,
+} from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { tagsReutilizables } from '../cobro/tags-reutilizables';
 import type {
-  AsignacionDto, BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaInventarioDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto, TagInventarioDto,
-  VistaPreviaBloqueDto,
+  AsignacionDto, BaseDto, BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaInventarioDto, CrearBaseDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto, TagInventarioDto,
+  VistaPreviaBaseDto, VistaPreviaBloqueDto,
 } from './inventario.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
-const SIN_NUEVOS = () => new ErrorApi(422, 'BLOQUE_SIN_NUEVOS', 'Esos TAGs ya están registrados.');
+const SIN_NUEVOS = () => new ErrorApi(422, 'BLOQUE_SIN_NUEVOS', 'Esos TAGs ya están registrados. No hace falta agregarlos.');
 const MUESTRA = 10;
 const BLOQUES = 50;
 
 /** El estado que se ve, en SQL: la misma regla que `core/inventario#disponibilidad` para una fila del inventario. */
 const VISIBLE = "CASE WHEN g.id IS NOT NULL THEN CASE WHEN g.estado_admin = 'cancelado' THEN 'no_devuelto' ELSE 'en_uso' END WHEN i.estado = 'entregado' THEN 'no_devuelto' ELSE i.estado END";
 const DESDE_INVENTARIO = 'FROM inventario_tags i LEFT JOIN tags g ON g.privada_id = i.privada_id AND g.numero = i.numero AND g.asignacion_actual LEFT JOIN titulares t ON t.id = g.titular_id';
-const COLUMNAS = `i.id, i.numero, ${VISIBLE} AS estado, i.motivo_bloqueo AS motivo, i.estado_desde, g.titular_id, t.nombre,
+const COLUMNAS = `i.id, i.numero, ${VISIBLE} AS estado, i.motivo_bloqueo AS motivo, i.origen, i.estado_desde, g.titular_id, t.nombre,
+  CASE WHEN ${GENERADO_SIN_USAR('i')} THEN (SELECT b.creado_en FROM inventario_bloques b WHERE b.id = i.bloque_id) END AS generado_en,
   CASE WHEN g.id IS NULL THEN i.estado_desde WHEN g.estado_admin = 'cancelado' THEN coalesce(g.baja_en, g.actualizado_en) ELSE g.creado_en END AS desde`;
 /** Un libre que nunca se ha entregado: lo que quita «Deshacer». */
 const POR_QUITAR = "i.estado = 'libre' AND NOT EXISTS (SELECT 1 FROM tags g WHERE g.privada_id = i.privada_id AND g.numero = i.numero)";
@@ -31,6 +35,8 @@ interface FilaInventario {
   numero: string;
   estado: EstadoVisible;
   motivo: MotivoBloqueo | null;
+  origen: TagInventarioDto['origen'];
+  generado_en: Date | null;
   estado_desde: Date;
   titular_id: string | null;
   nombre: string | null;
@@ -38,6 +44,7 @@ interface FilaInventario {
 }
 const dto = (f: FilaInventario): TagInventarioDto => ({
   numero: f.numero, estado: f.estado, motivoBloqueo: f.motivo, persona: f.titular_id ? { titularId: f.titular_id, nombre: f.nombre ?? '' } : null, desde: f.desde.toISOString(),
+  origen: f.origen, generadoEn: f.generado_en?.toISOString() ?? null,
 });
 
 /** Inventario de TAGs (spec 041, I3): qué plásticos hay, quién los ha tenido y el alta por bloque. */
@@ -171,36 +178,91 @@ export class InventarioService {
 
   async vistaPreviaBloque(d: BloqueDto): Promise<VistaPreviaBloqueDto> {
     const ultimo = this.rango(d);
-    const { registrados, enUsoSinRegistrar } = await rangoEnInventario(this.m, this.privadaId, d.primero, ultimo);
+    const { registrados, generados, enUsoSinRegistrar } = await rangoEnInventario(this.m, this.privadaId, d.primero, ultimo);
     if (registrados.length === d.cantidad) throw SIN_NUEVOS();
     return {
-      primero: d.primero, ultimo, cantidad: d.cantidad, nuevos: d.cantidad - registrados.length - enUsoSinRegistrar.length, enUsoSinRegistrar: enUsoSinRegistrar.length,
+      primero: d.primero, ultimo, cantidad: d.cantidad, nuevos: d.cantidad - registrados.length - generados.length - enUsoSinRegistrar.length, generados: generados.length, enUsoSinRegistrar: enUsoSinRegistrar.length,
       yaRegistrados: registrados.length, numerosRegistrados: registrados.slice(0, MUESTRA),
     };
   }
 
   /** La misma llave devuelve el mismo bloque. Dos altas a la vez se forman en `candadoInventario`. */
-  async crearBloque(d: CrearBloqueDto, llave: string | undefined): Promise<BloqueAgregadoDto> {
-    if (!llave || llave.trim() === '' || llave.length > 100) {
-      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).' }] });
-    }
+  async crearBloque(d: CrearBloqueDto, cabecera: string | undefined): Promise<BloqueAgregadoDto> {
+    const llave = this.llave(cabecera);
     const ultimo = this.rango(d);
     await candadoInventario(this.m, this.privadaId);
-    const [previo]: { id: string }[] = await this.m.query('SELECT id FROM inventario_bloques WHERE privada_id = $1 AND idempotency_key = $2', [this.privadaId, llave]);
-    if (previo) return this.bloque(previo.id);
+    const previo = await this.conLlave(llave);
+    if (previo) return previo;
     const s = this.contexto.sesion();
-    const b = await registrarBloque(this.m, { empresaId: s.empresaId as string, privadaId: this.privadaId, usuarioId: s.usuarioId, primero: d.primero, cantidad: d.cantidad, llave }, (nuevos, enUsoSinRegistrar) => {
-      if (nuevos + enUsoSinRegistrar === 0) throw SIN_NUEVOS();
+    const b = await registrarBloque(this.m, { empresaId: s.empresaId as string, privadaId: this.privadaId, usuarioId: s.usuarioId, primero: d.primero, cantidad: d.cantidad, llave }, (nuevos, enUsoSinRegistrar, generados) => {
+      if (nuevos + enUsoSinRegistrar + generados === 0) throw SIN_NUEVOS();
       if (nuevos !== d.nuevosEsperados) throw new ErrorApi(409, 'BLOQUE_CAMBIO', 'El inventario cambió. Revisa de nuevo.', { detalles: { nuevos, nuevosEsperados: d.nuevosEsperados } });
     });
-    await this.bitacora.registrar({ entidad: 'inventario_bloque', entidadId: b.id, privadaId: this.privadaId, accion: 'crear', despues: { primero: d.primero, ultimo, agregados: b.agregados } });
+    await this.bitacora.registrar({ entidad: 'inventario_bloque', entidadId: b.id, privadaId: this.privadaId, accion: 'crear', despues: { primero: d.primero, ultimo, agregados: b.agregados, ...(b.generados > 0 ? { generados: b.generados } : {}) } });
     return this.bloque(b.id);
   }
 
-  /** Quita del inventario los que siguen libres y nunca se han entregado; los demás se quedan. */
+  private llave(cabecera: string | undefined): string {
+    if (cabecera && cabecera.trim() !== '' && cabecera.length <= 100) return cabecera;
+    throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).' }] });
+  }
+
+  private async conLlave(llave: string): Promise<BloqueAgregadoDto | null> {
+    const [previo]: { id: string }[] = await this.m.query('SELECT id FROM inventario_bloques WHERE privada_id = $1 AND idempotency_key = $2', [this.privadaId, llave]);
+    return previo ? this.bloque(previo.id) : null;
+  }
+
+  // --- inventario base (spec 049) ---
+
+  private async planBase(d: BaseDto): Promise<{ vista: VistaPreviaBaseDto; numeros: number[] }> {
+    const siguientes = d.siguientes ?? SIGUIENTES_POR_OMISION;
+    const { registrados, ultimo } = await numerosDePrivada(this.m, this.privadaId);
+    if (registrados.length === 0 && d.desde === undefined) throw new ErrorApi(422, 'INVENTARIO_VACIO', 'Todavía no hay TAGs en el inventario. Escribe desde qué número generar.');
+    // Con solo generados no hay último: se propone desde el primero de ellos, que ya está, y no se alarga.
+    const sugerido = ultimo !== null ? ultimo + 1 : registrados.length > 0 ? registrados.reduce((a, b) => Math.min(a, b)) : null;
+    const desde = d.desde !== undefined ? Number(d.desde) : (sugerido as number);
+    const hasta = desde + siguientes - 1;
+    if (siguientes > 0 && comoNumero(hasta) === null) throw new ErrorApi(422, 'BLOQUE_FUERA_DE_RANGO', 'El último número pasaría de 8 dígitos.', { detalles: { desde: comoNumero(desde), siguientes } });
+    const limites = registrados.reduce<[number, number]>(([a, b], n) => [Math.min(a, n), Math.max(b, n)], siguientes > 0 ? [desde, hasta] : [Infinity, -Infinity]);
+    const deOtras = limites[0] <= limites[1] ? await numerosDeOtras(this.m, this.privadaId, ...limites) : new Set<number>();
+    const p = planearBase(registrados, { desde, siguientes }, deOtras);
+    const nuevos = p.rellenados.length + p.generados.length;
+    if (nuevos > TOPE_BASE) throw new ErrorApi(422, 'BASE_DEMASIADO_GRANDE', `Serían ${nuevos.toLocaleString('es-MX')} números: el tope es ${TOPE_BASE.toLocaleString('es-MX')} de una vez.`, { detalles: { nuevos, tope: TOPE_BASE } });
+    const enTramo = siguientes > 0 ? registrados.filter((n) => n >= desde && n <= hasta).length : 0;
+    const vista: VistaPreviaBaseDto = {
+      registrados: registrados.length, ultimoRegistrado: ultimo === null ? null : comoNumero(ultimo), desdeSugerido: sugerido === null ? null : comoNumero(sugerido), huecos: p.huecos, rellenados: p.rellenados.length, siguientes,
+      primero: siguientes > 0 ? comoNumero(desde) : null, ultimo: siguientes > 0 ? comoNumero(hasta) : null, yaRegistrados: enTramo, enOtraPrivada: p.ajenos, nuevos,
+    };
+    // Con las cifras: la pantalla las muestra igual, y de ahí sale el número que se propone.
+    if (nuevos === 0) throw new ErrorApi(422, 'BASE_SIN_NUEVOS', 'Esos números ya están en el inventario. No hay números nuevos.', { detalles: { ...vista } });
+    return { numeros: [...p.rellenados, ...p.generados], vista };
+  }
+
+  async vistaPreviaBase(d: BaseDto): Promise<VistaPreviaBaseDto> {
+    return (await this.planBase(d)).vista;
+  }
+
+  /** La misma llave devuelve el mismo inventario base. Se calcula otra vez con los candados: si ya son otros, no se crea nada. */
+  async crearBase(d: CrearBaseDto, cabecera: string | undefined): Promise<BloqueAgregadoDto> {
+    const llave = this.llave(cabecera);
+    const s = this.contexto.sesion();
+    await candadoBase(this.m, s.empresaId as string);
+    await candadoInventario(this.m, this.privadaId);
+    const previo = await this.conLlave(llave);
+    if (previo) return previo;
+    const { vista, numeros } = await this.planBase(d);
+    if (vista.nuevos !== d.nuevosEsperados) throw new ErrorApi(409, 'INVENTARIO_CAMBIO', 'El inventario cambió. Revisa de nuevo.', { detalles: { nuevos: vista.nuevos, nuevosEsperados: d.nuevosEsperados } });
+    const id = await registrarBase(this.m, { empresaId: s.empresaId as string, privadaId: this.privadaId, usuarioId: s.usuarioId, llave, rellenados: vista.rellenados }, numeros);
+    const { huecos, rellenados, siguientes, primero, ultimo, nuevos } = vista;
+    await this.bitacora.registrar({ entidad: 'inventario_bloque', entidadId: id, privadaId: this.privadaId, accion: 'crear_base', despues: { huecos, rellenados, siguientes, primero, ultimo, agregados: nuevos } });
+    return this.bloque(id);
+  }
+
+  /** Quita del inventario los que siguen libres y nunca se han entregado; los demás se quedan. Un inventario base, solo el administrador. */
   async deshacerBloque(id: string): Promise<BloqueDeshechoDto> {
-    const [b]: { id: string }[] = await this.m.query('SELECT id FROM inventario_bloques WHERE privada_id = $1 AND id = $2', [this.privadaId, id]);
+    const [b]: { id: string; tipo: string }[] = await this.m.query('SELECT id, tipo FROM inventario_bloques WHERE privada_id = $1 AND id = $2', [this.privadaId, id]);
     if (!b) throw NO_ENCONTRADO();
+    if (b.tipo === 'base' && !puede('inventario.base', this.contexto.sesion().rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { accion: 'inventario.base', rolRequerido: ['administrador'] } });
     await candadoInventario(this.m, this.privadaId);
     await this.m.query('SELECT 1 FROM inventario_tags WHERE privada_id = $1 AND bloque_id = $2 ORDER BY numero FOR UPDATE', [this.privadaId, id]);
     const usuarioId = this.contexto.sesion().usuarioId;
@@ -211,7 +273,7 @@ export class InventarioService {
     if (quitados === 0) throw new ErrorApi(409, 'BLOQUE_SIN_LIBRES', 'De este bloque ya no queda ninguno por quitar.');
     const [[total]]: [{ quedan: number }[], number] = await this.m.query(
       `UPDATE inventario_bloques SET deshecho_en = now(), deshecho_por = $3, quitados = quitados + $4, actualizado_en = now(), actualizado_por = $3
-       WHERE privada_id = $1 AND id = $2 RETURNING agregados - quitados AS quedan`,
+       WHERE privada_id = $1 AND id = $2 RETURNING agregados - quitados - pasados AS quedan`,
       [this.privadaId, id, usuarioId, quitados],
     );
     await this.bitacora.registrar({ entidad: 'inventario_bloque', entidadId: id, privadaId: this.privadaId, accion: 'deshacer', despues: { quitados } });
@@ -219,16 +281,16 @@ export class InventarioService {
   }
 
   private async bloques(id: string | null): Promise<BloqueAgregadoDto[]> {
-    const filas: { id: string; primero: string; ultimo: string; agregados: number; quitados: number; creado_en: Date; creado_por: string | null; nombre: string | null; deshecho_en: Date | null; por_quitar: number }[] = await this.m.query(
-      `SELECT b.id, b.primero, b.ultimo, b.agregados, b.quitados, b.creado_en, b.creado_por, u.nombre, b.deshecho_en,
+    const filas: { id: string; tipo: 'bloque' | 'base'; primero: string; ultimo: string; agregados: number; rellenados: number; generados: number; pasados: number; quitados: number; creado_en: Date; creado_por: string | null; nombre: string | null; deshecho_en: Date | null; por_quitar: number }[] = await this.m.query(
+      `SELECT b.id, b.tipo, b.primero, b.ultimo, b.agregados, b.rellenados, b.generados, b.pasados, b.quitados, b.creado_en, b.creado_por, u.nombre, b.deshecho_en,
          (SELECT count(*)::int FROM inventario_tags i WHERE i.privada_id = b.privada_id AND i.bloque_id = b.id AND ${POR_QUITAR}) AS por_quitar
        FROM inventario_bloques b LEFT JOIN usuarios u ON u.id = b.creado_por
        WHERE b.privada_id = $1 AND ($2::uuid IS NULL OR b.id = $2) ORDER BY b.creado_en DESC, b.id DESC LIMIT ${BLOQUES}`,
       [this.privadaId, id],
     );
     return filas.map((f) => ({
-      id: f.id, primero: f.primero, ultimo: f.ultimo, agregados: f.agregados, en: f.creado_en.toISOString(), por: f.creado_por ? { id: f.creado_por, nombre: f.nombre ?? '' } : null,
-      porQuitar: f.por_quitar, quitados: f.quitados, seQuedan: f.agregados - f.quitados - f.por_quitar, deshechoEn: f.deshecho_en?.toISOString() ?? null,
+      id: f.id, tipo: f.tipo, primero: f.primero, ultimo: f.ultimo, agregados: f.agregados, rellenados: f.rellenados, generados: f.generados, pasados: f.pasados, en: f.creado_en.toISOString(), por: f.creado_por ? { id: f.creado_por, nombre: f.nombre ?? '' } : null,
+      porQuitar: f.por_quitar, quitados: f.quitados, seQuedan: f.agregados - f.quitados - f.pasados - f.por_quitar, deshechoEn: f.deshecho_en?.toISOString() ?? null,
     }));
   }
 
@@ -238,7 +300,10 @@ export class InventarioService {
 
   async listarBloques(): Promise<ListaBloquesDto> {
     const items = await this.bloques(null);
-    const [ultimo]: { ultimo: string }[] = await this.m.query('SELECT ultimo FROM inventario_bloques WHERE privada_id = $1 AND deshecho_en IS NULL AND agregados > 0 ORDER BY creado_en DESC, id DESC LIMIT 1', [this.privadaId]);
+    // El inventario base no cuenta: propondría un número después de los generados y se saltaría el paquete real.
+    const [ultimo]: { ultimo: string }[] = await this.m.query(
+      "SELECT ultimo FROM inventario_bloques WHERE privada_id = $1 AND tipo = 'bloque' AND deshecho_en IS NULL AND agregados > 0 ORDER BY creado_en DESC, id DESC LIMIT 1", [this.privadaId],
+    );
     return { items, siguienteNumero: ultimo ? siguienteNumero(ultimo.ultimo) : null };
   }
 

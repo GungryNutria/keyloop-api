@@ -2,8 +2,8 @@ import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe,
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import {
-  BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaDisponibilidadDto, ConsultaInventarioDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto,
-  VistaPreviaBloqueDto,
+  BaseDto, BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaDisponibilidadDto, ConsultaInventarioDto, CrearBaseDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto,
+  VistaPreviaBaseDto, VistaPreviaBloqueDto,
 } from './inventario.dto';
 import { InventarioService } from './inventario.service';
 
@@ -55,7 +55,27 @@ export class InventarioController {
     return this.inventario.crearBloque(d, llave);
   }
 
-  /** 409 `BLOQUE_SIN_LIBRES` si ya no queda ninguno por quitar. */
+  /**
+   * Inventario base (spec 049): rellena los huecos y genera los siguientes; solo administrador. No escribe nada. 422 `BASE_SIN_NUEVOS` si no falta ninguno;
+   * 422 `INVENTARIO_VACIO` sin TAGs y sin `desde`; 422 `BLOQUE_FUERA_DE_RANGO` si pasa de 99999999; 422 `BASE_DEMASIADO_GRANDE` con más de 50,000.
+   */
+  @Post('base/vista-previa')
+  @HttpCode(200)
+  @Permiso('inventario.base')
+  @ApiOkResponse({ type: VistaPreviaBaseDto })
+  vistaPreviaBase(@Body() d: BaseDto): Promise<VistaPreviaBaseDto> {
+    return this.inventario.vistaPreviaBase(d);
+  }
+
+  /** Con `Idempotency-Key` obligatorio: la misma llave devuelve el mismo. Los errores de la vista previa y 409 `INVENTARIO_CAMBIO`. */
+  @Post('base')
+  @Permiso('inventario.base')
+  @ApiOkResponse({ type: BloqueAgregadoDto })
+  crearBase(@Body() d: CrearBaseDto, @Headers('idempotency-key') llave: string | undefined): Promise<BloqueAgregadoDto> {
+    return this.inventario.crearBase(d, llave);
+  }
+
+  /** 409 `BLOQUE_SIN_LIBRES` si ya no queda ninguno por quitar. Uno de tipo `base`, solo administrador (403 `SIN_PERMISO`). */
   @Post('bloques/:id/deshacer')
   @HttpCode(200)
   @ApiOkResponse({ type: BloqueDeshechoDto })

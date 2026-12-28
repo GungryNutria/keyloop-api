@@ -78,6 +78,8 @@ export const MATRIZ = {
   'documento.firmar': ['si', 'si', 'si'],
   'documento.eliminar': ['no', 'no', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
+  // Spec 049: crear el inventario base (miles de números de una vez) y deshacerlo.
+  'inventario.base': ['no', 'no', 'si'],
   'config.administrar': ['no', 'no', 'si'],
   'usuarios.administrar': ['no', 'no', 'si'],
   'bitacora.ver': ['no', 'si', 'si'],
