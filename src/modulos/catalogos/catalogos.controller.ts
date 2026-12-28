@@ -1,9 +1,10 @@
 import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
+import { REGIMENES, USOS } from '../../core/datos-fiscales';
 import { CiclosService, DescuentosService, TarifasService } from './catalogos.service';
 import {
-  CicloActualDto, CicloDto, CrearCicloDto, CrearDescuentoDto, CrearTarifaDto, DescuentoDto, EditarCicloDto, EditarDescuentoDto, GuardarCicloDto, TarifaDto,
+  CatalogosFiscalesDto, CicloActualDto, CicloDto, CrearCicloDto, CrearDescuentoDto, CrearTarifaDto, DescuentoDto, EditarCicloDto, EditarDescuentoDto, GuardarCicloDto, TarifaDto,
 } from './catalogos.dto';
 
 /** Leen todos los que cobran (C S A); cambia el administrador. */
@@ -103,8 +104,19 @@ export class DescuentosController {
   }
 }
 
+@Controller('catalogos')
+export class CatalogosFiscalesController {
+  /** Spec 044: regímenes fiscales y usos de CFDI, con sus claves y con qué va cada uno. */
+  @Get('fiscales')
+  @Permiso('fiscales.capturar')
+  @ApiOkResponse({ type: CatalogosFiscalesDto })
+  fiscales(): CatalogosFiscalesDto {
+    return { regimenes: REGIMENES.map((r) => ({ ...r })), usos: USOS.map((u) => ({ ...u, regimenes: [...u.regimenes] })) };
+  }
+}
+
 @Module({
-  controllers: [TarifasController, CiclosController, DescuentosController],
+  controllers: [CatalogosFiscalesController, TarifasController, CiclosController, DescuentosController],
   providers: [TarifasService, CiclosService, DescuentosService],
   exports: [TarifasService],
 })

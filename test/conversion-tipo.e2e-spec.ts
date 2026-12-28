@@ -108,7 +108,7 @@ describe('conversión de tipo del titular (spec 005)', () => {
 
   it('AC-14: la reposición de un TAG convertido conserva `sin_cobro_desde` y el adeudo previo', async () => {
     const maria = e.ids.titulares.maria;
-    const r = await cobrar({ titularId: maria, renglones: [], extras: { reposicion: [{ tagAnteriorId: tag('10000002'), numeroNuevo: '10000888' }] } }, 15000, 'conv-ac14');
+    const r = await cobrar({ titularId: maria, renglones: [], extras: { reposicion: [{ tagAnteriorId: tag('10000002'), numeroNuevo: '10000888', cobrar: true }] } }, 15000, 'conv-ac14'); // spec 042: ya no paga mensualidad; el cajero la hace cobrándola
     expect(r.status).toBe(201);
     const nuevo = por(await ficha(maria), '10000888');
     expect(nuevo).toMatchObject({ estadoAdmin: 'activo', sinCobro: true, pagadoHasta: '2026-08', estadoCobranza: 'OK', adeudoPrevio: { desde: '2026-09', hasta: '2026-11', meses: 3 } });
@@ -273,6 +273,8 @@ describe('conversión de tipo del titular (spec 005)', () => {
         // Antes de la conversión a residente (o después de la de especial) se da de alta sin cobro; si no, pide cobro.
         expect([i, rs[1].status === 201 || rs[1].body.codigo === 'ALTA_REQUIERE_COBRO']).toEqual([i, true]);
         for (const t of await tagsDe(pedro)) expect([i, t.numero, t.sin_cobro]).toEqual([i, t.numero, esperado(tipo)]);
+        // Spec 042: entregado sin mensualidad, siempre con su ticket.
+        if (rs[1].status === 201) expect([i, rs[1].body.ultimosTickets[0]?.totalCentavos]).toEqual([i, 0]);
       }
     });
   });

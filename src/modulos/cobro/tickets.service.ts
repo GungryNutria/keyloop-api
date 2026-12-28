@@ -3,6 +3,7 @@ import { Brackets, In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import { leyendaEntrega } from '../../core/entrega';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { normalizarMes } from '../../core/meses';
 import { adeudoAlSuspender } from '../../core/suspendido';
@@ -10,12 +11,12 @@ import { puede } from '../../core/matriz';
 import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { Privada, Solicitud, SolicitudFactura, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { CUENTA, ENTRO, entroDe } from '../cierres/dinero-ticket';
 import { vistaTagsCubiertos } from '../unidades/casa';
 import { type DevolucionHecha, devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
-import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto, DevolucionTicketDto } from './cobro.dto';
+import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto, DevolucionTicketDto, FacturaTicketDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
@@ -82,7 +83,8 @@ export class TicketsService {
       const eb = ORDEN_EXTRA.indexOf(b.tipo);
       if (ea >= 0 || eb >= 0) {
         // Spec 033: dos renglones `porta_tag` empatan por tipo y su orden no es estable: el regalado primero, como en la vista previa.
-        return ea - eb || Number(piezasDeRegalo(b) > 0) - Number(piezasDeRegalo(a) > 0);
+        // Spec 042: igual con dos `nuevo_tag` de una entrega: primero los que se cobraron.
+        return ea - eb || Number(piezasDeRegalo(b) > 0) - Number(piezasDeRegalo(a) > 0) || b.importeCentavos - a.importeCentavos;
       }
       return (numero(a.tagId) ?? '').localeCompare(numero(b.tagId) ?? '') || (a.desdeMes ?? '').localeCompare(b.desdeMes ?? '');
     });
@@ -113,6 +115,9 @@ export class TicketsService {
     const sobrante = sustituido?.conservaCobro ? (await devolucionesDe(this.m, sustituido.id)).find((d) => d.tipo === 'sobrante') : undefined;
     // Los plazos y la anulación pendiente son de la caja; el PDF del residente (contexto de sistema) no los usa.
     const enPanel = this.contexto.sesionOpcional() !== undefined;
+
+    // Spec 044: el estado de la factura es de la caja; el PDF del residente no lo usa.
+    const factura = enPanel && t.requiereFactura ? await this.m.findOneBy(SolicitudFactura, { ticketId: t.id }) : null;
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
@@ -156,6 +161,8 @@ export class TicketsService {
       metodo: t.metodo,
       referencia: t.referencia,
       observaciones: t.observaciones,
+      requiereFactura: t.requiereFactura,
+      factura: factura && { id: factura.id, estado: factura.estado as FacturaTicketDto['estado'], datosFiscales: factura.datosFiscales as unknown as FacturaTicketDto['datosFiscales'], folioFiscal: factura.folioFiscal, motivo: factura.motivoRechazo },
       anuladoEn: t.anuladoEn?.toISOString() ?? null,
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
@@ -188,6 +195,7 @@ export class TicketsService {
           }
         : null,
       renglones: vista,
+      ...(t.entregaTipo ? { entrega: { tipo: t.entregaTipo, leyenda: leyendaEntrega(t.entregaTipo, t.totalCentavos), deTag: renglones.some((r) => r.tipo === 'nuevo_tag' || r.tipo === 'reposicion') } } : {}),
       ...(cuota && casa
         ? {
             casa: {
@@ -270,7 +278,7 @@ export class TicketsService {
 
     // Spec 043: el mismo dinero que el corte y el reporte (`CUENTA`, `ENTRO`); cada fila lleva lo suyo y suman el total.
     const [filas, cantidad] = await filtros.clone().orderBy('t.creadoEn', 'DESC').addOrderBy('t.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getManyAndCount();
-    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().andWhere(CUENTA('t.')).select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect(`coalesce(sum(${ENTRO('t.')}), 0)`, 'total').groupBy('t.privadaId').getRawMany();
+    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect(`coalesce(sum(${ENTRO('t.')}) FILTER (WHERE ${CUENTA('t.')}), 0)`, 'total').groupBy('t.privadaId').getRawMany();
 
     const titulares = filas.length ? await this.m.find(Titular, { where: { id: In(filas.map((f) => f.titularId)) } }) : [];
     const idsCajeros = [...new Set(filas.map((f) => f.cajeroId).filter((x): x is string => x !== null))];
@@ -280,7 +288,7 @@ export class TicketsService {
     return {
       items: filas.map((t) => ({
         id: t.id, folio: t.folio, estado: t.estado, fecha: t.creadoEn.toISOString(), titular: titulares.find((x) => x.id === t.titularId)?.nombre ?? '',
-        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, entroCentavos: entroDe(t), privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
+        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, entroCentavos: entroDe(t), requiereFactura: t.requiereFactura, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
       })),
       cantidad,
       pagina,

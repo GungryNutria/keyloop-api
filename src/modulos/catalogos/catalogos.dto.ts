@@ -106,3 +106,25 @@ export class DescuentoDto {
   aplicaA!: AplicaA;
   activo!: boolean;
 }
+
+export class RegimenFiscalDto {
+  clave!: string;
+  nombre!: string;
+  /** Va con un RFC de persona (13 caracteres). */
+  fisica!: boolean;
+  /** Va con un RFC de empresa (12 caracteres). */
+  moral!: boolean;
+}
+
+export class UsoCfdiDto {
+  clave!: string;
+  nombre!: string;
+  /** Claves de los regímenes con los que va; S01 va con todos. */
+  regimenes!: string[];
+}
+
+/** Spec 044: los catálogos del SAT para capturar los datos de facturación. */
+export class CatalogosFiscalesDto {
+  regimenes!: RegimenFiscalDto[];
+  usos!: UsoCfdiDto[];
+}

@@ -1,6 +1,6 @@
 # Rendimiento (AC-31, RNF-1 a RNF-6, RNF-9)
 
-Mide la API contra el volumen de referencia (6,000 titulares, 15,000 TAGs, 100,000 tickets, todo sintético) con los límites de memoria de Coolify: API de 384 MB y base de 512 MB.
+Mide la API contra el volumen de referencia (6,000 titulares, 15,000 TAGs, 100,000 tickets, todo sintético) con límites de memoria fijos: API de 384 MB y base de 512 MB. Producción le da 2 GB a la API, así que aquí se mide con menos.
 
 ```bash
 docker network create keyloop-perf

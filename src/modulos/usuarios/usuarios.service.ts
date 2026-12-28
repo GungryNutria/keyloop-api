@@ -6,6 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Privada, Sesion, Usuario, UsuarioPrivada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { cancelarCodigosDe } from '../firmas/codigos';
 import type { CrearUsuarioDto, EditarUsuarioDto, RolEmpresa, UsuarioDto } from './usuarios.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -61,6 +62,10 @@ export class UsuariosService {
     if (dto.rol !== undefined) cambios.rol = dto.rol;
     if (dto.activo !== undefined) cambios.activo = dto.activo;
     if (dto.contrasena !== undefined) cambios.hash = await hash(dto.contrasena);
+    // Spec 045 (G5): lo que le quita el acceso cancela sus códigos de firma; sin eso, deshacer el cambio los reviviría. Antes de tocar al usuario.
+    const por = this.contexto.sesion().usuarioId;
+    if (dto.activo === false || dto.contrasena !== undefined) await cancelarCodigosDe(m, actual.id, por);
+    else if (rol !== 'administrador' && (dto.privadaIds !== undefined || dto.rol !== undefined)) await cancelarCodigosDe(m, actual.id, por, privadaIds);
     await m.update(Usuario, { id }, cambios);
 
     if (dto.privadaIds !== undefined || dto.rol !== undefined) {

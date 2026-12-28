@@ -1,5 +1,5 @@
 import { Column, Entity } from 'typeorm';
-import { Operativa } from './base';
+import { bigintNumero, Operativa } from './base';
 
 @Entity('unidades')
 export class Unidad extends Operativa {
@@ -259,4 +259,135 @@ export class DatosFiscales extends Operativa {
 
   @Column({ type: 'boolean', default: true })
   activo!: boolean;
+}
+
+/** Spec 045: la ficha de un archivo del titular; el archivo está en el almacén, en `clave` (nunca aquí). */
+@Entity('documentos_titular')
+export class DocumentoTitular extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('text')
+  clase!: string;
+
+  /** `pendiente`, `activo`, `fallido`, `reemplazado` o `eliminado`. */
+  @Column('text')
+  estado!: string;
+
+  @Column('text')
+  clave!: string;
+
+  /** SHA-256 de lo recibido. */
+  @Column('text')
+  huella!: string;
+
+  /** `pdf` o `fotos`. */
+  @Column('text')
+  origen!: string;
+
+  @Column({ type: 'int', nullable: true })
+  paginas!: number | null;
+
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumero })
+  bytes!: number | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  activoEn!: Date | null;
+
+  /** Cuándo lo reemplazaron o eliminaron. */
+  @Column({ type: 'timestamptz', nullable: true })
+  bajaEn!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  bajaPor!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  motivoBaja!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  objetoBorradoEn!: Date | null;
+}
+
+/** Spec 045: a quién y qué texto, ya con los datos de la privada. Los textos viven en `src/legal`. */
+abstract class SobreUnTexto extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('text')
+  clase!: string;
+
+  /** El tipo que tenía la persona. */
+  @Column('text')
+  tipoPersona!: string;
+
+  @Column('text')
+  version!: string;
+
+  /** SHA-256 del archivo de esa versión. */
+  @Column('text')
+  huellaOriginal!: string;
+
+  /** SHA-256 del texto que se mostró o se imprimió. */
+  @Column('text')
+  huellaTexto!: string;
+
+  /** Los datos de la privada que llevaba. */
+  @Column({ type: 'jsonb' })
+  datosPrivada!: Record<string, string | null>;
+}
+
+/** Spec 045: qué texto se imprimió para firmar en papel (`creadoPor`, `creadoEn`). Solo se inserta. */
+@Entity('firmas_impresiones')
+export class ImpresionFirma extends SobreUnTexto {
+  /** El nombre, el domicilio y quien atendió que llevaba la hoja: es lo que la persona firma, aunque después se corrijan. */
+  @Column({ type: 'jsonb' })
+  impreso!: { nombre: string; domicilio: string; atendio: string; fecha: string };
+}
+
+/** Spec 045: la evidencia de una firma. Solo se inserta. */
+@Entity('firmas_titular')
+export class FirmaTitular extends SobreUnTexto {
+  /** El firmado, en `documentos_titular`. */
+  @Column('uuid')
+  documentoId!: string;
+
+  /** `caja`, `celular` o `papel`. */
+  @Column('text')
+  medio!: string;
+
+  @Column('uuid')
+  atendioPor!: string;
+
+  /** En papel, cuándo se subió. */
+  @Column('timestamptz')
+  firmadoEn!: Date;
+
+  /** SHA-256 del PDF guardado. */
+  @Column('text')
+  huellaFirmado!: string;
+
+  /** Solo números; nulo en papel. */
+  @Column({ type: 'jsonb', nullable: true })
+  trazo!: Record<string, unknown> | null;
+
+  /** Los textos que se imprimieron, tal cual. En papel, los de la hoja, con la fecha vacía: se escribe a mano. */
+  @Column({ type: 'jsonb' })
+  impreso!: Record<string, unknown>;
+
+  @Column({ type: 'uuid', nullable: true })
+  impresionId!: string | null;
+
+  /** La firma en papel que esta corrige. */
+  @Column({ type: 'uuid', nullable: true })
+  reemplazaA!: string | null;
+
+  /** G5: solo en el celular, el código con que se firmó y desde dónde. */
+  @Column({ type: 'uuid', nullable: true })
+  enlaceId!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  ip!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  navegador!: string | null;
 }

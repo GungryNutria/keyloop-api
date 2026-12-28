@@ -36,7 +36,7 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `WHATSAPP_PLANTILLA_VENCE`, `WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO`, `WHATSAPP_PLANTILLA_PLAZO` | obligatorias con `RECORDATORIOS_MODO=whatsapp`: plantillas de utilidad aprobadas para el aviso de por vencer, el de por vencer con lo pendiente de otros TAGs y el de plazo |
 | `WHATSAPP_IDIOMA`, `WHATSAPP_VERSION` | opcionales: idioma de la plantilla (`es_MX`) y versión de la Graph API (`v21.0`) |
 | `RESIDENTE_SESION_INACTIVIDAD_DIAS`, `RESIDENTE_SESION_VIDA_MAXIMA_DIAS` | opcionales: la sesión web del residente (cookie `__Host-keyloop-residente`) vence tras estos días sin uso (7) o de vida (30). La app (Bearer) no vence |
-| `CONFIAR_PROXIES` | opcional, saltos de proxy de confianza para leer la IP real (límites de residente); 0 por omisión, 2 en dev detrás de Traefik y nginx |
+| `CONFIAR_PROXIES` | saltos de proxy de confianza para leer la IP real del cliente (límites del portal y de la firma en el celular, y evidencia de cada firma); 0 por omisión. Es 2 con cliente → Traefik → nginx → API, en desarrollo y en producción. Obligatoria (1 o más) con `APP_ENV=production` y los documentos encendidos (`DOCUMENTOS_S3_*`): sin ella la API no arranca |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 
@@ -87,7 +87,7 @@ Marcas: **[hecho T-14 (1)]** verificado en local con Docker; **[T-14 (2)]** crea
 - `Dockerfile` (esta API): `node:24-alpine`, build con `npm run build`, solo dependencias de producción, usuario `node` (no root) y `HEALTHCHECK` a `GET /api/health`. Arranca con `node dist/migrar.js && node dist/main.js`: `src/migrar.ts` corre las migraciones pendientes con `DATABASE_URL_MIGRACIONES` (rol dueño) y termina; si falla, el contenedor no arranca.
 - PDFKit y fontkit funcionan en la imagen con Node 24 sin banderas (el PDF del ticket se generó dentro del contenedor).
 - `keyloop-web` tiene su `Dockerfile` (build de Vite + `nginx:1.29-alpine`) y recibe `API_INTERNA`.
-- Medido en local: API 103 MB comprimida (520 MB en disco), web 26 MB (94 MB en disco). En reposo: API 143 MiB de 384, web 12 MiB de 64.
+- Medido en local: API 103 MB comprimida (520 MB en disco), web 26 MB (94 MB en disco). En reposo: API 143 MiB, web 12 MiB de 64.
 
 ### Variables
 
@@ -108,7 +108,7 @@ El host de la base (`keyloop-db`) es el nombre del recurso en la red de Coolify;
 | Recurso | Configuración |
 |---|---|
 | `keyloop-db` | Postgres 17, sin puerto público, 512 MB, respaldo diario (T-16) |
-| `keyloop-api` | imagen `ghcr.io/gungrynutria/keyloop-api` (o build desde el repo), **sin dominio**, puerto 3000, 384 MB, healthcheck `/api/health` |
+| `keyloop-api` | imagen `ghcr.io/gungrynutria/keyloop-api` (o build desde el repo), **sin dominio**, puerto 3000, 2 GB en producción, healthcheck `/api/health` |
 | `keyloop-web` | imagen `ghcr.io/gungrynutria/keyloop-web`, dominio `https://keyloop.mejsoftware.com`, 64 MB |
 
 DNS: `keyloop.mejsoftware.com` apunta al servidor de Coolify (registro comodín). La IP y los demás recursos del servidor no se documentan en este repo público.
@@ -154,6 +154,21 @@ Solo con `PAGOS_EN_LINEA_MODO` en `sandbox` (dev) o `produccion`. En Coolify, re
 - Un candado de Postgres evita dos corridas a la vez; correrla a mano es seguro. Con el modo `apagado` no hace nada.
 - Webhook: `https://<dominio>/api/v1/pasarela/openpay/notificaciones`, con Basic: el usuario de `OPENPAY_WEBHOOK_USUARIO` y la clave cuyo SHA-256 está en `OPENPAY_WEBHOOK_CLAVE_SHA256` (la clave en claro solo se captura en el dashboard de Openpay). Al registrarlo, Openpay manda un código de verificación que la API escribe en el log (`Webhook de Openpay: código de verificación …`). Para rotar la clave: agrega el hash nuevo separado por coma, redeploy, cambia la clave en el dashboard y quita el hash viejo.
 - Las líneas `ALERTA pago …` del log (monto distinto, reembolso fallido 3 veces) se revisan a mano hasta que salga la lista «Pagos en línea» (T-4).
+
+### Documentos de titulares: borrado programado (spec 045, G6)
+
+Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Scheduled Tasks**:
+
+| Campo | Valor |
+|---|---|
+| Comando | `node dist/documentos-borrado.js` |
+| Frecuencia (cron) | `30 9 * * *` (diario; 3:30 a. m. en el centro de México si el servidor usa UTC) |
+
+- A los 30 días borra del almacén lo eliminado, lo reemplazado y las subidas que fallaron o se interrumpieron. Nunca borra un documento vigente ni uno firmado, aunque se haya reemplazado.
+- Sale con 1 si algo falló o si queda algo con más de 30 días: activa en Coolify el aviso de tareas programadas fallidas. Esas líneas llevan `ALERTA` en el log.
+- El administrador lo ve en `GET /api/v1/documentos/borrado`, que también avisa si la tarea lleva más de 48 horas sin correr.
+- Antes de borrar comprueba que el almacén tenga los documentos vigentes. Si no los encuentra, no toca nada y avisa.
+- Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
 
 ### Arranque de una instalación nueva (spec 003, T-40)
 
@@ -201,6 +216,7 @@ La migración `1795734000000-empresa-unica` retira el rol `operador` y deja una 
 
 - **Solo código:** en Coolify, volver a desplegar la imagen anterior (`:<sha>` previo de GHCR). Si la versión nueva no migró nada, es todo.
 - **Con migración:** las migraciones de TypeORM tienen `down`, pero con datos de caja la vía segura es restaurar el respaldo tomado antes del despliegue (T-16) y desplegar la imagen anterior. No ejecutes `down` a mano sobre datos reales sin respaldo.
+- **De la 041 a la 045:** la imagen anterior trabaja sobre la base ya migrada; antes de volver a publicar hay que reparar: `scripts/regreso-041-045.md`.
 - **La migración falla al arrancar:** el contenedor sale con error y Coolify conserva la versión anterior; revisa los logs, corrige y vuelve a desplegar.
 
 ### Verificación local (T-14 (1))

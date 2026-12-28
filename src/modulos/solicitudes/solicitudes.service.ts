@@ -20,6 +20,7 @@ import { cancelarGastoAprobado } from '../gastos/cancelacion';
 import { candadoCierreCompartido, candadoCierreExclusivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { plazoParaAnular } from '../cobro/anulado';
 import { cubiertoPorCasa } from '../../core/casa';
+import { anularFactura } from '../cobro/factura-ticket';
 import { decidirDevolucion, type Devolucion, PLAZO_ANULACION_HORAS } from '../../core/saldo-anulacion';
 import type { EstadoAdmin, Metodo, TipoTitular } from '../../core/tipos';
 import { contextoEstado } from '../titulares/estado-tags';
@@ -108,8 +109,13 @@ export class SolicitudesService {
     }
   }
 
-  /** Spec 043: lo que se devuelve al anular, ya validado contra el total; nulo en un pago en línea (Openpay devuelve todo). */
+  /** Spec 043: lo que se devuelve al anular, ya validado contra el total; nulo en un pago en línea (Openpay devuelve todo) y en una entrega en $0 (spec 042). */
   private devolucionDe(ticket: Ticket, d: DevolucionDto | undefined): Devolucion | null {
+    // No entró dinero: no hay qué decidir ni saldo que conservar. Si aun así piden devolver algo, es 422 `DEVOLUCION_EXCEDE`.
+    if (ticket.metodo !== 'en_linea' && ticket.totalCentavos === 0) {
+      if (d) decidirDevolucion(0, d);
+      return null;
+    }
     if (ticket.metodo !== 'en_linea') return decidirDevolucion(ticket.totalCentavos, d);
     if (d) throw new ErrorApi(422, 'DEVOLUCION_NO_APLICA', 'Un pago en línea se devuelve completo por Openpay: no se elige la devolución.');
     return null;
@@ -434,6 +440,12 @@ export class SolicitudesService {
     // El TAG repuesto vuelve al estado que tenía; sus meses (si el ticket también los cobró) regresan con él.
     for (const nuevo of creados.filter((t) => t.reponeATagId)) {
       const anterior = tags.find((t) => t.id === nuevo.reponeATagId) as Tag;
+      // Spec 041: si el anterior ya se devolvió, se bloqueó o es de otra persona, no vuelve: se queda cancelado y la anulación procede.
+      if (!anterior.asignacionActual) {
+        const pagadoHasta = regresos.get(anterior.id)?.pagadoHasta ?? (anterior.pagadoHasta ? normalizarMes(anterior.pagadoHasta) : null);
+        regresos.set(anterior.id, { tagId: anterior.id, numero: anterior.numero, efecto: 'no_regresa', estadoAdminNuevo: 'cancelado', suspendidoDesde: null, pagadoHasta });
+        continue;
+      }
       // Spec 017 (D-6): SACADO ya no existe; el que estaba sacado al reponerse vuelve a cancelado (con motivo `sacado`, al anular).
       const anteriorEstado = renglones.find((r) => r.tipo === 'reposicion' && r.tagId === nuevo.id)?.estadoAdminAnterior ?? 'activo';
       const estado = anteriorEstado === 'sacado' ? 'cancelado' : anteriorEstado;
@@ -965,8 +977,9 @@ export class SolicitudesService {
     }
     if (casaId) await espejarCasa(this.m, this.privadaId, [casaId], s.usuarioId);
     await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', conservaCobro: devolucion !== null, anuladoEn: () => 'now()', anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    const factura = await anularFactura(this.m, ticket, s.usuarioId); // spec 044
     await this.bitacora.registrar({
-      entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio, ...(devolucion ? { devolucion } : {}) },
+      entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio, ...(devolucion ? { devolucion } : {}), ...(factura ? { factura } : {}) },
       motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
     });
     if (devolucion?.metodo) {

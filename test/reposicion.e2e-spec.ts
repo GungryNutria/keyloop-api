@@ -94,9 +94,9 @@ describe('reposición de un TAG: el nuevo queda activo al confirmar (003, AC-24,
     expect(await solicitudes()).toEqual([]);
   });
 
-  it('AC-81: a una visita programada se le cobra una reposición ($150.00); el TAG nuevo hereda que no se cobra y queda activo', async () => {
-    const r = await cobrar({ titularId: e.ids.titulares.visita, renglones: [], extras: { reposicion: [repone(e.ids.tags['norte:10000040'], '10000049')] } }, 15000, 'repo-visita');
-    expect([r.status, r.body.totalCentavos]).toEqual([201, 15000]);
+  it('spec 042 (sustituye al AC-81): la reposición de una visita programada va en $0; el TAG nuevo hereda que no se cobra y queda activo', async () => {
+    const r = await cobrar({ titularId: e.ids.titulares.visita, renglones: [], extras: { reposicion: [repone(e.ids.tags['norte:10000040'], '10000049')] } }, 0, 'repo-visita');
+    expect([r.status, r.body.totalCentavos]).toEqual([201, 0]);
     expect(por(await ficha(e.ids.titulares.visita), '10000049')).toMatchObject({ sinCobro: true, estadoAdmin: 'activo' });
   });
 

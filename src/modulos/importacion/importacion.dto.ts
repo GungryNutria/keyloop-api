@@ -1,3 +1,4 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 
 export class ConsultaImportacionDto {
@@ -143,6 +144,11 @@ export class TitularQueCambiaDto {
   campos!: ('nombre' | 'celular' | 'razonSocial' | 'claveExterna' | 'casa' | 'correo' | 'tenencia')[];
   /** Los demás que también cambiarían, sin sus valores. */
   otrosDatos!: ('conFactura' | 'escuela' | 'puesto' | 'alumno' | 'nivel' | 'dependenciaMotivo' | 'comentarios')[];
+  /**
+   * Lo que ya tiene y se queda con ella: importar no lo toca. Si `otraPersona`, la advertencia también lo dice. Ausente en las vistas previas guardadas
+   * antes de que existiera: ahí no se sabe.
+   */
+  @ApiPropertyOptional({ enum: ['datosFacturacion', 'documentos', 'firmas'], isArray: true }) conserva?: ('datosFacturacion' | 'documentos' | 'firmas')[];
   antes!: DatosTitularDto;
   despues!: DatosTitularDto;
 }
@@ -174,10 +180,21 @@ export class ResumenImportacionDto {
   historial?: HistorialResumenDto;
 }
 
+export class TagOmitidoDto {
+  numero!: string;
+  motivo!: string;
+}
+
 export class ConfirmadaDto {
   id!: string;
   estado!: string;
+  /** Los `omitidos` cuentan en `conservados` y en `sinCambios`. */
   conteos!: ConteosDto;
+  /**
+   * Spec 041: TAGs del archivo que cambiaron después de la vista previa y no se escribieron: se bloquearon, se cancelaron, la caja los entregó o su
+   * dueño los devolvió. Los que ya estaban devueltos en la vista previa no salen: ella ya lo avisó. Vacío si no hubo.
+   */
+  omitidos!: TagOmitidoDto[];
 }
 
 export class ImportacionFilaDto {

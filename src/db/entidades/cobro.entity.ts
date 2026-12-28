@@ -38,7 +38,7 @@ export class Ticket extends Operativa {
   @Column({ type: 'boolean', default: false })
   requiereFactura!: boolean;
 
-  /** Copia de los datos fiscales al cobrar. */
+  /** Spec 044: copia al cobrar. Con factura, todos (`DatosFiscalesCompletos`); en el ticket sin factura de un proveedor, solo su RFC y razón social, que se imprimen. */
   @Column({ type: 'jsonb', nullable: true })
   datosFiscales!: Record<string, unknown> | null;
 
@@ -102,6 +102,13 @@ export class Ticket extends Operativa {
    */
   @Column({ type: 'uuid', nullable: true })
   sustituyeTicketId!: string | null;
+
+  /**
+   * Spec 042: el tipo del titular si no pagaba mensualidad al emitirse el ticket; nulo en los demás. Congelado: la leyenda y el título del impreso
+   * salen de aquí. Solo con él el total puede ser $0 (CHECK `tickets_total_positivo_ck`).
+   */
+  @Column({ type: 'text', nullable: true })
+  entregaTipo!: 'personal_especial' | 'visita_programada' | null;
 
   /**
    * Spec 043: lo que del total venía del ticket anulado al que sustituye (ya entró en su día); lo que entró con este es total − saldo. 0 en los demás.
@@ -291,8 +298,16 @@ export class SolicitudFactura extends Operativa {
   @Column({ type: 'text', nullable: true })
   motivoCancelacion!: string | null;
 
+  /** Spec 044: por qué se rechazó. */
+  @Column({ type: 'text', nullable: true })
+  motivoRechazo!: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   gestionadaPor!: string | null;
+
+  /** Cuándo la marcaron hecha, rechazada o cancelada ante el SAT (la última vez). */
+  @Column({ type: 'timestamptz', nullable: true })
+  gestionadaEn!: Date | null;
 }
 
 /** Gasto en efectivo de la caja (spec 010, R-1, D-4). Nunca se borra: se cancela por solicitud y conserva su folio. */

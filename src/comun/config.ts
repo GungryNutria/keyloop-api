@@ -2,6 +2,7 @@ import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
 import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
 import { TERMINOS_VIGENTES, type TerminosCondiciones } from '../core/terminos';
+import type { ConfigAlmacenS3 } from './almacen-archivos';
 import type { CredencialesOpenpay, ModoPagos } from './openpay';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
@@ -139,6 +140,32 @@ class VariablesEntorno {
   @Matches(/^[0-9a-f]{64}(,[0-9a-f]{64})?$/, { message: 'debe ser uno o dos SHA-256 en hex minúsculas, separados por coma' })
   OPENPAY_WEBHOOK_CLAVE_SHA256?: string;
 
+  /**
+   * Documentos de los titulares (spec 045) en Cloudflare R2 o cualquier S3: las cuatro o ninguna. Sin ellas la función queda apagada. La llave es solo
+   * de este bucket y solo va en Coolify.
+   */
+  @IsOptional()
+  @Matches(/^https:\/\/[^/\s]+$/, { message: 'debe ser el origen https de la API S3, sin ruta ni bucket' })
+  DOCUMENTOS_S3_ENDPOINT?: string;
+
+  @IsOptional()
+  @Matches(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/, { message: 'debe ser el nombre del bucket' })
+  DOCUMENTOS_S3_BUCKET?: string;
+
+  @IsOptional()
+  @Matches(/^\S+$/, { message: 'no debe llevar espacios' })
+  DOCUMENTOS_S3_LLAVE_ID?: string;
+
+  /** Secreto: solo en Coolify, nunca en el repo ni en el log. */
+  @IsOptional()
+  @Matches(/^\S+$/, { message: 'no debe llevar espacios' })
+  DOCUMENTOS_S3_LLAVE_SECRETA?: string;
+
+  /** `memoria`: guarda los documentos en la memoria de la API (se pierden al reiniciar). Solo desarrollo y pruebas. */
+  @IsOptional()
+  @IsIn(['memoria'])
+  DOCUMENTOS_ALMACEN?: 'memoria';
+
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
   @Matches(/^\d$/, { message: 'debe ser un número de saltos de 0 a 9' })
@@ -171,6 +198,8 @@ export interface Config {
   confiarProxies: number;
   /** Pago en línea (spec 020 F2): el modo y, si no está apagado, las credenciales de Openpay de ese ambiente. */
   pagosEnLinea: ConfigPagosEnLinea;
+  /** Dónde van los documentos de los titulares (spec 045); nulo: la función está apagada. */
+  documentos: ConfigAlmacenS3 | 'memoria' | null;
 }
 
 export interface ConfigPagosEnLinea {
@@ -207,6 +236,7 @@ export interface ConfigRecordatorios {
 
 const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
 const PAGOS_REQUERIDAS = ['OPENPAY_MERCHANT_ID', 'OPENPAY_LLAVE_PRIVADA', 'OPENPAY_WEBHOOK_USUARIO', 'OPENPAY_WEBHOOK_CLAVE_SHA256'] as const;
+const DOCUMENTOS_REQUERIDAS = ['DOCUMENTOS_S3_ENDPOINT', 'DOCUMENTOS_S3_BUCKET', 'DOCUMENTOS_S3_LLAVE_ID', 'DOCUMENTOS_S3_LLAVE_SECRETA'] as const;
 const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
 
 /**
@@ -265,6 +295,16 @@ export function cargarConfig(
   }
   const faltanPagos = PAGOS_REQUERIDAS.filter((v) => !vars[v]);
   if (pagosModo !== 'apagado' && faltanPagos.length > 0) problemas.push(`${faltanPagos.join(', ')}: PAGOS_EN_LINEA_MODO=${pagosModo} las exige`);
+  // Spec 045: a medias no arranca, para no dejar apagada en silencio una función que se quiso encender.
+  const faltanDocumentos = DOCUMENTOS_REQUERIDAS.filter((v) => !vars[v]);
+  const conS3 = faltanDocumentos.length === 0;
+  if (!conS3 && faltanDocumentos.length < DOCUMENTOS_REQUERIDAS.length) problemas.push(`${faltanDocumentos.join(', ')}: van las cuatro DOCUMENTOS_S3_* o ninguna`);
+  if (vars.DOCUMENTOS_ALMACEN && vars.APP_ENV === 'production') problemas.push('DOCUMENTOS_ALMACEN: "memoria" pierde los documentos al reiniciar y no se permite en producción');
+  // Spec 045 (G5): sin esto, todos los celulares contarían como una sola red y la evidencia de cada firma llevaría la IP del proxy. Solo con los documentos
+  // encendidos: apagados, producción arranca igual que siempre.
+  if (vars.APP_ENV === 'production' && conS3 && Number(vars.CONFIAR_PROXIES ?? 0) < 1) {
+    problemas.push('CONFIAR_PROXIES: en producción, con los documentos encendidos, es obligatoria: sin ella la firma en el celular guarda la IP del proxy y no la del cliente (2 con Traefik y nginx delante de la API)');
+  }
   if (problemas.length > 0) throw new Error(`Configuración inválida: ${problemas.join('; ')}`);
   return {
     appEnv: vars.APP_ENV,
@@ -294,6 +334,9 @@ export function cargarConfig(
       plantillaPlazo: vars.WHATSAPP_PLANTILLA_PLAZO ?? null,
     },
     residenteSesion: { inactividadDias, vidaMaximaDias },
+    documentos: conS3
+      ? { endpoint: vars.DOCUMENTOS_S3_ENDPOINT as string, bucket: vars.DOCUMENTOS_S3_BUCKET as string, llaveId: vars.DOCUMENTOS_S3_LLAVE_ID as string, llaveSecreta: vars.DOCUMENTOS_S3_LLAVE_SECRETA as string }
+      : vars.DOCUMENTOS_ALMACEN ?? null,
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
     pagosEnLinea: {
       modo: pagosModo,

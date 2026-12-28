@@ -40,6 +40,20 @@ export function accesoPadresSuspendido(tag: Tag, titular: Titular, c: ContextoEs
   return entraEnCarga(estado, tag.estadoAdmin as EstadoAdmin, suspendidoVigente(tag.suspendidoDesde, c.hoy, c.diaInicio));
 }
 
+/**
+ * Spec 041: lo que enseña la ficha de una persona o de una casa: por titular y número, su asignación más reciente, sea o no la actual (el TAG que
+ * devolvió o que ya tiene otro sigue entre sus dados de baja). En el orden en que llegan.
+ */
+export function ultimaAsignacion(tags: readonly Tag[]): Tag[] {
+  const ultima = new Map<string, Tag>();
+  for (const t of tags) {
+    const k = `${t.titularId}:${t.numero}`;
+    const otra = ultima.get(k);
+    if (!otra || t.asignacionActual || (!otra.asignacionActual && t.creadoEn > otra.creadoEn)) ultima.set(k, t);
+  }
+  return tags.filter((t) => ultima.get(`${t.titularId}:${t.numero}`) === t);
+}
+
 /** Spec 017 (S-4, D-9): de esos TAGs, los cancelados cuyo ticket de alta (`creado_por_ticket_id`) está anulado. */
 export async function altasAnuladas(m: EntityManager, tags: readonly Tag[]): Promise<Set<string>> {
   const conTicket = tags.filter((t) => t.estadoAdmin === 'cancelado' && t.creadoPorTicketId);
@@ -81,7 +95,7 @@ export function vistaTag(
     suspension: etiqueta,
     mesesAtraso: atrasado ? diferenciaMeses(normalizarMes(t.pagadoHasta as string), periodoDe(c.hoy, c.diaInicio)) : 0,
     estadoAdmin: t.estadoAdmin as TagVistaDto['estadoAdmin'],
-    noReactivable: noReactivable({ estadoAdmin: t.estadoAdmin, repuesto: reemplazadoPor !== undefined, anulado: anulados.has(t.id) }),
+    noReactivable: noReactivable({ estadoAdmin: t.estadoAdmin, reasignado: t.asignacionActual === false, repuesto: reemplazadoPor !== undefined, anulado: anulados.has(t.id) }),
     sinCobro: t.sinCobro,
     vehiculo: v ? { id: v.id, descripcion: v.marcaModelo ?? '', placas: v.placas } : null,
     motivoEstado: t.motivoEstado,
