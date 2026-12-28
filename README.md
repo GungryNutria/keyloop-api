@@ -87,7 +87,7 @@ Marcas: **[hecho T-14 (1)]** verificado en local con Docker; **[T-14 (2)]** crea
 - `Dockerfile` (esta API): `node:24-alpine`, build con `npm run build`, solo dependencias de producción, usuario `node` (no root) y `HEALTHCHECK` a `GET /api/health`. Arranca con `node dist/migrar.js && node dist/main.js`: `src/migrar.ts` corre las migraciones pendientes con `DATABASE_URL_MIGRACIONES` (rol dueño) y termina; si falla, el contenedor no arranca.
 - PDFKit y fontkit funcionan en la imagen con Node 24 sin banderas (el PDF del ticket se generó dentro del contenedor).
 - `keyloop-web` tiene su `Dockerfile` (build de Vite + `nginx:1.29-alpine`) y recibe `API_INTERNA`.
-- Medido en local: API 103 MB comprimida (520 MB en disco), web 26 MB (94 MB en disco). En reposo: API 143 MiB de 384, web 12 MiB de 64.
+- Medido en local: API 103 MB comprimida (520 MB en disco), web 26 MB (94 MB en disco). En reposo: API 143 MiB, web 12 MiB de 64.
 
 ### Variables
 
@@ -108,7 +108,7 @@ El host de la base (`keyloop-db`) es el nombre del recurso en la red de Coolify;
 | Recurso | Configuración |
 |---|---|
 | `keyloop-db` | Postgres 17, sin puerto público, 512 MB, respaldo diario (T-16) |
-| `keyloop-api` | imagen `ghcr.io/gungrynutria/keyloop-api` (o build desde el repo), **sin dominio**, puerto 3000, 384 MB, healthcheck `/api/health` |
+| `keyloop-api` | imagen `ghcr.io/gungrynutria/keyloop-api` (o build desde el repo), **sin dominio**, puerto 3000, 2 GB en producción, healthcheck `/api/health` |
 | `keyloop-web` | imagen `ghcr.io/gungrynutria/keyloop-web`, dominio `https://keyloop.mejsoftware.com`, 64 MB |
 
 DNS: `keyloop.mejsoftware.com` apunta al servidor de Coolify (registro comodín). La IP y los demás recursos del servidor no se documentan en este repo público.
