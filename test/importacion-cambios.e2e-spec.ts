@@ -87,7 +87,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     // Ya importado, el mismo archivo no cambia nada; y si solo cambia un «otro dato», la persona sale.
     const fila: Fila = ['X-9', 'residente', 'Importada Nueve', '', 'Calle Mudanza', '', '15', 'inquilino', '', '', '', '', '', '', '', ''];
     expect((await previa([fila], [['10000003', 'X-9']])).titularesQueCambian.total).toBe(0);
-    const y = await previa([[...fila.slice(0, 14), 'Otro comentario']], [['10000003', 'X-9']]);
+    const y = await previa([[...fila.slice(0, 15), 'Otro comentario']], [['10000003', 'X-9']]);
     expect([y.titularesQueCambian.total, y.titularesQueCambian.lista[0].campos, y.titularesQueCambian.lista[0].otrosDatos]).toEqual([1, [], ['comentarios']]);
   });
 
@@ -143,7 +143,6 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
       total: 1, otraPersona: 0,
       lista: [{ titularId: e.ids.titulares.ana, fila: 2, reconocidoPor: 'clave', tag: null, tagAjeno: null, otraPersona: false, enBaja: false, campos: ['nombre'], otrosDatos: [], antes, despues: { ...antes, nombre: 'Ana Prueba Gómez' } }],
     });
-  });
   });
 
   it('el teléfono provisional nunca se muestra', async () => {
