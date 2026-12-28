@@ -320,6 +320,51 @@ describe('firma en el celular (spec 045, G5)', () => {
     expect((await db.query('SELECT 1 FROM enlaces_firma WHERE titular_id = $1', [e.ids.titulares[t]])).rowCount).toBe(0);
   });
 
+  /** Con el candado de los códigos de `usuarioId` tomado desde otra conexión, lanza `peticion`, espera a que se detenga y corre `mientras` antes de soltarlo. */
+  const conCandado = async (usuarioId: string, peticion: () => PromiseLike<{ status: number; body: { codigo?: string } }>, mientras: (otra: Client) => Promise<unknown> = async () => undefined) => {
+    const otra = new Client({ connectionString: e.base.urlAdmin });
+    await otra.connect();
+    try {
+      await otra.query('BEGIN');
+      await otra.query("SELECT pg_advisory_xact_lock(hashtext('codigo-firma:' || $1::text))", [usuarioId]);
+      const enCurso = Promise.resolve(peticion());
+      await esperarBloqueo(db);
+      expect((await db.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rows[0].n).toBe(1);
+      await mientras(otra);
+      await otra.query('COMMIT');
+      return await enCurso;
+    } finally {
+      await otra.end();
+    }
+  };
+  const cambiarLaPropia = (u: Awaited<ReturnType<typeof cajero>>) => u.api.put(`${V}/sesion/contrasena`, { actual: 'clave-de-prueba-1', nueva: 'otra-clave-de-prueba-2' });
+
+  it('desactivar, restablecer, quitar la privada y cambiar la contraseña propia esperan el mismo candado que crear un código', async () => {
+    const casos: [string, (u: Awaited<ReturnType<typeof cajero>>) => PromiseLike<{ status: number; body: { codigo?: string } }>][] = [
+      ['desactivar', (u) => u.editar({ activo: false })],
+      ['restablecer', (u) => u.editar({ contrasena: 'otra-clave-de-prueba-2' })],
+      ['quitar la privada', (u) => u.editar({ privadaIds: [e.ids.privadas.sur] })],
+      ['cambiar la propia', cambiarLaPropia],
+    ];
+    for (const [caso, hacer] of casos) {
+      const u = await cajero();
+      const antes = (await db.query('SELECT activo, hash FROM usuarios WHERE id = $1', [u.id])).rows;
+      const r = await conCandado(u.id, () => hacer(u), async () => expect([caso, (await db.query('SELECT activo, hash FROM usuarios WHERE id = $1', [u.id])).rows]).toEqual([caso, antes]));
+      expect([caso, r.status < 300]).toEqual([caso, true]);
+    }
+  });
+
+  it('un cambio de contraseña propio no pisa el restablecimiento que acaba de hacer un administrador', async () => {
+    const u = await cajero();
+    const r = await conCandado(u.id, () => cambiarLaPropia(u), async (otra) => {
+      await otra.query("UPDATE usuarios SET hash = 'la que puso el administrador' WHERE id = $1", [u.id]);
+      await otra.query('DELETE FROM sesiones WHERE usuario_id = $1', [u.id]);
+    });
+    expect([r.status, r.body.codigo]).toEqual([401, 'NO_AUTENTICADO']);
+    expect((await db.query('SELECT hash FROM usuarios WHERE id = $1', [u.id])).rows).toEqual([{ hash: 'la que puso el administrador' }]);
+    expect((await db.query("SELECT 1 FROM bitacora WHERE entidad = 'usuario' AND entidad_id = $1 AND accion = 'cambiar_contrasena'", [u.id])).rowCount).toBe(0);
+  });
+
   it('la caja lo cancela sin crear otro; repetirlo no falla', async () => {
     const t = await nuevo();
     const token = await enlace(t);

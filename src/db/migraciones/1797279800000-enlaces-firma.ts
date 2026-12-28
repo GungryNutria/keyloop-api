@@ -8,7 +8,8 @@ import { comoAcceso, definer } from '../sql-residente';
  *   `terminado_en`: se firmó todo lo que faltaba; cuenta como cancelado y solo sirve para repetir el último envío si se perdió la respuesta.
  * - `enlace_firma_resolver()`: lo único que se puede hacer con un token sin sesión. SECURITY DEFINER de `keyloop_acceso`; devuelve ids solo si el código
  *   sirve (o ya terminó, y lo dice), quien lo creó sigue activo y con esa privada, y el titular no está de baja.
- * - `acceso_cambiar_contrasena()`: la de siempre, y además cancela los códigos de quien cambia su contraseña.
+ * - `acceso_cambiar_contrasena()`: la de siempre, y además cancela los códigos de quien cambia su contraseña. Como para eso espera un candado, vuelve a
+ *   revisar la sesión al tomarlo.
  * - `firmas_titular`: de una firma en el celular queda además el enlace, la IP y el navegador.
  * `down` falla con 55000 si ya se firmó algo en un celular.
  */
@@ -23,6 +24,9 @@ const cambiarContrasena = (codigos: boolean) => `CREATE OR REPLACE FUNCTION acce
           WHERE s.token_sha256 = p_token AND u.activo AND s.expira_en > now() AND s.ultima_actividad > now() - p_inactividad;
         IF uid IS NULL THEN RETURN NULL; END IF;${codigos ? `
         PERFORM pg_advisory_xact_lock(hashtext('codigo-firma:' || uid::text));
+        -- Mientras esperaba, un administrador pudo restablecerla o desactivarlo: sin sesión ya no cambia nada.
+        IF NOT EXISTS (SELECT 1 FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id
+          WHERE s.token_sha256 = p_token AND u.activo AND s.expira_en > now() AND s.ultima_actividad > now() - p_inactividad) THEN RETURN NULL; END IF;
         UPDATE ${T} SET cancelado_en = now(), actualizado_en = now(), actualizado_por = uid WHERE creado_por = uid AND cancelado_en IS NULL;` : ''}
         UPDATE usuarios SET hash = p_hash, actualizado_en = now(), actualizado_por = uid WHERE id = uid;
         DELETE FROM sesiones WHERE usuario_id = uid AND token_sha256 <> p_token;
