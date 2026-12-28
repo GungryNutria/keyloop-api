@@ -73,7 +73,10 @@ jobs:
       - run: npm ci
       # Compila una vez: arranque y sembrar-f1 usan dist/ y, si lo compilan en paralelo, deleteOutDir lo borra a media prueba.
       - run: npm run build
-      - run: npm run test:integracion
+      - run: npm run test:integracion -- --testPathIgnorePatterns volumen
+      # Miden tiempos: van solas, sin otros procesos en paralelo.
+      - name: Importación de volumen
+        run: npm run test:integracion -- --runInBand volumen
 
   gitleaks:
     name: Gitleaks
