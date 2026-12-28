@@ -358,6 +358,27 @@
         ]
       }
     },
+    "/api/v1/catalogos/fiscales": {
+      "get": {
+        "operationId": "CatalogosFiscalesController_fiscales_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogosFiscalesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CatalogosFiscales"
+        ]
+      }
+    },
     "/api/v1/tarifas/vigente": {
       "get": {
         "operationId": "TarifasController_vigente_v1",
@@ -1449,6 +1470,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NotaTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/datos-fiscales": {
+      "put": {
+        "operationId": "TitularesController_datosFiscales_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatosFiscalesDto"
               }
             }
           }
@@ -4910,6 +4971,218 @@
           "Disponibilidad"
         ]
       }
+    },
+    "/api/v1/facturas": {
+      "get": {
+        "operationId": "FacturasController_listar_v1",
+        "parameters": [
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "por_atender",
+                "todas",
+                "pendiente",
+                "hecha",
+                "rechazada",
+                "cancelada",
+                "por_cancelar"
+              ]
+            }
+          },
+          {
+            "name": "mes",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaFacturasDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Facturas"
+        ]
+      }
+    },
+    "/api/v1/facturas/pendientes": {
+      "get": {
+        "operationId": "FacturasController_pendientes_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PorAtenderDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Facturas"
+        ]
+      }
+    },
+    "/api/v1/facturas/exportar": {
+      "post": {
+        "operationId": "FacturasController_exportar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FiltroFacturasDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Facturas"
+        ]
+      }
+    },
+    "/api/v1/facturas/{id}/hecha": {
+      "post": {
+        "operationId": "FacturasController_hecha_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacturaHechaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacturaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Facturas"
+        ]
+      }
+    },
+    "/api/v1/facturas/{id}/rechazar": {
+      "post": {
+        "operationId": "FacturasController_rechazar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RechazarFacturaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacturaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Facturas"
+        ]
+      }
+    },
+    "/api/v1/facturas/{id}/cancelada": {
+      "post": {
+        "operationId": "FacturasController_cancelada_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacturaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Facturas"
+        ]
+      }
     }
   },
   "info": {
@@ -5354,6 +5627,72 @@
         },
         "required": [
           "id"
+        ]
+      },
+      "RegimenFiscalDto": {
+        "type": "object",
+        "properties": {
+          "clave": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "fisica": {
+            "type": "boolean"
+          },
+          "moral": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "clave",
+          "nombre",
+          "fisica",
+          "moral"
+        ]
+      },
+      "UsoCfdiDto": {
+        "type": "object",
+        "properties": {
+          "clave": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "regimenes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "clave",
+          "nombre",
+          "regimenes"
+        ]
+      },
+      "CatalogosFiscalesDto": {
+        "type": "object",
+        "properties": {
+          "regimenes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegimenFiscalDto"
+            }
+          },
+          "usos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsoCfdiDto"
+            }
+          }
+        },
+        "required": [
+          "regimenes",
+          "usos"
         ]
       },
       "TarifaDto": {
@@ -6744,12 +7083,29 @@
           },
           "razonSocial": {
             "type": "string"
+          },
+          "regimenFiscal": {
+            "type": "string"
+          },
+          "codigoPostal": {
+            "type": "string"
+          },
+          "usoCfdi": {
+            "type": "string"
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "id",
           "rfc",
-          "razonSocial"
+          "razonSocial",
+          "regimenFiscal",
+          "codigoPostal",
+          "usoCfdi",
+          "correo"
         ]
       },
       "PersonaRefDto": {
@@ -7221,6 +7577,43 @@
             "maxLength": 300
           }
         }
+      },
+      "DatosFiscalesDto": {
+        "type": "object",
+        "properties": {
+          "rfc": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "razonSocial": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "regimenFiscal": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "codigoPostal": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "usoCfdi": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "correo": {
+            "type": "string",
+            "maxLength": 254
+          }
+        },
+        "required": [
+          "rfc",
+          "razonSocial",
+          "regimenFiscal",
+          "codigoPostal",
+          "usoCfdi",
+          "correo"
+        ]
       },
       "AvisosWhatsappDto": {
         "type": "object",
@@ -7844,6 +8237,9 @@
           "comentarios": {
             "type": "string",
             "maxLength": 500
+          },
+          "datosFiscales": {
+            "$ref": "#/components/schemas/DatosFiscalesDto"
           },
           "vehiculos": {
             "type": "array",
@@ -8519,6 +8915,42 @@
           "totalEsperadoCentavos"
         ]
       },
+      "FacturaTicketDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "hecha",
+              "rechazada",
+              "cancelada",
+              "por_cancelar"
+            ]
+          },
+          "datosFiscales": {
+            "$ref": "#/components/schemas/DatosFiscalesDto"
+          },
+          "folioFiscal": {
+            "type": "string",
+            "nullable": true
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "estado",
+          "datosFiscales",
+          "folioFiscal",
+          "motivo"
+        ]
+      },
       "TagCreadoDto": {
         "type": "object",
         "properties": {
@@ -8681,6 +9113,18 @@
           "estado": {
             "type": "string"
           },
+          "requiereFactura": {
+            "type": "boolean"
+          },
+          "factura": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FacturaTicketDto"
+              }
+            ]
+          },
           "tagsCreados": {
             "type": "array",
             "items": {
@@ -8724,6 +9168,8 @@
           "id",
           "folio",
           "estado",
+          "requiereFactura",
+          "factura",
           "tagsCreados",
           "descuento",
           "solicitudDescuentoId",
@@ -8772,6 +9218,9 @@
           "entroCentavos": {
             "type": "number"
           },
+          "requiereFactura": {
+            "type": "boolean"
+          },
           "privada": {
             "type": "object",
             "properties": {
@@ -8800,6 +9249,7 @@
           "metodo",
           "totalCentavos",
           "entroCentavos",
+          "requiereFactura",
           "privada"
         ]
       },
@@ -9129,6 +9579,18 @@
             "type": "string",
             "nullable": true
           },
+          "requiereFactura": {
+            "type": "boolean"
+          },
+          "factura": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FacturaTicketDto"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -9324,6 +9786,8 @@
           "ivaBp",
           "ivaCentavos",
           "totalCentavos",
+          "requiereFactura",
+          "factura",
           "id",
           "folio",
           "estado",
@@ -12968,6 +13432,9 @@
           "cargoServicio": {
             "$ref": "#/components/schemas/CargoServicioResultadoDto"
           },
+          "ivaIncluido": {
+            "$ref": "#/components/schemas/CargoServicioResultadoDto"
+          },
           "granTotal": {
             "type": "number"
           }
@@ -16135,6 +16602,221 @@
           "motivoBloqueo",
           "mensaje"
         ]
+      },
+      "TicketDeFacturaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "estado": {
+            "type": "string"
+          },
+          "metodo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "folio",
+          "estado",
+          "metodo"
+        ]
+      },
+      "TitularDeFacturaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tipo"
+        ]
+      },
+      "PersonaFacturaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "FacturaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "estado": {
+            "enum": [
+              "pendiente",
+              "hecha",
+              "rechazada",
+              "cancelada",
+              "por_cancelar"
+            ],
+            "type": "string"
+          },
+          "solicitadaEn": {
+            "type": "string"
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/TicketDeFacturaDto"
+          },
+          "titular": {
+            "$ref": "#/components/schemas/TitularDeFacturaDto"
+          },
+          "datosFiscales": {
+            "$ref": "#/components/schemas/DatosFiscalesDto"
+          },
+          "subtotalCentavos": {
+            "type": "number"
+          },
+          "ivaCentavos": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "folioFiscal": {
+            "type": "string",
+            "nullable": true
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          },
+          "atendidaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "atendidaPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaFacturaDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "estado",
+          "solicitadaEn",
+          "ticket",
+          "titular",
+          "datosFiscales",
+          "subtotalCentavos",
+          "ivaCentavos",
+          "totalCentavos",
+          "folioFiscal",
+          "motivo",
+          "atendidaEn",
+          "atendidaPor"
+        ]
+      },
+      "ListaFacturasDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacturaDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          },
+          "porAtender": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "pagina",
+          "tamano",
+          "porAtender"
+        ]
+      },
+      "PorAtenderDto": {
+        "type": "object",
+        "properties": {
+          "porAtender": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "porAtender"
+        ]
+      },
+      "FiltroFacturasDto": {
+        "type": "object",
+        "properties": {
+          "estado": {
+            "type": "string",
+            "enum": [
+              "por_atender",
+              "todas",
+              "pendiente",
+              "hecha",
+              "rechazada",
+              "cancelada",
+              "por_cancelar"
+            ]
+          },
+          "mes": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          }
+        }
+      },
+      "FacturaHechaDto": {
+        "type": "object",
+        "properties": {
+          "folioFiscal": {
+            "type": "string",
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "folioFiscal"
+        ]
+      },
+      "RechazarFacturaDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
       }
     }
   }
