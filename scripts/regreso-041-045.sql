@@ -53,7 +53,7 @@ COMMIT;
 
 -- Sale de la bitácora: si se repite, la lista sigue completa.
 \pset format csv
-\o :'lista'
+\o :lista
 SELECT p.nombre AS privada, b.antes->>'numero' AS numero, b.antes->>'motivoBloqueo' AS motivo, to_char(b.en AT TIME ZONE p.zona_horaria, 'YYYY-MM-DD HH24:MI') AS reparado
   FROM bitacora b JOIN privadas p ON p.id = b.privada_id
   WHERE b.entidad = 'inventario_tag' AND b.accion = 'regreso' ORDER BY 1, 2;
