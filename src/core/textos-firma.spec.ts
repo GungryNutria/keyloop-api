@@ -24,8 +24,8 @@ describe('textos que se firman (spec 045)', () => {
     expect([revisarVariables(...viejo, true), revisarVariables(...viejo)]).toEqual([[], ['usa {{caseta_visitas}}, que no existe']]);
     for (const d of ['reglamento_residente', 'reglamento_proveedor', 'reglamento_escolar'] as const) {
       expect([d, MANIFIESTO[d].at(-1)?.variables, MANIFIESTO[d][0].version]).toEqual([d, ['fraccionamiento'], '2026-12-27']);
-      // Lo que ya se firmó en pruebas sigue valiendo: nadie vuelve a firmar por este cambio.
-      expect(estaFirmado(['2026-12-27'], MANIFIESTO[d])).toBe(true);
+      // Lo firmado con un texto de ejemplo no cuenta como el aprobado.
+      expect([['2026-12-27', '2026-12-28'], ['2026-12-28-2']].map((firmadas) => estaFirmado(firmadas, MANIFIESTO[d]))).toEqual([false, true]);
     }
   });
 
