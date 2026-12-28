@@ -8,6 +8,7 @@
  *   despues <dir>   con la API nueva: todo lo de antes se lee igual, y lo nuevo funciona
  *   regreso <dir>   la imagen publicada vuelve a arrancar sobre la base ya migrada y usada: qué funciona y qué no
  *   secuelas <dir>  otra vez con la API nueva: qué dejó mal ese regreso
+ *   reparado <dir>  después de `reparar.sql` ya no queda nada mal
  */
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -311,10 +312,7 @@ async function regreso(dir: string): Promise<void> {
   comprobar('regreso', problemas);
 }
 
-/** Lo que el regreso deja mal, visto por la versión nueva y por la base. */
-async function secuelas(dir: string): Promise<void> {
-  const g = (JSON.parse(readFileSync(`${dir}/antes.json`, 'utf8')) as { guardado: Json }).guardado;
-  const n = JSON.parse(readFileSync(`${dir}/nuevo.json`, 'utf8')) as Json;
+async function noCuadra(): Promise<void> {
   const filas = async (nombre: string, sql: string) => {
     const x = (await base((c) => c.query(sql))).rows;
     console.log(`| ${nombre} | ${x.length === 0 ? 'nada' : x.map((f) => Object.values(f).join(' ')).join(', ')} |`);
@@ -324,13 +322,23 @@ async function secuelas(dir: string): Promise<void> {
   await filas('TAGs de alguien que el inventario da por Libres o bloqueados', "SELECT g.numero, i.estado FROM tags g JOIN inventario_tags i ON i.privada_id = g.privada_id AND i.numero = g.numero WHERE g.asignacion_actual AND i.estado <> 'entregado' ORDER BY 1");
   await filas('TAGs que el inventario da por entregados y no son de nadie', "SELECT i.numero FROM inventario_tags i WHERE i.estado = 'entregado' AND NOT EXISTS (SELECT 1 FROM tags g WHERE g.privada_id = i.privada_id AND g.numero = i.numero AND g.asignacion_actual) ORDER BY 1");
   await filas('casas que no cuadran con sus TAGs', "SELECT u.clave, g.numero FROM tags g JOIN titulares t ON t.id = g.titular_id JOIN unidades u ON u.id = t.unidad_id JOIN privadas p ON p.id = g.privada_id WHERE p.modalidad_cobro = 'por_unidad' AND t.tipo = 'residente' AND t.estado = 'activo' AND g.estado_admin <> 'cancelado' AND NOT g.sin_cobro AND g.pagado_hasta IS DISTINCT FROM u.pagado_hasta ORDER BY 1, 2");
-  const [caja, admin, sur] = [await entrar('caja.norte'), await entrar('admin.demo'), await entrar('admin.demo', 'Demo Sur')];
-  await intento('leer todo con la nueva', () => lecturas(caja, admin, sur, g));
+}
+async function facturaAnulada(admin: Api, n: Json): Promise<void> {
   await intento('la factura del ticket que anuló la vieja ya no está por hacer', async () => {
     const t = await admin('GET', `/tickets/${n.factura}`);
     if (['pendiente', 'hecha'].includes(t.factura?.estado)) throw new Error(`ticket ${t.estado}, factura ${t.factura.estado}`);
     return t;
   });
+}
+
+/** Lo que el regreso deja mal, visto por la versión nueva y por la base. */
+async function secuelas(dir: string): Promise<void> {
+  const g = (JSON.parse(readFileSync(`${dir}/antes.json`, 'utf8')) as { guardado: Json }).guardado;
+  const n = JSON.parse(readFileSync(`${dir}/nuevo.json`, 'utf8')) as Json;
+  await noCuadra();
+  const [caja, admin, sur] = [await entrar('caja.norte'), await entrar('admin.demo'), await entrar('admin.demo', 'Demo Sur')];
+  await intento('leer todo con la nueva', () => lecturas(caja, admin, sur, g));
+  await facturaAnulada(admin, n);
   await intento('cobrarle a quien la vieja dio un TAG', async () => cobrar(caja, await titularDe(caja, 'Ana Prueba'), ['86000001'], 'sec-1'));
   await intento('la nueva no vende otra vez los que entregó la vieja', async () => {
     for (const numero of ['86000001', '87000001', '87000003']) {
@@ -357,14 +365,25 @@ async function secuelas(dir: string): Promise<void> {
   comprobar('secuelas', problemas);
 }
 
+/** Después de `reparar.sql`. */
+async function reparado(dir: string): Promise<void> {
+  await noCuadra();
+  await facturaAnulada(await entrar('admin.demo'), JSON.parse(readFileSync(`${dir}/nuevo.json`, 'utf8')) as Json);
+  comprobar('reparado', problemas);
+}
+
 /** Lo que ya se sabe que falla: si cambia, la prueba falla para que se vuelva a mirar el plan de regreso. */
-const CONOCIDOS: Record<string, string[]> = { regreso: [], secuelas: [] };
+const CONOCIDOS: Record<string, string[]> = {
+  regreso: ['negarse a vender un TAG bloqueado por robo'],
+  secuelas: ['TAGs de alguien que no están en el inventario', 'TAGs de alguien que el inventario da por Libres o bloqueados', 'la factura del ticket que anuló la vieja ya no está por hacer'],
+  reparado: [],
+};
 function comprobar(que: string, hallados: string[]): void {
   if (!isDeepStrictEqual(hallados, CONOCIDOS[que])) throw new Error(`${que}: se esperaba ${JSON.stringify(CONOCIDOS[que])} y salió ${JSON.stringify(hallados)}`);
 }
 
 const [orden, dir = '.'] = process.argv.slice(2);
-const ORDENES: Record<string, () => Promise<unknown>> = { sembrar: () => sembrar(dir), foto, comparar, vieja, despues: () => despues(dir), regreso: () => regreso(dir), secuelas: () => secuelas(dir) };
+const ORDENES: Record<string, () => Promise<unknown>> = { sembrar: () => sembrar(dir), foto, comparar, vieja, despues: () => despues(dir), regreso: () => regreso(dir), secuelas: () => secuelas(dir), reparado: () => reparado(dir) };
 (ORDENES[orden] ?? (() => Promise.reject(new Error(`orden desconocida: ${orden}`))))().catch((e: Error) => {
   console.error(e.message);
   process.exit(1);
