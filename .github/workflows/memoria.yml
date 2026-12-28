@@ -116,14 +116,17 @@ jobs:
             [ "$bien" = 0 ] || exit 1
           done
           docker rm -f kl-api-fotos
-          # Lo peor que se acepta, en una API recién arrancada: 3 subidas de 20 JPEG progresivos de 16 MP.
+          # Lo peor que se acepta, en una API recién arrancada: 20 JPEG progresivos del tamaño máximo por subida.
           docker run -d --name kl-api-progresivas --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
             -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_fotos" -e DOCUMENTOS_ALMACEN=memoria keyloop-api-perf
           for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
-          bien=0
-          CLASE=ine BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts 3 progresivas > salida.txt 2>&1 || bien=1
-          cat salida.txt
-          pico=$(docker exec kl-api-progresivas cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
-          echo "| 3 × 20 progresivas de 16 MP | $([ "$bien" = 0 ] && tail -1 salida.txt || echo 'no pasa') | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}}' kl-api-progresivas
-          exit "$bien"
+          for caso in '1 comprobante_domicilio' '3 ine'; do
+            set -- $caso
+            bien=0
+            CLASE=$2 BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts "$1" progresivas > salida.txt 2>&1 || bien=1
+            cat salida.txt
+            pico=$(docker exec kl-api-progresivas cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+            echo "| $1 × 20 progresivas | $([ "$bien" = 0 ] && tail -1 salida.txt || echo 'no pasa') | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}}' kl-api-progresivas
+            [ "$bien" = 0 ] || exit 1
+          done
