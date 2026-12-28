@@ -1,0 +1,75 @@
+name: Conjunto 041 a 045
+
+# SOLO en las ramas `prueba/conjunto-*`. Publicar de la 041 a la 045 sobre una base con datos: la imagen publicada la llena y la imagen de producción del
+# conjunto migra al arrancar. En producción, las migraciones 1797279200000 y 1797279300000 corren después de la 1797279400000, que ya está aplicada.
+on:
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conjunto-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publicar:
+    name: Publicar sobre una base con datos
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      ADMIN_URL: postgres://postgres:postgres@localhost:5432/keyloop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Las dos imágenes de producción
+        run: |
+          publicada=${{ github.base_ref == 'main' && '2743adefe60dc6b5c74ed65b7909066cd6bded0d' || '042970451fb564650fd14148f2c91b92bce30a6f' }}
+          git worktree add ../publicada "$publicada"
+          docker build -q -t kl-publicada ../publicada
+          docker build -q -t kl-conjunto .
+      - name: La API publicada llena la base
+        run: |
+          docker run -d --name kl-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:17
+          for i in $(seq 60); do docker exec kl-db pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
+          docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE ROLE keyloop_owner LOGIN PASSWORD 'owner' CREATEROLE" -c "CREATE ROLE keyloop_app LOGIN PASSWORD 'app'" -c "CREATE DATABASE keyloop OWNER keyloop_owner"
+          cat > "$RUNNER_TEMP/api.env" <<'FIN'
+          APP_ENV=development
+          APP_ORIGEN=http://localhost:5173
+          KEYLOOP_HOY=2026-12-05
+          DATABASE_URL=postgres://keyloop_app:app@localhost:5432/keyloop
+          DATABASE_URL_MIGRACIONES=postgres://keyloop_owner:owner@localhost:5432/keyloop
+          FIN
+          listo() { for i in $(seq 90); do curl -sf "http://localhost:$1/api/health" && return; sleep 1; done; docker logs --tail 60 "$2"; return 1; }
+          docker run --rm --network host --env-file "$RUNNER_TEMP/api.env" kl-publicada sh -c 'node dist/migrar.js && node dist/sembrar-f1.js && node dist/sembrar-f1r.js'
+          docker run -d --name vieja --network host --env-file "$RUNNER_TEMP/api.env" -e PORT=3100 kl-publicada
+          listo 3100 vieja
+          npx ts-node --transpile-only prueba/conjunto.ts sembrar "$RUNNER_TEMP"
+          npx ts-node --transpile-only perf/memoria-importacion.ts --generar "$RUNNER_TEMP/volumen.xlsx" --catalogo 0.2 --historial 0.1
+          npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "$RUNNER_TEMP/volumen.xlsx"
+          npx ts-node --transpile-only prueba/conjunto.ts foto
+      - name: El conjunto migra al arrancar, con la publicada todavía encendida
+        run: |
+          listo() { for i in $(seq 90); do curl -sf "http://localhost:$1/api/health" && return; sleep 1; done; docker logs --tail 60 "$2"; return 1; }
+          docker run -d --name nueva --network host --env-file "$RUNNER_TEMP/api.env" -e PORT=3200 -e DOCUMENTOS_ALMACEN=memoria kl-conjunto
+          listo 3200 nueva
+          docker logs nueva | grep "Migraciones aplicadas"
+          npx ts-node --transpile-only prueba/conjunto.ts comparar
+          docker run --rm --network host --env-file "$RUNNER_TEMP/api.env" kl-conjunto node dist/migrar.js | grep "Sin migraciones pendientes"
+      - name: Todo lo de antes se lee igual y lo nuevo funciona
+        run: BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts despues "$RUNNER_TEMP"
+      - name: Los minutos del despliegue, con la publicada sobre la base migrada
+        run: npx ts-node --transpile-only prueba/conjunto.ts vieja
+      - name: Registros
+        if: always()
+        run: docker logs --tail 40 nueva; docker logs --tail 40 vieja
