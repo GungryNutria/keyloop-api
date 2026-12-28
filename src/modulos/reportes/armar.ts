@@ -63,6 +63,8 @@ export interface EntradaReporte {
   dineroRetenido?: readonly DineroRetenidoDto[];
   /** Spec 025: el cargo por servicio en línea por día local, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
   cargoServicioPorDia?: readonly { fecha: Fecha; centavos: Centavos }[];
+  /** Spec 044: el IVA de los tickets con factura por día local, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
+  ivaPorDia?: readonly { fecha: Fecha; centavos: Centavos }[];
 }
 
 /** Orden fijo de los conceptos de un ticket en el contrato. */
@@ -95,6 +97,10 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const porDiaCargo = e.cargoServicioPorDia ?? [];
   const conCargo = porDiaCargo.some((x) => enRango(x.fecha, ytdDesde) && x.centavos > 0);
   const cargo = (desde: Fecha): Centavos => porDiaCargo.reduce((s, x) => s + (enRango(x.fecha, desde) ? x.centavos : 0), 0);
+  // Spec 044: el IVA de los tickets vigentes con factura: otro renglón informativo que no se suma, con la misma regla.
+  const porDiaIva = e.ivaPorDia ?? [];
+  const conIva = porDiaIva.some((x) => enRango(x.fecha, ytdDesde) && x.centavos > 0);
+  const iva = (desde: Fecha): Centavos => porDiaIva.reduce((s, x) => s + (enRango(x.fecha, desde) ? x.centavos : 0), 0);
   const metodosReembolso = METODOS_REEMBOLSO_REPORTE.filter((m) => porDiaReembolsos.some((x) => x.metodo === m && enRango(x.fecha, ytdDesde) && x.centavos > 0));
 
   // API-5: métodos del corte en el rango YTD. Los gastos son en efectivo: si los hay, la fila Efectivo va aunque esté inactivo.
@@ -119,6 +125,7 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
     }
     // Spec 025: informativo; no cambia `granTotal`.
     if (conCargo) tabla = { ...tabla, cargoServicio: { centavos: cargo(desde) } };
+    if (conIva) tabla = { ...tabla, ivaIncluido: { centavos: iva(desde) } };
     const fp = formaDePago(Object.fromEntries(metodos.map((m) => [m, ing[m]])));
     return {
       tabla,

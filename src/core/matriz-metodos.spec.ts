@@ -34,6 +34,11 @@ describe('matriz de permisos', () => {
     expect(ROLES.filter((r) => puede('pago.resolverAlerta', r))).toEqual(['supervisor', 'administrador']);
   });
 
+  it('044: los tres roles capturan datos fiscales y cobran con factura; corregirlos y atender las facturas, supervisor y administrador', () => {
+    for (const a of ['fiscales.capturar', 'ticket.marcarFactura'] as const) expect(ROLES.filter((r) => puede(a, r))).toEqual(['cajero', 'supervisor', 'administrador']);
+    for (const a of ['fiscales.editar', 'factura.gestionar'] as const) expect(ROLES.filter((r) => puede(a, r))).toEqual(['supervisor', 'administrador']);
+  });
+
   it('021: el consentimiento de avisos por WhatsApp lo marcan los tres roles', () => {
     expect(ROLES.filter((r) => puede('titular.avisos', r))).toEqual(['cajero', 'supervisor', 'administrador']);
   });

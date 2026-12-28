@@ -6,6 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { disponibilidad, mensajeNoDisponible } from '../../core/inventario';
 import { puede } from '../../core/matriz';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
+import { aceptaFactura, type DatosFiscalesCompletos, normalizarFiscales } from '../../core/datos-fiscales';
 import { type DatoObligatorio, obligatoriosDeAlta, PLACAS_MAX, placasDentroDelTope } from '../../core/obligatorios-alta';
 import { cubiertoPorCasa } from '../../core/casa';
 import { pagadoHastaAlReconvertir } from '../../core/conversion';
@@ -26,7 +27,7 @@ import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { accesoPadresSuspendido, altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
-  AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, DatosFiscalesDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, PortalVistaDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
@@ -177,6 +178,48 @@ export class TitularesService {
     if (campos.length > 0) throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos });
   }
 
+  /** Spec 044: los datos fiscales limpios, o el error de cada campo con su prefijo. */
+  private fiscales(tipo: string, d: DatosFiscalesDto, prefijo = ''): { datos: DatosFiscalesCompletos | null; campos: Campo[] } {
+    if (!aceptaFactura(tipo)) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Solo se factura a residentes y proveedores.');
+    const r = normalizarFiscales(d);
+    return r.valido ? { datos: r.datos, campos: [] } : { datos: null, campos: r.campos.map((c) => ({ ...c, campo: `${prefijo}${c.campo}` })) };
+  }
+
+  /** El juego activo del titular con los nombres del contrato; puede estar incompleto (los de antes de la spec 044 no tienen correo). */
+  async fiscalesDe(titularId: string): Promise<(Omit<DatosFiscalesCompletos, 'correo'> & { id: string; correo: string | null }) | null> {
+    const f = await this.m.findOneBy(DatosFiscales, { titularId, activo: true });
+    return f && { id: f.id, rfc: f.rfc, razonSocial: f.razonSocial, regimenFiscal: f.regimen, codigoPostal: f.cp, usoCfdi: f.usoCfdi, correo: f.correo };
+  }
+
+  /** Spec 044: agrega el juego de datos del titular, o corrige el que tiene. Con el titular bloqueado: un cobro con factura congela uno u otro, completo. */
+  async guardarFiscales(id: string, d: DatosFiscalesDto): Promise<TitularFichaDto> {
+    const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (!t) throw NO_ENCONTRADO();
+    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus datos de facturación.');
+    const { datos, campos } = this.fiscales(t.tipo, d);
+    this.lanzar(campos);
+    await this.escribirFiscales(id, datos as DatosFiscalesCompletos);
+    return this.ficha(id);
+  }
+
+  private async escribirFiscales(titularId: string, datos: DatosFiscalesCompletos): Promise<void> {
+    const s = this.contexto.sesion();
+    const actual = await this.fiscalesDe(titularId);
+    const fila = { rfc: datos.rfc, razonSocial: datos.razonSocial, regimen: datos.regimenFiscal, cp: datos.codigoPostal, usoCfdi: datos.usoCfdi, correo: datos.correo };
+    if (actual) {
+      const { id, ...antes } = actual;
+      if ((Object.keys(datos) as (keyof DatosFiscalesCompletos)[]).every((k) => datos[k] === antes[k])) return; // el reintento de la misma captura
+      if (!puede('fiscales.editar', s.rol)) {
+        throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { accion: 'fiscales.editar', rolRequerido: ['supervisor', 'administrador'] } });
+      }
+      await this.m.update(DatosFiscales, { id }, { ...fila, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+      await this.bitacora.registrar({ entidad: 'titular', entidadId: titularId, privadaId: this.privadaId, accion: 'corregir_fiscales', antes, despues: datos });
+      return;
+    }
+    await this.m.insert(DatosFiscales, { ...fila, titularId, empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId });
+    await this.bitacora.registrar({ entidad: 'titular', entidadId: titularId, privadaId: this.privadaId, accion: 'agregar_fiscales', despues: datos });
+  }
+
   private async unidadDePrivada(id: string): Promise<Unidad> {
     const u = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
     if (!u) throw NO_ENCONTRADO();
@@ -270,7 +313,8 @@ export class TitularesService {
     const s = this.contexto.sesion();
     const vehiculos = d.vehiculos ?? [];
     const tags = d.tags ?? [];
-    const campos = [...this.validar(d, true, d.tipo), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length)];
+    const fiscales = d.datosFiscales ? this.fiscales(d.tipo, d.datosFiscales, 'datosFiscales.') : null;
+    const campos = [...this.validar(d, true, d.tipo), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length), ...(fiscales?.campos ?? [])];
     if (d.tipo === 'residente' && !d.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
 
@@ -309,6 +353,7 @@ export class TitularesService {
       await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, ...datosVehiculo(v) })));
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { tipo: d.tipo, nombre: d.nombre.trim(), dependenciaMotivo: d.dependenciaMotivo ?? null } });
+    if (fiscales?.datos) await this.escribirFiscales(id, fiscales.datos);
     const tagIds: string[] = [];
     for (const t of tags) {
       tagIds.push(await this.insertarTag(id, unidad?.id ?? null, t.numero, t.vehiculoIndice === undefined ? null : vehiculoIds[t.vehiculoIndice], regla.sinCobro));
@@ -338,7 +383,7 @@ export class TitularesService {
   async validarAltaSinEscribir(titular: CrearTitularDto | null, vehiculos: VehiculoNuevoDto[], tags: TagNuevoDto[], titularId?: string, exigirNumeros = true, reutiliza: ReadonlySet<string> = new Set()): Promise<void> {
     const campos = [
       ...(titular ? this.validar(titular, true, titular.tipo) : []), ...this.validarVehiculos(vehiculos), ...this.validarTags(tags, vehiculos.length, 'tags', !titular, exigirNumeros),
-      ...(titularId ? await this.validarVehiculoIds(titularId, tags) : []),
+      ...(titularId ? await this.validarVehiculoIds(titularId, tags) : []), ...(titular?.datosFiscales ? this.fiscales(titular.tipo, titular.datosFiscales, 'datosFiscales.').campos : []),
     ];
     if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
@@ -399,7 +444,7 @@ export class TitularesService {
       this.m.find(Vehiculo, { where: { titularId: id }, order: { placas: 'ASC', creadoEn: 'ASC' } }),
       this.m.find(Tag, { where: { titularId: id }, order: { numero: 'ASC', creadoEn: 'ASC' } }),
       this.m.find(Ticket, { where: { titularId: id }, order: { creadoEn: 'DESC' }, take: 20 }),
-      this.m.find(DatosFiscales, { where: { titularId: id, activo: true } }),
+      this.fiscalesDe(id),
     ]);
     const tags = ultimaAsignacion(todos); // «reemplaza a» y «reemplazado por» se buscan en todas
     const marbetes = vehiculos.length ? await this.m.find(Marbete, { where: { vehiculoId: In(vehiculos.map((v) => v.id)) } }) : [];
@@ -422,7 +467,7 @@ export class TitularesService {
       vehiculos: vehiculos.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas, marbete: marbetes.find((x) => x.vehiculoId === v.id)?.folio ?? null })),
       tags: tags.map((x) => vistaTag(x, t, ce, vehiculos, todos, cubre(x), anulados)),
       ultimosTickets: tickets.map((k) => ({ id: k.id, folio: k.folio, estado: k.estado, totalCentavos: k.totalCentavos, creadoEn: k.creadoEn.toISOString() })),
-      datosFiscales: fiscales.map((f) => ({ id: f.id, rfc: f.rfc, razonSocial: f.razonSocial })),
+      datosFiscales: fiscales ? [fiscales] : [],
       alta: {
         en: t.creadoEn.toISOString(),
         por: autor ? { id: autor.id, nombre: autor.nombre } : null,
