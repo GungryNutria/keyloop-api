@@ -1,14 +1,17 @@
-import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Post, Put, Res, StreamableFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Body, CallHandler, Controller, ExecutionContext, Get, HttpCode, Injectable, Module, NestInterceptor, Param, ParseUUIDPipe, Post, Put, Res, StreamableFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiExtraModels, ApiOkResponse, ApiProduces, getSchemaPath } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import type { Readable } from 'node:stream';
+import type { Observable } from 'rxjs';
 import { Permiso, Sesion, SinTransaccion } from '../../comun/decoradores';
 import type { SesionActual } from '../../comun/sesion';
 import { DocumentosModule } from '../documentos/documentos.controller';
-import { CupoSubidas, MaximoMb, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
+import { DocumentosTitularDto } from '../documentos/documentos.dto';
+import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, MaximoMb, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
 import { DocumentosFirmaService } from './documentos-firma.service';
-import { DocumentoFirmaDto, GuardarCamposDto, PublicarDocumentoFirmaDto, SubirDocumentoFirmaDto, VistaPreviaFirmaDto } from './firmas.dto';
+import { DocumentoFirmaDto, FirmaEnPapelDto, FirmarDto, GuardarCamposDto, ImprimirFirmaDto, PublicarDocumentoFirmaDto, SubirDocumentoFirmaDto, VistaPreviaFirmaDto } from './firmas.dto';
+import { FirmasService } from './firmas.service';
 
 const MAX_ORIGINAL_MB = 4;
 
@@ -94,5 +97,69 @@ export class DocumentosFirmaController {
   }
 }
 
-@Module({ imports: [DocumentosModule], controllers: [DocumentosFirmaController], providers: [DocumentosFirmaService] })
+/** Revisa que el titular sea de la privada y firme documentos antes de leer el archivo. Va entre `CupoSubidas` y multer. */
+@Injectable()
+export class TitularFirma implements NestInterceptor {
+  constructor(private readonly firmas: FirmasService) {}
+
+  async intercept(ctx: ExecutionContext, siguiente: CallHandler): Promise<Observable<unknown>> {
+    const req = ctx.switchToHttp().getRequest<Request & { sesion: SesionActual }>();
+    await this.firmas.exigirQueFirme(req.sesion, await new ParseUUIDPipe().transform(req.params.id as string, { type: 'param' }));
+    return siguiente.handle();
+  }
+}
+
+/**
+ * Firmar (spec 045, G3b): los tres roles. Las tres rutas responden 404 si el titular o la versión no existen, 409 `TITULAR_EN_BAJA`, 409
+ * `DOCUMENTO_NO_VIGENTE` (`detalles.vigenteId`) y 422 `DOCUMENTO_NO_APLICA`. Las que guardan devuelven la lista del titular.
+ */
+@Controller('titulares/:id/firmas')
+@Permiso('documento.firmar')
+@SinTransaccion()
+export class FirmasController {
+  constructor(private readonly firmas: FirmasService) {}
+
+  /**
+   * En pantalla. Repetir el mismo envío no firma otra vez. 409 `YA_FIRMADO` o `DATOS_CAMBIARON`; 422 `TRAZO_INVALIDO` o `LECTURA_INCOMPLETA`; 503
+   * `ALMACEN_NO_DISPONIBLE`, sin firma.
+   */
+  @Post()
+  @ApiOkResponse({ type: DocumentosTitularDto })
+  firmar(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Body() d: FirmarDto): Promise<DocumentosTitularDto> {
+    return this.firmas.firmarEnCaja(s, id, d);
+  }
+
+  /** Para firmar en papel: registra quién imprimió qué versión y entrega el PDF sin firmar. */
+  @Post('impresion')
+  @HttpCode(200)
+  @ApiProduces('application/pdf')
+  async imprimir(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Body() d: ImprimirFirmaDto, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const { flujo, bytes } = await this.firmas.imprimir(s, id, d.documentoFirmaId);
+    return entregar(res, bytes, flujo);
+  }
+
+  /**
+   * Lo firmado con pluma, con los límites y errores de `POST /titulares/:id/documentos`. Vale si la versión se imprimió (409 `SIN_IMPRIMIR`) y ninguna
+   * posterior exige firmar otra vez (409 `DOCUMENTO_NO_VIGENTE`). `reemplaza` corrige uno en papel: 403 `SIN_PERMISO` al cajero; 409
+   * `DOCUMENTO_FIRMADO` si se firmó en pantalla; 409 `YA_FIRMADO` o `DOCUMENTO_CAMBIO`.
+   */
+  @Post('papel')
+  @ApiConsumes('multipart/form-data')
+  @ApiExtraModels(FirmaEnPapelDto)
+  @ApiBody({
+    schema: {
+      allOf: [
+        { $ref: getSchemaPath(FirmaEnPapelDto) },
+        { type: 'object', properties: { archivo: { type: 'string', format: 'binary' }, fotos: { type: 'array', maxItems: MAX_FOTOS, items: { type: 'string', format: 'binary' } } } },
+      ],
+    },
+  })
+  @ApiOkResponse({ type: DocumentosTitularDto })
+  @UseInterceptors(CupoSubidas, TitularFirma, FileFieldsInterceptor([{ name: 'archivo', maxCount: 1 }, { name: 'fotos', maxCount: MAX_FOTOS }], { storage: new RecepcionDocumentos(), limits: LIMITES_SUBIDA }))
+  papel(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Body() d: FirmaEnPapelDto, @UploadedFiles() archivos: Recibidos | undefined): Promise<DocumentosTitularDto> {
+    return this.firmas.subirPapel(s, id, d, archivos ?? {});
+  }
+}
+
+@Module({ imports: [DocumentosModule], controllers: [DocumentosFirmaController, FirmasController], providers: [DocumentosFirmaService, FirmasService, TitularFirma], exports: [FirmasService, DocumentosFirmaService] })
 export class FirmasModule {}

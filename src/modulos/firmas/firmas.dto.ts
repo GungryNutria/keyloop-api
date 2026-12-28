@@ -1,5 +1,6 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, Matches, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Min, ValidateNested } from 'class-validator';
 import { CLASES_FIRMA, TIPOS_CAMPO, TIPOS_QUE_FIRMAN } from '../../core/firma-pdf';
 import { VERSION_AVISO } from '../../core/aviso-privacidad';
 
@@ -69,4 +70,33 @@ export class DocumentoFirmaDto {
   publicadaPor!: PersonaFirmaDto | null;
   /** Cuántas personas firmaron esta versión, en las privadas que ve quien consulta. */
   firmas!: number;
+}
+
+export class TrazoDto {
+  /** Lo que mide el recuadro donde se firmó. */
+  @IsNumber() ancho!: number;
+  @IsNumber() alto!: number;
+  /** Líneas de puntos `[x, y]`, desde arriba a la izquierda. Sin tiempos ni presión. Hasta 5,000 puntos. */
+  @ApiProperty({ type: 'array', items: { type: 'array', items: { type: 'array', items: { type: 'number' } } } })
+  @IsArray() lineas!: number[][][];
+}
+
+export class FirmarDto {
+  /** La versión que leyó: debe seguir vigente. */
+  @IsUUID() documentoFirmaId!: string;
+  /** Cuántas hojas se mostraron: todas, si no 422 `LECTURA_INCOMPLETA`. */
+  @IsInt() @Min(0) paginasMostradas!: number;
+  @ValidateNested() @Type(() => TrazoDto) trazo!: TrazoDto;
+}
+
+export class ImprimirFirmaDto {
+  @IsUUID() documentoFirmaId!: string;
+}
+
+/** Campos del formulario; los archivos van en `archivo` o en `fotos`, con los mismos límites que los demás documentos. */
+export class FirmaEnPapelDto {
+  /** La versión que se imprimió. */
+  @IsUUID() documentoFirmaId!: string;
+  /** El `documentoId` del firmado en papel que se corrige (supervisor y administrador). */
+  @IsOptional() @IsString() @IsUUID() reemplaza?: string;
 }
