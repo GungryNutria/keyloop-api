@@ -277,9 +277,9 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       Historial: [['tag', 'mes', 'meses_pagados'], ['10000777', '2026-01', 1], ['10000777', '2026-02', 1], ['10000777', '2026-11', 1]],
     });
     const subir = async () => (await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, archivo, 'buena.xlsx')).body;
-    // El problema: el TAG es de otro titular y el ticket de prueba de febrero recorta el historial.
+    // El problema: el TAG es de otro titular, con un trámite de prueba pendiente (spec 047), y el ticket de prueba de febrero recorta el historial.
     const choca = await subir();
-    expect(choca.tags.map((t: { numero: string; accion: string }) => [t.numero, t.accion])).toEqual([['10000777', 'conservado']]);
+    expect([choca.tags, choca.errores.map((x: { motivo: string }) => x.motivo)]).toEqual([[], ['El TAG 10000777 es de Titular Viejo y tiene una solicitud pendiente: no se mueve hasta que se resuelva.']]);
     expect(choca.historial).toMatchObject({ arranque: { mes: '2026-02' }, nuevas: 0, omitidas: { traslape: 2 } });
 
     const antesNorte = await foto({ solo: norte });
