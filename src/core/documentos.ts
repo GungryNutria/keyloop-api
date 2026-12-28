@@ -30,3 +30,24 @@ export function revisarPdf(datos: Buffer): RechazoPdf | null {
   }
   return null;
 }
+
+// --- borrado programado (G6) ---
+
+/** Días que se conserva en el almacén lo eliminado, lo reemplazado y lo que nunca se completó. */
+export const DIAS_BORRADO = 30;
+/** Corre cada día: con dos corridas perdidas ya hay que avisar. */
+const MAX_SIN_CORRER_MS = 48 * 3_600_000;
+
+export interface ConteoBorrado {
+  borrados: number;
+  fallidos: number;
+  /** Lo que sigue en el almacén después de `DIAS_BORRADO`. */
+  vencidos: number;
+}
+export type ResultadoBorrado = 'apagado' | 'ocupado' | 'almacen_equivocado' | ConteoBorrado;
+
+/** ¿La corrida necesita que alguien la revise? */
+export const hayAlerta = (r: ResultadoBorrado): boolean => r === 'almacen_equivocado' || (typeof r === 'object' && r.fallidos + r.vencidos > 0);
+
+/** ¿Dejó de correr? También si nunca ha corrido. */
+export const borradoAtrasado = (ultima: Date | null, ahora: Date): boolean => ultima === null || ahora.getTime() - ultima.getTime() > MAX_SIN_CORRER_MS;

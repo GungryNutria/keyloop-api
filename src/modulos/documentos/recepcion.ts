@@ -13,6 +13,7 @@ import { type FotoLista, prepararFoto } from './fotos';
 /** Un PDF de hasta 10 MB, o hasta 20 fotos de hasta 10 MB cada una. */
 export const MAX_ARCHIVO = 10 * 1024 * 1024;
 export const MAX_FOTOS = 20;
+export const LIMITES_SUBIDA = { fileSize: MAX_ARCHIVO, files: MAX_FOTOS + 1, fields: 4, fieldSize: 200, parts: MAX_FOTOS + 5 };
 export const MAX_SUBIDAS = 3;
 /** Sin recibir nada en este tiempo, la subida se corta (Node ya corta a los 5 minutos la que nunca termina). */
 const SIN_DATOS_MS = 30_000;
