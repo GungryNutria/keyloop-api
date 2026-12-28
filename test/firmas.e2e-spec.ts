@@ -14,7 +14,7 @@ import { esperarBloqueo, escenarioHttp, paginasPdf } from './arnes';
 /** Spec 045 (G3a y G3b): leer y firmar los textos, en la caja y en papel. Los textos y los nombres son ficticios; el almacén es el de memoria. */
 const V = '/api/v1';
 const TRAZO: Trazo = { ancho: 400, alto: 200, lineas: [[[20, 180], [20, 20]], [[20, 180], [380, 180]], [[60, 40], [120, 90], [200, 60]]] };
-const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo', casetaResidentes: 'Caseta Norte', casetaVisitas: 'Caseta Sur', asociacionColonos: 'Asociación Ejemplo, A.C.' };
+const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo' };
 type Leido = { version: string; huella: string; texto: string; impreso: { nombre: string; domicilio: string | null }; huellaImpreso: string };
 type Archivos = [string, Buffer, string][];
 
@@ -88,7 +88,7 @@ describe('firmar los textos (spec 045)', () => {
   });
 
   it('si falta un dato de la privada se dice cuál y no se lee, firma ni imprime; lo que no lo usa sí se firma', async () => {
-    const todos = ['fraccionamientoNombre', 'casetaResidentes', 'casetaVisitas', 'asociacionColonos'];
+    const todos = ['fraccionamientoNombre']; // lo único que lleva el texto
     expect([(await pendiente('maria')).faltanDatos, (await pendiente('maria', 'aviso_privacidad')).faltanDatos]).toEqual([todos, []]);
     const antes = await cuenta();
     const version = (await pendiente('maria')).version as string;
@@ -101,15 +101,30 @@ describe('firmar los textos (spec 045)', () => {
 
   it('los datos de la privada los captura solo el administrador, con bitácora; lo que cambiaría el formato se rechaza', async () => {
     for (const u of ['caja.norte', 'super.norte']) expect((await e.api(u).patch(`${V}/configuracion`, DATOS)).status).toBe(403);
-    for (const mal of ['**Caseta**', '1. Caseta', 'Caseta\nDos', '{{asociacion}}', 'Caseta Łódź', 'Caseta 李', 'a'.repeat(121), 5]) expect([mal, (await configurar({ casetaVisitas: mal })).status]).toEqual([mal, 400]);
-    const r = await configurar({ ...DATOS, casetaVisitas: '  Caseta Sur ' });
+    for (const mal of ['**Fraccionamiento**', '1. Fraccionamiento', 'Fraccionamiento\nDos', '{{fraccionamiento}}', 'Fraccionamiento Łódź', 'Fraccionamiento 李', 'a'.repeat(121), 5]) expect([mal, (await configurar({ fraccionamientoNombre: mal })).status]).toEqual([mal, 400]);
+    const r = await configurar({ fraccionamientoNombre: '  Fraccionamiento Ejemplo ' });
     expect([r.status, r.body]).toEqual([200, expect.objectContaining(DATOS)]);
     const [b] = (await e.api('super.norte').get(`${V}/bitacora?entidad=configuracion`)).body.items;
-    expect(b).toMatchObject({ accion: 'cambiar', antes: { casetaVisitas: null }, despues: { casetaVisitas: 'Caseta Sur' } });
-    expect((await configurar({ asociacionColonos: '' })).body.asociacionColonos).toBeNull();
-    expect((await pendiente('maria')).faltanDatos).toEqual(['asociacionColonos']);
+    expect(b).toMatchObject({ accion: 'cambiar', antes: { fraccionamientoNombre: null }, despues: DATOS });
+    expect((await configurar({ fraccionamientoNombre: '' })).body.fraccionamientoNombre).toBeNull();
+    expect((await pendiente('maria')).faltanDatos).toEqual(['fraccionamientoNombre']);
     await configurar(DATOS);
     expect((await pendiente('maria')).faltanDatos).toEqual([]);
+  });
+
+  it('las casetas y la asociación que aún manda la web anterior se aceptan y se ignoran: ni se guardan ni se piden', async () => {
+    const guardado = async () => (await db.query('SELECT caseta_residentes, caseta_visitas, asociacion_colonos FROM privadas WHERE id = $1', [e.ids.privadas.norte])).rows[0];
+    const vacio = { caseta_residentes: null, caseta_visitas: null, asociacion_colonos: null };
+    const r = await configurar({ ...DATOS, casetaResidentes: 'Caseta Norte', casetaVisitas: '**Caseta**', asociacionColonos: null });
+    expect([r.status, r.body, await guardado()]).toEqual([200, expect.objectContaining({ ...DATOS, casetaResidentes: null, casetaVisitas: null, asociacionColonos: null }), vacio]);
+    // Lo que se haya capturado antes se queda como estaba, y tampoco llega al texto.
+    await db.query("UPDATE privadas SET caseta_visitas = 'Caseta Sur' WHERE id = $1", [e.ids.privadas.norte]);
+    expect((await configurar({ casetaVisitas: '' })).body.casetaVisitas).toBe('Caseta Sur');
+    for (const t of ['maria', 'jardines', 'luis']) {
+      const { version, texto } = await leer(t);
+      expect([t, version, texto.includes('Fraccionamiento Ejemplo'), texto.includes('la caseta con carril de visitas'), texto.includes('Caseta Sur'), texto.includes('{{')]).toEqual([t, '2026-12-28', true, true, false, false]);
+    }
+    await db.query('UPDATE privadas SET caseta_visitas = NULL WHERE id = $1', [e.ids.privadas.norte]);
   });
 
   let deMaria: { documentoId: string; huella: string };
@@ -197,7 +212,7 @@ describe('firmar los textos (spec 045)', () => {
   it('si los datos de la privada cambian mientras alguien lee, 409 y ninguna firma; también a media firma; lo ya firmado no cambia', async () => {
     const pdfAntes = sha256((await abrir(deMaria.documentoId)).body as Buffer);
     const [viejo, antes, archivos] = [await leer('jose'), await cuenta(), almacen.cuantos()];
-    await configurar({ casetaResidentes: 'Caseta Poniente' });
+    await configurar({ fraccionamientoNombre: 'Fraccionamiento Poniente' });
     const tarde = await firmar('jose', viejo);
     expect([tarde.status, tarde.body.codigo]).toEqual([409, 'DATOS_CAMBIARON']);
 
@@ -206,7 +221,7 @@ describe('firmar los textos (spec 045)', () => {
     const otra = new Client({ connectionString: e.base.urlAdmin });
     await otra.connect();
     await otra.query('BEGIN');
-    await otra.query("UPDATE privadas SET caseta_residentes = 'Caseta Oriente' WHERE id = $1", [e.ids.privadas.norte]);
+    await otra.query("UPDATE privadas SET fraccionamiento_nombre = 'Fraccionamiento Oriente' WHERE id = $1", [e.ids.privadas.norte]);
     const enCurso = firmar('jose', nuevo).then((r) => r);
     await esperarBloqueo(db);
     await otra.query('COMMIT');
@@ -266,14 +281,14 @@ describe('firmar los textos (spec 045)', () => {
     const impresa = await binario(imprimir('jose') as Peticion);
     expect([impresa.status, impresa.headers['content-type'], impresa.headers['cache-control'], impresa.headers['x-content-type-options']]).toEqual([200, 'application/pdf', 'private, no-store', 'nosniff']);
     const t = plano(impresa.body);
-    for (const x of ['Caseta Norte', 'Jose Otro', 'caja.norte', `Huella ${l.huella.slice(0, 16)}`]) expect([x, t.includes(x)]).toEqual([x, true]);
+    for (const x of ['Fraccionamiento Ejemplo', 'Jose Otro', 'caja.norte', `Huella ${l.huella.slice(0, 16)}`]) expect([x, t.includes(x)]).toEqual([x, true]);
     const { impreso } = await pendiente('jose');
     expect(impreso).toEqual({ id: expect.any(String), version: l.version, en: expect.any(String), por: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' }, vale: true });
     expect((await enPapel('ana', { impresionId: impreso.id }, dos)).body.codigo).toBe('SIN_IMPRIMIR'); // es la hoja de otra persona
 
     // Después de imprimir se corrige el nombre: la persona ya firmó lo impreso, así que se acepta y queda lo impreso.
     await db.query("UPDATE titulares SET nombre = 'Jose Corregido' WHERE id = $1", [e.ids.titulares.jose]);
-    await configurar({ casetaResidentes: 'Caseta Poniente' });
+    await configurar({ fraccionamientoNombre: 'Fraccionamiento Poniente' });
     const antes = await cuenta();
     expect((await enPapel('jose', { impresionId: impreso.id }, [])).body.codigo).toBe('ARCHIVO_REQUERIDO');
     expect((await enPapel('jose', { impresionId: impreso.id }, [['archivo', Buffer.from('<html>'), 'a.pdf']])).body.codigo).toBe('PDF_INVALIDO');

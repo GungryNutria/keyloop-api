@@ -6586,6 +6586,21 @@
       "ConfiguracionDto": {
         "type": "object",
         "properties": {
+          "casetaResidentes": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
+          "casetaVisitas": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
+          "asociacionColonos": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
           "telefonoEmergencia": {
             "type": "string",
             "nullable": true,
@@ -6625,18 +6640,6 @@
             "nullable": true
           },
           "fraccionamientoNombre": {
-            "type": "string",
-            "nullable": true
-          },
-          "casetaResidentes": {
-            "type": "string",
-            "nullable": true
-          },
-          "casetaVisitas": {
-            "type": "string",
-            "nullable": true
-          },
-          "asociacionColonos": {
             "type": "string",
             "nullable": true
           },
@@ -6698,6 +6701,9 @@
           }
         },
         "required": [
+          "casetaResidentes",
+          "casetaVisitas",
+          "asociacionColonos",
           "telefonoEmergencia",
           "privadaId",
           "nombre",
@@ -6709,9 +6715,6 @@
           "textoAgradecimiento",
           "textoPublicitario",
           "fraccionamientoNombre",
-          "casetaResidentes",
-          "casetaVisitas",
-          "asociacionColonos",
           "categoriasCarga",
           "topeVigenciaEscolarMeses",
           "metodosPago",
@@ -6750,6 +6753,21 @@
       "EditarConfiguracionDto": {
         "type": "object",
         "properties": {
+          "casetaResidentes": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
+          "casetaVisitas": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
+          "asociacionColonos": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
           "telefonoEmergencia": {
             "type": "string",
             "nullable": true,
@@ -6791,18 +6809,6 @@
             "maxLength": 300
           },
           "fraccionamientoNombre": {
-            "type": "string",
-            "nullable": true
-          },
-          "casetaResidentes": {
-            "type": "string",
-            "nullable": true
-          },
-          "casetaVisitas": {
-            "type": "string",
-            "nullable": true
-          },
-          "asociacionColonos": {
             "type": "string",
             "nullable": true
           },
@@ -17514,6 +17520,15 @@
       "FirmaPendienteDto": {
         "type": "object",
         "properties": {
+          "faltanDatos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "fraccionamientoNombre"
+              ]
+            }
+          },
           "clase": {
             "type": "string",
             "enum": [
@@ -17533,18 +17548,6 @@
           "volverAFirmar": {
             "type": "boolean"
           },
-          "faltanDatos": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "fraccionamientoNombre",
-                "casetaResidentes",
-                "casetaVisitas",
-                "asociacionColonos"
-              ]
-            }
-          },
           "impreso": {
             "nullable": true,
             "type": "object",
@@ -17556,12 +17559,12 @@
           }
         },
         "required": [
+          "faltanDatos",
           "clase",
           "titulo",
           "version",
           "borrador",
           "volverAFirmar",
-          "faltanDatos",
           "impreso"
         ]
       },
