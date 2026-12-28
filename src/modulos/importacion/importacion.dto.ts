@@ -115,7 +115,7 @@ export class DatosTitularDto {
   celular!: string | null;
   razonSocial!: string | null;
   claveExterna!: string | null;
-  /** La dirección: «Calle Uno 15» o «Calle Uno, Torre B 204». */
+  /** La dirección: «Calle Uno, 15» o «Calle Uno, Torre B, 204». */
   casa!: string | null;
   correo!: string | null;
   tenencia!: string | null;
