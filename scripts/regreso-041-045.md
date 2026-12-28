@@ -79,7 +79,7 @@ psql -X -d "$BD" -v lista=/tmp/vendidos-bloqueados.csv -f /tmp/regreso-041-045.s
 ```
 
 Debe terminar con `== LISTO`. Con cualquier error antes de `COMMIT` no cambió nada; se puede repetir. Si dice `no ve todas las filas`, no estás con el superusuario. Si es `lock timeout`,
-algo sigue conectado: vuelve al paso 1.
+algo sigue conectado: vuelve al paso 1. Si falla después de `COMMIT`, al escribir la lista, repítelo con otra ruta en `lista`: sale completa de la bitácora.
 
 Guarda `vendidos-bloqueados.csv`: son los TAGs que se vendieron estando bloqueados, con su privada y si eran perdidos, robados o dañados. Quedan en uso con quien los tiene, y también en la
 bitácora (`inventario_tag` / `regreso`).
