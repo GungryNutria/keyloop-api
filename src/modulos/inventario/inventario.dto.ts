@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsUUID, Matches, Max, Min } from 'class-validator';
-import { TOPE_BLOQUE } from '../../core/inventario';
+import { TOPE_BASE, TOPE_BLOQUE, TOPE_SIGUIENTES } from '../../core/inventario';
 
 const NUMERO = /^\d{8}$/;
 const DE_8 = { message: 'Son 8 dígitos.' };
@@ -28,6 +28,10 @@ export class TagInventarioDto {
   persona!: PersonaDeTagDto | null;
   /** Cuándo empezó el estado que se ve (ISO 8601). */
   desde!: string;
+  /** Cómo entró: ya lo tenía alguien, por importación, con un paquete (`bloque`) o generado por el inventario base (spec 049). */
+  origen!: 'existente' | 'importacion' | 'bloque' | 'generado';
+  /** Cuándo se generó (ISO 8601), mientras sigue Libre y nunca se ha entregado: hay que confirmar que está en la caja. Nulo en los demás. */
+  generadoEn!: string | null;
 }
 
 /** De toda la privada: no cambian con el filtro ni con la búsqueda. */
@@ -100,7 +104,7 @@ export class BloqueDto {
 }
 
 export class CrearBloqueDto extends BloqueDto {
-  /** `nuevos` de la vista previa que se confirma (0 si solo hay `enUsoSinRegistrar`): si ya son otros, 409 `BLOQUE_CAMBIO` y no se agrega nada. */
+  /** `nuevos` de la vista previa que se confirma (0 si solo hay `generados` o `enUsoSinRegistrar`): si ya son otros, 409 `BLOQUE_CAMBIO` y no se agrega nada. */
   @IsInt() @Min(0) @Max(TOPE_BLOQUE) nuevosEsperados!: number;
 }
 
@@ -110,12 +114,49 @@ export class VistaPreviaBloqueDto {
   cantidad!: number;
   /** Los que se agregarían, Libres. */
   nuevos!: number;
+  /** Los que ya había generado un inventario base y siguen Libres (spec 049): pasan a ser de este bloque, sin cambiar de estado. No van en `yaRegistrados`. */
+  generados!: number;
   /** Los que ya tiene alguien y faltaban en el inventario: se registran en uso, no Libres. Normalmente 0. */
   enUsoSinRegistrar!: number;
-  /** Los que ya están en el inventario, en cualquier estado: no cambian. */
+  /** Los demás que ya están en el inventario, en cualquier estado: no cambian. */
   yaRegistrados!: number;
   /** Los primeros 10 de `yaRegistrados`. */
   numerosRegistrados!: string[];
+}
+
+/** Spec 049. */
+export class BaseDto {
+  /** Cuántos generar después del último; 2,000 por omisión, hasta 10,000. Con 0 solo se rellenan los huecos. */
+  @IsOptional() @IsInt() @Min(0) @Max(TOPE_SIGUIENTES) siguientes?: number;
+  /** Desde qué número generarlos; por omisión, el que sigue de `ultimoRegistrado`. */
+  @IsOptional() @Matches(NUMERO, DE_8) desde?: string;
+}
+
+export class CrearBaseDto extends BaseDto {
+  /** `nuevos` de la vista previa que se confirma: si ya son otros, 409 `INVENTARIO_CAMBIO` y no se crea nada. */
+  @IsInt() @Min(0) @Max(TOPE_BASE) nuevosEsperados!: number;
+}
+
+export class VistaPreviaBaseDto {
+  /** Los TAGs que ya hay en esta privada, en cualquier estado. */
+  registrados!: number;
+  /** El más alto, sin contar los generados. Nulo si no hay. */
+  ultimoRegistrado!: string | null;
+  /** El que se usa sin `desde`: el que sigue de `ultimoRegistrado`. Como no cuenta los generados, repetir propone el mismo. Nulo sin TAGs. */
+  desdeSugerido!: string | null;
+  /** Cuántos huecos (hasta 100 números que faltan entre dos registrados) y cuántos números los rellenan. */
+  huecos!: number;
+  rellenados!: number;
+  siguientes!: number;
+  /** El tramo que se genera; nulos con 0 siguientes. */
+  primero!: string | null;
+  ultimo!: string | null;
+  /** Los del tramo que ya están en esta privada: no cambian. */
+  yaRegistrados!: number;
+  /** Los que faltan aquí, pero ya están en otra privada: no se crean, para que no se vendan dos veces. */
+  enOtraPrivada!: number;
+  /** Los que quedarían Libres: huecos y siguientes. */
+  nuevos!: number;
 }
 
 export class QuienAgregoDto {
@@ -125,10 +166,19 @@ export class QuienAgregoDto {
 
 export class BloqueAgregadoDto {
   id!: string;
+  /** `base`: un inventario base (spec 049); solo lo deshace el administrador. */
+  tipo!: 'bloque' | 'base';
+  /** En uno de tipo `base`, el más bajo y el más alto de los que creó: no son seguidos. */
   primero!: string;
   ultimo!: string;
-  /** Los que eran nuevos y nacieron Libres. 0 si el bloque solo registró números que ya tenía alguien. */
+  /** Los que quedaron Libres con él: los nuevos y los `generados`. 0 si el bloque solo registró números que ya tenía alguien. */
   agregados!: number;
+  /** De `agregados`, los que rellenaron huecos; 0 en un bloque. */
+  rellenados!: number;
+  /** De `agregados`, los que ya había generado un inventario base; 0 en uno de tipo `base`. */
+  generados!: number;
+  /** De `agregados`, los que ya son de un paquete registrado después; 0 en un bloque. Deshacer el inventario base no los quita. */
+  pasados!: number;
   /** ISO 8601. */
   en!: string;
   por!: QuienAgregoDto | null;
@@ -136,7 +186,7 @@ export class BloqueAgregadoDto {
   porQuitar!: number;
   /** Los que ya se quitaron al deshacerlo; 0 si no se ha deshecho. */
   quitados!: number;
-  /** Los que agregó y se quedan aunque se deshaga: vendidos, devueltos o bloqueados. `agregados` = `porQuitar` + `quitados` + `seQuedan`. */
+  /** Los que agregó y se quedan aunque se deshaga: vendidos, devueltos o bloqueados. `agregados` = `porQuitar` + `quitados` + `pasados` + `seQuedan`. */
   seQuedan!: number;
   /** Cuándo se deshizo (ISO 8601); nulo si no. */
   deshechoEn!: string | null;
@@ -145,7 +195,7 @@ export class BloqueAgregadoDto {
 export class ListaBloquesDto {
   /** Los 50 más recientes, el último primero. */
   items!: BloqueAgregadoDto[];
-  /** El que sigue del último bloque sin deshacer, para proponerlo; nulo si no hay bloques. */
+  /** El que sigue del último bloque sin deshacer, para proponerlo; los de tipo `base` no cuentan. Nulo si no hay. */
   siguienteNumero!: string | null;
 }
 

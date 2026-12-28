@@ -66,3 +66,51 @@ export function transicionInventario(accion: AccionInventario, desde: EstadoVisi
     case 'no_devuelto': return desde === 'libre' && recuperable ? 'no_devuelto' : null;
   }
 }
+
+// --- inventario base (spec 049) ---
+
+/** Lo más que puede faltar entre dos números registrados para que sea un hueco. Un salto mayor es un paquete de otra serie. */
+export const MAX_HUECO = 100;
+export const SIGUIENTES_POR_OMISION = 2000;
+export const TOPE_SIGUIENTES = 10_000;
+/** Tope de números nuevos de una vez, con los huecos. */
+export const TOPE_BASE = 50_000;
+
+export interface PlanBase {
+  /** Huecos con al menos un número por rellenar. */
+  huecos: number;
+  /** Los números que los rellenan. */
+  rellenados: number[];
+  /** Los del tramo que son nuevos. */
+  generados: number[];
+  /** Los que faltan aquí, pero los tiene otra privada: no se crean. */
+  ajenos: number;
+}
+
+/**
+ * Qué números faltan: los huecos entre los `registrados` y los `siguientes` a partir de `desde`. El tramo cuenta como registrado al buscar huecos, así que
+ * repetir lo mismo no encuentra nada nuevo. Los de `deOtraPrivada` se saltan: el plástico es uno solo y se podría vender dos veces.
+ * Los retirados (se deshizo su bloque) son números que faltan, como cualquier otro: no acortan un salto, o deshacer un tramo lo traería de regreso.
+ */
+export function planearBase(registrados: readonly number[], tramo: { desde: number; siguientes: number }, deOtraPrivada: ReadonlySet<number> = new Set()): PlanBase {
+  const plan: PlanBase = { huecos: 0, rellenados: [], generados: [], ajenos: 0 };
+  const ya = new Set(registrados);
+  const agregar = (n: number, a: number[]) => {
+    if (deOtraPrivada.has(n)) plan.ajenos++;
+    else a.push(n);
+  };
+  const delTramo = Array.from({ length: tramo.siguientes }, (_, i) => tramo.desde + i);
+  for (const n of delTramo) if (!ya.has(n)) agregar(n, plan.generados);
+  const todos = [...new Set([...registrados, ...delTramo])].sort((a, b) => a - b);
+  for (let i = 1; i < todos.length; i++) {
+    const faltan = todos[i] - todos[i - 1] - 1;
+    if (faltan < 1 || faltan > MAX_HUECO) continue;
+    const antes = plan.rellenados.length;
+    for (let n = todos[i - 1] + 1; n < todos[i]; n++) agregar(n, plan.rellenados);
+    if (plan.rellenados.length > antes) plan.huecos++;
+  }
+  return plan;
+}
+
+/** Un número guardado como entero, con sus 8 dígitos; nulo si no cabe. */
+export const comoNumero = (n: number): string | null => (n >= 0 && n <= ULTIMO_POSIBLE ? String(n).padStart(8, '0') : null);
