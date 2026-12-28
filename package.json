@@ -40,6 +40,7 @@
     "class-validator": "^0.15.1",
     "exceljs": "4.4.0",
     "jszip": "^3.10.2",
+    "pdf-lib": "1.17.1",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",

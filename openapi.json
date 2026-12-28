@@ -5371,6 +5371,211 @@
           "Documentos"
         ]
       }
+    },
+    "/api/v1/documentos-firma": {
+      "get": {
+        "operationId": "DocumentosFirmaController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DocumentoFirmaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DocumentosFirma"
+        ]
+      },
+      "post": {
+        "operationId": "DocumentosFirmaController_subir_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SubirDocumentoFirmaDto"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "archivo"
+                    ],
+                    "properties": {
+                      "archivo": {
+                        "type": "string",
+                        "format": "binary"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentoFirmaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DocumentosFirma"
+        ]
+      }
+    },
+    "/api/v1/documentos-firma/{id}/campos": {
+      "put": {
+        "operationId": "DocumentosFirmaController_campos_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarCamposDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentoFirmaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DocumentosFirma"
+        ]
+      }
+    },
+    "/api/v1/documentos-firma/{id}/vista-previa": {
+      "post": {
+        "operationId": "DocumentosFirmaController_vistaPrevia_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VistaPreviaFirmaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DocumentosFirma"
+        ]
+      }
+    },
+    "/api/v1/documentos-firma/{id}/publicar": {
+      "post": {
+        "operationId": "DocumentosFirmaController_publicar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicarDocumentoFirmaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentoFirmaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DocumentosFirma"
+        ]
+      }
+    },
+    "/api/v1/documentos-firma/{id}/archivo": {
+      "get": {
+        "operationId": "DocumentosFirmaController_archivo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DocumentosFirma"
+        ]
+      }
     }
   },
   "info": {
@@ -17062,6 +17267,250 @@
             "maxLength": 300
           }
         }
+      },
+      "HojaDto": {
+        "type": "object",
+        "properties": {
+          "ancho": {
+            "type": "number"
+          },
+          "alto": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ancho",
+          "alto"
+        ]
+      },
+      "CampoFirmaDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "firma",
+              "nombre",
+              "fecha",
+              "domicilio",
+              "atendio"
+            ]
+          },
+          "pagina": {
+            "type": "number",
+            "minimum": 1
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "ancho": {
+            "type": "number"
+          },
+          "alto": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tipo",
+          "pagina",
+          "x",
+          "y",
+          "ancho",
+          "alto"
+        ]
+      },
+      "PersonaFirmaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "DocumentoFirmaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clase": {
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ],
+            "type": "string"
+          },
+          "tipoPersona": {
+            "nullable": true,
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ],
+            "type": "string"
+          },
+          "versionAviso": {
+            "type": "string",
+            "nullable": true
+          },
+          "estado": {
+            "enum": [
+              "borrador",
+              "vigente",
+              "retirada"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "number",
+            "nullable": true
+          },
+          "bytes": {
+            "type": "number"
+          },
+          "paginas": {
+            "type": "number"
+          },
+          "hojas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HojaDto"
+            }
+          },
+          "campos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampoFirmaDto"
+            }
+          },
+          "sinMarcar": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "nombre",
+                "firma",
+                "fecha",
+                "domicilio",
+                "atendio"
+              ]
+            }
+          },
+          "exigeFirmarOtraVez": {
+            "type": "boolean"
+          },
+          "subidoEn": {
+            "type": "string"
+          },
+          "publicadaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "publicadaPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaFirmaDto"
+              }
+            ]
+          },
+          "firmas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "clase",
+          "tipoPersona",
+          "versionAviso",
+          "estado",
+          "version",
+          "bytes",
+          "paginas",
+          "hojas",
+          "campos",
+          "sinMarcar",
+          "exigeFirmarOtraVez",
+          "subidoEn",
+          "publicadaEn",
+          "publicadaPor",
+          "firmas"
+        ]
+      },
+      "SubirDocumentoFirmaDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          },
+          "tipoPersona": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "versionAviso": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clase"
+        ]
+      },
+      "GuardarCamposDto": {
+        "type": "object",
+        "properties": {
+          "campos": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampoFirmaDto"
+            }
+          }
+        },
+        "required": [
+          "campos"
+        ]
+      },
+      "VistaPreviaFirmaDto": {
+        "type": "object",
+        "properties": {
+          "campos": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampoFirmaDto"
+            }
+          }
+        }
+      },
+      "PublicarDocumentoFirmaDto": {
+        "type": "object",
+        "properties": {
+          "exigeFirmarOtraVez": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "exigeFirmarOtraVez"
+        ]
       }
     }
   }

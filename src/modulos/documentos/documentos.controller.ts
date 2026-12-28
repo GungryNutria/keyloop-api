@@ -9,7 +9,8 @@ import type { SesionActual } from '../../comun/sesion';
 import { CONFIG } from '../../db/db.module';
 import { DocumentosTitularDto, EliminarDocumentoDto, SubirDocumentoDto } from './documentos.dto';
 import { DocumentosService } from './documentos.service';
-import { CupoSubidas, MAX_ARCHIVO, MAX_FOTOS, RecepcionDocumentos, type Recibidos, TitularRecibe } from './recepcion';
+import { GuardadoDocumentos } from './guardado';
+import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos, TitularRecibe } from './recepcion';
 
 /** Los archivos del titular (spec 045). Sin el almacén configurado, la lista dice `habilitado: false` y lo demás responde 409 `DOCUMENTOS_APAGADOS`. */
 @Controller('titulares/:id/documentos')
@@ -49,7 +50,7 @@ export class DocumentosTitularController {
     TitularRecibe,
     FileFieldsInterceptor([{ name: 'archivo', maxCount: 1 }, { name: 'fotos', maxCount: MAX_FOTOS }], {
       storage: new RecepcionDocumentos(),
-      limits: { fileSize: MAX_ARCHIVO, files: MAX_FOTOS + 1, fields: 4, fieldSize: 200, parts: MAX_FOTOS + 5 },
+      limits: LIMITES_SUBIDA,
     }),
   )
   subir(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Body() d: SubirDocumentoDto, @UploadedFiles() archivos: Recibidos | undefined): Promise<DocumentosTitularDto> {
@@ -74,7 +75,7 @@ export class DocumentosController {
     return new StreamableFile(flujo);
   }
 
-  /** Solo el administrador, con motivo. */
+  /** Solo el administrador, con motivo. Lo firmado no se elimina: 409 `DOCUMENTO_FIRMADO`. */
   @Delete(':id')
   @Permiso('documento.eliminar')
   @ApiOkResponse({ type: DocumentosTitularDto })
@@ -89,11 +90,13 @@ export class DocumentosController {
     DocumentosService,
     CupoSubidas,
     TitularRecibe,
+    GuardadoDocumentos,
     {
       provide: ALMACEN_ARCHIVOS,
       inject: [CONFIG],
       useFactory: ({ documentos }: Config): AlmacenArchivos | null => (documentos === null ? null : documentos === 'memoria' ? new AlmacenMemoria() : new AlmacenS3(documentos)),
     },
   ],
+  exports: [DocumentosService, GuardadoDocumentos, CupoSubidas, ALMACEN_ARCHIVOS],
 })
 export class DocumentosModule {}

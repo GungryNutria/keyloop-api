@@ -1,4 +1,5 @@
-import { BadRequestException, CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor, ParseUUIDPipe, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor, ParseUUIDPipe, PayloadTooLargeException, SetMetadata } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
@@ -13,6 +14,9 @@ import { type FotoLista, prepararFoto } from './fotos';
 /** Un PDF de hasta 10 MB, o hasta 20 fotos de hasta 10 MB cada una. */
 export const MAX_ARCHIVO = 10 * 1024 * 1024;
 export const MAX_FOTOS = 20;
+export const LIMITES_SUBIDA = { fileSize: MAX_ARCHIVO, files: MAX_FOTOS + 1, fields: 4, fieldSize: 200, parts: MAX_FOTOS + 5 };
+/** Cuánto acepta la ruta, para decirlo en el error; el límite lo pone su multer. */
+export const MaximoMb = (mb: number) => SetMetadata('maximoMb', mb);
 export const MAX_SUBIDAS = 3;
 /** Sin recibir nada en este tiempo, la subida se corta (Node ya corta a los 5 minutos la que nunca termina). */
 const SIN_DATOS_MS = 30_000;
@@ -78,7 +82,10 @@ export class RecepcionDocumentos {
 export class CupoSubidas implements NestInterceptor {
   private enCurso = 0;
 
-  constructor(@Inject(ALMACEN_ARCHIVOS) private readonly almacen: AlmacenArchivos | null) {}
+  constructor(
+    @Inject(ALMACEN_ARCHIVOS) private readonly almacen: AlmacenArchivos | null,
+    private readonly reflector: Reflector,
+  ) {}
 
   intercept(ctx: ExecutionContext, siguiente: CallHandler): Observable<unknown> {
     if (!this.almacen) throw apagado();
@@ -88,7 +95,7 @@ export class CupoSubidas implements NestInterceptor {
     req.setTimeout(SIN_DATOS_MS, () => void (req.complete || req.destroy()));
     return siguiente.handle().pipe(
       catchError((e: unknown) => {
-        if (e instanceof PayloadTooLargeException) throw new ErrorApi(413, 'ARCHIVO_DEMASIADO_GRANDE', 'El archivo pesa más de 10 MB.');
+        if (e instanceof PayloadTooLargeException) throw new ErrorApi(413, 'ARCHIVO_DEMASIADO_GRANDE', `El archivo pesa más de ${this.reflector.get<number | undefined>('maximoMb', ctx.getHandler()) ?? MAX_ARCHIVO / 1024 / 1024} MB.`);
         // multer avisa la foto 21 como un campo de más.
         if (e instanceof BadRequestException && !(e instanceof ErrorApi) && e.message.endsWith(' - fotos')) throw new ErrorApi(400, 'DEMASIADAS_FOTOS', `Son más de ${MAX_FOTOS} fotos.`);
         throw e;

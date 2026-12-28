@@ -1,5 +1,6 @@
 import { Column, Entity } from 'typeorm';
-import { bigintNumero, Operativa } from './base';
+import type { CampoFirma, ClaseFirma } from '../../core/firma-pdf';
+import { bigintNumero, DeEmpresa, Operativa } from './base';
 
 @Entity('unidades')
 export class Unidad extends Operativa {
@@ -306,4 +307,132 @@ export class DocumentoTitular extends Operativa {
 
   @Column({ type: 'timestamptz', nullable: true })
   objetoBorradoEn!: Date | null;
+}
+
+/** Spec 045: una versión del PDF que se firma (aviso o reglamento), de la empresa. Publicada no cambia: un trigger lo impide. */
+@Entity('documentos_firma')
+export class DocumentoFirma extends DeEmpresa {
+  @Column('text')
+  clase!: ClaseFirma;
+
+  /** De quién es el reglamento; nulo en el aviso, que es de todos. */
+  @Column({ type: 'text', nullable: true })
+  tipoPersona!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  versionAviso!: string | null;
+
+  /** `pendiente`, `fallida`, `borrador`, `descartada`, `vigente` o `retirada`. */
+  @Column('text')
+  estado!: string;
+
+  /** Consecutiva por documento; nula hasta publicar. */
+  @Column({ type: 'int', nullable: true })
+  version!: number | null;
+
+  @Column('text')
+  clave!: string;
+
+  /** SHA-256 del PDF subido. */
+  @Column('text')
+  huella!: string;
+
+  @Column({ type: 'bigint', transformer: bigintNumero })
+  bytes!: number;
+
+  @Column('int')
+  paginas!: number;
+
+  @Column({ type: 'jsonb' })
+  hojas!: { ancho: number; alto: number }[];
+
+  @Column({ type: 'jsonb' })
+  campos!: CampoFirma[];
+
+  @Column({ type: 'boolean', default: false })
+  exigeFirmarOtraVez!: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  publicadaEn!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  publicadaPor!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  retiradaEn!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  retiradaPor!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  objetoBorradoEn!: Date | null;
+}
+
+/** Spec 045: qué versión se imprimió para que alguien la firme en papel (`creadoPor`, `creadoEn`). Solo se inserta. */
+@Entity('firmas_impresiones')
+export class ImpresionFirma extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('uuid')
+  documentoFirmaId!: string;
+}
+
+/** Spec 045: la evidencia de una firma. Solo se inserta. */
+@Entity('firmas_titular')
+export class FirmaTitular extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('uuid')
+  documentoFirmaId!: string;
+
+  /** El firmado, en `documentos_titular`. */
+  @Column('uuid')
+  documentoId!: string;
+
+  @Column('text')
+  clase!: string;
+
+  /** El tipo que tenía la persona al firmar. */
+  @Column('text')
+  tipoPersona!: string;
+
+  @Column('int')
+  version!: number;
+
+  /** `caja`, `celular` o `papel`. */
+  @Column('text')
+  medio!: string;
+
+  @Column('uuid')
+  atendioPor!: string;
+
+  /** En papel, cuándo se subió. */
+  @Column('timestamptz')
+  firmadoEn!: Date;
+
+  @Column('text')
+  huellaOriginal!: string;
+
+  @Column('text')
+  huellaFirmado!: string;
+
+  /** Solo números; nulo en papel. */
+  @Column({ type: 'jsonb', nullable: true })
+  trazo!: Record<string, unknown> | null;
+
+  /** Los textos que se imprimieron, tal cual; nulo en papel. */
+  @Column({ type: 'jsonb', nullable: true })
+  impreso!: Record<string, unknown> | null;
+
+  @Column({ type: 'int', nullable: true })
+  paginasMostradas!: number | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  impresionId!: string | null;
+
+  /** La firma en papel que esta corrige. */
+  @Column({ type: 'uuid', nullable: true })
+  reemplazaA!: string | null;
 }

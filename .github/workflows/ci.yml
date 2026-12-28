@@ -73,6 +73,8 @@ jobs:
       - run: npm ci
       # Compila una vez: arranque y sembrar-f1 usan dist/ y, si lo compilan en paralelo, deleteOutDir lo borra a media prueba.
       - run: npm run build
+      # `pdftoppm` compara la imagen de los PDF firmados (`test/firma-imagen.e2e-spec.ts`).
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - run: npm run test:integracion
 
   gitleaks:
