@@ -41,8 +41,8 @@ export function camposQueCambian(antes: ValoresTitular, despues: ValoresTitular)
   return { campos: cambian.filter((c) => c.detalle).map((c) => c.campo as CampoConDetalle), otrosDatos: cambian.filter((c) => !c.detalle).map((c) => c.campo as OtroDato) };
 }
 
-/** «Calle Uno, 15» o «Calle Uno, Torre B, 204», como en la búsqueda y la ficha: la misma forma en el antes, el después y la advertencia. */
-export const domicilio = (calle: string, edificio: string | null, interior: string): string => [calle, edificio, interior].filter(Boolean).join(', ');
+/** «Calle Uno 15» o «Calle Uno, Torre B 204». */
+export const domicilio = (calle: string, edificio: string | null, interior: string): string => `${calle}${edificio ? `, ${edificio}` : ''} ${interior}`;
 
 /** Mayúsculas, acentos y espacios no hacen a otra persona. */
 export const esOtroNombre = (actual: string, nuevo: string): boolean => normalizarTexto(actual) !== normalizarTexto(nuevo);
