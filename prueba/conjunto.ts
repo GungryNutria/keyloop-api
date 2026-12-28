@@ -44,8 +44,8 @@ const titularDe = async (api: Api, nombre: string): Promise<Json> => {
 const tagDe = (t: Json, numero: string): Json => t.tags.find((x: Json) => x.numero === numero);
 
 /** Cobra mensualidades como la caja: vista previa y ticket con su total. */
-async function cobrar(api: Api, t: Json, numeros: string[], llave: string): Promise<Json> {
-  const base = { titularId: t.id, metodo: 'efectivo', renglones: numeros.map((n) => ({ tagId: tagDe(t, n).id, esquema: 'mensual', meses: 1 })) };
+async function cobrar(api: Api, t: Json, numeros: string[], llave: string, extra: object = {}): Promise<Json> {
+  const base = { ...extra, titularId: t.id, metodo: 'efectivo', renglones: numeros.map((n) => ({ tagId: tagDe(t, n).id, esquema: 'mensual', meses: 1 })) };
   const previa = await api('POST', '/cobro/vista-previa', base, 200);
   const renglones = base.renglones.map((r) => ({ ...r, desde: previa.renglones.find((x: Json) => x.tagId === r.tagId && x.tipo === 'mensual').desdeMes }));
   return api('POST', '/tickets', { ...base, renglones, totalEsperadoCentavos: previa.totalCentavos }, 201, llave);
@@ -168,11 +168,13 @@ async function despues(dir: string): Promise<void> {
   const maria = await titularDe(caja, 'María Ejemplo');
   const nuevo = await cobrar(caja, maria, ['10000001'], 'conj-despues');
   const inventario = await admin('GET', '/inventario/tags');
-  const bloque = await admin('POST', '/inventario/bloques', { primero: '86000001', cantidad: 10 }, 201, 'conj-bloque');
+  const bloque = await admin('POST', '/inventario/bloques', { primero: '86000001', cantidad: 10, nuevosEsperados: 10 }, 201, 'conj-bloque');
   const cancelado = await admin('GET', '/inventario/tags/10000004');
   if (cancelado.estado !== 'no_devuelto') throw new Error(`10000004 cancelado antes de publicar: ${cancelado.estado}`);
   await supervisor('POST', '/inventario/tags/10000004/estado', { accion: 'devolver' }, 200);
-  await caja('PUT', `/titulares/${g.maria}/datos-fiscales`, { rfc: 'XAXX010101000', razonSocial: 'Persona Ficticia', regimenFiscal: '612', codigoPostal: '27000', usoCfdi: 'G03', correo: 'ficticio@ejemplo.test' }).catch((e: Error) => console.log(`datos fiscales: ${e.message.slice(0, 200)}`));
+  await caja('PUT', `/titulares/${g.maria}/datos-fiscales`, { rfc: 'PUAA900101AB1', razonSocial: 'Persona Ficticia', regimenFiscal: '612', codigoPostal: '27000', usoCfdi: 'G03', correo: 'ficticio@ejemplo.test' });
+  const conFactura = await cobrar(caja, await titularDe(caja, 'María Ejemplo'), ['10000001'], 'conj-factura', { requiereFactura: true });
+  if (!conFactura.requiereFactura || !(conFactura.ivaCentavos > 0)) throw new Error(`ticket con factura: ${JSON.stringify(conFactura).slice(0, 200)}`);
   const documentos = await caja('GET', `/titulares/${g.maria}/documentos`);
   if (!documentos.habilitado) throw new Error('los documentos deberían estar encendidos aquí');
   const texto = await caja('GET', `/titulares/${g.maria}/firmas/aviso_privacidad/texto`);

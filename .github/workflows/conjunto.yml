@@ -54,9 +54,9 @@ jobs:
           docker run --rm --network host --env-file "$RUNNER_TEMP/api.env" kl-publicada sh -c 'node dist/migrar.js && node dist/sembrar-f1.js && node dist/sembrar-f1r.js'
           docker run -d --name vieja --network host --env-file "$RUNNER_TEMP/api.env" -e PORT=3100 kl-publicada
           listo 3100 vieja
-          npx ts-node --transpile-only prueba/conjunto.ts sembrar "$RUNNER_TEMP"
           npx ts-node --transpile-only perf/memoria-importacion.ts --generar "$RUNNER_TEMP/volumen.xlsx" --catalogo 0.2 --historial 0.1
           npx ts-node --transpile-only perf/memoria-importacion.ts --flujo "$RUNNER_TEMP/volumen.xlsx"
+          npx ts-node --transpile-only prueba/conjunto.ts sembrar "$RUNNER_TEMP"
           npx ts-node --transpile-only prueba/conjunto.ts foto
       - name: El conjunto migra al arrancar, con la publicada todavía encendida
         run: |
