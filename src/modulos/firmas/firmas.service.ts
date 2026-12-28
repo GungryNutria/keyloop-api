@@ -28,6 +28,8 @@ export interface Firmante {
   /** Quien atendió: sale impreso y en la evidencia. */
   usuarioId: string;
   medio: 'caja' | 'celular';
+  /** La huella de lo que se dijo que iría impreso (nombre, domicilio y quien atiende); si al guardar ya es otro, no hay firma. */
+  huellaImpreso?: string;
 }
 
 /** Un texto ya con los datos de la privada: lo que se muestra, se imprime y queda en la evidencia. */
@@ -77,21 +79,24 @@ export class FirmasService {
   // --- leer ---
 
   /** Lo que se va a firmar en la caja, con el nombre y el domicilio que irán impresos. El celular del cliente no los recibe. */
-  async texto(privadaId: string, titularId: string, clase: ClaseFirma): Promise<TextoFirmaCajaDto> {
+  async texto({ privadaId, usuarioId }: Pick<Firmante, 'privadaId' | 'usuarioId'>, titularId: string, clase: ClaseFirma): Promise<TextoFirmaCajaDto> {
     this.guardado.almacen();
     const t = await this.titular(privadaId, titularId, false);
     const r = await this.resolver(t, clase, false);
-    const { nombre, domicilio } = await this.datosImpresos(t);
-    return { clase, titulo: TITULOS[documentoDe(clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto, impreso: { nombre, domicilio: domicilio || null } };
+    const impreso = await this.datosImpresos(t, usuarioId);
+    return { clase, titulo: TITULOS[documentoDe(clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto, impreso: { nombre: impreso.nombre, domicilio: impreso.domicilio || null }, huellaImpreso: this.huellaImpreso(impreso) };
   }
 
-  /** El nombre y el domicilio del bloque de firma: la única regla, para el PDF y para lo que enseña la caja. El domicilio va vacío si no tiene casa. */
-  private async datosImpresos(t: Titular): Promise<Pick<TextosFirma, 'nombre' | 'domicilio'>> {
+  private huellaImpreso = (t: Omit<TextosFirma, 'fecha'>) => sha256(JSON.stringify([t.nombre, t.domicilio, t.atendio]));
+
+  /** Los datos del bloque de firma: la única regla, para el PDF y para lo que enseña la caja. El domicilio va vacío si no tiene casa. */
+  private async datosImpresos(t: Titular, usuarioId: string): Promise<Omit<TextosFirma, 'fecha'>> {
+    const { nombre: atendio } = await this.m.findOneByOrFail(Usuario, { id: usuarioId });
     const unidad = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
-    if (!unidad) return { nombre: t.nombre, domicilio: '' };
+    if (!unidad) return { nombre: t.nombre, domicilio: '', atendio };
     const calle = await this.m.findOneBy(Calle, { id: unidad.calleId });
     const privada = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
-    return { nombre: t.nombre, domicilio: [calle?.nombre, unidad.edificio && `edificio ${unidad.edificio}`, unidad.interior && `int. ${unidad.interior}`, privada.nombre].filter(Boolean).join(', ') };
+    return { nombre: t.nombre, domicilio: [calle?.nombre, unidad.edificio && `edificio ${unidad.edificio}`, unidad.interior && `int. ${unidad.interior}`, privada.nombre].filter(Boolean).join(', '), atendio };
   }
 
   /** El texto vigente de ese documento para esa persona, con los datos de su privada. */
@@ -112,12 +117,12 @@ export class FirmasService {
 
   async firmarEnCaja(s: SesionActual, titularId: string, d: FirmarDto): Promise<DocumentosTitularDto> {
     const tramo = tramosDe(this.ds, this.contexto, s);
-    await this.firmar({ tramo, empresaId: s.empresaId, privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId, medio: 'caja' }, titularId, d);
+    await this.firmar({ tramo, empresaId: s.empresaId, privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId, medio: 'caja', huellaImpreso: d.huellaImpreso }, titularId, d);
     return tramo(() => this.documentos.listar(titularId));
   }
 
   /** El camino de toda firma en pantalla. No usa la sesión: el firmante trae su contexto. Repetir el mismo envío no firma otra vez. */
-  async firmar(f: Firmante, titularId: string, d: Omit<FirmarDto, 'trazo'> & { trazo: unknown }): Promise<void> {
+  async firmar(f: Firmante, titularId: string, d: Omit<FirmarDto, 'trazo' | 'huellaImpreso'> & { trazo: unknown }): Promise<void> {
     this.guardado.almacen();
     const trazo = revisarTrazo(d.trazo);
     if (!trazo) throw new ErrorApi(422, 'TRAZO_INVALIDO', 'La firma quedó muy corta. Repítela.');
@@ -136,7 +141,7 @@ export class FirmasService {
         const vigente = this.textos.vigente(documentoDe(d.clase, t.tipo));
         if (vigente && vigente.version !== d.version) throw new ErrorApi(409, 'DOCUMENTO_NO_VIGENTE', 'Hay una versión nueva de este documento. Vuelve a abrirlo para leerla y firmarla.', { detalles: { version: vigente.version } });
         const lectura = await this.leer(f, t, d.clase, primera);
-        if (lectura.resuelto.huellaTexto !== d.huella) throw this.datosCambiaron();
+        if (lectura.resuelto.huellaTexto !== d.huella || f.huellaImpreso !== this.huellaImpreso(lectura.textos)) throw this.datosCambiaron();
         if (d.leidoCompleto !== true) throw new ErrorApi(422, 'LECTURA_INCOMPLETA', 'Falta texto por leer para poder firmar.');
         // El PDF ya se generó con lo de la primera vuelta: si alguien cambió el nombre o la casa, lo impreso ya no es cierto.
         if (primera && JSON.stringify(primera.textos) !== JSON.stringify(lectura.textos)) throw this.datosCambiaron();
@@ -161,10 +166,9 @@ export class FirmasService {
   private async leer(f: Pick<Firmante, 'privadaId' | 'usuarioId'>, t: Titular, clase: ClaseFirma, antes: Lectura | null): Promise<Lectura> {
     const resuelto = await this.resolver(t, clase, antes !== null);
     const privada = await this.m.findOneByOrFail(Privada, { id: f.privadaId });
-    const usuario = await this.m.findOneByOrFail(Usuario, { id: f.usuarioId });
     const firmadoEn = antes?.firmadoEn ?? ((await this.m.query('SELECT now() AS en')) as { en: Date }[])[0].en;
     const logo = antes ? antes.logo : (await this.logo.resolver('color'))?.datos ?? null;
-    return { resuelto, firmadoEn, logo, textos: { ...(await this.datosImpresos(t)), fecha: fechaHora(firmadoEn, privada.zonaHoraria), atendio: usuario.nombre } };
+    return { resuelto, firmadoEn, logo, textos: { ...(await this.datosImpresos(t, f.usuarioId)), fecha: fechaHora(firmadoEn, privada.zonaHoraria) } };
   }
 
   // --- en papel ---
@@ -176,7 +180,7 @@ export class FirmasService {
     const lectura = await tramosDe(this.ds, this.contexto, s)(async () => {
       const t = await this.titular(privadaId, titularId, false);
       const l = await this.leer({ privadaId, usuarioId: s.usuarioId }, t, clase, null);
-      await this.m.insert(ImpresionFirma, { empresaId: s.empresaId, privadaId, creadoPor: s.usuarioId, titularId, ...this.columnas(l.resuelto) });
+      await this.m.insert(ImpresionFirma, { empresaId: s.empresaId, privadaId, creadoPor: s.usuarioId, titularId, ...this.columnas(l.resuelto), impreso: { ...l.textos, fecha: '' } });
       await this.bitacora.registrar({ entidad: 'documento', entidadId: titularId, privadaId, accion: 'imprimir_para_firmar', despues: { titularId, clase, version: l.resuelto.version } });
       return l;
     });
@@ -210,8 +214,8 @@ export class FirmasService {
       datos: async () => ({ datos: await archivo.datos(), paginas: archivo.paginas }),
       activar: async ({ impresion: i, previa }, documentoId, { datos }) => {
         if (previa) await this.m.update(DocumentoTitular, { id: previa.documentoId }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-        const impreso = { clase: i.clase as ClaseFirma, tipo: i.tipoPersona as TipoQueFirma, version: i.version, huellaOriginal: i.huellaOriginal, huellaTexto: i.huellaTexto, datosPrivada: i.datosPrivada };
-        await this.registrar({ ...f, medio: 'papel' }, titularId, impreso, documentoId, datos, { impresionId: i.id, reemplazaA: previa?.id ?? null });
+        const texto = { clase: i.clase as ClaseFirma, tipo: i.tipoPersona as TipoQueFirma, version: i.version, huellaOriginal: i.huellaOriginal, huellaTexto: i.huellaTexto, datosPrivada: i.datosPrivada };
+        await this.registrar({ ...f, medio: 'papel' }, titularId, texto, documentoId, datos, { impreso: i.impreso, impresionId: i.id, reemplazaA: previa?.id ?? null });
       },
     });
     return tramo(() => this.documentos.listar(titularId));
@@ -272,11 +276,11 @@ export class FirmasService {
 
   private async registrar(
     f: Omit<Firmante, 'medio'> & { medio: Firmante['medio'] | 'papel' }, titularId: string, r: Omit<Resuelto, 'texto' | 'borrador'>, documentoId: string, datos: Buffer,
-    evidencia: { trazo?: Trazo; impreso?: TextosFirma; firmadoEn?: Date; impresionId?: string; reemplazaA?: string | null },
+    evidencia: { trazo?: Trazo; impreso: TextosFirma; firmadoEn?: Date; impresionId?: string; reemplazaA?: string | null },
   ): Promise<void> {
     await this.m.insert(FirmaTitular, {
       empresaId: f.empresaId, privadaId: f.privadaId, creadoPor: f.usuarioId, titularId, ...this.columnas(r), documentoId, medio: f.medio, atendioPor: f.usuarioId, firmadoEn: evidencia.firmadoEn ?? (() => 'now()'), huellaFirmado: sha256(datos),
-      trazo: evidencia.trazo ? { ...evidencia.trazo } : null, impreso: evidencia.impreso ? { ...evidencia.impreso } : null, impresionId: evidencia.impresionId ?? null, reemplazaA: evidencia.reemplazaA ?? null,
+      trazo: evidencia.trazo ? { ...evidencia.trazo } : null, impreso: { ...evidencia.impreso }, impresionId: evidencia.impresionId ?? null, reemplazaA: evidencia.reemplazaA ?? null,
     });
     await this.bitacora.registrar({
       entidad: 'documento', entidadId: documentoId, privadaId: f.privadaId, usuarioId: f.usuarioId, accion: evidencia.reemplazaA ? 'reemplazar' : 'firmar',
