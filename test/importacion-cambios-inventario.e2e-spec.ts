@@ -44,7 +44,7 @@ describe('importar con TAGs ajenos, bloqueados y devueltos (specs 041 y 046)', (
     return r.body as { omitidos: { numero: string; motivo: string }[] };
   };
   const estado = async (numero: string, cuerpo: object) => expect((await e.api('super.norte').post(`${V}/inventario/tags/${numero}/estado`, cuerpo)).status).toBe(200);
-  const quienTiene = async (numero: string) => (await db.query('SELECT t.nombre FROM tags g JOIN titulares t ON t.id = g.titular_id WHERE g.numero = $1 AND g.asignacion_actual', [numero])).rows.map((f) => f.nombre as string);
+  const quienTiene = async (numero: string) => (await db.query('SELECT t.nombre FROM tags g JOIN titulares t ON t.id = g.titular_id WHERE g.numero = $1 AND g.privada_id = $2 AND g.asignacion_actual', [numero, e.ids.privadas.norte])).rows.map((f) => f.nombre as string);
 
   it('cada TAG con su regla, y los dos avisos de otra persona; al confirmar, lo bloqueado después de la vista previa no se escribe', async () => {
     // Ana y Persona Uno devolvieron un TAG cada una; otro está bloqueado.
