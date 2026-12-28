@@ -11,7 +11,12 @@ describe('leerMarkdown', () => {
   });
   it('listas con viñeta y numeradas; un párrafo pegado a la lista se corta antes de ella', () => {
     expect(leerMarkdown('Datos:\n- Nombre\n* Celular\n\n1. Uno\n2) Dos')).toEqual([
-      { tipo: 'parrafo', hijos: [texto('Datos:')] }, { tipo: 'lista', ordenada: false, elementos: [[texto('Nombre')], [texto('Celular')]] }, { tipo: 'lista', ordenada: true, elementos: [[texto('Uno')], [texto('Dos')]] },
+      { tipo: 'parrafo', hijos: [texto('Datos:')] }, { tipo: 'lista', ordenada: false, elementos: [[texto('Nombre')], [texto('Celular')]] }, { tipo: 'lista', ordenada: true, numeros: [1, 2], elementos: [[texto('Uno')], [texto('Dos')]] },
+    ]);
+  });
+  it('una lista numerada conserva los números escritos, también con saltos', () => {
+    expect(leerMarkdown('3. Tres\n5. Cinco\n\nTexto.\n\n6. Seis')).toEqual([
+      { tipo: 'lista', ordenada: true, numeros: [3, 5], elementos: [[texto('Tres')], [texto('Cinco')]] }, { tipo: 'parrafo', hijos: [texto('Texto.')] }, { tipo: 'lista', ordenada: true, numeros: [6], elementos: [[texto('Seis')]] },
     ]);
   });
   it('una cita con negrita (la marca de borrador) y CRLF igual que LF', () => {
