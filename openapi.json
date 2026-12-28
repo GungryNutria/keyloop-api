@@ -10718,6 +10718,150 @@
           "accion"
         ]
       },
+      "DatosTitularDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true
+          },
+          "claveExterna": {
+            "type": "string",
+            "nullable": true
+          },
+          "casa": {
+            "type": "string",
+            "nullable": true
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "nombre",
+          "celular",
+          "razonSocial",
+          "claveExterna",
+          "casa",
+          "correo",
+          "tenencia"
+        ]
+      },
+      "TitularQueCambiaDto": {
+        "type": "object",
+        "properties": {
+          "titularId": {
+            "type": "string"
+          },
+          "fila": {
+            "type": "number"
+          },
+          "reconocidoPor": {
+            "type": "string",
+            "enum": [
+              "clave",
+              "tag"
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "nullable": true
+          },
+          "tagAjeno": {
+            "type": "string",
+            "nullable": true
+          },
+          "otraPersona": {
+            "type": "boolean"
+          },
+          "enBaja": {
+            "type": "boolean"
+          },
+          "campos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "nombre",
+                "celular",
+                "correo",
+                "tenencia",
+                "razonSocial",
+                "claveExterna",
+                "casa"
+              ]
+            }
+          },
+          "otrosDatos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "conFactura",
+                "escuela",
+                "puesto",
+                "alumno",
+                "nivel",
+                "dependenciaMotivo",
+                "comentarios"
+              ]
+            }
+          },
+          "antes": {
+            "$ref": "#/components/schemas/DatosTitularDto"
+          },
+          "despues": {
+            "$ref": "#/components/schemas/DatosTitularDto"
+          }
+        },
+        "required": [
+          "titularId",
+          "fila",
+          "reconocidoPor",
+          "tag",
+          "tagAjeno",
+          "otraPersona",
+          "enBaja",
+          "campos",
+          "otrosDatos",
+          "antes",
+          "despues"
+        ]
+      },
+      "TitularesQueCambianDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number"
+          },
+          "otraPersona": {
+            "type": "number"
+          },
+          "lista": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitularQueCambiaDto"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "otraPersona",
+          "lista"
+        ]
+      },
       "RangoMesesDto": {
         "type": "object",
         "properties": {
@@ -10895,6 +11039,9 @@
           },
           "titularesNuevos": {
             "type": "number"
+          },
+          "titularesQueCambian": {
+            "$ref": "#/components/schemas/TitularesQueCambianDto"
           },
           "diferenciasEstatus": {
             "type": "object",
