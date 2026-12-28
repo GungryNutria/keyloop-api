@@ -83,6 +83,8 @@ interface PlanTag {
   soloSinCobro?: boolean;
   /** Spec 041: ya estaba devuelto en la vista previa, que lo avisó. Ausente en los planes de antes. */
   yaDevuelto?: boolean;
+  /** Estaba cancelado en la vista previa, que avisó que vuelve a servir (spec 046). Ausente también en los planes de antes: ante la duda, no se reactiva. */
+  reactiva?: boolean;
 }
 /** Estado administrativo y motivo que escribe la confirmación (spec 017, D-7). */
 const adminDe = (t: PlanTag): { estadoAdmin: 'activo' | 'cancelado'; motivoEstado: 'sacado' | null } =>
@@ -549,7 +551,7 @@ export class ImportacionService {
       }
       const pagadoFinal = conservado ? previoPagado : pagadoHasta;
       cuenta(f, accion);
-      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(suelto ? { yaDevuelto: true } : {}), ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
+      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(suelto ? { yaDevuelto: true } : {}), ...(previo?.estadoAdmin === 'cancelado' && estadoAdmin === 'activo' ? { reactiva: true } : {}), ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
       const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: previo ? previo.sinCobro || pasaASinCobro : tipoSinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       if (tipoTitular(titular) === 'personal_especial' && !tipoSinCobro && !entradaEstado.sinCobro && estadoAdmin !== 'cancelado') especialesConCobro.push(f);
@@ -783,8 +785,8 @@ export class ImportacionService {
 
   /**
    * Spec 041: los TAGs del archivo que cambiaron después de la vista previa y no se escriben, con los números ya bloqueados: se bloquearon en
-   * Inventario, los tiene otra persona, se los llevó la misma persona en la caja, o ella los devolvió. Una asignación es
-   * de después si su TAG nació luego de la vista previa, si el plan decía `nueva`, o si no estaba entre las `yaBloqueadas` por esta transacción (una
+   * Inventario, los tiene otra persona, se los llevó la misma persona en la caja, ella los devolvió, o se cancelaron y el plan los
+   * reactivaría sin haberlo avisado. Una asignación es de después si su TAG nació luego de la vista previa, si el plan decía `nueva`, o si no estaba entre las `yaBloqueadas` por esta transacción (una
    * venta que terminó mientras esperaba el inventario).
    */
   private async omitirAlConfirmar(tags: readonly PlanTag[], idsTitular: ReadonlyMap<string, string>, importacionId: string, yaBloqueadas: ReadonlySet<string>): Promise<TagOmitido[]> {
@@ -800,7 +802,8 @@ export class ImportacionService {
       const titularId = idsTitular.get(t.titular);
       const porque = x.inventario === 'bloqueado' ? `Está bloqueado (${TEXTO_MOTIVO[x.motivoBloqueo as MotivoBloqueo]}). Quita el bloqueo en Inventario.`
         : x.tagId && (x.titularId !== titularId || t.accion === 'nueva' || deDespues.has(x.tagId) || !yaBloqueadas.has(x.tagId)) ? `La caja lo entregó a ${x.titular ?? 'otra persona'} después de la vista previa.`
-          : !x.tagId && devueltos.has(t.numero) && devueltos.get(t.numero) === titularId ? DEVUELTO : null;
+          : !x.tagId && devueltos.has(t.numero) && devueltos.get(t.numero) === titularId ? DEVUELTO
+            : x.asignacion === 'cancelado' && t.accion !== 'conservado' && !t.reactiva && adminDe(t).estadoAdmin === 'activo' ? 'Se canceló después de la vista previa.' : null;
       return porque ? [{ numero: t.numero, motivo: porque }] : [];
     });
   }
