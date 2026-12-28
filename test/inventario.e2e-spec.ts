@@ -38,7 +38,7 @@ describe('inventario de TAGs (spec 041, I3)', () => {
   it('la lista: totales de la privada, filtro por estado, búsqueda por los últimos dígitos y páginas en orden de número; solo supervisor y administrador', async () => {
     const todo = (await sup().get(`${V}/inventario/tags`)).body;
     expect(todo.totales).toEqual({ todos: 1000, libres: 992, enUso: 8, noDevueltos: 0, bloqueados: 0 });
-    expect([todo.cantidad, todo.items.length, todo.items[0]]).toEqual([1000, 50, { numero: '10000001', estado: 'en_uso', motivoBloqueo: null, persona: { titularId: e.ids.titulares.maria, nombre: 'María Ejemplo' }, desde: expect.any(String) }]);
+    expect([todo.cantidad, todo.items.length, todo.items[0]]).toEqual([1000, 50, { numero: '10000001', estado: 'en_uso', motivoBloqueo: null, persona: { titularId: e.ids.titulares.maria, nombre: 'María Ejemplo' }, desde: expect.any(String), origen: 'existente', generadoEn: null }]);
     const enUso = (await sup().get(`${V}/inventario/tags?estado=en_uso&tamano=3&pagina=2`)).body;
     expect([enUso.cantidad, enUso.items.map((x: { numero: string }) => x.numero), enUso.totales]).toEqual([8, ['10000004', '10000010', '10000020'], todo.totales]);
     expect((await sup().get(`${V}/inventario/tags?q=0010`)).body.items.map((x: { numero: string; persona: unknown }) => x.numero)).toEqual(['10000010']);
@@ -130,9 +130,9 @@ describe('inventario de TAGs (spec 041, I3)', () => {
   it('bloque: vista previa, alta, siguiente número, traslape, repetido, topes y rango', async () => {
     expect((await sup().get(`${V}/inventario/bloques`)).body).toMatchObject({ siguienteNumero: '10001001', items: [{ primero: '10000001', ultimo: '10001000', agregados: 992 }] });
     const v = await revisar('10000991', 60);
-    expect([v.status, v.body]).toEqual([200, { primero: '10000991', ultimo: '10001050', cantidad: 60, nuevos: 50, enUsoSinRegistrar: 0, yaRegistrados: 10, numerosRegistrados: ['10000991', '10000992', '10000993', '10000994', '10000995', '10000996', '10000997', '10000998', '10000999', '10001000'] }]);
+    expect([v.status, v.body]).toEqual([200, { primero: '10000991', ultimo: '10001050', cantidad: 60, nuevos: 50, generados: 0, enUsoSinRegistrar: 0, yaRegistrados: 10, numerosRegistrados: ['10000991', '10000992', '10000993', '10000994', '10000995', '10000996', '10000997', '10000998', '10000999', '10001000'] }]);
     const r = await agregar('10000991', 60, 50);
-    expect([r.status, r.body]).toEqual([201, { id: expect.any(String), primero: '10000991', ultimo: '10001050', agregados: 50, en: expect.any(String), por: { id: e.ids.usuarios['super.norte'], nombre: 'super.norte' }, porQuitar: 50, quitados: 0, seQuedan: 0, deshechoEn: null }]);
+    expect([r.status, r.body]).toEqual([201, { id: expect.any(String), primero: '10000991', ultimo: '10001050', tipo: 'bloque', rellenados: 0, agregados: 50, generados: 0, pasados: 0, en: expect.any(String), por: { id: e.ids.usuarios['super.norte'], nombre: 'super.norte' }, porQuitar: 50, quitados: 0, seQuedan: 0, deshechoEn: null }]);
     expect((await sup().get(`${V}/inventario/bloques`)).body).toMatchObject({ siguienteNumero: '10001051', items: [{ id: r.body.id }, { primero: '10000001' }] });
     expect([forma(await revisar('10001001', 50)), forma(await agregar('10001001', 50, 50))]).toEqual([[422, 'BLOQUE_SIN_NUEVOS'], [422, 'BLOQUE_SIN_NUEVOS']]);
     expect([forma(await agregar('83000001', 1001, 1000)), forma(await revisar('83000001', 0)), forma(await revisar('8300001', 5))]).toEqual([[400, 'VALIDACION'], [400, 'VALIDACION'], [400, 'VALIDACION']]);

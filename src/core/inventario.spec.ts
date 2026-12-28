@@ -1,4 +1,4 @@
-import { type AccionInventario, disponibilidad, ESTADOS_VISIBLES, estadoVisible, mensajeNoDisponible, siguienteNumero, transicionInventario, ultimoDelBloque } from './inventario';
+import { type AccionInventario, comoNumero, disponibilidad, ESTADOS_VISIBLES, estadoVisible, MAX_HUECO, mensajeNoDisponible, planearBase, siguienteNumero, transicionInventario, ultimoDelBloque } from './inventario';
 
 describe('inventario de TAGs (spec 041)', () => {
   it.each([
@@ -33,5 +33,35 @@ describe('inventario de TAGs (spec 041)', () => {
     expect(tabla('desbloquear')).toEqual([null, null, null, 'libre']);
     expect(tabla('no_devuelto')).toEqual(['no_devuelto', null, null, null]);
     expect(tabla('no_devuelto', false)).toEqual([null, null, null, null]);
+  });
+});
+
+describe('qué le falta a un inventario (spec 049)', () => {
+  const sin = { desde: 0, siguientes: 0 };
+  const cuantos = (registrados: number[]) => planearBase(registrados, sin).rellenados.length;
+  it('un hueco es de 1 a 100 números que faltan, inclusive; con 101 es otra serie', () => {
+    expect(MAX_HUECO).toBe(100);
+    expect([cuantos([10000001, 10000002]), cuantos([10000001, 10000003]), cuantos([10000001, 10000102]), cuantos([10000001, 10000103])]).toEqual([0, 1, 100, 0]);
+    expect(planearBase([10000005, 10000001], sin)).toEqual({ huecos: 1, rellenados: [10000002, 10000003, 10000004], generados: [], ajenos: 0 }); // en cualquier orden
+    expect(planearBase([], sin)).toEqual({ huecos: 0, rellenados: [], generados: [], ajenos: 0 });
+  });
+
+  it('el tramo: ignora los que están, rellena el hueco que lo separa y repetirlo ya no encuentra nada', () => {
+    const tramo = { desde: 10000010, siguientes: 3 };
+    const p = planearBase([10000007, 10000011], tramo);
+    expect(p).toEqual({ huecos: 1, rellenados: [10000008, 10000009], generados: [10000010, 10000012], ajenos: 0 });
+    expect(planearBase([10000007, 10000011, ...p.rellenados, ...p.generados], tramo)).toEqual({ huecos: 0, rellenados: [], generados: [], ajenos: 0 });
+  });
+
+  it('los de otra privada se saltan, en los huecos y en el tramo, y un hueco que es todo de otra no cuenta', () => {
+    expect(planearBase([10000001, 10000003, 10000006], { desde: 10000007, siguientes: 2 }, new Set([10000002, 10000005, 10000008]))).toEqual({ huecos: 1, rellenados: [10000004], generados: [10000007], ajenos: 3 });
+  });
+
+  it('un retirado falta como cualquier otro (no va en `registrados`): un tramo deshecho no une al paquete que se registra después', () => {
+    expect(planearBase([10000000, 10002035], { desde: 10002036, siguientes: 2 })).toEqual({ huecos: 0, rellenados: [], generados: [10002036, 10002037], ajenos: 0 });
+  });
+
+  it('el número con sus 8 dígitos, o nada si no cabe', () => {
+    expect([comoNumero(5), comoNumero(99999999), comoNumero(100000000)]).toEqual(['00000005', '99999999', null]);
   });
 });

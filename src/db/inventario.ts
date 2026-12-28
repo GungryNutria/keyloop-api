@@ -98,34 +98,41 @@ export async function registrarNumeroDeSemilla(m: EntityManager, b: { empresaId:
   );
 }
 
+/** Un generado por el inventario base (spec 049) que sigue Libre y nunca se ha entregado: nadie ha confirmado que esté en la caja. `i`: alias de `inventario_tags`. */
+export const GENERADO_SIN_USAR = (i: string): string =>
+  `(${i}.origen = 'generado' AND ${i}.estado = 'libre' AND NOT EXISTS (SELECT 1 FROM tags ya WHERE ya.privada_id = ${i}.privada_id AND ya.numero = ${i}.numero))`;
+
 /**
  * Cómo está un rango antes de agregarlo: los números ya registrados, en orden (los retirados no cuentan: se pueden volver a agregar), y los que tiene
  * alguien sin estar en el inventario, que se registran en uso y no Libres.
  */
-export async function rangoEnInventario(m: EntityManager, privadaId: string, primero: string, ultimo: string): Promise<{ registrados: string[]; enUsoSinRegistrar: string[] }> {
-  const filas: { numero: string; registrado: boolean }[] = await m.query(
-    `SELECT coalesce(i.numero, g.numero) AS numero, i.numero IS NOT NULL AS registrado
-     FROM (SELECT numero FROM inventario_tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND estado <> 'retirado') i
+export async function rangoEnInventario(m: EntityManager, privadaId: string, primero: string, ultimo: string): Promise<{ registrados: string[]; generados: string[]; enUsoSinRegistrar: string[] }> {
+  const filas: { numero: string; registrado: boolean; generado: boolean }[] = await m.query(
+    `SELECT coalesce(i.numero, g.numero) AS numero, i.numero IS NOT NULL AS registrado, coalesce(i.generado, false) AS generado
+     FROM (SELECT numero, ${GENERADO_SIN_USAR('inventario_tags')} AS generado FROM inventario_tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND estado <> 'retirado') i
      FULL JOIN (SELECT numero FROM tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND asignacion_actual) g ON g.numero = i.numero ORDER BY 1`,
     [privadaId, primero, ultimo],
   );
-  return { registrados: filas.filter((f) => f.registrado).map((f) => f.numero), enUsoSinRegistrar: filas.filter((f) => !f.registrado).map((f) => f.numero) };
+  const son = (cual: (f: { registrado: boolean; generado: boolean }) => boolean) => filas.filter(cual).map((f) => f.numero);
+  return { registrados: son((f) => f.registrado && !f.generado), generados: son((f) => f.generado), enUsoSinRegistrar: son((f) => !f.registrado) };
 }
 
 /**
  * Agrega un bloque: sus números nuevos nacen Libres. Con `candadoInventario` ya tomado. `revisar` recibe cuántos son nuevos antes de escribir y
  * lanza si no conviene seguir. Si alguien tiene un número del rango que faltaba en el inventario (lo vendió la versión anterior de la API
  * durante el despliegue), aquí queda registrado como entregado, aunque sea el único del bloque.
+ * Los que generó un inventario base y siguen sin usarse (spec 049) pasan a ser de este bloque sin cambiar de estado: ya están en la caja, y deshacer el
+ * inventario base no debe quitarlos. Cuentan en `agregados`.
  */
 export async function registrarBloque(
-  m: EntityManager, b: { empresaId: string; privadaId: string; usuarioId: string | null; primero: string; cantidad: number; llave: string }, revisar: (nuevos: number, enUsoSinRegistrar: number) => void = () => undefined,
-): Promise<{ id: string; agregados: number }> {
+  m: EntityManager, b: { empresaId: string; privadaId: string; usuarioId: string | null; primero: string; cantidad: number; llave: string }, revisar: (nuevos: number, enUsoSinRegistrar: number, generados: number) => void = () => undefined,
+): Promise<{ id: string; agregados: number; generados: number }> {
   const ultimo = ultimoDelBloque(b.primero, b.cantidad);
   if (!ultimo) throw new RangeError('el bloque pasa de 99999999');
   await m.query('SELECT 1 FROM inventario_tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 ORDER BY numero FOR UPDATE', [b.privadaId, b.primero, ultimo]);
-  const { registrados, enUsoSinRegistrar } = await rangoEnInventario(m, b.privadaId, b.primero, ultimo);
+  const { registrados, generados, enUsoSinRegistrar } = await rangoEnInventario(m, b.privadaId, b.primero, ultimo);
   const agregados = b.cantidad - registrados.length - enUsoSinRegistrar.length;
-  revisar(agregados, enUsoSinRegistrar.length);
+  revisar(agregados - generados.length, enUsoSinRegistrar.length, generados.length);
   await m.query(
     `INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, estado_desde, origen)
      SELECT empresa_id, privada_id, numero, 'entregado', creado_en, 'existente' FROM tags WHERE privada_id = $1 AND numero BETWEEN $2 AND $3 AND asignacion_actual ORDER BY numero
@@ -133,9 +140,17 @@ export async function registrarBloque(
     [b.privadaId, b.primero, ultimo],
   );
   const [{ id }]: { id: string }[] = await m.query(
-    'INSERT INTO inventario_bloques (empresa_id, privada_id, primero, ultimo, agregados, idempotency_key, creado_por) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
-    [b.empresaId, b.privadaId, b.primero, ultimo, agregados, b.llave, b.usuarioId],
+    'INSERT INTO inventario_bloques (empresa_id, privada_id, primero, ultimo, agregados, generados, idempotency_key, creado_por) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+    [b.empresaId, b.privadaId, b.primero, ultimo, agregados, generados.length, b.llave, b.usuarioId],
   );
+  if (generados.length > 0) {
+    await m.query(
+      `WITH de AS (SELECT id, bloque_id FROM inventario_tags WHERE privada_id = $1 AND numero = ANY($2::text[])),
+         pasan AS (UPDATE inventario_tags i SET origen = 'bloque', bloque_id = $3, actualizado_en = now(), actualizado_por = $4 FROM de WHERE i.id = de.id RETURNING de.bloque_id AS base)
+       UPDATE inventario_bloques b SET pasados = b.pasados + p.n, actualizado_en = now(), actualizado_por = $4 FROM (SELECT base, count(*)::int AS n FROM pasan GROUP BY 1) p WHERE b.id = p.base`,
+      [b.privadaId, generados, id, b.usuarioId],
+    );
+  }
   await m.query(
     `INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, origen, bloque_id, creado_por)
      SELECT $1, $2, lpad(n::text, 8, '0'), 'libre', 'bloque', $3, $4 FROM generate_series($5::int, $6::int) AS n ORDER BY n
@@ -143,5 +158,64 @@ export async function registrarBloque(
      WHERE inventario_tags.estado = 'retirado'`,
     [b.empresaId, b.privadaId, id, b.usuarioId, Number(b.primero), Number(ultimo)],
   );
-  return { id, agregados };
+  return { id, agregados, generados: generados.length };
+}
+
+// --- inventario base (spec 049) ---
+
+/** Un inventario base a la vez en toda la empresa, para que dos privadas no generen el mismo número. Va antes que `candadoInventario`. */
+export const candadoBase = (m: EntityManager, empresaId: string): Promise<unknown> => m.query("SELECT pg_advisory_xact_lock(hashtext('inventario-base:' || $1::text))", [empresaId]);
+
+const enteros = async (m: EntityManager, sql: string, params: unknown[]): Promise<number[]> => ((await m.query(sql, params)) as { n: number }[]).map((f) => f.n);
+
+/**
+ * Los números de la privada en cualquier estado, también los que tiene alguien y faltan en el inventario. Los retirados al deshacer no:
+ * se pueden volver a crear. `ultimo` no cuenta los generados: así, volver a crear el inventario base propone el mismo tramo en vez de alargarlo.
+ */
+export async function numerosDePrivada(m: EntityManager, privadaId: string): Promise<{ registrados: number[]; ultimo: number | null }> {
+  const filas: { n: number; generado: boolean }[] = await m.query(
+    `SELECT numero::int AS n, origen = 'generado' AS generado FROM inventario_tags WHERE privada_id = $1 AND estado <> 'retirado'
+     UNION ALL
+     SELECT numero::int, false FROM tags g WHERE privada_id = $1 AND asignacion_actual AND NOT EXISTS (SELECT 1 FROM inventario_tags i WHERE i.privada_id = $1 AND i.numero = g.numero AND i.estado <> 'retirado')`,
+    [privadaId],
+  );
+  return { registrados: filas.map((f) => f.n), ultimo: filas.reduce<number | null>((max, f) => (f.generado || (max !== null && f.n <= max) ? max : f.n), null) };
+}
+
+/** Los números de las demás privadas de la empresa, en cualquier estado menos retirado, dentro de ese rango. */
+export async function numerosDeOtras(m: EntityManager, privadaId: string, desde: number, hasta: number): Promise<Set<number>> {
+  const rango = [privadaId, String(desde).padStart(8, '0'), String(hasta).padStart(8, '0')];
+  return new Set(await enteros(
+    m, `SELECT numero::int AS n FROM inventario_tags WHERE privada_id <> $1 AND numero BETWEEN $2 AND $3 AND estado <> 'retirado'
+        UNION SELECT numero::int FROM tags WHERE privada_id <> $1 AND numero BETWEEN $2 AND $3 AND asignacion_actual`, rango,
+  ));
+}
+
+/**
+ * Crea el inventario base: `numeros` (de `planearBase`, con `candadoBase` y `candadoInventario` ya tomados) nacen Libres y de origen `generado`, en un solo
+ * bloque de tipo `base`. Los que tiene alguien y faltaban en el inventario quedan como entregados, igual que en `registrarBloque`.
+ */
+export async function registrarBase(
+  m: EntityManager, b: { empresaId: string; privadaId: string; usuarioId: string; llave: string; rellenados: number }, numeros: readonly number[],
+): Promise<string> {
+  await m.query(
+    `INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, estado_desde, origen)
+     SELECT empresa_id, privada_id, numero, 'entregado', creado_en, 'existente' FROM tags WHERE privada_id = $1 AND asignacion_actual ORDER BY numero
+     ON CONFLICT (privada_id, numero) DO UPDATE SET estado = 'entregado', estado_desde = EXCLUDED.estado_desde WHERE inventario_tags.estado = 'retirado'`,
+    [b.privadaId],
+  );
+  const [{ id }]: { id: string }[] = await m.query(
+    `INSERT INTO inventario_bloques (empresa_id, privada_id, primero, ultimo, agregados, rellenados, tipo, idempotency_key, creado_por)
+     SELECT $1, $2, lpad(min(n)::text, 8, '0'), lpad(max(n)::text, 8, '0'), count(*), $3, 'base', $4, $5 FROM unnest($6::int[]) AS n RETURNING id`,
+    [b.empresaId, b.privadaId, b.rellenados, b.llave, b.usuarioId, numeros],
+  );
+  const filas: unknown[] = await m.query(
+    `INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, origen, bloque_id, creado_por)
+     SELECT $1, $2, lpad(n::text, 8, '0'), 'libre', 'generado', $3, $4 FROM unnest($5::int[]) AS n ORDER BY n
+     ON CONFLICT (privada_id, numero) DO UPDATE SET estado = 'libre', origen = 'generado', bloque_id = EXCLUDED.bloque_id, estado_desde = now(), actualizado_en = now(), actualizado_por = EXCLUDED.creado_por
+     WHERE inventario_tags.estado = 'retirado' RETURNING 1`,
+    [b.empresaId, b.privadaId, id, b.usuarioId, numeros],
+  );
+  if (filas.length !== numeros.length) throw new Error(`Inventario base: se crearon ${filas.length} de ${numeros.length}`);
+  return id;
 }
