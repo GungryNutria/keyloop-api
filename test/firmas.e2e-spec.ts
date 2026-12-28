@@ -328,9 +328,10 @@ describe('firmar los textos (spec 045)', () => {
     for (const f of otraVez.body.firmas) expect((await abrir(f.documentoId)).status).toBe(200); // la anterior se conserva
 
     // El tipo de hoy decide qué se pide.
-    await e.api('admin.demo').post(`${ruta('ana')}/tipo`, { tipo: 'proveedor', motivo: 'prueba' });
-    expect(await pendiente('ana')).toMatchObject({ titulo: 'Reglamento de proveedores', volverAFirmar: false });
-    expect((await firmar('ana', await leer('ana'))).body.firmas[0]).toMatchObject({ tipoPersona: 'proveedor' });
+    const cambio = await e.api('admin.demo').post(`${ruta('maria')}/tipo`, { tipo: 'proveedor', motivo: 'prueba' });
+    expect([cambio.status < 300, cambio.body.codigo]).toEqual([true, undefined]);
+    expect(await pendiente('maria')).toMatchObject({ titulo: 'Reglamento de proveedores', volverAFirmar: false });
+    expect((await firmar('maria', await leer('maria'))).body.firmas[0]).toMatchObject({ tipoPersona: 'proveedor' });
   });
 
   it('sin versión publicada (un borrador en producción) no se pide ni se puede firmar', async () => {
