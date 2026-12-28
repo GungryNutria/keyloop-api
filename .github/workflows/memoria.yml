@@ -9,6 +9,8 @@ on:
     paths:
       - 'src/modulos/importacion/**'
       - 'src/core/**'
+      - 'src/modulos/documentos/**'
+      - 'perf/memoria-fotos.ts'
       - 'src/modulos/unidades/casa.ts'
       - 'package.json'
       - 'package-lock.json'
@@ -68,6 +70,7 @@ jobs:
           # Una copia por límite: cada corrida importa sobre la base recién sembrada.
           for libro in actual tope; do for mb in 384 320; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_${libro}_$mb TEMPLATE keyloop OWNER keyloop_owner"; done; done
           for libro in actual tope; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_cambiado_$libro TEMPLATE keyloop OWNER keyloop_owner"; done
+          docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_fotos TEMPLATE keyloop OWNER keyloop_owner"
 
       - name: Importar con cada límite
         run: |
@@ -117,3 +120,40 @@ jobs:
             docker rm -f kl-api-otra
           done
           exit "$falla"
+
+      - name: Fotos de documentos (spec 045)
+        run: |
+          # El almacén de memoria conserva los PDF, que en R2 no ocuparían la API: el pico real es algo menor.
+          docker run -d --name kl-api-fotos --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
+            -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop" -e DOCUMENTOS_ALMACEN=memoria keyloop-api-perf
+          for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
+          echo '| Fotos de 12 MP | Resultado | Pico del contenedor (384 MB) |' >> "$GITHUB_STEP_SUMMARY"
+          echo '|---|---|---|' >> "$GITHUB_STEP_SUMMARY"
+          echo "| ninguna | arranque | $(( $(docker exec kl-api-fotos cat /sys/fs/cgroup/memory.peak) / 1048576 )) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Cada caso con su clase: el almacén y la base se conservan entre uno y otro.
+          for caso in '1 comprobante_domicilio' '3 ine'; do
+            set -- $caso
+            subidas=$1
+            bien=0
+            CLASE=$2 BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts "$subidas" > salida.txt 2>&1 || bien=1
+            cat salida.txt
+            pico=$(docker exec kl-api-fotos cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+            echo "| $subidas × 20 | $([ "$bien" = 0 ] && tail -1 salida.txt || echo 'no pasa') | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}}' kl-api-fotos
+            [ "$bien" = 0 ] || exit 1
+          done
+          docker rm -f kl-api-fotos
+          # Lo peor que se acepta, en una API recién arrancada: 20 JPEG progresivos del tamaño máximo por subida.
+          docker run -d --name kl-api-progresivas --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
+            -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_fotos" -e DOCUMENTOS_ALMACEN=memoria keyloop-api-perf
+          for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
+          for caso in '1 comprobante_domicilio' '3 ine'; do
+            set -- $caso
+            bien=0
+            CLASE=$2 BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts "$1" progresivas > salida.txt 2>&1 || bien=1
+            cat salida.txt
+            pico=$(docker exec kl-api-progresivas cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+            echo "| $1 × 20 progresivas | $([ "$bien" = 0 ] && tail -1 salida.txt || echo 'no pasa') | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}}' kl-api-progresivas
+            [ "$bien" = 0 ] || exit 1
+          done

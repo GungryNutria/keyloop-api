@@ -20,9 +20,11 @@ describe('memoria al leer una importación', () => {
   async function leer(datos: Buffer, nombre = 'libro.xlsx'): Promise<{ salida: string; rss: number }> {
     const ruta = join(carpeta, nombre);
     writeFileSync(ruta, datos);
-    const programa = `require(process.argv[1]).leerArchivo(require('node:fs').readFileSync(process.argv[2]), process.argv[2])
+    // `maxRSS` hereda en Linux el pico de quien lanza el proceso (un trabajador de Jest que ya pesaba más que el límite): `VmHWM` es solo del hijo.
+    const programa = `const pico = () => { try { return Number(/VmHWM:\\s+(\\d+)/.exec(require('node:fs').readFileSync('/proc/self/status', 'utf8'))[1]); } catch { return process.resourceUsage().maxRSS; } };
+      require(process.argv[1]).leerArchivo(require('node:fs').readFileSync(process.argv[2]), process.argv[2])
       .then((f) => f.length + ' filas', (e) => e.getResponse().mensaje)
-      .then((salida) => console.log(JSON.stringify({ salida, rss: Math.round(process.resourceUsage().maxRSS / 1024) })))`;
+      .then((salida) => console.log(JSON.stringify({ salida, rss: Math.round(pico() / 1024) })))`;
     const { stdout } = await promisify(execFile)(process.execPath, ['--max-old-space-size=192', '--max-semi-space-size=8', '-e', programa, resolve('dist/modulos/importacion/plantilla.js'), ruta]);
     return JSON.parse(stdout) as { salida: string; rss: number };
   }

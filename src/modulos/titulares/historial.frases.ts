@@ -42,6 +42,8 @@ const pesos = (x: unknown): string => {
   return `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
 };
 
+const CLASES: Record<string, string> = { ine: 'INE', comprobante_domicilio: 'comprobante de domicilio', contrato_arrendamiento: 'contrato de arrendamiento' };
+const clase = (d: Record<string, unknown>): string => (CLASES[texto(d.clase)] ? `: ${CLASES[texto(d.clase)]}` : '');
 const FORMA_DEVOLUCION: Record<string, string> = { efectivo: 'en efectivo', transferencia: 'por transferencia' };
 const RECORDATORIO: Record<string, string> = { enviado: ' enviado', fallido: ': no se pudo enviar', incierto: ': sin confirmar' };
 
@@ -92,9 +94,11 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       const devuelto = despues.devolucion === undefined ? '' : d.metodo ? `, se devolvieron ${pesos(d.montoCentavos)} ${FORMA_DEVOLUCION[texto(d.metodo)] ?? ''}`.trimEnd() : ', sin devolución';
       return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado${devuelto}`;
     }
-    case 'documento/adjuntar': return 'Documento adjuntado';
-    case 'documento/reemplazar': return 'Documento reemplazado';
-    case 'documento/abrir': return 'Documento abierto';
+    // Spec 045: con la clase del documento.
+    case 'documento/adjuntar': return `Documento adjuntado${clase(despues)}`;
+    case 'documento/reemplazar': return `Documento reemplazado${clase(despues)}`;
+    case 'documento/abrir': return `Documento abierto${clase(despues)}`;
+    case 'documento/eliminar': return `Documento eliminado${clase(despues)}`;
     case 'documento/descargar': return 'Documento descargado';
   }
   if (f.entidad === 'tag') {
