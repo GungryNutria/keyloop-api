@@ -1,5 +1,6 @@
 import { INestApplication, VersioningType } from '@nestjs/common';
 import { json, type NextFunction, type Request, type Response } from 'express';
+import { ErrorApi } from './comun/error-api';
 import { FiltroErrores } from './comun/filtro-errores';
 import { crearValidationPipe } from './comun/validacion';
 
@@ -10,9 +11,10 @@ export function configurarApp(app: INestApplication): void {
   // Spec 045 (G5): la página pública de firma. Nada se guarda en caché ni sale en `Referer`, y su cuerpo tiene un tope propio, que se revisa antes que el
   // general: poco para abrir y leer; en firmar, un trazo de 5,000 puntos con un decimal.
   const firma = '/api/v1/firma';
-  app.use(firma, (_: Request, res: Response, sigue: NextFunction) => {
+  app.use(firma, (req: Request, res: Response, sigue: NextFunction) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
-    sigue();
+    // Solo JSON: un formulario lo leería el lector general, con un tope mayor.
+    sigue(req.is('application/json') === false ? new ErrorApi(415, 'FORMATO_NO_ADMITIDO', 'La solicitud debe ir en JSON.') : undefined);
   });
   // Envuelto: si Nest ve un `jsonParser` ya puesto, no registra el suyo y las demás rutas se quedan sin cuerpo.
   const cuerpo = (limit: string) => {

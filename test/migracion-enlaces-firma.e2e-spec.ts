@@ -27,6 +27,7 @@ describe('migración enlaces de firma (spec 045, G5)', () => {
     indices: (await db.query("SELECT indexname AS i FROM pg_indexes WHERE tablename IN ('enlaces_firma', 'firmas_titular') ORDER BY 1")).rows.map((r) => r.i),
     columnas: (await db.query("SELECT column_name AS c FROM information_schema.columns WHERE table_name = 'firmas_titular' ORDER BY 1")).rows.map((r) => r.c),
     funcion: (await db.query("SELECT pg_get_userbyid(proowner) AS de, prosecdef AS definer, has_function_privilege('keyloop_app', oid, 'EXECUTE') AS app, has_function_privilege('public', oid, 'EXECUTE') AS todos FROM pg_proc WHERE proname = 'enlace_firma_resolver'")).rows,
+    contrasena: (await db.query("SELECT pg_get_userbyid(proowner) AS de, prosecdef AS definer, has_function_privilege('public', oid, 'EXECUTE') AS todos, prosrc LIKE '%enlaces_firma%' AS cancela FROM pg_proc WHERE proname = 'acceso_cambiar_contrasena'")).rows,
   });
   beforeAll(async () => {
     e = await escenarioHttp(['admin.demo']);
@@ -43,12 +44,12 @@ describe('migración enlaces de firma (spec 045, G5)', () => {
 
   it('up y down repetibles', async () => {
     const antes = await esquema();
-    expect([antes.tabla, antes.funcion]).toEqual([[{ forzada: true, politicas: 6 }], [{ de: 'keyloop_acceso', definer: true, app: true, todos: false }]]);
+    expect([antes.tabla, antes.funcion]).toEqual([[{ forzada: true, politicas: 7 }], [{ de: 'keyloop_acceso', definer: true, app: true, todos: false }]]);
     await correr('up');
     expect(await esquema()).toEqual(antes);
     await correr('down');
     await correr('down');
-    expect(await esquema()).toMatchObject({ tabla: [], funcion: [], columnas: expect.not.arrayContaining(['enlace_id', 'ip', 'navegador']) });
+    expect(await esquema()).toMatchObject({ tabla: [], funcion: [], contrasena: [{ de: 'keyloop_acceso', definer: true, todos: false, cancela: false }], columnas: expect.not.arrayContaining(['enlace_id', 'ip', 'navegador']) });
     await correr('up');
     expect(await esquema()).toEqual(antes);
   });

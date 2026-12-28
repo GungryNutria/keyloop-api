@@ -9,18 +9,18 @@ import { type ClaseFirma, firmaDocumentos } from '../../core/textos-firma';
 import { AccesoResidenteDb } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { type EnlaceVigente, EnlacesFirmaDb } from '../../db/enlaces-firma';
-import { Privada, type Titular } from '../../db/entidades';
+import { Privada, Titular } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import type { FirmaPendienteDto } from '../documentos/documentos.dto';
 import { GuardadoDocumentos } from '../documentos/guardado';
+import { candadoCodigos } from './codigos';
 import type { EnlaceCreadoDto, FirmaCelularDto, FirmarEnCelularDto, TextoFirmaDto } from './firmas.dto';
 import { type Firmante, FirmasService } from './firmas.service';
 import { firmasDe } from './pendientes';
 import { TEXTOS_FIRMA } from './textos.provider';
 
 const VENTANA = 600;
-/** Por red en 10 minutos. Holgado para varios clientes en el mismo wifi; quien falla mucho se detiene antes. */
-const MAX_POR_RED = 120;
+/** Por red en 10 minutos, y solo cuenta lo que no sirve: quien trae un código bueno nunca paga por los demás de su wifi. */
 const MAX_FALLOS_POR_RED = 20;
 /** Por código en 10 minutos: leer y firmar dos documentos usa unas seis. */
 const MAX_POR_ENLACE = 60;
@@ -63,8 +63,11 @@ export class EnlacesFirmaService {
 
   async crear(titularId: string): Promise<EnlaceCreadoDto> {
     this.guardado.almacen();
-    const { privadaActivaId, usuarioId, empresaId } = this.contexto.sesion();
+    const { privadaActivaId, usuarioId, empresaId, sesionId } = this.contexto.sesion();
     const privadaId = privadaActivaId as string;
+    // Mientras se le quita el acceso a un usuario no nace ningún código suyo: se espera, y aquí se ve si todavía puede.
+    await candadoCodigos(this.m, usuarioId);
+    await this.exigirQuePueda(usuarioId, sesionId, privadaId);
     // Con el titular bloqueado: dos cajas a la vez no dejan dos códigos vivos.
     const t = await this.firmas.titular(privadaId, titularId, true);
     if (!firmaDocumentos(t.tipo)) throw new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');
@@ -78,6 +81,26 @@ export class EnlacesFirmaService {
     );
     await this.bitacora.registrar({ entidad: 'documento', entidadId: titularId, privadaId, accion: 'crear_codigo_firma', despues: { titularId, clases: pendientes.map((p) => p.clase) } });
     return { id: f.id, token, venceEn: f.expira_en.toISOString(), documentos: pendientes.map(({ clase, titulo }) => ({ clase, titulo })) };
+  }
+
+  /** La sesión pudo cerrarse después de que la petición la comprobó. */
+  private async exigirQuePueda(usuarioId: string, sesionId: string, privadaId: string): Promise<void> {
+    const [puede]: unknown[] = await this.m.query(
+      `SELECT 1 FROM usuarios u JOIN sesiones s ON s.usuario_id = u.id AND s.id = $2
+       WHERE u.id = $1 AND u.activo AND (u.rol = 'administrador' OR EXISTS (SELECT 1 FROM usuario_privadas p WHERE p.usuario_id = u.id AND p.privada_id = $3))`, [usuarioId, sesionId, privadaId],
+    );
+    if (!puede) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
+  }
+
+  /** Cancela el código vivo sin crear otro. Sin ninguno no hace nada. También con el titular de baja. */
+  async cancelar(titularId: string): Promise<void> {
+    const { privadaActivaId: privadaId, usuarioId } = this.contexto.sesion();
+    if (!(await this.m.existsBy(Titular, { id: titularId, privadaId: privadaId as string }))) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+    const vivo = 'privada_id = $1 AND titular_id = $2 AND cancelado_en IS NULL';
+    const [f]: unknown[] = await this.m.query(`SELECT 1 FROM enlaces_firma WHERE ${vivo} FOR NO KEY UPDATE`, [privadaId, titularId]);
+    if (!f) return;
+    await this.m.query(`UPDATE enlaces_firma SET cancelado_en = now(), actualizado_en = now(), actualizado_por = $3 WHERE ${vivo}`, [privadaId, titularId, usuarioId]);
+    await this.bitacora.registrar({ entidad: 'documento', entidadId: titularId, privadaId, accion: 'cancelar_codigo_firma', despues: { titularId } });
   }
 
   // --- celular ---
@@ -118,14 +141,29 @@ export class EnlacesFirmaService {
         enlace: { id: e.id, ip, navegador: (navegador ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 300) || null, comprobar: (bloquea) => this.comprobar(e, huella, d.clase, d.huella, bloquea) },
       };
       try {
+        if (e.terminado) throw noVigente();
         await this.firmas.firmar(firmante, e.titularId, d);
       } catch (x) {
+        const codigo = this.codigo(x);
+        if (codigo !== 'YA_FIRMADO' && codigo !== 'ENLACE_NO_VIGENTE') throw x;
+        // El último envío, repetido porque se perdió la respuesta o llegó dos veces: ya está hecho.
+        if (await tramo(() => this.yaHecho(e, d))) return tramo(() => this.vista(e, true));
         // Ya no le falta nada: el código está usado, como al abrirlo.
-        if (this.codigo(x) === 'YA_FIRMADO' && (await tramo(async () => (await this.vista(e)).documentos.length)) === 0) throw noVigente();
+        if (codigo === 'YA_FIRMADO' && (await tramo(async () => (await this.vista(e)).documentos.length)) === 0) throw noVigente();
         throw x;
       }
       return tramo(() => this.vista(e));
-    });
+    }, true);
+  }
+
+  /** Si ese mismo envío, con este código, fue el que terminó. */
+  private async yaHecho(e: EnlaceVigente, d: FirmarEnCelularDto): Promise<boolean> {
+    const huella = this.firmas.huellaEnvio(d);
+    const filas: unknown[] = huella === null ? [] : await this.m.query(
+      `SELECT 1 FROM firmas_titular f JOIN documentos_titular d ON d.id = f.documento_id JOIN enlaces_firma e ON e.id = f.enlace_id
+       WHERE e.id = $1 AND e.terminado_en IS NOT NULL AND f.clase = $2 AND d.huella = $3`, [e.id, d.clase, huella],
+    );
+    return filas.length > 0;
   }
 
   /**
@@ -135,46 +173,44 @@ export class EnlacesFirmaService {
    */
   private async comprobar(e: EnlaceVigente, tokenSha256: string, clase: ClaseFirma, huellaTexto: string, bloquea: boolean): Promise<string | null> {
     if (bloquea) {
-      await this.m.query('SELECT 1 FROM enlaces_firma WHERE id = $1 FOR SHARE', [e.id]);
+      await this.m.query('SELECT 1 FROM enlaces_firma WHERE id = $1 FOR NO KEY UPDATE', [e.id]);
       await this.m.query('SELECT 1 FROM usuarios WHERE id = $1 FOR SHARE', [e.usuarioId]);
     }
-    const [sigue]: unknown[] = await this.m.query("SELECT 1 FROM enlace_firma_resolver($1, interval '2 minutes')", [tokenSha256]);
+    const [sigue]: unknown[] = await this.m.query("SELECT 1 FROM enlace_firma_resolver($1, interval '2 minutes') WHERE NOT terminado", [tokenSha256]);
     if (!sigue) throw noVigente();
     const [f]: { impreso: string | null }[] = await this.m.query('SELECT leido -> $2::text ->> $3::text AS impreso FROM enlaces_firma WHERE id = $1', [e.id, clase, huellaTexto]);
     return f?.impreso ?? null;
   }
 
-  private async vista(e: EnlaceVigente): Promise<FirmaCelularDto> {
+  private async vista(e: EnlaceVigente, terminado = false): Promise<FirmaCelularDto> {
     const t = await this.firmas.titular(e.privadaId, e.titularId, false);
     const { nombre } = await this.m.findOneByOrFail(Privada, { id: e.privadaId });
     const [{ expira_en }]: { expira_en: Date }[] = await this.m.query('SELECT expira_en FROM enlaces_firma WHERE id = $1', [e.id]);
-    return { nombre: nombreIncompleto(t.nombre), privada: nombre, venceEn: expira_en.toISOString(), documentos: (await this.pendientes(t)).map(({ clase, titulo, borrador }) => ({ clase, titulo, borrador })) };
+    return { nombre: nombreIncompleto(t.nombre), privada: nombre, venceEn: expira_en.toISOString(), documentos: terminado ? [] : (await this.pendientes(t)).map(({ clase, titulo, borrador }) => ({ clase, titulo, borrador })) };
   }
 
-  /** Toda petición del celular pasa por aquí: límites, resolver el código y lo que se le puede decir. */
-  private async conEnlace<T>(token: string, ip: string, fn: (e: EnlaceVigente) => Promise<T>): Promise<T> {
+  /**
+   * Toda petición del celular pasa por aquí. Primero se resuelve el código: al que sirve solo lo detiene su propio tope; lo que no sirve cuenta contra su
+   * red y se contesta siempre igual y al mismo tiempo, también cuando ya se pasó del tope.
+   */
+  private async conEnlace<T>(token: string, ip: string, fn: (e: EnlaceVigente) => Promise<T>, terminado = false): Promise<T> {
     const inicio = performance.now();
-    const red = redDe(ip);
-    // Primero lo que no depende del código: con la red detenida, uno bueno y uno malo contestan lo mismo.
-    await this.limitar(`firma:fallo:${red}`, MAX_FALLOS_POR_RED, false);
-    await this.limitar(`firma:red:${red}`, MAX_POR_RED);
     try {
       const e = await this.db.resolver(sha256(token));
-      if (!e || !this.guardado.habilitado) throw noVigente();
+      if (!e || !this.guardado.habilitado || (e.terminado && !terminado)) throw noVigente();
       await this.limitar(`firma:enlace:${e.id}`, MAX_POR_ENLACE);
       return await fn(e);
     } catch (x) {
       const error = this.publico(x);
-      if (this.codigo(error) === 'ENLACE_NO_VIGENTE') {
-        await this.limites.limite(`firma:fallo:${red}`, VENTANA, MAX_FALLOS_POR_RED, true);
-        await esperar(Math.max(0, PISO_MS - (performance.now() - inicio)));
-      }
-      throw error;
+      if (this.codigo(error) !== 'ENLACE_NO_VIGENTE') throw error;
+      const tope = await this.limitar(`firma:fallo:${redDe(ip)}`, MAX_FALLOS_POR_RED).then(() => null, (y: unknown) => y);
+      await esperar(Math.max(0, PISO_MS - (performance.now() - inicio)));
+      throw tope ?? error;
     }
   }
 
-  private async limitar(llave: string, max: number, registrar = true): Promise<void> {
-    const l = await this.limites.limite(llave, VENTANA, max, registrar);
+  private async limitar(llave: string, max: number): Promise<void> {
+    const l = await this.limites.limite(llave, VENTANA, max, true);
     if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos o firma en la caja.', { detalles: { reintentarEn: l.reintentarEn } });
   }
 
