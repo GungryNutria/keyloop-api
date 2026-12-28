@@ -58,8 +58,8 @@ async function main(): Promise<void> {
     const trazo = { ancho: 400, alto: 200, lineas: [Array.from({ length: 2_000 }, (_, i) => [200 + 180 * Math.sin(i / 50), 100 + 80 * Math.cos(i / 37)].map((n) => Math.round(n * 10) / 10))] };
     firmar = async (titular) => {
       const ruta = `${BASE}${V}/titulares/${titular}/firmas`;
-      const { version, huella } = (await (await exigir('leer', await fetch(`${ruta}/aviso_privacidad/texto`, { headers: { cookie } }), 200)).json()) as { version: string; huella: string };
-      const cuerpo = JSON.stringify({ clase: 'aviso_privacidad', version, huella, leidoCompleto: true, trazo });
+      const { version, huella, huellaImpreso } = (await (await exigir('leer', await fetch(`${ruta}/aviso_privacidad/texto`, { headers: { cookie } }), 200)).json()) as { version: string; huella: string; huellaImpreso: string };
+      const cuerpo = JSON.stringify({ clase: 'aviso_privacidad', version, huella, huellaImpreso, leidoCompleto: true, trazo });
       await exigir('firmar', await fetch(ruta, { method: 'POST', headers: { ...json, cookie }, body: cuerpo }), 201);
     };
   }

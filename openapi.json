@@ -5424,7 +5424,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TextoFirmaDto"
+                  "$ref": "#/components/schemas/TextoFirmaCajaDto"
                 }
               }
             }
@@ -17671,15 +17671,37 @@
           }
         }
       },
-      "TextoFirmaDto": {
+      "DatosImpresosDto": {
         "type": "object",
         "properties": {
+          "nombre": {
+            "type": "string"
+          },
+          "domicilio": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "nombre",
+          "domicilio"
+        ]
+      },
+      "TextoFirmaCajaDto": {
+        "type": "object",
+        "properties": {
+          "impreso": {
+            "$ref": "#/components/schemas/DatosImpresosDto"
+          },
+          "huellaImpreso": {
+            "type": "string"
+          },
           "clase": {
+            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ],
-            "type": "string"
+            ]
           },
           "titulo": {
             "type": "string"
@@ -17698,6 +17720,8 @@
           }
         },
         "required": [
+          "impreso",
+          "huellaImpreso",
           "clase",
           "titulo",
           "version",
@@ -17737,6 +17761,9 @@
       "FirmarDto": {
         "type": "object",
         "properties": {
+          "huellaImpreso": {
+            "type": "string"
+          },
           "clase": {
             "type": "string",
             "enum": [
@@ -17758,6 +17785,7 @@
           }
         },
         "required": [
+          "huellaImpreso",
           "clase",
           "version",
           "huella",
@@ -17919,15 +17947,54 @@
           "clase"
         ]
       },
-      "FirmarEnCelularDto": {
+      "TextoFirmaDto": {
         "type": "object",
         "properties": {
           "clase": {
+            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ],
+            ]
+          },
+          "titulo": {
             "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "borrador": {
+            "type": "boolean"
+          },
+          "texto": {
+            "type": "string"
+          },
+          "huella": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clase",
+          "titulo",
+          "version",
+          "borrador",
+          "texto",
+          "huella"
+        ]
+      },
+      "FirmarEnCelularDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
           },
           "version": {
             "type": "string"
@@ -17940,19 +18007,15 @@
           },
           "trazo": {
             "$ref": "#/components/schemas/TrazoDto"
-          },
-          "token": {
-            "type": "string",
-            "maxLength": 200
           }
         },
         "required": [
+          "token",
           "clase",
           "version",
           "huella",
           "leidoCompleto",
-          "trazo",
-          "token"
+          "trazo"
         ]
       }
     }

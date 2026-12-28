@@ -17,6 +17,20 @@ export class TextoFirmaDto {
   huella!: string;
 }
 
+export class DatosImpresosDto {
+  nombre!: string;
+  /** Nulo si no tiene casa registrada. */
+  domicilio!: string | null;
+}
+
+/** Solo en la caja, con sesión: la página pública del celular nunca lo lleva. */
+export class TextoFirmaCajaDto extends TextoFirmaDto {
+  /** Lo que irá en el PDF junto a la firma, de la misma función que lo imprime. */
+  impreso!: DatosImpresosDto;
+  /** De esos datos y de quien atiende: se manda de vuelta al firmar. */
+  huellaImpreso!: string;
+}
+
 export class TrazoDto {
   /** Lo que mide el recuadro donde se firmó. */
   @IsNumber() ancho!: number;
@@ -26,7 +40,8 @@ export class TrazoDto {
   @IsArray() lineas!: number[][][];
 }
 
-export class FirmarDto {
+/** Lo común a firmar en la caja y en el celular. Sin exportar: en el contrato sale dentro de cada uno. */
+class EnvioFirma {
   @IsIn([...CLASES_FIRMA]) clase!: 'aviso_privacidad' | 'reglamento';
   /** La versión y la huella que devolvió `GET …/firmas/:clase/texto`: debe ser exactamente lo que se mostró. */
   @IsString() version!: string;
@@ -34,6 +49,12 @@ export class FirmarDto {
   /** Se mostró hasta el final; si no, 422 `LECTURA_INCOMPLETA`. */
   @IsBoolean() leidoCompleto!: boolean;
   @ValidateNested() @Type(() => TrazoDto) trazo!: TrazoDto;
+}
+
+/** En la caja. */
+export class FirmarDto extends EnvioFirma {
+  /** La que devolvió `GET …/firmas/:clase/texto`: si alguien corrigió el nombre o la casa desde entonces, o atiende otra persona, 409 `DATOS_CAMBIARON`. */
+  @Matches(SHA256_HEX, { message: 'debe ser la huella de los datos impresos' }) huellaImpreso!: string;
 }
 
 export class ImprimirFirmaDto {
@@ -73,7 +94,7 @@ export class LeerEnCelularDto extends AbrirEnCelularDto {
   @IsIn([...CLASES_FIRMA]) clase!: 'aviso_privacidad' | 'reglamento';
 }
 
-export class FirmarEnCelularDto extends FirmarDto {
+export class FirmarEnCelularDto extends EnvioFirma {
   @IsString() @MaxLength(200) token!: string;
 }
 
