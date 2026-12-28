@@ -113,6 +113,10 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     expect(JSON.stringify(r)).not.toMatch(/XAXX010101000|ana@ejemplo/);
     await e.api('admin.demo').post(`${V}/importaciones/${r.id}/confirmar`);
     expect((await db.query('SELECT rfc FROM datos_fiscales WHERE titular_id = $1 AND activo', [e.ids.titulares.ana])).rows).toEqual([{ rfc: 'XAXX010101000' }]);
+    // Una vista previa guardada antes de que existiera el dato se sigue pudiendo abrir, sin él.
+    await db.query("UPDATE importaciones SET resultado = resultado #- '{resumen,titularesQueCambian,lista,0,conserva}' WHERE id = $1", [r.id]);
+    const vieja = await e.api('admin.demo').get(`${V}/importaciones/${r.id}`);
+    expect([vieja.status, vieja.body.titularesQueCambian.total, 'conserva' in vieja.body.titularesQueCambian.lista[0]]).toEqual([200, 1, false]);
     // Un juego que ya no se usa no cuenta.
     await db.query('UPDATE datos_fiscales SET activo = false WHERE titular_id = $1', [e.ids.titulares.ana]);
     expect((await previa([['X-9', 'residente', 'Ana Prueba', '', ...casa]], [['10000003', 'X-9']])).titularesQueCambian.lista[0].conserva).toEqual([]);

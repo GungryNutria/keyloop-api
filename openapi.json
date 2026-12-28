@@ -11695,7 +11695,6 @@
           }
         },
         "required": [
-          "conserva",
           "titularId",
           "fila",
           "reconocidoPor",
