@@ -123,6 +123,9 @@ describe('facturación (spec 044)', () => {
     }
     const sin = await cobrar(90, 9_000, { requiereFactura: false });
     expect(sin).toMatchObject({ requiereFactura: false, factura: null, ivaCentavos: 0 });
+    // La lista distingue uno de otro.
+    const filas: { id: string; requiereFactura: boolean }[] = (await e.api('caja.norte').get(`${V}/tickets`)).body.items;
+    expect([t.id, sin.id].map((id) => filas.find((f) => f.id === id)?.requiereFactura)).toEqual([true, false]);
     expect(await pdf(sin.id)).not.toMatch(/Factura|IVA|RFC/);
   });
 
