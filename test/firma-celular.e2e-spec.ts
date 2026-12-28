@@ -12,7 +12,7 @@ import { entrar, escenarioHttp, esperarBloqueo, ORIGEN, paginasPdf } from './arn
 const V = '/api/v1';
 const TRAZO: Trazo = { ancho: 400, alto: 200, lineas: [[[20, 180], [20, 20]], [[20, 180], [380, 180]]] };
 const OTRO: Trazo = { ancho: 400, alto: 200, lineas: [[[0, 0], [300, 150]]] };
-const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo', casetaResidentes: 'Caseta Norte', casetaVisitas: 'Caseta Sur', asociacionColonos: 'Asociación Ejemplo' };
+const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo' };
 const VENCIDO = { codigo: 'ENLACE_NO_VIGENTE', mensaje: 'Este código ya venció. Pide uno nuevo en la caja y vuelve a escanearlo.' };
 const NAVEGADOR = 'Navegador de prueba/1.0';
 
@@ -433,7 +433,7 @@ describe('firma en el celular (spec 045, G5)', () => {
       return [r.status, r.body];
     };
     const aviso = [409, { codigo: 'DATOS_CAMBIARON', mensaje: 'Los datos cambiaron mientras se leía. Vuelve a abrir el documento.' }];
-    await e.api('admin.demo').patch(`${V}/configuracion`, { casetaResidentes: 'Caseta Poniente' });
+    await e.api('admin.demo').patch(`${V}/configuracion`, { fraccionamientoNombre: 'Fraccionamiento Poniente' });
     expect(await cambio()).toEqual(aviso);
     await e.api('admin.demo').patch(`${V}/configuracion`, DATOS);
     await db.query('UPDATE titulares SET unidad_id = NULL, tenencia = NULL, tipo = $2 WHERE id = $1', [e.ids.titulares[t], 'proveedor']);
@@ -448,7 +448,7 @@ describe('firma en el celular (spec 045, G5)', () => {
   });
 
   it('a la privada le falta un dato: el código lleva solo lo que sí se puede firmar, sin decir qué falta', async () => {
-    await e.api('admin.demo').patch(`${V}/configuracion`, { casetaVisitas: '' });
+    await e.api('admin.demo').patch(`${V}/configuracion`, { fraccionamientoNombre: '' });
     const t = await nuevo();
     const token = await enlace(t);
     expect((await celular('abrir', { token })).body.documentos.map((d: { clase: string }) => d.clase)).toEqual(['aviso_privacidad']);

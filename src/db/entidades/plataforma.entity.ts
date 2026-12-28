@@ -81,10 +81,11 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'text', nullable: true })
   textoPublicitario!: string | null;
 
-  /** Spec 045: los cuatro datos que toman los textos que se firman, completos («Fraccionamiento …»); nulos hasta capturarlos. */
+  /** Spec 045: lo que toman los reglamentos que se firman, completo («Fraccionamiento …»); nulo hasta capturarlo. */
   @Column({ type: 'text', nullable: true })
   fraccionamientoNombre!: string | null;
 
+  /** Sin uso desde que los reglamentos solo llevan el fraccionamiento (spec 045); igual las dos siguientes. */
   @Column({ type: 'text', nullable: true })
   casetaResidentes!: string | null;
 
