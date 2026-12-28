@@ -10413,13 +10413,28 @@
           "claveExterna": {
             "type": "string",
             "nullable": true
+          },
+          "casa": {
+            "type": "string",
+            "nullable": true
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "nombre",
           "celular",
           "razonSocial",
-          "claveExterna"
+          "claveExterna",
+          "casa",
+          "correo",
+          "tenencia"
         ]
       },
       "TitularQueCambiaDto": {
@@ -10442,7 +10457,14 @@
             "type": "string",
             "nullable": true
           },
+          "tagAjeno": {
+            "type": "string",
+            "nullable": true
+          },
           "otraPersona": {
+            "type": "boolean"
+          },
+          "enBaja": {
             "type": "boolean"
           },
           "campos": {
@@ -10452,8 +10474,26 @@
               "enum": [
                 "nombre",
                 "celular",
+                "correo",
+                "tenencia",
                 "razonSocial",
-                "claveExterna"
+                "claveExterna",
+                "casa"
+              ]
+            }
+          },
+          "otrosDatos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "conFactura",
+                "escuela",
+                "puesto",
+                "alumno",
+                "nivel",
+                "dependenciaMotivo",
+                "comentarios"
               ]
             }
           },
@@ -10469,8 +10509,11 @@
           "fila",
           "reconocidoPor",
           "tag",
+          "tagAjeno",
           "otraPersona",
+          "enBaja",
           "campos",
+          "otrosDatos",
           "antes",
           "despues"
         ]
