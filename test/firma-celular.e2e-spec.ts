@@ -308,10 +308,11 @@ describe('firma en el celular (spec 045, G5)', () => {
     await otra.connect();
     await otra.query('BEGIN');
     await otra.query("SELECT pg_advisory_xact_lock(hashtext('codigo-firma:' || $1::text))", [u.id]);
-    await otra.query('UPDATE usuarios SET activo = false WHERE id = $1', [u.id]);
-    await otra.query('DELETE FROM sesiones WHERE usuario_id = $1', [u.id]);
+    // La petición ya comprobó la sesión cuando empieza la desactivación.
     const enCurso = u.api.post(`${V}/titulares/${e.ids.titulares[t]}/enlaces-firma`).then((r) => r);
     await esperarBloqueo(db);
+    await otra.query('UPDATE usuarios SET activo = false WHERE id = $1', [u.id]);
+    await otra.query('DELETE FROM sesiones WHERE usuario_id = $1', [u.id]);
     await otra.query('COMMIT');
     await otra.end();
     const r = await enCurso;
