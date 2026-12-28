@@ -4,7 +4,9 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
-import { avisoOtraPersona, type CampoTitular, camposQueCambian, type DatosTitular, pareceOtraPersona } from '../../core/cambios-titular';
+import {
+  avisoOtraPersona, type CampoConDetalle, CAMPOS_IMPORTADOS, camposQueCambian, domicilio, type OtroDato, valoresFinales, type ValoresTitular,
+} from '../../core/cambios-titular';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { coincideEstatusExcel, estadoCobranza, estadoParaTotales, suspension } from '../../core/estado-cobranza';
 import { CONSERVAR, MotivoOmision, PlanHistorial, planearHistorial, rangoHistorial, validarHistorial } from '../../core/historial-pagos';
@@ -35,6 +37,14 @@ const vacio = (x: string | null | undefined): string | null => (x === undefined 
 /** El TAG que se actualiza tiene al menos un renglón en un ticket vigente (dentro del `ON CONFLICT` de `tags`). */
 const CON_COBROS = "EXISTS (SELECT 1 FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id WHERE r.tag_id = tags.id AND t.estado = 'vigente')";
 const SI = new Set(['si', 'sí', 'true', '1', 'con factura', 'con']);
+
+/** Cómo guarda la confirmación cada campo de una persona que ya existe (`CAMPOS_IMPORTADOS`), en el `ON CONFLICT` de `titulares`. */
+const ASIGNAR: Record<(typeof CAMPOS_IMPORTADOS)[number]['guarda'], (columna: string) => string[]> = {
+  siempre: (c) => [`${c} = EXCLUDED.${c}`],
+  siViene: (c) => [`${c} = COALESCE(EXCLUDED.${c}, titulares.${c})`],
+  celular: (c) => [`${c} = COALESCE(NULLIF(EXCLUDED.${c}, '${TELEFONO_PROVISIONAL}'), titulares.${c}, CASE WHEN titulares.tipo IN ('residente', 'proveedor', 'escolar') THEN '${TELEFONO_PROVISIONAL}' END)`],
+  clave: () => [], // es la llave del conflicto; a quien se reconoció por el TAG se le escribe antes
+};
 
 type Accion = 'nueva' | 'actualizada' | 'sinCambios';
 type AccionTag = Accion | 'conservado';
@@ -105,9 +115,12 @@ export interface ConteosResumen extends Conteos {
   /** TAGs con cobros en Keyloop que no cambian su pagado hasta ni su estado (REQ-128); también cuentan en `sinCambios`. */
   conservados: number;
 }
-/** Una persona que ya existe y cambiaría al confirmar (spec 046). `otraPersona`: se le reconoció por el TAG y el nombre es otro. */
+/** Lo que se ve antes y después; `casa` es la dirección. */
+export type DatosTitular = { nombre: string } & Record<Exclude<CampoConDetalle, 'nombre'>, string | null>;
+/** Una persona que ya existe y cambiaría al confirmar (spec 046). `otraPersona`: lleva la advertencia de `avisoOtraPersona`. */
 export interface TitularQueCambia {
-  titularId: string; fila: number; reconocidoPor: 'clave' | 'tag'; tag: string | null; otraPersona: boolean; campos: CampoTitular[]; antes: DatosTitular; despues: DatosTitular;
+  titularId: string; fila: number; reconocidoPor: 'clave' | 'tag'; tag: string | null; tagAjeno: string | null; otraPersona: boolean; enBaja: boolean;
+  campos: CampoConDetalle[]; otrosDatos: OtroDato[]; antes: DatosTitular; despues: DatosTitular;
 }
 export interface Resumen {
   conteos: ConteosResumen;
@@ -271,6 +284,17 @@ export class ImportacionService {
     const clavesVistas = new Set<string>();
     const titularesUsados = new Set<string>();
     const queCambian: TitularQueCambia[] = [];
+    const unidadPorId = new Map(unidades.map((u) => [u.id, u]));
+    const nombreCalle = new Map([...calles.map((c) => [c.nombreNorm, c.nombre] as const), ...plan.calles.map((c) => [c.nombreNorm, c.nombre] as const)]);
+    const callePorId = new Map(calles.map((c) => [c.id, c.nombreNorm]));
+    /** La dirección de una casa, del sistema o del archivo; sin su calle a la mano, su clave. */
+    const direccionDe = (clave: string | null): string | null => {
+      if (clave === null) return null;
+      const u = unidadesDb.get(clave);
+      const nueva = unidadesNuevas.get(clave);
+      const calle = nombreCalle.get((u ? callePorId.get(u.calleId) : nueva?.calleNorm) ?? '');
+      return calle ? domicilio(calle, (u ?? nueva)?.edificio ?? null, (u ?? nueva)?.interior ?? '') : clave;
+    };
     const unidadesNuevas = new Map<string, PlanUnidad>();
     const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo que tendrá y titular de Keyloop
     for (const f of por('Titulares')) {
@@ -345,9 +369,17 @@ export class ImportacionService {
         }
       }
       if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en el sistema.`);
+      const unidadPrevia = previo?.unidadId ? unidadPorId.get(previo.unidadId)?.clave ?? null : null;
+      const enBaja = previo?.estado === 'baja';
+      const tagAjeno = previo && !porTag ? (numerosPorClave.get(claveExterna) ?? []).find((n) => (tagsDb.get(n) as Tag).titularId !== previo?.id) ?? null : null;
       // Spec 046: hoy solo avisa y la fila se importa. Si se decide no dejarla importar, basta cambiar `avisa` por `falla`.
-      const otraPersona = previo !== undefined && errores.length === antes && pareceOtraPersona(porTag !== null, previo.nombre, v.nombre);
-      if (otraPersona) avisa(f, 'nombre', avisoOtraPersona(porTag as string, (previo as Titular).nombre, v.nombre.trim()));
+      const aviso = previo && errores.length === antes
+        ? avisoOtraPersona({
+          actual: previo.nombre, enBaja, nuevo: v.nombre.trim(), casaNueva: unidadClave !== null && unidadClave !== unidadPrevia ? direccionDe(unidadClave) : null, clave: claveExterna, tag: porTag,
+          tagAjeno: tagAjeno ? { numero: tagAjeno, dueno: titularPorId.get((tagsDb.get(tagAjeno) as Tag).titularId)?.nombre ?? 'otra persona' } : null,
+        })
+        : null;
+      if (aviso) avisa(f, 'nombre', aviso);
       if (errores.length > antes) { contar(f.hoja, 'conError'); continue; }
       if (previo) titularesUsados.add(previo.id);
       // El tipo de un titular que ya existe no cambia al importar: la conversión (spec 005) lleva motivo y se hace en su ficha.
@@ -358,31 +390,29 @@ export class ImportacionService {
         else if (malCelular !== null) avisa(f, 'celular', `Teléfono: ${malCelular}. Se conserva el que ya tiene.`);
       }
 
-      const unidadPrevia = previo?.unidadId ? unidades.find((u) => u.id === previo.unidadId)?.clave ?? null : null;
-      const archivo = {
-        celular, correo, unidadClave, tenencia: tipo === 'residente' ? vacio(tenenciaTexto) : null, razonSocial: vacio(v.razon_social), escuela: vacio(v.escuela),
-        puesto: vacio(v.puesto) ? normalizarTexto(v.puesto) : null, alumno: vacio(v.alumno), nivel: vacio(v.nivel) ? normalizarTexto(v.nivel) : null,
-        dependenciaMotivo: vacio(v.dependencia_motivo), comentarios: vacio(v.comentarios),
-      };
-      const conFacturaArchivo = vacio(v.con_factura) ? SI.has(normalizarTexto(v.con_factura)) : null;
       // Sin borrar (REQ-128): cada columna toma el valor del archivo solo si viene lleno; si no, conserva el de Keyloop.
-      const final = {
-        celular: archivo.celular ?? celularVisible(previo?.celular), razonSocial: archivo.razonSocial ?? previo?.razonSocial ?? null, alumno: archivo.alumno ?? previo?.alumno ?? null,
+      const archivo: ValoresTitular = {
+        nombre: v.nombre.trim(), claveExterna, celular, correo, casa: unidadClave, tenencia: tipo === 'residente' ? vacio(tenenciaTexto) : null, razonSocial: vacio(v.razon_social),
+        conFactura: vacio(v.con_factura) ? SI.has(normalizarTexto(v.con_factura)) : null, escuela: vacio(v.escuela), puesto: vacio(v.puesto) ? normalizarTexto(v.puesto) : null, alumno: vacio(v.alumno),
+        nivel: vacio(v.nivel) ? normalizarTexto(v.nivel) : null, dependenciaMotivo: vacio(v.dependencia_motivo), comentarios: vacio(v.comentarios),
       };
-      const fila: PlanTitular = {
-        claveExterna, existenteId: previo?.id ?? null, tipo, nombre: v.nombre.trim(), ...archivo, conFactura: conFacturaArchivo ?? previo?.conFactura ?? false,
-        busqueda: normalizarTexto(`${v.nombre.trim()} ${final.razonSocial ?? ''} ${final.alumno ?? ''} ${final.celular ?? ''}`), accion: 'nueva',
+      const actual: ValoresTitular = {
+        nombre: previo?.nombre ?? null, claveExterna: previo?.claveExterna ?? null, celular: celularVisible(previo?.celular), correo: previo?.correo ?? null, casa: unidadPrevia, tenencia: previo?.tenencia ?? null,
+        razonSocial: previo?.razonSocial ?? null, conFactura: previo?.conFactura ?? false, escuela: previo?.escuela ?? null, puesto: previo?.puesto ?? null, alumno: previo?.alumno ?? null, nivel: previo?.nivel ?? null,
+        dependenciaMotivo: previo?.dependenciaMotivo ?? null, comentarios: previo?.comentarios ?? null,
       };
+      const final = valoresFinales(archivo, actual);
+      const { casa, ...delArchivo } = archivo;
+      const fila = {
+        ...delArchivo, unidadClave: casa, conFactura: final.conFactura, existenteId: previo?.id ?? null, tipo, busqueda: normalizarTexto(`${final.nombre} ${final.razonSocial ?? ''} ${final.alumno ?? ''} ${final.celular ?? ''}`), accion: 'nueva',
+      } as PlanTitular;
       if (previo) {
-        const igual = previo.claveExterna === claveExterna && previo.nombre === fila.nombre && celularVisible(previo.celular) === final.celular && previo.correo === (archivo.correo ?? previo.correo)
-          && unidadPrevia === (fila.unidadClave ?? unidadPrevia) && previo.tenencia === (fila.tenencia ?? previo.tenencia) && previo.razonSocial === final.razonSocial
-          && previo.conFactura === fila.conFactura && previo.escuela === (fila.escuela ?? previo.escuela) && previo.puesto === (fila.puesto ?? previo.puesto) && previo.alumno === final.alumno
-          && previo.nivel === (fila.nivel ?? previo.nivel) && previo.dependenciaMotivo === (fila.dependenciaMotivo ?? previo.dependenciaMotivo) && previo.comentarios === (fila.comentarios ?? previo.comentarios);
-        fila.accion = igual ? 'sinCambios' : 'actualizada';
-        const datosAntes: DatosTitular = { nombre: previo.nombre, celular: celularVisible(previo.celular), razonSocial: previo.razonSocial, claveExterna: previo.claveExterna };
-        const datosDespues: DatosTitular = { nombre: fila.nombre, celular: final.celular, razonSocial: final.razonSocial, claveExterna };
-        const campos = camposQueCambian(datosAntes, datosDespues);
-        if (campos.length > 0) queCambian.push({ titularId: previo.id, fila: f.fila, reconocidoPor: porTag ? 'tag' : 'clave', tag: porTag, otraPersona, campos, antes: datosAntes, despues: datosDespues });
+        const { campos, otrosDatos } = camposQueCambian(actual, final);
+        const cambia = campos.length + otrosDatos.length > 0;
+        fila.accion = cambia ? 'actualizada' : 'sinCambios';
+        const ver = (x: ValoresTitular) =>
+          Object.fromEntries(CAMPOS_IMPORTADOS.filter((c) => c.detalle).map(({ campo }) => [campo, campo === 'casa' ? direccionDe(x.casa as string | null) : x[campo]])) as DatosTitular;
+        if (cambia) queCambian.push({ titularId: previo.id, fila: f.fila, reconocidoPor: porTag ? 'tag' : 'clave', tag: porTag, tagAjeno, otraPersona: aviso !== null, enBaja, campos, otrosDatos, antes: ver(actual), despues: ver(final) });
       }
       cuenta(f, fila.accion);
       titularesValidos.set(claveExterna, { tipo: previo?.tipo ?? tipo, existenteId: previo?.id ?? null });
@@ -606,17 +636,15 @@ export class ImportacionService {
     await lotes(plan.titulares.filter((t) => t.accion !== 'sinCambios'), (parte) =>
       upsert(
         'titulares',
-        ['empresa_id', 'privada_id', 'clave_externa', 'tipo', 'nombre', 'busqueda', 'celular', 'correo', 'unidad_id', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios', 'creado_por', 'importacion_id'],
-        parte.map((t) => [
-          base.empresaId, base.privadaId, t.claveExterna, t.tipo, t.nombre, t.busqueda, t.celular ?? (exigeTelefono(t.tipo) ? TELEFONO_PROVISIONAL : null), t.correo, t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null, t.tenencia, t.razonSocial, t.conFactura,
-          t.escuela, t.puesto, t.alumno, t.nivel, t.dependenciaMotivo, t.comentarios, s.usuarioId, id,
-        ]),
+        ['empresa_id', 'privada_id', 'tipo', 'busqueda', 'creado_por', 'importacion_id', ...CAMPOS_IMPORTADOS.map((c) => c.columna)],
+        parte.map((t) => {
+          const valor: Partial<Record<(typeof CAMPOS_IMPORTADOS)[number]['campo'], unknown>> = {
+            ...t, celular: t.celular ?? (exigeTelefono(t.tipo) ? TELEFONO_PROVISIONAL : null), casa: t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null,
+          };
+          return [base.empresaId, base.privadaId, t.tipo, t.busqueda, s.usuarioId, id, ...CAMPOS_IMPORTADOS.map((c) => valor[c.campo] ?? null)];
+        }),
         'privada_id, clave_externa',
-        [
-          'nombre = EXCLUDED.nombre', 'busqueda = EXCLUDED.busqueda', 'con_factura = EXCLUDED.con_factura', 'actualizado_en = now()', 'actualizado_por = EXCLUDED.creado_por',
-          `celular = COALESCE(NULLIF(EXCLUDED.celular, '${TELEFONO_PROVISIONAL}'), titulares.celular, CASE WHEN titulares.tipo IN ('residente', 'proveedor', 'escolar') THEN '${TELEFONO_PROVISIONAL}' END)`,
-          ...['correo', 'unidad_id', 'tenencia', 'razon_social', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'].map((c) => `${c} = COALESCE(EXCLUDED.${c}, titulares.${c})`),
-        ],
+        ['busqueda = EXCLUDED.busqueda', 'actualizado_en = now()', 'actualizado_por = EXCLUDED.creado_por', ...CAMPOS_IMPORTADOS.flatMap(({ columna, guarda }) => ASIGNAR[guarda](columna))],
       ),
     );
     // FOR SHARE (como el alta de TAGs) antes de leerlos: su tipo real decide `sin_cobro` y qué casas se bloquean, y una conversión en curso no se cuela.

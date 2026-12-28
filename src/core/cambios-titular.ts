@@ -1,21 +1,74 @@
 import { normalizarTexto } from './unidad';
 
-/** Los datos de una persona que una importación puede cambiar y conviene ver antes (spec 046). El celular va sin el provisional. */
-export interface DatosTitular {
-  nombre: string;
-  celular: string | null;
-  razonSocial: string | null;
-  claveExterna: string | null;
-}
-export type CampoTitular = keyof DatosTitular;
-const CAMPOS: readonly CampoTitular[] = ['nombre', 'celular', 'razonSocial', 'claveExterna'];
+/**
+ * Lo que una importación escribe en una persona que ya existe (spec 046). Es la única lista: de aquí salen la comparación de la vista previa y las
+ * columnas que guarda la confirmación, así que nada cambia sin avisar. Un campo nuevo se agrega aquí y en ningún otro lado.
+ * - `guarda`: `siempre` toma el valor que trae el plan; `siViene` conserva el del sistema si el archivo no lo trae; `celular`, además, nunca deja vacío a
+ *   quien lo exige; `clave` se escribe aparte, antes que lo demás.
+ * - `detalle`: en la vista previa se ve el antes y el después; de los otros solo se dice cuáles cambian.
+ */
+export const CAMPOS_IMPORTADOS = [
+  { campo: 'nombre', columna: 'nombre', guarda: 'siempre', detalle: true },
+  { campo: 'celular', columna: 'celular', guarda: 'celular', detalle: true },
+  { campo: 'razonSocial', columna: 'razon_social', guarda: 'siViene', detalle: true },
+  { campo: 'claveExterna', columna: 'clave_externa', guarda: 'clave', detalle: true },
+  { campo: 'casa', columna: 'unidad_id', guarda: 'siViene', detalle: true },
+  { campo: 'correo', columna: 'correo', guarda: 'siViene', detalle: true },
+  { campo: 'tenencia', columna: 'tenencia', guarda: 'siViene', detalle: true },
+  { campo: 'conFactura', columna: 'con_factura', guarda: 'siempre', detalle: false },
+  { campo: 'escuela', columna: 'escuela', guarda: 'siViene', detalle: false },
+  { campo: 'puesto', columna: 'puesto', guarda: 'siViene', detalle: false },
+  { campo: 'alumno', columna: 'alumno', guarda: 'siViene', detalle: false },
+  { campo: 'nivel', columna: 'nivel', guarda: 'siViene', detalle: false },
+  { campo: 'dependenciaMotivo', columna: 'dependencia_motivo', guarda: 'siViene', detalle: false },
+  { campo: 'comentarios', columna: 'comentarios', guarda: 'siViene', detalle: false },
+] as const;
 
-export const camposQueCambian = (antes: DatosTitular, despues: DatosTitular): CampoTitular[] => CAMPOS.filter((c) => antes[c] !== despues[c]);
+type Definicion = (typeof CAMPOS_IMPORTADOS)[number];
+export type CampoImportado = Definicion['campo'];
+export type CampoConDetalle = Extract<Definicion, { detalle: true }>['campo'];
+export type OtroDato = Extract<Definicion, { detalle: false }>['campo'];
+/** `casa` va por su clave (`UNO-B-204`) y `celular` sin el provisional. Nulo: el archivo no lo trae o la persona no lo tiene. */
+export type ValoresTitular = Record<CampoImportado, string | boolean | null>;
+
+/** Lo que tendrá: lo del archivo y, si no lo trae, lo que ya tenía. */
+export function valoresFinales(archivo: ValoresTitular, previo: ValoresTitular): ValoresTitular {
+  return Object.fromEntries(CAMPOS_IMPORTADOS.map(({ campo }) => [campo, archivo[campo] ?? previo[campo]])) as ValoresTitular;
+}
+
+export function camposQueCambian(antes: ValoresTitular, despues: ValoresTitular): { campos: CampoConDetalle[]; otrosDatos: OtroDato[] } {
+  const cambian = CAMPOS_IMPORTADOS.filter(({ campo }) => antes[campo] !== despues[campo]);
+  return { campos: cambian.filter((c) => c.detalle).map((c) => c.campo as CampoConDetalle), otrosDatos: cambian.filter((c) => !c.detalle).map((c) => c.campo as OtroDato) };
+}
+
+/** «Calle Uno 15» o «Calle Uno, Torre B 204». */
+export const domicilio = (calle: string, edificio: string | null, interior: string): string => `${calle}${edificio ? `, ${edificio}` : ''} ${interior}`;
+
+/** Mayúsculas, acentos y espacios no hacen a otra persona. */
+export const esOtroNombre = (actual: string, nuevo: string): boolean => normalizarTexto(actual) !== normalizarTexto(nuevo);
+
+export interface PosibleOtraPersona {
+  /** Con quién se empareja la fila, y si está dada de baja. */
+  actual: string;
+  enBaja: boolean;
+  nuevo: string;
+  /** Solo si la fila lo cambia de casa. */
+  casaNueva: string | null;
+  clave: string;
+  /** El TAG por el que se le reconoció, si su clave no existe en el sistema. */
+  tag: string | null;
+  /** Un TAG de la fila que es de alguien más, si se le reconoció por su clave. */
+  tagAjeno: { numero: string; dueno: string } | null;
+}
 
 /**
- * ¿El archivo parece hablar de otra persona? Solo si se le reconoció por el TAG (la clave no existe en el sistema) y el nombre es otro; mayúsculas,
- * acentos y espacios no cuentan. Con su clave, el archivo ya dice quién es y un nombre distinto es una corrección.
+ * La advertencia de una fila que parece hablar de otra persona, o nulo. Parece otra si el nombre es distinto y los TAGs no respaldan la clave: se le
+ * reconoció por el TAG, o su clave es de una persona y su TAG de otra. Con su clave y sus TAGs, un nombre distinto es una corrección.
  */
-export const pareceOtraPersona = (porTag: boolean, nombreActual: string, nombreNuevo: string): boolean => porTag && normalizarTexto(nombreActual) !== normalizarTexto(nombreNuevo);
-
-export const avisoOtraPersona = (tag: string, nombreActual: string, nombreNuevo: string): string => `El TAG ${tag} es de ${nombreActual}. Al importar, esa persona pasará a llamarse ${nombreNuevo}.`;
+export function avisoOtraPersona(x: PosibleOtraPersona): string | null {
+  if (!esOtroNombre(x.actual, x.nuevo) || (!x.tag && !x.tagAjeno)) return null;
+  const cambio = `pasará a llamarse ${x.nuevo}${x.casaNueva ? ` y a vivir en ${x.casaNueva}` : ''}.`;
+  if (x.tag) return `El TAG ${x.tag} es de ${x.actual}${x.enBaja ? ', que está dada de baja' : ''}. Al importar, esa persona ${cambio}`;
+  const ajeno = x.tagAjeno as { numero: string; dueno: string };
+  return `La clave ${x.clave} es de ${x.actual}${x.enBaja ? ', que está dada de baja,' : ''} y el TAG ${ajeno.numero} es de ${ajeno.dueno}. Al importar, ${x.actual} ${cambio}`;
+}

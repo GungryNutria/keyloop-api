@@ -1,14 +1,28 @@
-import { avisoOtraPersona, camposQueCambian, pareceOtraPersona } from './cambios-titular';
+import { avisoOtraPersona, camposQueCambian, domicilio, type PosibleOtraPersona, valoresFinales, type ValoresTitular } from './cambios-titular';
 
 describe('cambios de un titular al importar (spec 046)', () => {
-  const ana = { nombre: 'Ana Prueba', celular: null, razonSocial: null, claveExterna: 'A-1' };
-  it('dice qué campos cambian', () => {
-    expect(camposQueCambian(ana, ana)).toEqual([]);
-    expect(camposQueCambian(ana, { nombre: 'ANA PRUEBA', celular: '8710000091', razonSocial: 'Ana SA', claveExterna: 'A-2' })).toEqual(['nombre', 'celular', 'razonSocial', 'claveExterna']);
+  const nada: ValoresTitular = { nombre: null, celular: null, razonSocial: null, claveExterna: null, casa: null, correo: null, tenencia: null, conFactura: null, escuela: null, puesto: null, alumno: null, nivel: null, dependenciaMotivo: null, comentarios: null };
+  const ana: ValoresTitular = { ...nada, nombre: 'Ana Prueba', claveExterna: 'A-1', casa: 'UNO-15', conFactura: true };
+
+  it('lo que el archivo no trae se conserva, y se dice qué cambia: lo que se ve completo y los otros datos', () => {
+    expect(valoresFinales({ ...nada, nombre: 'Ana P' }, ana)).toEqual({ ...ana, nombre: 'Ana P' });
+    expect(valoresFinales({ ...nada, conFactura: false }, ana).conFactura).toBe(false);
+    expect(camposQueCambian(ana, ana)).toEqual({ campos: [], otrosDatos: [] });
+    expect(camposQueCambian(ana, { ...ana, casa: 'UNO-16', correo: 'a@ejemplo.test', conFactura: false, comentarios: 'x' })).toEqual({ campos: ['casa', 'correo'], otrosDatos: ['conFactura', 'comentarios'] });
   });
-  it('es otra persona solo si se reconoció por el TAG y el nombre es otro, sin contar mayúsculas, acentos ni espacios', () => {
-    expect(['ANA PRUEBA', 'Ána  Prueba', ' ana prueba ', 'Importada Nueve', 'Ana Prueba Gómez'].map((n) => pareceOtraPersona(true, 'Ana Prueba', n))).toEqual([false, false, false, true, true]);
-    expect(pareceOtraPersona(false, 'Ana Prueba', 'Importada Nueve')).toBe(false);
-    expect(avisoOtraPersona('10000003', 'Ana Prueba', 'Importada Nueve')).toBe('El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve.');
+
+  it('la advertencia: por el TAG, por una clave con el TAG de otra persona, con casa nueva y de baja', () => {
+    const x: PosibleOtraPersona = { actual: 'Ana Prueba', enBaja: false, nuevo: 'Importada Nueve', casaNueva: null, clave: 'X-9', tag: '10000003', tagAjeno: null };
+    expect(avisoOtraPersona(x)).toBe('El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve.');
+    expect(avisoOtraPersona({ ...x, casaNueva: domicilio('Calle Uno', null, '15'), enBaja: true })).toBe('El TAG 10000003 es de Ana Prueba, que está dada de baja. Al importar, esa persona pasará a llamarse Importada Nueve y a vivir en Calle Uno 15.');
+    const ajeno: PosibleOtraPersona = { ...x, clave: 'J-1', actual: 'José Muestra', tag: null, tagAjeno: { numero: '10000003', dueno: 'Ana Prueba' }, casaNueva: domicilio('Calle Uno', 'Torre B', '204') };
+    expect(avisoOtraPersona(ajeno)).toBe('La clave J-1 es de José Muestra y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Importada Nueve y a vivir en Calle Uno, Torre B 204.');
+    expect(avisoOtraPersona({ ...ajeno, enBaja: true, casaNueva: null })).toBe('La clave J-1 es de José Muestra, que está dada de baja, y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Importada Nueve.');
+  });
+
+  it('no hay advertencia si es el mismo nombre (sin contar mayúsculas, acentos ni espacios) o si su clave y sus TAGs coinciden', () => {
+    const x: PosibleOtraPersona = { actual: 'Ana Prueba', enBaja: false, nuevo: 'x', casaNueva: null, clave: 'X-9', tag: '10000003', tagAjeno: null };
+    expect(['ANA PRUEBA', 'Ána  Prueba', ' ana prueba '].map((nuevo) => avisoOtraPersona({ ...x, nuevo }))).toEqual([null, null, null]);
+    expect(avisoOtraPersona({ ...x, nuevo: 'Importada Nueve', tag: null })).toBeNull();
   });
 });
