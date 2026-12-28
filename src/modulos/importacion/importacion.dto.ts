@@ -109,6 +109,38 @@ export class TagImportadoDto {
   accion!: 'nueva' | 'actualizada' | 'sinCambios' | 'conservado';
 }
 
+export class DatosTitularDto {
+  nombre!: string;
+  /** Nulo si no tiene o si es el provisional. */
+  celular!: string | null;
+  razonSocial!: string | null;
+  claveExterna!: string | null;
+}
+
+/** Una persona que ya existe y a la que la importación le cambiaría los datos (spec 046). */
+export class TitularQueCambiaDto {
+  titularId!: string;
+  /** De la hoja Titulares. */
+  fila!: number;
+  /** `tag`: la clave del archivo no existe en el sistema y se le reconoció por uno de sus TAGs. */
+  reconocidoPor!: 'clave' | 'tag';
+  /** El TAG por el que se le reconoció; nulo si fue por su clave. */
+  tag!: string | null;
+  /** Se le reconoció por el TAG y el nombre es otro (sin contar mayúsculas, acentos ni espacios): trae también su advertencia en la columna `nombre`. */
+  otraPersona!: boolean;
+  /** Los que cambian de `antes` a `despues`. */
+  campos!: ('nombre' | 'celular' | 'razonSocial' | 'claveExterna')[];
+  antes!: DatosTitularDto;
+  despues!: DatosTitularDto;
+}
+
+export class TitularesQueCambianDto {
+  total!: number;
+  /** Cuántos de ellos parecen ser otra persona. */
+  otraPersona!: number;
+  lista!: TitularQueCambiaDto[];
+}
+
 export class ResumenImportacionDto {
   id!: string;
   conteos!: ConteosDto;
@@ -118,6 +150,8 @@ export class ResumenImportacionDto {
   noNormalizadas!: NoNormalizadaDto[];
   tags!: TagImportadoDto[];
   titularesNuevos!: number;
+  /** Spec 046. Ausente al consultar una importación anterior. */
+  titularesQueCambian?: TitularesQueCambianDto;
   /**
    * `totales.keyloop` cuenta cada TAG en la columna de su ESTATUS del Excel cuando coincide con él (un Moroso de Keyloop
    * marcado MOROSO en el Excel cuenta en MOROSO; spec 017) y, si no, en su `estadoCobranza`.
