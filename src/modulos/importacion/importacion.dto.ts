@@ -186,7 +186,7 @@ export class ConfirmadaDto {
   conteos!: ConteosDto;
   /**
    * Spec 041: TAGs del archivo que cambiaron después de la vista previa y no se escribieron: se bloquearon, la caja los entregó o su dueño los
-   * devolvió. Vacío si no hubo.
+   * devolvió. Los que ya estaban devueltos en la vista previa no salen: ella ya lo avisó. Vacío si no hubo.
    */
   omitidos!: TagOmitidoDto[];
 }

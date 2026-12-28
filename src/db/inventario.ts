@@ -27,18 +27,29 @@ export interface SituacionNumero {
   titular: string | null;
 }
 
-/** En el orden en que se piden. */
+type FilaSituacion = Omit<SituacionNumero, 'inventario' | 'motivoBloqueo'> & { deInventario: boolean; inventario: EstadoInventario; motivoBloqueo: MotivoBloqueo | null };
+
+/**
+ * En el orden en que se piden. Cada tabla se busca por los números y se juntan aquí, no en SQL: recién llenada la base (la segunda importación del
+ * arranque) Postgres no tiene estadísticas, cree que hay una fila y une los números comparándolos todos contra todos. En una sola sentencia, para que el
+ * inventario y las asignaciones sean del mismo instante.
+ */
 export async function situacionDe(m: EntityManager, privadaId: string, numeros: readonly string[]): Promise<SituacionNumero[]> {
   if (numeros.length === 0) return [];
-  return m.query(
-    `SELECT n.numero, i.estado AS inventario, i.motivo_bloqueo AS "motivoBloqueo", g.id AS "tagId", g.estado_admin AS asignacion, g.titular_id AS "titularId", t.nombre AS titular
-     FROM unnest($2::bpchar[]) WITH ORDINALITY AS n(numero, orden)
-     LEFT JOIN inventario_tags i ON i.privada_id = $1 AND i.numero = n.numero
-     LEFT JOIN tags g ON g.privada_id = $1 AND g.numero = n.numero AND g.asignacion_actual
-     LEFT JOIN titulares t ON t.id = g.titular_id
-     ORDER BY n.orden`,
+  const filas: FilaSituacion[] = await m.query(
+    `SELECT true AS "deInventario", i.numero, i.estado AS inventario, i.motivo_bloqueo AS "motivoBloqueo", NULL::uuid AS "tagId", NULL AS asignacion, NULL::uuid AS "titularId", NULL AS titular
+     FROM inventario_tags i WHERE i.privada_id = $1 AND i.numero = ANY ($2::bpchar[])
+     UNION ALL
+     SELECT false, g.numero, NULL, NULL, g.id, g.estado_admin, g.titular_id, t.nombre
+     FROM tags g LEFT JOIN titulares t ON t.id = g.titular_id WHERE g.privada_id = $1 AND g.numero = ANY ($2::bpchar[]) AND g.asignacion_actual`,
     [privadaId, numeros],
   );
+  const inventario = new Map(filas.filter((f) => f.deInventario).map((f) => [f.numero, f]));
+  const asignacion = new Map(filas.filter((f) => !f.deInventario).map((f) => [f.numero, f]));
+  return numeros.map((numero) => {
+    const [i, g] = [inventario.get(numero), asignacion.get(numero)];
+    return { numero, inventario: i?.inventario ?? null, motivoBloqueo: i?.motivoBloqueo ?? null, tagId: g?.tagId ?? null, asignacion: g?.asignacion ?? null, titularId: g?.titularId ?? null, titular: g?.titular ?? null };
+  });
 }
 
 /** El número Libre se entrega: se llama junto con el INSERT de su TAG, con el número ya bloqueado y revisado. */
