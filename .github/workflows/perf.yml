@@ -1,7 +1,7 @@
 name: Perf
 
-# Gate de rendimiento p95 (spec 012 D-6, AC-31) del release develop -> main. Reproduce perf/README.md con los límites de
-# memoria de Coolify (API 384 MB, base 512 MB). No corre en PRs a develop: generar el volumen tarda minutos.
+# Gate de rendimiento p95 (spec 012 D-6, AC-31) del release develop -> main. Reproduce perf/README.md con límites de
+# memoria fijos (API 384 MB, base 512 MB); producción le da 2 GB a la API, así que aquí se mide con menos. No corre en PRs a develop: generar el volumen tarda minutos.
 on:
   pull_request:
     branches: [main]

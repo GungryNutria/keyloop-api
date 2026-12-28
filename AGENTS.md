@@ -10,7 +10,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 - `src/comun/` — config (validación de env), guards, sesión, `ErrorApi`, OpenAPI.
 - `src/migrar.ts`, `arranque.ts`, `sembrar-f1*.ts`, `openapi.ts` — CLIs compiladas a `dist/`.
 - `test/` — integración `*.e2e-spec.ts` contra Postgres real (`arnes.ts`, `global-setup.ts`).
-- `scripts/`, `perf/` — convertidor InnovAccess, generador de volumen y medición de rendimiento; `scripts/limpieza-privada.{sql,md}` borra a mano los datos operativos de una privada.
+- `scripts/`, `perf/` — convertidor InnovAccess, generador de volumen y medición de rendimiento; `scripts/limpieza-privada.{sql,md}` borra a mano los datos operativos de una privada; `scripts/regreso-041-045.{sql,md}`: volver a la versión anterior a la 041 y publicar otra vez.
 
 ## Commands
 - Install: `npm ci` con Node >=24 (copia `.env.example` a `.env` para `dev`).
@@ -32,7 +32,7 @@ API REST (NestJS 11 + TypeORM 0.3 + PostgreSQL 17 con RLS) de Keyloop: cobro de 
 | integración (Postgres 17) | `integracion` | `npm run build && npm run test:integracion` | Tester |
 | secretos en historial | `gitleaks` | n/a | CI-only |
 | rendimiento p95 (API 384 MB, base 512 MB; solo PR a main y workflow_dispatch) | `p95` (`perf.yml`) | `perf/README.md` (requiere Docker) | CI-only |
-| memoria con API de 384 MB: importación (~162 mil filas y un libro junto a los topes) y documentos (3 subidas de 20 fotos a la vez, también progresivas y con 3 firmas); solo PR que tocan `core`, importación, documentos o firmas | `memoria` (`memoria.yml`) | `perf/memoria-importacion.ts` y `perf/memoria-fotos.ts` (requieren Docker) | CI-only |
+| memoria: importación con 512 MB y pico de 448 como máximo (~162 mil filas y un libro junto a los topes) y documentos con 384 MB (3 subidas de 20 fotos a la vez, también progresivas y con 3 firmas); solo PR que tocan `core`, importación, documentos o firmas | `memoria` (`memoria.yml`) | `perf/memoria-importacion.ts` y `perf/memoria-fotos.ts` (requieren Docker) | CI-only |
 
 ## Conventions
 - Capas forzadas por ESLint: `src/core` solo importa archivos de `src/core` (sin `process`, `fetch`, Nest ni pg). Fuera de `src/db` están prohibidos `@InjectRepository`, `@InjectDataSource`, `@InjectEntityManager`, `getRepositoryToken` y `dataSource.query/manager`: todo acceso pasa por `src/db` con contexto RLS.
