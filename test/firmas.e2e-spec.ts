@@ -122,7 +122,7 @@ describe('firmar los textos (spec 045)', () => {
     expect((await configurar({ casetaVisitas: '' })).body.casetaVisitas).toBe('Caseta Sur');
     for (const t of ['maria', 'jardines', 'luis']) {
       const { version, texto } = await leer(t);
-      expect([t, version, texto.includes('Fraccionamiento Ejemplo'), texto.includes('la caseta con carril de visitas'), texto.includes('Caseta Sur'), texto.includes('{{')]).toEqual([t, '2026-12-28', true, true, false, false]);
+      expect([t, version, texto.includes('Fraccionamiento Ejemplo'), texto.includes('PRESTADOR DE SERVICIO:'), texto.includes('Caseta Sur'), texto.includes('{{')]).toEqual([t, '2026-12-28-2', true, true, false, false]);
     }
     await db.query('UPDATE privadas SET caseta_visitas = NULL WHERE id = $1', [e.ids.privadas.norte]);
   });

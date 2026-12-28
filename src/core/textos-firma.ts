@@ -5,6 +5,8 @@
  * Cada versión es un archivo inmutable, `src/legal/<documento>/<version>.md`, y su renglón aquí, de la más vieja a la más nueva; la última es la
  * vigente. Los cambiamos nosotros, con una publicación: un texto nuevo es un archivo nuevo, nunca una edición (la API no arranca si la huella no
  * coincide). Los `borrador` son de ejemplo: solo se usan fuera de producción.
+ * Los reglamentos `2026-12-28-2` son los primeros aprobados, copiados tal cual (con su redacción y su numeración, que salta); exigen firmar otra vez para
+ * que no valga lo firmado con uno de ejemplo.
  */
 export const DOCUMENTOS_FIRMA = ['aviso_privacidad', 'reglamento_residente', 'reglamento_proveedor', 'reglamento_escolar'] as const;
 export type DocumentoFirma = (typeof DOCUMENTOS_FIRMA)[number];
@@ -58,14 +60,17 @@ export const MANIFIESTO: Record<DocumentoFirma, readonly VersionTexto[]> = {
   reglamento_residente: [
     { version: '2026-12-27', sha256: '268980300b29f8cec438ff263b6d4ee9b2c177a118e5ac4f7548d328129bd92c', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento', 'caseta_residentes', 'caseta_visitas', 'asociacion'] },
     { version: '2026-12-28', sha256: 'fc5eae9b79bb3fee3608cdcf2b09ddd3f42670aeab619d930b8f124aaf0b3071', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
+    { version: '2026-12-28-2', sha256: 'b12ff79d3cf995ddbbf7f22953071f80fef22fde407485e26d87797fd5b2c147', borrador: false, exigeFirmarOtraVez: true, variables: ['fraccionamiento'] },
   ],
   reglamento_proveedor: [
     { version: '2026-12-27', sha256: '1e5bafcbf789010695a4718c79fdd9f801149c2beb1de9b084f9a2284ef824a1', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento', 'caseta_visitas'] },
     { version: '2026-12-28', sha256: 'e15127ddd6c911a64c60b3f69436f1193e15a7214919e12f57200a09a4bac1f6', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
+    { version: '2026-12-28-2', sha256: '8137cec8d7007b8785c0b1b6432d000dc76e93434d20f5ee98932e1420f9eb16', borrador: false, exigeFirmarOtraVez: true, variables: ['fraccionamiento'] },
   ],
   reglamento_escolar: [
     { version: '2026-12-27', sha256: 'c8e78f6f4c26675bb839fa380d492e18b3c5e00832c850c045ab1bd9f69b5aeb', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento', 'caseta_visitas'] },
     { version: '2026-12-28', sha256: 'effc1dac8d7641d6980d7577d79965baf7a4160431a43d96685f53448ea148d6', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
+    { version: '2026-12-28-2', sha256: '606260aec315e1388511569a5ab3e6e5bd12733b3100ee306923d650220e1929', borrador: false, exigeFirmarOtraVez: true, variables: ['fraccionamiento'] },
   ],
 };
 
