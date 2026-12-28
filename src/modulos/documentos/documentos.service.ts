@@ -108,7 +108,9 @@ export class DocumentosService {
         const anterior = await this.revisar(titularId, d, huella, true);
         const ahora = { actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
         if (anterior) await this.m.update(DocumentoTitular, { id: anterior.id }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, ...ahora });
-        await this.m.update(DocumentoTitular, { id }, { estado: 'activo', bytes: datos.length, activoEn: () => 'now()', ...ahora });
+        // Solo desde `pendiente`: si el borrado programado ya la dio por interrumpida, su archivo no puede quedar vigente.
+        const { affected } = await this.m.update(DocumentoTitular, { id, estado: 'pendiente' }, { estado: 'activo', bytes: datos.length, activoEn: () => 'now()', ...ahora });
+        if (!affected) throw new Error('La subida ya se había dado por interrumpida');
         await this.bitacora.registrar({
           entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar',
           despues: { titularId, clase: d.clase, origen: pdf ? 'pdf' : 'fotos', ...(anterior ? { reemplazaA: anterior.id } : {}) },
