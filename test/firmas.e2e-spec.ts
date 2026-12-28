@@ -15,7 +15,7 @@ import { esperarBloqueo, escenarioHttp, paginasPdf } from './arnes';
 const V = '/api/v1';
 const TRAZO: Trazo = { ancho: 400, alto: 200, lineas: [[[20, 180], [20, 20]], [[20, 180], [380, 180]], [[60, 40], [120, 90], [200, 60]]] };
 const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo', casetaResidentes: 'Caseta Norte', casetaVisitas: 'Caseta Sur', asociacionColonos: 'Asociación Ejemplo, A.C.' };
-type Leido = { version: string; huella: string; texto: string };
+type Leido = { version: string; huella: string; texto: string; impreso: { nombre: string; domicilio: string | null } };
 type Archivos = [string, Buffer, string][];
 
 describe('firmar los textos (spec 045)', () => {
@@ -135,6 +135,8 @@ describe('firmar los textos (spec 045)', () => {
       version: l.version, huella_original: textos.vigente('reglamento_residente')?.sha256, huella_texto: l.huella, huella_firmado: sha256(pdf), datos_privada: DATOS, trazo: TRAZO, medio: 'caja', atendio_por: e.ids.usuarios['caja.norte'], impresion_id: null,
       impreso: { nombre: 'Zoë Núñez Ñandú Łucja 李', fecha: expect.stringMatching(/^\d{1,2} [a-z]{3} \d{4} \d{2}:\d{2}$/), domicilio: expect.stringMatching(/int\. .+, Demo Norte$/), atendio: 'caja.norte' },
     });
+    // Lo que enseñó la caja es lo que se imprimió.
+    expect(l.impreso).toEqual({ nombre: f.impreso.nombre, domicilio: f.impreso.domicilio });
     const t = plano(pdf);
     for (const x of [...Object.values(DATOS), 'Leí el reglamento y lo acepto.', 'Zoë Núñez Ñandú Lucja ?', f.impreso.fecha, f.impreso.domicilio, 'caja.norte', `Versión ${l.version} · Huella ${l.huella.slice(0, 16)}`]) expect([x, t.includes(x)]).toEqual([x, true]);
     expect(await frases('maria')).toEqual(['Documento abierto: reglamento firmado', 'Documento firmado: reglamento', 'Documento firmado: aviso de privacidad']);
@@ -298,7 +300,9 @@ describe('firmar los textos (spec 045)', () => {
       const r = await enPapel(t, { impresionId: await impresionDe(t) }, await hoja(`Hoja de ${tipoPersona}`));
       expect([r.status, r.body.firmas[0]]).toEqual([201, expect.objectContaining({ tipoPersona, medio: 'papel', paginas: null })]);
     }
-    const r = await firmar('jardines', await leer('jardines', 'aviso_privacidad'), { clase: 'aviso_privacidad' });
+    const l = await leer('jardines', 'aviso_privacidad');
+    expect(l.impreso).toEqual({ nombre: 'Jardines Demo', domicilio: null });
+    const r = await firmar('jardines', l, { clase: 'aviso_privacidad' });
     const { documentoId } = r.body.firmas.find((f: { clase: string }) => f.clase === 'aviso_privacidad');
     expect((await evidencia(documentoId)).impreso).toMatchObject({ nombre: 'Jardines Demo', domicilio: '', atendio: 'caja.norte' });
     const t = plano((await abrir(documentoId)).body as Buffer);

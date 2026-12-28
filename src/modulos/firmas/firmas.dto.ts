@@ -17,6 +17,18 @@ export class TextoFirmaDto {
   huella!: string;
 }
 
+export class DatosImpresosDto {
+  nombre!: string;
+  /** Nulo si no tiene casa registrada. */
+  domicilio!: string | null;
+}
+
+/** Solo en la caja, con sesión: la página pública del celular nunca lo lleva. */
+export class TextoFirmaCajaDto extends TextoFirmaDto {
+  /** Lo que irá en el PDF junto a la firma, de la misma función que lo imprime. */
+  impreso!: DatosImpresosDto;
+}
+
 export class TrazoDto {
   /** Lo que mide el recuadro donde se firmó. */
   @IsNumber() ancho!: number;
