@@ -26,7 +26,7 @@ describe('texto que la fuente puede escribir', () => {
 });
 
 describe('nombreIncompleto', () => {
-  it('el primer nombre y la inicial de lo que sigue', () => {
-    expect(['María Ejemplo Ficticia', '  José   luis Prueba', 'Ángel Ñandú', 'Jardines', ''].map(nombreIncompleto)).toEqual(['María E.', 'José L.', 'Ángel Ñ.', 'Jardines', '']);
+  it('el primer nombre y la inicial de lo que sigue; si es una sola palabra, su inicial', () => {
+    expect(['María Ejemplo Ficticia', '  José   luis Prueba', 'Ángel Ñandú', 'Jardines', 'ñandú', ''].map(nombreIncompleto)).toEqual(['María E.', 'José L.', 'Ángel Ñ.', 'J.', 'Ñ.', '']);
   });
 });

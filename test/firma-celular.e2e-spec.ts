@@ -6,7 +6,7 @@ import { ALMACEN_ARCHIVOS, AlmacenMemoria } from '../src/comun/almacen-archivos'
 import { type CatalogoTextos, sha256 } from '../src/comun/textos-firma';
 import type { Trazo } from '../src/core/firmas';
 import { TEXTOS_FIRMA } from '../src/modulos/firmas/textos.provider';
-import { escenarioHttp, esperarBloqueo, ORIGEN, paginasPdf } from './arnes';
+import { entrar, escenarioHttp, esperarBloqueo, ORIGEN, paginasPdf } from './arnes';
 
 /** Spec 045 (G5): la firma en el celular con un código. Es una página pública, así que casi todo aquí es lo que NO debe pasar. Datos ficticios. */
 const V = '/api/v1';
@@ -27,7 +27,7 @@ describe('firma en el celular (spec 045, G5)', () => {
     process.env.DOCUMENTOS_ALMACEN = 'memoria';
     e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja.sur']);
     delete process.env.DOCUMENTOS_ALMACEN;
-    (e.app as unknown as { set: (k: string, v: number) => void }).set('trust proxy', 1);
+    (e.app as unknown as { set: (k: string, v: number) => void }).set('trust proxy', 2); // como en producción: cliente → Traefik → nginx → API
     almacen = e.app.get(ALMACEN_ARCHIVOS);
     textos = e.app.get(TEXTOS_FIRMA);
     db = new Client({ connectionString: e.base.urlAdmin });
@@ -43,8 +43,8 @@ describe('firma en el celular (spec 045, G5)', () => {
     await e.cerrar();
   });
 
-  /** El celular: sin cookie, con el origen de la web. */
-  const celular = (ruta: string, cuerpo: object, ip = '203.0.113.20') => request(e.app.getHttpServer()).post(`${V}/firma/${ruta}`).set('Origin', ORIGEN).set('X-Forwarded-For', ip).set('User-Agent', NAVEGADOR).send(cuerpo);
+  /** El celular: sin cookie, con el origen de la web. Los proxies agregan al final a quien les habló; lo que venga antes lo escribió el cliente. */
+  const celular = (ruta: string, cuerpo: object, ip = '203.0.113.20') => request(e.app.getHttpServer()).post(`${V}/firma/${ruta}`).set('Origin', ORIGEN).set('X-Forwarded-For', `${ip}, 192.0.2.10`).set('User-Agent', NAVEGADOR).send(cuerpo);
   const crear = (t: string, u = 'caja.norte') => e.api(u).post(`${V}/titulares/${e.ids.titulares[t]}/enlaces-firma`);
   const enlace = async (t: string, u = 'caja.norte'): Promise<string> => {
     const r = await crear(t, u);
@@ -61,6 +61,7 @@ describe('firma en el celular (spec 045, G5)', () => {
   const cuenta = async () => (await db.query('SELECT count(*)::int AS n FROM firmas_titular')).rows[0].n as number;
   const lista = async (t: string) => (await e.api('caja.norte').get(`${V}/titulares/${e.ids.titulares[t]}/documentos`)).body;
   const noSirve = async (token: string) => {
+    await db.query('DELETE FROM limites_residente');
     for (const r of [await celular('abrir', { token }), await celular('texto', { token, clase: 'aviso_privacidad' }), await firmar(token, { version: '2026-12-20', huella: 'a'.repeat(64) })]) expect([r.status, r.body]).toEqual([410, VENCIDO]);
   };
   let n = 0;
@@ -150,17 +151,27 @@ describe('firma en el celular (spec 045, G5)', () => {
     expect(Math.max(...todos) - Math.min(...todos)).toBeLessThan(60);
   });
 
-  it('adivinar: tras 20 fallos desde la misma red se responde 429 aunque el código sea bueno; otra red sigue; cambiar de dirección IPv6 no ayuda', async () => {
-    const bueno = await enlace('jose');
+  it('adivinar: tras 20 fallos desde la misma red, 429 a lo que no sirve; un código bueno de esa red sigue sirviendo hasta firmar', async () => {
+    const bueno = await enlace(await nuevo());
     const intentar = (ip: string) => celular('abrir', { token: randomBytes(32).toString('base64url') }, ip);
     for (let i = 0; i < 4; i++) expect((await Promise.all(Array.from({ length: 5 }, () => intentar('198.51.100.7')))).map((r) => r.status)).toEqual(Array(5).fill(410));
-    for (const token of [bueno, randomBytes(32).toString('base64url')]) {
-      const r = await celular('abrir', { token }, '198.51.100.7');
-      expect([r.status, r.body]).toEqual([429, { codigo: 'DEMASIADOS_INTENTOS', mensaje: expect.any(String), detalles: { reintentarEn: expect.any(Number) } }]);
-    }
-    expect((await celular('abrir', { token: bueno }, '198.51.100.8')).status).toBe(200);
+    const t0 = performance.now();
+    const r = await intentar('198.51.100.7');
+    expect([r.status, r.body]).toEqual([429, { codigo: 'DEMASIADOS_INTENTOS', mensaje: expect.any(String), detalles: { reintentarEn: expect.any(Number) } }]);
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(245);
+    expect((await celular('abrir', { token: bueno }, '198.51.100.7')).status).toBe(200);
+    expect((await firmar(bueno, await leer(bueno), 'aviso_privacidad', {}, '198.51.100.7')).status).toBe(200);
     for (let i = 0; i < 20; i++) await intentar(`2001:db8:1:2::${i + 1}`);
     expect([(await intentar('2001:db8:1:2:ffff::9')).status, (await intentar('2001:db8:1:3::1')).status]).toEqual([429, 410]);
+  });
+
+  it('una cabecera X-Forwarded-For falsa no cambia la IP: ni para contar intentos ni en la evidencia', async () => {
+    for (let i = 0; i < 20; i++) expect((await celular('abrir', { token: 'x' }, `198.51.100.${i + 1}, 203.0.113.60`)).status).toBe(410);
+    expect((await celular('abrir', { token: 'x' }, '198.51.100.200, 203.0.113.60')).status).toBe(429);
+    const t = await nuevo();
+    const token = await enlace(t);
+    expect((await firmar(token, await leer(token), 'aviso_privacidad', {}, '198.51.100.99, 203.0.113.61')).status).toBe(200);
+    expect((await db.query('SELECT ip FROM firmas_titular WHERE titular_id = $1', [e.ids.titulares[t]])).rows).toEqual([{ ip: '203.0.113.61' }]);
   });
 
   it('insistir con un código bueno también tiene tope', async () => {
@@ -223,6 +234,122 @@ describe('firma en el celular (spec 045, G5)', () => {
     await db.query('UPDATE usuarios SET activo = true WHERE id = $1', [quien]);
   });
 
+  /** Un cajero nuevo de Demo Norte, con su sesión: para probar lo que le pasa a sus códigos sin tocar a los demás. */
+  let c = 0;
+  const cajero = async () => {
+    const usuario = `caja.prueba${++c}`;
+    const r = await e.api('admin.demo').post(`${V}/usuarios`, { usuario, nombre: `Cajero de prueba ${c}`, rol: 'cajero', contrasena: 'clave-de-prueba-1', privadaIds: [e.ids.privadas.norte] });
+    expect([r.status, r.body.codigo]).toEqual([201, undefined]);
+    const { api } = await entrar(e.app, usuario, 'clave-de-prueba-1');
+    const id = r.body.id as string;
+    return {
+      id, api,
+      editar: (d: object) => e.api('admin.demo').patch(`${V}/usuarios/${id}`, d),
+      enlace: async (t: string): Promise<string> => {
+        const x = await api.post(`${V}/titulares/${e.ids.titulares[t]}/enlaces-firma`);
+        expect([x.status, x.body.codigo]).toEqual([201, undefined]);
+        tokens.push(x.body.token);
+        return x.body.token as string;
+      },
+    };
+  };
+
+  it('desactivar a quien lo creó, restablecer o cambiar su contraseña, o quitarle la privada cancela sus códigos, y deshacerlo no los revive', async () => {
+    const ajeno = await enlace(await nuevo());
+    const casos: [string, (u: Awaited<ReturnType<typeof cajero>>) => Promise<{ status: number }>, object][] = [
+      ['desactivar', async (u) => u.editar({ activo: false }), { activo: true }],
+      ['restablecer la contraseña', async (u) => u.editar({ contrasena: 'otra-clave-de-prueba-2' }), { nombre: 'Otro nombre' }],
+      ['cambiar la propia', async (u) => u.api.put(`${V}/sesion/contrasena`, { actual: 'clave-de-prueba-1', nueva: 'otra-clave-de-prueba-2' }), { nombre: 'Otro nombre' }],
+      ['quitarle la privada', async (u) => u.editar({ privadaIds: [e.ids.privadas.sur] }), { privadaIds: [e.ids.privadas.norte] }],
+    ];
+    for (const [caso, hacer, deshacer] of casos) {
+      const u = await cajero();
+      const token = await u.enlace(await nuevo());
+      expect([caso, (await celular('abrir', { token })).status]).toEqual([caso, 200]);
+      const r = await hacer(u);
+      expect([caso, r.status < 300]).toEqual([caso, true]);
+      await noSirve(token);
+      expect([caso, (await u.editar(deshacer)).status]).toEqual([caso, 200]);
+      await noSirve(token);
+    }
+    expect((await celular('abrir', { token: ajeno })).status).toBe(200); // los de los demás siguen
+    // Lo que no le quita nada no cancela.
+    const u = await cajero();
+    const token = await u.enlace(await nuevo());
+    for (const d of [{ nombre: 'Nombre nuevo' }, { privadaIds: [e.ids.privadas.norte, e.ids.privadas.sur] }]) await u.editar(d);
+    expect((await celular('abrir', { token })).status).toBe(200);
+  });
+
+  it('desactivarlo desde el panel a media firma: no queda firma ni se traban', async () => {
+    const u = await cajero();
+    const token = await u.enlace(await nuevo());
+    const l = await leer(token);
+    const antes = [await cuenta(), almacen.cuantos()];
+    const guardar = almacen.guardar.bind(almacen);
+    jest.spyOn(almacen, 'guardar').mockImplementationOnce(async (clave, datos) => {
+      await guardar(clave, datos);
+      expect((await u.editar({ activo: false })).status).toBe(200);
+    });
+    expect((await firmar(token, l)).body).toEqual(VENCIDO);
+    expect([await cuenta(), almacen.cuantos()]).toEqual(antes);
+    for (let i = 0; i < 6; i++) {
+      const v = await cajero();
+      const x = await v.enlace(await nuevo());
+      const y = await leer(x);
+      const [f, p] = await Promise.all([firmar(x, y), new Promise((r) => setTimeout(r, i * 15)).then(() => v.editar({ activo: false }))]);
+      expect([[200, 410].includes(f.status), p.status]).toEqual([true, 200]);
+    }
+  });
+
+  it('un código pedido justo mientras se desactiva a su creador no llega a existir', async () => {
+    const u = await cajero();
+    const t = await nuevo();
+    const otra = new Client({ connectionString: e.base.urlAdmin });
+    await otra.connect();
+    await otra.query('BEGIN');
+    await otra.query("SELECT pg_advisory_xact_lock(hashtext('codigo-firma:' || $1::text))", [u.id]);
+    await otra.query('UPDATE usuarios SET activo = false WHERE id = $1', [u.id]);
+    await otra.query('DELETE FROM sesiones WHERE usuario_id = $1', [u.id]);
+    const enCurso = u.api.post(`${V}/titulares/${e.ids.titulares[t]}/enlaces-firma`).then((r) => r);
+    await esperarBloqueo(db);
+    await otra.query('COMMIT');
+    await otra.end();
+    const r = await enCurso;
+    expect([r.status, r.body.codigo]).toEqual([401, 'NO_AUTENTICADO']);
+    expect((await db.query('SELECT 1 FROM enlaces_firma WHERE titular_id = $1', [e.ids.titulares[t]])).rowCount).toBe(0);
+  });
+
+  it('la caja lo cancela sin crear otro; repetirlo no falla', async () => {
+    const t = await nuevo();
+    const token = await enlace(t);
+    const cancelar = (u = 'caja.norte') => e.api(u).delete(`${V}/titulares/${e.ids.titulares[t]}/enlaces-firma`);
+    expect((await cancelar('caja.sur')).status).toBe(404);
+    expect((await celular('abrir', { token })).status).toBe(200);
+    expect([(await cancelar()).status, (await cancelar()).status, (await lista(t)).enlaceFirma]).toEqual([204, 204, null]);
+    await noSirve(token);
+    const historial = (await e.api('admin.demo').get(`${V}/titulares/${e.ids.titulares[t]}/historial?tipo=documentos`)).body.items.map((m: { frase: string }) => m.frase);
+    expect(historial).toEqual(['Código para firmar en su celular: cancelado', 'Código para firmar en su celular']);
+  });
+
+  it('al firmar lo último, en el celular o en la caja, el código queda cancelado: no revive aunque después falte otra cosa', async () => {
+    const [a, b] = [await nuevo(), await nuevo()];
+    const [enCelular, enCaja] = [await enlace(a), await enlace(b)];
+    for (const clase of ['aviso_privacidad', 'reglamento']) {
+      expect((await firmar(enCelular, await leer(enCelular, clase), clase)).status).toBe(200);
+      const l = (await e.api('caja.norte').get(`${V}/titulares/${e.ids.titulares[b]}/firmas/${clase}/texto`)).body;
+      expect((await e.api('caja.norte').post(`${V}/titulares/${e.ids.titulares[b]}/firmas`, { clase, version: l.version, huella: l.huella, leidoCompleto: true, trazo: TRAZO })).status).toBe(201);
+    }
+    expect([(await lista(a)).enlaceFirma, (await lista(b)).enlaceFirma]).toEqual([null, null]);
+    const texto = '# Reglamento\n\nOtra versión.';
+    textos.versiones('reglamento_residente').push({ version: '2027-01-01', texto, sha256: sha256(texto), borrador: false, exigeFirmarOtraVez: true, variables: [] });
+    try {
+      expect((await lista(a)).firmasPendientes.map((p: { version: string }) => p.version)).toEqual(['2027-01-01']);
+      for (const token of [enCelular, enCaja]) await noSirve(token);
+    } finally {
+      textos.versiones('reglamento_residente').pop();
+    }
+  });
+
   it('pedir otro código a media firma cancela el anterior: no queda firma', async () => {
     const t = await nuevo();
     const token = await enlace(t);
@@ -279,6 +406,18 @@ describe('firma en el celular (spec 045, G5)', () => {
     expect((await celular('abrir', { token })).body).toEqual(VENCIDO);
     expect((await crear(t)).body).toMatchObject({ codigo: 'NADA_POR_FIRMAR' });
     await e.api('admin.demo').patch(`${V}/configuracion`, DATOS);
+  });
+
+  it('solo JSON: un formulario o un texto se rechaza sin leerlo, por grande que sea', async () => {
+    const token = await enlace('jose');
+    const con = (ruta: string, tipo: string, cuerpo: string) => request(e.app.getHttpServer()).post(`${V}/firma/${ruta}`).set('Origin', ORIGEN).set('Content-Type', tipo).send(cuerpo);
+    for (const ruta of ['abrir', 'texto', 'firmar']) {
+      for (const [tipo, cuerpo] of [['application/x-www-form-urlencoded', `token=${token}`], ['application/x-www-form-urlencoded', `token=${'x'.repeat(90_000)}`], ['text/plain', JSON.stringify({ token })]]) {
+        const r = await con(ruta, tipo, cuerpo);
+        expect([ruta, tipo, r.status, r.body.codigo, r.headers['cache-control']]).toEqual([ruta, tipo, 415, 'FORMATO_NO_ADMITIDO', 'no-store']);
+      }
+    }
+    expect((await con('abrir', 'application/json; charset=utf-8', JSON.stringify({ token }))).status).toBe(200);
   });
 
   it('cuerpos enormes o rotos, otro origen y un GET: rechazados sin llegar a la base', async () => {
