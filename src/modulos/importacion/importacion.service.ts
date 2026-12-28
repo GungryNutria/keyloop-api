@@ -29,6 +29,7 @@ import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
 const DEVUELTO = 'Ya se devolvió en Inventario: se conserva así.';
+const CANCELADO = 'Se canceló después de la vista previa.';
 /** Tope de números de TAG inexistentes en la respuesta (AC-14: respuestas acotadas). */
 const TOPE_INEXISTENTES = 100;
 const TIPOS: string[] = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'] satisfies TipoTitular[];
@@ -762,9 +763,10 @@ export class ImportacionService {
 
     if (casas.length > 0) await inicializarCasas(this.m, this.privadaId, casas, s.usuarioId, true);
 
+    // El de uno que se canceló sí se guarda: la asignación es la misma. Los demás omitidos son de otra persona o están bloqueados.
     // 6. Historial (spec 015): al final, ordenado por tag_id y mes, sin tomar `tags` para escritura (D-4, Q-7).
     const omitidasPrevia = (imp.resultado as unknown as { resumen: Resumen }).resumen.historial?.omitidas;
-    const historial = plan.historial && omitidasPrevia ? await this.escribirHistorial(plan.historial, omitidasPrevia, id, base, s.usuarioId, lotes, seOmite) : null;
+    const historial = plan.historial && omitidasPrevia ? await this.escribirHistorial(plan.historial, omitidasPrevia, id, base, s.usuarioId, lotes, new Set(omitidos.filter((x) => x.motivo !== CANCELADO).map((x) => x.numero))) : null;
 
     const previos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
     const conteos: ConteosResumen = {
@@ -796,7 +798,7 @@ export class ImportacionService {
       const porque = x.inventario === 'bloqueado' ? `Está bloqueado (${TEXTO_MOTIVO[x.motivoBloqueo as MotivoBloqueo]}). Quita el bloqueo en Inventario.`
         : x.tagId && (x.titularId !== titularId || t.accion === 'nueva' || deDespues.has(x.tagId) || !yaBloqueadas.has(x.tagId)) ? `La caja lo entregó a ${x.titular ?? 'otra persona'} después de la vista previa.`
           : !x.tagId && devueltos.has(t.numero) && devueltos.get(t.numero) === titularId ? DEVUELTO
-            : x.asignacion === 'cancelado' && t.accion !== 'conservado' && !t.reactiva && adminDe(t).estadoAdmin === 'activo' ? 'Se canceló después de la vista previa.' : null;
+            : x.asignacion === 'cancelado' && t.accion !== 'conservado' && !t.reactiva && adminDe(t).estadoAdmin === 'activo' ? CANCELADO : null;
       return porque ? [{ numero: t.numero, motivo: porque }] : [];
     });
   }
