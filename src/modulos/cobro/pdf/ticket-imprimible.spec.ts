@@ -139,6 +139,28 @@ describe('armarTicket: variantes y regla del periodo único (FX-9, REQ-31 a REQ-
     expect(armarTicket({ ...base, adeudosPrevios: [] }).observaciones).toEqual([]);
   });
 
+  it('spec 040 (B3): el que sustituye a uno anulado lleva el folio sustituido aparte de las Observaciones, en 80 mm y carta; sin liga, el ticket es idéntico al de siempre', () => {
+    for (const formato of ['80mm', 'carta'] as const) {
+      const de = (extra: Partial<EntradaTicket>) => armarTicket({ ...base, formato, observaciones: 'Pago de prueba', ...extra });
+      expect(de({ sustituyeFolio: 40240 })).toEqual({ ...de({}), sustituyeFolio: 40240 });
+      expect(de({}).sustituyeFolio).toBeNull();
+    }
+  });
+
+  it('spec 043: bajo el Total van el saldo usado y lo pagado o devuelto; cubierto por completo, el método es «Saldo a favor»; el anulado dice lo devuelto y a cuál pasó', () => {
+    const de = (x: Partial<EntradaTicket>) => {
+      const t = armarTicket({ ...base, sustituyeFolio: 120, ...x });
+      return [t.metodo, t.bajoTotal.map((b) => [b.etiqueta, b.valor, b.negrita])];
+    };
+    expect(de({ saldo: { centavos: 50000, cobradoCentavos: 10000, sobrante: null } })).toEqual(['Efectivo', [['Saldo del ticket 120', '-$500.00', false], ['Pagado', '$100.00', true]]]);
+    expect(de({ saldo: { centavos: 50000, cobradoCentavos: 0, sobrante: { montoCentavos: 20000, metodo: 'efectivo' } } })).toEqual(['Saldo a favor', [['Saldo del ticket 120', '-$500.00', false], ['Devuelto en efectivo', '$200.00', true]]]);
+    expect(de({ saldo: { centavos: 50000, cobradoCentavos: 0, sobrante: null } })).toEqual(['Saldo a favor', [['Saldo del ticket 120', '-$500.00', false]]]);
+    expect(de({ saldo: { centavos: 0, cobradoCentavos: 54000, sobrante: null } })).toEqual(['Efectivo', []]);
+    const anulado = { sustituyeFolio: null, anulado: { fecha: '27 dic 2026', motivo: null }, devuelto: { montoCentavos: 4000, metodo: 'transferencia' as const }, pasoAlNuevoCentavos: 50000 };
+    expect(de(anulado)).toEqual(['Efectivo', [['Devuelto por transferencia', '$40.00', true]]]);
+    expect(de({ ...anulado, sustituidoPorFolio: 121 })).toEqual(['Efectivo', [['Devuelto por transferencia', '$40.00', true], ['Pasó al ticket 121', '$500.00', true]]]);
+  });
+
   it('ANULADO: la fecha y el motivo van en Observaciones, después de las del ticket', () => {
     const t = armarTicket({ ...base, observaciones: 'Pago de prueba', anulado: { fecha: '7 dic 2026', motivo: 'cobro duplicado' } });
     expect([t.anulado, t.observaciones]).toEqual([true, ['Pago de prueba', 'Anulado 7 dic 2026', 'Motivo: cobro duplicado']]);

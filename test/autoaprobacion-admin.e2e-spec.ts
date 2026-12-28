@@ -21,9 +21,9 @@ describe('aprobación automática del administrador (spec 035)', () => {
   };
   const mensual = (u: string, titular: string, numero: string, meses: number) =>
     cobrar(u, { titularId: titular, renglones: [{ tagId: tag(numero), esquema: 'mensual', meses }] }, 9_000 * meses);
-  const anular = (u: string, id: string, motivo = 'Error de captura') => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo });
+  const anular = (u: string, id: string, motivo = 'Error de captura') => e.api(u).post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo, devolucion: { montoCentavos: 0 } });
   const suspender = (u: string, ruta: string, id: string, cuerpo: object = { motivo: 'Se muda' }) => e.api(u).post(`${V}/${ruta}/${id}/solicitar-suspension`, cuerpo);
-  const aprobar = (u: string, id: string) => e.api(u).post(`${V}/solicitudes/${id}/aprobar`, {});
+  const aprobar = (u: string, id: string, cuerpo: object = {}) => e.api(u).post(`${V}/solicitudes/${id}/aprobar`, cuerpo);
   const solicitud = async (id: string) =>
     (await db.query('SELECT tipo, estado, solicitada_por, resuelta_por, resuelta_en IS NOT NULL AS resuelta FROM solicitudes WHERE id = $1', [id])).rows[0] as
       { tipo: string; estado: string; solicitada_por: string; resuelta_por: string | null; resuelta: boolean };
@@ -199,6 +199,8 @@ describe('aprobación automática del administrador (spec 035)', () => {
 
     const delCajero = await anular('caja.norte', t.id);
     expect([delCajero.status, delCajero.body.codigo]).toEqual([409, 'SOLICITUD_PENDIENTE']);
+    // Spec 043: mientras siga pendiente, ese TAG no se cobra; otra persona la rechaza y vuelve a cobrarse (AC-4).
+    expect((await e.api('admin.demo').post(`${V}/solicitudes/${delSup.body.solicitudId}/rechazar`, { motivo: 'x' })).status).toBe(200);
     const g = (await e.api('caja.norte').post(`${V}/gastos`, { montoCentavos: 300, concepto: 'Cinta' }).set('Idempotency-Key', 'aa-gasto-3')).body;
     const gc = await e.api('caja.norte').post(`${V}/gastos/${g.id}/solicitar-cancelacion`, { motivo: 'x' });
     expect([gc.status, gc.body.estado]).toEqual([201, 'pendiente']);
@@ -386,7 +388,10 @@ describe('aprobación automática del administrador (spec 035)', () => {
       expect((await solicitud(previa)).estado).toBe('pendiente');
       const lista = (await e.api('super.norte').get(`${V}/solicitudes?estado=pendiente`)).body.items.find((x: { id: string }) => x.id === previa);
       expect(lista).toMatchObject({ autorizable: true, autoaprobada: false });
-      const ok = await aprobar('super.norte', previa);
+      // Spec 043: la pendiente de antes no dice cuánto se devuelve: quien aprueba lo decide.
+      expect((await aprobar('super.norte', previa)).body.codigo).toBe('DEVOLUCION_REQUERIDA');
+      expect((await solicitud(previa)).estado).toBe('pendiente');
+      const ok = await aprobar('super.norte', previa, { devolucion: { montoCentavos: 0 } });
       expect([ok.status, ok.body.estado, ok.body.resueltaPor.nombre, ok.body.autoaprobada]).toEqual([200, 'aprobada', 'super.norte', true]);
       expect((await e.api('caja.norte').get(`${V}/tickets/${t.id}`)).body.estado).toBe('anulado');
     } finally {

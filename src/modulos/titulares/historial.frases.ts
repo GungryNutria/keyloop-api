@@ -42,6 +42,7 @@ const pesos = (x: unknown): string => {
   return `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
 };
 
+const FORMA_DEVOLUCION: Record<string, string> = { efectivo: 'en efectivo', transferencia: 'por transferencia' };
 const RECORDATORIO: Record<string, string> = { enviado: ' enviado', fallido: ': no se pudo enviar', incierto: ': sin confirmar' };
 
 export function tipoDeEntidad(entidad: string): TipoMovimiento | null {
@@ -74,8 +75,20 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();
     case 'vehiculo/completar': return `Dato del vehículo completado: ${campos(f.despues)}`;
-    case 'ticket/crear': return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido`;
-    case 'ticket/anular': return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado`;
+    case 'ticket/crear': {
+      const a = objeto(despues.sustituyeA); // spec 040
+      const sustituido = texto(a.folio);
+      const sobrante = objeto(a.sobrante);
+      // Spec 043: lo que usó del anulado y lo que sobró.
+      const uso = typeof a.saldoAplicadoCentavos === 'number' && a.saldoAplicadoCentavos > 0 ? ` y usa ${pesos(a.saldoAplicadoCentavos)} de él` : '';
+      const devuelto = sobrante.metodo ? `; se devolvieron ${pesos(sobrante.montoCentavos)} ${FORMA_DEVOLUCION[texto(sobrante.metodo)] ?? ''}`.trimEnd() : '';
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
+    }
+    case 'ticket/anular': {
+      const d = objeto(despues.devolucion); // spec 043; las de antes no la traen
+      const devuelto = despues.devolucion === undefined ? '' : d.metodo ? `, se devolvieron ${pesos(d.montoCentavos)} ${FORMA_DEVOLUCION[texto(d.metodo)] ?? ''}`.trimEnd() : ', sin devolución';
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado${devuelto}`;
+    }
     case 'documento/adjuntar': return 'Documento adjuntado';
     case 'documento/reemplazar': return 'Documento reemplazado';
     case 'documento/abrir': return 'Documento abierto';

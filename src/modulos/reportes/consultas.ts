@@ -2,13 +2,14 @@ import type { EntityManager } from 'typeorm';
 import type { Fecha } from '../../core/meses';
 import type { MetodoReembolsoReporte } from '../../core/reembolso';
 import type { Metodo } from '../../core/tipos';
+import { CUENTA, ENTRO } from '../cierres/dinero-ticket';
 import type { AjusteCrudo, TicketDelDiaCrudo } from './armar';
 import type { GastoDelDiaDto } from './reportes.dto';
 
 /**
  * Agregados del reporte de cierre (spec 012, D-4): las sumas se hacen en SQL, sin cargar tickets en memoria. Mismo criterio que
- * `cierres/movimientos.ts`: la zona se aplica a los límites (D-T2) para usar `tickets_creado` y `gastos_creado`, un ticket cuenta si
- * está `vigente` y un gasto si está `registrado`. Corren con el `EntityManager` de la petición (contexto RLS); `tz` = `privadas.zona_horaria`.
+ * `cierres/movimientos.ts`: la zona se aplica a los límites (D-T2) para usar `tickets_creado` y `gastos_creado`, un ticket cuenta lo
+ * que entró, vigente o anulado conservando su cobro (`cierres/dinero-ticket.ts`, spec 043), y un gasto si está `registrado`. Corren con el `EntityManager` de la petición (contexto RLS); `tz` = `privadas.zona_horaria`.
  */
 
 /** `creado_en` dentro de los días locales `$2`..`$3` (inclusive) en la zona `$4`. */
@@ -24,11 +25,11 @@ export async function datosDesde(m: EntityManager, privadaId: string, tz: string
   return fila.desde;
 }
 
-/** Tickets vigentes por día local y método entre `desde` y `hasta` (una consulta da DÍA, MTD, YTD y la recaudación diaria). */
+/** Lo que entró por día local y método entre `desde` y `hasta` (una consulta da DÍA, MTD, YTD y la recaudación diaria); `tickets`: los que cobraron algo. */
 export async function ingresosPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
   const filas: { fecha: string; metodo: Metodo; centavos: string; tickets: number }[] = await m.query(
-    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, sum(total_centavos)::text AS centavos, count(*)::int AS tickets
-     FROM tickets WHERE privada_id = $1 AND estado = 'vigente' AND ${ENTRE_DIAS}
+    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, sum(${ENTRO()})::text AS centavos, (count(*) FILTER (WHERE ${ENTRO()} > 0))::int AS tickets
+     FROM tickets WHERE privada_id = $1 AND ${CUENTA()} AND ${ENTRE_DIAS}
      GROUP BY 1, 2 ORDER BY 1, 2`,
     [privadaId, desde, hasta, tz],
   );
@@ -54,12 +55,16 @@ export async function gastosPorDia(m: EntityManager, privadaId: string, tz: stri
  * Spec 025, T-3: la devolución por suspensión de un cargo SPEI (`forma = 'manual'`) también es `en_linea` (sale de la cuenta de
  * InnovAccess, no de la caja; M2 del review) el día en que la oficina la registró (`hecha_en`); tampoco resta del efectivo en caja. La
  * devolución manual de un pago SPEI que no se aplicó no está aquí: ese dinero nunca fue ingreso (sin ticket, o con el ticket ya anulado).
+ * Spec 043: más lo devuelto por tickets anulados (al anular o el sobrante), el día en que se entregó.
  */
 export async function reembolsosPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
   const filas: { fecha: string; metodo: MetodoReembolsoReporte; centavos: string }[] = await m.query(
     `SELECT fecha, metodo, sum(centavos)::text AS centavos FROM (
        SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, monto_centavos AS centavos
          FROM reembolsos WHERE privada_id = $1 AND ${ENTRE_DIAS}
+       UNION ALL
+       SELECT ((creado_en AT TIME ZONE $4)::date)::text, metodo, monto_centavos
+         FROM devoluciones_ticket WHERE privada_id = $1 AND ${ENTRE_DIAS}
        UNION ALL
        SELECT ((hecha_en AT TIME ZONE $4)::date)::text, 'en_linea', monto_centavos
          FROM pagos_en_linea_devoluciones WHERE privada_id = $1 AND estado = 'hecha' AND ${entreDias('hecha_en')}
@@ -85,7 +90,7 @@ export async function cargoServicioPorDia(m: EntityManager, privadaId: string, t
 }
 
 /**
- * Spec 037 (R-3): los tickets vigentes del día local con su titular y los meses y conceptos de sus renglones, por folio. Es la ÚNICA
+ * Spec 037 (R-3): los tickets que cuentan en el día local (spec 043: también los anulados que conservan su cobro) con su titular y los meses y conceptos de sus renglones, por folio. Es la ÚNICA
  * lectura del día para Ingresos, tabla por hora y clientes (antes `productividadDelDia` leía dos veces): cuadran entre sí aunque entre un
  * cobro mientras se arma el reporte. El importe sale del ticket, nunca de sumar renglones (descuento, ajuste e IVA viven en el ticket).
  * `ticket_renglones` se lee por `privada_id` + `ticket_id`: lo cubre el índice `renglones_ticket` (migración 1797278800000). Sin él el plan
@@ -93,23 +98,25 @@ export async function cargoServicioPorDia(m: EntityManager, privadaId: string, t
  */
 export async function ticketsDelDia(m: EntityManager, privadaId: string, tz: string, dia: Fecha): Promise<TicketDelDiaCrudo[]> {
   const filas: {
-    folio: string; hora: string; titular_id: string; titular: string | null; metodo: Metodo; total: string;
+    folio: string; hora: string; titular_id: string; titular: string | null; metodo: Metodo; entro: string; total: string; saldo: string; sustituye: string | null; anulado: boolean;
     rangos: { desde: string; hasta: string }[]; conceptos: TicketDelDiaCrudo['conceptos'];
   }[] = await m.query(
-    `WITH t AS (SELECT id, folio, creado_en, titular_id, metodo, total_centavos FROM tickets
-                WHERE privada_id = $1 AND estado = 'vigente' AND ${ENTRE_DIAS})
-     SELECT t.folio, to_char(t.creado_en AT TIME ZONE $4, 'HH24:MI') AS hora, t.titular_id, ti.nombre AS titular, t.metodo, t.total_centavos::text AS total,
+    `WITH t AS (SELECT id, folio, creado_en, titular_id, metodo, total_centavos, saldo_aplicado_centavos, ${ENTRO()} AS entro, estado = 'anulado' AS anulado,
+                       CASE WHEN saldo_aplicado_centavos > 0 THEN (SELECT k.folio FROM tickets k WHERE k.privada_id = $1 AND k.id = tickets.sustituye_ticket_id) END AS sustituye
+                FROM tickets WHERE privada_id = $1 AND ${CUENTA()} AND ${ENTRE_DIAS})
+     SELECT t.folio, to_char(t.creado_en AT TIME ZONE $4, 'HH24:MI') AS hora, t.titular_id, ti.nombre AS titular, t.metodo, t.entro::text AS entro, t.total_centavos::text AS total, t.saldo_aplicado_centavos::text AS saldo, t.sustituye, t.anulado,
             coalesce(jsonb_agg(DISTINCT jsonb_build_object('desde', to_char(r.desde_mes, 'YYYY-MM'), 'hasta', to_char(r.hasta_mes, 'YYYY-MM')))
                        FILTER (WHERE r.desde_mes IS NOT NULL AND r.hasta_mes IS NOT NULL), '[]'::jsonb) AS rangos,
             coalesce(array_agg(DISTINCT r.tipo) FILTER (WHERE r.tipo IN ('nuevo_tag', 'porta_tag', 'reposicion')), '{}') AS conceptos
      FROM t LEFT JOIN titulares ti ON ti.id = t.titular_id
           LEFT JOIN ticket_renglones r ON r.privada_id = $1 AND r.ticket_id = t.id
-     GROUP BY t.id, t.folio, t.creado_en, t.titular_id, ti.nombre, t.metodo, t.total_centavos
+     GROUP BY t.id, t.folio, t.creado_en, t.titular_id, ti.nombre, t.metodo, t.total_centavos, t.saldo_aplicado_centavos, t.entro, t.sustituye, t.anulado
      ORDER BY t.folio`,
     [privadaId, dia, dia, tz],
   );
   return filas.map((f) => ({
-    folio: Number(f.folio), hora: f.hora, titularId: f.titular_id, titularNombre: f.titular ?? '', rangos: f.rangos, conceptos: f.conceptos, metodo: f.metodo, totalCentavos: Number(f.total),
+    folio: Number(f.folio), hora: f.hora, titularId: f.titular_id, titularNombre: f.titular ?? '', rangos: f.rangos, conceptos: f.conceptos, metodo: f.metodo, totalCentavos: Number(f.entro),
+    ticketCentavos: Number(f.total), saldoAplicadoCentavos: Number(f.saldo), sustituyeFolio: f.sustituye === null ? null : Number(f.sustituye), anulado: f.anulado,
   }));
 }
 
@@ -120,7 +127,8 @@ interface FilaAjuste { instante: string; fecha_ajuste: string; hora_ajuste: stri
 
 /**
  * Spec 037 (R-5, T-0 §3): ajustes y cancelaciones entre `mtdDesde` y `dia`. Entra el que se hizo en ese rango o el que es sobre una
- * operación de ese rango (el reporte de un día pasado explica lo que se anuló después). Tres fuentes: tickets anulados (total → 0),
+ * operación de ese rango (el reporte de un día pasado explica lo que se anuló después). Tres fuentes: tickets anulados (total → 0, o
+ * → lo que no se devolvió al anular si conserva su cobro, spec 043),
  * gastos cancelados (monto → 0) y ajustes del saldo a continuar de un corte (de la bitácora: `cierres_caja` solo guarda el último).
  * NO entran los reembolsos por suspensión ni las devoluciones en línea (ya están en «Reembolsos del día» y en la fila de Resultados).
  */
@@ -129,7 +137,8 @@ export async function ajustesDelMes(m: EntityManager, privadaId: string, tz: str
   const ajusteTicket = 'coalesce(anulado_en, actualizado_en)';
   const tickets: FilaAjuste[] = await m.query(
     `SELECT folio::text AS folio, ((creado_en AT TIME ZONE $4)::date)::text AS fecha_operacion, ${instante(ajusteTicket)},
-            total_centavos::text AS anterior, '0' AS nuevo, anulado_motivo AS motivo
+            total_centavos::text AS anterior, anulado_motivo AS motivo,
+            (CASE WHEN conserva_cobro THEN total_centavos - coalesce((SELECT d.monto_centavos FROM devoluciones_ticket d WHERE d.ticket_id = tickets.id AND d.tipo = 'anulacion'), 0) ELSE 0 END)::text AS nuevo
      FROM tickets WHERE privada_id = $1 AND estado = 'anulado' AND (${entreDias('creado_en')} OR ${entreDias(ajusteTicket)})`,
     params,
   );

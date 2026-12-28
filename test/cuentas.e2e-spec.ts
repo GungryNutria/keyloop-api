@@ -18,7 +18,7 @@ describe('cuadre de cuentas (AC-33, RNF-7)', () => {
     return r.body as { id: string; folio: number };
   };
   const anular = async (id: string) => {
-    const s = await e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'cuadre' });
+    const s = await e.api('caja.norte').post(`${V}/tickets/${id}/solicitar-anulacion`, { motivo: 'cuadre', devolucion: { montoCentavos: 0 } });
     expect((await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {})).status).toBe(200);
   };
 

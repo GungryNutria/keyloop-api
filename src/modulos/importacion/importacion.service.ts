@@ -214,7 +214,7 @@ export class ImportacionService {
       this.m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' } }), // las calles en baja no se reutilizan (spec 004, R-1)
       this.m.find(Unidad, { where: { privadaId: this.privadaId } }),
       this.m.find(Titular, { where: { privadaId: this.privadaId } }),
-      this.m.find(Tag, { where: { privadaId: this.privadaId } }),
+      this.m.find(Tag, { where: { privadaId: this.privadaId, asignacionActual: true } }), // spec 041: un número, su asignación actual
       this.m.find(Vehiculo, { where: { privadaId: this.privadaId }, order: { creadoEn: 'ASC', id: 'ASC' } }),
       this.m.query(
         `SELECT DISTINCT r.tag_id AS id FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id
@@ -503,7 +503,7 @@ export class ImportacionService {
         const filas: { numero: string; mes: string; meses: number }[] = numeros.length
           ? await this.m.query(
             `SELECT g.numero, to_char(h.mes, 'YYYY-MM') AS mes, h.meses_pagados AS meses FROM historial_pagos_importado h JOIN tags g ON g.id = h.tag_id
-             WHERE h.privada_id = $1 AND g.privada_id = $1 AND g.numero = ANY ($2) AND h.mes BETWEEN $3 AND $4 AND h.meses_pagados > 0`,
+             WHERE h.privada_id = $1 AND g.privada_id = $1 AND g.numero = ANY ($2) AND g.asignacion_actual AND h.mes BETWEEN $3 AND $4 AND h.meses_pagados > 0`,
             [this.privadaId, numeros, `${rango.desde}-01`, `${rango.hasta}-01`],
           )
           : [];
@@ -563,10 +563,10 @@ export class ImportacionService {
     const crear = <T extends object>(clase: new () => T, valores: object[], actualizar: string[], conflicto: string[], indexPredicate?: string) =>
       this.m.createQueryBuilder().insert().into(clase).values(valores as never[]).orUpdate(actualizar, conflicto, { indexPredicate }).execute();
     /** INSERT ... ON CONFLICT con expresiones en el SET (COALESCE: un vacío del archivo no borra lo que ya hay). */
-    const upsert = async (tabla: string, columnas: string[], filas: unknown[][], conflicto: string, cambios: string[]) => {
+    const upsert = async (tabla: string, columnas: string[], filas: unknown[][], conflicto: string, cambios: string[], predicado?: string) => {
       const params: unknown[] = [];
       const valores = filas.map((fila) => `(${fila.map((x) => { params.push(x); return `$${params.length}`; }).join(', ')})`).join(', ');
-      await this.m.query(`INSERT INTO ${tabla} (${columnas.join(', ')}) VALUES ${valores} ON CONFLICT (${conflicto}) DO UPDATE SET ${cambios.join(', ')}`, params);
+      await this.m.query(`INSERT INTO ${tabla} (${columnas.join(', ')}) VALUES ${valores} ON CONFLICT (${conflicto})${predicado ? ` WHERE ${predicado}` : ''} DO UPDATE SET ${cambios.join(', ')}`, params);
     };
 
     // 1. Calles
@@ -636,7 +636,7 @@ export class ImportacionService {
     // Un TAG que la vista previa daba por actualizado y se cobró desde entonces queda conservado: la confirmación lo cuenta como tal.
     const aActualizar = plan.tags.filter((t) => t.accion === 'actualizada');
     const cobrados: { numero: string; pagado_hasta: string | null; estado_admin: string }[] = aActualizar.length
-      ? await this.m.query(`SELECT numero, pagado_hasta::text AS pagado_hasta, estado_admin FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND ${CON_COBROS}`, [this.privadaId, aActualizar.map((t) => t.numero)])
+      ? await this.m.query(`SELECT numero, pagado_hasta::text AS pagado_hasta, estado_admin FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual AND ${CON_COBROS}`, [this.privadaId, aActualizar.map((t) => t.numero)])
       : [];
     const porNumero = new Map(aActualizar.map((t) => [t.numero, t]));
     const conservadosAhora = new Set(cobrados.filter((c) => {
@@ -660,10 +660,11 @@ export class ImportacionService {
           `motivo_estado = CASE WHEN ${CON_COBROS} THEN tags.motivo_estado WHEN EXCLUDED.estado_admin = tags.estado_admin THEN COALESCE(tags.motivo_estado, EXCLUDED.motivo_estado) ELSE EXCLUDED.motivo_estado END`,
           'estatus_excel = EXCLUDED.estatus_excel', 'vehiculo_id = COALESCE(tags.vehiculo_id, EXCLUDED.vehiculo_id)',
         ],
+        'asignacion_actual', // `tags_numero_uq` es parcial (spec 041)
       ),
     );
     for (const t of plan.tags.filter((x) => x.accion === 'conservado')) {
-      await this.m.query('UPDATE tags SET estatus_excel = $1, vehiculo_id = COALESCE(vehiculo_id, $2) WHERE privada_id = $3 AND numero = $4', [t.estatus, vehiculoDe(t, idsTitular.get(t.titular) as string), this.privadaId, t.numero]);
+      await this.m.query('UPDATE tags SET estatus_excel = $1, vehiculo_id = COALESCE(vehiculo_id, $2) WHERE privada_id = $3 AND numero = $4 AND asignacion_actual', [t.estatus, vehiculoDe(t, idsTitular.get(t.titular) as string), this.privadaId, t.numero]);
     }
 
     const marcados = await this.marcarSinCobro(conCobroAntes);
@@ -691,7 +692,7 @@ export class ImportacionService {
   private async bloquearConCobro(numeros: string[], tipos: Set<string>): Promise<Map<string, string | null>> {
     const filas: { id: string; pagado: string | null }[] = await this.m.query(
       `SELECT g.id, to_char(g.pagado_hasta, 'YYYY-MM') AS pagado FROM tags g JOIN titulares ti ON ti.id = g.titular_id
-       WHERE g.privada_id = $1 AND g.numero = ANY ($2) AND ti.tipo = ANY ($3) AND NOT g.sin_cobro ORDER BY g.id FOR UPDATE OF g`,
+       WHERE g.privada_id = $1 AND g.numero = ANY ($2) AND g.asignacion_actual AND ti.tipo = ANY ($3) AND NOT g.sin_cobro ORDER BY g.id FOR UPDATE OF g`,
       [this.privadaId, numeros, [...tipos]],
     );
     return new Map(filas.map((f) => [f.id, f.pagado]));
@@ -733,7 +734,7 @@ export class ImportacionService {
     const { arranque } = await arranquePrivada(this.m, this.privadaId);
     const hasta = arranque !== null && compararMeses(ph.hasta, sumarMeses(arranque, -1)) > 0 ? sumarMeses(arranque, -1) : ph.hasta;
     const ids = new Map<string, string>(
-      ((await this.m.query('SELECT id, numero FROM tags WHERE privada_id = $1 AND numero = ANY ($2)', [this.privadaId, ph.numeros])) as { id: string; numero: string }[]).map((t) => [t.numero, t.id]),
+      ((await this.m.query('SELECT id, numero FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual', [this.privadaId, ph.numeros])) as { id: string; numero: string }[]).map((t) => [t.numero, t.id]),
     );
     const resultado: HistorialConfirmado = { arranque, desde: ph.desde, hasta, nuevas: 0, actualizadas: 0, aCero: 0, omitidas: { ...omitidas }, tagsSinAlta: ph.numeros.filter((n) => !ids.has(n)).length };
     const escribir: { tagId: string; mes: string; meses: number }[] = [];

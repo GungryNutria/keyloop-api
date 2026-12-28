@@ -31,11 +31,12 @@ export const NOTA_HORAS =
 export const NOTA_GRAFICA_RECAUDACION = 'Arriba de cada columna, el total del día; abajo, su % del total del mes. Los montos por forma de pago están en la tabla siguiente.';
 export const NOTA_GRAFICA_GASTO = 'Porcentaje de cada día sobre el gasto del mes. Los montos están en la tabla.';
 export const NOTA_GASTO_DIARIO = 'No incluye los gastos cancelados.';
-export const NOTA_INGRESOS = 'Los tickets anulados no salen aquí; están en Ajustes y cancelaciones.';
+export const NOTA_INGRESOS = 'Cada ticket cuenta lo que entró ese día. Lo que venía de un ticket anulado no se suma otra vez.';
 /** Misma frase que la pantalla: el cargo por servicio en línea no está en el total del día. */
 export const notaCargoServicio = (monto: string): string => `Aparte se cobraron ${monto} de cargo por servicio en línea; no es ingreso de la privada.`;
 export const NOTA_REEMBOLSOS = 'Solo el efectivo resta del esperado en caja. La devolución a la tarjeta no sale aquí.';
-export const NOTA_AJUSTES = 'Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Los reembolsos van en Reembolsos del día.';
+export const NOTA_AJUSTES = 'Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Las devoluciones van en Devoluciones del día.';
+export const NOTA_RETENIDO = 'No se suma aquí. Este dinero ya se contó en el corte del día en que se cobró el ticket.';
 export const SIN_TICKETS = 'Sin tickets este día.';
 export const SIN_COBROS_MES = 'Sin cobros en el mes.';
 export const SIN_GASTOS_MES = 'Sin gastos en el mes.';
@@ -159,6 +160,8 @@ export interface ReporteImprimible {
   ingresos: { filas: string[][]; total: string[]; nota: string };
   /** Spec 037 (R-6): reembolsos del día; sin filas el bloque no sale. */
   reembolsos: string[][];
+  /** Spec 043: dinero que se quedó de tickets anulados; sin filas el bloque no sale. */
+  retenido: string[][];
   /** Spec 037 (R-5): ajustes y cancelaciones del mes. */
   ajustes: { titulo: string; filas: string[][] };
 }
@@ -172,6 +175,11 @@ const CONCEPTO: Record<TicketDelDiaDto['conceptos'][number], string> = { nuevo_t
 export function textoMeses(t: Pick<TicketDelDiaDto, 'periodos' | 'conceptos'>): string {
   const partes = [t.periodos.map((p) => rangoMeses(p.desde, p.hasta)).join(', '), ...t.conceptos.map((c) => CONCEPTO[c])].filter((x) => x !== '');
   return partes.length === 0 ? RAYA : partes.join(' · ');
+}
+
+/** Spec 043: lo que explica el importe de un ticket: «· Anulado» y «· de $600.00; $500.00 venían del ticket 120». */
+export function notaDeTicket(t: Pick<TicketDelDiaDto, 'anulado' | 'saldoAplicadoCentavos' | 'ticketCentavos' | 'sustituyeFolio'>): string {
+  return `${t.anulado ? ' · Anulado' : ''}${t.saldoAplicadoCentavos > 0 ? ` · de ${dinero(t.ticketCentavos)}; ${dinero(t.saldoAplicadoCentavos)} venían del ticket ${t.sustituyeFolio}` : ''}`;
 }
 
 const OPERACION: Record<AjusteReporteDto['tipo'], { operacion: (folio: number | null) => string; tipo: string }> = {
@@ -286,7 +294,7 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
             { etiqueta: 'Saldo inicial', valor: dinero(caja.saldoInicialCentavos) },
             { etiqueta: '+ Efectivo cobrado', valor: dinero(caja.efectivoCobradoCentavos) },
             { etiqueta: '– Gastos en efectivo', valor: dinero(caja.gastosEfectivoCentavos) },
-            ...(caja.reembolsosEfectivoCentavos ? [{ etiqueta: '– Reembolsos en efectivo', valor: dinero(caja.reembolsosEfectivoCentavos) }] : []),
+            ...(caja.reembolsosEfectivoCentavos ? [{ etiqueta: '– Devoluciones en efectivo', valor: dinero(caja.reembolsosEfectivoCentavos) }] : []),
             { etiqueta: '– Retiro al banco', valor: dinero(caja.retiroBancoCentavos) },
             ...(caja.ajusteSaldoCentavos !== 0 ? [{ etiqueta: '± Ajuste de saldo', valor: dineroConSigno(caja.ajusteSaldoCentavos) }] : []),
             { etiqueta: 'Saldo a continuar', valor: dinero(caja.saldoAContinuarCentavos), total: true },
@@ -371,17 +379,21 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
       total: dinero(r.gastosDelDia.totalCentavos),
     },
     ingresos: {
-      filas: r.ingresosDelDia.tickets.map((t) => [String(t.folio), t.hora, t.titularNombre || RAYA, textoMeses(t), ETIQUETA_METODO[t.metodo], dinero(t.totalCentavos)]),
+      filas: r.ingresosDelDia.tickets.map((t) => [String(t.folio), t.hora, t.titularNombre || RAYA, `${textoMeses(t)}${notaDeTicket(t)}`, ETIQUETA_METODO[t.metodo], dinero(t.totalCentavos)]),
       total: [`Total del día · ${r.ingresosDelDia.tickets.length} ${r.ingresosDelDia.tickets.length === 1 ? 'ticket' : 'tickets'}`, dinero(r.ingresosDelDia.totalCentavos)],
       nota: (r.resultados.dia.cargoServicio?.centavos ?? 0) > 0 ? `${NOTA_INGRESOS} ${notaCargoServicio(dinero(r.resultados.dia.cargoServicio?.centavos ?? 0))}` : NOTA_INGRESOS,
     },
     reembolsos: r.reembolsosDelDia.map((x) => [
       x.hora,
       x.titularNombre ? `${x.concepto} · ${x.titularNombre}` : x.concepto,
-      x.autorizoPor.nombre,
+      x.tipo === 'sobrante' ? `Entregó ${x.autorizoPor.nombre}` : x.autorizoPor.nombre,
       x.ticketFolios.join(', '),
       ETIQUETA_METODO[x.metodo],
       dinero(x.montoCentavos),
+    ]),
+    retenido: r.dineroRetenido.map((x) => [
+      String(x.folio), `${dinero(x.cobradoCentavos)} · ${fechaCorta(x.cobradoEl)}`, dinero(x.devueltoCentavos), dinero(x.quedoCentavos),
+      x.destino === 'usado' ? `Se usaron en el ticket ${x.folioNuevo}` : `Se perdieron el ${fechaCorta(r.fecha)}: nadie los usó`,
     ]),
     ajustes: {
       titulo: `Ajustes y cancelaciones del mes · ${mesCorto(mes)}`,

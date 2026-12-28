@@ -1,6 +1,21 @@
 import { Client } from 'pg';
 import { escenarioHttp, conDesde } from './arnes';
 
+/** Una anulación pendiente (sin devolución) de caja.norte, insertada por la base, sobre un ticket que ya tiene otro posterior. */
+async function pendientePrevia(e: Awaited<ReturnType<typeof escenarioHttp>>, ticketId: string): Promise<string> {
+  const db = new Client({ connectionString: e.base.urlAdmin });
+  await db.connect();
+  try {
+    return (await db.query(
+      `INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, ticket_id, motivo, solicitada_por, registro_dinero_por, devolucion_centavos)
+       SELECT empresa_id, privada_id, 'anulacion', 'pendiente', id, 'error de captura', $2, cajero_id, 0 FROM tickets WHERE id = $1 RETURNING id`,
+      [ticketId, e.ids.usuarios['caja.norte']],
+    )).rows[0].id as string;
+  } finally {
+    await db.end();
+  }
+}
+
 describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-72, REQ-86)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   const V = '/api/v1';
@@ -17,7 +32,7 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
     return r.body as { id: string; folio: number };
   };
   const maria = () => ({ titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000001'), esquema: 'mensual', meses: 1 }, { tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] });
-  const solicitar = (u: string, ticket: string, motivo?: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo });
+  const solicitar = (u: string, ticket: string, motivo?: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo, devolucion: { montoCentavos: 0 } });
   const aprobar = (u: string, id: string) => e.api(u).post(`${V}/solicitudes/${id}/aprobar`, {});
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
 
@@ -65,10 +80,10 @@ describe('anulación con dos personas (AC-16, AC-54, AC-71, AC-72, AC-106, REQ-7
   it('AC-54: no se anula el primer ticket mientras el segundo (meses posteriores) siga vigente', async () => {
     // 10000002 pagado hasta sep 2026: el primer ticket cubre oct a dic y el segundo, ene 2027
     const uno = await cobrar('caja.norte', { titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000002'), esquema: 'mensual', meses: 3 }] }, 27000);
-    const pendiente = await solicitar('caja.norte', uno.id, 'error de captura');
-    expect(pendiente.status).toBe(201);
     const dos = await cobrar('caja.norte', { titularId: e.ids.titulares.maria, renglones: [{ tagId: tag('10000002'), esquema: 'mensual', meses: 1 }] }, 9000);
 
+    // Spec 043: con la anulación pendiente la caja ya no cobra ese TAG; un ticket posterior solo llega por un pago en línea ya abierto o de antes.
+    const pendiente = { body: { solicitudId: await pendientePrevia(e, uno.id) } };
     const rechazada = await solicitar('caja.norte', uno.id, 'otro intento');
     expect([rechazada.status, rechazada.body.codigo]).toEqual([409, 'SOLICITUD_PENDIENTE']);
     const bloqueada = await aprobar('super.norte', pendiente.body.solicitudId);
@@ -166,7 +181,7 @@ describe('anulación de un ticket con reposición o TAG nuevo (003, AC-27, REQ-2
   };
   const reponer = (titularId: string, anterior: string, nuevo: string, extra: object = {}, total = 15000) =>
     cobrar('caja.norte', { titularId, renglones: [], extras: { reposicion: [{ tagAnteriorId: anterior, numeroNuevo: nuevo }] }, ...extra }, total);
-  const solicitar = (ticket: string) => e.api('caja.norte').post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error' });
+  const solicitar = (ticket: string) => e.api('caja.norte').post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error', devolucion: { montoCentavos: 0 } });
   const aprobar = (id: string) => e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
   const por = (f: { tags: { numero: string }[] }, numero: string) => f.tags.find((t) => t.numero === numero) as Record<string, unknown>;
@@ -300,7 +315,7 @@ describe('anular el pago de un TAG que después se repuso (spec 038 D)', () => {
   };
   const pagar = (titularId: string, tagId: string, meses = 1) => cobrar({ titularId, renglones: [{ tagId, esquema: 'mensual', meses }] });
   const reponer = (titularId: string, anteriorId: string, nuevo: string) => cobrar({ titularId, renglones: [], extras: { reposicion: [{ tagAnteriorId: anteriorId, numeroNuevo: nuevo }] } });
-  const solicitar = (u: string, ticket: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error' });
+  const solicitar = (u: string, ticket: string) => e.api(u).post(`${V}/tickets/${ticket}/solicitar-anulacion`, { motivo: 'cobro por error', devolucion: { montoCentavos: 0 } });
   const aprobar = (id: string) => e.api('super.norte').post(`${V}/solicitudes/${id}/aprobar`, {});
   const tags = async (titular: string) => ((await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body.tags as { numero: string; estadoAdmin: string; pagadoHasta: string | null }[])
     .map((t) => [t.numero, t.estadoAdmin, t.pagadoHasta]).sort();
@@ -364,9 +379,8 @@ describe('anular el pago de un TAG que después se repuso (spec 038 D)', () => {
     // Una pendiente que se pidió antes de la reposición: aprobarla después da el mismo 409 y sigue pendiente.
     const jardines = e.ids.titulares.jardines;
     const pago2 = await pagar(jardines, tag('10000010'));
-    const s = await solicitar('caja.norte', pago2.id);
-    expect([s.status, s.body.estado]).toEqual([201, 'pendiente']);
     const repo2 = await reponer(jardines, tag('10000010'), '10000795');
+    const s = { body: { solicitudId: await pendientePrevia(e, pago2.id) } }; // spec 043: la caja ya no repone un TAG con la anulación pendiente
     const a = await aprobar(s.body.solicitudId);
     expect([a.status, a.body.codigo, a.body.mensaje]).toEqual([409, 'ANULAR_POSTERIOR_PRIMERO', mensaje(repo2.folio, '10000010')]);
     expect((await pendientes()).find((x) => x.id === s.body.solicitudId)?.estado).toBe('pendiente');

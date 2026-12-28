@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { In } from 'typeorm';
+import { Brackets, In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
@@ -11,13 +11,18 @@ import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { CUENTA, ENTRO, entroDe } from '../cierres/dinero-ticket';
 import { vistaTagsCubiertos } from '../unidades/casa';
-import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto } from './cobro.dto';
+import { type DevolucionHecha, devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir, saldoDe } from './anulado';
+import { tagsReutilizables } from './tags-reutilizables';
+import type { ConsultaTicketsDto, ReanudaDto, PaginaTicketsDto, RenglonVistaDto, TagCreadoDto, TagResultadoDto, TicketDetalleDto, TicketCreadoDto, TicketLigadoDto, PlazoDto, AnulacionPendienteDto, DevolucionTicketDto } from './cobro.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const ORDEN_EXTRA = ['nuevo_tag', 'reposicion', 'porta_tag'];
 /** Lo que la lista muestra en la columna del cajero de un ticket cobrado en línea (spec 020 F2). */
 export const CAJERO_EN_LINEA = 'En línea';
+const devolucionDto = (d: DevolucionHecha | undefined): DevolucionTicketDto | null => (d ? { montoCentavos: d.montoCentavos, metodo: d.metodo, en: d.en.toISOString() } : null);
+const plazoDto = (p: Plazo): PlazoDto => ({ hasta: p.hasta?.toISOString() ?? null, vencido: p.vencido });
 
 /** Quién cobró: un usuario del panel (`cajero_id`) o el sistema (`autor_sistema`, la pasarela de pago en línea; spec 020 F2). */
 export const autorTicket = (t: Pick<Ticket, 'autorSistema'>): 'usuario' | 'sistema' => (t.autorSistema ? 'sistema' : 'usuario');
@@ -34,13 +39,28 @@ export class TicketsService {
     return this.contexto.manager();
   }
 
+  /**
+   * Un cajero abre sus propios tickets y, de otro cajero, solo el anulado que todavía se puede cobrar de nuevo (spec 043: el cliente puede volver en
+   * otro turno): en plazo y sin sustituto. Supervisor y administrador, los de la privada. Sin sesión (contexto de sistema) no se limita.
+   */
+  private async puedeVer(t: Ticket): Promise<boolean> {
+    const s = this.contexto.sesionOpcional();
+    if (s?.rol !== 'cajero' || t.cajeroId === s.usuarioId) return true;
+    if (t.estado !== 'anulado' || (await plazoParaSustituir(this.m, t)).vencido) return false;
+    return !(await this.m.existsBy(Ticket, { sustituyeTicketId: t.id, privadaId: t.privadaId }));
+  }
+
+  /** Spec 040: el otro ticket de una sustitución, como lo ve quien consulta (folio y estado siempre; abrirlo, según `puedeVer`). */
+  async ligado(t: Ticket): Promise<TicketLigadoDto> {
+    return { id: t.id, folio: t.folio as number, estado: t.estado, puedeVerlo: await this.puedeVer(t) };
+  }
+
   async detalle(id: string): Promise<TicketDetalleDto> {
     const t = await this.m.findOneBy(Ticket, { id, privadaId: this.contexto.privadaActiva() });
     if (!t) throw NO_ENCONTRADO();
-    // Un cajero ve sus propios tickets (matriz: "Reportes: solo su turno"); S y A, los de la privada. En el contexto de sistema (spec 020)
+    // En el contexto de sistema (spec 020)
     // no hay sesión: el residente ya verificó con su RLS que el ticket es suyo.
-    const s = this.contexto.sesionOpcional();
-    if (s?.rol === 'cajero' && t.cajeroId !== s.usuarioId) throw NO_ENCONTRADO();
+    if (!(await this.puedeVer(t))) throw NO_ENCONTRADO();
     // Spec 020 F2: un ticket cobrado en línea no tiene cajero (`autor_sistema = 'pasarela'`).
     const [titular, cajero, renglones] = await Promise.all([
       this.m.findOneByOrFail(Titular, { id: t.titularId }),
@@ -83,6 +103,16 @@ export class TicketsService {
       importeCentavos: r.importeCentavos,
       ...(r.tipo === 'cuota_unidad' && casa ? { unidadId: casa.id, unidadClave: casa.clave, pagadoHastaAnterior: r.pagadoHastaAnterior ? normalizarMes(r.pagadoHastaAnterior) : null } : {}),
     }));
+
+    const sustituido = t.sustituyeTicketId ? await this.m.findOneByOrFail(Ticket, { id: t.sustituyeTicketId, privadaId: t.privadaId }) : null;
+    const sustituto = t.estado === 'anulado' ? await this.m.findOneBy(Ticket, { sustituyeTicketId: t.id, privadaId: t.privadaId }) : null;
+    const devoluciones = t.conservaCobro ? await devolucionesDe(this.m, t.id) : [];
+    const devuelta = devoluciones.find((d) => d.tipo === 'anulacion');
+    const plazoNuevo = t.estado === 'anulado' ? await plazoParaSustituir(this.m, t) : null;
+    // Spec 043: lo que sobró del saldo del anulado al que sustituye este ticket, devuelto al cobrarlo.
+    const sobrante = sustituido?.conservaCobro ? (await devolucionesDe(this.m, sustituido.id)).find((d) => d.tipo === 'sobrante') : undefined;
+    // Los plazos y la anulación pendiente son de la caja; el PDF del residente (contexto de sistema) no los usa.
+    const enPanel = this.contexto.sesionOpcional() !== undefined;
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
@@ -130,6 +160,24 @@ export class TicketsService {
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
+      sustituyeA: sustituido ? await this.ligado(sustituido) : null,
+      sustituidoPor: sustituto ? await this.ligado(sustituto) : null,
+      devolucion: devolucionDto(devuelta),
+      saldoSinDevolver: t.conservaCobro && plazoNuevo?.hasta
+        ? { centavos: saldoDe(t, devoluciones), venceEn: plazoNuevo.hasta.toISOString(), estado: sustituto ? 'usado' : plazoNuevo.vencido ? 'perdido' : 'disponible' }
+        : null,
+      devolucionSobrante: devolucionDto(sobrante),
+      saldoAplicadoCentavos: t.saldoAplicadoCentavos,
+      ...(sustituido
+        ? {
+            saldoAFavorCentavos: t.saldoAplicadoCentavos + (sobrante?.montoCentavos ?? 0), porCobrarCentavos: t.totalCentavos - t.saldoAplicadoCentavos,
+            porDevolverCentavos: sobrante?.montoCentavos ?? 0,
+          }
+        : {}),
+      plazoAnular: enPanel && t.estado === 'vigente' ? plazoDto(await plazoParaAnular(this.m, t)) : null,
+      plazoCobrarDeNuevo: plazoNuevo && !sustituto ? plazoDto(plazoNuevo) : null,
+      anulacionPendiente: enPanel && t.estado === 'vigente' ? await this.anulacionPendiente(t.id) : null,
+      tagsReutilizables: t.estado === 'anulado' && !sustituto ? await tagsReutilizables(this.m, t.privadaId, t.id, t.titularId) : [],
       cargoServicioCentavos: t.cargoServicioCentavos,
       // Spec 006: los TAGs con descuento siempre tienen renglón en el ticket, así que su número ya está leído.
       descuento: t.descuentoDetalle
@@ -161,6 +209,17 @@ export class TicketsService {
       ivaBp: t.ivaBp,
       ivaCentavos: t.ivaCentavos,
       totalCentavos: t.totalCentavos,
+    };
+  }
+
+  /** Spec 043: la anulación por autorizar del ticket, con quién la pidió y lo que pidió devolver. */
+  private async anulacionPendiente(ticketId: string): Promise<AnulacionPendienteDto | null> {
+    const s = await this.m.findOneBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' });
+    if (!s) return null;
+    const quien = await this.m.findOneBy(Usuario, { id: s.solicitadaPor });
+    return {
+      solicitudId: s.id, solicitadaPor: { id: s.solicitadaPor, nombre: quien?.nombre ?? '' }, motivo: s.motivo, en: s.creadoEn.toISOString(),
+      devolucion: s.devolucionCentavos === null ? null : { montoCentavos: s.devolucionCentavos, metodo: s.devolucionMetodo },
     };
   }
 
@@ -200,13 +259,19 @@ export class TicketsService {
     if (s.rol === 'cajero') filtros.andWhere('t.cajeroId = :yo', { yo: s.usuarioId });
     else if (q.cajeroId) filtros.andWhere('t.cajeroId = :cajero', { cajero: q.cajeroId });
     if (q.estado) filtros.andWhere('t.estado = :estado', { estado: q.estado });
-    if (q.desde) filtros.andWhere('t.creadoEn >= :desde', { desde: q.desde });
-    if (q.hasta) filtros.andWhere("t.creadoEn < (:hasta::date + interval '1 day')", { hasta: q.hasta });
-
-    const [filas, cantidad] = await filtros.clone().orderBy('t.creadoEn', 'DESC').addOrderBy('t.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getManyAndCount();
-    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().andWhere("t.estado = 'vigente'").select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect('coalesce(sum(t.totalCentavos), 0)', 'total').groupBy('t.privadaId').getRawMany();
-
     const privadas = await this.m.find(Privada, { where: { id: In(todas ? s.privadas : [s.privadaActivaId as string]) } });
+    // El día es el de cada privada, como en el corte y el reporte (no el del servidor).
+    if (q.desde || q.hasta) {
+      filtros.andWhere(new Brackets((o) => privadas.forEach((p, i) => o.orWhere(
+        [`t.privadaId = :p${i}`, ...(q.desde ? [`t.creadoEn >= (CAST(:desde AS timestamp) AT TIME ZONE :z${i})`] : []), ...(q.hasta ? [`t.creadoEn < ((CAST(:hasta AS timestamp) + interval '1 day') AT TIME ZONE :z${i})`] : [])].join(' AND '),
+        { [`p${i}`]: p.id, [`z${i}`]: p.zonaHoraria, ...(q.desde ? { desde: q.desde } : {}), ...(q.hasta ? { hasta: q.hasta } : {}) },
+      ))));
+    }
+
+    // Spec 043: el mismo dinero que el corte y el reporte (`CUENTA`, `ENTRO`); cada fila lleva lo suyo y suman el total.
+    const [filas, cantidad] = await filtros.clone().orderBy('t.creadoEn', 'DESC').addOrderBy('t.id', 'DESC').skip((pagina - 1) * tamano).take(tamano).getManyAndCount();
+    const sumas: { privadaId: string; tickets: string; total: string }[] = await filtros.clone().andWhere(CUENTA('t.')).select('t.privadaId', 'privadaId').addSelect('count(*)', 'tickets').addSelect(`coalesce(sum(${ENTRO('t.')}), 0)`, 'total').groupBy('t.privadaId').getRawMany();
+
     const titulares = filas.length ? await this.m.find(Titular, { where: { id: In(filas.map((f) => f.titularId)) } }) : [];
     const idsCajeros = [...new Set(filas.map((f) => f.cajeroId).filter((x): x is string => x !== null))];
     const cajeros = idsCajeros.length ? await this.m.find(Usuario, { where: { id: In(idsCajeros) }, select: { id: true, nombre: true } }) : [];
@@ -215,7 +280,7 @@ export class TicketsService {
     return {
       items: filas.map((t) => ({
         id: t.id, folio: t.folio, estado: t.estado, fecha: t.creadoEn.toISOString(), titular: titulares.find((x) => x.id === t.titularId)?.nombre ?? '',
-        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
+        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, entroCentavos: entroDe(t), privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
       })),
       cantidad,
       pagina,

@@ -93,6 +93,11 @@ export class PdfService {
       totalCentavos: t.totalCentavos,
       cargoServicioCentavos: ticket.cargoServicioCentavos,
       observaciones: t.observaciones,
+      sustituyeFolio: t.sustituyeA?.folio ?? null,
+      saldo: t.sustituyeA ? { centavos: t.saldoAFavorCentavos ?? 0, cobradoCentavos: t.porCobrarCentavos ?? 0, sobrante: t.devolucionSobrante } : null,
+      sustituidoPorFolio: t.sustituidoPor?.folio ?? null,
+      devuelto: t.devolucion,
+      pasoAlNuevoCentavos: t.saldoSinDevolver?.centavos ?? 0,
       adeudosPrevios: [
         ...t.tags.flatMap((x) => (x.reanuda?.adeudoPrevio ? [{ etiqueta: x.numero ?? '', ...x.reanuda.adeudoPrevio }] : [])),
         ...(t.casa?.reanuda?.adeudoPrevio ? [{ etiqueta: t.casa.clave, ...t.casa.reanuda.adeudoPrevio }] : []),

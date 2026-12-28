@@ -1,4 +1,5 @@
 import { Type } from 'class-transformer';
+import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 
 /** Una mensualidad que debe el residente: la de un TAG o la cuota de su casa (spec 008). */
@@ -24,12 +25,23 @@ export class ConceptoAdeudoDto {
   importeCentavos!: number;
 }
 
+/** Spec 043: un TAG o la casa que hoy no se puede pagar porque la caja revisa la anulación de su ticket. */
+export class EnRevisionDto {
+  numero!: string | null;
+  /** La clave de la casa. */
+  unidad!: string | null;
+  @ApiProperty({ enum: ['ANULACION_PENDIENTE'] })
+  motivo!: 'ANULACION_PENDIENTE';
+}
+
 /**
  * Lo que debe hoy (spec 020): las mensualidades vencidas o sin pagar (MOROSO, SUSPENDER y SIN_PAGO) hasta el periodo en curso, con los
  * precios vigentes de la privada; nunca anualidad. MOROSO incluye a quien debe solo el periodo en curso dentro de sus días para pagar (D1 del Chief). Los TAGs y la casa con suspensión vigente no deben (spec 019). Sin adeudo: sin conceptos y en 0.
  */
 export class AdeudoResidenteDto {
   conceptos!: ConceptoAdeudoDto[];
+  /** Spec 043: lo que no sale en `conceptos` ni se puede pagar mientras se resuelve una anulación. Solo aparece si hay algo. */
+  enRevision?: EnRevisionDto[];
   subtotalCentavos!: number;
   ivaCentavos!: number;
   totalCentavos!: number;

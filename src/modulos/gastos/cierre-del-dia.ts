@@ -1,4 +1,5 @@
 import type { EntityManager } from 'typeorm';
+import { ErrorApi } from '../../comun/error-api';
 
 /**
  * Candado del cierre del día de una privada (spec 010 D-6, spec 011). Llave única para los dos lados:
@@ -25,4 +26,14 @@ export async function candadoCierreExclusivo(m: EntityManager, privadaId: string
 export async function diaCerrado(m: EntityManager, privadaId: string, dia: string): Promise<boolean> {
   const [fila]: { x: boolean }[] = await m.query('SELECT EXISTS (SELECT 1 FROM cierres_caja WHERE privada_id = $1 AND fecha = $2::date) AS x', [privadaId, dia]);
   return fila.x;
+}
+
+/**
+ * El dinero que sale de la caja hoy (un reembolso de la 019, una devolución de la 043) no se registra si el día ya cerró: 409 `DIA_CERRADO`,
+ * en efectivo y por transferencia, así que no hay devoluciones posteriores a un cierre. El día es el de `now()` (el `creado_en` de la fila) en
+ * la zona de la privada. Se llama con el candado compartido tomado.
+ */
+export async function exigirCajaAbierta(m: EntityManager, privadaId: string, consecuencia: string): Promise<void> {
+  const [{ dia }]: { dia: string }[] = await m.query('SELECT ((now() AT TIME ZONE zona_horaria)::date)::text AS dia FROM privadas WHERE id = $1', [privadaId]);
+  if (await diaCerrado(m, privadaId, dia)) throw new ErrorApi(409, 'DIA_CERRADO', `La caja de este día ya se cerró: ${consecuencia}.`, { detalles: { dia } });
 }

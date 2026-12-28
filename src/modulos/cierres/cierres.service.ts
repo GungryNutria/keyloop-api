@@ -17,7 +17,9 @@ import { candadoCierreExclusivo } from '../gastos/cierre-del-dia';
 import { registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
 import { aplicarAjuste, cifrasDe } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto } from './cierres.dto';
-import { gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsVigentesDelDia } from './movimientos';
+import {
+  dineroRetenidoDelDia, gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsConSaldo, ticketsDelDia,
+} from './movimientos';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505';
@@ -74,7 +76,7 @@ export class CierresService {
     const primero = await this.m.findOne(CierreCaja, { where: { privadaId: this.privadaId }, order: { fecha: 'ASC' } });
     const pendiente = await this.pendiente();
     const cierre = await this.m.findOneBy(CierreCaja, { privadaId: this.privadaId, fecha: dia });
-    const base = { fecha: dia, hoy, ultimoCierreFecha: ultimo?.fecha ?? null, primerCierreFecha: primero?.fecha ?? null };
+    const base = { fecha: dia, hoy, ultimoCierreFecha: ultimo?.fecha ?? null, primerCierreFecha: primero?.fecha ?? null, dineroRetenido: await dineroRetenidoDelDia(this.m, this.privadaId, tz, dia) };
 
     if (cierre) {
       const resumen = cierre.resumen as unknown as ResumenCierre;
@@ -92,6 +94,7 @@ export class CierresService {
         reembolsos: reembolsosDto(await reembolsosDelDia(this.m, this.privadaId, tz, dia)),
         esperadoCentavos: cierre.esperadoCentavos,
         ticketsEfectivo: resumen.porMetodo.efectivo.tickets,
+        ticketsConSaldo: ticketsConSaldo(await ticketsDelDia(this.m, this.privadaId, tz, dia)),
         gastosRegistrados: resumen.gastos.length,
         gastosCancelados: await gastosCanceladosDelDia(this.m, this.privadaId, tz, dia, snapshot.gastoIds),
         cierre: await this.cierreDto(cierre),
@@ -103,10 +106,10 @@ export class CierresService {
       };
     }
 
-    const tickets = await ticketsVigentesDelDia(this.m, this.privadaId, tz, dia);
+    const tickets = await ticketsDelDia(this.m, this.privadaId, tz, dia);
     const gastos = await gastosRegistradosDelDia(this.m, this.privadaId, tz, dia);
     const reembolsos = await reembolsosDelDia(this.m, this.privadaId, tz, dia);
-    const efectivo = tickets.filter((t) => t.metodo === 'efectivo');
+    const efectivo = tickets.filter((t) => t.metodo === 'efectivo' && t.totalCentavos > 0);
     const efectivoCobradoCentavos = efectivo.reduce((s, t) => s + t.totalCentavos, 0);
     const gastosEfectivoCentavos = gastos.reduce((s, g) => s + g.montoCentavos, 0);
     const reembolsosEfectivoCentavos = reembolsosEnEfectivo(reembolsos);
@@ -127,6 +130,7 @@ export class CierresService {
         ? esperadoDelDia({ saldoInicial: saldoInicial.centavos, efectivoCobrado: efectivoCobradoCentavos, gastosEfectivo: gastosEfectivoCentavos, reembolsos }).esperado
         : null,
       ticketsEfectivo: efectivo.length,
+      ticketsConSaldo: ticketsConSaldo(tickets),
       gastosRegistrados: gastos.length,
       gastosCancelados: await gastosCanceladosDelDia(this.m, this.privadaId, tz, dia),
       cierre: null,
@@ -170,7 +174,7 @@ export class CierresService {
     }
 
     // Una sola lectura de tickets y gastos: las sumas salen de las mismas filas que el snapshot (cuadran por construcción).
-    const tickets = await ticketsVigentesDelDia(this.m, this.privadaId, tz, d.fecha);
+    const tickets = await ticketsDelDia(this.m, this.privadaId, tz, d.fecha);
     const gastos = await gastosRegistradosDelDia(this.m, this.privadaId, tz, d.fecha);
     const reembolsos = await reembolsosDelDia(this.m, this.privadaId, tz, d.fecha);
     const efectivoCobrado = tickets.filter((t) => t.metodo === 'efectivo').reduce((x, t) => x + t.totalCentavos, 0);

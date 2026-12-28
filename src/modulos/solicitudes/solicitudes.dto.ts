@@ -6,8 +6,27 @@ import { MOTIVOS_RETENIDO, type MotivoRetenido } from '../../core/reembolso';
 /** Los tipos de solicitud vivos y los retirados (`activacion_reposicion` ya no se crea, pero su historia se consulta). */
 export const TIPOS_SOLICITUD = ['anulacion', 'descuento_libre', 'activacion_reposicion', 'gasto_cancelacion', 'cierre_ajuste', 'suspension'] as const;
 
+/** Spec 043: lo que se devuelve al anular un ticket. `montoCentavos` va de 0 (no se devuelve) al total del ticket; con más de 0, `metodo` es obligatorio. */
+export class DevolucionDto {
+  @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) montoCentavos!: number;
+  @IsOptional() @IsIn(['efectivo', 'transferencia']) metodo?: 'efectivo' | 'transferencia';
+}
+
+/** Spec 043: una devolución ya pedida o decidida; `metodo` es nulo si no se devuelve nada. */
+export class DevolucionVistaDto {
+  montoCentavos!: number;
+  metodo!: 'efectivo' | 'transferencia' | null;
+}
+
+/**
+ * Errores (spec 043): 422 `ANULACION_FUERA_DE_PLAZO` (más de 48 horas desde que se emitió, en todos los roles; `detalles.hasta`), 422
+ * `DEVOLUCION_REQUERIDA`, 422 `DEVOLUCION_EXCEDE` (`detalles.maximoCentavos`), 422 `METODO_REQUERIDO` y, si se aplica en el momento
+ * (administrador) con la caja de hoy cerrada, 409 `DIA_CERRADO`.
+ */
 export class SolicitarAnulacionDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+  /** Obligatoria, salvo en un pago en línea (lo devuelve Openpay completo: mandarla es 422 `DEVOLUCION_NO_APLICA`). */
+  @IsOptional() @ValidateNested() @Type(() => DevolucionDto) devolucion?: DevolucionDto;
 }
 
 export class RegresoDto {
@@ -92,6 +111,11 @@ export class AprobarDto {
    * 422 `REEMBOLSO_REQUERIDO` (hay que decidir: el monto, o 0). Un reembolso en un día con la caja ya cerrada es 409 `DIA_CERRADO`.
    */
   @IsOptional() @ValidateNested() @Type(() => ReembolsoAprobarDto) reembolso?: ReembolsoAprobarDto;
+  /**
+   * Solo en `anulacion` (spec 043; en otro tipo, 400): corrige lo que se pidió devolver, y vale esto. Sin él vale lo pedido; en una solicitud de
+   * antes de la 043, que no lo trae, es 422 `DEVOLUCION_REQUERIDA`. Aprobar no vence. Con dinero y la caja de hoy cerrada, 409 `DIA_CERRADO`.
+   */
+  @IsOptional() @ValidateNested() @Type(() => DevolucionDto) devolucion?: DevolucionDto;
 }
 
 export class SolicitarSuspensionDto {
@@ -281,6 +305,10 @@ export class SolicitudDto {
   reembolso!: ReembolsoSolicitudDto | null;
   /** Solo en una `suspension` aprobada: las devoluciones a la tarjeta (T-0 019), una por cargo; `[]` si no hubo y en los demás tipos. */
   devolucionesEnLinea!: DevolucionEnLineaSolicitudDto[];
+  /** Solo en `anulacion` (spec 043): lo que pidió devolver quien la solicitó; nulo en las de antes y en un pago en línea. */
+  devolucionPedida!: DevolucionVistaDto | null;
+  /** Solo en una `anulacion` aprobada (spec 043): lo que se devolvió, que pudo corregir quien aprobó; nulo en las de antes y en un pago en línea. */
+  devolucionAprobada!: DevolucionVistaDto | null;
   /** En `suspension`, la justificación. */
   motivo!: string;
   solicitadaPor!: PersonaDto;

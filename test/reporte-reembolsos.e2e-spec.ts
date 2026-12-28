@@ -90,13 +90,13 @@ describe('reporte de cierre con reembolsos (spec 019, PR-B)', () => {
     const r = await pdf('2026-11-20');
     expect(r.status).toBe(200);
     const texto = paginasPdf(r.body as Buffer).map((p) => p.texto).join('\n');
-    for (const t of ['– Reembolsos', '-$480.00', '-$300.00', '-$180.00', '– Reembolsos en efectivo', '$300.00']) expect([t, texto.includes(t)]).toEqual([t, true]);
+    for (const t of ['– Devoluciones', '-$480.00', '-$300.00', '-$180.00', '– Devoluciones en efectivo', '$300.00']) expect([t, texto.includes(t)]).toEqual([t, true]);
   });
 
-  it('spec 037 (R-6, AC-5): el PDF trae «Reembolsos del día» con sus conceptos y folios, y los reembolsos NO salen en Ajustes (ni en pantalla ni en el PDF)', async () => {
+  it('spec 037 (R-6, AC-5): el PDF trae «Devoluciones del día» con sus conceptos y folios, y los reembolsos NO salen en Ajustes (ni en pantalla ni en el PDF)', async () => {
     const paginas = paginasPdf((await pdf('2026-11-20')).body as Buffer);
     const lineas = paginas.flatMap((p) => p.lineas.map((l) => l.texto));
-    expect(lineas).toContain('Reembolsos del día');
+    expect(lineas).toContain('Devoluciones del día');
     expect(lineas.filter((t) => t.startsWith('Suspensión del TAG 10000003')).length).toBe(1);
     expect(lineas).toContain('Suspensión del TAG 10000001 · ' + (await reporte('2026-11-20')).body.reembolsosDelDia[1].titularNombre);
     expect(lineas).toContain(String(folios[0]));
@@ -105,6 +105,6 @@ describe('reporte de cierre con reembolsos (spec 019, PR-B)', () => {
     expect((await reporte('2026-11-20')).body.ajustes).toEqual([]);
     // Un día sin reembolsos no lleva el bloque.
     const sin = paginasPdf((await pdf('2026-11-19')).body as Buffer).flatMap((p) => p.lineas.map((l) => l.texto));
-    expect(sin.some((t) => t.startsWith('Reembolsos del día'))).toBe(false);
+    expect(sin.some((t) => t.startsWith('Devoluciones del día'))).toBe(false);
   });
 });

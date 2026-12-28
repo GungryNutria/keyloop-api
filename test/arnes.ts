@@ -183,12 +183,15 @@ export async function escenarioHttp(usuarios: string[], opciones: { hoy?: string
 
 /**
  * Espera a que alguna conexión de la base quede bloqueada esperando un candado (`pg_stat_activity.wait_event_type = 'Lock'`): para las
- * pruebas de carrera, que retienen una fila desde otra conexión y lanzan la petición HTTP. Falla si en ~5 s nadie esperó.
+ * pruebas de carrera, que retienen una fila desde otra conexión y lanzan la petición HTTP. `cuantas`: conexiones que deben estar esperando a la
+ * vez. Falla si en ~5 s no se juntaron.
  */
-export async function esperarBloqueo(db: Client): Promise<void> {
+export async function esperarBloqueo(db: Client, cuantas = 1): Promise<void> {
   for (let i = 0; i < 200; i++) {
+    // Dentro de una transacción, Postgres congela `pg_stat_activity` en la primera lectura: se descarta esa foto en cada vuelta.
+    await db.query('SELECT pg_stat_clear_snapshot()');
     const n = (await db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows[0].n as number;
-    if (n > 0) return;
+    if (n >= cuantas) return;
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error('la petición nunca esperó el candado');

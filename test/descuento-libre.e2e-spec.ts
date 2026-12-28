@@ -201,7 +201,7 @@ describe('descuento libre en el cobro (spec 006: AC-2, AC-3, AC-7, AC-8)', () =>
   });
 
   it('AC-3 y B-4: la solicitud pendiente no bloquea la anulación; sigue pendiente con el ticket anulado y aprobarla no lo revive', async () => {
-    const pedida = await e.api('caja.norte').post(`${V}/tickets/${joseTicket.id}/solicitar-anulacion`, { motivo: 'cobro duplicado' });
+    const pedida = await e.api('caja.norte').post(`${V}/tickets/${joseTicket.id}/solicitar-anulacion`, { motivo: 'cobro duplicado', devolucion: { montoCentavos: 0 } });
     expect(pedida.status).toBe(201);
     expect((await aprobar('super.norte', pedida.body.solicitudId)).status).toBe(200);
     expect((await db.query('SELECT pagado_hasta::text AS p FROM tags WHERE id = $1', [tag('10000004')])).rows[0].p).toBe('2026-07-01');

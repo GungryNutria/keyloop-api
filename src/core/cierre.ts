@@ -204,6 +204,7 @@ export interface TicketDelCierre {
   id: string;
   folio: number | null;
   metodo: Metodo;
+  /** Lo que entró ese día (spec 043): el total menos el saldo que venía de un ticket anulado; puede ser 0. */
   totalCentavos: Centavos;
 }
 
@@ -214,12 +215,12 @@ export interface GastoDelCierre {
   montoCentavos: Centavos;
 }
 
-/** Spec 019: un reembolso del día (registrado al aprobar una solicitud de suspensión). Solo el efectivo sale de la caja. */
+/** Un reembolso del día: al aprobar una suspensión (spec 019) o la devolución de un ticket anulado (spec 043). Solo el efectivo sale de la caja. */
 export interface ReembolsoDelCierre {
   id: string;
   metodo: 'efectivo' | 'transferencia';
   montoCentavos: Centavos;
-  /** "Suspensión del TAG 10000001" o "Suspensión de la casa NOR-A-101". */
+  /** "Suspensión del TAG 10000001", "Suspensión de la casa NOR-A-101", "Anulación del ticket 120" o "Sobrante del ticket 120, al cobrar el 121". */
   concepto: string;
   ticketIds: string[];
 }
@@ -274,7 +275,7 @@ export function construirResumen(entrada: {
   for (const t of entrada.tickets) {
     if (!METODOS.includes(t.metodo)) throw new RangeError(`método desconocido: ${t.metodo}`);
     derivadoNoNegativo('tickets.totalCentavos', t.totalCentavos);
-    porMetodo[t.metodo].tickets += 1;
+    if (t.totalCentavos > 0) porMetodo[t.metodo].tickets += 1; // spec 043: uno cubierto por completo con saldo no cobró nada con ese método
     porMetodo[t.metodo].centavos += t.totalCentavos;
   }
   const { en_linea: enLinea, ...deCaja } = porMetodo;
@@ -299,7 +300,7 @@ export function construirResumen(entrada: {
     saldoInicial,
     cifras,
     porMetodo: desglose,
-    tickets: entrada.tickets.map((t) => ({ ...t })),
+    tickets: entrada.tickets.map((t) => ({ id: t.id, folio: t.folio, metodo: t.metodo, totalCentavos: t.totalCentavos })),
     gastos: entrada.gastos.map((g) => ({ ...g })),
   };
   if (reembolsos.length === 0) return { version: VERSION_RESUMEN, ...base };
@@ -309,7 +310,8 @@ export function construirResumen(entrada: {
 /**
  * Movimientos posteriores al cierre (D-5, D-12, R-7): lo que cambió en la caja del día después de congelar el snapshot. No cambian el
  * cierre: se muestran como delta y se corrigen con un ajuste (Q3).
- * - `ticket_anulado`: un ticket del snapshot que se anuló después; resta si fue en efectivo.
+ * - `ticket_anulado`: un ticket del snapshot que se anuló después; resta si fue en efectivo. Desde la spec 043 solo los que no conservan su
+ *   cobro (anulados de antes y pagos en línea): en los demás el día cerrado no cambia y la devolución sale el día en que se entrega.
  * - `ticket_cobrado`: un ticket vigente del día que no está en el snapshot (cobrado después del cierre); suma si fue en efectivo.
  * - `gasto_cancelado`: un gasto del snapshot que se canceló después; suma (todo gasto es en efectivo).
  */

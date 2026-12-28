@@ -15,12 +15,14 @@ import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, reanudaAlCobrar, type ReanudaAlCobrar, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puede, puedeSolicitar } from '../../core/matriz';
+import { aplicarSaldo, exigirMetodo, type MetodoDevolucion } from '../../core/saldo-anulacion';
 import { BorradorTicket, calcularTicket, ContextoCobro, CuotaCasa, DescuentoLibre, Extra, inicioAnualidad, RenglonCobro, TagCobro, TicketCalculado, verificarCobrable } from '../../core/ticket';
 import type { Metodo, TipoTitular } from '../../core/tipos';
 import { type Autor, ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CicloEscolar, DescuentoDetalle, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
+import { CicloEscolar, DescuentoDetalle, DevolucionTicket, Privada, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { candadoCierreCompartido, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { mesRegaloVigente, portaTagGratisVigente } from '../promos/promos.service';
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
@@ -31,6 +33,9 @@ import { mesLargo } from './pdf/ticket-imprimible';
 import type {
   AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, ReanudaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
 } from './cobro.dto';
+import { anulacionesPendientes } from './anulacion-pendiente';
+import { devolucionesDe, plazoParaSustituir, saldoDe } from './anulado';
+import { tagsReutilizables } from './tags-reutilizables';
 import { TicketsService } from './tickets.service';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -46,7 +51,7 @@ export type TicketACrear = Omit<CrearTicketDto, 'metodo'> & { metodo: Metodo; ca
 
 /**
  * Spec 020 F2: `en_linea` es del sistema y solo del sistema (también lo exige `tickets_en_linea_ck`). El sistema cobra solo el borrador
- * congelado: sin alta, extras, descuento ni ajuste, que son decisiones de una persona en la caja (el descuento además pide quien lo
+ * congelado: sin alta, extras, descuento, ajuste ni ticket sustituido (spec 040), que son decisiones de una persona en la caja (el descuento además pide quien lo
  * solicite).
  */
 function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
@@ -56,8 +61,8 @@ function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
     if (d.cargoServicioCentavos) throw new Error('La caja no cobra el cargo por servicio en línea.');
     return;
   }
-  if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste || d.renglones.some((r) => r.reanudar) || d.cuotaCasa?.reanudar) {
-    throw new Error('El sistema solo cobra en línea el borrador congelado, sin alta, extras, descuento, ajuste ni reanudar (el pago en línea nunca reactiva).');
+  if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste || d.sustituyeTicketId || d.renglones.some((r) => r.reanudar) || d.cuotaCasa?.reanudar) {
+    throw new Error('El sistema solo cobra en línea el borrador congelado, sin alta, extras, descuento, ajuste, sustitución ni reanudar (el pago en línea nunca reactiva).');
   }
 }
 
@@ -145,6 +150,10 @@ interface Resuelto {
   reanudaCasa: Reanudacion | null;
   /** Spec 036: H, el periodo en curso. */
   periodo: Mes;
+  /** Spec 040: el ticket anulado al que sustituye este; nulo en un cobro normal. */
+  sustituido: Ticket | null;
+  /** Spec 043: lo que quedó sin devolver de `sustituido` y hasta cuándo se puede usar; nulo sin él. */
+  saldo: { centavos: number; venceEn: Date | null } | null;
 }
 
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
@@ -228,7 +237,7 @@ export class CobroService {
     const titular = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
     if (!titular) throw NO_ENCONTRADO();
     const { ctx, modalidad } = await this.contextoCobro();
-    const tags = await this.m.find(Tag, { where: { titularId }, order: { numero: 'ASC' } });
+    const tags = await this.m.find(Tag, { where: { titularId, asignacionActual: true }, order: { numero: 'ASC' } });
     const ciclos = await this.m.find(CicloEscolar, { where: { privadaId: this.privadaId, retiradoEn: IsNull() } });
     const tipo = titular.tipo as TipoTitular;
     const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
@@ -250,28 +259,36 @@ export class CobroService {
       tags.filter((t) => t.estadoAdmin === 'activo' && suspendidoVigente(t.suspendidoDesde, ctx.hoy, ctx.diaInicio) && t.id !== aReanudar?.id && !(reanudaCasa && cubiertos.has(t.id))).map((t) => t.id),
     );
     const paraPropuesta = (t: Tag) => ({ ...this.cobro(t, tipo), numero: t.numero, ...(t.id === aReanudar?.id && reanudaTag ? { pagadoHasta: reanudaTag.pagadoHastaRecalculado } : {}) });
+    // Spec 043: lo que toca un ticket con una anulación por autorizar no se propone, y se dice por qué.
+    const porAutorizar = await anulacionesPendientes(this.m, this.privadaId, tags.map((t) => t.id), unidad?.id ?? null);
+    const anulacionDe = (tagId: string) => porAutorizar.find((x) => x.tagId === tagId);
+    const casaPorAutorizar = unidad ? porAutorizar.find((x) => x.unidadId === unidad.id) : undefined;
     const contextoProp = { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar };
-    let items = proponerCobro(tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id)).map(paraPropuesta), contextoProp);
+    let items = proponerCobro(tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id) && !anulacionDe(t.id)).map(paraPropuesta), contextoProp);
     if (reanudaTag || reanudaCasa) {
       // Spec 036: lo que se reactiva más solo lo que el titular debe (sin el "todos si nadie debe" de la propuesta normal).
       const debe = (e: string) => e === 'MOROSO' || e === 'SUSPENDER' || e === 'SIN_PAGO';
       items = items.filter((i) => i.tagId === aReanudar?.id || debe(i.estado));
-      if (aReanudar && !items.some((i) => i.tagId === aReanudar.id)) {
+      if (aReanudar && !anulacionDe(aReanudar.id) && !items.some((i) => i.tagId === aReanudar.id)) {
         items = [...items, ...proponerCobro([paraPropuesta(aReanudar)], contextoProp)].sort((a, b) => a.numero.localeCompare(b.numero));
       }
     }
     const avisos: AvisoPropuestaDto[] = tags.flatMap((t) => {
       const motivo = t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR' : suspendidos.has(t.id) ? 'SUSPENDIDO'
-        : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : null;
-      return motivo ? [{ tagId: t.id, numero: t.numero, motivo }] : [];
+        : t.sinCobro || tipo === 'visita_programada' ? 'SIN_COBRO' : cubiertos.has(t.id) ? 'CUBIERTO_POR_CASA' : anulacionDe(t.id) ? 'ANULACION_PENDIENTE' : null;
+      const x = motivo === 'ANULACION_PENDIENTE' ? anulacionDe(t.id) : undefined;
+      return motivo ? [{ tagId: t.id, numero: t.numero, motivo, ...(x ? { anulacion: { solicitudId: x.solicitudId, ticketId: x.ticketId, folio: x.folio } } : {}) }] : [];
     });
     const casaSuspendida = !!unidad && suspendidoVigente(unidad.suspendidaDesde, ctx.hoy, ctx.diaInicio);
     const pagadoCasa = reanudaCasa ? reanudaCasa.pagadoHastaRecalculado : unidad?.pagadoHasta ?? null;
-    const cuota = unidad && (reanudaCasa || !casaSuspendida) ? proponerCuotaCasa(pagadoCasa, ctx) : null;
+    const cuota = unidad && !casaPorAutorizar && (reanudaCasa || !casaSuspendida) ? proponerCuotaCasa(pagadoCasa, ctx) : null;
     return {
       titularId,
       nombre: titular.nombre,
       avisos,
+      ...(unidad && casaPorAutorizar
+        ? { casaPorAutorizar: { unidadId: unidad.id, clave: unidad.clave, solicitudId: casaPorAutorizar.solicitudId, ticketId: casaPorAutorizar.ticketId, folio: casaPorAutorizar.folio } }
+        : {}),
       ...(unidad && cuota
         ? {
             cuotaCasa: {
@@ -328,6 +345,52 @@ export class CobroService {
   private async casaSinBloquear(unidadId: string): Promise<{ unidad: Unidad; tags: TagCubierto[] } | null> {
     const unidad = await this.m.findOneBy(Unidad, { id: unidadId, privadaId: this.privadaId });
     return unidad ? { unidad, tags: await tagsCubiertos(this.m, this.privadaId, [unidadId]) } : null;
+  }
+
+  /**
+   * Spec 040 (parte B): el ticket al que sustituye este cobro es de la privada, del mismo titular, está anulado y no tiene sustituto. No lo
+   * bloquea: `anulado` es un estado final, y tomar el ticket después de los TAGs invertiría el orden de `bloquearAnulacion` (ticket y
+   * luego TAGs; 40P01). Dos cajas a la vez las separa `tickets_sustituye_uq` al insertar.
+   */
+  private async verificarSustitucion(id: string, d: BorradorACobrar, llave: string | undefined): Promise<{ ticket: Ticket; saldo: NonNullable<Resuelto['saldo']> }> {
+    if (d.alta?.titular) throw invalido('sustituyeTicketId', 'Un titular nuevo no tiene un ticket anulado que sustituir.');
+    const t = await this.m.findOneBy(Ticket, { id, privadaId: this.privadaId });
+    if (!t) throw NO_ENCONTRADO();
+    if (t.titularId !== d.titularId) {
+      throw new ErrorApi(422, 'TITULARES_DISTINTOS', `El ticket ${t.folio} es de otro titular.`, { detalles: { folio: t.folio, titularId: t.titularId } });
+    }
+    if (t.estado !== 'anulado') {
+      throw new ErrorApi(422, 'TICKET_NO_SUSTITUIBLE', `El ticket ${t.folio} no está anulado: solo se sustituye un ticket anulado.`, { detalles: { folio: t.folio, estado: t.estado } });
+    }
+    const sustituto = await this.m.findOneBy(Ticket, { sustituyeTicketId: id, privadaId: this.privadaId });
+    // El reintento de la misma petición que terminó entre la búsqueda de la llave y esta: es su ticket, no un conflicto.
+    if (sustituto && llave && sustituto.idempotencyKey === llave) throw new TicketYaCreado(sustituto.id);
+    if (sustituto) {
+      throw new ErrorApi(409, 'TICKET_YA_SUSTITUIDO', `El ticket ${t.folio} ya lo sustituyó el ticket ${sustituto.folio}.`, { detalles: { sustituidoPor: await this.tickets.ligado(sustituto) } });
+    }
+    const plazo = await plazoParaSustituir(this.m, t);
+    if (plazo.vencido) {
+      throw new ErrorApi(422, 'SUSTITUCION_FUERA_DE_PLAZO', `El ticket ${t.folio} ya no se puede cobrar de nuevo: el plazo terminó.`, { detalles: { folio: t.folio, hasta: (plazo.hasta as Date).toISOString() } });
+    }
+    // Spec 043: lo no devuelto solo se usa aquí. No cambia después: una devolución no se edita y el sobrante solo lo escribe este cobro.
+    return { ticket: t, saldo: { centavos: saldoDe(t, await devolucionesDe(this.m, t.id)), venceEn: plazo.hasta } };
+  }
+
+  /**
+   * Spec 043: en la caja no se cobra ni se repone un TAG (ni se cobra la casa) cuyo ticket tiene una anulación por autorizar. Con los candados
+   * puestos: pedir la anulación toma los mismos. El sistema no pasa por aquí: la propuesta ya deja fuera esos TAGs, y un pago en línea que ya
+   * estaba abierto se confirma como siempre (su ticket se anula antes que el otro y Openpay lo devuelve).
+   */
+  private async sinAnulacionPendiente(d: BorradorACobrar, casaId: string | null): Promise<void> {
+    if (!this.contexto.sesionOpcional()) return;
+    const ids = [...d.renglones.map((r) => r.tagId), ...(d.extras?.reposicion ?? []).map((r) => r.tagAnteriorId)].filter((x): x is string => !!x);
+    const [x] = await anulacionesPendientes(this.m, this.privadaId, [...new Set(ids)], d.cuotaCasa ? casaId : null);
+    if (!x) return;
+    const deTag = x.tagId ? await this.m.findOneByOrFail(Tag, { id: x.tagId }) : null;
+    const clave = x.unidadId ? (await this.m.findOneByOrFail(Unidad, { id: x.unidadId })).clave : null;
+    throw new ErrorApi(409, 'ANULACION_PENDIENTE', `El ticket ${x.folio} tiene una anulación por autorizar. ${deTag ? `El TAG ${deTag.numero}` : `La casa ${clave}`} no se puede cobrar hasta que se resuelva.`, {
+      detalles: { solicitudId: x.solicitudId, ticketId: x.ticketId, folio: x.folio, ...(deTag ? { tagId: deTag.id, numero: deTag.numero } : { unidadId: x.unidadId, clave }) },
+    });
   }
 
   private async resolver(d: BorradorACobrar, real: boolean, llave?: string): Promise<Resuelto> {
@@ -389,8 +452,12 @@ export class CobroService {
     const casa = casaId ? await (this.bloquea ? bloquearCasa(this.m, this.privadaId, casaId, 'escribir') : this.casaSinBloquear(casaId)) : null;
     // Spec 026: con altas a un titular existente se bloquean también todos sus TAGs (su adeudo decide si procede el alta).
     const altasDeExistente = d.titularId ? alta.tags.length : 0;
+    // Spec 041: con la liga, también los TAGs cancelados del titular que tienen hoy los números del ticket (los que quizá se reutilicen).
+    const porReutilizar = d.sustituyeTicketId && d.titularId && numerosDelTicket.size > 0
+      ? await this.m.find(Tag, { where: { privadaId: this.privadaId, titularId: d.titularId, numero: In([...numerosDelTicket]), estadoAdmin: 'cancelado', asignacionActual: true }, select: { id: true } })
+      : [];
     await this.bloquear(
-      [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))],
+      [...new Set([...d.renglones.map((r) => r.tagId), ...reposDto.map((r) => r.tagAnteriorId), ...porReutilizar.map((t) => t.id)].filter((x): x is string => !!x))],
       altasDeExistente > 0 ? (d.titularId as string) : null,
     );
     // Spec 036 (T1): el reintento de una petición cuya respuesta se perdió puede llegar mientras la original aún tenía los candados. Con
@@ -399,6 +466,15 @@ export class CobroService {
       const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
       if (previo) throw new TicketYaCreado(previo.id);
     }
+    const sustitucion = d.sustituyeTicketId ? await this.verificarSustitucion(d.sustituyeTicketId, d, llave) : null;
+    const sustituido = sustitucion?.ticket ?? null;
+    await this.sinAnulacionPendiente(d, casaId);
+    // Spec 041 (I1): los números del ticket que canceló la anulación del sustituido (o de su cadena) se usan otra vez. Al cobrar, la fila vieja
+    // deja de ser la asignación actual antes de insertar la nueva; la vista previa no escribe y solo no los cuenta como duplicados.
+    const reutiliza = new Set(sustituido
+      ? (await tagsReutilizables(this.m, this.privadaId, sustituido.id, sustituido.titularId)).filter((t) => numerosDelTicket.has(t.numero)).map((t) => t.tagId)
+      : []);
+    if (real && reutiliza.size > 0) await this.m.update(Tag, { id: In([...reutiliza]) }, { asignacionActual: false, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
 
     // 2. Titular y TAGs nuevos (REQ-54): se crean en esta transacción; si el ticket falla, no queda nada.
     let titularId: string | null = d.titularId ?? null;
@@ -420,7 +496,7 @@ export class CobroService {
       tipoTitular = t.tipo as TipoTitular;
       if (alta.tags.length > 0 || (alta.vehiculos ?? []).length > 0) {
         if (real) altaIds = await this.titulares.agregarTagsInterno(titularId as string, alta.vehiculos ?? [], alta.tags);
-        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string, false);
+        else await this.titulares.validarAltaSinEscribir(null, alta.vehiculos ?? [], alta.tags, titularId as string, false, reutiliza);
       }
     }
 
@@ -537,7 +613,7 @@ export class CobroService {
       reposiciones.push({ anterior, numeroNuevo: r.numeroNuevo });
       extras.push({ tipo: 'reposicion', cantidad: 1, tagId: anterior.id });
     }
-    if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)));
+    if (reposiciones.length > 0) await this.titulares.verificarNumeros(reposiciones.map((x) => x.numeroNuevo).filter((n) => real || conNumero(n)), reutiliza);
     // Spec 033: los dos van como extras `porta_tag`; el núcleo decide con la promo vigente cuál sale en $0 y cuál se cobra.
     if (d.extras?.portaTagNuevo) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTagNuevo, deTagNuevo: true });
     if (d.extras?.portaTag) extras.push({ tipo: 'porta_tag', cantidad: d.extras.portaTag });
@@ -557,7 +633,7 @@ export class CobroService {
     const reanudados = new Map(existentes.map((t) => [t.id, reanudaciones.has(t.id) ? null : t.reanudadoPeriodo]));
     const vencibles = altasDeExistente > 0 ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
     const altas = alta.tags.map((x, i) => ({ ref: refAlta(i), indice: i, numero: conNumero(x.numero) ? x.numero : null }));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy, sustituido, saldo: sustitucion?.saldo ?? null };
   }
 
   /**
@@ -723,6 +799,13 @@ export class CobroService {
     return x.alcance === 'total' ? { alcance: 'total' } : { alcance: 'tags', tags: x.porTag.map((t) => ({ tagId: t.tagId, centavos: t.centavos })) };
   }
 
+  /** Spec 043: el total contra el saldo del anulado al que sustituye: lo que se usa, lo que se cobra y lo que se devuelve. */
+  private conSaldo(calc: TicketCalculado, r: Resuelto) {
+    const saldo = r.saldo?.centavos ?? 0;
+    const { aplicadoCentavos, porCobrarCentavos, porDevolverCentavos } = aplicarSaldo(calc.totalCentavos, saldo);
+    return { saldoAFavorCentavos: saldo, saldoAplicadoCentavos: aplicadoCentavos, porCobrarCentavos, porDevolverCentavos };
+  }
+
   private async vista(calc: TicketCalculado, r: Resuelto): Promise<VistaPreviaDto> {
     const numero = (tagId: string | undefined) => (tagId ? r.tags.get(tagId)?.numero ?? null : null);
     const repoNumero = (i: number): string | null => {
@@ -769,6 +852,7 @@ export class CobroService {
       ivaCentavos: calc.ivaCentavos,
       totalCentavos: calc.totalCentavos,
       portaTagGratis: r.ctx.portaTagGratis,
+      ...(r.saldo ? { ...this.conSaldo(calc, r), saldoVenceEn: r.saldo.venceEn?.toISOString() ?? null } : {}),
     };
   }
 
@@ -844,6 +928,8 @@ export class CobroService {
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7), también a una web vieja que reintenta sin `desde`
     if (d.metodo !== 'en_linea') exigirDesde(d);
+    // Spec 043: el cobro que sustituye a un anulado puede devolver lo que sobra: el candado COMPARTIDO del cierre va antes de todo bloqueo.
+    if (d.sustituyeTicketId) await candadoCierreCompartido(this.m, this.privadaId);
 
     let r: Resuelto;
     try {
@@ -860,6 +946,14 @@ export class CobroService {
       throw new ErrorApi(409, 'TOTAL_CAMBIO', 'El total cambió mientras se armaba el ticket.', { detalles: { vistaPrevia: (await this.vista(calc, r)) as unknown as Record<string, unknown> } });
     }
 
+    // Spec 043: lo que sobra del saldo se devuelve aquí, sin otra autorización.
+    const { saldoAplicadoCentavos, porCobrarCentavos, porDevolverCentavos } = this.conSaldo(calc, r);
+    let sobrante: { montoCentavos: number; metodo: MetodoDevolucion } | null = null;
+    if (porDevolverCentavos > 0) {
+      sobrante = { montoCentavos: porDevolverCentavos, metodo: exigirMetodo(d.devolucionMetodo) };
+      await exigirCajaAbierta(this.m, this.privadaId, 'no se puede registrar la devolución');
+    }
+
     // Folio consecutivo por privada: el UPDATE bloquea la fila, así que las cajas se serializan y un rollback no deja huecos (AC-13).
     const [[fila]] = await this.m.query(
       "UPDATE series_folio SET siguiente = siguiente + 1 WHERE privada_id = $1 AND serie = 'ticket' RETURNING siguiente - 1 AS folio",
@@ -874,18 +968,26 @@ export class CobroService {
     try {
       await this.m.insert(Ticket, {
         ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: autor.usuarioId, autorSistema: autor.autorSistema, metodo: d.metodo,
-        referencia: d.metodo === 'efectivo' ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
+        referencia: d.metodo === 'efectivo' || porCobrarCentavos === 0 ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: false, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
         ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null,
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
         descuentoId: null, descuentoCentavos: calc.descuentoCentavos, descuentoMotivo: r.borrador.descuento?.motivo?.trim() ?? null, descuentoDetalle: this.detalleDescuento(r.borrador),
         subtotalCentavos: calc.subtotalCentavos, extrasCentavos: calc.extrasCentavos, baseIvaCentavos: calc.baseIvaCentavos, ivaBp: calc.ivaBp,
-        ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, cargoServicioCentavos: d.cargoServicioCentavos ?? 0, idempotencyKey: llave,
+        ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, cargoServicioCentavos: d.cargoServicioCentavos ?? 0, sustituyeTicketId: r.sustituido?.id ?? null, saldoAplicadoCentavos, idempotencyKey: llave,
       });
     } catch (e) {
       if (e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505') {
+        // Spec 040: otra caja cobró el sustituto entre la revisión y este INSERT.
+        if (r.sustituido && (e.driverError as { constraint?: string }).constraint === 'tickets_sustituye_uq') {
+          throw new ErrorApi(409, 'TICKET_YA_SUSTITUIDO', `El ticket ${r.sustituido.folio} ya lo sustituyó otro ticket.`);
+        }
         throw new ErrorApi(409, 'SOLICITUD_EN_CURSO', 'Ese ticket ya se está registrando; vuelve a intentar con la misma llave.');
       }
       throw e;
+    }
+
+    if (sobrante && r.sustituido) {
+      await this.m.insert(DevolucionTicket, { ...base, ticketId: r.sustituido.id, tipo: 'sobrante', ticketNuevoId: id, ...sobrante, solicitadoPor: autor.usuarioId as string, autorizoPor: autor.usuarioId as string });
     }
 
     // 003/REQ-24 y REQ-26: los TAGs que dio de alta el ticket (TAG nuevo y reposición) quedan ligados a él.
@@ -988,6 +1090,7 @@ export class CobroService {
       despues: {
         folio, totalCentavos: calc.totalCentavos, metodo: d.metodo, tags: calc.tags.map((t) => ({ numero: r.tags.get(t.tagId)?.numero, pagadoHasta: t.pagadoHastaNuevo })),
         ...(calc.casa && r.casa ? { casa: { unidadId: calc.casa.unidadId, clave: r.casa.unidad.clave, pagadoHastaAnterior: calc.casa.pagadoHastaAnterior, pagadoHasta: calc.casa.pagadoHastaNuevo } } : {}),
+        ...(r.sustituido ? { sustituyeA: { ticketId: r.sustituido.id, folio: r.sustituido.folio, saldoAplicadoCentavos, porCobrarCentavos, ...(sobrante ? { sobrante } : {}) } } : {}),
       },
     });
     return this.tickets.respuesta(id);

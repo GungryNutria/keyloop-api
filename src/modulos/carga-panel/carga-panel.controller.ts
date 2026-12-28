@@ -59,11 +59,21 @@ export class CargaPanelService {
     });
 
     const anterior = await this.m.findOne(CargaPanel, { where: { privadaId: this.privadaId }, order: { generadaEn: 'DESC', id: 'DESC' }, select: { id: true, generadaEn: true, padresSuspendidos: true } });
-    const previos = anterior ? await this.m.find(CargaPanelTag, { where: { cargaId: anterior.id } }) : [];
-    const ahora = new Set(tags.map((x) => x.id));
-    const antes = new Set(previos.map((x) => x.tagId));
-    const nuevosIds = tags.filter((x) => !antes.has(x.id)).map((x) => x.id);
-    const salenIds = previos.filter((x) => !ahora.has(x.tagId)).map((x) => x.tagId);
+    // Spec 041: el panel conoce al titular y el número, no la fila: el mismo número entregado otra vez a la misma persona ni sale ni entra, y si
+    // sale, el motivo es el de su asignación actual. Entregado a otra persona, sale de una y entra a la otra.
+    const previos: { tag_id: string; numero: string; titular_id: string }[] = anterior
+      ? await this.m.query(
+        `SELECT coalesce(a.id, g.id) AS tag_id, g.numero, g.titular_id FROM carga_panel_tags c JOIN tags g ON g.id = c.tag_id
+         LEFT JOIN tags a ON a.privada_id = g.privada_id AND a.numero = g.numero AND a.titular_id = g.titular_id AND a.asignacion_actual
+         WHERE c.privada_id = $1 AND c.carga_id = $2`,
+        [this.privadaId, anterior.id],
+      )
+      : [];
+    const clave = (x: { titular_id: string; numero: string }): string => `${x.titular_id}:${x.numero}`;
+    const ahora = new Set(tags.map(clave));
+    const antes = new Set(previos.map(clave));
+    const nuevosIds = tags.filter((x) => !antes.has(clave(x))).map((x) => x.id);
+    const salenIds = previos.filter((x) => !ahora.has(clave(x))).map((x) => x.tag_id);
 
     const datosNuevos = nuevosIds.length ? await this.m.find(Tag, { where: { id: In(nuevosIds) } }) : [];
     const datosSalen = salenIds.length ? await this.m.find(Tag, { where: { id: In(salenIds) } }) : [];

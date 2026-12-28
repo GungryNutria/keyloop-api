@@ -1,5 +1,5 @@
 import { IsISO8601, IsOptional, Matches } from 'class-validator';
-import { ReembolsoDelDiaDto } from '../cierres/cierres.dto';
+import { DineroRetenidoDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 
 /**
@@ -249,7 +249,7 @@ export class PeriodoMesesDto {
   hasta!: string;
 }
 
-/** Spec 037 (R-3): un ticket vigente del día, un renglón de «Ingresos del día». */
+/** Spec 037 (R-3): un ticket del día, un renglón de «Ingresos del día»; también los anulados que conservan su cobro (spec 043, `anulado`). */
 export class TicketDelDiaDto {
   folio!: number;
   /** Hora local de la privada (HH:mm). */
@@ -267,11 +267,21 @@ export class TicketDelDiaDto {
    */
   conceptos!: ('nuevo_tag' | 'porta_tag' | 'reposicion')[];
   metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea';
-  /** Importe del ticket (con descuento, ajuste e IVA; sin el cargo por servicio SPEI). */
+  /**
+   * Lo que entró ese día (spec 043): el importe del ticket (con descuento, ajuste e IVA; sin el cargo por servicio SPEI) menos el saldo que
+   * venía del anulado al que sustituye. Puede ser 0.
+   */
   totalCentavos!: number;
+  /** Spec 043: el importe completo del ticket: `totalCentavos` + `saldoAplicadoCentavos`. */
+  ticketCentavos!: number;
+  /** Spec 043: lo que venía del ticket `sustituyeFolio` y no se suma otra vez; 0 en los demás. */
+  saldoAplicadoCentavos!: number;
+  sustituyeFolio!: number | null;
+  /** Spec 043: ya está anulado, pero su cobro sigue contando en este día; lo devuelto sale el día en que se entregó. */
+  anulado!: boolean;
 }
 
-/** Spec 037 (R-3): los tickets vigentes del día por folio. Los anulados no salen aquí (están en `ajustes`). */
+/** Spec 037 (R-3): los tickets del día por folio, cada uno con lo que entró. Los anulados de antes de la 043 y los pagos en línea anulados no salen aquí (están en `ajustes`). */
 export class IngresosDelDiaDto {
   tickets!: TicketDelDiaDto[];
   /** Suma de `tickets[].totalCentavos`; igual a `resultados.dia.totalesColumna[0]` y a `productividad.totalCentavos`. */
@@ -313,7 +323,10 @@ export class AjusteReporteDto {
   horaAjuste!: string;
   /** Total del ticket, monto del gasto o saldo a continuar antes del ajuste. */
   anteriorCentavos!: number;
-  /** 0 en un ticket anulado o gasto cancelado; el saldo a continuar nuevo en un saldo ajustado. */
+  /**
+   * 0 en un gasto cancelado; en un ticket anulado, lo que no se devolvió al anularlo (spec 043; 0 en los de antes y en los pagos en línea); en un
+   * saldo ajustado, el saldo a continuar nuevo.
+   */
   nuevoCentavos!: number;
   /** `nuevoCentavos - anteriorCentavos`. */
   diferenciaCentavos!: number;
@@ -351,8 +364,11 @@ export class ReporteCierreDto {
   recaudacionDiaria!: RecaudacionDiariaDto;
   gastosYtdPorMes!: GastosYtdDto;
   gastosDelDia!: GastosDelDiaDto;
-  /** Spec 019: los reembolsos aprobados ese día (efectivo y transferencia), en vivo; solo el efectivo resta en "Efectivo en caja". */
-  reembolsosDelDia!: ReembolsoDelDiaDto[];  /** Spec 037 (R-3): un renglón por ticket vigente del día, por folio. */
+  /** El dinero que salió ese día (efectivo y transferencia): reembolsos (spec 019) y devoluciones de tickets anulados (spec 043), en vivo; solo el efectivo resta en "Efectivo en caja". */
+  reembolsosDelDia!: ReembolsoDelDiaDto[];
+  /** Spec 043: «Dinero que se quedó de tickets anulados»: informativo, no entra en ninguna suma; vacío si no hay. */
+  dineroRetenido!: DineroRetenidoDto[];
+  /** Spec 037 (R-3): un renglón por ticket vigente del día, por folio. */
   ingresosDelDia!: IngresosDelDiaDto;
   /** Spec 037 (R-4): el gasto de cada día del mes, del 1 al día del reporte. */
   gastoDiario!: GastoDiarioDto;

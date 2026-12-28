@@ -83,7 +83,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     const vacias = [
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
-      'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos',
+      'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos', 'devoluciones_ticket',
       'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
       'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos',
     ];
@@ -120,6 +120,11 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
          VALUES ($1, $2, $3, $4, 100, 100, 'efectivo', ARRAY[$5]::uuid[], '2027-01-01', '2027-01-01', 1, $6, $7)`,
         [innovaccess, norte, sol, ids.tags['norte:10000003'], tk, ids.usuarios['caja.norte'], ids.usuarios['super.norte']],
       );
+      // Spec 043: una devolución de un ticket de la propia Ana, que el residente tampoco debe ver.
+      await m.query(
+        `INSERT INTO devoluciones_ticket (empresa_id, privada_id, ticket_id, tipo, ticket_nuevo_id, monto_centavos, metodo, solicitado_por, autorizo_por)
+         VALUES ($1, $2, $3, 'sobrante', $3, 100, 'efectivo', $4, $4)`, [innovaccess, norte, tk, ids.usuarios['caja.norte']],
+      );
       // Spec 021: el consentimiento de María (Ana solo ve el suyo y no tiene) y una corrida con un envío a la propia Ana.
       await m.query("INSERT INTO avisos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen, actualizado_por) VALUES ($1, $2, $3, '8710000001', true, 'caja', $4)", [innovaccess, norte, ids.titulares.maria, ids.usuarios['caja.norte']]);
       const [{ id: corrida }] = await m.query("INSERT INTO recordatorios_corridas (empresa_id, privada_id, fecha, enviados) VALUES ($1, $2, '2026-12-05', 1) RETURNING id", [innovaccess, norte]);
@@ -144,7 +149,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       // Spec 024: la promo del mes de regalo de la privada de Ana, que el residente tampoco debe ver.
       await m.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa) VALUES ($1, $2, 'mes_regalo', true)", [innovaccess, norte]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });

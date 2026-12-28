@@ -68,7 +68,7 @@ describe('reactivar un TAG cancelado (spec 017, S-4, AC-5)', () => {
 
   it('AC-5: uno cuyo ticket de alta se anuló → 422 TAG_ANULADO_NO_REACTIVABLE y la ficha lo marca ANULADO', async () => {
     const t = await cobrar({ titularId: e.ids.titulares.ana, alta: { tags: [{ numero: '10000732' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } });
-    const s = await e.api('caja.norte').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'cobro por error' });
+    const s = await e.api('caja.norte').post(`${V}/tickets/${t.id}/solicitar-anulacion`, { motivo: 'cobro por error', devolucion: { montoCentavos: 0 } });
     expect(s.status).toBe(201);
     expect((await e.api('super.norte').post(`${V}/solicitudes/${s.body.solicitudId}/aprobar`, {})).status).toBe(200);
     expect(por(await ficha(e.ids.titulares.ana), '10000732')).toMatchObject({ estadoAdmin: 'cancelado', motivoEstado: 'anulación', noReactivable: 'ANULADO' });

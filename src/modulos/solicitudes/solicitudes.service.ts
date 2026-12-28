@@ -13,12 +13,14 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb } from '../../db/pagos';
 import { aDevolverSpei, importeDelPago, varianteDevolucion, type MedioPago } from '../../core/pago-en-linea';
-import { CierreCaja, Gasto, Privada, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { CierreCaja, DevolucionTicket, Gasto, Privada, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
-import { candadoCierreCompartido, candadoCierreExclusivo, diaCerrado } from '../gastos/cierre-del-dia';
+import { candadoCierreCompartido, candadoCierreExclusivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
+import { plazoParaAnular } from '../cobro/anulado';
 import { cubiertoPorCasa } from '../../core/casa';
+import { decidirDevolucion, type Devolucion, PLAZO_ANULACION_HORAS } from '../../core/saldo-anulacion';
 import type { EstadoAdmin, Metodo, TipoTitular } from '../../core/tipos';
 import { contextoEstado } from '../titulares/estado-tags';
 import {
@@ -28,13 +30,14 @@ import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubi
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from './autoaprobacion';
 import { consultaHistorial } from './historial';
 import type {
-  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, DevolucionEnLineaSolicitudDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoCasaDto, RegresoDto, RegresosAnulacionDto, SolicitudCreadaDto, SolicitudDto,
+  AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, DevolucionDto, DevolucionEnLineaSolicitudDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, ReembolsoAprobarDto, RegresoCasaDto, RegresoDto, RegresosAnulacionDto, SolicitudCreadaDto, SolicitudDto,
   SugeridoReembolsoDto, SuspensionSolicitadaDto,
 } from './solicitudes.dto';
 
 const ACTIVACION_RETIRADA = () =>
   new ErrorApi(422, 'ACTIVACION_RETIRADA', 'La activación de reposiciones se retiró. Cambie el estado del TAG desde su ficha.');
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const NO_ANULABLE = (estado: string) => new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado } });
 const MOTIVO_REQUERIDO = (mensaje: string) => new ErrorApi(422, 'MOTIVO_REQUERIDO', mensaje);
 const lleno = (x: string | undefined): x is string => typeof x === 'string' && x.trim() !== '';
 const LINEAS_DE_TAG = ['mensual', 'anual', 'ciclo'];
@@ -70,26 +73,46 @@ export class SolicitudesService {
 
   // --- solicitar la anulación (cajero, supervisor o administrador solicitan) ---
 
-  async solicitarAnulacion(ticketId: string, motivo: string | undefined): Promise<SolicitudCreadaDto> {
+  async solicitarAnulacion(ticketId: string, motivo: string | undefined, devolucion?: DevolucionDto): Promise<SolicitudCreadaDto> {
     const s = this.contexto.sesion();
     // Cualquier usuario de caja solicita la anulación de un ticket de su privada (matriz); autorizar es de otra persona.
-    const ticket = await this.m.findOneBy(Ticket, { id: ticketId, privadaId: this.privadaId });
-    if (!ticket) throw NO_ENCONTRADO();
+    if (!(await this.m.existsBy(Ticket, { id: ticketId, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
     if (!lleno(motivo)) throw MOTIVO_REQUERIDO('La anulación necesita un motivo.');
     // Spec 035 (R1): el administrador anula en el mismo momento; sin segunda persona, la solicitud nace aprobada.
-    if (autoaprueba(s.rol)) return this.anularAlSolicitar(ticketId, motivo.trim());
-    if (ticket.estado !== 'vigente') throw new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado: ticket.estado } });
-    await this.sinReembolso(ticket);
+    if (autoaprueba(s.rol)) return this.anularAlSolicitar(ticketId, motivo.trim(), devolucion);
+    // Spec 043: con los candados de anular. Un cobro en curso del mismo TAG termina antes (y aquí ya se ve) o espera y encuentra la solicitud
+    // (409 `ANULACION_PENDIENTE`): no quedan los dos, que atorarían la aprobación con `ANULAR_POSTERIOR_PRIMERO`.
+    const { ticket } = await this.bloquearAnulacion(ticketId, NO_ANULABLE);
+    await this.exigirPlazo(ticket);
     if (await this.m.existsBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' })) {
       throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Ese ticket ya tiene una solicitud de anulación pendiente.');
     }
+    const pedida = this.devolucionDe(ticket, devolucion);
     const { regresos, regresoCasa } = await this.calcularRegresos(ticket);
     const id = (await this.m.insert(Solicitud, {
       empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'anulacion', estado: 'pendiente', ticketId, motivo: motivo.trim(),
+      devolucionCentavos: pedida?.montoCentavos ?? null, devolucionMetodo: pedida?.metodo ?? null,
       solicitadaPor: s.usuarioId, registroDineroPor: ticket.cajeroId, creadoPor: s.usuarioId,
     })).identifiers[0].id as string;
-    await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio }, motivo: motivo.trim() });
+    await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio, ...(pedida ? { devolucion: pedida } : {}) }, motivo: motivo.trim() });
     return { solicitudId: id, regresos, regresoCasa, estado: 'pendiente' };
+  }
+
+  /** Spec 043: 48 horas desde que se emitió para pedir la anulación, en todos los roles; aprobarla no vence. Un pago en línea no tiene plazo. */
+  private async exigirPlazo(ticket: Ticket): Promise<void> {
+    const plazo = await plazoParaAnular(this.m, ticket);
+    if (plazo.vencido) {
+      throw new ErrorApi(422, 'ANULACION_FUERA_DE_PLAZO', `Ya no se puede anular el ticket ${ticket.folio}: pasaron más de ${PLAZO_ANULACION_HORAS} horas desde que se emitió.`, {
+        detalles: { folio: ticket.folio, hasta: (plazo.hasta as Date).toISOString() },
+      });
+    }
+  }
+
+  /** Spec 043: lo que se devuelve al anular, ya validado contra el total; nulo en un pago en línea (Openpay devuelve todo). */
+  private devolucionDe(ticket: Ticket, d: DevolucionDto | undefined): Devolucion | null {
+    if (ticket.metodo !== 'en_linea') return decidirDevolucion(ticket.totalCentavos, d);
+    if (d) throw new ErrorApi(422, 'DEVOLUCION_NO_APLICA', 'Un pago en línea se devuelve completo por Openpay: no se elige la devolución.');
+    return null;
   }
 
   /**
@@ -97,21 +120,26 @@ export class SolicitudesService {
    * insertar la solicitud: el INSERT toma un KEY SHARE del ticket por su FK, y con dos clics cada uno tendría el suyo y los dos esperarían
    * el FOR UPDATE (deadlock 40P01, 500). Así el segundo clic espera, ve el ticket ya anulado y recibe 422 `TICKET_NO_ANULABLE`.
    */
-  private async anularAlSolicitar(ticketId: string, motivo: string): Promise<SolicitudCreadaDto> {
+  private async anularAlSolicitar(ticketId: string, motivo: string, devolucion: DevolucionDto | undefined): Promise<SolicitudCreadaDto> {
     const s = this.contexto.sesion();
-    const bloqueo = await this.bloquearAnulacion(ticketId, (estado) => new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado } }));
+    // Spec 043: una devolución mueve dinero del día; el candado COMPARTIDO del cierre va antes de todo bloqueo, como en un reembolso (019).
+    if ((devolucion?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
+    const bloqueo = await this.bloquearAnulacion(ticketId, NO_ANULABLE);
     const { ticket } = bloqueo;
+    await this.exigirPlazo(ticket);
     if (await this.m.existsBy(Solicitud, { ticketId, tipo: 'anulacion', estado: 'pendiente' })) {
       throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Ese ticket ya tiene una solicitud de anulación pendiente de otra persona: apruébala en Solicitudes.');
     }
+    const decidida = this.devolucionDe(ticket, devolucion);
     const calculados = await this.calcularRegresos(ticket);
     const { regresos, regresoCasa } = calculados;
     const id = (await this.m.insert(Solicitud, {
       empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'anulacion', ...resueltaAlNacer(s.usuarioId), ticketId, motivo,
+      devolucionCentavos: decidida?.montoCentavos ?? null, devolucionMetodo: decidida?.metodo ?? null,
       solicitadaPor: s.usuarioId, registroDineroPor: ticket.cajeroId, creadoPor: s.usuarioId,
     })).identifiers[0].id as string;
-    await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio }, motivo });
-    await this.aplicarAnulacion(await this.m.findOneByOrFail(Solicitud, { id }), bloqueo, calculados);
+    await this.bitacora.registrar({ entidad: 'solicitud', entidadId: id, privadaId: this.privadaId, accion: 'solicitar_anulacion', despues: { ticketId, folio: ticket.folio, ...(decidida ? { devolucion: decidida } : {}) }, motivo });
+    await this.aplicarAnulacion(await this.m.findOneByOrFail(Solicitud, { id }), bloqueo, calculados, decidida);
     await registrarAprobacionAutomatica(this.bitacora, { solicitudId: id, privadaId: this.privadaId, usuarioId: s.usuarioId, motivo, despues: { ticketId, folio: ticket.folio } });
     return { solicitudId: id, regresos, regresoCasa, estado: 'aprobada' };
   }
@@ -124,7 +152,8 @@ export class SolicitudesService {
   async vistaPreviaAnulacion(ticketId: string): Promise<RegresosAnulacionDto> {
     const ticket = await this.m.findOneBy(Ticket, { id: ticketId, privadaId: this.privadaId });
     if (!ticket) throw NO_ENCONTRADO();
-    if (ticket.estado !== 'vigente') throw new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado: ticket.estado } });
+    if (ticket.estado !== 'vigente') throw NO_ANULABLE(ticket.estado);
+    await this.exigirPlazo(ticket);
     await this.sinReembolso(ticket);
     return await this.calcularRegresos(ticket);
   }
@@ -586,11 +615,20 @@ export class SolicitudesService {
         ? { id: r.id, montoCentavos: r.montoCentavos, sugeridoCentavos: r.sugeridoCentavos, metodo: r.metodo, ticketIds: r.ticketIds, desde: normalizarMes(r.desdeMes), hasta: normalizarMes(r.hastaMes), meses: r.meses, en: r.creadoEn.toISOString() }
         : null;
     };
+    // Spec 043: lo que se devolvió al aprobar una anulación (nada: monto 0).
+    const aprobadas = filas.filter((f) => f.tipo === 'anulacion' && f.estado === 'aprobada');
+    const devueltas = aprobadas.length ? await this.m.find(DevolucionTicket, { where: { solicitudId: In(aprobadas.map((f) => f.id)) } }) : [];
+    const devolucionAprobada = (f: Solicitud): SolicitudDto['devolucionAprobada'] => {
+      if (!aprobadas.includes(f) || !tickets.find((t) => t.id === f.ticketId)?.conservaCobro) return null;
+      const d = devueltas.find((x) => x.solicitudId === f.id);
+      return { montoCentavos: d?.montoCentavos ?? 0, metodo: d?.metodo ?? null };
+    };
     return filas.map((f): SolicitudDto => ({
       id: f.id, tipo: f.tipo as SolicitudDto['tipo'], estado: f.estado as SolicitudDto['estado'], ticketId: f.ticketId,
       ticketFolio: tickets.find((t) => t.id === f.ticketId)?.folio ?? null, ticketEstado: tickets.find((t) => t.id === f.ticketId)?.estado ?? null,
       tagId: f.tagId, tagNumero: tags.find((t) => t.id === f.tagId)?.numero ?? null, montoCentavos: f.montoCentavos, descuento: descuento(f), gasto: gasto(f), cierreAjuste: cierreAjuste(f),
       suspension: suspension.get(f.id) ?? null, reembolso: reembolso(f), devolucionesEnLinea: devolucionesDe(f),
+      devolucionPedida: f.devolucionCentavos === null ? null : { montoCentavos: f.devolucionCentavos, metodo: f.devolucionMetodo }, devolucionAprobada: devolucionAprobada(f),
       motivo: f.motivo, solicitadaPor: persona(f.solicitadaPor) as { id: string; nombre: string }, resueltaPor: persona(f.resueltaPor),
       resueltaEn: f.resueltaEn?.toISOString() ?? null, motivoRechazo: f.motivoRechazo, creadaEn: f.creadoEn.toISOString(),
       regresos: regresos.get(f.id)?.regresos ?? [],
@@ -629,13 +667,17 @@ export class SolicitudesService {
     if (previa?.tipo === 'cierre_ajuste') await candadoCierreExclusivo(this.m, this.privadaId);
     // Spec 019: un reembolso mueve dinero del día; como el alta de un gasto, el candado COMPARTIDO del cierre va antes de todo bloqueo.
     if (previa?.tipo === 'suspension' && (dto.reembolso?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
+    if (previa?.tipo === 'anulacion' && (dto.devolucion?.montoCentavos ?? previa.devolucionCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId); // spec 043
     const sol = await this.paraResolver(id, dto.credenciales);
     if (dto.reembolso && sol.tipo !== 'suspension') {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'reembolso', codigo: 'invalido', mensaje: 'El reembolso solo aplica a una solicitud de suspensión.' }] });
     }
+    if (dto.devolucion && sol.tipo !== 'anulacion') {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'devolucion', codigo: 'invalido', mensaje: 'La devolución solo aplica a una solicitud de anulación.' }] });
+    }
     if (sol.tipo === 'activacion_reposicion') throw ACTIVACION_RETIRADA();
     if (sol.tipo === 'suspension') await this.aprobarSuspension(sol, dto.reembolso);
-    if (sol.tipo === 'anulacion') await this.anular(sol);
+    if (sol.tipo === 'anulacion') await this.anular(sol, dto.devolucion);
     if (sol.tipo === 'gasto_cancelacion') await cancelarGastoAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
     if (sol.tipo === 'cierre_ajuste') await aplicarAjusteAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
     await this.cerrar(sol, 'aprobada', null);
@@ -736,11 +778,7 @@ export class SolicitudesService {
   private async reembolsarEnCaja(
     sol: Solicitud, objetivo: ObjetivoReembolso, sugerido: SugeridoPartido, r: { montoCentavos: number; metodo: 'efectivo' | 'transferencia' }, concepto: string, quien: QuienSuspende,
   ): Promise<void> {
-    // El día del reembolso es el de `creado_en` = now() en la zona de la privada, como un gasto (spec 010, D-6).
-    const [{ dia }]: { dia: string }[] = await this.m.query('SELECT ((now() AT TIME ZONE zona_horaria)::date)::text AS dia FROM privadas WHERE id = $1', [this.privadaId]);
-    if (await diaCerrado(this.m, this.privadaId, dia)) {
-      throw new ErrorApi(409, 'DIA_CERRADO', 'La caja de este día ya se cerró: no se puede registrar el reembolso.', { detalles: { dia } });
-    }
+    await exigirCajaAbierta(this.m, this.privadaId, 'no se puede registrar el reembolso');
     const s = this.contexto.sesion();
     const id = (await this.m.insert(Reembolso, {
       empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId, solicitudId: sol.id,
@@ -826,9 +864,12 @@ export class SolicitudesService {
   // --- anulación aprobada ---
 
   /** Aprobar una anulación pendiente: los candados (`bloquearAnulacion`) y el efecto (`aplicarAnulacion`). */
-  private async anular(sol: Solicitud): Promise<void> {
+  private async anular(sol: Solicitud, corregida: DevolucionDto | undefined): Promise<void> {
     const bloqueo = await this.bloquearAnulacion(sol.ticketId as string, (estado) => new ErrorApi(409, 'TICKET_NO_VIGENTE', 'El ticket ya no está vigente.', { detalles: { estado } }));
-    await this.aplicarAnulacion(sol, bloqueo, await this.calcularRegresos(bloqueo.ticket));
+    // Spec 043: vale lo que decide quien aprueba; si no corrige nada, lo que se pidió.
+    const pedida = sol.devolucionCentavos === null ? undefined : { montoCentavos: sol.devolucionCentavos, ...(sol.devolucionMetodo ? { metodo: sol.devolucionMetodo } : {}) };
+    const decidida = this.devolucionDe(bloqueo.ticket, corregida ?? pedida);
+    await this.aplicarAnulacion(sol, bloqueo, await this.calcularRegresos(bloqueo.ticket), decidida);
   }
 
   /**
@@ -862,7 +903,7 @@ export class SolicitudesService {
   }
 
   /** El efecto de anular, con los candados ya tomados (`bloquearAnulacion`) y los `regresos` calculados con ellos. */
-  private async aplicarAnulacion(sol: Solicitud, { ticket, cuota, casaId, pago, pasarela }: BloqueoAnulacion, { regresos, regresoCasa }: RegresosAnulacionDto): Promise<void> {
+  private async aplicarAnulacion(sol: Solicitud, { ticket, cuota, casaId, pago, pasarela }: BloqueoAnulacion, { regresos, regresoCasa }: RegresosAnulacionDto, devolucion: Devolucion | null): Promise<void> {
     const s = this.contexto.sesion();
     const mes = (x: string | null): string | null => (x ? normalizarMes(x) : null);
     const motivoTag = `Se anuló el ticket ${ticket.folio}`;
@@ -877,7 +918,7 @@ export class SolicitudesService {
         await this.m.update(Tag, { id: r.tagId }, { estadoAdmin: 'cancelado', motivoEstado: 'anulación', reponeATagId: null, ...ahora() });
         await this.bitacora.registrar({
           entidad: 'tag', entidadId: r.tagId, privadaId: this.privadaId, accion: 'cancelar',
-          antes: { estadoAdmin: antes.estadoAdmin, ...(repuesto ? { reponeA: repuesto.numero } : {}) }, despues: { estadoAdmin: 'cancelado' }, motivo: motivoTag, ...quien,
+          antes: { estadoAdmin: antes.estadoAdmin, ...(repuesto ? { reponeA: repuesto.numero } : {}) }, despues: { estadoAdmin: 'cancelado', ticketId: ticket.id, folio: ticket.folio }, motivo: motivoTag, ...quien, // `ticketId`: lo lee `tagsReutilizables`
         });
         continue;
       }
@@ -923,11 +964,18 @@ export class SolicitudesService {
       }
     }
     if (casaId) await espejarCasa(this.m, this.privadaId, [casaId], s.usuarioId);
-    await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', anuladoEn: new Date(), anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.m.update(Ticket, { id: ticket.id }, { estado: 'anulado', conservaCobro: devolucion !== null, anuladoEn: () => 'now()', anuladoPor: sol.solicitadaPor, anuladoMotivo: sol.motivo, anuladoAutorizoPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({
-      entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio },
+      entidad: 'ticket', entidadId: ticket.id, privadaId: this.privadaId, accion: 'anular', antes: { estado: 'vigente', folio: ticket.folio }, despues: { estado: 'anulado', folio: ticket.folio, ...(devolucion ? { devolucion } : {}) },
       motivo: sol.motivo, usuarioId: sol.solicitadaPor, autorizoId: s.usuarioId,
     });
+    if (devolucion?.metodo) {
+      await exigirCajaAbierta(this.m, this.privadaId, 'no se puede registrar la devolución');
+      await this.m.insert(DevolucionTicket, {
+        empresaId: ticket.empresaId, privadaId: this.privadaId, creadoPor: s.usuarioId, ticketId: ticket.id, tipo: 'anulacion', solicitudId: sol.id,
+        montoCentavos: devolucion.montoCentavos, metodo: devolucion.metodo, solicitadoPor: sol.solicitadaPor, autorizoPor: s.usuarioId,
+      });
+    }
     if (pago?.estado === 'aplicado') await this.reembolsarPagoEnLinea(sol, ticket, pago, pasarela);
   }
 

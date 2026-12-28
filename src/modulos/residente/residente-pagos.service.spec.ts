@@ -28,7 +28,7 @@ function armar() {
   const cobro = {
     propuesta: jest.fn(async () => ({
       titularId: TITULAR.id,
-      renglones: [{ tagId: 'tag-1', esquema: 'mensual', desdeMes: '2026-12', meses: 1, estadoActual: 'SUSPENDER' }],
+      avisos: [], renglones: [{ tagId: 'tag-1', esquema: 'mensual', desdeMes: '2026-12', meses: 1, estadoActual: 'SUSPENDER' }],
       cuotaCasa: null,
     })),
     vistaPrevia: jest.fn(async () => ({
