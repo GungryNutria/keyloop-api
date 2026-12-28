@@ -170,6 +170,35 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     expect([r.conteos.conError > 0, deNombre(r), r.titularesQueCambian.total]).toEqual([true, [], 0]);
   });
 
+  it('si tiene documentos o firmas también lo dice; lo eliminado y lo que no se terminó no cuenta', async () => {
+    const [ana, quien] = [e.ids.titulares.ana, e.ids.usuarios['admin.demo']];
+    let n = 0;
+    const documento = async (estado: string, origen: string) =>
+      (await db.query(
+        `INSERT INTO documentos_titular (empresa_id, privada_id, creado_por, titular_id, clase, estado, clave, huella, origen, bytes, activo_en, baja_en, baja_por, motivo_baja)
+         SELECT empresa_id, privada_id, $2::uuid, id, $3, $4::text, $5, 'h', $6, CASE WHEN $4::text IN ('activo', 'eliminado') THEN 10 END, CASE WHEN $4::text IN ('activo', 'eliminado') THEN now() END,
+           CASE WHEN $4::text = 'eliminado' THEN now() END, CASE WHEN $4::text = 'eliminado' THEN $2::uuid END, CASE WHEN $4::text = 'eliminado' THEN 'x' END FROM titulares WHERE id = $1 RETURNING id`,
+        [ana, quien, origen === 'firma' ? 'reglamento' : 'ine', estado, `k-046-${++n}`, origen],
+      )).rows[0].id as string;
+    const conserva = async () => {
+      const r = await previa([['X-9', 'residente', 'Importada Nueve', '', ...casa]], [['10000003', 'X-9']]);
+      return [r.titularesQueCambian.lista[0].conserva, deNombre(r)[0].motivo.split('Importada Nueve')[1]];
+    };
+    await documento('eliminado', 'pdf');
+    await documento('pendiente', 'pdf');
+    await documento('pendiente', 'firma');
+    expect(await conserva()).toEqual([[], '.']);
+    const firmado = await documento('activo', 'firma');
+    await db.query(
+      `INSERT INTO firmas_titular (empresa_id, privada_id, creado_por, titular_id, clase, tipo_persona, version, huella_original, huella_texto, datos_privada, documento_id, medio, atendio_por, firmado_en, huella_firmado, trazo, impreso)
+       SELECT empresa_id, privada_id, $2::uuid, id, 'reglamento', 'residente', '1', 'h', 'h', '{}', $3, 'caja', $2::uuid, now(), 'h', '{}', '{}' FROM titulares WHERE id = $1`, [ana, quien, firmado],
+    );
+    expect(await conserva()).toEqual([['firmas'], ' y conserva las firmas de Ana Prueba.']); // lo firmado no cuenta además como documento
+    await documento('activo', 'pdf');
+    await db.query('UPDATE datos_fiscales SET activo = true WHERE titular_id = $1', [ana]);
+    expect(await conserva()).toEqual([['datosFacturacion', 'documentos', 'firmas'], ' y conserva los datos de facturación, los documentos y las firmas de Ana Prueba.']);
+  });
+
   it('ni el log ni la bitácora llevan nombres ni teléfonos', async () => {
     const bitacora = JSON.stringify((await db.query("SELECT * FROM bitacora WHERE entidad = 'importacion'")).rows);
     expect(bitacora).toContain('vista_previa');
