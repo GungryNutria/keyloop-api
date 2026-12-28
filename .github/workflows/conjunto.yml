@@ -116,6 +116,10 @@ jobs:
       - name: Lo que deja el regreso al publicar otra vez
         if: success() || failure()
         run: BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts secuelas "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: La reparación después de un regreso
+        run: |
+          for vez in 1 2; do docker exec -i kl-db psql -v ON_ERROR_STOP=1 -U postgres keyloop < prueba/reparar.sql; done
+          BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts reparado "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Registros
         if: always()
         run: for c in nueva regreso; do docker logs "$c" 2>&1 | grep -v "RouterExplorer\|RoutesResolver\|InstanceLoader" | tail -40; done
