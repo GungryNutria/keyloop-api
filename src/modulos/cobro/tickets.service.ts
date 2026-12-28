@@ -288,7 +288,7 @@ export class TicketsService {
     return {
       items: filas.map((t) => ({
         id: t.id, folio: t.folio, estado: t.estado, fecha: t.creadoEn.toISOString(), titular: titulares.find((x) => x.id === t.titularId)?.nombre ?? '',
-        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, entroCentavos: entroDe(t), privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
+        cajeroId: t.cajeroId, cajeroNombre: nombreCajero(t), autor: autorTicket(t), metodo: t.metodo, totalCentavos: t.totalCentavos, entroCentavos: entroDe(t), requiereFactura: t.requiereFactura, privada: { id: t.privadaId, nombre: nombrePrivada(t.privadaId) },
       })),
       cantidad,
       pagina,
