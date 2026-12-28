@@ -5,7 +5,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import {
-  avisoOtraPersona, type CampoConDetalle, CAMPOS_IMPORTADOS, camposQueCambian, domicilio, type OtroDato, valoresFinales, type ValoresTitular,
+  avisoOtraPersona, type CampoConDetalle, CAMPOS_IMPORTADOS, camposQueCambian, type DatoConservado, domicilio, type OtroDato, valoresFinales, type ValoresTitular,
 } from '../../core/cambios-titular';
 import { celularVisible, esTelefonoProvisional, exigeTelefono, normalizarCelular, normalizarCorreo, TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { coincideEstatusExcel, estadoCobranza, estadoParaTotales, suspension } from '../../core/estado-cobranza';
@@ -24,6 +24,7 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
+import { datosQueConservan } from './conserva';
 import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
@@ -127,7 +128,7 @@ export type DatosTitular = { nombre: string } & Record<Exclude<CampoConDetalle, 
 /** Una persona que ya existe y cambiaría al confirmar (spec 046). `otraPersona`: lleva la advertencia de `avisoOtraPersona`. */
 export interface TitularQueCambia {
   titularId: string; fila: number; reconocidoPor: 'clave' | 'tag'; tag: string | null; tagAjeno: string | null; otraPersona: boolean; enBaja: boolean;
-  campos: CampoConDetalle[]; otrosDatos: OtroDato[]; antes: DatosTitular; despues: DatosTitular;
+  campos: CampoConDetalle[]; otrosDatos: OtroDato[]; conserva: DatoConservado[]; antes: DatosTitular; despues: DatosTitular;
 }
 export interface Resumen {
   conteos: ConteosResumen;
@@ -295,6 +296,7 @@ export class ImportacionService {
     const clavesVistas = new Set<string>();
     const titularesUsados = new Set<string>();
     const queCambian: TitularQueCambia[] = [];
+    const conservan = await datosQueConservan(this.m, this.privadaId);
     const unidadPorId = new Map(unidades.map((u) => [u.id, u]));
     const nombreCalle = new Map([...calles.map((c) => [c.nombreNorm, c.nombre] as const), ...plan.calles.map((c) => [c.nombreNorm, c.nombre] as const)]);
     const callePorId = new Map(calles.map((c) => [c.id, c.nombreNorm]));
@@ -382,12 +384,13 @@ export class ImportacionService {
       if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en el sistema.`);
       const unidadPrevia = previo?.unidadId ? unidadPorId.get(previo.unidadId)?.clave ?? null : null;
       const enBaja = previo?.estado === 'baja';
+      const conserva = (previo && conservan.get(previo.id)) ?? [];
       const tagAjeno = previo && !porTag ? (numerosPorClave.get(claveExterna) ?? []).find((n) => (tagsDb.get(n) as Tag).titularId !== previo?.id) ?? null : null;
       // Spec 046: hoy solo avisa y la fila se importa. Si se decide no dejarla importar, basta cambiar `avisa` por `falla`.
       const aviso = previo && errores.length === antes
         ? avisoOtraPersona({
           actual: previo.nombre, enBaja, nuevo: v.nombre.trim(), casaNueva: unidadClave !== null && unidadClave !== unidadPrevia ? direccionDe(unidadClave) : null, clave: claveExterna, tag: porTag,
-          tagAjeno: tagAjeno ? { numero: tagAjeno, dueno: titularPorId.get((tagsDb.get(tagAjeno) as Tag).titularId)?.nombre ?? 'otra persona' } : null,
+          tagAjeno: tagAjeno ? { numero: tagAjeno, dueno: titularPorId.get((tagsDb.get(tagAjeno) as Tag).titularId)?.nombre ?? 'otra persona' } : null, conserva,
         })
         : null;
       if (aviso) avisa(f, 'nombre', aviso);
@@ -423,7 +426,7 @@ export class ImportacionService {
         fila.accion = cambia ? 'actualizada' : 'sinCambios';
         const ver = (x: ValoresTitular) =>
           Object.fromEntries(CAMPOS_IMPORTADOS.filter((c) => c.detalle).map(({ campo }) => [campo, campo === 'casa' ? direccionDe(x.casa as string | null) : x[campo]])) as DatosTitular;
-        if (cambia) queCambian.push({ titularId: previo.id, fila: f.fila, reconocidoPor: porTag ? 'tag' : 'clave', tag: porTag, tagAjeno, otraPersona: aviso !== null, enBaja, campos, otrosDatos, antes: ver(actual), despues: ver(final) });
+        if (cambia) queCambian.push({ titularId: previo.id, fila: f.fila, reconocidoPor: porTag ? 'tag' : 'clave', tag: porTag, tagAjeno, otraPersona: aviso !== null, enBaja, campos, otrosDatos, conserva, antes: ver(actual), despues: ver(final) });
       }
       cuenta(f, fila.accion);
       titularesValidos.set(claveExterna, { tipo: previo?.tipo ?? tipo, existenteId: previo?.id ?? null });
