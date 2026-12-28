@@ -28,6 +28,7 @@ import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
+const DEVUELTO = 'Ya se devolvió en Inventario: se conserva así.';
 /** Tope de números de TAG inexistentes en la respuesta (AC-14: respuestas acotadas). */
 const TOPE_INEXISTENTES = 100;
 const TIPOS: string[] = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'] satisfies TipoTitular[];
@@ -79,6 +80,8 @@ interface PlanTag {
   estadoAdmin: 'activo' | 'cancelado' | 'sacado'; motivoEstado?: 'sacado' | null; accion: AccionTag;
   /** Lo único que cambia es que deja de cobrarse: si al confirmar ya no aplica (otra tarifa, un cobro), cuenta como sin cambios. */
   soloSinCobro?: boolean;
+  /** Spec 041: ya estaba devuelto en la vista previa, que lo avisó. Ausente en los planes de antes. */
+  yaDevuelto?: boolean;
 }
 /** Estado administrativo y motivo que escribe la confirmación (spec 017, D-7). */
 const adminDe = (t: PlanTag): { estadoAdmin: 'activo' | 'cancelado'; motivoEstado: 'sacado' | null } =>
@@ -539,7 +542,7 @@ export class ImportacionService {
       const estadoAdmin = conservado ? (previo?.estadoAdmin as 'activo' | 'cancelado') : estadoAdminArchivo;
       const pagadoFinal = conservado ? previoPagado : pagadoHasta;
       cuenta(f, accion);
-      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
+      plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(suelto ? { yaDevuelto: true } : {}), ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
       const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: previo ? previo.sinCobro || pasaASinCobro : tipoSinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
       if (tipoTitular(titular) === 'personal_especial' && !tipoSinCobro && !entradaEstado.sinCobro && estadoAdmin !== 'cancelado') especialesConCobro.push(f);
@@ -708,6 +711,9 @@ export class ImportacionService {
     await bloquearNumeros(this.m, this.privadaId, numerosDelArchivo);
     const omitidos = await this.omitirAlConfirmar(plan.tags, idsTitular, id, new Set(bloqueadas.map((t) => t.id)));
     const seOmite = new Set(omitidos.map((x) => x.numero));
+    // Lo que la vista previa ya avisó tampoco se escribe, pero no cambió después de ella: no se repite en la respuesta.
+    const yaAvisados = new Set(plan.tags.filter((t) => t.yaDevuelto).map((t) => t.numero));
+    const cambiaronDespues = omitidos.filter((x) => !(x.motivo === DEVUELTO && yaAvisados.has(x.numero)));
     const omitidosDe = (accion: AccionTag) => plan.tags.filter((t) => t.accion === accion && seOmite.has(t.numero)).length;
     const numerosQueEscribe = numerosDelArchivo.filter((n) => !seOmite.has(n));
     await registrarImportados(this.m, { ...base, usuarioId: s.usuarioId }, numerosQueEscribe);
@@ -764,8 +770,8 @@ export class ImportacionService {
       sinCambios: previos.sinCambios + nuevosConservados + nuevasOmitidas + yaNoCambian - cambianAhora, conservados: previos.conservados + nuevosConservados + nuevasOmitidas,
     };
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}), ...(omitidos.length > 0 ? { omitidos } : {}) } });
-    return { id, estado: 'confirmada', conteos, omitidos };
+    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}), ...(cambiaronDespues.length > 0 ? { omitidos: cambiaronDespues } : {}) } });
+    return { id, estado: 'confirmada', conteos, omitidos: cambiaronDespues };
   }
 
   /**
@@ -787,7 +793,7 @@ export class ImportacionService {
       const titularId = idsTitular.get(t.titular);
       const porque = x.inventario === 'bloqueado' ? `Está bloqueado (${TEXTO_MOTIVO[x.motivoBloqueo as MotivoBloqueo]}). Quita el bloqueo en Inventario.`
         : x.tagId && (x.titularId !== titularId || t.accion === 'nueva' || deDespues.has(x.tagId) || !yaBloqueadas.has(x.tagId)) ? `La caja lo entregó a ${x.titular ?? 'otra persona'} después de la vista previa.`
-          : !x.tagId && devueltos.has(t.numero) && devueltos.get(t.numero) === titularId ? 'Ya se devolvió en Inventario: se conserva así.' : null;
+          : !x.tagId && devueltos.has(t.numero) && devueltos.get(t.numero) === titularId ? DEVUELTO : null;
       return porque ? [{ numero: t.numero, motivo: porque }] : [];
     });
   }
