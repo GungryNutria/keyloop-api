@@ -72,8 +72,7 @@ export function vencidoSinCubrir(c: CuentaVencible, ctx: ContextoVencido): Venci
 }
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-/** «dic 2026». */
-export const mesCorto = (m: Mes): string => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const mesCorto = (m: Mes): string => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
 function describir(v: VencidoSinCubrir): string {
   const quien = v.tipo === 'casa' ? `cuota de la casa ${v.etiqueta ?? ''}`.trim() : `TAG ${v.etiqueta ?? ''}`.trim();

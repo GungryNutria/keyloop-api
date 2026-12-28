@@ -35,7 +35,7 @@ describe('importar con TAGs ajenos, bloqueados y devueltos (specs 041 y 046)', (
     hoja('Tags', [['numero', 'titular', 'estatus'], ...tags]);
     const r = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, Buffer.from(await libro.xlsx.writeBuffer()), 'mezcla.xlsx');
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
-    return r.body as { id: string; conteos: Conteos; errores: Aviso[]; advertencias: Aviso[]; titularesQueCambian: { total: number; otraPersona: number; lista: { titularId: string }[] } };
+    return r.body as { id: string; conteos: Conteos; errores: Aviso[]; advertencias: Aviso[]; tagsQueCambianDePersona: { lista: { numero: string; loTiene: string; pasaA: string }[] }; tagsQueNoSeMueven: object; titularesQueCambian: { total: number; otraPersona: number; lista: { titularId: string }[] } };
   };
   type Conteos = { nuevas: number; conservados: number };
   type Aviso = { hoja: string; fila: number; columna: string; motivo: string };
@@ -57,17 +57,14 @@ describe('importar con TAGs ajenos, bloqueados y devueltos (specs 041 y 046)', (
       [['X-9', 'residente', 'Importada Nueve', '', ...casa], ['P-1', 'visita_programada', 'Persona Distinta', '']],
       [['10000003', 'X-9', ''], ['10000420', 'X-9', ''], ['82000001', 'X-9', ''], ['82000002', 'X-9', ''], ['10000001', 'P-1', ''], ['82000003', 'X-9', 'CANCELAR']],
     );
-    expect(r.errores).toEqual([
-      { hoja: 'Tags', fila: 3, columna: 'numero', motivo: expect.stringMatching(/^Está bloqueado \(.+\)\. Quita el bloqueo en Inventario\.$/) },
-    ]);
+    expect([r.errores, r.tagsQueNoSeMueven]).toEqual([[], { total: 1, lista: [expect.objectContaining({ fila: 3, motivo: 'BLOQUEADO', bloqueo: 'danado', enElArchivo: 'Importada Nueve' })] }]);
     expect(r.advertencias.filter((a) => a.columna === 'nombre').map((a) => a.motivo)).toEqual([
       'La clave P-1 es de Persona Uno y el TAG 10000001 es de María Ejemplo. Al importar, Persona Uno pasará a llamarse Persona Distinta.',
     ]);
     expect(r.advertencias.filter((a) => a.columna === 'numero').map((a) => a.motivo)).toEqual([
-      'El TAG 10000003 pasa de Ana Prueba a Importada Nueve.', 'El TAG 82000001 lo tuvo Ana Prueba y se devolvió: al importarlo queda asignado a esta persona.',
-      'El TAG 82000002 lo tuvo Persona Uno y se devolvió: al importarlo queda asignado a esta persona.', 'El TAG 10000001 pasa de María Ejemplo a Persona Distinta. María Ejemplo lo tenía pagado hasta nov 2026: esos meses no pasan, cuenta lo del archivo.',
-      'El TAG 82000003 pasa de Ana Prueba a Importada Nueve.',
+      'El TAG 82000001 lo tuvo Ana Prueba y se devolvió: al importarlo queda asignado a esta persona.', 'El TAG 82000002 lo tuvo Persona Uno y se devolvió: al importarlo queda asignado a esta persona.',
     ]);
+    expect(r.tagsQueCambianDePersona.lista.map((t) => [t.numero, t.loTiene, t.pasaA])).toEqual([['10000003', 'Ana Prueba', 'Importada Nueve'], ['82000003', 'Ana Prueba', 'Importada Nueve'], ['10000001', 'María Ejemplo', 'Persona Distinta']]);
     // Spec 047: a Ana no le cambia nada; solo a quien su clave conocida le trae otro nombre.
     expect(r.titularesQueCambian).toMatchObject({ total: 1, otraPersona: 1 });
 

@@ -11875,6 +11875,160 @@
           "lista"
         ]
       },
+      "TagQueCambiaDePersonaDto": {
+        "type": "object",
+        "properties": {
+          "fila": {
+            "type": "number"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "loTiene": {
+            "type": "string"
+          },
+          "leQuedan": {
+            "type": "number"
+          },
+          "pasaA": {
+            "type": "string"
+          },
+          "ficha": {
+            "type": "string",
+            "enum": [
+              "nueva",
+              "existente",
+              "aparte"
+            ]
+          },
+          "parecidaA": {
+            "type": "string",
+            "nullable": true
+          },
+          "pagadoAntes": {
+            "type": "string",
+            "nullable": true
+          },
+          "pagadoDespues": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "fila",
+          "numero",
+          "loTiene",
+          "leQuedan",
+          "pasaA",
+          "ficha",
+          "parecidaA",
+          "pagadoAntes",
+          "pagadoDespues"
+        ]
+      },
+      "TagsQueCambianDePersonaDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number"
+          },
+          "personasSinTag": {
+            "type": "number"
+          },
+          "tagsDelArchivo": {
+            "type": "number"
+          },
+          "resaltar": {
+            "type": "boolean"
+          },
+          "lista": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagQueCambiaDePersonaDto"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "personasSinTag",
+          "tagsDelArchivo",
+          "resaltar",
+          "lista"
+        ]
+      },
+      "TagQueNoSeMueveDto": {
+        "type": "object",
+        "properties": {
+          "fila": {
+            "type": "number"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "loTiene": {
+            "type": "string",
+            "nullable": true
+          },
+          "loTuvo": {
+            "type": "string",
+            "nullable": true
+          },
+          "enElArchivo": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "REPUESTO",
+              "BLOQUEADO",
+              "SOLICITUD_PENDIENTE",
+              "VENTA_ANULADA",
+              "PAGO_EN_LINEA"
+            ]
+          },
+          "bloqueo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "danado",
+              "perdido",
+              "robado"
+            ]
+          },
+          "repuestoPor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "fila",
+          "numero",
+          "loTiene",
+          "loTuvo",
+          "enElArchivo",
+          "motivo",
+          "bloqueo",
+          "repuestoPor"
+        ]
+      },
+      "TagsQueNoSeMuevenDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number"
+          },
+          "lista": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagQueNoSeMueveDto"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "lista"
+        ]
+      },
       "RangoMesesDto": {
         "type": "object",
         "properties": {
@@ -12060,7 +12214,10 @@
             "$ref": "#/components/schemas/TitularesQueCambianDto"
           },
           "tagsQueCambianDePersona": {
-            "type": "number"
+            "$ref": "#/components/schemas/TagsQueCambianDePersonaDto"
+          },
+          "tagsQueNoSeMueven": {
+            "$ref": "#/components/schemas/TagsQueNoSeMuevenDto"
           },
           "diferenciasEstatus": {
             "type": "object",

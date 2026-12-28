@@ -3,18 +3,24 @@ import { noReactivable, type NoReactivable } from '../../core/reactivar';
 
 /** Spec 047: importar puede pasar un TAG de una persona a otra. Aquí, lo que hay que saber antes de moverlo; quien escribe es `soltarParaMover`. */
 
+export interface SinVuelta {
+  porque: NoReactivable;
+  /** El TAG que lo reemplazó; nulo si no es por eso. */
+  repuestoPor: string | null;
+}
+
 /** De esos TAGs, los cancelados que no vuelven a servir (los reemplazó otro o se anuló su venta): la misma regla que al reactivarlos en la ficha. */
-export async function noReactivables(m: EntityManager, privadaId: string, tagIds: readonly string[]): Promise<Map<string, NoReactivable>> {
+export async function noReactivables(m: EntityManager, privadaId: string, tagIds: readonly string[]): Promise<Map<string, SinVuelta>> {
   if (tagIds.length === 0) return new Map();
-  const filas: { id: string; estado: string; repuesto: boolean; anulado: boolean }[] = await m.query(
-    `SELECT g.id, g.estado_admin AS estado, EXISTS (SELECT 1 FROM tags n WHERE n.privada_id = $1 AND n.repone_a_tag_id = g.id) AS repuesto,
+  const filas: { id: string; estado: string; repuesto: string | null; anulado: boolean }[] = await m.query(
+    `SELECT g.id, g.estado_admin AS estado, (SELECT n.numero FROM tags n WHERE n.privada_id = $1 AND n.repone_a_tag_id = g.id ORDER BY n.creado_en DESC LIMIT 1) AS repuesto,
        EXISTS (SELECT 1 FROM tickets t WHERE t.privada_id = $1 AND t.id = g.creado_por_ticket_id AND t.estado = 'anulado') AS anulado
      FROM tags g WHERE g.privada_id = $1 AND g.id = ANY ($2::uuid[]) AND g.estado_admin = 'cancelado'`,
     [privadaId, tagIds],
   );
   return new Map(filas.flatMap((f) => {
-    const porque = noReactivable({ estadoAdmin: f.estado, repuesto: f.repuesto, anulado: f.anulado });
-    return porque ? [[f.id, porque] as const] : [];
+    const porque = noReactivable({ estadoAdmin: f.estado, repuesto: f.repuesto !== null, anulado: f.anulado });
+    return porque ? [[f.id, { porque, repuestoPor: porque === 'REPUESTO' ? f.repuesto : null }] as const] : [];
   }));
 }
 

@@ -6,10 +6,13 @@ type Fila = (string | number)[];
 type Aviso = { hoja: string; fila: number; columna: string; motivo: string };
 type Persona = [clave: string, nombre: string, celular?: string, casa?: Fila, tipo?: string];
 interface Previa {
-  id: string; errores: Aviso[]; advertencias: Aviso[]; titularesNuevos: number; tagsQueCambianDePersona: number; conteos: Record<string, number>;
+  id: string; errores: Aviso[]; advertencias: Aviso[]; titularesNuevos: number; conteos: Record<string, number>;
   titularesQueCambian: { total: number; otraPersona: number; lista: { titularId: string; reconocidoPor: string; otraPersona: boolean; tag: string | null }[] };
+  tagsQueCambianDePersona: { total: number; personasSinTag: number; tagsDelArchivo: number; resaltar: boolean; lista: Cambia[] }; tagsQueNoSeMueven: { total: number; lista: NoMueve[] };
   tags: { numero: string; accion: string; pagadoHasta: string | null }[]; historial?: { nuevas: number; aCero: number; omitidas: Record<string, number> };
 }
+interface Cambia { fila: number; numero: string; loTiene: string; leQuedan: number; pasaA: string; ficha: string; parecidaA: string | null; pagadoAntes: string | null; pagadoDespues: string | null }
+interface NoMueve { fila: number; numero: string; loTiene: string | null; loTuvo: string | null; enElArchivo: string; motivo: string; bloqueo: string | null; repuestoPor: string | null }
 const V = '/api/v1';
 const B204: Fila = ['Calle Uno', 'B', '204', 'propietario'];
 const NUEVA: Fila = ['Calle Uno', 'C', '301', 'propietario'];
@@ -46,13 +49,13 @@ async function escenario() {
     `SELECT t.id, t.nombre, g.id AS "tagId", g.estado_admin AS estado, to_char(g.pagado_hasta, 'YYYY-MM') AS pagado FROM tags g JOIN titulares t ON t.id = g.titular_id WHERE g.numero = $1 AND g.privada_id = $2 AND g.asignacion_actual`, [numero, norte])).rows[0];
   const ficha = async (titularId: string) => (await db.query('SELECT to_jsonb(t) AS t FROM titulares t WHERE id = $1', [titularId])).rows[0].t;
   const cuantos = async () => (await db.query('SELECT count(*)::int AS n FROM titulares WHERE privada_id = $1', [norte])).rows[0].n as number;
-  const deTags = (r: Previa) => r.advertencias.filter((a) => a.hoja === 'Tags' && a.columna === 'numero').map((a) => a.motivo);
+  const cambian = (r: Previa) => r.tagsQueCambianDePersona.total;
   const deNombre = (r: Previa) => r.advertencias.filter((a) => a.columna === 'nombre').map((a) => a.motivo);
   const cerrar = async () => {
     await db.end();
     await e.cerrar();
   };
-  return { e, db, norte, admin, previa, confirmar, quien, ficha, cuantos, deTags, deNombre, cerrar, tag: (n: string) => e.ids.tags[`norte:${n}`], titular: (t: string) => e.ids.titulares[t] };
+  return { e, db, norte, admin, previa, confirmar, quien, ficha, cuantos, cambian, deNombre, cerrar, tag: (n: string) => e.ids.tags[`norte:${n}`], titular: (t: string) => e.ids.titulares[t] };
 }
 type Escenario = Awaited<ReturnType<typeof escenario>>;
 
@@ -76,10 +79,14 @@ describe('importar mueve solo el TAG (spec 047)', () => {
     const [antes, cosas, n] = [await x.ficha(ana), await suyo(), await x.cuantos()];
 
     const r = await x.previa([['X-9', 'Luisa Ficticia', '8710000999', NUEVA]], [['10000003', 'X-9', '2026-10', 'OK']]);
-    expect(r.errores).toEqual([]);
-    expect(x.deTags(r)).toEqual(['El TAG 10000003 pasa de Ana Prueba a Luisa Ficticia. Ana Prueba lo tenía pagado hasta ene 2027: esos meses no pasan, cuenta lo del archivo.']);
-    expect(x.deNombre(r)).toEqual([]);
-    expect([r.titularesNuevos, r.tagsQueCambianDePersona, r.titularesQueCambian.total]).toEqual([1, 1, 0]);
+    // En su lista y solo ahí: ni error ni advertencia.
+    expect([r.errores, r.advertencias.filter((a) => a.columna !== 'celular'), r.tagsQueNoSeMueven]).toEqual([[], [], { total: 0, lista: [] }]);
+    expect(r.tagsQueCambianDePersona).toEqual({
+      total: 1, personasSinTag: 1, tagsDelArchivo: 1, resaltar: true,
+      lista: [{ fila: 2, numero: '10000003', loTiene: 'Ana Prueba', leQuedan: 0, pasaA: 'Luisa Ficticia', ficha: 'nueva', parecidaA: null, pagadoAntes: '2027-01', pagadoDespues: '2026-10' }],
+    });
+    expect((await x.admin().get(`${V}/importaciones/${r.id}`)).body.tagsQueCambianDePersona).toEqual(r.tagsQueCambianDePersona);
+    expect([r.titularesNuevos, r.titularesQueCambian.total]).toEqual([1, 0]);
     expect(r.tags[0]).toMatchObject({ accion: 'actualizada', pagadoHasta: '2026-10' });
     expect((await x.quien('10000003')).nombre).toBe('Ana Prueba'); // la vista previa no mueve nada
     expect(await x.confirmar(r.id)).toMatchObject({ omitidos: [], tagsQueCambiaronDePersona: 1 });
@@ -97,7 +104,7 @@ describe('importar mueve solo el TAG (spec 047)', () => {
 
     // El mismo archivo otra vez: nada cambia.
     const otra = await x.previa([['X-9', 'Luisa Ficticia', '8710000999', NUEVA]], [['10000003', 'X-9', '2026-10', 'OK']]);
-    expect([otra.conteos.nuevas, otra.conteos.actualizadas, otra.advertencias, otra.tagsQueCambianDePersona]).toEqual([0, 0, [], 0]);
+    expect([otra.conteos.nuevas, otra.conteos.actualizadas, otra.advertencias, x.cambian(otra)]).toEqual([0, 0, [], 0]);
     expect((await x.confirmar(otra.id)).tagsQueCambiaronDePersona).toBe(0);
     expect(await x.cuantos()).toBe(n + 1);
   });
@@ -107,7 +114,7 @@ describe('importar mueve solo el TAG (spec 047)', () => {
     const n = await x.cuantos();
     // Por teléfono, sin clave.
     const uno = await x.previa([['M-1', 'MARIA EJEMPLO', '8710000001', NUEVA]], [['10000003', 'M-1', '2026-12', 'OK']]);
-    expect([uno.errores, uno.titularesNuevos, x.deTags(uno).length, x.deNombre(uno)]).toEqual([[], 0, 1, []]);
+    expect([uno.errores, uno.titularesNuevos, uno.tagsQueCambianDePersona.lista[0].ficha, x.deNombre(uno)]).toEqual([[], 0, 'existente', []]);
     expect(uno.titularesQueCambian.lista).toEqual([expect.objectContaining({ titularId: maria, reconocidoPor: 'nombre', tag: null, otraPersona: false })]);
     await x.confirmar(uno.id);
     expect((await x.quien('10000003')).id).toBe(maria);
@@ -120,7 +127,8 @@ describe('importar mueve solo el TAG (spec 047)', () => {
 
   it('alguien con el mismo nombre pero otro teléfono y otra casa queda en una ficha aparte, y se avisa', async () => {
     const r = await x.previa([['M-1', 'María Ejemplo', '8710000777', NUEVA]], [['10000003', 'M-1', '2026-12', 'OK']]);
-    expect([r.titularesNuevos, x.deNombre(r)]).toEqual([1, ['Ya hay otra ficha a nombre de María Ejemplo: esta entra aparte. Si es la misma persona, corrige su tipo, teléfono o casa en el archivo y vuelve a subirlo.']]);
+    expect([r.titularesNuevos, x.deNombre(r)]).toEqual([1, []]);
+    expect(r.tagsQueCambianDePersona.lista[0]).toMatchObject({ loTiene: 'Ana Prueba', pasaA: 'María Ejemplo', ficha: 'aparte', parecidaA: 'María Ejemplo' });
     await x.confirmar(r.id);
     const q = await x.quien('10000003');
     expect([q.nombre, q.id === x.titular('maria')]).toEqual(['María Ejemplo', false]);
@@ -129,9 +137,9 @@ describe('importar mueve solo el TAG (spec 047)', () => {
   it('AC-5: una corrección del nombre de la misma persona no crea otra ficha ni mueve el TAG', async () => {
     await x.db.query("UPDATE titulares SET celular = '8710000003' WHERE id = $1", [x.titular('ana')]);
     const n = await x.cuantos();
-    for (const [i, [nombre, celular]] of ([['ANA PRUEBA', ''], ['Ana Prueba Gómez', ''], ['Ana Prueva Gómez', ''], ['A. Gómez', '8710000003']] as const).entries()) {
+    for (const [i, [nombre, celular]] of ([['ANA PRUEBA', ''], ['Ana Prueba Gómez', ''], ['Ana Prueva Gómez', ''], ['Ana Gómez', '8710000003']] as const).entries()) {
       const r = await x.previa([[`C-${i}`, nombre, celular]], [['10000003', `C-${i}`, '2026-12', 'OK']]);
-      expect([nombre, r.errores, r.titularesNuevos, r.tagsQueCambianDePersona, x.deTags(r)]).toEqual([nombre, [], 0, 0, []]);
+      expect([nombre, r.errores, r.titularesNuevos, x.cambian(r)]).toEqual([nombre, [], 0, 0]);
       expect(r.titularesQueCambian.lista[0]).toMatchObject({ titularId: x.titular('ana'), reconocidoPor: 'tag', tag: '10000003', otraPersona: false });
       await x.confirmar(r.id);
       expect(await x.quien('10000003')).toMatchObject({ id: x.titular('ana'), tagId: x.tag('10000003'), nombre });
@@ -140,26 +148,28 @@ describe('importar mueve solo el TAG (spec 047)', () => {
     expect(await x.cuantos()).toBe(n);
   });
 
-  it('una pareja (mismo teléfono y misma casa) son dos personas, y con duda se avisa que entra aparte', async () => {
+  it.each(['Jorge Ficticio', 'Luisa Prueba', 'A. Prueba'])('una pareja o una familia (mismo teléfono, misma casa, y hasta el apellido) son dos personas, con la duda a la vista: %s', async (nombre) => {
     await x.db.query("UPDATE titulares SET celular = '8710000003' WHERE id = $1", [x.titular('ana')]);
     const antes = await x.ficha(x.titular('ana'));
-    const r = await x.previa([['X-9', 'Luis Ficticio Dos', '8710000003']], [['10000003', 'X-9', '2026-12', 'OK']]);
-    expect([r.titularesNuevos, x.deNombre(r)]).toEqual([1, ['Luis Ficticio Dos entra en su propia ficha, aparte de Ana Prueba. Si es la misma persona, corrige el nombre en su ficha y vuelve a subir el archivo.']]);
+    const r = await x.previa([['X-9', nombre, '8710000003']], [['10000003', 'X-9', '2026-12', 'OK']]);
+    expect([r.titularesNuevos, r.titularesQueCambian.total, x.deNombre(r)]).toEqual([1, 0, []]);
+    expect(r.tagsQueCambianDePersona.lista[0]).toMatchObject({ pasaA: nombre, ficha: 'aparte', parecidaA: 'Ana Prueba' });
     await x.confirmar(r.id);
-    expect([(await x.quien('10000003')).nombre, await x.ficha(x.titular('ana'))]).toEqual(['Luis Ficticio Dos', antes]);
+    expect([(await x.quien('10000003')).nombre, await x.ficha(x.titular('ana'))]).toEqual([nombre, antes]);
   });
 
   it('dos personas intercambian sus TAGs, con clave o sin ella; y una clave conocida recibe el de otra persona', async () => {
     const [ana, jose] = [x.titular('ana'), x.titular('jose')];
     const r = await x.previa([['A-1', 'Ana Prueba'], ['J-1', 'José Muestra']], [['10000004', 'A-1', '2026-12', 'OK'], ['10000003', 'J-1', '2026-11', 'OK']]);
-    expect([r.errores, r.titularesNuevos, r.tagsQueCambianDePersona]).toEqual([[], 0, 2]);
+    expect([r.errores, r.titularesNuevos, x.cambian(r)]).toEqual([[], 0, 2]);
+    // A cada quien le quitan uno y el mismo archivo le da otro: nadie se queda sin TAG.
+    expect([r.tagsQueCambianDePersona.personasSinTag, r.tagsQueCambianDePersona.lista.map((t) => [t.loTiene, t.leQuedan, t.ficha])]).toEqual([0, [['José Muestra', 1, 'existente'], ['Ana Prueba', 1, 'existente']]]);
     expect(await x.confirmar(r.id)).toMatchObject({ omitidos: [], tagsQueCambiaronDePersona: 2 });
     expect([await x.quien('10000004'), await x.quien('10000003')]).toMatchObject([{ id: ana, pagado: '2026-12' }, { id: jose, pagado: '2026-11' }]);
     // De regreso, ya con sus claves y solo con la hoja Tags.
     const vuelta = await x.previa([], [['10000003', 'A-1', '2026-12', 'OK'], ['10000004', 'J-1', '2026-11', 'OK']]);
-    expect([vuelta.errores, x.deTags(vuelta)]).toEqual([[], [
-      'El TAG 10000003 pasa de José Muestra a Ana Prueba. José Muestra lo tenía pagado hasta nov 2026: esos meses no pasan, cuenta lo del archivo.',
-      'El TAG 10000004 pasa de Ana Prueba a José Muestra. Ana Prueba lo tenía pagado hasta dic 2026: esos meses no pasan, cuenta lo del archivo.',
+    expect([vuelta.errores, vuelta.tagsQueCambianDePersona.lista]).toMatchObject([[], [
+      { numero: '10000003', loTiene: 'José Muestra', pasaA: 'Ana Prueba', pagadoAntes: '2026-11', pagadoDespues: '2026-12' }, { numero: '10000004', loTiene: 'Ana Prueba', pasaA: 'José Muestra', pagadoAntes: '2026-12', pagadoDespues: '2026-11' },
     ]]);
     await x.confirmar(vuelta.id);
     expect([(await x.quien('10000003')).id, (await x.quien('10000004')).id]).toEqual([ana, jose]);
@@ -183,38 +193,82 @@ describe('importar mueve solo el TAG (spec 047)', () => {
   it('no se mueve uno reemplazado, con su venta anulada, bloqueado, con solicitud pendiente o con un pago en línea en curso; y se dice por qué', async () => {
     const mover = async (numero = '10000003', estatus = 'OK') => {
       const r = await x.previa([['X-9', 'Luisa Ficticia', '', NUEVA]], [[numero, 'X-9', '2026-12', estatus]]);
-      expect([r.tagsQueCambianDePersona, x.deTags(r)]).toEqual([0, []]);
-      return r.errores;
+      // Solo en su lista: no se repite en errores, pero cuenta como fila que no entra.
+      expect([x.cambian(r), r.errores, r.conteos.conError, r.tagsQueNoSeMueven.total]).toEqual([0, [], 1, 1]);
+      return r.tagsQueNoSeMueven.lista;
     };
-    const error = (motivo: string) => [{ hoja: 'Tags', fila: 2, columna: 'numero', motivo }];
+    const no = (motivo: string, d: Partial<NoMueve> = {}) => [{ fila: 2, numero: '10000003', loTiene: 'Ana Prueba', loTuvo: null, enElArchivo: 'Luisa Ficticia', motivo, bloqueo: null, repuestoPor: null, ...d }];
     const t3 = x.tag('10000003');
 
     await x.db.query("INSERT INTO solicitudes (empresa_id, privada_id, tipo, motivo, solicitada_por, tag_id) SELECT empresa_id, privada_id, 'suspension', 'x', $2, id FROM tags WHERE id = $1", [t3, x.e.ids.usuarios['caja.norte']]);
-    expect(await mover()).toEqual(error('El TAG 10000003 es de Ana Prueba y tiene una solicitud pendiente: no se mueve hasta que se resuelva.'));
+    expect(await mover()).toEqual(no('SOLICITUD_PENDIENTE'));
     await x.db.query('DELETE FROM solicitudes');
 
     const [{ id: cuenta }] = (await x.db.query("INSERT INTO cuentas_residente (celular, hash) VALUES ('8710000088', 'x') RETURNING id")).rows;
     await x.db.query("INSERT INTO pagos_en_linea (empresa_id, privada_id, titular_id, creado_por_cuenta, llave, borrador, total_centavos, periodo, expira_en) SELECT empresa_id, privada_id, id, $2, 'k', '{}', 9000, '2026-12-01', now() + interval '1 day' FROM titulares WHERE id = $1", [x.titular('ana'), cuenta]);
-    expect(await mover()).toEqual(error('El TAG 10000003 es de Ana Prueba y tiene un pago en línea en curso: no se mueve hasta que se resuelva.'));
+    expect(await mover()).toEqual(no('PAGO_EN_LINEA'));
     await x.db.query("UPDATE pagos_en_linea SET estado = 'expirado'");
 
     await x.db.query("UPDATE tags SET estado_admin = 'cancelado', motivo_estado = 'reposición' WHERE id = $1", [t3]);
     await x.db.query("INSERT INTO tags (empresa_id, privada_id, numero, titular_id, repone_a_tag_id) SELECT empresa_id, privada_id, '10000905', titular_id, id FROM tags WHERE id = $1", [t3]);
-    expect(await mover()).toEqual(error('Al TAG 10000003 lo reemplazó otro: importar no lo vuelve a activar.'));
+    expect(await mover()).toEqual(no('REPUESTO', { repuestoPor: '10000905' }));
     // Tampoco a la misma persona, si el archivo lo trae como vigente; si lo trae cancelado, sigue igual.
-    const suyo = async (estatus: string) => (await x.previa([['A-1', 'Ana Prueba']], [['10000003', 'A-1', '2026-12', estatus]])).errores;
-    expect(await suyo('OK')).toEqual([{ hoja: 'Tags', fila: 2, columna: 'estatus', motivo: 'Al TAG 10000003 lo reemplazó otro: importar no lo vuelve a activar.' }]);
+    const suyo = async (estatus: string) => (await x.previa([['A-1', 'Ana Prueba']], [['10000003', 'A-1', '2026-12', estatus]])).tagsQueNoSeMueven.lista;
+    expect(await suyo('OK')).toEqual(no('REPUESTO', { enElArchivo: 'Ana Prueba', repuestoPor: '10000905' }));
     expect([await suyo(''), await suyo('CANCELAR')]).toEqual([[], []]);
 
     const api = x.e.api('caja.norte');
     const venta = await api.post(`${V}/tickets`, { titularId: x.titular('jardines'), metodo: 'efectivo', alta: { tags: [{ numero: '10000700' }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 }, totalEsperadoCentavos: 31_500 }).set('Idempotency-Key', 'mover-venta');
     expect([venta.status, venta.body.codigo]).toEqual([201, undefined]);
     expect((await x.admin().post(`${V}/tickets/${venta.body.id}/solicitar-anulacion`, { motivo: 'x', devolucion: { montoCentavos: 0 } })).status).toBe(201);
-    expect(await mover('10000700')).toEqual(error('Se anuló el ticket que dio de alta el TAG 10000700: importar no lo vuelve a activar.'));
+    expect(await mover('10000700')).toEqual(no('VENTA_ANULADA', { numero: '10000700', loTiene: 'Jardines Demo' }));
 
     expect((await x.e.api('super.norte').post(`${V}/inventario/tags/10000701/estado`, { accion: 'bloquear', motivo: 'robado' })).status).toBe(200);
-    expect(await mover('10000701')).toEqual(error('Está bloqueado (robado). Quita el bloqueo en Inventario.'));
+    expect(await mover('10000701')).toEqual(no('BLOQUEADO', { numero: '10000701', loTiene: null, bloqueo: 'robado' }));
+    // Uno que alguien tuvo: se dice quién.
+    await x.db.query("UPDATE tags SET estado_admin = 'cancelado' WHERE id = $1", [x.tag('10000004')]);
+    expect((await x.e.api('super.norte').post(`${V}/inventario/tags/10000004/estado`, { accion: 'bloquear', motivo: 'perdido' })).status).toBe(200);
+    expect(await mover('10000004')).toEqual(no('BLOQUEADO', { numero: '10000004', loTiene: null, loTuvo: 'José Muestra', bloqueo: 'perdido' }));
+    // Con otro error en la fila va todo en errores, y no en las dos partes.
+    const dos = await x.previa([['X-9', 'Luisa Ficticia', '', NUEVA]], [['10000004', 'X-9', 'mal', 'OK']]);
+    expect([dos.tagsQueNoSeMueven, dos.errores.map((e) => e.motivo), dos.conteos.conError]).toEqual([{ total: 0, lista: [] }, ['El pagado hasta debe ser AAAA-MM.', 'Está bloqueado (perdido). Quita el bloqueo en Inventario.'], 1]);
     expect(await x.ficha(x.titular('ana'))).toMatchObject({ nombre: 'Ana Prueba', clave_externa: null });
+  });
+
+  it('si el TAG no se mueve, solo no entra su fila: la persona del archivo sí se guarda, y la duda se avisa en ella', async () => {
+    await x.db.query("INSERT INTO solicitudes (empresa_id, privada_id, tipo, motivo, solicitada_por, tag_id) SELECT empresa_id, privada_id, 'suspension', 'x', $2, id FROM tags WHERE id = $1", [x.tag('10000003'), x.e.ids.usuarios['caja.norte']]);
+    const r = await x.previa([['X-9', 'Luisa Prueba', '', NUEVA]], [['10000003', 'X-9', '2026-12', 'OK']]);
+    expect([r.titularesNuevos, r.tagsQueNoSeMueven.total, x.deNombre(r)]).toEqual([1, 1, ['Luisa Prueba entra en su propia ficha, aparte de Ana Prueba. Si es la misma persona, corrige el nombre en su ficha y vuelve a subir el archivo.']]);
+    await x.confirmar(r.id);
+    const [luisa] = (await x.db.query("SELECT t.nombre, (SELECT count(*)::int FROM tags g WHERE g.titular_id = t.id) AS tags FROM titulares t WHERE clave_externa = 'X-9'")).rows;
+    expect([luisa, (await x.quien('10000003')).id]).toEqual([{ nombre: 'Luisa Prueba', tags: 0 }, x.titular('ana')]);
+  });
+
+  it('la lista: primero quien se queda sin TAG, luego las dudas y luego el resto; se resalta con más de 10 o más del 2 %', async () => {
+    // María tiene dos y le quitan uno; José, su único TAG; Ana, el suyo, pero el archivo le da otro nuevo y quien lo recibe se le parece.
+    const r = await x.previa(
+      [['L-1', 'Luisa Ficticia', '', NUEVA], ['L-2', 'Luis Prueba', '', NUEVA], ['L-3', 'Rosa Ficticia', '', NUEVA], ['A-1', 'Ana Prueba']],
+      [['10000001', 'L-1', '', 'OK'], ['10000003', 'L-2', '2026-12', 'OK'], ['10000004', 'L-3', '2026-12', 'OK'], ['20000900', 'A-1', '2026-12', 'OK']],
+    );
+    expect(r.errores).toEqual([]);
+    expect(r.tagsQueCambianDePersona).toMatchObject({ total: 3, personasSinTag: 1, tagsDelArchivo: 4, resaltar: true });
+    expect(r.tagsQueCambianDePersona.lista.map((t) => [t.fila, t.loTiene, t.leQuedan, t.pasaA, t.ficha, t.pagadoAntes, t.pagadoDespues])).toEqual([
+      [4, 'José Muestra', 0, 'Rosa Ficticia', 'nueva', '2026-07', '2026-12'], [3, 'Ana Prueba', 1, 'Luis Prueba', 'aparte', '2026-12', '2026-12'], [2, 'María Ejemplo', 1, 'Luisa Ficticia', 'nueva', '2026-11', null],
+    ]);
+    const n = await x.cuantos();
+    await x.confirmar(r.id);
+    expect([(await x.quien('20000900')).id, await x.cuantos()]).toEqual([x.titular('ana'), n + 3]); // Ana recibe el nuevo en su ficha de siempre
+    // Ahora le quitan a María el que le quedaba.
+    const cancela = await x.previa([['L-9', 'Otra Persona', '', NUEVA], ['M-1', 'María Ejemplo']], [['10000002', 'L-9', '', 'OK']]);
+    expect(cancela.tagsQueCambianDePersona).toMatchObject({ personasSinTag: 1, lista: [{ leQuedan: 0 }] });
+
+    await x.db.query("INSERT INTO tags (empresa_id, privada_id, numero, titular_id) SELECT empresa_id, privada_id, (30000900 + n)::text, id, true FROM titulares, generate_series(1, 600) AS n WHERE id = $1".replace('titular_id)', 'titular_id, sin_cobro)'), [x.titular('jose')]);
+    const muchos = async (mueven: number, total: number) => (await x.previa([['L-1', 'Luisa Ficticia', '', NUEVA]], Array.from({ length: total }, (_, i): Fila => [String(i < mueven ? 30_000_901 + i : 31_000_000 + i), 'L-1', '', 'OK']))).tagsQueCambianDePersona;
+    const resaltar = async (mueven: number, total: number) => (await muchos(mueven, total)).resaltar;
+    expect([await resaltar(10, 500), await resaltar(10, 499), await resaltar(11, 900), await resaltar(1, 50), await resaltar(1, 49)]).toEqual([false, true, true, false, true]);
+    // Acotada: el total va aparte.
+    const todos = await muchos(600, 600);
+    expect([todos.total, todos.lista.length]).toEqual([600, 500]);
   });
 
   it('uno cancelado que no se reemplazó sí se mueve, y se avisa que vuelve a servir; el motivo se queda con la asignación anterior', async () => {
@@ -231,7 +285,7 @@ describe('importar mueve solo el TAG (spec 047)', () => {
     const antes = await x.ficha(x.titular('ana'));
     const probar = async (clave: string, cambio: () => Promise<unknown>) => {
       const r = await x.previa([[clave, `Luisa Ficticia ${clave}`, '', NUEVA]], [['10000003', clave, '2026-10', 'OK']]);
-      expect(r.tagsQueCambianDePersona).toBe(1);
+      expect(x.cambian(r)).toBe(1);
       await cambio();
       const c = await x.confirmar(r.id);
       expect([clave, c.tagsQueCambiaronDePersona, c.conteos.conservados]).toEqual([clave, 0, r.conteos.conservados + 1]);
@@ -293,7 +347,7 @@ describe('importar mueve solo el TAG (spec 047)', () => {
     const casa = async (clave: string) => (await x.db.query("SELECT to_char(pagado_hasta, 'YYYY-MM') AS p FROM unidades WHERE clave = $1 AND privada_id = $2", [clave, x.norte])).rows[0]?.p;
     expect(await casa('UNO-B-204')).toBe('2026-12'); // la de Ana y José, por el TAG de Ana
     const r = await x.previa([['X-9', 'Luisa Ficticia', '', NUEVA], ['J-1', 'José Muestra']], [['10000003', 'X-9', '2026-09', 'OK'], ['10000004', 'J-1', '2026-08', 'OK']]);
-    expect([r.errores, r.tagsQueCambianDePersona]).toEqual([[], 1]);
+    expect([r.errores, x.cambian(r)]).toEqual([[], 1]);
     await x.confirmar(r.id);
     expect([await casa('UNO-B-204'), await casa('UNO-C-301')]).toEqual(['2026-12', '2026-09']);
     expect([await x.quien('10000003'), await x.quien('10000004')]).toMatchObject([{ nombre: 'Luisa Ficticia', pagado: '2026-09' }, { nombre: 'José Muestra', pagado: '2026-12' }]);
