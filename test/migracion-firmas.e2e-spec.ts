@@ -61,7 +61,7 @@ describe('migración firmas (spec 045)', () => {
         `INSERT INTO documentos_titular (empresa_id, privada_id, creado_por, titular_id, clase, estado, clave, huella, origen, bytes, activo_en) SELECT empresa_id, id, $2, $3, 'reglamento', 'activo', 'k-' || $4::int, 'h', 'firma', 10, now() FROM privadas WHERE id = $1 RETURNING id`, [...quien, ++n],
       )).rows[0].id;
     const comunes = "'reglamento', 'residente', '1', 'h', 'h', '{}'";
-    const [{ id: impresion }] = (await db.query(`INSERT INTO firmas_impresiones (empresa_id, privada_id, creado_por, titular_id, clase, tipo_persona, version, huella_original, huella_texto, datos_privada) SELECT empresa_id, id, $2, $3, ${comunes} FROM privadas WHERE id = $1 RETURNING id`, quien)).rows;
+    const [{ id: impresion }] = (await db.query(`INSERT INTO firmas_impresiones (empresa_id, privada_id, creado_por, titular_id, clase, tipo_persona, version, huella_original, huella_texto, datos_privada, impreso) SELECT empresa_id, id, $2, $3, ${comunes}, '{}' FROM privadas WHERE id = $1 RETURNING id`, quien)).rows;
     const firma = async (x: { medio: string; trazo?: string; impreso?: string; impresion?: string; reemplaza?: string }) =>
       fallo(
         `INSERT INTO firmas_titular (empresa_id, privada_id, creado_por, titular_id, clase, tipo_persona, version, huella_original, huella_texto, datos_privada, documento_id, medio, atendio_por, firmado_en, huella_firmado, trazo, impreso, impresion_id, reemplaza_a)
@@ -70,11 +70,12 @@ describe('migración firmas (spec 045)', () => {
       );
     // Dos firmados activos de la misma clase conviven: el candado de «uno activo» es solo de lo que se sube.
     const pantalla = { medio: 'caja', trazo: '{}', impreso: '{}' };
-    for (const mal of [{ medio: 'caja' }, { ...pantalla, impresion }, { medio: 'papel' }, { medio: 'papel', impresion, trazo: '{}' }, { ...pantalla, medio: 'correo' }]) expect([mal, await firma(mal)]).toEqual([mal, ['23514', 'firmas_titular_medio_ck']]);
-    expect(await firma({ medio: 'papel', impresion })).toBeNull();
+    for (const mal of [{ medio: 'caja' }, { ...pantalla, impresion }, { medio: 'papel' }, { medio: 'papel', impresion }, { medio: 'papel', impresion, impreso: '{}', trazo: '{}' }, { ...pantalla, medio: 'correo' }]) expect([mal, await firma(mal)]).toEqual([mal, ['23514', 'firmas_titular_medio_ck']]);
+    const papel = { medio: 'papel', impresion, impreso: '{}' };
+    expect(await firma(papel)).toBeNull();
     expect(await firma(pantalla)).toEqual(['23505', 'firmas_titular_una_uq']);
     const [{ id }] = (await db.query('SELECT id FROM firmas_titular')).rows;
-    expect([await firma({ medio: 'papel', impresion, reemplaza: id }), await firma({ medio: 'papel', impresion, reemplaza: id })]).toEqual([null, ['23505', 'firmas_titular_reemplaza_uq']]);
+    expect([await firma({ ...papel, reemplaza: id }), await firma({ ...papel, reemplaza: id })]).toEqual([null, ['23505', 'firmas_titular_reemplaza_uq']]);
 
     const antes = await esquema();
     await expect(migracion.down(qr())).rejects.toMatchObject({ code: '55000' });
