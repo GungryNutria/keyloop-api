@@ -63,3 +63,11 @@ export function paraFuente(texto: string, juego: ReadonlySet<number>): string {
     })
     .join('');
 }
+
+/** «María E.», o «J.» si es una sola palabra: para reconocerse sin decir quién es a quien vea la pantalla. */
+export function nombreIncompleto(nombre: string): string {
+  const inicial = (x: string) => `${[...x][0].toUpperCase()}.`;
+  const [primero, segundo] = nombre.trim().split(/\s+/);
+  if (!primero) return '';
+  return segundo ? `${primero} ${inicial(segundo)}` : inicial(primero);
+}

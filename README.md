@@ -36,7 +36,7 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `WHATSAPP_PLANTILLA_VENCE`, `WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO`, `WHATSAPP_PLANTILLA_PLAZO` | obligatorias con `RECORDATORIOS_MODO=whatsapp`: plantillas de utilidad aprobadas para el aviso de por vencer, el de por vencer con lo pendiente de otros TAGs y el de plazo |
 | `WHATSAPP_IDIOMA`, `WHATSAPP_VERSION` | opcionales: idioma de la plantilla (`es_MX`) y versión de la Graph API (`v21.0`) |
 | `RESIDENTE_SESION_INACTIVIDAD_DIAS`, `RESIDENTE_SESION_VIDA_MAXIMA_DIAS` | opcionales: la sesión web del residente (cookie `__Host-keyloop-residente`) vence tras estos días sin uso (7) o de vida (30). La app (Bearer) no vence |
-| `CONFIAR_PROXIES` | opcional, saltos de proxy de confianza para leer la IP real (límites de residente); 0 por omisión, 2 en dev detrás de Traefik y nginx |
+| `CONFIAR_PROXIES` | saltos de proxy de confianza para leer la IP real del cliente (límites del portal y de la firma en el celular, y evidencia de cada firma); 0 por omisión. Es 2 con cliente → Traefik → nginx → API, en desarrollo y en producción. Obligatoria (1 o más) con `APP_ENV=production` y los documentos encendidos (`DOCUMENTOS_S3_*`): sin ella la API no arranca |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 
