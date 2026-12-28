@@ -129,8 +129,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     const jose = e.ids.titulares.jose;
     await db.query("UPDATE titulares SET clave_externa = 'J-1', nombre = 'José Muestra' WHERE id = $1", [jose]);
     const r = await previa([['J-1', 'residente', 'Ana Prueba Nueve', '', ...casa]], [['10000003', 'J-1']]);
-    expect([r.errores, r.tagsQueCambianDePersona]).toEqual([[], 1]);
-    expect(r.advertencias.filter((a: { hoja: string }) => a.hoja === 'Tags').map((a: { motivo: string }) => a.motivo)).toEqual([expect.stringContaining('El TAG 10000003 pasa de Ana Prueba a Ana Prueba Nueve.')]);
+    expect([r.errores, r.tagsQueCambianDePersona.lista]).toEqual([[], [expect.objectContaining({ numero: '10000003', loTiene: 'Ana Prueba', pasaA: 'Ana Prueba Nueve', ficha: 'existente' })]]);
     expect(deNombre(r).map((a) => a.motivo)).toEqual(['La clave J-1 es de José Muestra y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Ana Prueba Nueve.']);
     expect(r.titularesQueCambian).toMatchObject({ total: 1, otraPersona: 1, lista: [{ titularId: jose, reconocidoPor: 'clave', tag: null, tagAjeno: '10000003', otraPersona: true }] });
     // Con su mismo nombre no hay de qué avisar.

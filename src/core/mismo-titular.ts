@@ -50,14 +50,16 @@ function enComun(a: readonly string[], b: readonly string[]): number {
 
 /**
  * La misma persona si es del mismo tipo y: el nombre es igual (sin mayúsculas, acentos ni espacios); o un nombre contiene al otro, con dos palabras o más; o
- * tiene el mismo teléfono y al menos una palabra en común. El teléfono o la casa solos no bastan: una pareja los comparte.
+ * tiene el mismo teléfono y el mismo nombre de pila. El teléfono, la casa o el apellido no bastan: una pareja o una familia los comparte.
  */
 export function esMismoTitular(a: Persona, b: Persona): boolean {
   if (a.tipo !== b.tipo) return false;
   if (normalizarTexto(a.nombre) === normalizarTexto(b.nombre)) return true;
-  const [corto, largo] = [palabras(a.nombre), palabras(b.nombre)].sort((x, y) => x.length - y.length);
-  const comunes = enComun(corto, largo);
-  return (comunes >= 2 && comunes === corto.length) || (comunes >= 1 && a.celular !== null && a.celular === b.celular);
+  const [x, y] = [palabras(a.nombre), palabras(b.nombre)];
+  if (x.length === 0 || y.length === 0) return false;
+  if (a.celular !== null && a.celular === b.celular && mismaPalabra(x[0], y[0])) return true;
+  const [corto, largo] = x.length <= y.length ? [x, y] : [y, x];
+  return corto.length >= 2 && enComun(corto, largo) === corto.length;
 }
 
 /** No se tomó como la misma, pero podría serlo: comparten el teléfono, una palabra o una inicial («J. Muñoz» y «Jorge Martínez»). Solo sirve para avisar. */

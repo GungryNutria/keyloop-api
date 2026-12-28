@@ -99,7 +99,7 @@ describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', (
       const v = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, Buffer.from(await l.xlsx.writeBuffer()), 'caminos.xlsx');
       const c = await e.api('admin.demo').post(`${V}/importaciones/${v.body.id}/confirmar`);
       expect([v.status, c.status]).toEqual([201, 200]);
-      return v.body.errores.length > 0 ? 'rechazado' : 'entregado';
+      return v.body.errores.length + v.body.tagsQueNoSeMueven.total > 0 ? 'rechazado' : 'entregado';
     }, AL_IMPORTAR],
   ];
 
