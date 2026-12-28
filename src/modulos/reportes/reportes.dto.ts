@@ -272,7 +272,7 @@ export class TicketDelDiaDto {
    * venía del anulado al que sustituye. Puede ser 0.
    */
   totalCentavos!: number;
-  /** Spec 043: el importe completo del ticket: `totalCentavos` + `saldoAplicadoCentavos`. */
+  /** Spec 043: el importe completo del ticket: `totalCentavos` + `saldoAplicadoCentavos`. En 0 es una entrega sin cobro (spec 042): `metodo` no aplica y no cuenta en la productividad. */
   ticketCentavos!: number;
   /** Spec 043: lo que venía del ticket `sustituyeFolio` y no se suma otra vez; 0 en los demás. */
   saldoAplicadoCentavos!: number;

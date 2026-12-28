@@ -1,30 +1,18 @@
-import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiHeader, ApiOkResponse } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
-  AvisosWhatsappDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  AvisosWhatsappDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, ReanudarDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { HistorialService } from './historial.service';
 import { TitularesService } from './titulares.service';
 
+/** Las altas (`POST /titulares` y `POST /titulares/:id/tags`) están en `cobro/altas.controller.ts`: pueden emitir un ticket (spec 042). */
 @Controller('titulares')
 export class TitularesController {
   constructor(private readonly titulares: TitularesService, private readonly historial: HistorialService) {}
-
-  /**
-   * Sin TAGs o con TAGs sin cobro; los TAGs que se cobran se dan de alta en `POST /tickets` (REQ-54). `Idempotency-Key` opcional (hasta 100
-   * caracteres, si no 400): la misma llave en la misma privada devuelve la ficha ya creada sin dar de alta otra; sin cabecera funciona como siempre.
-   * 409 `SOLICITUD_EN_CURSO` si otra petición con la misma llave está a medias.
-   */
-  @Post()
-  @Permiso('titular.alta')
-  @ApiOkResponse({ type: TitularFichaDto })
-  @ApiHeader({ name: 'Idempotency-Key', required: false, description: 'Opcional, hasta 100 caracteres: la misma llave devuelve la ficha ya creada.' })
-  crear(@Body() d: CrearTitularDto, @Headers('idempotency-key') llave: string | undefined): Promise<TitularFichaDto> {
-    return this.titulares.crear(d, llave);
-  }
 
   /** Los titulares activos de la privada con el teléfono provisional, por tipo, unidad y nombre (REQ-16). Va antes de `:id`. */
   @Get('sin-telefono')
@@ -121,13 +109,6 @@ export class TitularesController {
   @ApiOkResponse({ type: TitularFichaDto })
   crearVehiculo(@Param('id', ParseUUIDPipe) id: string, @Body() d: CrearVehiculoDto): Promise<TitularFichaDto> {
     return this.titulares.crearVehiculo(id, d);
-  }
-
-  @Post(':id/tags')
-  @Permiso('titular.alta')
-  @ApiOkResponse({ type: TitularFichaDto })
-  crearTag(@Param('id', ParseUUIDPipe) id: string, @Body() d: CrearTagDto): Promise<TitularFichaDto> {
-    return this.titulares.crearTag(id, d);
   }
 }
 

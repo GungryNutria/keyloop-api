@@ -1234,47 +1234,6 @@
         ]
       }
     },
-    "/api/v1/titulares": {
-      "post": {
-        "operationId": "TitularesController_crear_v1",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Opcional, hasta 100 caracteres: la misma llave devuelve la ficha ya creada.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CrearTitularDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TitularFichaDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Titulares"
-        ]
-      }
-    },
     "/api/v1/titulares/sin-telefono": {
       "get": {
         "operationId": "TitularesController_sinTelefono_v1",
@@ -1680,46 +1639,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CrearVehiculoDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TitularFichaDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Titulares"
-        ]
-      }
-    },
-    "/api/v1/titulares/{id}/tags": {
-      "post": {
-        "operationId": "TitularesController_crearTag_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CrearTagDto"
               }
             }
           }
@@ -2241,6 +2160,96 @@
         },
         "tags": [
           "Tickets"
+        ]
+      }
+    },
+    "/api/v1/titulares": {
+      "post": {
+        "operationId": "AltasController_crear_v1",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Opcional, hasta 100 caracteres: la misma llave devuelve la ficha ya creada.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Altas"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/tags": {
+      "post": {
+        "operationId": "AltasController_crearTag_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Opcional, hasta 100 caracteres; solo cuenta si se emite un ticket de entrega.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearTagDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Altas"
         ]
       }
     },
@@ -6615,112 +6624,44 @@
           }
         }
       },
-      "VehiculoNuevoDto": {
+      "TitularSinTelefonoDto": {
         "type": "object",
         "properties": {
-          "marcaModelo": {
-            "type": "string",
-            "maxLength": 80
-          },
-          "placas": {
-            "type": "string",
-            "maxLength": 20
-          }
-        }
-      },
-      "TagNuevoDto": {
-        "type": "object",
-        "properties": {
-          "numero": {
+          "id": {
             "type": "string"
           },
-          "vehiculoIndice": {
-            "type": "number"
+          "nombre": {
+            "type": "string"
           },
-          "vehiculoId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "numero"
-        ]
-      },
-      "CrearTitularDto": {
-        "type": "object",
-        "properties": {
           "tipo": {
             "type": "string",
             "enum": [
               "residente",
               "proveedor",
-              "escolar",
-              "visita_programada",
-              "personal_especial"
+              "escolar"
             ]
           },
-          "nombre": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "celular": {
-            "type": "string"
-          },
-          "correo": {
-            "type": "string"
-          },
-          "unidadId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "tenencia": {
-            "type": "string"
-          },
-          "razonSocial": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "conFactura": {
-            "type": "boolean"
-          },
-          "escuela": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "puesto": {
-            "type": "string"
-          },
-          "alumno": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "nivel": {
-            "type": "string"
-          },
-          "dependenciaMotivo": {
-            "type": "string",
-            "maxLength": 200
-          },
-          "comentarios": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "vehiculos": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/VehiculoNuevoDto"
-            }
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TagNuevoDto"
-            }
+          "unidad": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "clave": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "clave"
+            ]
           }
         },
         "required": [
+          "id",
+          "nombre",
           "tipo",
-          "nombre"
+          "unidad"
         ]
       },
       "UnidadResumenDto": {
@@ -7067,46 +7008,6 @@
           "accesoPadresSuspendido"
         ]
       },
-      "TitularSinTelefonoDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          },
-          "tipo": {
-            "type": "string",
-            "enum": [
-              "residente",
-              "proveedor",
-              "escolar"
-            ]
-          },
-          "unidad": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "clave": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "clave"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "nombre",
-          "tipo",
-          "unidad"
-        ]
-      },
       "MovimientoDto": {
         "type": "object",
         "properties": {
@@ -7385,21 +7286,6 @@
             "maxLength": 20
           }
         }
-      },
-      "CrearTagDto": {
-        "type": "object",
-        "properties": {
-          "numero": {
-            "type": "string"
-          },
-          "vehiculoId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "numero"
-        ]
       },
       "EditarVehiculoDto": {
         "type": "object",
@@ -7869,6 +7755,114 @@
           "avisos"
         ]
       },
+      "VehiculoNuevoDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "TagNuevoDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "vehiculoIndice": {
+            "type": "number"
+          },
+          "vehiculoId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "numero"
+        ]
+      },
+      "CrearTitularDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ],
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "celular": {
+            "type": "string"
+          },
+          "correo": {
+            "type": "string"
+          },
+          "unidadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenencia": {
+            "type": "string"
+          },
+          "razonSocial": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "conFactura": {
+            "type": "boolean"
+          },
+          "escuela": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "puesto": {
+            "type": "string"
+          },
+          "alumno": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "nivel": {
+            "type": "string"
+          },
+          "dependenciaMotivo": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "comentarios": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "vehiculos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoNuevoDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagNuevoDto"
+            }
+          }
+        },
+        "required": [
+          "tipo",
+          "nombre"
+        ]
+      },
       "AltaDto": {
         "type": "object",
         "properties": {
@@ -7965,6 +7959,9 @@
           },
           "numeroNuevo": {
             "type": "string"
+          },
+          "cobrar": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -8352,6 +8349,29 @@
           "tagsCubiertos"
         ]
       },
+      "EntregaDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "leyenda": {
+            "type": "string"
+          },
+          "deTag": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tipo",
+          "leyenda",
+          "deTag"
+        ]
+      },
       "VistaPreviaDto": {
         "type": "object",
         "properties": {
@@ -8396,6 +8416,9 @@
           },
           "portaTagGratis": {
             "type": "boolean"
+          },
+          "entrega": {
+            "$ref": "#/components/schemas/EntregaDto"
           },
           "saldoAFavorCentavos": {
             "type": "number"
@@ -8487,7 +8510,7 @@
           },
           "totalEsperadoCentavos": {
             "type": "number",
-            "minimum": 1
+            "minimum": 0
           }
         },
         "required": [
@@ -8629,6 +8652,9 @@
           },
           "portaTagGratis": {
             "type": "boolean"
+          },
+          "entrega": {
+            "$ref": "#/components/schemas/EntregaDto"
           },
           "saldoAFavorCentavos": {
             "type": "number"
@@ -9084,6 +9110,9 @@
           "portaTagGratis": {
             "type": "boolean"
           },
+          "entrega": {
+            "$ref": "#/components/schemas/EntregaDto"
+          },
           "saldoAFavorCentavos": {
             "type": "number"
           },
@@ -9320,6 +9349,21 @@
           "tagsReutilizables",
           "descuento",
           "cargoServicioCentavos"
+        ]
+      },
+      "CrearTagDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          },
+          "vehiculoId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "numero"
         ]
       },
       "VistaPreviaTicketDto": {

@@ -132,7 +132,7 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
     expect(ok.body.renglones.map((x: { tipo: string; desdeMes: string; hastaMes: string }) => [x.tipo, x.desdeMes, x.hastaMes])).toEqual([['mensual', '2026-08', '2026-11'], ['anual', '2026-12', '2027-11']]);
   });
 
-  it('AC-81: visita programada y escolar por mes se rechazan; la visita sí paga una reposición', async () => {
+  it('AC-81: visita programada y escolar por mes se rechazan', async () => {
     const visita = await previa({ titularId: e.ids.titulares.visita, renglones: [{ tagId: tag('10000040'), esquema: 'mensual', meses: 1 }] });
     expect([visita.status, visita.body.codigo]).toEqual([422, 'TAG_SIN_COBRO']);
     const escolar = await previa({ titularId: e.ids.titulares.luis, renglones: [{ tagId: tag('10000020'), esquema: 'mensual', meses: 1 }] });

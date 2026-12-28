@@ -21,6 +21,10 @@ export interface PeriodoTicket {
 export interface TicketImprimible {
   formato: FormatoTicket;
   privada: string;
+  /** `RECIBO PAGO DE SERVICIO`; en una entrega en $0 (spec 042), `ENTREGA DE TAG`. */
+  titulo: string;
+  /** Spec 042: «Personal especial, sin cobro», en un recuadro bajo el folio; `null` en los demás. */
+  leyenda: string | null;
   /** PNG: en color para `carta`, monocromo para `80mm`; nulo si no hay logo (entonces va "InnovAccess" en texto). */
   logo: Buffer | null;
   folio: number | null;
@@ -34,7 +38,10 @@ export interface TicketImprimible {
   anulado: boolean;
   /** Bloque 3: según la variante del titular; sin datos vacíos ni teléfono provisional. */
   datos: CampoTicket[];
-  metodo: string;
+  /** `null` en una entrega en $0: no se pagó con nada. */
+  metodo: string | null;
+  /** `paga` o, en un ticket de entrega, `recibe`: «TAGs que …» y «Tarjetas que …». */
+  verbo: 'paga' | 'recibe';
   numeroDeTags: number;
   /** `null` = no lleva la casilla (solo el residente la tiene); `true` = marcada. */
   anualidad: boolean | null;
@@ -59,7 +66,8 @@ export interface TicketImprimible {
   /** Un renglón por TAG, solo con su número (spec 034, R4: sin vehículo); escolar conserva «Hijo: alumno» y, con periodos distintos, cada TAG su periodo con año. */
   tarjetas: string[];
   observaciones: string[];
-  agradecimiento: string;
+  /** `null` en una entrega en $0: habla del pago. */
+  agradecimiento: string | null;
   /** Siempre el fijo `TELEFONO_EMERGENCIA_TICKET`, ya con formato. */
   emergencia: string;
   publicidad: string[];
@@ -150,6 +158,8 @@ export interface EntradaTicket {
   observaciones: string | null;
   /** Spec 040 (B3): el folio del ticket anulado al que sustituye este; se imprime bajo el Folio. */
   sustituyeFolio?: number | null;
+  /** Spec 042: la leyenda de un ticket a quien no paga mensualidad (`entrega.leyenda`). */
+  leyenda?: string | null;
   /** Spec 043: el cobro que usó el saldo del ticket `sustituyeFolio`: el saldo completo, lo que se cobró y lo que sobró. */
   saldo?: { centavos: number; cobradoCentavos: number; sobrante: DevolucionImpresa | null } | null;
   /** Spec 043: un anulado que conserva su cobro: lo que se devolvió al anularlo y lo que pasó al ticket que lo sustituye. */
@@ -306,9 +316,15 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     ...(e.anulado ? [`Anulado ${e.anulado.fecha}`, ...(e.anulado.motivo ? [`Motivo: ${e.anulado.motivo}`] : [])] : []),
   ];
 
+  // Spec 042: una entrega en $0 no es un recibo de pago.
+  const leyenda = e.leyenda ?? null;
+  const sinCobro = leyenda !== null && e.totalCentavos === 0;
   return {
     formato: e.formato,
     privada: e.privada,
+    titulo: sinCobro ? 'ENTREGA DE TAG' : 'RECIBO PAGO DE SERVICIO',
+    leyenda,
+    verbo: leyenda ? 'recibe' : 'paga',
     logo: e.logo,
     folio: e.folio,
     sustituyeFolio: e.sustituyeFolio ?? null,
@@ -318,7 +334,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     creadoEn: e.creadoEn,
     anulado: !!e.anulado,
     datos,
-    metodo: saldo && saldo.cobradoCentavos === 0 ? 'Saldo a favor' : `${nombreMetodo(e.metodo)}${e.referencia ? ` · ref. ${e.referencia}` : ''}`,
+    metodo: sinCobro ? null : saldo && saldo.cobradoCentavos === 0 ? 'Saldo a favor' : `${nombreMetodo(e.metodo)}${e.referencia ? ` · ref. ${e.referencia}` : ''}`,
     numeroDeTags: tags.length,
     anualidad: esResidente ? anuales.length > 0 : null,
     periodo,
@@ -329,7 +345,7 @@ export function armarTicket(e: EntradaTicket): TicketImprimible {
     cargoServicio: e.cargoServicioCentavos ? { cargo: pesos(e.cargoServicioCentavos), totalPagado: pesos(e.totalCentavos + e.cargoServicioCentavos) } : null,
     tarjetas,
     observaciones,
-    agradecimiento: e.agradecimiento?.trim() || '¡Muchas gracias por tu pago!',
+    agradecimiento: sinCobro ? null : e.agradecimiento?.trim() || '¡Muchas gracias por tu pago!',
     emergencia: telefonoLegible(TELEFONO_EMERGENCIA_TICKET),
     publicidad: renglonesPublicidad(e.publicidad),
     pie: e.metodo === 'en_linea' ? `Pago en línea · ${e.privada}` : e.cajero ? `Cajero: ${e.cajero} · ${e.privada}` : e.privada,
