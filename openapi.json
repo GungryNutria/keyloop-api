@@ -9582,6 +9582,9 @@
           "entroCentavos": {
             "type": "number"
           },
+          "requiereFactura": {
+            "type": "boolean"
+          },
           "privada": {
             "type": "object",
             "properties": {
@@ -9610,6 +9613,7 @@
           "metodo",
           "totalCentavos",
           "entroCentavos",
+          "requiereFactura",
           "privada"
         ]
       },
