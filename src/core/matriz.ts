@@ -69,7 +69,8 @@ export const MATRIZ = {
   // Spec 020 F2, T-4: la lista «Pagos en línea» con sus alertas (§10 del T-0; el cajero no) y la resolución manual de una alerta.
   'pago.ver': ['no', 'si', 'si'],
   'pago.resolverAlerta': ['no', 'si', 'si'],
-  'factura.gestionar': ['si', 'si', 'si'],
+  // Spec 044: la bandeja de facturas (marcar hecha, rechazar, cancelada ante el SAT y exportar).
+  'factura.gestionar': ['no', 'si', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
   'config.administrar': ['no', 'no', 'si'],
   'usuarios.administrar': ['no', 'no', 'si'],

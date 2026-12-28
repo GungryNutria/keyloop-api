@@ -90,6 +90,20 @@ export async function cargoServicioPorDia(m: EntityManager, privadaId: string, t
 }
 
 /**
+ * Spec 044: el IVA de los tickets con factura vigentes por día local. Es informativo y puede no coincidir con lo que entró ese día. Un anulado no cuenta aunque
+ * conserve su cobro: su factura se cancela, y si se cobró de nuevo con factura, ese IVA es el del ticket que lo sustituye. Solo los días con IVA.
+ */
+export async function ivaPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
+  const filas: { fecha: string; centavos: string }[] = await m.query(
+    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, sum(iva_centavos)::text AS centavos
+     FROM tickets WHERE privada_id = $1 AND estado = 'vigente' AND iva_centavos > 0 AND ${ENTRE_DIAS}
+     GROUP BY 1 ORDER BY 1`,
+    [privadaId, desde, hasta, tz],
+  );
+  return filas.map((f) => ({ fecha: f.fecha, centavos: Number(f.centavos) }));
+}
+
+/**
  * Spec 037 (R-3): los tickets que cuentan en el día local (spec 043: también los anulados que conservan su cobro) con su titular y los meses y conceptos de sus renglones, por folio. Es la ÚNICA
  * lectura del día para Ingresos, tabla por hora y clientes (antes `productividadDelDia` leía dos veces): cuadran entre sí aunque entre un
  * cobro mientras se arma el reporte. El importe sale del ticket, nunca de sumar renglones (descuento, ajuste e IVA viven en el ticket).
