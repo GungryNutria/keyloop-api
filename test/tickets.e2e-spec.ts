@@ -171,13 +171,13 @@ describe('cobro y ticket (AC-14, AC-36, AC-40, AC-41, AC-43, AC-45, AC-81, AC-85
     expect([r.status, r.body.codigo]).toEqual([422, 'TITULARES_DISTINTOS']);
   });
 
-  it('AC-36: solo los métodos activos de la privada; la factura es de una fase posterior; spec 006 AC-4: `descuentoId` y `libre` ya no existen', async () => {
+  it('AC-36: solo los métodos activos de la privada; la factura pide los datos del titular (spec 044); spec 006 AC-4: `descuentoId` y `libre` ya no existen', async () => {
     const base = { titularId: e.ids.titulares.ana, extras: { portaTag: 1 }, renglones: [] };
     const t = await previa({ ...base, metodo: 'transferencia' });
     expect([t.status, t.body.codigo]).toEqual([422, 'METODO_INACTIVO']);
     expect((await previa({ ...base, metodo: 'tarjeta', referencia: 'AUT-1' })).status).toBe(200);
     expect((await previa({ ...base, metodo: 'cheque' })).status).toBe(400);
-    expect((await previa({ ...base, requiereFactura: true })).body.codigo).toBe('FACTURA_NO_DISPONIBLE');
+    expect((await previa({ ...base, requiereFactura: true })).body.codigo).toBe('DATOS_FISCALES_REQUERIDOS');
     const viejo = await previa({ ...base, descuento: { libre: { montoCentavos: 100, motivo: 'x' } } });
     expect([viejo.status, viejo.body.codigo]).toEqual([400, 'VALIDACION']);
     expect((await previa({ ...base, ajuste: { montoCentavos: 500 } })).body.codigo).toBe('MOTIVO_REQUERIDO');

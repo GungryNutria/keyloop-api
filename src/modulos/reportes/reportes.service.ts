@@ -10,7 +10,7 @@ import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
 import { dineroRetenidoDelDia, movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
-import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
+import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, ivaPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
 import { renderizarReporte } from './pdf/renderizador';
 import { reporteImprimible } from './pdf/reporte-imprimible';
 import type { EfectivoEnCajaDto, ReporteCierreDto } from './reportes.dto';
@@ -55,6 +55,7 @@ export class ReportesService {
     const reembolsosHoy = await reembolsosDelDia(this.m, privadaId, tz, dia);
     const retenido = await dineroRetenidoDelDia(this.m, privadaId, tz, dia);
     const cargos = await cargoServicioPorDia(this.m, privadaId, tz, ytdDesde, dia);
+    const iva = await ivaPorDia(this.m, privadaId, tz, ytdDesde, dia);
     const cierre = await this.m.findOneBy(CierreCaja, { privadaId, fecha: dia });
 
     return armarReporte({
@@ -75,6 +76,7 @@ export class ReportesService {
       reembolsosDelDia: reembolsosDto(reembolsosHoy),
       dineroRetenido: retenido,
       cargoServicioPorDia: cargos,
+      ivaPorDia: iva,
     });
   }
 

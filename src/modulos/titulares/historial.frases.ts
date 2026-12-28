@@ -64,6 +64,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'titular/completar': return `Dato completado: ${campos(f.despues)}`;
     case 'titular/baja': return 'Baja del titular';
     case 'titular/nota': return 'Nota actualizada';
+    case 'titular/agregar_fiscales': return 'Datos de facturación agregados'; // spec 044
+    case 'titular/corregir_fiscales': return 'Datos de facturación corregidos';
     // Spec 021: el consentimiento de avisos de pago por WhatsApp (caja o portal; el autor dice quién).
     // Spec 021: cada aviso que mandó la tarea de recordatorios (autor "Sistema"), con cómo terminó.
     case 'titular/recordatorio_whatsapp': return `${despues.tipo === 'plazo' ? 'Aviso de último día' : 'Aviso de vencimiento'} por WhatsApp${RECORDATORIO[texto(despues.estado)] ?? ''}`;
@@ -83,7 +85,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       const uso = typeof a.saldoAplicadoCentavos === 'number' && a.saldoAplicadoCentavos > 0 ? ` y usa ${pesos(a.saldoAplicadoCentavos)} de él` : '';
       const devuelto = sobrante.metodo ? `; se devolvieron ${pesos(sobrante.montoCentavos)} ${FORMA_DEVOLUCION[texto(sobrante.metodo)] ?? ''}`.trimEnd() : '';
       const entrega = despues.entrega && despues.totalCentavos === 0 ? ' por entrega de TAG, sin cobro' : ''; // spec 042
-      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${entrega}${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${entrega}${despues.requiereFactura ? ' con factura' : ''}${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
     }
     case 'ticket/anular': {
       const d = objeto(despues.devolucion); // spec 043; las de antes no la traen
