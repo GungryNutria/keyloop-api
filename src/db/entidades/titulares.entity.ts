@@ -1,5 +1,5 @@
 import { Column, Entity } from 'typeorm';
-import { Operativa } from './base';
+import { bigintNumero, Operativa } from './base';
 
 @Entity('unidades')
 export class Unidad extends Operativa {
@@ -259,4 +259,51 @@ export class DatosFiscales extends Operativa {
 
   @Column({ type: 'boolean', default: true })
   activo!: boolean;
+}
+
+/** Spec 045: la ficha de un archivo del titular; el archivo está en el almacén, en `clave` (nunca aquí). */
+@Entity('documentos_titular')
+export class DocumentoTitular extends Operativa {
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('text')
+  clase!: string;
+
+  /** `pendiente`, `activo`, `fallido`, `reemplazado` o `eliminado`. */
+  @Column('text')
+  estado!: string;
+
+  @Column('text')
+  clave!: string;
+
+  /** SHA-256 de lo recibido. */
+  @Column('text')
+  huella!: string;
+
+  /** `pdf` o `fotos`. */
+  @Column('text')
+  origen!: string;
+
+  @Column({ type: 'int', nullable: true })
+  paginas!: number | null;
+
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumero })
+  bytes!: number | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  activoEn!: Date | null;
+
+  /** Cuándo lo reemplazaron o eliminaron. */
+  @Column({ type: 'timestamptz', nullable: true })
+  bajaEn!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  bajaPor!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  motivoBaja!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  objetoBorradoEn!: Date | null;
 }
