@@ -40,7 +40,7 @@ jobs:
       - run: npm ci
       - name: Las dos imágenes de producción
         run: |
-          publicada=${{ github.base_ref == 'main' && '2743adefe60dc6b5c74ed65b7909066cd6bded0d' || '042970451fb564650fd14148f2c91b92bce30a6f' }}
+          publicada=${{ github.base_ref == 'main' && '95ac01aaf72e34eaca911bdd5081b8b1d6eb5f76' || '4558204a5fe71f7c24dd61e92087721d4fcf24cf' }}
           git worktree add ../publicada "$publicada"
           docker build -q -t kl-publicada ../publicada
           docker build -q -t kl-conjunto .
@@ -118,7 +118,18 @@ jobs:
         run: BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts secuelas "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: La reparación después de un regreso
         run: |
-          for vez in 1 2; do docker exec -i kl-db psql -v ON_ERROR_STOP=1 -U postgres keyloop < prueba/reparar.sql; done
+          # Los pasos de scripts/regreso-041-045.md.
+          . "$RUNNER_TEMP/ayudas.sh"
+          docker stop nueva regreso
+          test "$(docker exec kl-db psql -U postgres -At keyloop -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")" = 0
+          docker exec kl-db sh -c 'pg_dump -U postgres -d keyloop -Fc -f /tmp/antes-reparar.dump && createdb -U postgres -T template0 -O keyloop_owner keyloop_respaldo && pg_restore -U postgres --exit-on-error -d keyloop_respaldo /tmp/antes-reparar.dump'
+          docker cp scripts/regreso-041-045.sql kl-db:/tmp/regreso-041-045.sql
+          for bd in keyloop_respaldo keyloop; do docker exec kl-db psql -X -U postgres -d "$bd" -v lista=/tmp/vendidos-bloqueados.csv -f /tmp/regreso-041-045.sql; done
+          docker exec kl-db cat /tmp/vendidos-bloqueados.csv | tee lista.csv
+          grep -q '^Demo Norte,86000002,robado,' lista.csv
+          docker rm nueva
+          api nueva 3200 kl-conjunto nueva.env
+          docker logs nueva | grep "Sin migraciones pendientes"
           BASE=http://localhost:3200 npx ts-node --transpile-only prueba/conjunto.ts reparado "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Registros
         if: always()

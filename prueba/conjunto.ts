@@ -8,7 +8,7 @@
  *   despues <dir>   con la API nueva: todo lo de antes se lee igual, y lo nuevo funciona
  *   regreso <dir>   la imagen publicada vuelve a arrancar sobre la base ya migrada y usada: qué funciona y qué no
  *   secuelas <dir>  otra vez con la API nueva: qué dejó mal ese regreso
- *   reparado <dir>  después de `reparar.sql` ya no queda nada mal
+ *   reparado <dir>  después de `scripts/regreso-041-045.sql` ya no queda nada mal
  */
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -19,6 +19,7 @@ const BASE = process.env.BASE ?? 'http://localhost:3100';
 const V = `${BASE}/api/v1`;
 const ORIGEN = process.env.ORIGEN ?? 'http://localhost:5173';
 const CLIENTE = '203.0.113.7'; // reservada para documentación (RFC 5737)
+const FOLIO = '11111111-2222-4333-8444-555555555555';
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Api = (metodo: string, ruta: string, cuerpo?: object | FormData, estado?: number, llave?: string) => Promise<Json>;
 
@@ -215,6 +216,8 @@ async function despues(dir: string): Promise<void> {
   await caja('PUT', `/titulares/${g.maria}/datos-fiscales`, { rfc: 'PUAA900101AB1', razonSocial: 'Persona Ficticia', regimenFiscal: '612', codigoPostal: '27000', usoCfdi: 'G03', correo: 'ficticio@ejemplo.test' });
   const conFactura = await cobrar(caja, await titularDe(caja, 'María Ejemplo'), ['10000001'], 'conj-factura', { requiereFactura: true });
   if (!conFactura.requiereFactura || !(conFactura.ivaCentavos > 0)) throw new Error(`ticket con factura: ${JSON.stringify(conFactura).slice(0, 200)}`);
+  const conHecha = await cobrar(caja, await titularDe(caja, 'María Ejemplo'), ['10000001'], 'conj-factura-hecha', { requiereFactura: true });
+  await supervisor('POST', `/facturas/${conHecha.factura.id}/hecha`, { folioFiscal: FOLIO }, 200);
   const documentos = await caja('GET', `/titulares/${g.maria}/documentos`);
   if (!documentos.habilitado) throw new Error('los documentos deberían estar encendidos aquí');
   const texto = await caja('GET', `/titulares/${g.maria}/firmas/aviso_privacidad/texto`);
@@ -251,7 +254,7 @@ async function despues(dir: string): Promise<void> {
   await supervisor('POST', '/inventario/tags/86000002/estado', { accion: 'bloquear', motivo: 'robado' }, 200);
   const alta = await vender(caja, tagNuevo(g.ana, '86000003'), 'conj-alta');
   const previa = await admin('POST', '/importaciones', await libro({ Titulares: [['clave_externa', 'tipo', 'nombre', 'celular'], ['IMP-9', 'visita_programada', 'De la Nueva', '8710000209']], Tags: [['numero', 'titular'], ['87000009', 'IMP-9']] }));
-  writeFileSync(`${dir}/nuevo.json`, JSON.stringify({ mensual: nuevo.id, factura: conFactura.id, facturaTotal: conFactura.totalCentavos, cuota: cuota.id, alta: alta.id, previa: previa.id }));
+  writeFileSync(`${dir}/nuevo.json`, JSON.stringify({ mensual: nuevo.id, factura: conFactura.id, hecha: conHecha.id, facturaTotal: conFactura.totalCentavos, cuota: cuota.id, alta: alta.id, previa: previa.id }));
   console.log(`nuevo: ticket ${nuevo.folio}, inventario ${inventario.totales.todos}, bloque ${bloque.primero} a ${bloque.ultimo}, firmas ${firmado.firmas.length}, IP ${ip}, casa ${cuota.casa.clave}`);
 }
 
@@ -291,6 +294,7 @@ async function regreso(dir: string): Promise<void> {
     return {};
   });
   await intento('anular un alta que hizo la versión nueva', () => anular(admin, n.alta));
+  await intento('anular un ticket con la factura ya hecha', () => anular(admin, n.hecha));
   await intento('anular un ticket con factura', () => anular(admin, n.factura));
   await intento('anular una mensualidad que cobró la versión nueva', () => anular(admin, n.mensual));
   await intento('importar y confirmar un libro', async () => {
@@ -324,10 +328,13 @@ async function noCuadra(): Promise<void> {
   await filas('casas que no cuadran con sus TAGs', "SELECT u.clave, g.numero FROM tags g JOIN titulares t ON t.id = g.titular_id JOIN unidades u ON u.id = t.unidad_id JOIN privadas p ON p.id = g.privada_id WHERE p.modalidad_cobro = 'por_unidad' AND t.tipo = 'residente' AND t.estado = 'activo' AND g.estado_admin <> 'cancelado' AND NOT g.sin_cobro AND g.pagado_hasta IS DISTINCT FROM u.pagado_hasta ORDER BY 1, 2");
 }
 async function facturaAnulada(admin: Api, n: Json): Promise<void> {
-  await intento('la factura del ticket que anuló la vieja ya no está por hacer', async () => {
-    const t = await admin('GET', `/tickets/${n.factura}`);
-    if (['pendiente', 'hecha'].includes(t.factura?.estado)) throw new Error(`ticket ${t.estado}, factura ${t.factura.estado}`);
-    return t;
+  await intento('las facturas de los tickets que anuló la vieja quedan como las deja la nueva', async () => {
+    const [f, h] = [await admin('GET', `/tickets/${n.factura}`), await admin('GET', `/tickets/${n.hecha}`)];
+    const quedaron = [f.estado, f.factura.estado, h.estado, h.factura.estado, h.factura.folioFiscal?.toLowerCase()];
+    if (!isDeepStrictEqual(quedaron, ['anulado', 'cancelada', 'anulado', 'por_cancelar', FOLIO])) throw new Error(quedaron.join(', '));
+    const { rows } = await base((c) => c.query("SELECT DISTINCT motivo_cancelacion AS m FROM solicitudes_factura WHERE ticket_id = ANY ($1)", [[n.factura, n.hecha]]));
+    if (!isDeepStrictEqual(rows, [{ m: 'Se anuló el ticket' }])) throw new Error(JSON.stringify(rows));
+    return {};
   });
 }
 
@@ -365,7 +372,7 @@ async function secuelas(dir: string): Promise<void> {
   comprobar('secuelas', problemas);
 }
 
-/** Después de `reparar.sql`. */
+/** Después de `scripts/regreso-041-045.sql`. */
 async function reparado(dir: string): Promise<void> {
   await noCuadra();
   await facturaAnulada(await entrar('admin.demo'), JSON.parse(readFileSync(`${dir}/nuevo.json`, 'utf8')) as Json);
@@ -375,7 +382,7 @@ async function reparado(dir: string): Promise<void> {
 /** Lo que ya se sabe que falla: si cambia, la prueba falla para que se vuelva a mirar el plan de regreso. */
 const CONOCIDOS: Record<string, string[]> = {
   regreso: ['negarse a vender un TAG bloqueado por robo'],
-  secuelas: ['TAGs de alguien que no están en el inventario', 'TAGs de alguien que el inventario da por Libres o bloqueados', 'la factura del ticket que anuló la vieja ya no está por hacer'],
+  secuelas: ['TAGs de alguien que no están en el inventario', 'TAGs de alguien que el inventario da por Libres o bloqueados', 'las facturas de los tickets que anuló la vieja quedan como las deja la nueva'],
   reparado: [],
 };
 function comprobar(que: string, hallados: string[]): void {
