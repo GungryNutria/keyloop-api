@@ -34,7 +34,7 @@ export class CatalogoTextos {
 export function cargarTextos(produccion: boolean, manifiesto: Record<DocumentoFirma, readonly VersionTexto[]> = MANIFIESTO, carpeta = CARPETA): CatalogoTextos {
   const problemas: string[] = [];
   const cargar = (d: DocumentoFirma) =>
-    manifiesto[d].flatMap((v): TextoCargado[] => {
+    manifiesto[d].flatMap((v, i, todas): TextoCargado[] => {
       const archivo = `${d}/${v.version}.md`;
       let datos: Buffer;
       try {
@@ -45,7 +45,7 @@ export function cargarTextos(produccion: boolean, manifiesto: Record<DocumentoFi
       }
       if (sha256(datos) !== v.sha256) problemas.push(`${archivo}: cambió sin cambiar de versión`);
       const texto = datos.toString('utf8');
-      problemas.push(...revisarVariables(texto, v.variables).map((p) => `${archivo}: ${p}`));
+      problemas.push(...revisarVariables(texto, v.variables, i < todas.length - 1).map((p) => `${archivo}: ${p}`));
       const letras = letrasSinFuente(texto);
       if (letras.length > 0) problemas.push(`${archivo}: el PDF no puede escribir ${letras.join(' ')}`);
       return v.borrador && produccion ? [] : [{ ...v, texto }];

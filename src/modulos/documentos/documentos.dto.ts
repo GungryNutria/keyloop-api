@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { CLASES_DOCUMENTO } from '../../core/documentos';
 
@@ -73,8 +74,8 @@ export class FirmaPendienteDto {
   borrador!: boolean;
   /** Ya había firmado una versión anterior. */
   volverAFirmar!: boolean;
-  /** Los campos de `/configuracion` que el texto usa y la privada no tiene: con alguno no se puede firmar. */
-  faltanDatos!: ('fraccionamientoNombre' | 'casetaResidentes' | 'casetaVisitas' | 'asociacionColonos')[];
+  /** Los campos de `/configuracion` que el texto usa y la privada no tiene: con alguno no se puede firmar. Solo puede faltar el nombre del fraccionamiento. */
+  @ApiProperty({ enum: ['fraccionamientoNombre'], isArray: true }) faltanDatos!: 'fraccionamientoNombre'[];
   /** Se imprimió para firmar en papel y falta subirlo; nulo si no se ha impreso. */
   impreso!: ImpresionFirmaDto | null;
 }
