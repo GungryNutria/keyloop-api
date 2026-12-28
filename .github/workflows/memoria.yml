@@ -12,6 +12,9 @@ on:
       - 'src/modulos/documentos/**'
       - 'src/modulos/firmas/**'
       - 'src/comun/pdf-firma.ts'
+      - 'src/legal/**'
+      - 'nest-cli.json'
+      - 'Dockerfile'
       - 'perf/memoria-fotos.ts'
       - 'src/modulos/unidades/casa.ts'
       - 'package.json'
@@ -47,6 +50,12 @@ jobs:
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-actual.xlsx
       - run: npx ts-node --transpile-only perf/memoria-importacion.ts --generar perf/importacion-tope.xlsx --catalogo 1.76 --historial 1.51
       - run: docker build -f perf/Dockerfile -t keyloop-api-perf .
+      - name: La imagen de producción lleva los textos que se firman (spec 045)
+        run: |
+          docker build -t keyloop-api .
+          docker run --rm keyloop-api node -e "const c = require('./dist/comun/textos-firma').cargarTextos(true); console.log('aviso', c.vigente('aviso_privacidad').version)"
+          docker run --rm keyloop-api sh -c 'cd dist/legal && sha256sum */*.md' > en-la-imagen.txt
+          (cd src/legal && sha256sum */*.md) | diff - en-la-imagen.txt
 
       - name: Base de datos
         run: |
@@ -134,7 +143,7 @@ jobs:
             [ "$bien" = 0 ] || exit 1
           done
           docker rm -f kl-api-progresivas
-          # 3 firmas de un reglamento del peso máximo a la vez que 3 subidas de 20 fotos.
+          # 3 firmas a la vez que 3 subidas de 20 fotos.
           docker run -d --name kl-api-firmas --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
             -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_firmas" -e DOCUMENTOS_ALMACEN=memoria keyloop-api-perf
           for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done

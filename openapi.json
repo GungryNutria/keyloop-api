@@ -5372,78 +5372,9 @@
         ]
       }
     },
-    "/api/v1/documentos-firma": {
+    "/api/v1/titulares/{id}/firmas/{clase}/texto": {
       "get": {
-        "operationId": "DocumentosFirmaController_listar_v1",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DocumentoFirmaDto"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DocumentosFirma"
-        ]
-      },
-      "post": {
-        "operationId": "DocumentosFirmaController_subir_v1",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "allOf": [
-                  {
-                    "$ref": "#/components/schemas/SubirDocumentoFirmaDto"
-                  },
-                  {
-                    "type": "object",
-                    "required": [
-                      "archivo"
-                    ],
-                    "properties": {
-                      "archivo": {
-                        "type": "string",
-                        "format": "binary"
-                      }
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DocumentoFirmaDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DocumentosFirma"
-        ]
-      }
-    },
-    "/api/v1/documentos-firma/{id}/campos": {
-      "put": {
-        "operationId": "DocumentosFirmaController_campos_v1",
+        "operationId": "FirmasController_texto_v1",
         "parameters": [
           {
             "name": "id",
@@ -5452,128 +5383,34 @@
             "schema": {
               "type": "string"
             }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GuardarCamposDto"
-              }
+          },
+          {
+            "name": "clase",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "aviso_privacidad",
+                "reglamento"
+              ],
+              "type": "string"
             }
           }
-        },
+        ],
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DocumentoFirmaDto"
+                  "$ref": "#/components/schemas/TextoFirmaDto"
                 }
               }
             }
           }
         },
         "tags": [
-          "DocumentosFirma"
-        ]
-      }
-    },
-    "/api/v1/documentos-firma/{id}/vista-previa": {
-      "post": {
-        "operationId": "DocumentosFirmaController_vistaPrevia_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VistaPreviaFirmaDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "DocumentosFirma"
-        ]
-      }
-    },
-    "/api/v1/documentos-firma/{id}/publicar": {
-      "post": {
-        "operationId": "DocumentosFirmaController_publicar_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublicarDocumentoFirmaDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DocumentoFirmaDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DocumentosFirma"
-        ]
-      }
-    },
-    "/api/v1/documentos-firma/{id}/archivo": {
-      "get": {
-        "operationId": "DocumentosFirmaController_archivo_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "DocumentosFirma"
+          "Firmas"
         ]
       }
     },
@@ -6658,6 +6495,22 @@
             "type": "string",
             "nullable": true
           },
+          "fraccionamientoNombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "casetaResidentes": {
+            "type": "string",
+            "nullable": true
+          },
+          "casetaVisitas": {
+            "type": "string",
+            "nullable": true
+          },
+          "asociacionColonos": {
+            "type": "string",
+            "nullable": true
+          },
           "categoriasCarga": {
             "type": "object",
             "additionalProperties": true
@@ -6726,6 +6579,10 @@
           "formatoTicket",
           "textoAgradecimiento",
           "textoPublicitario",
+          "fraccionamientoNombre",
+          "casetaResidentes",
+          "casetaVisitas",
+          "asociacionColonos",
           "categoriasCarga",
           "topeVigenciaEscolarMeses",
           "metodosPago",
@@ -6803,6 +6660,22 @@
           "textoPublicitario": {
             "type": "string",
             "maxLength": 300
+          },
+          "fraccionamientoNombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "casetaResidentes": {
+            "type": "string",
+            "nullable": true
+          },
+          "casetaVisitas": {
+            "type": "string",
+            "nullable": true
+          },
+          "asociacionColonos": {
+            "type": "string",
+            "nullable": true
           },
           "categoriasCarga": {
             "$ref": "#/components/schemas/CategoriasCargaDto"
@@ -17335,6 +17208,9 @@
               "reglamento"
             ]
           },
+          "titulo": {
+            "type": "string"
+          },
           "tipoPersona": {
             "type": "string",
             "enum": [
@@ -17344,7 +17220,7 @@
             ]
           },
           "version": {
-            "type": "number"
+            "type": "string"
           },
           "firmadoEn": {
             "type": "string"
@@ -17372,6 +17248,7 @@
           "id",
           "documentoId",
           "clase",
+          "titulo",
           "tipoPersona",
           "version",
           "firmadoEn",
@@ -17384,11 +17261,11 @@
       "ImpresionFirmaDto": {
         "type": "object",
         "properties": {
-          "documentoFirmaId": {
+          "id": {
             "type": "string"
           },
           "version": {
-            "type": "number"
+            "type": "string"
           },
           "en": {
             "type": "string"
@@ -17401,7 +17278,7 @@
           }
         },
         "required": [
-          "documentoFirmaId",
+          "id",
           "version",
           "en",
           "por",
@@ -17411,9 +17288,6 @@
       "FirmaPendienteDto": {
         "type": "object",
         "properties": {
-          "documentoFirmaId": {
-            "type": "string"
-          },
           "clase": {
             "type": "string",
             "enum": [
@@ -17421,17 +17295,29 @@
               "reglamento"
             ]
           },
+          "titulo": {
+            "type": "string"
+          },
           "version": {
-            "type": "number"
+            "type": "string"
           },
-          "paginas": {
-            "type": "number"
-          },
-          "bytes": {
-            "type": "number"
+          "borrador": {
+            "type": "boolean"
           },
           "volverAFirmar": {
             "type": "boolean"
+          },
+          "faltanDatos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "fraccionamientoNombre",
+                "casetaResidentes",
+                "casetaVisitas",
+                "asociacionColonos"
+              ]
+            }
           },
           "impreso": {
             "nullable": true,
@@ -17444,12 +17330,12 @@
           }
         },
         "required": [
-          "documentoFirmaId",
           "clase",
+          "titulo",
           "version",
-          "paginas",
-          "bytes",
+          "borrador",
           "volverAFirmar",
+          "faltanDatos",
           "impreso"
         ]
       },
@@ -17550,248 +17436,39 @@
           }
         }
       },
-      "HojaDto": {
+      "TextoFirmaDto": {
         "type": "object",
         "properties": {
-          "ancho": {
-            "type": "number"
-          },
-          "alto": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "ancho",
-          "alto"
-        ]
-      },
-      "CampoFirmaDto": {
-        "type": "object",
-        "properties": {
-          "tipo": {
-            "type": "string",
-            "enum": [
-              "firma",
-              "nombre",
-              "fecha",
-              "domicilio",
-              "atendio"
-            ]
-          },
-          "pagina": {
-            "type": "number",
-            "minimum": 1
-          },
-          "x": {
-            "type": "number"
-          },
-          "y": {
-            "type": "number"
-          },
-          "ancho": {
-            "type": "number"
-          },
-          "alto": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "tipo",
-          "pagina",
-          "x",
-          "y",
-          "ancho",
-          "alto"
-        ]
-      },
-      "PersonaFirmaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre"
-        ]
-      },
-      "DocumentoFirmaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
           "clase": {
+            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ],
-            "type": "string"
+            ]
           },
-          "tipoPersona": {
-            "nullable": true,
-            "enum": [
-              "residente",
-              "proveedor",
-              "escolar"
-            ],
-            "type": "string"
-          },
-          "versionAviso": {
-            "type": "string",
-            "nullable": true
-          },
-          "estado": {
-            "enum": [
-              "borrador",
-              "vigente",
-              "retirada"
-            ],
+          "titulo": {
             "type": "string"
           },
           "version": {
-            "type": "number",
-            "nullable": true
-          },
-          "bytes": {
-            "type": "number"
-          },
-          "paginas": {
-            "type": "number"
-          },
-          "hojas": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/HojaDto"
-            }
-          },
-          "campos": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CampoFirmaDto"
-            }
-          },
-          "sinMarcar": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "nombre",
-                "firma",
-                "fecha",
-                "domicilio",
-                "atendio"
-              ]
-            }
-          },
-          "exigeFirmarOtraVez": {
-            "type": "boolean"
-          },
-          "subidoEn": {
             "type": "string"
           },
-          "publicadaEn": {
-            "type": "string",
-            "nullable": true
+          "borrador": {
+            "type": "boolean"
           },
-          "publicadaPor": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PersonaFirmaDto"
-              }
-            ]
+          "texto": {
+            "type": "string"
           },
-          "firmas": {
-            "type": "number"
+          "huella": {
+            "type": "string"
           }
         },
         "required": [
-          "id",
           "clase",
-          "tipoPersona",
-          "versionAviso",
-          "estado",
+          "titulo",
           "version",
-          "bytes",
-          "paginas",
-          "hojas",
-          "campos",
-          "sinMarcar",
-          "exigeFirmarOtraVez",
-          "subidoEn",
-          "publicadaEn",
-          "publicadaPor",
-          "firmas"
-        ]
-      },
-      "SubirDocumentoFirmaDto": {
-        "type": "object",
-        "properties": {
-          "clase": {
-            "type": "string",
-            "enum": [
-              "aviso_privacidad",
-              "reglamento"
-            ]
-          },
-          "tipoPersona": {
-            "type": "string",
-            "enum": [
-              "residente",
-              "proveedor",
-              "escolar"
-            ]
-          },
-          "versionAviso": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "clase"
-        ]
-      },
-      "GuardarCamposDto": {
-        "type": "object",
-        "properties": {
-          "campos": {
-            "maxItems": 100,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CampoFirmaDto"
-            }
-          }
-        },
-        "required": [
-          "campos"
-        ]
-      },
-      "VistaPreviaFirmaDto": {
-        "type": "object",
-        "properties": {
-          "campos": {
-            "maxItems": 100,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CampoFirmaDto"
-            }
-          }
-        }
-      },
-      "PublicarDocumentoFirmaDto": {
-        "type": "object",
-        "properties": {
-          "exigeFirmarOtraVez": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "exigeFirmarOtraVez"
+          "borrador",
+          "texto",
+          "huella"
         ]
       },
       "TrazoDto": {
@@ -17825,40 +17502,53 @@
       "FirmarDto": {
         "type": "object",
         "properties": {
-          "documentoFirmaId": {
+          "clase": {
             "type": "string",
-            "format": "uuid"
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
           },
-          "paginasMostradas": {
-            "type": "number",
-            "minimum": 0
+          "version": {
+            "type": "string"
+          },
+          "huella": {
+            "type": "string"
+          },
+          "leidoCompleto": {
+            "type": "boolean"
           },
           "trazo": {
             "$ref": "#/components/schemas/TrazoDto"
           }
         },
         "required": [
-          "documentoFirmaId",
-          "paginasMostradas",
+          "clase",
+          "version",
+          "huella",
+          "leidoCompleto",
           "trazo"
         ]
       },
       "ImprimirFirmaDto": {
         "type": "object",
         "properties": {
-          "documentoFirmaId": {
+          "clase": {
             "type": "string",
-            "format": "uuid"
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
           }
         },
         "required": [
-          "documentoFirmaId"
+          "clase"
         ]
       },
       "FirmaEnPapelDto": {
         "type": "object",
         "properties": {
-          "documentoFirmaId": {
+          "impresionId": {
             "type": "string",
             "format": "uuid"
           },
@@ -17866,10 +17556,7 @@
             "type": "string",
             "format": "uuid"
           }
-        },
-        "required": [
-          "documentoFirmaId"
-        ]
+        }
       }
     }
   }

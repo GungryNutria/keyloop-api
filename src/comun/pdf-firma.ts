@@ -1,98 +1,169 @@
-import {
-  concatTransformationMatrix, LineCapStyle, LineJoinStyle, lineTo, moveTo, PDFArray, PDFDict, PDFDocument, type PDFFont, PDFName, type PDFObject, type PDFPage, PDFStream, popGraphicsState,
-  pushGraphicsState, setLineCap, setLineJoin, setLineWidth, setStrokingGrayscaleColor, StandardFonts, stroke,
-} from 'pdf-lib';
-import { ajustarTexto, type Caja, type CampoFirma, type CampoTexto, encajarTrazo, hojaVisible, INTERLINEA, matrizVisible, MAX_PAGINAS, paraFuente, type Trazo } from '../core/firma-pdf';
+import PDFDocument from 'pdfkit';
+import { encajarTrazo, paraFuente, type Trazo } from '../core/firmas';
+import { type Bloque, type EnLinea, leerMarkdown } from '../core/markdown';
 
-/** El único archivo que usa `pdf-lib` (spec 045): revisa el PDF que se va a firmar y le pone la firma y los datos encima, sin tocar lo demás. */
+/** El PDF de un documento firmado, o para firmar en papel (spec 045): logo, texto con los datos de la privada y, al final, el bloque de firma. */
 
-export type RechazoOriginal = 'PDF_CON_CONTRASENA' | 'PDF_INVALIDO' | 'PDF_CON_FIRMA_DIGITAL' | 'PDF_CON_SCRIPTS' | 'PDF_CON_FORMULARIO' | 'PDF_DEMASIADAS_PAGINAS';
-export type Hoja = { ancho: number; alto: number };
-export type TextosFirma = Record<CampoTexto, string>;
+export interface TextosFirma {
+  nombre: string;
+  /** Ya en la zona de la privada; vacío en papel: se escribe con pluma. */
+  fecha: string;
+  /** Vacío si no tiene casa registrada. */
+  domicilio: string;
+  atendio: string;
+}
 
-const cargar = (datos: Buffer): Promise<PDFDocument> => PDFDocument.load(datos, { updateMetadata: false, throwOnInvalidObject: true });
+export interface DocumentoPorFirmar {
+  titulo: string;
+  version: string;
+  borrador: boolean;
+  /** El texto que se mostró, ya con los datos de la privada. */
+  texto: string;
+  /** SHA-256 de `texto`. */
+  huella: string;
+  /** PNG. */
+  logo: Buffer | null;
+  textos: TextosFirma;
+  /** Nulo en papel. */
+  trazo: Trazo | null;
+  /** Lo que se acepta al firmar; va arriba de la firma, por si el bloque queda solo en su hoja. */
+  declaracion: string;
+}
 
-/** Las hojas como se ven, en puntos; o por qué el PDF no sirve para firmarse. Nunca se intenta quitarle lo que estorba. */
-export async function revisarOriginal(datos: Buffer): Promise<{ hojas: Hoja[] } | { rechazo: RechazoOriginal }> {
-  try {
-    const doc = await cargar(datos);
-    const rechazo = contenidoNoAdmitido(doc);
-    if (rechazo) return { rechazo };
-    const paginas = doc.getPages();
-    if (paginas.length === 0) return { rechazo: 'PDF_INVALIDO' };
-    if (paginas.length > MAX_PAGINAS) return { rechazo: 'PDF_DEMASIADAS_PAGINAS' };
-    const hojas = paginas.map((p) => hojaVisible(caja(p), p.getRotation().angle));
-    if (hojas.some((h) => !(h.ancho > 0 && h.alto > 0))) return { rechazo: 'PDF_INVALIDO' };
-    // Que se pueda volver a escribir: así no falla el día que alguien firme.
-    await doc.save({ updateFieldAppearances: false });
-    return { hojas };
-  } catch (e) {
-    // `EncryptedPDFError` se compila a ES5 y pierde su clase: solo queda el mensaje.
-    return { rechazo: e instanceof Error && /is encrypted/i.test(e.message) ? 'PDF_CON_CONTRASENA' : 'PDF_INVALIDO' };
+const [ANCHO, ALTO, MARGEN, PIE] = [612, 792, 56, 34];
+const UTIL = ANCHO - 2 * MARGEN;
+const FONDO = ALTO - MARGEN - PIE;
+const CUERPO = 10.5;
+const TAMANOS = [16, 13, 11.5];
+const [NORMAL, NEGRITA] = ['Helvetica', 'Helvetica-Bold'];
+/** Lo que Helvetica puede escribir en un PDF (WinAnsi); lo demás saldría como otra letra, sin error. */
+const JUEGO: ReadonlySet<number> = new Set([...new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 224 }, (_, i) => i + 32))].map((c) => c.codePointAt(0) as number).filter((c) => c < 0x7f || c > 0x9f));
+
+type Doc = PDFKit.PDFDocument;
+interface Tramo {
+  texto: string;
+  negrita: boolean;
+}
+
+const tramos = (hijos: readonly EnLinea[], negrita = false): Tramo[] => hijos.flatMap((h) => (h.tipo === 'negrita' ? tramos(h.hijos, true) : [{ texto: paraFuente(h.texto, JUEGO), negrita }]));
+
+/** Escribe tramos seguidos, normales y en negrita, desde la posición actual. */
+function escribir(doc: Doc, partes: readonly Tramo[], x: number, ancho: number, tamano: number): void {
+  const visibles = partes.filter((p) => p.texto !== '');
+  doc.fontSize(tamano);
+  visibles.forEach((p, i) => {
+    const opciones = { width: ancho, lineGap: tamano * 0.18, continued: i < visibles.length - 1 };
+    doc.font(p.negrita ? NEGRITA : NORMAL);
+    if (i === 0) doc.text(p.texto, x, doc.y, opciones);
+    else doc.text(p.texto, opciones);
+  });
+}
+
+function alto(doc: Doc, partes: readonly Tramo[], ancho: number, tamano: number): number {
+  return doc.font(partes.some((p) => p.negrita) ? NEGRITA : NORMAL).fontSize(tamano).heightOfString(partes.map((p) => p.texto).join('') || ' ', { width: ancho, lineGap: tamano * 0.18 });
+}
+
+/** Hoja nueva si no caben `necesario` puntos. */
+function caben(doc: Doc, necesario: number): void {
+  if (doc.y + necesario > FONDO) doc.addPage();
+}
+
+function dibujarBloque(doc: Doc, b: Bloque, x = MARGEN, ancho = UTIL): void {
+  if (b.tipo === 'cita') {
+    for (const hijo of b.bloques) dibujarBloque(doc, hijo, x + 14, ancho - 14);
+    return;
   }
-}
-
-const n = (x: string): PDFName => PDFName.of(x);
-const ACCIONES = ['JavaScript', 'Launch', 'SubmitForm', 'ImportData', 'GoToE', 'Rendition'].map(n);
-
-/** Recorre todos los objetos: una firma digital dejaría de valer al agregar otra, y un script o un formulario podría cambiar lo que se firmó. */
-function contenidoNoAdmitido(doc: PDFDocument): RechazoOriginal | null {
-  let [firma, script, formulario] = [doc.catalog.has(n('Perms')), false, false];
-  const revisar = (o: PDFObject | undefined): void => {
-    if (o instanceof PDFStream) return revisar(o.dict);
-    if (o instanceof PDFArray) return o.asArray().forEach(revisar);
-    if (!(o instanceof PDFDict)) return;
-    const es = (llave: string, ...valores: string[]): boolean => valores.some((v) => o.get(n(llave)) === n(v));
-    firma ||= es('Type', 'Sig', 'DocTimeStamp') || es('FT', 'Sig') || o.has(n('ByteRange'));
-    script ||= o.has(n('JS')) || o.has(n('JavaScript')) || o.has(n('AA')) || ACCIONES.includes(o.get(n('S')) as PDFName);
-    formulario ||= o.has(n('XFA')) || es('Subtype', 'Widget') || o.has(n('FT'));
-    for (const [, v] of o.entries()) revisar(v);
-  };
-  for (const [, o] of doc.context.enumerateIndirectObjects()) revisar(o);
-  return firma ? 'PDF_CON_FIRMA_DIGITAL' : script ? 'PDF_CON_SCRIPTS' : formulario ? 'PDF_CON_FORMULARIO' : null;
-}
-
-/** Lo que se ve de la hoja antes de girarla: el recorte dentro de la hoja. */
-function caja(p: PDFPage): Caja {
-  const [m, c] = [p.getMediaBox(), p.getCropBox()];
-  const [x0, y0] = [Math.max(m.x, c.x), Math.max(m.y, c.y)];
-  return { x: x0, y: y0, ancho: Math.min(m.x + m.width, c.x + c.width) - x0, alto: Math.min(m.y + m.height, c.y + c.height) - y0 };
-}
-
-/** El mismo PDF con el trazo y los textos en sus recuadros. La vista previa y la firma usan esto mismo. */
-export async function estampar(original: Buffer, campos: readonly CampoFirma[], trazo: Trazo, textos: TextosFirma): Promise<Buffer> {
-  const doc = await cargar(original);
-  const fuente = await doc.embedFont(StandardFonts.Helvetica);
-  const juego = new Set(fuente.getCharacterSet());
-  const paginas = doc.getPages();
-  for (const c of campos) {
-    const p = paginas[c.pagina - 1];
-    const giro = p.getRotation().angle;
-    const hoja = hojaVisible(caja(p), giro);
-    const r: Caja = { x: c.x * hoja.ancho, y: hoja.alto - (c.y + c.alto) * hoja.alto, ancho: c.ancho * hoja.ancho, alto: c.alto * hoja.alto };
-    p.pushOperators(pushGraphicsState(), concatTransformationMatrix(...matrizVisible(caja(p), giro)));
-    if (c.tipo === 'firma') dibujarTrazo(p, trazo, r);
-    else dibujarTexto(p, fuente, paraFuente(textos[c.tipo], juego), r);
-    p.pushOperators(popGraphicsState());
+  if (b.tipo === 'lista') {
+    b.elementos.forEach((e, i) => {
+      const partes = tramos(e);
+      caben(doc, Math.min(alto(doc, partes, ancho - 20, CUERPO), CUERPO * 3));
+      const y = doc.y;
+      const hoja = doc.bufferedPageRange().count;
+      doc.font(NORMAL).fontSize(CUERPO).text(b.ordenada ? `${i + 1}.` : '•', x, y, { width: 18, lineBreak: false });
+      doc.y = hoja === doc.bufferedPageRange().count ? y : doc.y;
+      escribir(doc, partes, x + 20, ancho - 20, CUERPO);
+      doc.y += 2;
+    });
+    doc.y += 6;
+    return;
   }
-  return Buffer.from(await doc.save({ updateFieldAppearances: false }));
-}
-
-function dibujarTrazo(p: PDFPage, trazo: Trazo, r: Caja): void {
-  const grueso = Math.min(1.4, r.alto * 0.04);
-  p.pushOperators(setLineWidth(grueso), setLineCap(LineCapStyle.Round), setLineJoin(LineJoinStyle.Round), setStrokingGrayscaleColor(0));
-  // La mitad del grueso queda fuera de la línea: se descuenta para que la tinta no se salga del recuadro.
-  const punto = ([x, y]: readonly [number, number]) => [r.x + grueso / 2 + x, r.y + grueso / 2 + y] as const;
-  for (const [inicio, ...resto] of encajarTrazo(trazo, r.ancho - grueso, r.alto - grueso)) {
-    p.pushOperators(moveTo(...punto(inicio)), ...(resto.length > 0 ? resto : [inicio]).map((q) => lineTo(...punto(q))), stroke());
+  const titulo = b.tipo === 'titulo';
+  const tamano = titulo ? TAMANOS[Math.min(b.nivel, TAMANOS.length) - 1] : CUERPO;
+  const partes = tramos(b.hijos, titulo);
+  // Un título no se queda solo al pie: baja con al menos dos renglones de lo que sigue.
+  if (titulo) {
+    if (doc.y > MARGEN) doc.y += 6;
+    caben(doc, alto(doc, partes, ancho, tamano) + CUERPO * 3);
   }
+  escribir(doc, partes, x, ancho, tamano);
+  doc.y += titulo ? 4 : 7;
 }
 
-function dibujarTexto(p: PDFPage, fuente: PDFFont, texto: string, r: Caja): void {
-  if (texto === '') return;
-  const { tamano, lineas } = ajustarTexto(texto, r.ancho, r.alto, (t, x) => fuente.widthOfTextAtSize(t, x));
-  const paso = tamano * INTERLINEA;
-  // Centrado a lo alto; la línea base va cerca del pie de cada renglón.
-  const arriba = r.y + r.alto - (r.alto - paso * lineas.length) / 2;
-  lineas.forEach((l, i) => p.drawText(l, { x: r.x, y: arriba - paso * i - tamano * 0.88, size: tamano, font: fuente }));
+const CAJA = { ancho: 250, alto: 90 };
+
+/** El bloque de firma completo en una sola hoja, por largos que sean los datos. */
+function dibujarFirma(doc: Doc, d: DocumentoPorFirmar): void {
+  const etiquetas: [string, string][] = [['Nombre completo', d.textos.nombre], ['Fecha y hora', d.textos.fecha], ['Domicilio', d.textos.domicilio], ['Atendió', d.textos.atendio]];
+  const filas = etiquetas.map(([etiqueta, valor]) => {
+    const texto = paraFuente(valor, JUEGO).trim();
+    return { etiqueta, texto, alto: Math.max(CUERPO * 1.3, doc.font(NORMAL).fontSize(CUERPO).heightOfString(texto || ' ', { width: UTIL - 110 })) + 7 };
+  });
+  const total = 36 + CAJA.alto + 20 + filas.reduce((s, f) => s + f.alto, 0);
+  caben(doc, total);
+  doc.font(NEGRITA).fontSize(CUERPO).text(d.declaracion, MARGEN, doc.y + 12, { width: UTIL, lineBreak: false });
+  let y = doc.y + 6;
+  doc.lineWidth(0.8).strokeColor('#000000').moveTo(MARGEN, y + CAJA.alto).lineTo(MARGEN + CAJA.ancho, y + CAJA.alto).stroke();
+  if (d.trazo) {
+    const grueso = 1.4;
+    doc.save().lineWidth(grueso).lineCap('round').lineJoin('round');
+    for (const [inicio, ...resto] of encajarTrazo(d.trazo, CAJA.ancho - 20, CAJA.alto - 12)) {
+      doc.moveTo(MARGEN + 10 + inicio[0], y + 4 + inicio[1]);
+      for (const p of resto.length > 0 ? resto : [inicio]) doc.lineTo(MARGEN + 10 + p[0], y + 4 + p[1]);
+      doc.stroke();
+    }
+    doc.restore();
+  }
+  y += CAJA.alto + 3;
+  doc.font(NORMAL).fontSize(8.5).text('Firma', MARGEN, y, { width: CAJA.ancho, lineBreak: false });
+  y += 17;
+  for (const f of filas) {
+    doc.font(NEGRITA).fontSize(CUERPO).text(f.etiqueta, MARGEN, y, { width: 105, lineBreak: false });
+    if (f.texto) doc.font(NORMAL).fontSize(CUERPO).text(f.texto, MARGEN + 110, y, { width: UTIL - 110 });
+    // En papel la fecha se escribe a mano.
+    else if (!d.trazo && f.etiqueta === 'Fecha y hora') doc.lineWidth(0.5).moveTo(MARGEN + 110, y + CUERPO).lineTo(MARGEN + 300, y + CUERPO).stroke();
+    y += f.alto;
+  }
+  doc.y = y;
+}
+
+export function generarDocumento(d: DocumentoPorFirmar): Promise<{ pdf: Buffer; paginas: number }> {
+  return new Promise((listo, mal) => {
+    const doc = new PDFDocument({ size: 'LETTER', margins: { top: MARGEN, left: MARGEN, right: MARGEN, bottom: MARGEN + PIE }, bufferPages: true, compress: false, info: { Title: d.titulo } });
+    const partes: Buffer[] = [];
+    let paginas = 0;
+    doc.on('data', (p: Buffer) => partes.push(p));
+    doc.on('end', () => listo({ pdf: Buffer.concat(partes), paginas }));
+    doc.on('error', mal);
+    try {
+      if (d.logo) {
+        doc.image(d.logo, (ANCHO - 150) / 2, MARGEN, { fit: [150, 60], align: 'center' });
+        doc.y = MARGEN + 72;
+      }
+      for (const b of leerMarkdown(d.texto)) dibujarBloque(doc, b);
+      dibujarFirma(doc, d);
+      paginas = doc.bufferedPageRange().count;
+      for (let i = 0; i < paginas; i++) {
+        doc.switchToPage(i);
+        // El pie va en el margen: sin esto, pdfkit abriría otra hoja.
+        doc.page.margins.bottom = 0;
+        const pie = `${d.borrador ? 'BORRADOR · ' : ''}${d.titulo} · Versión ${d.version} · Huella ${d.huella.slice(0, 16)}`;
+        doc.font(NORMAL).fontSize(8).fillColor('#444444').text(pie, MARGEN, ALTO - PIE - 12, { width: UTIL - 90, lineBreak: false });
+        doc.text(`Página ${i + 1} de ${paginas}`, ANCHO - MARGEN - 90, ALTO - PIE - 12, { width: 90, align: 'right', lineBreak: false });
+        doc.fillColor('#000000');
+      }
+      doc.end();
+    } catch (e) {
+      mal(e);
+    }
+  });
 }

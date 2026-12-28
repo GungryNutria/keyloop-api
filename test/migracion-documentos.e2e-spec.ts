@@ -1,7 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { DocumentosTitular1797279600000 } from '../src/db/migraciones/1797279600000-documentos-titular';
-import { DocumentosFirma1797279700000 } from '../src/db/migraciones/1797279700000-documentos-firma';
+import { Firmas1797279700000 } from '../src/db/migraciones/1797279700000-firmas';
 import { escenarioHttp } from './arnes';
 
 /** Spec 045: la tabla, sus candados y su RLS; `down` se niega si ya hay documentos. Corre con el dueño. */
@@ -31,7 +31,7 @@ describe('migración documentos del titular (spec 045)', () => {
     await owner.connect();
     await db.connect();
     // La siguiente migración se apoya en esta tabla: primero se quita, como al revertir de verdad.
-    await new DocumentosFirma1797279700000().down(qr());
+    await new Firmas1797279700000().down(qr());
   });
   afterAll(async () => {
     await owner.end();

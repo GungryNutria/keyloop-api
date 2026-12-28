@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream';
 import { DataSource, In, Not } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
 import type { SesionActual } from '../../comun/sesion';
+import type { CatalogoTextos } from '../../comun/textos-firma';
 import { archivosAceptados, archivosFaltantes, archivosRequeridos, type ClaseDocumento } from '../../core/documentos';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -10,6 +11,7 @@ import { DocumentoTitular, Titular, Usuario } from '../../db/entidades';
 import { tramosDe } from '../../db/tramo';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { firmasDe } from '../firmas/pendientes';
+import { TEXTOS_FIRMA } from '../firmas/textos.provider';
 import type { DocumentosTitularDto, SubirDocumentoDto } from './documentos.dto';
 import { archivoRecibido, GuardadoDocumentos, YaEstaba } from './guardado';
 import type { Recibidos } from './recepcion';
@@ -29,6 +31,7 @@ export class DocumentosService {
     private readonly bitacora: BitacoraService,
     @Inject(DataSource) private readonly ds: DataSource,
     private readonly guardado: GuardadoDocumentos,
+    @Inject(TEXTOS_FIRMA) private readonly textos: CatalogoTextos,
   ) {}
 
   private get m() {
@@ -57,7 +60,7 @@ export class DocumentosService {
         id: f.id, clase: f.clase as ClaseDocumento, origen: f.origen as 'pdf' | 'fotos', paginas: f.paginas, bytes: f.bytes as number, subidoEn: (f.activoEn as Date).toISOString(),
         subidoPor: { id: f.creadoPor as string, nombre: personas.find((p) => p.id === f.creadoPor)?.nombre ?? '' },
       })),
-      ...(await firmasDe(this.m, t)),
+      ...(await firmasDe(this.m, this.textos, t)),
     };
   }
 
@@ -70,7 +73,7 @@ export class DocumentosService {
     await this.guardado.guardar({
       tramo: (fn) => this.tramo(s, fn), empresaId: s.empresaId, privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId, titularId, clase: d.clase, origen, paginas, huella,
       revisar: (bloquea) => this.revisar(titularId, d, huella, bloquea),
-      datos: () => archivo.datos(),
+      datos: async () => ({ datos: await archivo.datos(), paginas }),
       activar: async (anterior, id) => {
         if (anterior) await this.m.update(DocumentoTitular, { id: anterior.id }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
         await this.bitacora.registrar({

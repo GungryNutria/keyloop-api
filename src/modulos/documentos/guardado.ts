@@ -36,6 +36,11 @@ export function archivoRecibido({ archivo, fotos = [] }: Recibidos): ArchivoReci
   return { huella: pdf.huella, origen: 'pdf', paginas: null, datos: () => Promise.resolve(pdf.pdf) };
 }
 
+export interface ArchivoListo {
+  datos: Buffer;
+  paginas: number | null;
+}
+
 export interface PorGuardar<A> {
   tramo: Tramo;
   empresaId: string;
@@ -49,9 +54,10 @@ export interface PorGuardar<A> {
   huella: string;
   /** Las reglas, antes de guardar y otra vez al activar (`bloquea`). Lanza `YaEstaba` si ya se había hecho lo mismo. */
   revisar: (bloquea: boolean) => Promise<A>;
-  datos: (a: A) => Promise<Buffer>;
+  /** El archivo y, si se sabe hasta generarlo, cuántas hojas tiene. */
+  datos: (a: A) => Promise<ArchivoListo>;
   /** Lo que se escribe junto con el documento, en la misma transacción. */
-  activar: (a: A, documentoId: string, datos: Buffer) => Promise<void>;
+  activar: (a: A, documentoId: string, archivo: ArchivoListo) => Promise<void>;
 }
 
 /**
@@ -101,11 +107,13 @@ export class GuardadoDocumentos {
       throw e;
     }
     try {
-      const datos = await d.datos(antes);
-      await almacen.guardar(clave, datos);
+      const archivo = await d.datos(antes);
+      await almacen.guardar(clave, archivo.datos);
       await d.tramo(async () => {
-        await d.activar(await d.revisar(true), id, datos);
-        await this.m.update(DocumentoTitular, { id }, { estado: 'activo', bytes: datos.length, activoEn: () => 'now()', actualizadoEn: new Date(), actualizadoPor: d.usuarioId });
+        await d.activar(await d.revisar(true), id, archivo);
+        // Solo desde `pendiente`: si el borrado programado ya la dio por interrumpida, su archivo no puede quedar vigente.
+        const { affected } = await this.m.update(DocumentoTitular, { id, estado: 'pendiente' }, { estado: 'activo', bytes: archivo.datos.length, paginas: archivo.paginas, activoEn: () => 'now()', actualizadoEn: new Date(), actualizadoPor: d.usuarioId });
+        if (!affected) throw new Error('La subida ya se había dado por interrumpida');
       });
     } catch (e) {
       // Si no se pudo descartar porque ya quedó activo, la base sí confirmó y solo se perdió su respuesta: está hecho.
