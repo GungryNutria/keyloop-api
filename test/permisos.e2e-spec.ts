@@ -51,6 +51,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'titular.convertir': ['post', `${V}/titulares/${ids.titulares.ana}/tipo`, {}],
     'ticket.reimprimir': ['get', `${V}/tickets/00000000-0000-4000-8000-000000000001/pdf`],
     'panel.exportar': ['get', `${V}/cargas`],
+    // Spec 041: el inventario de TAGs (sin escribir nada). El cajero recibe 403.
+    'inventario.gestionar': ['get', `${V}/inventario/tags`],
     'ticket.anular': ['post', `${V}/tickets/00000000-0000-4000-8000-000000000001/solicitar-anulacion`, { motivo: 'x' }],
     'reporte.sinTelefono': ['get', `${V}/titulares/sin-telefono`],
     'solicitud.autorizar': ['post', `${V}/solicitudes/00000000-0000-4000-8000-000000000001/aprobar`, {}],

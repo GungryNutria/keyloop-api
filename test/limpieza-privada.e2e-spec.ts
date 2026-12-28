@@ -13,7 +13,7 @@ if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten la
 
 const BORRA = [
   'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
-  'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'tickets', 'turnos', 'cierres_caja', 'gastos',
+  'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_caja', 'gastos',
   'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'titulares', 'unidades', 'importaciones',
 ];
 const CONSERVA = ['calles', 'tarifas', 'ciclos_escolares', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
@@ -33,7 +33,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
   await db.query(`DO $$
     DECLARE
       p uuid := '${privada}'; caja uuid := '${cajero}'; sup uuid := '${supervisor}'; e uuid; tar uuid;
-      calle uuid; uni uuid; imp uuid; tit uuid; veh uuid; mar uuid; tur uuid; tik uuid; tag1 uuid; tag2 uuid; gas uuid; cie uuid; car uuid; sol uuid; cor uuid;
+      calle uuid; uni uuid; imp uuid; tit uuid; veh uuid; mar uuid; tur uuid; tik uuid; tag1 uuid; tag2 uuid; gas uuid; cie uuid; car uuid; sol uuid; cor uuid; blo uuid;
     BEGIN
       SELECT empresa_id INTO e FROM privadas WHERE id = p;
       SELECT id INTO tar FROM tarifas WHERE privada_id = p LIMIT 1;
@@ -51,6 +51,8 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
         VALUES (e, p, 900001, tit, caja, tar, tur, 'efectivo', 9000, 0, 9000, 0, 9000, 'prueba', '2026-02-10T12:00:00-06:00') RETURNING id INTO tik;
       INSERT INTO tags (empresa_id, privada_id, numero, titular_id, unidad_id, vehiculo_id, pagado_hasta, creado_por_ticket_id) VALUES (e, p, '10000777', tit, uni, veh, '2026-02-01', tik) RETURNING id INTO tag1;
       INSERT INTO tags (empresa_id, privada_id, numero, titular_id, pagado_hasta, repone_a_tag_id) VALUES (e, p, '10000778', tit, '2026-02-01', tag1) RETURNING id INTO tag2;
+      INSERT INTO inventario_bloques (empresa_id, privada_id, primero, ultimo, agregados, idempotency_key) VALUES (e, p, '10000777', '10000778', 2, 'limpieza') RETURNING id INTO blo;
+      INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, origen, bloque_id) VALUES (e, p, '10000777', 'entregado', 'bloque', blo) ON CONFLICT (privada_id, numero) DO UPDATE SET estado = 'entregado';
       INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, meses_cubiertos, meses_cobrados, cantidad, precio_unitario_centavos, importe_centavos)
         VALUES (e, p, tik, tag1, 'mensual', 1, 1, 1, 9000, 9000);
       INSERT INTO solicitudes_factura (empresa_id, privada_id, ticket_id, datos_fiscales, base_centavos, iva_centavos, total_centavos, estado, folio_fiscal) VALUES (e, p, tik, '{}', 9000, 0, 9000, 'emitida', 'FOLIO-DEMO');
