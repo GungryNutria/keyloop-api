@@ -13,6 +13,7 @@ describe('borrado programado de documentos (spec 045, G6)', () => {
   let db: Client;
   let almacen: AlmacenMemoria;
   let job: BorradoDocumentos;
+  let desde = 0;
   const logs: string[] = [];
   beforeAll(async () => {
     process.env.DOCUMENTOS_ALMACEN = 'memoria';
@@ -28,7 +29,8 @@ describe('borrado programado de documentos (spec 045, G6)', () => {
   });
   beforeEach(async () => {
     await db.query('DELETE FROM documentos_titular');
-    await db.query("DELETE FROM bitacora WHERE accion = 'borrar_archivos'");
+    // La bitácora es de solo inserción: cada prueba mira lo que se anotó después de empezar.
+    desde = Number((await db.query('SELECT coalesce(max(id), 0) AS id FROM bitacora')).rows[0].id);
     logs.length = 0;
   });
   afterAll(async () => {
@@ -68,7 +70,7 @@ describe('borrado programado de documentos (spec 045, G6)', () => {
     expect(viejos.map((c) => f[c])).toEqual([['eliminado', true], ['reemplazado', true], ['fallido', true], ['fallido', true], ['eliminado', true]]);
     expect(seQuedan.map((c) => f[c][1])).toEqual(seQuedan.map(() => false));
     // El conteo queda en la bitácora de cada privada, sin decir de quién era.
-    const b = (await db.query("SELECT privada_id, usuario_id, autor_sistema, entidad, despues FROM bitacora WHERE accion = 'borrar_archivos' ORDER BY (despues->>'borrados')::int DESC")).rows;
+    const b = (await db.query("SELECT privada_id, usuario_id, autor_sistema, entidad, despues FROM bitacora WHERE accion = 'borrar_archivos' AND id > $1 ORDER BY (despues->>'borrados')::int DESC", [desde])).rows;
     expect(b).toEqual([
       { privada_id: e.ids.privadas.norte, usuario_id: null, autor_sistema: 'documentos', entidad: 'documento', despues: { borrados: 4, fallidos: 0, dias: 30 } },
       { privada_id: e.ids.privadas.sur, usuario_id: null, autor_sistema: 'documentos', entidad: 'documento', despues: { borrados: 1, fallidos: 0, dias: 30 } },
@@ -76,7 +78,7 @@ describe('borrado programado de documentos (spec 045, G6)', () => {
     // Repetirlo no hace nada ni agrega otra entrada.
     const borrar = jest.spyOn(almacen, 'borrar');
     expect(await job.correr()).toEqual({ borrados: 0, fallidos: 0, vencidos: 0 });
-    expect([borrar.mock.calls.length, (await db.query("SELECT 1 FROM bitacora WHERE accion = 'borrar_archivos'")).rowCount]).toEqual([0, 2]);
+    expect([borrar.mock.calls.length, (await db.query("SELECT 1 FROM bitacora WHERE accion = 'borrar_archivos' AND id > $1", [desde])).rowCount]).toEqual([0, 2]);
     borrar.mockRestore();
   });
 

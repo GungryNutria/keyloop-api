@@ -26,9 +26,12 @@ export class DocumentosBorrado1797279650000 implements MigrationInterface {
       CONSTRAINT ${L}_pk PRIMARY KEY (id), CONSTRAINT ${L}_una_ck CHECK (id = 1))`);
     await q.query(`ALTER TABLE ${L} ENABLE ROW LEVEL SECURITY`);
     await q.query(`ALTER TABLE ${L} FORCE ROW LEVEL SECURITY`);
-    for (const p of ['lectura', 'residente_select', 'acceso']) await q.query(`DROP POLICY IF EXISTS ${p} ON ${L}`);
+    for (const p of ['lectura', 'residente_select', 'residente_insert', 'residente_update', 'residente_delete', 'acceso']) await q.query(`DROP POLICY IF EXISTS ${p} ON ${L}`);
     await q.query(`CREATE POLICY lectura ON ${L} FOR SELECT TO keyloop_app USING (app_empresa() IS NOT NULL)`);
     await q.query(`CREATE POLICY residente_select ON ${L} AS RESTRICTIVE FOR SELECT TO keyloop_app USING (NOT app_es_residente())`);
+    await q.query(`CREATE POLICY residente_insert ON ${L} AS RESTRICTIVE FOR INSERT TO keyloop_app WITH CHECK (NOT app_es_residente())`);
+    await q.query(`CREATE POLICY residente_update ON ${L} AS RESTRICTIVE FOR UPDATE TO keyloop_app USING (NOT app_es_residente()) WITH CHECK (NOT app_es_residente())`);
+    await q.query(`CREATE POLICY residente_delete ON ${L} AS RESTRICTIVE FOR DELETE TO keyloop_app USING (NOT app_es_residente())`);
     await q.query(`CREATE POLICY acceso ON ${L} TO keyloop_acceso USING (true) WITH CHECK (true)`);
     await q.query(`GRANT SELECT ON ${L} TO keyloop_app`);
     await q.query(`GRANT SELECT, INSERT, UPDATE ON ${L} TO keyloop_acceso`);
