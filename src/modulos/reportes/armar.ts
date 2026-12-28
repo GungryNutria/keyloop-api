@@ -132,7 +132,8 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
   const mtd = periodo(mtdDesde);
   const ytd = periodo(ytdDesde);
 
-  const delDia = horasDeTickets(e.ticketsDelDia.map((t) => ({ hora: Number(t.hora.slice(0, 2)), titularId: t.titularId, metodo: t.metodo, totalCentavos: t.totalCentavos })));
+  // Spec 042: una entrega en $0 sale en Ingresos del día, pero no es un cobro: no cuenta en la productividad ni baja el ticket promedio.
+  const delDia = horasDeTickets(e.ticketsDelDia.filter((t) => t.ticketCentavos > 0).map((t) => ({ hora: Number(t.hora.slice(0, 2)), titularId: t.titularId, metodo: t.metodo, totalCentavos: t.totalCentavos })));
   const prod = productividadPorHora(delDia.horas, delDia.clientesAtendidos);
   const ticketsOrdenados: TicketDelDiaDto[] = [...e.ticketsDelDia]
     .sort((a, b) => a.folio - b.folio)

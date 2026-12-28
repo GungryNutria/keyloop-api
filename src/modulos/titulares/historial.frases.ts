@@ -82,7 +82,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       // Spec 043: lo que usó del anulado y lo que sobró.
       const uso = typeof a.saldoAplicadoCentavos === 'number' && a.saldoAplicadoCentavos > 0 ? ` y usa ${pesos(a.saldoAplicadoCentavos)} de él` : '';
       const devuelto = sobrante.metodo ? `; se devolvieron ${pesos(sobrante.montoCentavos)} ${FORMA_DEVOLUCION[texto(sobrante.metodo)] ?? ''}`.trimEnd() : '';
-      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
+      const entrega = despues.entrega && despues.totalCentavos === 0 ? ' por entrega de TAG, sin cobro' : ''; // spec 042
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} emitido${entrega}${sustituido ? `, sustituye al ticket ${sustituido}${uso}${devuelto}` : ''}`;
     }
     case 'ticket/anular': {
       const d = objeto(despues.devolucion); // spec 043; las de antes no la traen

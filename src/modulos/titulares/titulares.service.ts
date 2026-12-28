@@ -32,6 +32,12 @@ import type {
 
 type Campo = { campo: string; codigo: string; mensaje: string };
 
+/**
+ * Spec 042: un alta directa entrega un TAG sin mensualidad, así que lleva ticket. Sale antes de escribir nada y con el tipo del titular ya
+ * bloqueado; `AltasService` la atrapa y la hace como ticket.
+ */
+export class EntregaConTicket extends Error {}
+
 /** Quien completa desde la app de residentes (spec 002): sin usuario del panel; la bitácora lleva la cuenta como autor. */
 export interface AutorResidente {
   cuentaResidenteId: string;
@@ -185,6 +191,19 @@ export class TitularesService {
     return { sinCobro, cobrable: !sinCobro };
   }
 
+  /** Spec 042: el ticket de entrega guarda la tarifa: sin una vigente, 422 `SIN_TARIFA`. */
+  async exigirTarifa(): Promise<void> {
+    await this.tarifas.vigente().catch((e: unknown) => {
+      if (e instanceof ErrorApi) throw new ErrorApi(422, 'SIN_TARIFA', 'La privada no tiene precios vigentes: captúralos antes de entregar un TAG.');
+      throw e;
+    });
+  }
+
+  /** 403 si quien está en la caja no puede dar de alta ese tipo sin cobro (personal especial: supervisor y administrador). */
+  async verificarPuedeDarDeAlta(tipo: TipoTitularDto): Promise<void> {
+    await this.reglaAlta(tipo);
+  }
+
   /** Solo el personal especial depende del precio: a los demás tipos no se les exige tarifa vigente. */
   private async tarifaSiEspecial(tipo: TipoTitularDto): Promise<{ mensualPersonalEspecial: number } | null> {
     return tipo === 'personal_especial' ? this.tarifas.vigente() : null;
@@ -256,7 +275,10 @@ export class TitularesService {
     this.lanzar(campos);
 
     const regla = await this.reglaAlta(d.tipo);
-    if (tags.length > 0 && !permitirCobrables) this.exigirAltaSinCobro(d.tipo, regla);
+    if (tags.length > 0 && !permitirCobrables) {
+      this.exigirAltaSinCobro(d.tipo, regla);
+      if (regla.sinCobro) throw new EntregaConTicket();
+    }
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     const numeros = tags.map((t) => t.numero);
     await bloquearNumeros(this.m, this.privadaId, numeros);
@@ -337,6 +359,7 @@ export class TitularesService {
     this.lanzar(this.validarTags([{ numero: d.numero }], 0));
     const regla = await this.reglaAlta(titular.tipo as TipoTitularDto);
     this.exigirAltaSinCobro(titular.tipo as TipoTitularDto, regla);
+    if (regla.sinCobro) throw new EntregaConTicket();
     if (d.vehiculoId && !(await this.m.existsBy(Vehiculo, { id: d.vehiculoId, privadaId: this.privadaId, titularId }))) throw NO_ENCONTRADO();
     await this.tomarNumeros([d.numero]);
     await this.insertarTag(titularId, titular.unidadId, d.numero, d.vehiculoId ?? null, regla.sinCobro);
