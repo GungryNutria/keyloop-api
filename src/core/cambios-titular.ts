@@ -48,10 +48,10 @@ export const domicilio = (calle: string, edificio: string | null, interior: stri
 export const esOtroNombre = (actual: string, nuevo: string): boolean => normalizarTexto(actual) !== normalizarTexto(nuevo);
 
 /** Lo que sigue siendo de la persona aunque la importación le cambie el nombre: no lo escribe, pero hay que saberlo. */
-const CONSERVA = { datosFacturacion: 'los datos de facturación' } as const;
+const CONSERVA = { datosFacturacion: 'los datos de facturación', documentos: 'los documentos', firmas: 'las firmas' } as const;
 export type DatoConservado = keyof typeof CONSERVA;
 
-/** « y conserva los datos de facturación de Ana Prueba», o nada. */
+/** « y conserva los datos de facturación, los documentos y las firmas de Ana Prueba», según lo que tenga. */
 function loQueConserva(datos: readonly DatoConservado[], de: string): string {
   if (datos.length === 0) return '';
   const nombres = datos.map((d) => CONSERVA[d]);

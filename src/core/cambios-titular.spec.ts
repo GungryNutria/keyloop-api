@@ -24,6 +24,9 @@ describe('cambios de un titular al importar (spec 046)', () => {
     const x: PosibleOtraPersona = { actual: 'Ana Prueba', enBaja: false, nuevo: 'Importada Nueve', casaNueva: null, clave: 'X-9', tag: '10000003', tagAjeno: null, conserva: ['datosFacturacion'] };
     expect(avisoOtraPersona(x)).toBe('El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve y conserva los datos de facturación de Ana Prueba.');
     expect(avisoOtraPersona({ ...x, casaNueva: 'Calle Uno 15' })).toBe('El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve y a vivir en Calle Uno 15, y conserva los datos de facturación de Ana Prueba.');
+    const conserva = (d: PosibleOtraPersona['conserva']) => avisoOtraPersona({ ...x, conserva: d })?.split('Importada Nueve')[1];
+    expect(conserva(['datosFacturacion', 'documentos', 'firmas'])).toBe(' y conserva los datos de facturación, los documentos y las firmas de Ana Prueba.');
+    expect([conserva(['documentos', 'firmas']), conserva(['firmas']), conserva([])]).toEqual([' y conserva los documentos y las firmas de Ana Prueba.', ' y conserva las firmas de Ana Prueba.', '.']);
   });
 
   it('no hay advertencia si es el mismo nombre (sin contar mayúsculas, acentos ni espacios) o si su clave y sus TAGs coinciden', () => {
