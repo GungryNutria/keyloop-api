@@ -15,7 +15,7 @@ import { esperarBloqueo, escenarioHttp, paginasPdf } from './arnes';
 const V = '/api/v1';
 const TRAZO: Trazo = { ancho: 400, alto: 200, lineas: [[[20, 180], [20, 20]], [[20, 180], [380, 180]], [[60, 40], [120, 90], [200, 60]]] };
 const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo', casetaResidentes: 'Caseta Norte', casetaVisitas: 'Caseta Sur', asociacionColonos: 'Asociación Ejemplo, A.C.' };
-type Leido = { version: string; huella: string; texto: string; impreso: { nombre: string; domicilio: string | null } };
+type Leido = { version: string; huella: string; texto: string; impreso: { nombre: string; domicilio: string | null }; huellaImpreso: string };
 type Archivos = [string, Buffer, string][];
 
 describe('firmar los textos (spec 045)', () => {
@@ -55,7 +55,7 @@ describe('firmar los textos (spec 045)', () => {
     expect([t, r.status, r.body.codigo]).toEqual([t, 200, undefined]);
     return r.body as Leido;
   };
-  const firmar = (t: string, l: Pick<Leido, 'version' | 'huella'>, extra: object = {}, u = 'caja.norte') => e.api(u).post(`${ruta(t)}/firmas`, { clase: 'reglamento', version: l.version, huella: l.huella, leidoCompleto: true, trazo: TRAZO, ...extra });
+  const firmar = (t: string, l: Pick<Leido, 'version' | 'huella'> & { huellaImpreso?: string }, extra: object = {}, u = 'caja.norte') => e.api(u).post(`${ruta(t)}/firmas`, { clase: 'reglamento', version: l.version, huella: l.huella, huellaImpreso: l.huellaImpreso ?? 'a'.repeat(64), leidoCompleto: true, trazo: TRAZO, ...extra });
   const imprimir = (t: string, clase = 'reglamento', u = 'caja.norte') => e.api(u).post(`${ruta(t)}/firmas/impresion`, { clase });
   const enPapel = (t: string, campos: Record<string, string>, archivos: Archivos, u = 'caja.norte') => {
     let r = e.api(u).post(`${ruta(t)}/firmas/papel`).unset('Content-Type');
@@ -231,6 +231,29 @@ describe('firmar los textos (spec 045)', () => {
     expect([await cuenta(), almacen.cuantos()]).toEqual([antes, archivos]);
   });
 
+  it('si otra caja corrige el nombre o la casa después de mostrarlos, o atiende otra persona, 409 y ninguna firma; se vuelve a leer y ya', async () => {
+    const jose = e.ids.titulares.jose;
+    const cambiarCasa = (interior: string) => db.query('UPDATE unidades SET interior = $2 WHERE id = (SELECT unidad_id FROM titulares WHERE id = $1)', [jose, interior]);
+    const [{ interior }] = (await db.query('SELECT u.interior FROM unidades u JOIN titulares t ON t.unidad_id = u.id WHERE t.id = $1', [jose])).rows;
+    const [l, antes, archivos] = [await leer('jose'), await cuenta(), almacen.cuantos()];
+    expect(l.huellaImpreso).toMatch(/^[0-9a-f]{64}$/);
+    const rechazo = async (u?: string) => {
+      const r = await firmar('jose', l, {}, u);
+      expect([r.status, r.body.codigo]).toEqual([409, 'DATOS_CAMBIARON']);
+    };
+    await db.query("UPDATE titulares SET nombre = 'Jose Corregido' WHERE id = $1", [jose]);
+    await rechazo();
+    await db.query("UPDATE titulares SET nombre = 'Jose Otro' WHERE id = $1", [jose]);
+    await cambiarCasa('999');
+    await rechazo();
+    expect((await leer('jose')).impreso.domicilio).toContain('int. 999');
+    await cambiarCasa(interior);
+    await rechazo('super.norte'); // quien atiende sale impreso: es quien lo mostró
+    expect((await firmar('jose', l, { huellaImpreso: undefined })).status).toBe(400);
+    expect([await cuenta(), almacen.cuantos()]).toEqual([antes, archivos]);
+    expect((await leer('jose')).huellaImpreso).toBe(l.huellaImpreso); // todo como estaba: es la misma
+  });
+
   it('firma en papel: primero se imprime; vale por lo impreso aunque los datos cambien después, cuenta como firmado y no lo abre el cajero', async () => {
     const foto = await sharp({ create: { width: 900, height: 1200, channels: 3, background: '#eeeeee' } }).jpeg().toBuffer();
     const dos: Archivos = [['fotos', foto, 'IMG_1.jpg'], ['fotos', foto, 'IMG_2.jpg']];
@@ -248,6 +271,8 @@ describe('firmar los textos (spec 045)', () => {
     expect(impreso).toEqual({ id: expect.any(String), version: l.version, en: expect.any(String), por: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' }, vale: true });
     expect((await enPapel('ana', { impresionId: impreso.id }, dos)).body.codigo).toBe('SIN_IMPRIMIR'); // es la hoja de otra persona
 
+    // Después de imprimir se corrige el nombre: la persona ya firmó lo impreso, así que se acepta y queda lo impreso.
+    await db.query("UPDATE titulares SET nombre = 'Jose Corregido' WHERE id = $1", [e.ids.titulares.jose]);
     await configurar({ casetaResidentes: 'Caseta Poniente' });
     const antes = await cuenta();
     expect((await enPapel('jose', { impresionId: impreso.id }, [])).body.codigo).toBe('ARCHIVO_REQUERIDO');
@@ -260,7 +285,7 @@ describe('firmar los textos (spec 045)', () => {
     const { documentoId } = r.body.firmas[0];
     const abierto = await abrir(documentoId);
     expect([(await abrir(documentoId, 'caja.norte')).status, abierto.status]).toEqual([403, 200]);
-    expect(await evidencia(documentoId)).toMatchObject({ medio: 'papel', trazo: null, impreso: null, impresion_id: impreso.id, huella_texto: l.huella, datos_privada: DATOS, huella_firmado: sha256(abierto.body as Buffer) });
+    expect(await evidencia(documentoId)).toMatchObject({ medio: 'papel', trazo: null, impreso: { nombre: 'Jose Otro', domicilio: l.impreso.domicilio, atendio: 'caja.norte', fecha: '' }, impresion_id: impreso.id, huella_texto: l.huella, datos_privada: DATOS, huella_firmado: sha256(abierto.body as Buffer) });
     await configurar(DATOS);
 
     expect((await enPapel('jose', { impresionId: impreso.id }, dos)).status).toBe(201); // el reintento
@@ -276,6 +301,7 @@ describe('firmar los textos (spec 045)', () => {
     const r = await enPapel('jose', { reemplaza: mala.documentoId }, buena, 'super.norte');
     expect([r.status, r.body.codigo, r.body.firmas?.length]).toEqual([201, undefined, 1]);
     const nueva = r.body.firmas[0];
+    expect((await evidencia(nueva.documentoId)).impreso).toEqual((await evidencia(mala.documentoId)).impreso); // es la misma hoja
     expect(nueva).toMatchObject({ version: mala.version, medio: 'papel', paginas: null, atendio: { nombre: 'super.norte' }, alCorriente: true });
     const filas = (await db.query('SELECT f.id, f.reemplaza_a, d.estado, d.objeto_borrado_en FROM firmas_titular f JOIN documentos_titular d ON d.id = f.documento_id WHERE f.titular_id = $1 ORDER BY f.creado_en', [e.ids.titulares.jose])).rows;
     expect(filas).toEqual([{ id: mala.id, reemplaza_a: null, estado: 'reemplazado', objeto_borrado_en: null }, { id: nueva.id, reemplaza_a: mala.id, estado: 'activo', objeto_borrado_en: null }]);
@@ -385,7 +411,7 @@ describe('sin el almacén (spec 045)', () => {
       const firmas = `${V}/titulares/${e.ids.titulares.ana}/firmas`;
       const api = e.api('admin.demo');
       for (const r of [
-        await api.get(`${firmas}/aviso_privacidad/texto`), await api.post(firmas, { clase: 'aviso_privacidad', version: 'x', huella: 'a'.repeat(64), leidoCompleto: true, trazo: TRAZO }), await api.post(`${firmas}/impresion`, { clase: 'aviso_privacidad' }),
+        await api.get(`${firmas}/aviso_privacidad/texto`), await api.post(firmas, { clase: 'aviso_privacidad', version: 'x', huella: 'a'.repeat(64), huellaImpreso: 'a'.repeat(64), leidoCompleto: true, trazo: TRAZO }), await api.post(`${firmas}/impresion`, { clase: 'aviso_privacidad' }),
         await api.enviarArchivo(`${firmas}/papel`, Buffer.from('x'), 'a.pdf'),
       ]) expect([r.status, r.body.codigo]).toEqual([409, 'DOCUMENTOS_APAGADOS']);
       expect((await api.get(`${V}/titulares/${e.ids.titulares.ana}/documentos`)).body).toMatchObject({ habilitado: false, firmas: [], firmasPendientes: [] });
