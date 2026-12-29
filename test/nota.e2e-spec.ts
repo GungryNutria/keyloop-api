@@ -88,15 +88,28 @@ describe('nota del titular (spec 004: R-6, AC-9)', () => {
       const larga = { ...borrador, alta: { ...borrador.alta, titular: { ...titular, nota: 'e'.repeat(301) } } };
       const malPrevia = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, larga);
       expect([malPrevia.status, [...new Set(malPrevia.body.campos?.map((c: { campo: string }) => c.campo))]]).toEqual([400, ['alta.titular.nota']]);
+      // 300 "❤️" pasan el DTO y los rechaza el servicio: ahí el campo sale sin prefijo.
+      const emojis = { ...borrador, alta: { ...borrador.alta, titular: { ...titular, nota: '❤️'.repeat(300) } } };
+      const servicio = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, emojis);
+      expect([servicio.status, servicio.body.codigo, [...new Set(servicio.body.campos?.map((c: { campo: string }) => c.campo))]]).toEqual([400, 'VALIDACION', ['nota']]);
       const previa = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, borrador);
       expect(previa.status).toBe(200);
       const malTicket = await e.api('caja.norte').post(`${V}/tickets`, { ...larga, totalEsperadoCentavos: previa.body.totalCentavos }).set('Idempotency-Key', 'nota-alta-larga');
       expect(malTicket.status).toBe(400);
+      const servicioTicket = await e.api('caja.norte').post(`${V}/tickets`, { ...emojis, totalEsperadoCentavos: previa.body.totalCentavos }).set('Idempotency-Key', 'nota-alta-emojis');
+      expect([servicioTicket.status, [...new Set(servicioTicket.body.campos?.map((c: { campo: string }) => c.campo))]]).toEqual([400, ['nota']]);
       const t = await e.api('caja.norte').post(`${V}/tickets`, { ...borrador, totalEsperadoCentavos: previa.body.totalCentavos }).set('Idempotency-Key', 'nota-alta-1');
       expect(t.status).toBe(201);
       const detalle = await e.api('caja.norte').get(`${V}/tickets/${t.body.id}`);
       expect((await ficha(detalle.body.titular.id)).nota).toBe('Viene por la tarde');
     });
+
+    it('una visita con TAG sin cobro (ticket de entrega en $0) se da de alta con su nota', async () => {
+      const r = await alta({ nombre: 'Visita Con Tag Y Nota', nota: ' Entra por la pluma 2 ', tags: [{ numero: '10000045' }] });
+      expect([r.status, r.body.nota, r.body.tags[0]?.sinCobro, r.body.ultimosTickets]).toEqual([201, 'Entra por la pluma 2', true, [expect.anything()]]);
+      const t = await e.api('caja.norte').get(`${V}/tickets/${r.body.ultimosTickets[0].id}`);
+      expect([t.body.totalCentavos, t.body.entrega?.tipo, t.body.titular.id]).toEqual([0, 'visita_programada', r.body.id]);
+      expect((await ficha(r.body.id)).nota).toBe('Entra por la pluma 2');
+    });
   });
 });
-
