@@ -4972,6 +4972,47 @@
         ]
       }
     },
+    "/api/v1/tags/libres": {
+      "get": {
+        "operationId": "DisponibilidadController_libres_v1",
+        "parameters": [
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^\\d{1,8}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limite",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagsLibresDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Disponibilidad"
+        ]
+      }
+    },
     "/api/v1/facturas": {
       "get": {
         "operationId": "FacturasController_listar_v1",
@@ -17149,6 +17190,39 @@
           "persona",
           "motivoBloqueo",
           "mensaje"
+        ]
+      },
+      "TagLibreDto": {
+        "type": "object",
+        "properties": {
+          "numero": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "numero"
+        ]
+      },
+      "TagsLibresDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagLibreDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "limite": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limite"
         ]
       },
       "TicketDeFacturaDto": {
