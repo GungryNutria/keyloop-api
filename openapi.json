@@ -8773,6 +8773,11 @@
             "type": "string",
             "maxLength": 500
           },
+          "nota": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 300
+          },
           "datosFiscales": {
             "$ref": "#/components/schemas/DatosFiscalesDto"
           },

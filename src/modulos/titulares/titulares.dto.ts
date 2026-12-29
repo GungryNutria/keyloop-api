@@ -53,6 +53,8 @@ export class CrearTitularDto {
   @IsOptional() @IsString() nivel?: string;
   @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string;
   @IsOptional() @IsString() @MaxLength(500) comentarios?: string;
+  /** Nota visible al cobrar (spec 004, R-6) desde el alta: hasta 300 caracteres; `""`, solo espacios o `null` = sin nota. Solo la captura la caja. */
+  @IsOptional() @IsString() @MaxLength(300) nota?: string | null;
   /** Spec 044, opcional: solo residente y proveedor (422 `FACTURA_NO_DISPONIBLE` en los demás). Sus errores van con prefijo: `datosFiscales.rfc`. */
   @IsOptional() @ValidateNested() @Type(() => DatosFiscalesDto) datosFiscales?: DatosFiscalesDto;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => VehiculoNuevoDto) vehiculos?: VehiculoNuevoDto[];
