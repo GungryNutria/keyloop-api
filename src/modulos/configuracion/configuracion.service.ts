@@ -13,13 +13,13 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TELEFONO_EMERGENCIA_TICKET } from '../cobro/pdf/ticket-imprimible';
-import { portaTagGratisVigente } from '../promos/promos.service';
+import { metodosMesRegalo, metodosPortaTagGratis } from '../promos/promos.service';
 import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
 import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, InicializacionCasasDto, MetodoPago } from './configuracion.dto';
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 
-type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'inicializacionCasas' | 'recordatoriosDisponibles' | 'portaTagGratis'>;
+type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'inicializacionCasas' | 'recordatoriosDisponibles' | 'portaTagGratis' | 'portaTagGratisMetodos' | 'mesRegaloMetodos'>;
 const vista = (p: Privada): Base => ({
   privadaId: p.id,
   nombre: p.nombre,
@@ -67,6 +67,8 @@ export class ConfiguracionService {
     const propio = await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: p.id });
     const empresa = !propio && (await m.existsBy(Logo, { empresaId: s.empresaId as string, privadaId: IsNull() }));
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    const portaTag = await metodosPortaTagGratis(m, p.id, hoy);
+    const mesRegalo = await metodosMesRegalo(m, p.id, hoy);
     // Spec 017 (D-10): el corte del periodo en curso sale del núcleo (día 1 del periodo + D + N; no depende de la gracia).
     return {
       ...vista(p),
@@ -77,7 +79,10 @@ export class ConfiguracionService {
       corteDelPeriodo: corteDelPeriodo(hoy, p.diaInicioPeriodo, p.diasParaPagar),
       recordatoriosDisponibles: this.config.recordatorios.modo !== 'apagado',
       // Spec 033: la cajera no lee `GET /promos` (es del administrador); se entera por aquí.
-      portaTagGratis: await portaTagGratisVigente(m, p.id, hoy),
+      portaTagGratis: portaTag.length > 0,
+      portaTagGratisMetodos: [...portaTag],
+      // Spec 024: lo mismo con el mes de regalo de la anualidad (la cajera tampoco lee `GET /promos`).
+      mesRegaloMetodos: [...mesRegalo],
     };
   }
 
