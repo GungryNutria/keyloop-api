@@ -46,4 +46,10 @@ describe('ConfiguracionService: portaTagGratis (spec 033, AC-13)', () => {
     expect((await leer('apagado', promo(false, null, null, ['efectivo']))).portaTagGratisMetodos).toEqual([]);
     expect((await leer('apagado', null)).portaTagGratisMetodos).toEqual([]);
   });
+
+  it('mesRegaloMetodos: los de la promo si aplica hoy; sin fila o apagada, vacío (mismo patrón que el porta TAG)', async () => {
+    expect((await leer('apagado', promo(true, null, null, ['efectivo', 'transferencia']))).mesRegaloMetodos).toEqual(['efectivo', 'transferencia']);
+    expect((await leer('apagado', promo(true, null, '2026-12-04', ['efectivo']))).mesRegaloMetodos).toEqual([]);
+    expect((await leer('apagado', null)).mesRegaloMetodos).toEqual([]);
+  });
 });
