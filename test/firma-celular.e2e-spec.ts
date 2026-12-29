@@ -12,7 +12,6 @@ import { entrar, escenarioHttp, esperarBloqueo, ORIGEN, paginasPdf } from './arn
 const V = '/api/v1';
 const TRAZO: Trazo = { ancho: 400, alto: 200, lineas: [[[20, 180], [20, 20]], [[20, 180], [380, 180]]] };
 const OTRO: Trazo = { ancho: 400, alto: 200, lineas: [[[0, 0], [300, 150]]] };
-const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo' };
 const VENCIDO = { codigo: 'ENLACE_NO_VIGENTE', mensaje: 'Este código ya venció. Pide uno nuevo en la caja y vuelve a escanearlo.' };
 const NAVEGADOR = 'Navegador de prueba/1.0';
 
@@ -33,7 +32,6 @@ describe('firma en el celular (spec 045, G5)', () => {
     db = new Client({ connectionString: e.base.urlAdmin });
     await db.connect();
     for (const nivel of ['log', 'warn', 'error', 'debug'] as const) jest.spyOn(Logger.prototype, nivel).mockImplementation((...x: unknown[]) => void logs.push(x.map(String).join(' ')));
-    await e.api('admin.demo').patch(`${V}/configuracion`, DATOS);
     await db.query("UPDATE titulares SET nombre = 'María Ejemplo Ficticia', celular = '8710000077' WHERE id = $1", [e.ids.titulares.maria]);
   });
   beforeEach(() => db.query('DELETE FROM limites_residente'));
@@ -433,9 +431,12 @@ describe('firma en el celular (spec 045, G5)', () => {
       return [r.status, r.body];
     };
     const aviso = [409, { codigo: 'DATOS_CAMBIARON', mensaje: 'Los datos cambiaron mientras se leía. Vuelve a abrir el documento.' }];
-    await e.api('admin.demo').patch(`${V}/configuracion`, { fraccionamientoNombre: 'Fraccionamiento Poniente' });
+    // El texto lleva el nombre de la privada: si cambia, cambia lo que se leyó.
+    const renombrar = (nombre: string) => db.query('UPDATE privadas SET nombre = $2 WHERE id = $1', [e.ids.privadas.norte, nombre]);
+    const [{ nombre }] = (await db.query('SELECT nombre FROM privadas WHERE id = $1', [e.ids.privadas.norte])).rows;
+    await renombrar('Demo Poniente');
     expect(await cambio()).toEqual(aviso);
-    await e.api('admin.demo').patch(`${V}/configuracion`, DATOS);
+    await renombrar(nombre);
     await db.query('UPDATE titulares SET unidad_id = NULL, tenencia = NULL, tipo = $2 WHERE id = $1', [e.ids.titulares[t], 'proveedor']);
     const p = await leer(token, 'reglamento');
     await db.query("UPDATE titulares SET nombre = 'Otra Persona' WHERE id = $1", [e.ids.titulares[t]]);
@@ -447,16 +448,13 @@ describe('firma en el celular (spec 045, G5)', () => {
     expect([listo.status, (await db.query('SELECT impreso FROM firmas_titular WHERE titular_id = $1', [e.ids.titulares[t]])).rows]).toEqual([200, [{ impreso: expect.objectContaining({ nombre: 'Otra Persona' }) }]]);
   });
 
-  it('a la privada le falta un dato: el código lleva solo lo que sí se puede firmar, sin decir qué falta', async () => {
-    await e.api('admin.demo').patch(`${V}/configuracion`, { fraccionamientoNombre: '' });
+  it('el nombre del fraccionamiento es el de la privada: aunque nunca se capturó el campo viejo, el código lleva el aviso y el reglamento', async () => {
+    await db.query('UPDATE privadas SET fraccionamiento_nombre = NULL WHERE id = $1', [e.ids.privadas.norte]);
     const t = await nuevo();
     const token = await enlace(t);
-    expect((await celular('abrir', { token })).body.documentos.map((d: { clase: string }) => d.clase)).toEqual(['aviso_privacidad']);
-    expect((await celular('texto', { token, clase: 'reglamento' })).body).toEqual({ codigo: 'DOCUMENTO_NO_DISPONIBLE', mensaje: 'Ese documento no se puede firmar ahora.' });
-    expect((await firmar(token, await leer(token))).body.documentos).toEqual([]);
-    expect((await celular('abrir', { token })).body).toEqual(VENCIDO);
-    expect((await crear(t)).body).toMatchObject({ codigo: 'NADA_POR_FIRMAR' });
-    await e.api('admin.demo').patch(`${V}/configuracion`, DATOS);
+    expect((await celular('abrir', { token })).body.documentos.map((d: { clase: string }) => d.clase)).toEqual(['aviso_privacidad', 'reglamento']);
+    const { texto } = await leer(token, 'reglamento');
+    expect([texto.includes('transiten en el fraccionamiento Demo Norte.'), texto.includes('{{')]).toEqual([true, false]);
   });
 
   it('solo JSON: un formulario o un texto se rechaza sin leerlo, por grande que sea', async () => {

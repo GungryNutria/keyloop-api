@@ -74,8 +74,8 @@ export class FirmaPendienteDto {
   borrador!: boolean;
   /** Ya había firmado una versión anterior. */
   volverAFirmar!: boolean;
-  /** Los campos de `/configuracion` que el texto usa y la privada no tiene: con alguno no se puede firmar. Solo puede faltar el nombre del fraccionamiento. */
-  @ApiProperty({ enum: ['fraccionamientoNombre'], isArray: true }) faltanDatos!: 'fraccionamientoNombre'[];
+  /** Obsoleto (spec 045): siempre vacío, porque el nombre del fraccionamiento es el de la privada y nunca falta. Se conserva para la web anterior. */
+  @ApiProperty({ deprecated: true, enum: ['fraccionamientoNombre'], isArray: true }) faltanDatos!: 'fraccionamientoNombre'[];
   /** Se imprimió para firmar en papel y falta subirlo; nulo si no se ha impreso. */
   impreso!: ImpresionFirmaDto | null;
 }
