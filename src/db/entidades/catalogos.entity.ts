@@ -123,7 +123,7 @@ export class Promo extends Operativa {
   @Column({ type: 'date', nullable: true })
   fin!: string | null;
 
-  /** Métodos de caja con los que aplica (`efectivo`, `tarjeta`, `transferencia`; al menos uno). Migración `1797279900000-promo-metodos`. */
+  /** Métodos de caja con los que aplica (`efectivo`, `tarjeta`, `transferencia`; al menos uno). Migración `1797280450000-promo-metodos`. */
   @Column('text', { array: true })
   metodos!: MetodoCaja[];
 }

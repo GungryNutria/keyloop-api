@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
-import { PromoMetodos1797279900000 } from '../src/db/migraciones/1797279900000-promo-metodos';
+import { PromoMetodos1797280450000 } from '../src/db/migraciones/1797280450000-promo-metodos';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -19,7 +19,7 @@ describe('métodos de pago por promo', () => {
   let owner: Client;
   let n = 0;
   const qr = () => ({ query: (sql: string, params?: unknown[]) => owner.query(sql, params) }) as unknown as QueryRunner;
-  const migracion = new PromoMetodos1797279900000();
+  const migracion = new PromoMetodos1797280450000();
   const admin = () => e.api('admin.demo');
   const caja = () => e.api('caja.norte');
   const guardar = (tipo: string, cuerpo: object) => admin().put(`${V}/promos/${tipo}`, cuerpo);

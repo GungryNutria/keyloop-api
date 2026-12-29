@@ -25,7 +25,7 @@ export interface Promo {
 
 /**
  * Métodos con los que aplica cada promo cuando no hay fila o la web no los manda al crearla (decisión del Chief, 2026-12-29): el mes de
- * regalo no aplica con tarjeta; el porta TAG gratis aplica con los tres (como antes). La migración `1797279900000-promo-metodos` deja
+ * regalo no aplica con tarjeta; el porta TAG gratis aplica con los tres (como antes). La migración `1797280450000-promo-metodos` deja
  * los mismos valores en las filas que ya existían.
  */
 export const METODOS_PROMO_OMISION: Readonly<Record<TipoPromo, readonly MetodoCaja[]>> = {
