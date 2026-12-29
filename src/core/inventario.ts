@@ -66,3 +66,16 @@ export function transicionInventario(accion: AccionInventario, desde: EstadoVisi
     case 'no_devuelto': return desde === 'libre' && recuperable ? 'no_devuelto' : null;
   }
 }
+
+/** Los TAGs libres que la caja ve de una vez (spec 041, lupa de la caja): por omisión y tope. */
+export const LIBRES_POR_OMISION = 20;
+export const LIBRES_TOPE = 50;
+
+/**
+ * Los números de 8 dígitos que empiezan con `prefijo` (de 1 a 8 dígitos), como rango cerrado: así la búsqueda usa el índice único
+ * `(privada_id, numero)` sin depender de la collation de `LIKE`.
+ */
+export function rangoDePrefijo(prefijo: string): { desde: string; hasta: string } {
+  if (!/^\d{1,8}$/.test(prefijo)) throw new RangeError(`prefijo inválido: ${prefijo}`);
+  return { desde: prefijo.padEnd(8, '0'), hasta: prefijo.padEnd(8, '9') };
+}

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ErrorApi } from '../../comun/error-api';
 import {
-  type AccionInventario, ACCIONES_INVENTARIO, disponibilidad, type EstadoInventario, type EstadoVisible, estadoVisible, mensajeNoDisponible, type MotivoBloqueo, siguienteNumero, transicionInventario, ultimoDelBloque,
+  type AccionInventario, ACCIONES_INVENTARIO, disponibilidad, LIBRES_POR_OMISION, rangoDePrefijo, type EstadoInventario, type EstadoVisible, estadoVisible, mensajeNoDisponible, type MotivoBloqueo, siguienteNumero, transicionInventario, ultimoDelBloque,
 } from '../../core/inventario';
 import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -9,8 +9,8 @@ import { bloquearNumeros, cambiarNumero, candadoInventario, rangoEnInventario, r
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { tagsReutilizables } from '../cobro/tags-reutilizables';
 import type {
-  AsignacionDto, BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaInventarioDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto, TagInventarioDto,
-  VistaPreviaBloqueDto,
+  AsignacionDto, BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaInventarioDto, ConsultaLibresDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto, TagInventarioDto,
+  TagsLibresDto, VistaPreviaBloqueDto,
 } from './inventario.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -256,5 +256,23 @@ export class InventarioService {
       numero, disponible, estado, persona: s.titularId ? { titularId: s.titularId, nombre: s.titular ?? '' } : null, motivoBloqueo: s.motivoBloqueo,
       mensaje: disponible ? null : mensajeNoDisponible(estado, { numero, titular: s.titular, motivoBloqueo: s.motivoBloqueo, gestiona: puede('inventario.gestionar', this.contexto.sesion().rol) }),
     };
+  }
+
+  /**
+   * La lupa de la caja: los números Libres (la misma regla que la venta, `VISIBLE`), en orden y con el total que coincide. Solo el número:
+   * ni quién lo tuvo ni su historial. No aparta nada: al cobrar se vuelve a revisar con candado.
+   */
+  async libres(q: ConsultaLibresDto): Promise<TagsLibresDto> {
+    const limite = q.limite ?? LIBRES_POR_OMISION;
+    const params: unknown[] = [this.privadaId];
+    const cond = ['i.privada_id = $1', `${VISIBLE} = 'libre'`];
+    if (q.q) {
+      const { desde, hasta } = rangoDePrefijo(q.q);
+      cond.push(`i.numero BETWEEN $${params.push(desde)}::bpchar AND $${params.push(hasta)}::bpchar`);
+    }
+    const filas: { numero: string; total: number }[] = await this.m.query(
+      `SELECT i.numero, count(*) OVER ()::int AS total ${DESDE_INVENTARIO} WHERE ${cond.join(' AND ')} ORDER BY i.numero LIMIT ${limite}`, params,
+    );
+    return { items: filas.map((f) => ({ numero: f.numero })), total: filas[0]?.total ?? 0, limite };
   }
 }
