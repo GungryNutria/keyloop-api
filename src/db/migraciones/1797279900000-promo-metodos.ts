@@ -5,7 +5,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * - up: `promos.metodos text[] NOT NULL` con los métodos de caja con los que aplica la promo (`efectivo`, `tarjeta`, `transferencia`;
  *   `en_linea` nunca lleva promo). Se agrega con DEFAULT de los tres (llena las filas existentes) y luego el `mes_regalo` queda con
  *   efectivo y transferencia: con tarjeta la anualidad cobra los 12 meses. `porta_tag_gratis` se queda con los tres (no cambia).
- *   El DEFAULT queda en los tres solo para inserciones sin la columna; la app siempre la manda (`METODOS_PROMO_OMISION`).
+ *   Después se quita el DEFAULT (el de los tres solo sirve para llenar las filas existentes): un INSERT sin la columna falla con
+ *   23502 en vez de crear un `mes_regalo` con tarjeta; la app siempre la manda (`METODOS_PROMO_OMISION`).
  *   CHECK `promos_metodos_ck`: al menos uno y solo de caja (los repetidos los rechaza la API). RLS, GRANT y políticas son los de la
  *   tabla: `GRANT UPDATE` es de toda la tabla, así que cubre la columna nueva.
  * - down: borra el CHECK y la columna. La bitácora es de solo inserción: sus entradas con `metodos` se quedan.
@@ -23,6 +24,8 @@ export class PromoMetodos1797279900000 implements MigrationInterface {
     await q.query('ALTER TABLE promos NO FORCE ROW LEVEL SECURITY');
     await q.query("UPDATE promos SET metodos = '{efectivo,transferencia}' WHERE tipo = 'mes_regalo'");
     await q.query('ALTER TABLE promos FORCE ROW LEVEL SECURITY');
+    // Sin DEFAULT: nunca nace un `mes_regalo` con tarjeta por omisión; todo INSERT manda `METODOS_PROMO_OMISION[tipo]`.
+    await q.query('ALTER TABLE promos ALTER COLUMN metodos DROP DEFAULT');
   }
 
   public async down(q: QueryRunner): Promise<void> {

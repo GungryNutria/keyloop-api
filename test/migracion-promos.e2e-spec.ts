@@ -97,8 +97,8 @@ describe('migración promos (spec 024)', () => {
     // La fila no se puede duplicar por privada y tipo, ni tener otro tipo ni fechas al revés.
     const { norte } = e.ids.privadas;
     const insertar = (tipo: string, inicio: string | null, fin: string | null) =>
-      db.query('INSERT INTO promos (empresa_id, privada_id, tipo, activa, inicio, fin) SELECT empresa_id, id, $2, true, $3, $4 FROM privadas WHERE id = $1', [cuarta, tipo, inicio, fin]);
-    await expect(db.query("INSERT INTO promos (empresa_id, privada_id, tipo) SELECT empresa_id, id, 'mes_regalo' FROM privadas WHERE id = $1", [norte])).rejects.toMatchObject({ code: '23505', constraint: 'promos_privada_tipo_uq' });
+      db.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa, inicio, fin, metodos) SELECT empresa_id, id, $2, true, $3, $4, '{efectivo}' FROM privadas WHERE id = $1", [cuarta, tipo, inicio, fin]);
+    await expect(db.query("INSERT INTO promos (empresa_id, privada_id, tipo, metodos) SELECT empresa_id, id, 'mes_regalo', '{efectivo}' FROM privadas WHERE id = $1", [norte])).rejects.toMatchObject({ code: '23505', constraint: 'promos_privada_tipo_uq' });
     await expect(insertar('dos_por_uno', null, null)).rejects.toMatchObject({ code: '23514', constraint: 'promos_tipo_ck' });
     await expect(insertar('mes_regalo', '2027-01-02', '2027-01-01')).rejects.toMatchObject({ code: '23514', constraint: 'promos_fechas_ck' });
   });

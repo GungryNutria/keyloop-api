@@ -81,7 +81,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, corrida_id, tipo, periodo, celular, unidad_id) VALUES (e, p, tit, cor, 'vence', '2026-02-01', '8710000088', uni);
       IF NOT EXISTS (SELECT 1 FROM ciclos_escolares WHERE privada_id = p) THEN INSERT INTO ciclos_escolares (empresa_id, privada_id, nombre, inicio, fin) VALUES (e, p, '2026-2027', '2026-08-01', '2027-07-31'); END IF;
       IF NOT EXISTS (SELECT 1 FROM descuentos WHERE privada_id = p) THEN INSERT INTO descuentos (empresa_id, privada_id, nombre, tipo, valor, aplica_a) VALUES (e, p, 'Demo', 'monto', 1, 'mensualidades'); END IF;
-      INSERT INTO promos (empresa_id, privada_id, tipo) SELECT e, p, 'mes_regalo' WHERE NOT EXISTS (SELECT 1 FROM promos WHERE privada_id = p);
+      INSERT INTO promos (empresa_id, privada_id, tipo, metodos) SELECT e, p, 'mes_regalo', '{efectivo,transferencia}' WHERE NOT EXISTS (SELECT 1 FROM promos WHERE privada_id = p);
       INSERT INTO logos (empresa_id, privada_id, logo_color, logo_mono, tipo_original) VALUES (e, p, '\\x01', '\\x02', 'png');
       INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES (e, p, caja, 'tag', tag1::text, 'crear');
     END $$`);
