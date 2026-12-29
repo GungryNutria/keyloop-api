@@ -6586,6 +6586,11 @@
       "ConfiguracionDto": {
         "type": "object",
         "properties": {
+          "fraccionamientoNombre": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
           "casetaResidentes": {
             "type": "string",
             "nullable": true,
@@ -6636,10 +6641,6 @@
             "nullable": true
           },
           "textoPublicitario": {
-            "type": "string",
-            "nullable": true
-          },
-          "fraccionamientoNombre": {
             "type": "string",
             "nullable": true
           },
@@ -6701,6 +6702,7 @@
           }
         },
         "required": [
+          "fraccionamientoNombre",
           "casetaResidentes",
           "casetaVisitas",
           "asociacionColonos",
@@ -6714,7 +6716,6 @@
           "formatoTicket",
           "textoAgradecimiento",
           "textoPublicitario",
-          "fraccionamientoNombre",
           "categoriasCarga",
           "topeVigenciaEscolarMeses",
           "metodosPago",
@@ -6753,6 +6754,11 @@
       "EditarConfiguracionDto": {
         "type": "object",
         "properties": {
+          "fraccionamientoNombre": {
+            "type": "string",
+            "nullable": true,
+            "deprecated": true
+          },
           "casetaResidentes": {
             "type": "string",
             "nullable": true,
@@ -6807,10 +6813,6 @@
           "textoPublicitario": {
             "type": "string",
             "maxLength": 300
-          },
-          "fraccionamientoNombre": {
-            "type": "string",
-            "nullable": true
           },
           "categoriasCarga": {
             "$ref": "#/components/schemas/CategoriasCargaDto"
@@ -17522,6 +17524,7 @@
         "properties": {
           "faltanDatos": {
             "type": "array",
+            "deprecated": true,
             "items": {
               "type": "string",
               "enum": [

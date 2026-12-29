@@ -7,7 +7,7 @@ import type { SesionActual } from '../../comun/sesion';
 import { type CatalogoTextos, sha256, type TextoCargado } from '../../comun/textos-firma';
 import { revisarTrazo, type Trazo } from '../../core/firmas';
 import { puede } from '../../core/matriz';
-import { type ClaseFirma, type DatosPrivada, datosUsados, documentoDe, faltanDatos, firmaDocumentos, resolverTexto, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
+import { type ClaseFirma, type DatosPrivada, datosUsados, documentoDe, firmaDocumentos, resolverTexto, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Calle, DocumentoTitular, FirmaTitular, ImpresionFirma, Privada, Titular, Unidad, Usuario } from '../../db/entidades';
 import { type Tramo, tramosDe } from '../../db/tramo';
@@ -130,8 +130,6 @@ export class FirmasService {
     if (!vigente) throw new ErrorApi(409, 'DOCUMENTO_NO_DISPONIBLE', 'Ese documento todavía no se puede firmar.');
     const q = this.m.createQueryBuilder(Privada, 'p').where('p.id = :id', { id: t.privadaId });
     const privada = await (bloquea ? q.setLock('pessimistic_read') : q).getOneOrFail();
-    const faltan = faltanDatos(vigente.variables, privada);
-    if (faltan.length > 0) throw new ErrorApi(409, 'FALTAN_DATOS_PRIVADA', 'A la privada le faltan datos que lleva este documento. Avisa al administrador.', { detalles: { faltan } });
     const texto = resolverTexto(vigente.texto, privada);
     return { clase, tipo, version: vigente.version, borrador: vigente.borrador, texto, huellaOriginal: vigente.sha256, huellaTexto: sha256(texto), datosPrivada: datosUsados(vigente.variables, privada) };
   }
@@ -323,7 +321,7 @@ export class FirmasService {
   /** Firmado lo último que faltaba, donde haya sido, el código del celular ya cumplió: no revive si después falta otra cosa. */
   private async terminarCodigo(privadaId: string, titularId: string): Promise<void> {
     const { firmasPendientes } = await firmasDe(this.m, this.textos, await this.m.findOneByOrFail(Titular, { id: titularId, privadaId }));
-    if (firmasPendientes.some((p) => p.faltanDatos.length === 0)) return;
+    if (firmasPendientes.length > 0) return;
     await this.m.query('UPDATE enlaces_firma SET cancelado_en = now(), terminado_en = now(), actualizado_en = now() WHERE privada_id = $1 AND titular_id = $2 AND cancelado_en IS NULL', [privadaId, titularId]);
   }
 }

@@ -1,7 +1,7 @@
 import type { EntityManager } from 'typeorm';
 import type { CatalogoTextos } from '../../comun/textos-firma';
-import { CLASES_FIRMA, type ClaseFirma, documentoDe, estaFirmado, faltanDatos, firmaDocumentos, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
-import { Privada, type Titular } from '../../db/entidades';
+import { CLASES_FIRMA, type ClaseFirma, documentoDe, estaFirmado, firmaDocumentos, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
+import type { Titular } from '../../db/entidades';
 import type { EnlaceFirmaDto, FirmaPendienteDto, FirmaTitularDto } from '../documentos/documentos.dto';
 
 /** Lo que el titular firmó y lo que le falta, según el tipo que tiene hoy. Un documento sin versión vigente en este ambiente no se pide. */
@@ -19,7 +19,6 @@ export async function firmasDe(m: EntityManager, textos: CatalogoTextos, t: Titu
   const { tipo } = t;
   if (t.estado === 'baja' || !firmaDocumentos(tipo)) return { firmas, firmasPendientes: [] };
 
-  const privada = await m.findOneByOrFail(Privada, { id: t.privadaId });
   const impresiones: { id: string; clase: ClaseFirma; tipo_persona: string; version: string; en: Date; creado_por: string; nombre: string | null }[] = await m.query(
     `SELECT i.id, i.clase, i.tipo_persona, i.version, i.creado_en AS en, i.creado_por, u.nombre FROM firmas_impresiones i LEFT JOIN usuarios u ON u.id = i.creado_por
      WHERE i.privada_id = $1 AND i.titular_id = $2 ORDER BY i.creado_en DESC`,
@@ -35,7 +34,7 @@ export async function firmasDe(m: EntityManager, textos: CatalogoTextos, t: Titu
     if (!vigente || estaFirmado(firmadas, versiones)) return [];
     const i = impresiones.find((x) => delMismo({ clase: x.clase, tipo: x.tipo_persona }));
     return [{
-      clase, titulo: TITULOS[documento], version: vigente.version, borrador: vigente.borrador, volverAFirmar: firmadas.length > 0, faltanDatos: faltanDatos(vigente.variables, privada),
+      clase, titulo: TITULOS[documento], version: vigente.version, borrador: vigente.borrador, volverAFirmar: firmadas.length > 0, faltanDatos: [],
       impreso: i ? { id: i.id, version: i.version, en: i.en.toISOString(), por: { id: i.creado_por, nombre: i.nombre ?? '' }, vale: sigueValiendo(i.version, versiones) } : null,
     }];
   });
