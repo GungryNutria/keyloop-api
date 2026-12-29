@@ -137,7 +137,8 @@ export class GuardadoDocumentos {
         const r = await this.m.update(DocumentoTitular, { id, estado: 'pendiente' }, { estado: 'fallido', actualizadoEn: new Date() });
         return r.affected ? 'fallido' : (await this.m.findOneBy(DocumentoTitular, { id }))?.estado;
       });
-      if (estado !== 'fallido') return estado === 'activo' ? 'activo' : 'desconocido';
+      // `en_espera` (spec 050) es tan confirmado como `activo`: la subida a un alta en espera sí quedó.
+      if (estado !== 'fallido') return estado === 'activo' || estado === 'en_espera' ? 'activo' : 'desconocido';
     } catch {
       this.log.error('No se pudo descartar una subida: su archivo queda sin borrar');
       return 'desconocido';

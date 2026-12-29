@@ -15,7 +15,7 @@ let n = 0;
 /** Un PDF mínimo que pasa `revisarPdf`; cada uno distinto (su huella cambia). */
 const pdf = (): Buffer => Buffer.from(`%PDF-1.4\n% documento ficticio ${++n}\n%%EOF\n`);
 
-describe('documentos en el alta (spec 050, F1) con el almacén encendido', () => {
+describe('documentos en el alta (spec 050, F1) con el almacén encendido y DOCUMENTOS_ALTA_EXIGIR=true', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
   let almacen: AlmacenMemoria;
@@ -23,8 +23,10 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido', () =>
   let llave = 0;
   beforeAll(async () => {
     process.env.DOCUMENTOS_ALMACEN = 'memoria';
+    process.env.DOCUMENTOS_ALTA_EXIGIR = 'true';
     e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja.sur']);
     delete process.env.DOCUMENTOS_ALMACEN;
+    delete process.env.DOCUMENTOS_ALTA_EXIGIR;
     almacen = e.app.get(ALMACEN_ARCHIVOS);
     db = new Client({ connectionString: e.base.urlAdmin });
     await db.connect();
@@ -228,6 +230,10 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido', () =>
     const ine = (await ver(abandonada)).body.documentos.find((d: { clase: string }) => d.clase === 'ine');
     expect((await subir(abandonada, 'ine', { reemplaza: ine.id })).status).toBe(201);
     const ligada = await conDocumentos('inquilino', ['ine', 'comprobante_domicilio', 'contrato_arrendamiento'], 'Ligada Ficticia');
+    // Dos adicionales: uno se queda (se liga) y otro se quita (no se liga; su descripción no debe sobrevivir a la purga).
+    expect((await subir(ligada, 'adicional', { descripcion: 'Carta poder de Ligada Ficticia' })).status).toBe(201);
+    const quitada = (await subir(ligada, 'adicional', { descripcion: 'Carta quitada de Ligada Ficticia' })).body.documentos.at(-1);
+    expect((await e.api('caja.norte').delete(`${V}/altas-en-espera/${ligada}/documentos/${quitada.id}`)).status).toBe(200);
     expect((await altaDirecta(residente('Ligada Ficticia', { documentosAlta: ligada }))).status).toBe(201);
     const claves = async (altaId: string) => (await db.query('SELECT clave, titular_id IS NOT NULL AS ligado FROM documentos_titular WHERE alta_id = $1 ORDER BY clave', [altaId])).rows;
     const deAbandonada = await claves(abandonada);
@@ -242,7 +248,7 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido', () =>
     expect([tarde.status, tarde.body.detalles]).toEqual([422, { faltan: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], vencidos: ['comprobante_domicilio', 'ine'] }]);
 
     const purga = e.app.get(PurgaAltasEnEspera);
-    expect(await purga.correr()).toEqual({ altas: 2, borrados: 4, fallidos: 0 });
+    expect(await purga.correr()).toEqual({ altas: 2, borrados: 5, fallidos: 0 });
     const anclas = (await db.query('SELECT id, nombre, unidad_id, purgada_en IS NOT NULL AS purgada, titular_id IS NOT NULL AS ligada FROM altas_en_espera WHERE id = ANY($1) ORDER BY nombre IS NULL', [[abandonada, ligada]])).rows;
     expect(anclas.map((a) => [a.id === ligada, a.nombre, a.unidad_id, a.purgada, a.ligada]).sort()).toEqual([[false, null, null, true, false], [true, null, null, true, true]]);
     expect(await documentos(abandonada)).toEqual([
@@ -253,12 +259,55 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido', () =>
     expect(await Promise.all(deAbandonada.map((d) => almacen.existe(d.clave)))).toEqual([false, false, false]);
     expect(await Promise.all(deLigada.map(async (d) => [d.ligado, await almacen.existe(d.clave)]))).toEqual(expect.arrayContaining([[true, true], [true, true], [false, false]]));
     expect((await db.query('SELECT count(*)::int AS n FROM documentos_titular WHERE alta_id = ANY($1) AND titular_id IS NULL AND objeto_borrado_en IS NULL', [[abandonada, ligada]])).rows[0].n).toBe(0);
+    // La descripción del adicional que nadie ligó queda fija; la del ligado no cambia. Ninguna quedó en la bitácora.
+    expect((await db.query("SELECT descripcion, titular_id IS NOT NULL AS ligado FROM documentos_titular WHERE alta_id = $1 AND clase = 'adicional' ORDER BY ligado", [ligada])).rows).toEqual([
+      { descripcion: 'Archivo purgado', ligado: false }, { descripcion: 'Carta poder de Ligada Ficticia', ligado: true },
+    ]);
+    expect((await db.query("SELECT count(*)::int AS n FROM bitacora WHERE despues::text LIKE '%Carta quitada%' OR despues ? 'descripcion'")).rows[0].n).toBe(0);
     // Después de la purga sigue diciendo qué venció.
     expect((await ver(abandonada)).body.vencidos).toEqual(['comprobante_domicilio', 'ine']);
     // Repetirla no hace nada; la bitácora tiene el conteo, sin decir de quién.
     expect(await purga.correr()).toEqual({ altas: 0, borrados: 0, fallidos: 0 });
     const b = (await db.query("SELECT autor_sistema, despues FROM bitacora WHERE accion = 'purgar_altas_en_espera'")).rows;
-    expect(b).toEqual([{ autor_sistema: 'documentos', despues: { altas: 2, borrados: 4, fallidos: 0 } }]);
+    expect(b).toEqual([{ autor_sistema: 'documentos', despues: { altas: 2, borrados: 5, fallidos: 0 } }]);
+  });
+});
+
+describe('documentos en el alta (spec 050) con el almacén encendido y DOCUMENTOS_ALTA_EXIGIR apagado (compatibilidad)', () => {
+  let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  let db: Client;
+  let unidadId: string;
+  beforeAll(async () => {
+    process.env.DOCUMENTOS_ALMACEN = 'memoria';
+    e = await escenarioHttp(['caja.norte']);
+    delete process.env.DOCUMENTOS_ALMACEN;
+    db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+    unidadId = (await db.query('SELECT id FROM unidades WHERE privada_id = $1 ORDER BY clave LIMIT 1', [e.ids.privadas.norte])).rows[0].id;
+  });
+  afterAll(async () => {
+    await db.end();
+    await e.cerrar();
+  });
+
+  const alta = (nombre: string, celular: string, extra: object = {}) =>
+    e.api('caja.norte').post(`${V}/titulares`, { tipo: 'residente', nombre, celular, unidadId, tenencia: 'propietario', ...extra });
+  const subir = (altaId: string, clase: string) =>
+    e.api('caja.norte').post(`${V}/altas-en-espera/${altaId}/documentos`).unset('Content-Type').field('clase', clase).attach('archivo', pdf(), 'Documento Ficticio.pdf');
+
+  it('sin documentosAlta (web vieja) da de alta como antes; con ancla exige lo que falta y liga lo completo', async () => {
+    expect((await alta('Web Vieja Ficticia', '8710000970')).status).toBe(201);
+    const altaId = randomUUID();
+    expect((await e.api('caja.norte').put(`${V}/altas-en-espera/${altaId}`, { tipo: 'residente', tenencia: 'propietario', unidadId })).status).toBe(200);
+    expect((await subir(altaId, 'ine')).status).toBe(201);
+    const incompleta = await alta('Ancla Incompleta Ficticia', '8710000971', { documentosAlta: altaId });
+    expect([incompleta.status, incompleta.body.codigo, incompleta.body.detalles?.faltan]).toEqual([422, 'DOCUMENTOS_REQUERIDOS', ['comprobante_domicilio']]);
+    expect((await subir(altaId, 'comprobante_domicilio')).status).toBe(201);
+    const completa = await alta('Ancla Completa Ficticia', '8710000972', { documentosAlta: altaId });
+    expect(completa.status).toBe(201);
+    expect((await db.query('SELECT clase, estado FROM documentos_titular WHERE titular_id = $1 ORDER BY clase', [completa.body.id])).rows).toEqual([
+      { clase: 'comprobante_domicilio', estado: 'activo' }, { clase: 'ine', estado: 'activo' },
+    ]);
   });
 });
 
