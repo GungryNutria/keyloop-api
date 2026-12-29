@@ -5,6 +5,7 @@ import {
   AprobarDto, ConsultaHistorialDto, ConsultaSolicitudesDto, HistorialSolicitudesDto, ListaSolicitudesDto, RechazarDto, RegresosAnulacionDto, SolicitarAnulacionDto, SolicitarSuspensionDto, SolicitudCreadaDto, SolicitudDto,
   SugeridoReembolsoDto, SuspensionSolicitadaDto,
 } from './solicitudes.dto';
+import { CobroModule } from '../cobro/cobro.controller';
 import { SolicitudesService } from './solicitudes.service';
 
 @Controller('tickets')
@@ -117,5 +118,5 @@ export class SolicitudesController {
   }
 }
 
-@Module({ controllers: [AnulacionController, SuspensionTagController, SuspensionCasaController, SolicitudesController], providers: [SolicitudesService] })
+@Module({ imports: [CobroModule], controllers: [AnulacionController, SuspensionTagController, SuspensionCasaController, SolicitudesController], providers: [SolicitudesService] })
 export class SolicitudesModule {}

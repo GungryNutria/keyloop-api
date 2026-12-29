@@ -157,6 +157,20 @@ export class BorradorDto {
    * ticket en ese caso (422 `METODO_REQUERIDO`); en los demás se ignora. Con la caja de hoy cerrada, 409 `DIA_CERRADO`.
    */
   @IsOptional() @IsIn(['efectivo', 'transferencia']) devolucionMetodo?: 'efectivo' | 'transferencia';
+  /**
+   * Spec 052, «Anular y cobrar de nuevo»: el ticket VIGENTE, del mismo titular, que este cobro anula y sustituye en la misma operación, sin solicitud ni
+   * autorización (permiso `ticket.anularYCobrar`). Excluyente con `sustituyeTicketId` (400 `VALIDACION`). Su total completo es el saldo a favor
+   * (`saldoAFavorCentavos`): si el cobro nuevo cuesta menos, lo que sobra se devuelve con `devolucionMetodo` (efectivo o transferencia, también si se
+   * pagó con tarjeta o en línea: nunca por Openpay); si cuesta más, se cobra la diferencia con `metodo`. En la vista previa se calcula como si ya
+   * estuviera anulado, sin escribir nada. Si algo falla, no se anula nada. Errores, también en la vista previa: 404 `NO_ENCONTRADO`, 422
+   * `TITULARES_DISTINTOS`, 422 `TICKET_NO_ANULABLE` (no está vigente), 409 `TICKET_YA_SUSTITUIDO` (otra caja ya lo anuló y cobró de nuevo:
+   * `detalles.sustituidoPor`), 422 `ANULACION_FUERA_DE_PLAZO` (48 horas desde que se emitió, también en línea), 409 `SOLICITUD_PENDIENTE` (tiene una
+   * anulación por autorizar), 409 `PAGO_EN_LINEA_RETENIDO` (su pago en línea no está aplicado o tiene un contracargo), 409 `TICKET_CON_REEMBOLSO`,
+   * 409 `ANULAR_POSTERIOR_PRIMERO`, 409 `ANULAR_DESDE_LA_CASA`, 409 `ANULAR_CUOTA_FUERA_DE_MODALIDAD`, 403 `SIN_PERMISO`.
+   */
+  @IsOptional() @IsUUID() anulaTicketId?: string;
+  /** Spec 052: por qué se anula. Obligatorio al crear el ticket con `anulaTicketId` (422 `MOTIVO_REQUERIDO`); la vista previa no lo pide. Sin `anulaTicketId`, 400. */
+  @IsOptional() @IsString() @MaxLength(300) motivoAnulacion?: string;
 }
 
 /**
@@ -173,7 +187,7 @@ export type BorradorACobrar = BorradorCon<Metodo>;
  * trae `esperado`, `recibido` y `tagId`, `tagIndiceAlta` o `unidadId`) y 409 `TOTAL_CAMBIO`. Con la misma `Idempotency-Key` de un
  * ticket ya creado se devuelve ese ticket, aunque los meses ya hayan cambiado. Con `sustituyeTicketId` (spec 040), además y también en la vista previa: 404
  * `NO_ENCONTRADO`, 400 `VALIDACION` (con `alta.titular`), 422 `TITULARES_DISTINTOS`, 422 `TICKET_NO_SUSTITUIBLE`, 409 `TICKET_YA_SUSTITUIDO`
- * y 422 `SUSTITUCION_FUERA_DE_PLAZO` (más de 48 horas desde que se autorizó la anulación; `detalles.hasta`). Con un TAG o una casa cuyo ticket
+ * y 422 `SUSTITUCION_FUERA_DE_PLAZO` (más de 24 horas desde que se autorizó la anulación, spec 052; `detalles.hasta`). Con un TAG o una casa cuyo ticket
  * tiene una anulación por autorizar: 409 `ANULACION_PENDIENTE` (spec 043), también en la vista previa.
  */
 export class CrearTicketDto extends BorradorDto {
@@ -452,6 +466,11 @@ export class PropuestaDto {
   nombre!: string;
   renglones!: PropuestaRenglonDto[];
   avisos!: AvisoPropuestaDto[];
+  /**
+   * Spec 052: solo con `anulaTicketId`: los TAGs cuyo número se podrá usar otra vez al cobrar, como si el ticket ya estuviera anulado (los mismos que
+   * `TicketDetalleDto.tagsReutilizables` de un anulado). La propuesta también se arma sobre ese estado.
+   */
+  tagsReutilizables?: TagReutilizableDto[];
   /** Solo en una privada por casa y con un residente con casa (spec 008); tampoco sale con `casaPorAutorizar`. */
   cuotaCasa?: PropuestaCuotaCasaDto;
   /** Spec 043: la cuota de la casa no se cobra porque el ticket que la cobró tiene una anulación por autorizar. Solo sale en ese caso. */
@@ -466,6 +485,11 @@ export class ConsultaPropuestaDto {
   @IsUUID() titularId!: string;
   @IsOptional() @IsUUID() reanudarTagId?: string;
   @IsOptional() @IsIn(['true']) reanudarCasa?: 'true';
+  /**
+   * Spec 052: la propuesta del cobro de «Anular y cobrar de nuevo», como si ese ticket VIGENTE del titular ya estuviera anulado (sin escribir nada).
+   * Mismos errores que `anulaTicketId` en la vista previa.
+   */
+  @IsOptional() @IsUUID() anulaTicketId?: string;
 }
 
 export class ConsultaTicketsDto {
@@ -556,7 +580,7 @@ export class SaldoSinDevolverDto {
   estado!: 'disponible' | 'usado' | 'perdido';
 }
 
-/** Spec 043: un plazo de 48 horas, con el reloj de la base. */
+/** Spec 043: un plazo (48 horas para anular; 24 para cobrar de nuevo, spec 052), con el reloj de la base. */
 export class PlazoDto {
   /** ISO 8601; nulo si no vence (pago en línea). */
   hasta!: string | null;
@@ -606,8 +630,10 @@ export class TicketDetalleDto extends VistaPreviaDto {
   anuladoMotivo!: string | null;
   /** Quién solicitó la anulación; nulo si el ticket no está anulado. */
   anuladoPor!: { id: string; nombre: string } | null;
-  /** Quién la autorizó; nulo si el ticket no está anulado. */
+  /** Quién la autorizó; nulo si el ticket no está anulado o si se anuló sin autorización (spec 052). */
   anuladoAutorizoPor!: { id: string; nombre: string } | null;
+  /** Spec 052: se anuló con «Anular y cobrar de nuevo», sin solicitud ni autorización; el ticket que lo sustituye es `sustituidoPor`. */
+  anulacionSinAutorizacion!: boolean;
   /** Spec 040: el ticket anulado al que sustituye este; nulo si no sustituye a ninguno. */
   sustituyeA!: TicketLigadoDto | null;
   /** Spec 040: el ticket que sustituye a este (vigente o también anulado); nulo si no tiene. Un anulado sin él se puede cobrar de nuevo. */

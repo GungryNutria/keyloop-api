@@ -1,8 +1,8 @@
 import type { EntityManager } from 'typeorm';
-import { PLAZO_ANULACION_HORAS, type MetodoDevolucion } from '../../core/saldo-anulacion';
+import { PLAZO_ANULACION_HORAS, PLAZO_SUSTITUCION_HORAS, type MetodoDevolucion } from '../../core/saldo-anulacion';
 import type { Ticket } from '../../db/entidades';
 
-/** Un plazo de 48 horas con el reloj de la base. `hasta` nulo: no vence (pago en línea). */
+/** Un plazo con el reloj de la base (48 horas para anular, 24 para cobrar de nuevo). `hasta` nulo: no vence (pago en línea). */
 export interface Plazo {
   hasta: Date | null;
   vencido: boolean;
@@ -10,12 +10,17 @@ export interface Plazo {
 
 const SIN_PLAZO: Plazo = { hasta: null, vencido: false };
 const INTERVALO = `interval '${PLAZO_ANULACION_HORAS} hours'`;
+const INTERVALO_SUSTITUCION = `interval '${PLAZO_SUSTITUCION_HORAS} hours'`;
 
-/** Spec 043: hasta cuándo se puede pedir la anulación: 48 horas desde que se emitió el ticket, en todos los roles. No vencen un pago en línea ni el que estorba anular uno con contracargo. */
-export async function plazoParaAnular(m: EntityManager, t: Pick<Ticket, 'id' | 'metodo'>): Promise<Plazo> {
-  if (t.metodo === 'en_linea') return SIN_PLAZO;
+/**
+ * Spec 043: hasta cuándo se puede pedir la anulación: 48 horas desde que se emitió el ticket, en todos los roles. No vencen un pago en línea ni el que
+ * estorba anular uno con contracargo. Spec 052: al anular y cobrar de nuevo sin autorización (`tambienEnLinea`) vencen todos, también el pago en
+ * línea, sin esa excepción: la diferencia sale de la caja y no de Openpay.
+ */
+export async function plazoParaAnular(m: EntityManager, t: Pick<Ticket, 'id' | 'metodo'>, tambienEnLinea = false): Promise<Plazo> {
+  if (t.metodo === 'en_linea' && !tambienEnLinea) return SIN_PLAZO;
   const [f]: Plazo[] = await m.query(`SELECT creado_en + ${INTERVALO} AS hasta, now() > creado_en + ${INTERVALO} AS vencido FROM tickets WHERE id = $1`, [t.id]);
-  return f.vencido && (await estorbaContracargo(m, t.id)) ? SIN_PLAZO : f;
+  return f.vencido && !tambienEnLinea && (await estorbaContracargo(m, t.id)) ? SIN_PLAZO : f;
 }
 
 /**
@@ -51,10 +56,13 @@ async function estorbaContracargo(m: EntityManager, ticketId: string): Promise<b
   return f.estorba;
 }
 
-/** Spec 043: hasta cuándo se puede cobrar el ticket que sustituye a un anulado: 48 horas desde que se autorizó la anulación. Un pago en línea no vence. */
+/**
+ * Spec 043: hasta cuándo se puede cobrar el ticket que sustituye a un anulado, desde que se autorizó la anulación; spec 052: 24 horas
+ * (`PLAZO_SUSTITUCION_HORAS`, antes 48). Un pago en línea no vence.
+ */
 export async function plazoParaSustituir(m: EntityManager, t: Pick<Ticket, 'id' | 'metodo'>): Promise<Plazo> {
   if (t.metodo === 'en_linea') return SIN_PLAZO;
-  const [f]: Plazo[] = await m.query(`SELECT anulado_en + ${INTERVALO} AS hasta, now() > anulado_en + ${INTERVALO} AS vencido FROM tickets WHERE id = $1`, [t.id]);
+  const [f]: Plazo[] = await m.query(`SELECT anulado_en + ${INTERVALO_SUSTITUCION} AS hasta, now() > anulado_en + ${INTERVALO_SUSTITUCION} AS vencido FROM tickets WHERE id = $1`, [t.id]);
   return f;
 }
 
@@ -77,7 +85,7 @@ export async function devolucionesDe(m: EntityManager, ticketId: string): Promis
 
 /**
  * Lo que quedó sin devolver al anular el ticket: el saldo que usa el que lo sustituye. 0 en un anulado de antes de la 043 y en un pago en línea
- * (Openpay lo devuelve completo).
+ * (Openpay lo devuelve completo), salvo el anulado sin autorización (spec 052), que conserva su cobro.
  */
 export function saldoDe(t: Pick<Ticket, 'conservaCobro' | 'totalCentavos'>, devoluciones: readonly DevolucionHecha[]): number {
   if (!t.conservaCobro) return 0;

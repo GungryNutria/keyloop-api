@@ -38,6 +38,7 @@ export const notaCargoServicio = (monto: string): string => `Aparte se cobraron 
 export const NOTA_REEMBOLSOS = 'Solo el efectivo resta del esperado en caja. La devolución a la tarjeta no sale aquí.';
 export const NOTA_AJUSTES = 'Salen los ajustes hechos en el mes y los de operaciones del mes, hasta el día del reporte. Las devoluciones van en Devoluciones del día.';
 export const NOTA_RETENIDO = 'No se suma aquí. Este dinero ya se contó en el corte del día en que se cobró el ticket.';
+export const NOTA_SIN_AUTORIZACION = 'No se suma aquí. Lo devuelto ya está en Devoluciones del día y lo cobrado en los ingresos. Diferencia: + se cobró lo que faltaba, − se devolvió lo que sobraba.';
 export const SIN_TICKETS = 'Sin tickets este día.';
 export const SIN_COBROS_MES = 'Sin cobros en el mes.';
 export const SIN_GASTOS_MES = 'Sin gastos en el mes.';
@@ -165,6 +166,8 @@ export interface ReporteImprimible {
   reembolsos: string[][];
   /** Spec 043: dinero que se quedó de tickets anulados; sin filas el bloque no sale. */
   retenido: string[][];
+  /** Spec 052: anulados y cobrados de nuevo sin autorización y, aparte, por usuario (veces, devuelto, cobrado) con su Total; sin filas no sale. */
+  sinAutorizacion: { filas: string[][]; totales: string[][] };
   /** Spec 037 (R-5): ajustes y cancelaciones del mes. */
   ajustes: { titulo: string; filas: string[][] };
 }
@@ -405,6 +408,16 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
       String(x.folio), `${dinero(x.cobradoCentavos)} · ${fechaCorta(x.cobradoEl)}`, dinero(x.devueltoCentavos), dinero(x.quedoCentavos),
       x.destino === 'usado' ? `Se usaron en el ticket ${x.folioNuevo}` : `Se perdieron el ${fechaCorta(r.fecha)}: nadie los usó`,
     ]),
+    sinAutorizacion: {
+      filas: r.anuladosSinAutorizacion.filas.map((x) => [
+        x.hora, x.usuario.nombre || RAYA, x.motivo || RAYA, `${x.anulado.folio} · ${fechaCorta(x.anulado.dia)} · ${ETIQUETA_METODO[x.anulado.metodo]}`, dinero(x.anulado.totalCentavos),
+        String(x.nuevo.folio), dinero(x.nuevo.totalCentavos), `${dineroConSigno(x.diferenciaCentavos)}${x.diferenciaMetodo ? ` ${ETIQUETA_METODO[x.diferenciaMetodo]}` : ''}`,
+      ]),
+      totales: [
+        ...r.anuladosSinAutorizacion.porUsuario.map((u) => [u.usuario.nombre || RAYA, String(u.veces), dinero(u.devueltoCentavos), dinero(u.cobradoCentavos)]),
+        ['Total', String(r.anuladosSinAutorizacion.total.veces), dinero(r.anuladosSinAutorizacion.total.devueltoCentavos), dinero(r.anuladosSinAutorizacion.total.cobradoCentavos)],
+      ],
+    },
     ajustes: {
       titulo: `Ajustes y cancelaciones del mes · ${mesCorto(mes)}`,
       filas: r.ajustes.map((a) => [

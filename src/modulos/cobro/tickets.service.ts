@@ -167,6 +167,7 @@ export class TicketsService {
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),
       anuladoAutorizoPor: persona(t.anuladoAutorizoPor),
+      anulacionSinAutorizacion: t.anulacionSinAutorizacion,
       sustituyeA: sustituido ? await this.ligado(sustituido) : null,
       sustituidoPor: sustituto ? await this.ligado(sustituto) : null,
       devolucion: devolucionDto(devuelta),

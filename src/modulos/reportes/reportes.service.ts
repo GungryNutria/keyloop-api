@@ -8,7 +8,7 @@ import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
-import { dineroRetenidoDelDia, movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
+import { anuladosSinAutorizacionDelDia, dineroRetenidoDelDia, movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
 import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, ivaPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
 import { renderizarReporte } from './pdf/renderizador';
@@ -75,6 +75,7 @@ export class ReportesService {
       reembolsosPorDia: reembolsos,
       reembolsosDelDia: reembolsosDto(reembolsosHoy),
       dineroRetenido: retenido,
+      anuladosSinAutorizacion: await anuladosSinAutorizacionDelDia(this.m, privadaId, tz, dia),
       cargoServicioPorDia: cargos,
       ivaPorDia: iva,
     });

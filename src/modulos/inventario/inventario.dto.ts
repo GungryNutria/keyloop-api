@@ -159,6 +159,11 @@ export class ConsultaDisponibilidadDto {
   @Matches(NUMERO, DE_8) numero!: string;
   /** El ticket anulado al que sustituye el cobro (spec 040): el TAG que canceló esa anulación sí se puede usar otra vez. */
   @IsOptional() @IsUUID() sustituyeTicketId?: string;
+  /**
+   * Spec 052: el ticket VIGENTE que el cobro anula y sustituye en la misma operación («Anular y cobrar de nuevo»): se responde como si ya estuviera
+   * anulado (sin escribir nada), así que el TAG que esa anulación cancelaría sí se puede usar otra vez. Excluyente con `sustituyeTicketId` (400).
+   */
+  @IsOptional() @IsUUID() anulaTicketId?: string;
 }
 
 export class DisponibilidadTagDto {

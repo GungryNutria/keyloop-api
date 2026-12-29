@@ -10,6 +10,7 @@ import {
   BorradorDto, ConsultaPdfDto, ConsultaPropuestaDto, ConsultaTicketsDto, CrearTicketDto, PaginaTicketsDto, PropuestaDto, TicketCreadoDto, TicketDetalleDto, VistaPreviaDto,
 } from './cobro.dto';
 import { AltasController, AltasService } from './altas.controller';
+import { AnulacionTickets } from './anulacion';
 import { CobroService } from './cobro.service';
 import { PdfService } from './pdf/pdf.service';
 import { TicketsService } from './tickets.service';
@@ -23,7 +24,7 @@ export class CobroController {
   @Permiso('ticket.cobrar')
   @ApiOkResponse({ type: PropuestaDto })
   propuesta(@Query() q: ConsultaPropuestaDto): Promise<PropuestaDto> {
-    return this.cobro.propuesta(q.titularId, { reanudarTagId: q.reanudarTagId, reanudarCasa: q.reanudarCasa === 'true' });
+    return this.cobro.propuesta(q.titularId, { reanudarTagId: q.reanudarTagId, reanudarCasa: q.reanudarCasa === 'true' }, q.anulaTicketId);
   }
 
   /** La cuenta la hace siempre el servidor; no escribe nada. */
@@ -96,7 +97,7 @@ export class ConfiguracionTicketController {
 @Module({
   imports: [CatalogosModule, TitularesModule, ConfiguracionModule],
   controllers: [CobroController, TicketsController, AltasController, ConfiguracionTicketController],
-  providers: [AltasService, CobroService, TicketsService, PdfService],
-  exports: [TicketsService, CobroService, PdfService],
+  providers: [AltasService, CobroService, TicketsService, PdfService, AnulacionTickets],
+  exports: [TicketsService, CobroService, PdfService, AnulacionTickets],
 })
 export class CobroModule {}
