@@ -1,21 +1,37 @@
 /** Archivos que se le piden a un titular (spec 045). Lo que falta se calcula siempre; no se guarda. */
 
-export const CLASES_DOCUMENTO = ['ine', 'comprobante_domicilio', 'contrato_arrendamiento'] as const;
+export const CLASES_DOCUMENTO = ['ine', 'comprobante_domicilio', 'contrato_arrendamiento', 'adicional'] as const;
 export type ClaseDocumento = (typeof CLASES_DOCUMENTO)[number];
+/** Las que se le pueden pedir a alguien; `adicional` nunca. */
+export type ClaseRequerida = Exclude<ClaseDocumento, 'adicional'>;
+
+/** Spec 050 (A4): cualquier titular puede tener hasta 5 archivos adicionales vigentes, cada uno con su descripción corta. */
+export const MAX_ADICIONALES = 5;
+export const MAX_DESCRIPCION = 40;
 
 /** Lo que debe tener: solo residentes; el contrato, solo quien renta. Sin tenencia capturada no se le pide el contrato. */
-export function archivosRequeridos(tipo: string, tenencia: string | null): ClaseDocumento[] {
+export function archivosRequeridos(tipo: string, tenencia: string | null): ClaseRequerida[] {
   if (tipo !== 'residente') return [];
   return tenencia === 'inquilino' ? ['ine', 'comprobante_domicilio', 'contrato_arrendamiento'] : ['ine', 'comprobante_domicilio'];
 }
 
-/** Lo que se le recibe: nada que no pueda hacer falta. Sin tenencia capturada sí se le recibe el contrato. */
+/** Lo que se le recibe: nada que no pueda hacer falta, más los adicionales (a cualquiera). Sin tenencia capturada sí se le recibe el contrato. */
 export function archivosAceptados(tipo: string, tenencia: string | null): ClaseDocumento[] {
-  if (tipo !== 'residente') return [];
-  return tenencia === 'propietario' ? ['ine', 'comprobante_domicilio'] : [...CLASES_DOCUMENTO];
+  if (tipo !== 'residente') return ['adicional'];
+  return tenencia === 'propietario' ? ['ine', 'comprobante_domicilio', 'adicional'] : [...CLASES_DOCUMENTO];
 }
 
-export const archivosFaltantes = (tipo: string, tenencia: string | null, tiene: readonly string[]): ClaseDocumento[] => archivosRequeridos(tipo, tenencia).filter((c) => !tiene.includes(c));
+/** La descripción de un adicional en una línea, sin caracteres de control; nula si queda vacía. Quien llama revisa el largo (`MAX_DESCRIPCION`). */
+export function descripcionLimpia(x: string | null | undefined): string | null {
+  // eslint-disable-next-line no-control-regex -- se quitan justamente los de control
+  const t = (x ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return t === '' ? null : t;
+}
+
+export const archivosFaltantes = (tipo: string, tenencia: string | null, tiene: readonly string[]): ClaseRequerida[] => archivosRequeridos(tipo, tenencia).filter((c) => !tiene.includes(c));
+
+/** Spec 050 (D2): lo que se sube en un alta de la caja que nunca se confirma se purga a las 24 horas. */
+export const HORAS_ALTA_CAJA = 24;
 
 export type RechazoPdf = 'PDF_INVALIDO' | 'PDF_CON_CONTRASENA';
 

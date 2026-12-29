@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
+import { AltasEnEsperaModule } from '../altas-en-espera/altas-en-espera.controller';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
   AvisosWhatsappDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearVehiculoDto, DatosFiscalesDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
@@ -181,5 +182,5 @@ export class TagsController {
   }
 }
 
-@Module({ imports: [CatalogosModule], controllers: [TitularesController, VehiculosController, TagsController], providers: [TitularesService, HistorialService], exports: [TitularesService] })
+@Module({ imports: [CatalogosModule, AltasEnEsperaModule], controllers: [TitularesController, VehiculosController, TagsController], providers: [TitularesService, HistorialService], exports: [TitularesService] })
 export class TitularesModule {}

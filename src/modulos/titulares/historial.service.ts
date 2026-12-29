@@ -34,10 +34,12 @@ export class HistorialService {
   async listar(titularId: string, q: ConsultaHistorialDto): Promise<HistorialTitularDto> {
     const privadaId = this.contexto.sesion().privadaActivaId as string;
     if (!(await this.m.existsBy(Titular, { id: titularId, privadaId }))) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
-    const [vehiculos, tags, tickets] = await Promise.all([
+    const [vehiculos, tags, tickets, delAlta] = await Promise.all([
       this.m.find(Vehiculo, { where: { titularId }, select: { id: true, marcaModelo: true, placas: true } }),
       this.m.find(Tag, { where: { titularId }, select: { id: true, numero: true } }),
       this.m.find(Ticket, { where: { titularId }, select: { id: true, folio: true } }),
+      // Spec 050: lo que se subió en su alta, antes de que existiera, se anotó con `altaId` (también lo que se reemplazó ahí mismo).
+      this.m.query('SELECT d.id FROM documentos_titular d JOIN altas_en_espera a ON a.privada_id = d.privada_id AND a.id = d.alta_id WHERE a.privada_id = $1 AND a.titular_id = $2', [privadaId, titularId]) as Promise<{ id: string }[]>,
     ]);
 
     // Un predicado por tipo de entidad; `tipo` elige cuáles entran. `bitacora_entidad (privada_id, entidad, entidad_id, en)` y
@@ -46,7 +48,7 @@ export class HistorialService {
       titular: (p) => `((b.entidad = 'titular' AND b.entidad_id = ${p(titularId)}) OR (b.entidad = 'vehiculo' AND b.entidad_id = ANY(${p(vehiculos.map((v) => v.id))})))`,
       tags: (p) => `(b.entidad = 'tag' AND b.entidad_id = ANY(${p(tags.map((t) => t.id))}))`,
       tickets: (p) => `(b.entidad = 'ticket' AND b.entidad_id = ANY(${p(tickets.map((t) => t.id))}))`,
-      documentos: (p) => `(b.entidad = 'documento' AND b.despues->>'titularId' = ${p(titularId)})`,
+      documentos: (p) => `(b.entidad = 'documento' AND (b.despues->>'titularId' = ${p(titularId)}${delAlta.length ? ` OR b.entidad_id = ANY(${p(delAlta.map((d) => d.id))})` : ''}))`,
     };
     const donde = (tipo: string): { sql: string; params: unknown[] } => {
       const params: unknown[] = [privadaId];
