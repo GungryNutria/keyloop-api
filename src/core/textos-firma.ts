@@ -1,6 +1,6 @@
 /**
- * Los textos que se firman (spec 045): el aviso de privacidad y un reglamento por tipo de persona, iguales en todas las privadas salvo el nombre del
- * fraccionamiento; las casetas y la asociación se redactan en general.
+ * Los textos que se firman (spec 045): el aviso de privacidad y un reglamento por tipo de persona, iguales en todas las privadas salvo el nombre de la
+ * privada; las casetas y la asociación se redactan en general.
  *
  * Cada versión es un archivo inmutable, `src/legal/<documento>/<version>.md`, y su renglón aquí, de la más vieja a la más nueva; la última es la
  * vigente. Los cambiamos nosotros, con una publicación: un texto nuevo es un archivo nuevo, nunca una edición (la API no arranca si la huella no
@@ -31,14 +31,15 @@ export type Variable = (typeof VARIABLES)[number];
 /** Las que usaron versiones anteriores. Esos archivos no se editan ni se quitan, para que lo firmado siga valiendo; un texto vigente no las puede usar. */
 export const VARIABLES_RETIRADAS = ['caseta_residentes', 'caseta_visitas', 'asociacion'] as const;
 export type VariableRetirada = (typeof VARIABLES_RETIRADAS)[number];
-/** Los campos de la configuración de la privada, completos («Fraccionamiento …»): el texto no les antepone nada. */
+/**
+ * Lo que el texto toma de la privada: `{{fraccionamiento}}` es su nombre, el mismo que enseña la sesión, tal cual (el texto no le antepone nada). Siempre
+ * lo tiene, así que nunca falta un dato para firmar. Antes salía de un campo aparte de la configuración (`fraccionamientoNombre`), que ya no se usa: lo
+ * firmado con él conserva en su evidencia el que llevaba.
+ */
 export interface DatosPrivada {
-  fraccionamientoNombre: string | null;
+  nombre: string;
 }
-const CAMPO: Record<Variable, keyof DatosPrivada> = { fraccionamiento: 'fraccionamientoNombre' };
-
-/** Letras, números y signos comunes, empezando con letra: así un dato nunca cambia el formato del texto donde se pone. */
-export const DATO_PRIVADA = /^\p{L}[\p{L}\p{N} .,;:'’°ºª()/&"“”-]{0,119}$/u;
+const CAMPO: Record<Variable, keyof DatosPrivada> = { fraccionamiento: 'nombre' };
 
 // --- versiones ---
 
@@ -88,11 +89,8 @@ export function revisarVariables(texto: string, declaradas: VersionTexto['variab
   ];
 }
 
-/** Los campos de la configuración que el texto usa y la privada no tiene. */
-export const faltanDatos = (variables: VersionTexto['variables'], d: DatosPrivada): (keyof DatosPrivada)[] => VARIABLES.filter((v) => variables.includes(v) && !d[CAMPO[v]]?.trim()).map((v) => CAMPO[v]);
-
-/** El texto con los datos de la privada; antes se comprueba `faltanDatos`. */
-export const resolverTexto = (texto: string, d: DatosPrivada): string => texto.replace(USO, (_, v: Variable) => d[CAMPO[v]] as string);
+/** El texto con los datos de la privada. */
+export const resolverTexto = (texto: string, d: DatosPrivada): string => texto.replace(USO, (_, v: Variable) => d[CAMPO[v]]);
 
 /** Solo los datos que el texto usa: lo que se guarda en la evidencia. */
 export const datosUsados = (variables: VersionTexto['variables'], d: DatosPrivada): Partial<DatosPrivada> => Object.fromEntries(VARIABLES.filter((v) => variables.includes(v)).map((v) => [CAMPO[v], d[CAMPO[v]]]));

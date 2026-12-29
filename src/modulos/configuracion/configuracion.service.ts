@@ -102,9 +102,8 @@ export class ConfiguracionService {
     if (dto.formatoTicket !== undefined) cambios.formatoTicket = dto.formatoTicket;
     if (dto.textoAgradecimiento !== undefined) cambios.textoAgradecimiento = dto.textoAgradecimiento;
     if (dto.textoPublicitario !== undefined) cambios.textoPublicitario = dto.textoPublicitario;
-    // Spec 045: vacío o nulo lo borra; lo ya firmado conserva el que llevaba.
-    if (dto.fraccionamientoNombre !== undefined) cambios.fraccionamientoNombre = dto.fraccionamientoNombre?.trim().normalize('NFC') || null;
-    // Obsoletos que se aceptan y se ignoran, porque la web anterior aún los manda: `telefonoEmergencia`, `casetaResidentes`, `casetaVisitas` y `asociacionColonos`.
+    // Obsoletos que se aceptan y se ignoran, porque la web anterior aún los manda: `telefonoEmergencia`, `fraccionamientoNombre`, `casetaResidentes`,
+    // `casetaVisitas` y `asociacionColonos`.
     if (dto.topeVigenciaEscolarMeses !== undefined) cambios.topeVigenciaEscolarMeses = dto.topeVigenciaEscolarMeses;
     for (const k of ['recordatoriosActivos', 'recordatoriosHora', 'avisoVenceDias', 'avisoPlazoActivo', 'avisoPlazoDias'] as const) {
       if (dto[k] !== undefined && dto[k] !== null) (cambios as Record<string, unknown>)[k] = dto[k];
