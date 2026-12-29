@@ -14,10 +14,13 @@ export interface ConteoPurga {
   fallidos: number;
 }
 
+/** Lo que queda como descripción de un adicional que nadie ligó (cumple `descripcion_ck`: 1 a 40 caracteres). */
+export const DESCRIPCION_PURGADA = 'Archivo purgado';
+
 /**
  * La purga de altas en espera (spec 050, D2 y A2). La corre cada hora la CLI `altas-purga.js`; una ancla con `expira_en` vencido:
  * 1. en una transacción, con la ancla FOR UPDATE: sus documentos sin titular que seguían en espera o subiendo pasan a `fallido` (ya no pueden
- *    ligarse ni activarse) y la ancla se queda sin nombre ni unidad;
+ *    ligarse ni activarse), los adicionales sin titular pierden su descripción (queda «Archivo purgado») y la ancla se queda sin nombre ni unidad;
  * 2. fuera de la transacción, se borran del almacén los objetos de sus documentos que nadie ligó (también los reemplazados);
  * 3. se anota `objeto_borrado_en` y, si ya no queda ninguno, la ancla queda `purgada_en`. Lo que no se pudo borrar se reintenta en la siguiente.
  * Lo ligado a un titular no se toca. Ni el log ni la bitácora dicen de quién era.
@@ -69,6 +72,11 @@ export class PurgaAltasEnEspera {
         await m.query(
           "UPDATE documentos_titular SET estado = 'fallido', activo_en = NULL, actualizado_en = now() WHERE privada_id = $1 AND alta_id = ANY($2) AND titular_id IS NULL AND estado IN ('en_espera', 'pendiente')",
           [p.privadaId, ids],
+        );
+        // La descripción de un adicional es texto libre (puede decir de quién es): lo que nadie ligó se queda con una fija.
+        await m.query(
+          'UPDATE documentos_titular SET descripcion = $3, actualizado_en = now() WHERE privada_id = $1 AND alta_id = ANY($2) AND titular_id IS NULL AND clase = \'adicional\' AND descripcion <> $3',
+          [p.privadaId, ids, DESCRIPCION_PURGADA],
         );
         await m.query('UPDATE altas_en_espera SET nombre = NULL, unidad_id = NULL, actualizado_en = now() WHERE privada_id = $1 AND id = ANY($2) AND (nombre IS NOT NULL OR unidad_id IS NOT NULL)', [p.privadaId, ids]);
         r.altas += filas.filter((f) => f.nombre !== null || f.unidad_id !== null).length;

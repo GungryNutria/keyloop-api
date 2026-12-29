@@ -80,7 +80,7 @@ export class DocumentosService {
       activar: async (anterior, id) => {
         if (anterior) await this.m.update(DocumentoTitular, { id: anterior.id }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
         await this.bitacora.registrar({
-          entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar', despues: { titularId, clase: d.clase, origen, ...(descripcion ? { descripcion } : {}), ...(anterior ? { reemplazaA: anterior.id } : {}) },
+          entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar', despues: { titularId, clase: d.clase, origen, ...(anterior ? { reemplazaA: anterior.id } : {}) },
         });
       },
     });

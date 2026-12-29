@@ -1,9 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
+import type { Config } from '../../comun/config';
 import type { SesionActual } from '../../comun/sesion';
 import { archivosAceptados, archivosFaltantes, archivosRequeridos, type ClaseDocumento, type ClaseRequerida } from '../../core/documentos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
 import { AltaEnEspera, DocumentoTitular, Unidad, Usuario } from '../../db/entidades';
 import { tramosDe } from '../../db/tramo';
 import { BitacoraService } from '../bitacora/bitacora.service';
@@ -39,6 +41,7 @@ export class AltasEnEsperaService {
     private readonly bitacora: BitacoraService,
     @Inject(DataSource) private readonly ds: DataSource,
     private readonly guardado: GuardadoDocumentos,
+    @Inject(CONFIG) private readonly config: Config,
   ) {}
 
   private get m() {
@@ -130,7 +133,7 @@ export class AltasEnEsperaService {
       activar: async (anterior, id) => {
         if (anterior) await this.m.update(DocumentoTitular, { id: anterior.id }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
         await this.bitacora.registrar({
-          entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar', despues: { altaId, clase: d.clase, origen, ...(descripcion ? { descripcion } : {}), ...(anterior ? { reemplazaA: anterior.id } : {}) },
+          entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar', despues: { altaId, clase: d.clase, origen, ...(anterior ? { reemplazaA: anterior.id } : {}) },
         });
       },
     });
@@ -140,8 +143,8 @@ export class AltasEnEsperaService {
   /** Antes de recibir el archivo: la ancla es de la privada, sigue en espera y se le piden documentos. */
   exigirQueReciba(s: SesionActual, altaId: string): Promise<void> {
     return tramosDe(this.ds, this.contexto, s)(async () => {
-      const { a } = await this.vigente(altaId, false);
-      if (archivosAceptados(a.tipo, a.tenencia).length === 0) throw NO_APLICA();
+      // Todo tipo acepta al menos el adicional (A4): basta con que la ancla siga viva; la clase se revisa en `revisar`.
+      await this.vigente(altaId, false);
     });
   }
 
@@ -170,10 +173,12 @@ export class AltasEnEsperaService {
    * Dentro de la transacción del alta, con el titular recién insertado: con el almacén encendido (D1), exige lo que `archivosRequeridos` pide a un
    * residente (422 `DOCUMENTOS_REQUERIDOS`, `detalles.faltan`) y pasa al titular los documentos en espera que se le aceptan; lo demás se queda y se
    * purga. 409 `ALTA_YA_REGISTRADA` si la ancla ya se ligó a otro. Una ancla vencida no aporta nada ni se liga: al residente le faltan todos y el 422
-   * lo dice en `detalles.vencidos`. Sin almacén no hace nada.
+   * lo dice en `detalles.vencidos`. Sin almacén no hace nada. Con `DOCUMENTOS_ALTA_EXIGIR` apagado (compatibilidad con la web vieja), un alta sin
+   * `documentosAlta` pasa como antes; con ancla se exige y se liga igual.
    */
   async ligar(titularId: string, altaId: string | undefined, tipo: string, tenencia: string | null): Promise<void> {
     if (!this.guardado.habilitado) return;
+    if (!altaId && !this.config.documentosAltaExigir) return;
     const requeridos = archivosRequeridos(tipo, tenencia);
     // Sin ancla no hay nada que ligar: solo importa si se exigía algo.
     const ancla = altaId ? await this.m.createQueryBuilder(AltaEnEspera, 'a').addSelect('"a"."expira_en" <= now()', 'vencida').setLock('pessimistic_write')

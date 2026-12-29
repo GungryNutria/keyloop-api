@@ -166,6 +166,14 @@ class VariablesEntorno {
   @IsIn(['memoria'])
   DOCUMENTOS_ALMACEN?: 'memoria';
 
+  /**
+   * Spec 050: `true` exige los documentos a todo residente que se da de alta (R-2). Apagado por omisión (compatibilidad): solo se exigen cuando el alta
+   * trae `documentosAlta`, para que una web vieja siga dando altas mientras se publica la nueva.
+   */
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  DOCUMENTOS_ALTA_EXIGIR?: 'true' | 'false';
+
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
   @Matches(/^\d$/, { message: 'debe ser un número de saltos de 0 a 9' })
@@ -200,6 +208,8 @@ export interface Config {
   pagosEnLinea: ConfigPagosEnLinea;
   /** Dónde van los documentos de los titulares (spec 045); nulo: la función está apagada. */
   documentos: ConfigAlmacenS3 | 'memoria' | null;
+  /** Spec 050: exige los documentos del alta aunque no llegue `documentosAlta` (si no, solo cuando llega). */
+  documentosAltaExigir: boolean;
 }
 
 export interface ConfigPagosEnLinea {
@@ -337,6 +347,7 @@ export function cargarConfig(
     documentos: conS3
       ? { endpoint: vars.DOCUMENTOS_S3_ENDPOINT as string, bucket: vars.DOCUMENTOS_S3_BUCKET as string, llaveId: vars.DOCUMENTOS_S3_LLAVE_ID as string, llaveSecreta: vars.DOCUMENTOS_S3_LLAVE_SECRETA as string }
       : vars.DOCUMENTOS_ALMACEN ?? null,
+    documentosAltaExigir: vars.DOCUMENTOS_ALTA_EXIGIR === 'true',
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
     pagosEnLinea: {
       modo: pagosModo,
