@@ -332,7 +332,7 @@ describe('firma en el celular (spec 045, G5)', () => {
       await otra.query("SELECT pg_advisory_xact_lock(hashtext('codigo-firma:' || $1::text))", [usuarioId]);
       const enCurso = Promise.resolve(peticion());
       await esperarBloqueo(db);
-      expect((await db.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rows[0].n).toBe(1);
+      expect((await db.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).rows[0].n).toBe(1);
       await mientras(otra);
       await otra.query('COMMIT');
       return await enCurso;
