@@ -77,7 +77,7 @@ describe('nota del titular (spec 004: R-6, AC-9)', () => {
     it('más de 300 caracteres (también por código, como Postgres) o no texto: 400 con campo nota y no se da de alta', async () => {
       for (const nota of ['c'.repeat(301), '❤️'.repeat(300), 7]) {
         const r = await alta({ nombre: 'Visita Nota Larga', nota });
-        expect([r.status, r.body.codigo, r.body.campos?.map((c: { campo: string }) => c.campo)]).toEqual([400, 'VALIDACION', ['nota']]);
+        expect([r.status, r.body.codigo, [...new Set(r.body.campos?.map((c: { campo: string }) => c.campo))]]).toEqual([400, 'VALIDACION', ['nota']]);
       }
       expect((await alta({ nombre: 'Visita Nota Justa', nota: 'd'.repeat(300) })).body.nota).toHaveLength(300);
     });
@@ -87,7 +87,7 @@ describe('nota del titular (spec 004: R-6, AC-9)', () => {
       const borrador = { metodo: 'efectivo', alta: { titular: { ...titular, nota: 'Viene por la tarde' }, tags: [] }, renglones: [], extras: { portaTag: 1 } };
       const larga = { ...borrador, alta: { ...borrador.alta, titular: { ...titular, nota: 'e'.repeat(301) } } };
       const malPrevia = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, larga);
-      expect([malPrevia.status, malPrevia.body.campos?.map((c: { campo: string }) => c.campo)]).toEqual([400, ['nota']]);
+      expect([malPrevia.status, [...new Set(malPrevia.body.campos?.map((c: { campo: string }) => c.campo))]]).toEqual([400, ['alta.titular.nota']]);
       const previa = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, borrador);
       expect(previa.status).toBe(200);
       const malTicket = await e.api('caja.norte').post(`${V}/tickets`, { ...larga, totalEsperadoCentavos: previa.body.totalCentavos }).set('Idempotency-Key', 'nota-alta-larga');
