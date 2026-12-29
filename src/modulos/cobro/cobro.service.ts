@@ -377,7 +377,7 @@ export class CobroService {
 
   /**
    * Spec 040 (parte B): el ticket al que sustituye este cobro es de la privada, del mismo titular, está anulado y no tiene sustituto. No lo
-   * bloquea: `anulado` es un estado final, y tomar el ticket después de los TAGs invertiría el orden de `bloquearAnulacion` (ticket y
+   * bloquea: `anulado` es un estado final, y tomar el ticket después de los TAGs invertiría el orden de `AnulacionTickets.bloquear` (ticket y
    * luego TAGs; 40P01). Dos cajas a la vez las separa `tickets_sustituye_uq` al insertar.
    */
   private async verificarSustitucion(id: string, d: BorradorACobrar, llave: string | undefined): Promise<{ ticket: Ticket; saldo: NonNullable<Resuelto['saldo']> }> {

@@ -1,5 +1,5 @@
 import { BarridoPagos } from '../src/modulos/pagos/barrido';
-import { entrar, esperarBloqueo } from './arnes';
+import { entrar, esperarBloqueo, textoPdf } from './arnes';
 import { prepararDevoluciones } from './escenarios/devoluciones';
 import { openpayFalso } from './openpay-falso';
 import { piezas } from './pagos-piezas';
@@ -85,8 +85,14 @@ describe('anular y cobrar de nuevo (spec 052)', () => {
     };
     expect((await x.corte(x.hoy)).anuladosSinAutorizacion).toEqual(seccion);
     expect((await x.reporte(x.hoy)).anuladosSinAutorizacion).toEqual(seccion);
-    const pdf = await x.e.api('admin.demo').get(`${x.V}/reportes/cierre/pdf?fecha=${x.hoy}`);
+    const pdf = await x.e.api('admin.demo').get(`${x.V}/reportes/cierre/pdf?fecha=${x.hoy}`).buffer(true).parse((res, cb) => {
+      const trozos: Buffer[] = [];
+      res.on('data', (c: Buffer) => trozos.push(c));
+      res.on('end', () => cb(null, Buffer.concat(trozos)));
+    });
     expect(pdf.status).toBe(200);
+    const texto = textoPdf(pdf.body as Buffer);
+    for (const y of ['Anulados y cobrados de nuevo sin autorización', 'Por usuario', MOTIVO, '−$300.00', '+$200.00', 'No se suma aquí.']) expect([y, texto.includes(y)]).toEqual([y, true]);
     // No va al historial de solicitudes.
     expect((await x.e.api('admin.demo').get(`${x.V}/solicitudes/historial`)).body.items).toEqual([]);
   });
@@ -239,5 +245,27 @@ describe('anular y cobrar de nuevo un ticket en línea (spec 052)', () => {
     expect((await p.e.admin.query('SELECT tipo, metodo, monto_centavos::int AS m FROM devoluciones_ticket WHERE ticket_id = $1', [enLinea.id])).rows).toEqual([{ tipo: 'sobrante', metodo: 'efectivo', m: enLinea.total - 3000 }]);
     await p.e.app.get(BarridoPagos).correr();
     expect([(await p.pago(pago)).estado, f.reembolsos.length]).toEqual(['aplicado', 0]);
+  });
+
+  it('con contracargo, 409 PAGO_EN_LINEA_RETENIDO y nada anulado: ese dinero ya no está para usarlo de saldo', async () => {
+    const s = await entrar(p.e.app, 'caja.norte');
+    if (s.res.body.requiereElegirPrivada) await s.api.put('/api/v1/sesion/privada', { privadaId: p.e.ids.privadas.norte });
+    const pago = await p.pagar('ayc-contracargo');
+    const cargo = f.cobrar(pago);
+    expect((await p.webhook(p.evento(cargo.id, pago))).status).toBe(200);
+    const [enLinea] = await p.ticketsDe(pago);
+    Object.assign(cargo, { estado: 'chargeback_accepted' });
+    await p.soltarFreno(pago);
+    expect((await p.webhook(p.evento(cargo.id, pago, 'chargeback.created'))).status).toBe(200);
+    expect((await p.e.admin.query('SELECT tipo FROM pagos_en_linea_alertas WHERE pago_id = $1', [pago])).rows.map((a: { tipo: string }) => a.tipo)).toContain('CONTRACARGO');
+    const r = await s.api.post('/api/v1/tickets', {
+      titularId: p.e.ids.titulares.maria, renglones: [], extras: { portaTag: 1 }, metodo: 'efectivo', totalEsperadoCentavos: 3000,
+      anulaTicketId: enLinea.id, motivoAnulacion: 'Se pagó el TAG equivocado', devolucionMetodo: 'efectivo',
+    }).set('Idempotency-Key', 'ayc-contracargo-caja');
+    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'PAGO_EN_LINEA_RETENIDO', { folio: Number(enLinea.folio), causa: 'CONTRACARGO' }]);
+    const t = (await p.e.admin.query('SELECT estado, conserva_cobro, anulacion_sin_autorizacion AS sin, anulado_por FROM tickets WHERE id = $1', [enLinea.id])).rows[0];
+    expect(t).toEqual({ estado: 'vigente', conserva_cobro: false, sin: false, anulado_por: null });
+    const n = (await p.e.admin.query('SELECT (SELECT count(*)::int FROM tickets WHERE sustituye_ticket_id = $1) AS sustitutos, (SELECT count(*)::int FROM devoluciones_ticket WHERE ticket_id = $1) AS devoluciones', [enLinea.id])).rows[0];
+    expect(n).toEqual({ sustitutos: 0, devoluciones: 0 });
   });
 });
