@@ -81,7 +81,7 @@ export class Privada extends DeEmpresa {
   @Column({ type: 'text', nullable: true })
   textoPublicitario!: string | null;
 
-  /** Spec 045: lo que toman los reglamentos que se firman, completo («Fraccionamiento …»); nulo hasta capturarlo. */
+  /** Sin uso: los reglamentos que se firman (spec 045) toman el nombre de la privada. Se conserva la columna y lo que tenga. */
   @Column({ type: 'text', nullable: true })
   fraccionamientoNombre!: string | null;
 

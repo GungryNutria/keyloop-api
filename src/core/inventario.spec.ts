@@ -1,4 +1,4 @@
-import { type AccionInventario, disponibilidad, ESTADOS_VISIBLES, estadoVisible, mensajeNoDisponible, siguienteNumero, transicionInventario, ultimoDelBloque } from './inventario';
+import { type AccionInventario, disponibilidad, ESTADOS_VISIBLES, estadoVisible, mensajeNoDisponible, rangoDePrefijo, siguienteNumero, transicionInventario, ultimoDelBloque } from './inventario';
 
 describe('inventario de TAGs (spec 041)', () => {
   it.each([
@@ -33,5 +33,12 @@ describe('inventario de TAGs (spec 041)', () => {
     expect(tabla('desbloquear')).toEqual([null, null, null, 'libre']);
     expect(tabla('no_devuelto')).toEqual(['no_devuelto', null, null, null]);
     expect(tabla('no_devuelto', false)).toEqual([null, null, null, null]);
+  });
+
+  it('el prefijo de la lupa de la caja: el rango cerrado de los números de 8 dígitos que empiezan así', () => {
+    expect([rangoDePrefijo('1'), rangoDePrefijo('1000012'), rangoDePrefijo('10000123'), rangoDePrefijo('0')]).toEqual([
+      { desde: '10000000', hasta: '19999999' }, { desde: '10000120', hasta: '10000129' }, { desde: '10000123', hasta: '10000123' }, { desde: '00000000', hasta: '09999999' },
+    ]);
+    for (const p of ['', '123456789', '12a', ' 1']) expect(() => rangoDePrefijo(p)).toThrow(RangeError);
   });
 });

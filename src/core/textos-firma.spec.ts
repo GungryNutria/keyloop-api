@@ -1,7 +1,8 @@
+import { leerMarkdown } from './markdown';
 import { AVISO_PRIVACIDAD_VIGENTE } from './aviso-privacidad';
-import { DATO_PRIVADA, datosUsados, documentoDe, estaFirmado, faltanDatos, firmaDocumentos, MANIFIESTO, resolverTexto, revisarVariables, sigueValiendo } from './textos-firma';
+import { datoEnTexto, datosUsados, documentoDe, estaFirmado, firmaDocumentos, MANIFIESTO, resolverTexto, revisarVariables, sigueValiendo } from './textos-firma';
 
-const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo' };
+const DATOS = { nombre: 'Privada Ejemplo' };
 
 describe('textos que se firman (spec 045)', () => {
   it('quién firma y qué documento le toca', () => {
@@ -29,16 +30,26 @@ describe('textos que se firman (spec 045)', () => {
     }
   });
 
-  it('dice qué dato falta, pone los que hay y guarda solo los que usó', () => {
-    for (const vacio of [null, ' ']) expect(faltanDatos(['fraccionamiento'], { fraccionamientoNombre: vacio })).toEqual(['fraccionamientoNombre']);
-    expect([faltanDatos(['fraccionamiento'], DATOS), faltanDatos([], { fraccionamientoNombre: null })]).toEqual([[], []]);
-    expect(resolverTexto('{{fraccionamiento}}, {{ fraccionamiento }}.', DATOS)).toBe('Fraccionamiento Ejemplo, Fraccionamiento Ejemplo.');
+  it('el fraccionamiento es el nombre de la privada, tal cual, y se guarda solo lo que usó', () => {
+    expect(resolverTexto('{{fraccionamiento}}, {{ fraccionamiento }}.', DATOS)).toBe('Privada Ejemplo, Privada Ejemplo.');
     expect([datosUsados(['fraccionamiento'], DATOS), datosUsados([], DATOS)]).toEqual([DATOS, {}]);
   });
 
-  it('un dato de la privada no puede cambiar el formato del texto', () => {
-    for (const bien of ['Fraccionamiento Ñandú de la Peña', 'Caseta 2 (Norte)', "Asociación «x»".replace(/[«»]/g, '"'), 'A']) expect([bien, DATO_PRIVADA.test(bien)]).toEqual([bien, true]);
-    for (const mal of ['', ' Caseta', '1. Caseta', '- Caseta', '# Caseta', '**Caseta**', 'Caseta\nDos', 'Caseta [x](y)', '{{asociacion}}', 'Caseta <b>', `A${'a'.repeat(120)}`]) expect([mal, DATO_PRIVADA.test(mal)]).toEqual([mal, false]);
+  it('el nombre de la privada no puede cambiar el formato del texto: se quitan los signos del Markdown, las llaves y los saltos de renglón', () => {
+    const raro = { nombre: '  **Privada** _Inventada_ #2 [Norte](https://x.test) `a` <b> {{fraccionamiento}} |~\\\n# Lomas (Etapa 2)  ' };
+    const limpio = 'Privada Inventada 2 Norte(https://x.test) a b fraccionamiento Lomas (Etapa 2)';
+    expect([datoEnTexto(raro.nombre), resolverTexto('en el fraccionamiento {{fraccionamiento}}.', raro), datosUsados(['fraccionamiento'], raro)]).toEqual([
+      limpio, `en el fraccionamiento ${limpio}.`, { nombre: limpio },
+    ]);
+    expect(leerMarkdown(resolverTexto('En el fraccionamiento {{fraccionamiento}}.', raro))).toEqual([{ tipo: 'parrafo', hijos: [{ tipo: 'texto', texto: `En el fraccionamiento ${limpio}.` }] }]);
+    expect(datoEnTexto('Privada Ñandú-Peña, A.C.')).toBe('Privada Ñandú-Peña, A.C.');
+  });
+
+  it('los reglamentos 2026-12-29 dicen «en el fraccionamiento <nombre>» y no exigen firmar otra vez: lo firmado con 2026-12-28-2 sigue valiendo', () => {
+    for (const d of ['reglamento_residente', 'reglamento_proveedor', 'reglamento_escolar'] as const) {
+      expect([d, MANIFIESTO[d].at(-1)]).toEqual([d, expect.objectContaining({ version: '2026-12-29', borrador: false, exigeFirmarOtraVez: false })]);
+      expect([d, estaFirmado(['2026-12-28-2'], MANIFIESTO[d])]).toEqual([d, true]);
+    }
   });
 
   it('una versión nueva solo se vuelve a firmar si lo exige; saltarse una que lo exigía cuenta', () => {

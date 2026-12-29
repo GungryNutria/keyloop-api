@@ -48,7 +48,7 @@ describe('cargarTextos (spec 045)', () => {
 
   it('en producción se firman el aviso y los tres reglamentos aprobados, sin los de ejemplo', () => {
     const c = cargarTextos(true);
-    expect(DOCUMENTOS_FIRMA.map((d) => c.versiones(d).map((v) => v.version))).toEqual([['2026-12-20'], ['2026-12-28-2'], ['2026-12-28-2'], ['2026-12-28-2']]);
+    expect(DOCUMENTOS_FIRMA.map((d) => c.versiones(d).map((v) => v.version))).toEqual([['2026-12-20'], ['2026-12-28-2', '2026-12-29'], ['2026-12-28-2', '2026-12-29'], ['2026-12-28-2', '2026-12-29']]);
   });
 
   it('los reglamentos aprobados conservan su numeración, que salta: «1.-» es texto del párrafo, no una lista que se vuelva a numerar', () => {
