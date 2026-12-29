@@ -32,12 +32,18 @@ describe('ConfiguracionService: teléfono de emergencia fijo', () => {
 });
 
 describe('ConfiguracionService: portaTagGratis (spec 033, AC-13)', () => {
-  const promo = (activa: boolean, inicio: string | null, fin: string | null) => ({ activa, inicio, fin });
+  const promo = (activa: boolean, inicio: string | null, fin: string | null, metodos = ['efectivo', 'tarjeta', 'transferencia']) => ({ activa, inicio, fin, metodos });
   it('sale de la promo con el hoy de la privada (2026-12-05): sin fila, apagada, fuera de fechas y vigente en sus dos bordes', async () => {
     const lee = async (p: object | null) => (await leer('apagado', p)).portaTagGratis;
     expect([
       await lee(null), await lee(promo(false, null, null)), await lee(promo(true, '2026-12-06', null)), await lee(promo(true, null, '2026-12-04')),
       await lee(promo(true, null, null)), await lee(promo(true, '2026-12-05', '2026-12-05')),
     ]).toEqual([false, false, false, false, true, true]);
+  });
+
+  it('portaTagGratisMetodos trae los métodos que marcó el administrador cuando aplica hoy, y vacío si no aplica', async () => {
+    expect((await leer('apagado', promo(true, null, null, ['efectivo']))).portaTagGratisMetodos).toEqual(['efectivo']);
+    expect((await leer('apagado', promo(false, null, null, ['efectivo']))).portaTagGratisMetodos).toEqual([]);
+    expect((await leer('apagado', null)).portaTagGratisMetodos).toEqual([]);
   });
 });

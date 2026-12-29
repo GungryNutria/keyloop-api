@@ -302,8 +302,9 @@ export class VistaPreviaDto {
   ivaCentavos!: number;
   totalCentavos!: number;
   /**
-   * Spec 033: solo en la vista previa (y en la vista nueva del 409 `TOTAL_CAMBIO`), no en el ticket: si el porta TAG gratis aplica hoy.
-   * Corrige a la caja cuando su configuración quedó vieja (la cajera no lee `GET /promos`).
+   * Spec 033: solo en la vista previa (y en la vista nueva del 409 `TOTAL_CAMBIO`), no en el ticket: si el porta TAG gratis aplica hoy
+   * con el `metodo` de este borrador (la promo acepta solo los métodos que marcó el administrador). Corrige a la caja cuando su
+   * configuración quedó vieja o cambió el método (la cajera no lee `GET /promos`).
    */
   portaTagGratis?: boolean;
   /** Spec 042: solo si el titular no paga mensualidad (visita programada, o personal especial con precio $0); también en el ticket ya emitido. */

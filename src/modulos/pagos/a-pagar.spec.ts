@@ -1,6 +1,7 @@
 import { TARIFA_NORTE, tag } from '../../../test/f1-core';
 import type { BorradorCon, PropuestaDto, PropuestaRenglonDto, VistaPreviaDto } from '../cobro/cobro.dto';
 import { sumarMeses } from '../../core/meses';
+import { METODOS_CAJA } from '../../core/metodos-pago';
 import { proponerAnualidad } from '../../core/propuesta';
 import { calcularTicket, type ContextoCobro, type RenglonCobro, type TagCobro } from '../../core/ticket';
 import { borradorDelAviso, periodoQueVence } from '../recordatorios/monto';
@@ -151,9 +152,9 @@ describe('AC-A1: conAnualidad (spec 025, T-2)', () => {
   const ctx: ContextoCobro = {
     tarifa: TARIFA_NORTE, hoy: HOY, mesesGracia: 1, diasAviso: 7, metodosActivos: ['en_linea', 'efectivo'], topeVigenciaEscolarMeses: 12, diaInicio: 1, diasParaPagar: 0,
     // La promo del mes de regalo vigente: en línea igual cobra 12 (spec 024).
-    mesRegalo: true,
+    mesRegalo: METODOS_CAJA,
     // Spec 033: el Pagar no lleva extras, así que la promo del porta TAG vigente tampoco le toca nada (el total es el mismo).
-    portaTagGratis: true,
+    portaTagGratis: METODOS_CAJA,
   };
   /** El renglón de la propuesta de un TAG de residente, con su anualidad como la arma el cobro (`cobro.service.ts#propuesta`). */
   const conPropuesta = (t: TagCobro, estado: string, desde: string, meses: number): PropuestaRenglonDto => {

@@ -104,7 +104,7 @@ describe('promo Porta TAG gratis (spec 033)', () => {
     const g = await admin().get(`${V}/promos`);
     expect(g.body.promos.map((p: { tipo: string; activa: boolean }) => [p.tipo, p.activa])).toEqual([['mes_regalo', false], ['porta_tag_gratis', true]]);
     // mes_regalo no trae el conteo (la web anterior lo busca por tipo y no lo conoce).
-    expect(g.body.promos[0]).toEqual({ tipo: 'mes_regalo', activa: false, inicio: null, fin: null, aplicaHoy: false });
+    expect(g.body.promos[0]).toEqual({ tipo: 'mes_regalo', activa: false, inicio: null, fin: null, metodos: ['efectivo', 'transferencia'], aplicaHoy: false });
     const bit = (await admin().get(`${V}/bitacora?entidad=promo`)).body.items;
     expect(bit[0]).toMatchObject({ accion: 'activar', usuarioId: e.ids.usuarios['admin.demo'], antes: { tipo: 'porta_tag_gratis', activa: false }, despues: { tipo: 'porta_tag_gratis', activa: true } });
     // Sin cambios no escribe otra entrada.
