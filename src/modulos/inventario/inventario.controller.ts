@@ -2,8 +2,8 @@ import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe,
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import {
-  BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaDisponibilidadDto, ConsultaInventarioDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto,
-  VistaPreviaBloqueDto,
+  BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaDisponibilidadDto, ConsultaInventarioDto, ConsultaLibresDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto,
+  TagsLibresDto, VistaPreviaBloqueDto,
 } from './inventario.dto';
 import { InventarioService } from './inventario.service';
 
@@ -74,6 +74,14 @@ export class DisponibilidadController {
   @ApiOkResponse({ type: DisponibilidadTagDto })
   disponibilidad(@Query() q: ConsultaDisponibilidadDto): Promise<DisponibilidadTagDto> {
     return this.inventario.disponibilidad(q.numero, q.sustituyeTicketId);
+  }
+
+  /** Los tres roles: la lupa del número del TAG nuevo. Solo los Libres de la privada activa (`q`: los que empiezan así), sin historial. */
+  @Get('libres')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: TagsLibresDto })
+  libres(@Query() q: ConsultaLibresDto): Promise<TagsLibresDto> {
+    return this.inventario.libres(q);
   }
 }
 
