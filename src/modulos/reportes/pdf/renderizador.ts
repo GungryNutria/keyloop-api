@@ -2,7 +2,7 @@ import PDFDocument from 'pdfkit';
 import { columnas as dibujarColumnas, columnasDiarias, COLOR_METODO, GRIS, muestra, pastel as dibujarPastel, TINTA } from './graficas';
 import { paginar, type Colocado, type Elemento, type Pagina } from './paginacion';
 import {
-  NOTA_AJUSTES, NOTA_GASTO_DIARIO, NOTA_GRAFICA_GASTO, NOTA_GRAFICA_RECAUDACION, NOTA_REDONDEO, NOTA_REEMBOLSOS, NOTA_RETENIDO, SIN_AJUSTES, SIN_COBROS_MES, SIN_GASTOS_MES, SIN_TICKETS,
+  NOTA_AJUSTES, NOTA_GASTO_DIARIO, NOTA_GRAFICA_GASTO, NOTA_GRAFICA_RECAUDACION, NOTA_REDONDEO, NOTA_REEMBOLSOS, NOTA_RETENIDO, NOTA_SIN_AUTORIZACION, SIN_AJUSTES, SIN_COBROS_MES, SIN_GASTOS_MES, SIN_TICKETS,
   type PastelImprimible, type ReporteImprimible,
 } from './reporte-imprimible';
 
@@ -532,6 +532,33 @@ function medirRetenido(doc: Doc, r: ReporteImprimible): BloquePdf[] {
   return [bloqueTabla(doc, 'N8', 'Dinero que se quedó de tickets anulados', t, NOTA_RETENIDO, false)];
 }
 
+/** N9 (spec 052): anulados y cobrados de nuevo sin autorización y, debajo, por usuario con su Total; informativo. Sin ninguno el bloque no sale. */
+function medirSinAutorizacion(doc: Doc, r: ReporteImprimible): BloquePdf[] {
+  if (r.sinAutorizacion.filas.length === 0) return [];
+  const t = medirTabla(
+    doc,
+    [
+      { ancho: 40, align: 'left' },
+      { ancho: 90, align: 'left', lineas: 2 },
+      { ancho: ANCHO_UTIL - 600, align: 'left', lineas: 4 },
+      { ancho: 150, align: 'left', lineas: 2 },
+      { ancho: 70, align: 'right' },
+      { ancho: 50, align: 'left' },
+      { ancho: 70, align: 'right' },
+      { ancho: 130, align: 'right', lineas: 2 },
+    ],
+    ['Hora', 'Usuario', 'Motivo', 'Anulado', 'Total', 'Nuevo', 'Total', 'Diferencia'],
+    r.sinAutorizacion.filas.map((celdas) => ({ celdas })),
+  );
+  const u = medirTabla(
+    doc,
+    [{ ancho: 200, align: 'left', lineas: 2 }, { ancho: 60, align: 'right' }, { ancho: 100, align: 'right' }, { ancho: 100, align: 'right' }],
+    ['Por usuario', 'Veces', 'Devuelto', 'Cobrado'],
+    r.sinAutorizacion.totales.map((celdas, i, todas) => ({ celdas, ...(i === todas.length - 1 ? { estilo: 'total' as const } : {}) })),
+  );
+  return [bloqueTabla(doc, 'N9', 'Anulados y cobrados de nuevo sin autorización', t, false, false), bloqueTabla(doc, 'N9b', 'Por usuario', u, NOTA_SIN_AUTORIZACION)];
+}
+
 /** Tope de líneas del Motivo: 300 caracteres caben en 6 líneas con texto normal; 12 cubre hasta el peor caso (todo en mayúsculas anchas). */
 const LINEAS_MOTIVO = 12;
 
@@ -636,7 +663,7 @@ export function bloquesDelReporte(doc: Doc, r: ReporteImprimible): BloquePdf[] {
   return [
     medirEncabezado(doc, r), medirResultados(doc, r), medirFormaDePago(doc, r), medirDelDia(doc, r),
     medirHoras(doc, r), medirGraficaRecaudacion(doc, r), medirRecaudacion(doc, r), medirGastoDiario(doc, r), medirGastosYtd(doc, r),
-    medirIngresos(doc, r), medirGastosDia(doc, r), ...medirReembolsos(doc, r), ...medirRetenido(doc, r), medirAjustes(doc, r),
+    medirIngresos(doc, r), medirGastosDia(doc, r), ...medirReembolsos(doc, r), ...medirRetenido(doc, r), ...medirSinAutorizacion(doc, r), medirAjustes(doc, r),
   ];
 }
 

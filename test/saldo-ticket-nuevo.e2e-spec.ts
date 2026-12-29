@@ -93,9 +93,9 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
     const r = await otra(t.id);
     expect([r.status, r.body.saldoSinDevolver]).toEqual([200, expect.objectContaining({ centavos: 54_000, estado: 'disponible' })]);
     const vence = (horas: string) => x.db.query('UPDATE tickets SET anulado_en = now() - $2::interval WHERE id = $1', [t.id, horas]);
-    await vence('48 hours 1 minute');
+    await vence('24 hours 1 minute');
     expect((await otra(t.id)).status).toBe(404);
-    await vence('47 hours 59 minutes');
+    await vence('23 hours 59 minutes');
     expect((await otra(t.id)).status).toBe(200);
     const n = await x.cobrar(540, 'efectivo', { sustituye: t.id }, 'caja2.norte');
     expect((await otra(t.id)).status).toBe(404); // ya sustituido

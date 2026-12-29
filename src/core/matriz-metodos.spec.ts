@@ -3,7 +3,7 @@ import { esMetodoCaja, METODOS, METODOS_CAJA, metodosDelCorte, validarConfigMeto
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(50);
+    expect(ACCIONES).toHaveLength(51);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -64,6 +64,8 @@ describe('matriz de permisos', () => {
       'si',
     ]);
     expect(puedeSolicitar('ticket.anular', 'cajero')).toBe(true);
+    // Spec 052: anular y cobrar de nuevo no pide autorización a nadie.
+    expect(ROLES.map((r) => nivel('ticket.anularYCobrar', r))).toEqual(['si', 'si', 'si']);
     expect(puedeAutorizar('ticket.anular', 'cajero')).toBe(false);
     expect(puedeAutorizar('ticket.anular', 'supervisor')).toBe(true);
     expect(puedeAutorizar('ticket.anular', 'administrador')).toBe(true);

@@ -93,7 +93,16 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'ticket/anular': {
       const d = objeto(despues.devolucion); // spec 043; las de antes no la traen
       const devuelto = despues.devolucion === undefined ? '' : d.metodo ? `, se devolvieron ${pesos(d.montoCentavos)} ${FORMA_DEVOLUCION[texto(d.metodo)] ?? ''}`.trimEnd() : ', sin devolución';
+      // Spec 052: «Anular y cobrar de nuevo» no tiene solicitud ni devolución al anular (lo que sobra sale al cobrar el nuevo).
+      if (despues.sinAutorizacion) return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado sin autorización para cobrarlo de nuevo`;
       return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado${devuelto}`;
+    }
+    case 'ticket/anular_y_cobrar': { // spec 052
+      const nuevo = objeto(despues.ticketNuevo);
+      const dif = typeof despues.diferenciaCentavos === 'number' ? despues.diferenciaCentavos : 0;
+      const forma = texto(despues.diferenciaMetodo);
+      const cuanto = dif > 0 ? `; se cobraron ${pesos(dif)} más` : dif < 0 ? `; se devolvieron ${pesos(-dif)} ${FORMA_DEVOLUCION[forma] ?? ''}`.trimEnd() : '; sin diferencia';
+      return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado y cobrado de nuevo en el ticket ${texto(nuevo.folio)}${cuanto}`;
     }
     // Spec 045: con la clase del documento.
     case 'documento/adjuntar': return `Documento adjuntado${clase(despues)}`;

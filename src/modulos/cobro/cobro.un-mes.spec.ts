@@ -8,6 +8,7 @@ import type { TarifasService } from '../catalogos/catalogos.service';
 import type { TitularesService } from '../titulares/titulares.service';
 import { CobroService } from './cobro.service';
 import type { TicketsService } from './tickets.service';
+import type { AnulacionTickets } from './anulacion';
 
 /** Spec 032: cómo el servicio cruza los renglones calculados con los TAGs que da de alta el ticket. La regla pura: `core/tag-nuevo-un-mes.spec.ts`. */
 const TARIFA = { mensualResidente: 9000, mensualProveedor: 11500, mensualPersonalEspecial: 0, cicloEscolar: 20000 } as Tarifa;
@@ -15,7 +16,7 @@ const CTX = { tarifa: TARIFA } as ContextoCobro;
 
 type Privado = { candadoUnMes(calc: TicketCalculado, r: unknown): void };
 
-const cobro = new CobroService(new ContextoSolicitud(), {} as BitacoraService, {} as TitularesService, {} as TarifasService, {} as TicketsService, {} as Config) as unknown as Privado;
+const cobro = new CobroService(new ContextoSolicitud(), {} as BitacoraService, {} as TitularesService, {} as TarifasService, {} as TicketsService, {} as Config, {} as AnulacionTickets) as unknown as Privado;
 
 const tag = (tagId: string, extra: Partial<TagCobro> = {}): TagCobro =>
   ({ tagId, titularId: 'tit-1', tipoTitular: 'residente', pagadoHasta: null, sinCobro: false, estadoAdmin: 'activo', ...extra }) as TagCobro;
