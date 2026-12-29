@@ -1,7 +1,7 @@
 import { AVISO_PRIVACIDAD_VIGENTE } from './aviso-privacidad';
-import { DATO_PRIVADA, datosUsados, documentoDe, estaFirmado, faltanDatos, firmaDocumentos, MANIFIESTO, resolverTexto, revisarVariables, sigueValiendo } from './textos-firma';
+import { datosUsados, documentoDe, estaFirmado, firmaDocumentos, MANIFIESTO, resolverTexto, revisarVariables, sigueValiendo } from './textos-firma';
 
-const DATOS = { fraccionamientoNombre: 'Fraccionamiento Ejemplo' };
+const DATOS = { nombre: 'Privada Ejemplo' };
 
 describe('textos que se firman (spec 045)', () => {
   it('quién firma y qué documento le toca', () => {
@@ -29,16 +29,9 @@ describe('textos que se firman (spec 045)', () => {
     }
   });
 
-  it('dice qué dato falta, pone los que hay y guarda solo los que usó', () => {
-    for (const vacio of [null, ' ']) expect(faltanDatos(['fraccionamiento'], { fraccionamientoNombre: vacio })).toEqual(['fraccionamientoNombre']);
-    expect([faltanDatos(['fraccionamiento'], DATOS), faltanDatos([], { fraccionamientoNombre: null })]).toEqual([[], []]);
-    expect(resolverTexto('{{fraccionamiento}}, {{ fraccionamiento }}.', DATOS)).toBe('Fraccionamiento Ejemplo, Fraccionamiento Ejemplo.');
+  it('el fraccionamiento es el nombre de la privada, tal cual, y se guarda solo lo que usó', () => {
+    expect(resolverTexto('{{fraccionamiento}}, {{ fraccionamiento }}.', DATOS)).toBe('Privada Ejemplo, Privada Ejemplo.');
     expect([datosUsados(['fraccionamiento'], DATOS), datosUsados([], DATOS)]).toEqual([DATOS, {}]);
-  });
-
-  it('un dato de la privada no puede cambiar el formato del texto', () => {
-    for (const bien of ['Fraccionamiento Ñandú de la Peña', 'Caseta 2 (Norte)', "Asociación «x»".replace(/[«»]/g, '"'), 'A']) expect([bien, DATO_PRIVADA.test(bien)]).toEqual([bien, true]);
-    for (const mal of ['', ' Caseta', '1. Caseta', '- Caseta', '# Caseta', '**Caseta**', 'Caseta\nDos', 'Caseta [x](y)', '{{asociacion}}', 'Caseta <b>', `A${'a'.repeat(120)}`]) expect([mal, DATO_PRIVADA.test(mal)]).toEqual([mal, false]);
   });
 
   it('una versión nueva solo se vuelve a firmar si lo exige; saltarse una que lo exigía cuenta', () => {

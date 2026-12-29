@@ -54,9 +54,9 @@ export class EnlacesFirmaService {
     return this.contexto.manager();
   }
 
-  /** Lo que falta y sí se puede firmar. */
+  /** Lo que falta firmar. */
   private async pendientes(t: Titular): Promise<FirmaPendienteDto[]> {
-    return (await firmasDe(this.m, this.textos, t)).firmasPendientes.filter((p) => p.faltanDatos.length === 0);
+    return (await firmasDe(this.m, this.textos, t)).firmasPendientes;
   }
 
   // --- caja ---
@@ -223,7 +223,7 @@ export class EnlacesFirmaService {
     const { codigo, mensaje } = x.getResponse() as CuerpoError;
     if (codigo === 'DEMASIADOS_INTENTOS') return x;
     if (PUBLICOS.has(codigo)) return new ErrorApi(x.getStatus(), codigo, mensaje);
-    // Lo que diría algo de la privada; y lo demás (de baja, almacén apagado), como un código que ya no sirve.
-    return codigo === 'FALTAN_DATOS_PRIVADA' || codigo === 'DOCUMENTO_NO_APLICA' ? noDisponible() : noVigente();
+    // Lo que diría algo de la persona; y lo demás (de baja, almacén apagado), como un código que ya no sirve.
+    return codigo === 'DOCUMENTO_NO_APLICA' ? noDisponible() : noVigente();
   }
 }

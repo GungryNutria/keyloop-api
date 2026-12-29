@@ -29,8 +29,8 @@ export class TitularFirma implements NestInterceptor {
 
 /**
  * Leer y firmar el aviso de privacidad y el reglamento (spec 045, G3b): los tres roles. Todas responden 404 si el titular no es de la privada, 409
- * `TITULAR_EN_BAJA` o `DOCUMENTOS_APAGADOS` y 422 `DOCUMENTO_NO_APLICA`. Leer, firmar e imprimir, además, 409 `DOCUMENTO_NO_DISPONIBLE` (sin versión vigente)
- * y `FALTAN_DATOS_PRIVADA` (`detalles.faltan`: los campos de la configuración que hay que capturar). Las que guardan devuelven la lista del titular.
+ * `TITULAR_EN_BAJA` o `DOCUMENTOS_APAGADOS` y 422 `DOCUMENTO_NO_APLICA`. Leer, firmar e imprimir, además, 409 `DOCUMENTO_NO_DISPONIBLE` (sin versión vigente).
+ * El nombre del fraccionamiento que llevan los reglamentos es el de la privada: nunca falta. Las que guardan devuelven la lista del titular.
  */
 @Controller('titulares/:id/firmas')
 @Permiso('documento.firmar')
