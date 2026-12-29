@@ -78,10 +78,10 @@ describe('documentos del titular (spec 045)', () => {
   const filas = async () => (await db.query('SELECT estado, count(*)::int AS n FROM documentos_titular GROUP BY 1 ORDER BY 1')).rows;
 
   it('la caja sube un PDF, ve que ya está y lo que falta, pero no lo abre; supervisor y administrador sí, y queda registrado', async () => {
-    expect(await lista('maria')).toEqual({ habilitado: true, acepta: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], faltan: ['ine', 'comprobante_domicilio'], documentos: [], firmas: [], firmasPendientes: expect.any(Array), enlaceFirma: null });
+    expect(await lista('maria')).toEqual({ habilitado: true, acepta: ['ine', 'comprobante_domicilio', 'adicional'], requeridos: ['ine', 'comprobante_domicilio'], faltan: ['ine', 'comprobante_domicilio'], documentos: [], firmas: [], firmasPendientes: expect.any(Array), enlaceFirma: null });
     const r = await subir('caja.norte', 'maria', 'ine', [['archivo', pdf, 'INE de Maria Ejemplo.pdf']]);
     expect([r.status, r.body.faltan, r.body.documentos]).toEqual([201, ['comprobante_domicilio'], [
-      { id: expect.any(String), clase: 'ine', origen: 'pdf', paginas: null, bytes: pdf.length, subidoEn: expect.any(String), subidoPor: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' } },
+      { id: expect.any(String), clase: 'ine', descripcion: null, origen: 'pdf', paginas: null, bytes: pdf.length, subidoEn: expect.any(String), subidoPor: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' } },
     ]]);
     const id = r.body.documentos[0].id;
     const no = await binario('caja.norte', id);

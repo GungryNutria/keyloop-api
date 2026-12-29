@@ -85,7 +85,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
       'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos', 'devoluciones_ticket',
       'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
-      'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos', 'inventario_tags', 'inventario_bloques', 'documentos_titular', 'documentos_borrado_latido', 'firmas_impresiones', 'firmas_titular', 'enlaces_firma',
+      'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos', 'inventario_tags', 'inventario_bloques', 'documentos_titular', 'documentos_borrado_latido', 'firmas_impresiones', 'firmas_titular', 'enlaces_firma', 'altas_en_espera',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
@@ -148,8 +148,10 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       await m.query("SELECT set_config('app.rol', 'administrador', true)");
       // Spec 024: la promo del mes de regalo de la privada de Ana, que el residente tampoco debe ver.
       await m.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa, metodos) VALUES ($1, $2, 'mes_regalo', true, '{efectivo,transferencia}')", [innovaccess, norte]);
+      // Spec 050: un alta en espera de la caja, que el residente tampoco debe ver.
+      await m.query("INSERT INTO altas_en_espera (id, empresa_id, privada_id, creado_por, tipo, nombre, expira_en) VALUES (gen_random_uuid(), $1, $2, $3, 'residente', 'Persona Ficticia', now() + interval '24 hours')", [innovaccess, norte, ids.usuarios['caja.norte']]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos', 'inventario_tags', 'inventario_bloques']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos', 'inventario_tags', 'inventario_bloques', 'altas_en_espera']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });

@@ -37,6 +37,7 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `WHATSAPP_IDIOMA`, `WHATSAPP_VERSION` | opcionales: idioma de la plantilla (`es_MX`) y versión de la Graph API (`v21.0`) |
 | `RESIDENTE_SESION_INACTIVIDAD_DIAS`, `RESIDENTE_SESION_VIDA_MAXIMA_DIAS` | opcionales: la sesión web del residente (cookie `__Host-keyloop-residente`) vence tras estos días sin uso (7) o de vida (30). La app (Bearer) no vence |
 | `CONFIAR_PROXIES` | saltos de proxy de confianza para leer la IP real del cliente (límites del portal y de la firma en el celular, y evidencia de cada firma); 0 por omisión. Es 2 con cliente → Traefik → nginx → API, en desarrollo y en producción. Obligatoria (1 o más) con `APP_ENV=production` y los documentos encendidos (`DOCUMENTOS_S3_*`): sin ella la API no arranca |
+| `DOCUMENTOS_ALTA_EXIGIR` | opcional, spec 050: `true` exige los documentos (INE, comprobante y, si es inquilino, contrato) a todo residente que se da de alta con los documentos encendidos. Apagado por omisión: solo se exigen cuando el alta trae `documentosAlta` (la web nueva), para que la web vieja siga dando altas durante la publicación. Encenderlo cuando la web nueva ya esté publicada |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 
@@ -168,6 +169,19 @@ Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Sched
 - Sale con 1 si algo falló o si queda algo con más de 30 días: activa en Coolify el aviso de tareas programadas fallidas. Esas líneas llevan `ALERTA` en el log.
 - El administrador lo ve en `GET /api/v1/documentos/borrado`, que también avisa si la tarea lleva más de 48 horas sin correr.
 - Antes de borrar comprueba que el almacén tenga los documentos vigentes. Si no los encuentra, no toca nada y avisa.
+- Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
+
+### Altas en espera: purga (spec 050)
+
+Lo que se sube en un alta de la caja que nunca se termina se borra al vencer (24 horas). En Coolify, recurso de la API → **Scheduled Tasks**:
+
+| Campo | Valor |
+|---|---|
+| Comando | `node dist/altas-purga.js` |
+| Frecuencia (cron) | `15 * * * *` (cada hora) |
+
+- Deja en `fallido` y borra del almacén los documentos que nadie ligó, y quita el nombre y la unidad del alta. Nunca toca lo ya ligado a un titular.
+- Sale con 1 si un archivo no se pudo borrar; se reintenta en la siguiente corrida. Sin `DOCUMENTOS_S3_*` igual quita los datos personales de las altas vencidas.
 - Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
 
 ### Arranque de una instalación nueva (spec 003, T-40)

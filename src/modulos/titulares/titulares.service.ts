@@ -19,6 +19,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, Titular, Unidad, Usuario, Vehiculo } from '../../db/entidades';
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
+import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { bloquearNumeros, entregarNumero, situacionDe } from '../../db/inventario';
@@ -98,6 +99,7 @@ export class TitularesService {
     private readonly bitacora: BitacoraService,
     private readonly tarifas: TarifasService,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly altasEnEspera: AltasEnEsperaService,
   ) {}
 
   private get m() {
@@ -356,6 +358,9 @@ export class TitularesService {
       await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, ...datosVehiculo(v) })));
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { tipo: d.tipo, nombre: d.nombre.trim(), dependenciaMotivo: d.dependenciaMotivo ?? null, nota: textoONulo(d.nota) } });
+    // Spec 050: los documentos del alta, en esta transacción y con el titular ya insertado (orden: titular → ancla → sus documentos). Si faltan, 422 y
+    // no queda nada; si algo falla después, vuelven a quedar en espera.
+    await this.altasEnEspera.ligar(id, d.documentosAlta, d.tipo, d.tipo === 'residente' ? textoONulo(d.tenencia) : null);
     if (fiscales?.datos) await this.escribirFiscales(id, fiscales.datos);
     const tagIds: string[] = [];
     for (const t of tags) {

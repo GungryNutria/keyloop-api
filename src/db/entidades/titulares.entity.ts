@@ -264,13 +264,22 @@ export class DatosFiscales extends Operativa {
 /** Spec 045: la ficha de un archivo del titular; el archivo está en el almacén, en `clave` (nunca aquí). */
 @Entity('documentos_titular')
 export class DocumentoTitular extends Operativa {
-  @Column('uuid')
-  titularId!: string;
+  /** Nulo mientras es de un alta en espera (spec 050). */
+  @Column({ type: 'uuid', nullable: true })
+  titularId!: string | null;
+
+  /** Spec 050: el alta en espera en la que se subió; se conserva al ligarlo al titular. */
+  @Column({ type: 'uuid', nullable: true })
+  altaId!: string | null;
 
   @Column('text')
   clase!: string;
 
-  /** `pendiente`, `activo`, `fallido`, `reemplazado` o `eliminado`. */
+  /** Spec 050 (A4): qué es un `adicional`; nula en las demás clases. */
+  @Column({ type: 'text', nullable: true })
+  descripcion!: string | null;
+
+  /** `pendiente`, `activo`, `en_espera` (de un alta sin titular todavía), `fallido`, `reemplazado` o `eliminado`. */
   @Column('text')
   estado!: string;
 
@@ -306,6 +315,37 @@ export class DocumentoTitular extends Operativa {
 
   @Column({ type: 'timestamptz', nullable: true })
   objetoBorradoEn!: Date | null;
+}
+
+/**
+ * Spec 050: un alta que todavía no existe (su `id` es el `altaId` de la web). Lo que se sube en el alta cuelga de ella hasta que el alta se confirma
+ * y se liga al titular nuevo. Pasado `expira_en` ya no sirve y la purga le quita los datos personales.
+ */
+@Entity('altas_en_espera')
+export class AltaEnEspera extends Operativa {
+  @Column('text')
+  tipo!: string;
+
+  @Column({ type: 'text', nullable: true })
+  tenencia!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  nombre!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  unidadId!: string | null;
+
+  @Column('timestamptz')
+  expiraEn!: Date;
+
+  @Column({ type: 'uuid', nullable: true })
+  titularId!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  ligadaEn!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  purgadaEn!: Date | null;
 }
 
 /** Spec 045: a quién y qué texto, ya con los datos de la privada. Los textos viven en `src/legal`. */

@@ -1,14 +1,20 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
-import { CLASES_DOCUMENTO } from '../../core/documentos';
+import { CLASES_DOCUMENTO, MAX_DESCRIPCION } from '../../core/documentos';
 
-export type ClaseDocumentoDto = 'ine' | 'comprobante_domicilio' | 'contrato_arrendamiento';
+export type ClaseDocumentoDto = 'ine' | 'comprobante_domicilio' | 'contrato_arrendamiento' | 'adicional';
 
 /** Campos del formulario; los archivos van en `archivo` (un PDF de hasta 10 MB) o en `fotos` (de 1 a 20, en orden de página), no en los dos. */
 export class SubirDocumentoDto {
-  @IsIn([...CLASES_DOCUMENTO]) clase!: 'ine' | 'comprobante_domicilio' | 'contrato_arrendamiento';
-  /** El id del documento que se reemplaza (supervisor y administrador). Sin él, si ya hay uno de esa clase es 409 `DOCUMENTO_YA_EXISTE`. */
+  /** Spec 050 (A4): `adicional`, opcional para cualquier titular, hasta 5 vigentes; nunca cuenta como faltante. */
+  @IsIn([...CLASES_DOCUMENTO]) clase!: 'ine' | 'comprobante_domicilio' | 'contrato_arrendamiento' | 'adicional';
+  /**
+   * El id del documento que se reemplaza (en la ficha, supervisor y administrador). Sin él, si ya hay uno de esa clase es 409 `DOCUMENTO_YA_EXISTE`;
+   * en `adicional` se agrega otro, y con 5 vigentes es 409 `ADICIONALES_COMPLETOS`.
+   */
   @IsOptional() @IsUUID() reemplaza?: string;
+  /** Obligatoria en `adicional` (400 `VALIDACION` en `descripcion`): qué es, p. ej. «Carta poder». Se guarda en una línea; se ignora en las demás clases. */
+  @IsOptional() @IsString() @MaxLength(MAX_DESCRIPCION) descripcion?: string;
 }
 
 export class EliminarDocumentoDto {
@@ -23,7 +29,9 @@ export class PersonaDocumentoDto {
 
 export class DocumentoDto {
   id!: string;
-  clase!: 'ine' | 'comprobante_domicilio' | 'contrato_arrendamiento';
+  clase!: 'ine' | 'comprobante_domicilio' | 'contrato_arrendamiento' | 'adicional';
+  /** Solo en `adicional` (spec 050, A4): qué es; nula en las demás clases. */
+  descripcion!: string | null;
   /** `pdf`: se subió un PDF; `fotos`: se armó con fotos. */
   origen!: 'pdf' | 'fotos';
   /** Cuántas fotos lleva; nulo en un PDF subido. */
@@ -93,12 +101,12 @@ export class DocumentosTitularDto {
   /** Falso mientras el almacén no esté configurado: lo demás va vacío y no se muestra nada. */
   habilitado!: boolean;
   /** Las clases que se le pueden subir a este titular. */
-  acepta!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
+  acepta!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento' | 'adicional')[];
   /** Las que debe tener, según su tipo y su tenencia. */
   requeridos!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
   /** Las que debe tener y no están: con alguna, o con algo en `firmasPendientes`, la ficha dice «Faltan documentos». */
   faltan!: ('ine' | 'comprobante_domicilio' | 'contrato_arrendamiento')[];
-  /** Los vigentes que se subieron, a lo más uno por clase. Lo firmado va en `firmas`. */
+  /** Los vigentes que se subieron, a lo más uno por clase (y hasta 5 `adicional`). Lo firmado va en `firmas`. */
   documentos!: DocumentoDto[];
   /** De la más reciente a la más antigua; una versión nueva no quita la que ya firmó. */
   firmas!: FirmaTitularDto[];
