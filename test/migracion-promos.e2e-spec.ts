@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { Promos1797277500000 } from '../src/db/migraciones/1797277500000-promos';
+import { PromoMetodos1797280450000 } from '../src/db/migraciones/1797280450000-promo-metodos';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -19,6 +20,7 @@ describe('migración promos (spec 024)', () => {
   let owner: Client;
   const qr = () => ({ query: (sql: string, params?: unknown[]) => owner.query(sql, params) }) as unknown as QueryRunner;
   const migracion = new Promos1797277500000();
+  const metodos = new PromoMetodos1797280450000();
   const tercera = randomUUID();
   const cuarta = randomUUID();
   const tarifa = (privada: string, desde: string, meses: number) =>
@@ -41,6 +43,8 @@ describe('migración promos (spec 024)', () => {
     owner = new Client({ connectionString: e.base.urlOwner });
     await owner.connect();
     const { norte, sur } = e.ids.privadas;
+    // La columna `promos.metodos` (1797280450000) es posterior: se quita antes de borrar la tabla y vuelve al final (la entidad la mapea).
+    await metodos.down(qr());
     await migracion.down(qr());
     for (const id of [tercera, cuarta]) {
       await db.query("INSERT INTO privadas (id, empresa_id, nombre, organizacion_carga) SELECT $1, empresa_id, $2, 'DEMO' FROM privadas WHERE id = $3", [id, `Demo Promo ${id.slice(0, 4)}`, norte]);
@@ -54,6 +58,7 @@ describe('migración promos (spec 024)', () => {
     // Tercera: la vigente con 11 (Q1).
     await tarifa(tercera, '2026-01-01', 11);
     await migracion.up(qr());
+    await metodos.up(qr());
   });
   afterAll(async () => {
     await owner.end();
@@ -92,8 +97,8 @@ describe('migración promos (spec 024)', () => {
     // La fila no se puede duplicar por privada y tipo, ni tener otro tipo ni fechas al revés.
     const { norte } = e.ids.privadas;
     const insertar = (tipo: string, inicio: string | null, fin: string | null) =>
-      db.query('INSERT INTO promos (empresa_id, privada_id, tipo, activa, inicio, fin) SELECT empresa_id, id, $2, true, $3, $4 FROM privadas WHERE id = $1', [cuarta, tipo, inicio, fin]);
-    await expect(db.query("INSERT INTO promos (empresa_id, privada_id, tipo) SELECT empresa_id, id, 'mes_regalo' FROM privadas WHERE id = $1", [norte])).rejects.toMatchObject({ code: '23505', constraint: 'promos_privada_tipo_uq' });
+      db.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa, inicio, fin, metodos) SELECT empresa_id, id, $2, true, $3, $4, '{efectivo}' FROM privadas WHERE id = $1", [cuarta, tipo, inicio, fin]);
+    await expect(db.query("INSERT INTO promos (empresa_id, privada_id, tipo, metodos) SELECT empresa_id, id, 'mes_regalo', '{efectivo}' FROM privadas WHERE id = $1", [norte])).rejects.toMatchObject({ code: '23505', constraint: 'promos_privada_tipo_uq' });
     await expect(insertar('dos_por_uno', null, null)).rejects.toMatchObject({ code: '23514', constraint: 'promos_tipo_ck' });
     await expect(insertar('mes_regalo', '2027-01-02', '2027-01-01')).rejects.toMatchObject({ code: '23514', constraint: 'promos_fechas_ck' });
   });
@@ -130,6 +135,7 @@ describe('migración promos (spec 024)', () => {
 
   it('down: la columna vuelve con 12, y 11 en las privadas con la promo activa; el CHECK vuelve a pedir 1..12; up otra vez', async () => {
     const { norte, sur } = e.ids.privadas;
+    await metodos.down(qr());
     await migracion.down(qr());
     expect(await tieneColumna()).toBe(true);
     expect((await db.query("SELECT 1 FROM information_schema.tables WHERE table_name = 'promos'")).rowCount).toBe(0);
@@ -144,6 +150,7 @@ describe('migración promos (spec 024)', () => {
     expect(await meses(quinta)).toEqual([12]);
 
     await migracion.up(qr());
+    await metodos.up(qr());
     expect((await promos()).map((p) => p.privada_id).sort()).toEqual([norte, tercera].sort());
     expect(await tieneColumna()).toBe(false);
   });

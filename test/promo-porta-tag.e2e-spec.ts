@@ -100,11 +100,11 @@ describe('promo Porta TAG gratis (spec 033)', () => {
 
   it('AC-12: PUT /promos/porta_tag_gratis la enciende con su tipo en la bitácora y no toca mes_regalo; GET trae los dos, mes_regalo primero', async () => {
     const r = await promo(true);
-    expect([r.status, r.body]).toEqual([200, { tipo: 'porta_tag_gratis', activa: true, inicio: null, fin: null, aplicaHoy: true, regaladosMes: 0 }]);
+    expect([r.status, r.body]).toEqual([200, { tipo: 'porta_tag_gratis', activa: true, inicio: null, fin: null, metodos: ['efectivo', 'tarjeta', 'transferencia'], aplicaHoy: true, regaladosMes: 0 }]);
     const g = await admin().get(`${V}/promos`);
     expect(g.body.promos.map((p: { tipo: string; activa: boolean }) => [p.tipo, p.activa])).toEqual([['mes_regalo', false], ['porta_tag_gratis', true]]);
     // mes_regalo no trae el conteo (la web anterior lo busca por tipo y no lo conoce).
-    expect(g.body.promos[0]).toEqual({ tipo: 'mes_regalo', activa: false, inicio: null, fin: null, aplicaHoy: false });
+    expect(g.body.promos[0]).toEqual({ tipo: 'mes_regalo', activa: false, inicio: null, fin: null, metodos: ['efectivo', 'transferencia'], aplicaHoy: false });
     const bit = (await admin().get(`${V}/bitacora?entidad=promo`)).body.items;
     expect(bit[0]).toMatchObject({ accion: 'activar', usuarioId: e.ids.usuarios['admin.demo'], antes: { tipo: 'porta_tag_gratis', activa: false }, despues: { tipo: 'porta_tag_gratis', activa: true } });
     // Sin cambios no escribe otra entrada.
@@ -112,7 +112,7 @@ describe('promo Porta TAG gratis (spec 033)', () => {
     expect((await admin().get(`${V}/bitacora?entidad=promo`)).body.items).toHaveLength(bit.length);
     // PUT /promos/mes_regalo sigue igual que en la 024 y no afecta a la otra.
     const mes = await promo(true, {}, 'mes_regalo');
-    expect([mes.status, mes.body]).toEqual([200, { tipo: 'mes_regalo', activa: true, inicio: null, fin: null, aplicaHoy: true }]);
+    expect([mes.status, mes.body]).toEqual([200, { tipo: 'mes_regalo', activa: true, inicio: null, fin: null, metodos: ['efectivo', 'transferencia'], aplicaHoy: true }]);
     expect((await promo(false, {}, 'mes_regalo')).status).toBe(200);
     expect((await admin().get(`${V}/promos`)).body.promos.map((p: { tipo: string; activa: boolean }) => [p.tipo, p.activa])).toEqual([['mes_regalo', false], ['porta_tag_gratis', true]]);
   });

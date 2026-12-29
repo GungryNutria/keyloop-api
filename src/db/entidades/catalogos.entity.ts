@@ -1,5 +1,6 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
 import { bigintNumero, centavos, Operativa } from './base';
+import type { MetodoCaja } from '../../core/tipos';
 
 @Entity('series_folio')
 export class SerieFolio {
@@ -121,4 +122,8 @@ export class Promo extends Operativa {
   /** Último día en que aplica (inclusive); nulo = sin límite. */
   @Column({ type: 'date', nullable: true })
   fin!: string | null;
+
+  /** Métodos de caja con los que aplica (`efectivo`, `tarjeta`, `transferencia`; al menos uno). Migración `1797280450000-promo-metodos`. */
+  @Column('text', { array: true })
+  metodos!: MetodoCaja[];
 }

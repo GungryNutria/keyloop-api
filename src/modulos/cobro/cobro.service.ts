@@ -14,7 +14,7 @@ import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { Mes, normalizarMes, periodoDe, siguienteMes } from '../../core/meses';
 import { entregaDe, type EntregaTipo, leyendaEntrega } from '../../core/entrega';
 import { sinCobroDeTipo } from '../../core/precios';
-import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
+import { aplicaConMetodo, mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { estadoConReanudacion, reanudadoVigente, reanudaAlCobrar, type ReanudaAlCobrar, suspendidoVigente, suspensionConReanudacion } from '../../core/suspendido';
 import { proponerAnualidad, proponerCobro, proponerCuotaCasa } from '../../core/propuesta';
 import { puede, puedeSolicitar } from '../../core/matriz';
@@ -28,7 +28,7 @@ import { bloquearNumeros, cambiarNumero, entregarNumero, soltarAsignacion } from
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreCompartido, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { TarifasService } from '../catalogos/catalogos.service';
-import { mesRegaloVigente, portaTagGratisVigente } from '../promos/promos.service';
+import { metodosMesRegalo, metodosPortaTagGratis } from '../promos/promos.service';
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
 import { TitularesService } from '../titulares/titulares.service';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, TagCubierto, tagsCubiertos, vistaTagsCubiertos } from '../unidades/casa';
@@ -213,10 +213,11 @@ export class CobroService {
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
         diaInicio: p.diaInicioPeriodo,
         diasParaPagar: p.diasParaPagar,
-        // Spec 024: manda la fecha del cobro (hoy en la zona de la privada). Si cambia entre la vista previa y el ticket, 409 TOTAL_CAMBIO.
-        mesRegalo: await mesRegaloVigente(this.m, p.id, hoy),
+        // Spec 024: manda la fecha del cobro (hoy en la zona de la privada) y el método del ticket (el núcleo cruza los dos). Si cambia
+        // entre la vista previa y el ticket (o el ticket llega con otro método), 409 TOTAL_CAMBIO.
+        mesRegalo: await metodosMesRegalo(this.m, p.id, hoy),
         // Spec 033: lo mismo con el porta TAG gratis. Si se apaga entre la vista previa y el ticket, el total sube: 409 TOTAL_CAMBIO.
-        portaTagGratis: await portaTagGratisVigente(this.m, p.id, hoy),
+        portaTagGratis: await metodosPortaTagGratis(this.m, p.id, hoy),
       },
     };
   }
@@ -887,7 +888,7 @@ export class CobroService {
       ivaBp: calc.ivaBp,
       ivaCentavos: calc.ivaCentavos,
       totalCentavos: calc.totalCentavos,
-      portaTagGratis: r.ctx.portaTagGratis,
+      portaTagGratis: aplicaConMetodo(r.ctx.portaTagGratis, r.borrador.metodo),
       ...(r.entrega ? { entrega: { tipo: r.entrega, leyenda: leyendaEntrega(r.entrega, calc.totalCentavos), deTag: calc.renglones.some((l) => l.tipo === 'nuevo_tag' || l.tipo === 'reposicion') } } : {}),
       ...(r.saldo ? { ...this.conSaldo(calc, r), saldoVenceEn: r.saldo.venceEn?.toISOString() ?? null } : {}),
     };

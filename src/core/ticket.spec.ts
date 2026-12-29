@@ -1,5 +1,6 @@
 import { HOY, TARIFA_NORTE, tag } from '../../test/f1-core';
 import { ErrorNegocio } from './errores';
+import { METODOS_CAJA } from './metodos-pago';
 import { piezasDeRegalo } from './promos';
 import { BorradorTicket, calcularTicket, ContextoCobro, inicioAnualidad, mesesVencidos, RenglonCalculado } from './ticket';
 
@@ -12,8 +13,8 @@ const ctx: ContextoCobro = {
   topeVigenciaEscolarMeses: 12,
   diaInicio: 1,
   diasParaPagar: 0,
-  mesRegalo: false,
-  portaTagGratis: false,
+  mesRegalo: [],
+  portaTagGratis: [],
 };
 const maria1 = tag('10000001', 'maria', 'residente', '2026-11');
 const maria2 = tag('10000002', 'maria', 'residente', '2026-09');
@@ -72,22 +73,25 @@ describe('ticket', () => {
     expect(calcularTicket({ ...anual, metodo: 'transferencia' }, { ...ctx, metodosActivos: ['transferencia'] }).totalCentavos).toBe(108000);
   });
 
-  it('spec 024 (a): con el mes de regalo vigente la anualidad cubre 12 y cobra 11 ($990.00) en efectivo, transferencia y tarjeta', () => {
+  it('spec 024 (a): con el mes de regalo vigente la anualidad cubre 12 y cobra 11 ($990.00) solo con los métodos que acepta la promo', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
-    const promo: ContextoCobro = { ...ctx, mesRegalo: true, metodosActivos: ['efectivo', 'tarjeta', 'transferencia'] };
-    const r = (metodo: 'efectivo' | 'tarjeta' | 'transferencia') => {
-      const t = calcularTicket({ ...anual, metodo }, promo);
+    const r = (metodo: 'efectivo' | 'tarjeta' | 'transferencia', mesRegalo: ContextoCobro['mesRegalo']) => {
+      const t = calcularTicket({ ...anual, metodo }, { ...ctx, mesRegalo, metodosActivos: ['efectivo', 'tarjeta', 'transferencia'] });
       return [t.totalCentavos, t.renglones[0].mesesCobrados, t.renglones[0].mesesCubiertos];
     };
-    expect(r('efectivo')).toEqual([99000, 11, 12]);
-    expect(r('transferencia')).toEqual([99000, 11, 12]);
-    // Discriminante: con la regla vieja (REQ-50) la tarjeta no llevaba el mes de regalo y cobraba $1,080.00.
-    expect(r('tarjeta')).toEqual([99000, 11, 12]);
+    // Por omisión (decisión del Chief, 2026-12-29): efectivo y transferencia sí; con tarjeta cobra los 12 meses.
+    const omision = ['efectivo', 'transferencia'] as const;
+    expect(r('efectivo', omision)).toEqual([99000, 11, 12]);
+    expect(r('transferencia', omision)).toEqual([99000, 11, 12]);
+    expect(r('tarjeta', omision)).toEqual([108000, 12, 12]);
+    // Si el administrador marca la tarjeta, también la lleva; si solo marca tarjeta, el efectivo ya no.
+    expect(r('tarjeta', METODOS_CAJA)).toEqual([99000, 11, 12]);
+    expect([r('tarjeta', ['tarjeta']), r('efectivo', ['tarjeta'])]).toEqual([[99000, 11, 12], [108000, 12, 12]]);
   });
 
   it('spec 024 (b): la anualidad pagada en línea cobra siempre 12 meses, aunque la promo esté vigente', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
-    const promo: ContextoCobro = { ...ctx, mesRegalo: true, metodosActivos: ['efectivo', 'en_linea'] };
+    const promo: ContextoCobro = { ...ctx, mesRegalo: METODOS_CAJA, metodosActivos: ['efectivo', 'en_linea'] };
     const enLinea = calcularTicket({ ...anual, metodo: 'en_linea' }, promo);
     expect([enLinea.totalCentavos, enLinea.renglones[0].mesesCobrados, enLinea.renglones[0].mesesCubiertos]).toEqual([108000, 12, 12]);
     expect(calcularTicket({ ...anual, metodo: 'efectivo' }, promo).totalCentavos).toBe(99000);
@@ -95,7 +99,7 @@ describe('ticket', () => {
 
   it('spec 024 (c): sin la promo vigente la anualidad cobra 12 con cualquier método', () => {
     const anual = base({ renglones: [{ esquema: 'anual', tag: ana }] });
-    const sin: ContextoCobro = { ...ctx, mesRegalo: false, metodosActivos: ['efectivo', 'tarjeta', 'transferencia', 'en_linea'] };
+    const sin: ContextoCobro = { ...ctx, mesRegalo: [], metodosActivos: ['efectivo', 'tarjeta', 'transferencia', 'en_linea'] };
     for (const metodo of ['efectivo', 'tarjeta', 'transferencia', 'en_linea'] as const) {
       const t = calcularTicket({ ...anual, metodo }, sin);
       expect([metodo, t.totalCentavos, t.renglones[0].mesesCobrados]).toEqual([metodo, 108000, 12]);
@@ -137,7 +141,7 @@ describe('ticket', () => {
   });
 
   it('spec 024: la promo solo toca el renglón anual; las mensualidades no cambian', () => {
-    const promo: ContextoCobro = { ...ctx, mesRegalo: true };
+    const promo: ContextoCobro = { ...ctx, mesRegalo: METODOS_CAJA };
     const mens = base({ renglones: [{ esquema: 'mensual', tag: maria1, desde: '2026-12', meses: 2 }] });
     expect(calcularTicket(mens, promo).totalCentavos).toBe(18000);
     expect(calcularTicket({ ...mens, metodo: 'tarjeta' }, promo).totalCentavos).toBe(18000);
@@ -476,31 +480,42 @@ describe('ticket', () => {
     });
 
     it('AC-2: con la promo, el del TAG nuevo sale en $0 con el precio de tarifa', () => {
-      const t = con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }], [nuevo], { portaTagGratis: true });
+      const t = con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }], [nuevo], { portaTagGratis: METODOS_CAJA });
       expect([t.totalCentavos, t.extrasCentavos, portas(t)]).toEqual([29000, 20000, [[1, 3000, 0]]]);
     });
 
     it('AC-3: dos TAGs nuevos y un suelto: el regalado primero ($0) y el suelto después ($30); suma 61000 con los dos meses', () => {
-      const t = con([{ tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }, { tipo: 'porta_tag', cantidad: 1 }], [nuevo, nuevo2], { portaTagGratis: true });
+      const t = con([{ tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }, { tipo: 'porta_tag', cantidad: 1 }], [nuevo, nuevo2], { portaTagGratis: METODOS_CAJA });
       expect([t.totalCentavos, portas(t)]).toEqual([61000, [[2, 3000, 0], [1, 3000, 3000]]]);
       // El orden de los extras en el borrador no cambia el del resultado: el regalado va primero.
-      const alReves = con([{ tipo: 'porta_tag', cantidad: 1 }, { tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }], [nuevo, nuevo2], { portaTagGratis: true });
+      const alReves = con([{ tipo: 'porta_tag', cantidad: 1 }, { tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }], [nuevo, nuevo2], { portaTagGratis: METODOS_CAJA });
       expect(portas(alReves)).toEqual([[2, 3000, 0], [1, 3000, 3000]]);
     });
 
+    it('el porta TAG gratis aplica solo con los métodos que acepta la promo: con otro método se cobra completo, en un solo renglón', () => {
+      const extras: BorradorTicket['extras'] = [{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }];
+      const efectivo = con(extras, [nuevo], { portaTagGratis: ['efectivo'] });
+      expect([efectivo.totalCentavos, portas(efectivo)]).toEqual([29000, [[1, 3000, 0]]]);
+      const conTarjeta = calcularTicket(
+        base({ metodo: 'tarjeta', renglones: [{ esquema: 'mensual', tag: nuevo, desde: '2026-12', meses: 1 }], extras: [{ tipo: 'nuevo_tag', cantidad: 1 }, ...extras] }),
+        { ...ctx, portaTagGratis: ['efectivo'] },
+      );
+      expect([conTarjeta.totalCentavos, portas(conTarjeta)]).toEqual([32000, [[1, 3000, 3000]]]);
+    });
+
     it('AC-5: el suelto jamás sale gratis, con la promo vigente y sin portaTagNuevo', () => {
-      const t = con([{ tipo: 'porta_tag', cantidad: 3 }], [nuevo], { portaTagGratis: true });
+      const t = con([{ tipo: 'porta_tag', cantidad: 3 }], [nuevo], { portaTagGratis: METODOS_CAJA });
       expect([t.totalCentavos, portas(t)]).toEqual([38000, [[3, 3000, 9000]]]);
     });
 
     it('la tarifa del porta TAG en $0 no abre un renglón aparte: sale en $0 como siempre y no es regalo', () => {
-      const t = con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }], [nuevo], { portaTagGratis: true, tarifa: { ...TARIFA_NORTE, portaTag: 0 } });
+      const t = con([{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }], [nuevo], { portaTagGratis: METODOS_CAJA, tarifa: { ...TARIFA_NORTE, portaTag: 0 } });
       expect(portas(t)).toEqual([[1, 0, 0]]);
       expect(piezasDeRegalo(t.renglones.find((r) => r.tipo === 'porta_tag') as RenglonCalculado)).toBe(0);
     });
 
     it('las piezas de regalo salen del renglón: solo el regalado cuenta', () => {
-      const t = con([{ tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }, { tipo: 'porta_tag', cantidad: 1 }], [nuevo, nuevo2], { portaTagGratis: true });
+      const t = con([{ tipo: 'porta_tag', cantidad: 2, deTagNuevo: true }, { tipo: 'porta_tag', cantidad: 1 }], [nuevo, nuevo2], { portaTagGratis: METODOS_CAJA });
       expect(t.renglones.filter((r) => r.tipo === 'porta_tag').map(piezasDeRegalo)).toEqual([2, 0]);
     });
 
@@ -508,13 +523,13 @@ describe('ticket', () => {
       const extras: BorradorTicket['extras'] = [{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }];
       const d = (centavos: number) => base({ renglones: [{ esquema: 'mensual', tag: nuevo, desde: '2026-12', meses: 1 }], extras: [{ tipo: 'nuevo_tag', cantidad: 1 }, ...extras], descuento: { alcance: 'total', centavos, motivo: 'cortesía' } });
       // Con la promo el tope es 29000 - 1; sin ella, 32000 - 1.
-      expect(calcularTicket(d(28999), { ...ctx, portaTagGratis: true }).totalCentavos).toBe(1);
-      expect(codigo(() => calcularTicket(d(29000), { ...ctx, portaTagGratis: true }))).toBe('DESCUENTO_EXCEDE');
+      expect(calcularTicket(d(28999), { ...ctx, portaTagGratis: METODOS_CAJA }).totalCentavos).toBe(1);
+      expect(codigo(() => calcularTicket(d(29000), { ...ctx, portaTagGratis: METODOS_CAJA }))).toBe('DESCUENTO_EXCEDE');
       expect(calcularTicket(d(29000), ctx).totalCentavos).toBe(3000);
     });
 
     it('solo el porta TAG gratis: total en cero, TOTAL_NO_POSITIVO', () => {
-      expect(codigo(() => calcularTicket(base({ extras: [{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }] }), { ...ctx, portaTagGratis: true }))).toBe('TOTAL_NO_POSITIVO');
+      expect(codigo(() => calcularTicket(base({ extras: [{ tipo: 'porta_tag', cantidad: 1, deTagNuevo: true }] }), { ...ctx, portaTagGratis: METODOS_CAJA }))).toBe('TOTAL_NO_POSITIVO');
     });
   });
 });

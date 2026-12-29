@@ -582,7 +582,7 @@ export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
   }
 
   const mz = elegirMezcla(e.mezcla);
-  // Spec 024: la promo aplica igual con efectivo, transferencia y tarjeta; la cuota de la anualidad ya no depende de la mezcla.
+  // Spec 024: la cuota de la anualidad en caja la resuelve quien llama (con efectivo); no depende de la mezcla.
   // Spec 025: en línea la anualidad nunca lleva la promo; la parte de las anualidades que se paga así cobra los 12 meses.
   const amc = e.anualidadMesesCobrados;
   const pAnual = e.anualidades.total > 0 ? e.anualidades.enLinea / e.anualidades.total : 0;

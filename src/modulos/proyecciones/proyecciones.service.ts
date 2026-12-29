@@ -16,7 +16,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, ProyeccionHistorial, Tarifa, Usuario } from '../../db/entidades';
 import { pagosPorPeriodo } from '../importacion/historial-pagos';
-import { mesRegaloVigente } from '../promos/promos.service';
+import { metodosMesRegalo } from '../promos/promos.service';
 import { slug } from '../reportes/reportes.service';
 import { conteosNormalizados, filasDeCorrida } from './corrida';
 import { type CorridaGuardada, type FilaGuardada, proyeccionImprimible } from './pdf/proyeccion-imprimible';
@@ -125,8 +125,9 @@ export class ProyeccionesService {
     const tickets = await ticketsIngreso(this.m, p.id, tz, inicio, fin);
     const mezcla = await mezclaMetodos(this.m, p.id, tz, fecha);
     // Spec 024 (Q5): en caja la anualidad vale 11 o 12 según la promo a la fecha de la corrida; la parte que se paga en línea cobra 12
-    // (spec 025, modelo 3). Por casa no hay anualidad: p queda en 0.
-    const anualidadMesesCobrados = mesesCobradosAnualidad('efectivo', await mesRegaloVigente(this.m, p.id, fecha));
+    // (spec 025, modelo 3). Por casa no hay anualidad: p queda en 0. La promo puede no aceptar todos los métodos de caja (por omisión
+    // la tarjeta no): la proyección toma el efectivo como el método de caja (aproximación; no separa la parte que se paga con tarjeta).
+    const anualidadMesesCobrados = mesesCobradosAnualidad('efectivo', await metodosMesRegalo(this.m, p.id, fecha));
     const anualidades = modalidad === 'por_tag'
       ? await anualidadesPorMetodo(this.m, p.id, tz, inicioPeriodo(sumarMeses(mes, 1 - PERIODOS_ANUAL_EN_LINEA), dia), fin)
       : { enLinea: 0, total: 0 };

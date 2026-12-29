@@ -164,6 +164,18 @@ export class ConfiguracionDto {
    * una configuración vieja. La decide la API: el cobro nunca confía en lo que mande el cliente.
    */
   portaTagGratis!: boolean;
+  /**
+   * Métodos de pago con los que aplica hoy el porta TAG gratis (los que marcó el administrador en `GET /promos`); vacío si
+   * `portaTagGratis` es falso. La caja lo cruza con el método elegido; la vista previa trae el valor ya cruzado.
+   */
+  @ApiProperty({ enum: METODOS_CAJA, isArray: true })
+  portaTagGratisMetodos!: MetodoPago[];
+  /**
+   * Spec 024: métodos de pago con los que aplica hoy el mes de regalo de la anualidad (los que marcó el administrador en `GET /promos`);
+   * vacío si la promo está apagada o fuera de fechas. La caja lo cruza con el método elegido; la vista previa trae el total ya cruzado.
+   */
+  @ApiProperty({ enum: METODOS_CAJA, isArray: true })
+  mesRegaloMetodos!: MetodoPago[];
   /** Spec 021: recordatorios de pago por WhatsApp encendidos en la privada (apagados por omisión). */
   recordatoriosActivos!: boolean;
   /** Hora local (6 a 20) de la corrida diaria; 9 por omisión. */

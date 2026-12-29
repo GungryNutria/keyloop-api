@@ -14,8 +14,8 @@ import {
 } from './meses';
 import { verificarMetodoActivo } from './metodos-pago';
 import { precioMensual, rangoVigenciaEscolar, Tarifa } from './precios';
-import { MESES_ANUALIDAD, mesesCobradosAnualidad } from './promos';
-import type { EstadoAdmin, EstadoCobranza, Metodo, TipoTitular } from './tipos';
+import { aplicaConMetodo, MESES_ANUALIDAD, mesesCobradosAnualidad } from './promos';
+import type { EstadoAdmin, EstadoCobranza, Metodo, MetodoCaja, TipoTitular } from './tipos';
 
 export interface TagCobro {
   tagId: string;
@@ -106,10 +106,13 @@ export interface ContextoCobro {
   diaInicio: number;
   /** `privadas.dias_para_pagar` (spec 017): el corte a SUSPENDER es el día D + N. */
   diasParaPagar: number;
-  /** Spec 024: la promo del mes de regalo de la privada aplica en `hoy` (`promoVigente`). */
-  mesRegalo: boolean;
-  /** Spec 033: la promo del porta TAG gratis de la privada aplica en `hoy` (`promoVigente`); decide la API, nunca el cliente. */
-  portaTagGratis: boolean;
+  /**
+   * Spec 024: métodos de pago con los que la promo del mes de regalo de la privada aplica en `hoy` (`metodosVigentes`); vacío si está
+   * apagada o fuera de fechas. Aplica solo si el método del ticket está aquí.
+   */
+  mesRegalo: readonly MetodoCaja[];
+  /** Spec 033: lo mismo con la promo del porta TAG gratis; decide la API, nunca el cliente. */
+  portaTagGratis: readonly MetodoCaja[];
 }
 
 export interface RenglonCalculado {
@@ -266,8 +269,8 @@ function cobrarAnual(
     verificarConsecutivo(encadenada ?? r.tag.pagadoHasta, r.desde, { tagId: r.tag.tagId });
     desde = normalizarMes(r.desde);
   }
-  // Spec 024: la anualidad cobra 12; con la promo del mes de regalo vigente, 11 en la caja (efectivo, transferencia y tarjeta). El
-  // pago en línea nunca la lleva (sustituye a REQ-50, que dejaba sin el mes de regalo a la tarjeta).
+  // Spec 024: la anualidad cobra 12; con la promo del mes de regalo vigente, 11 si acepta el método del ticket (por omisión efectivo y
+  // transferencia; la tarjeta no, decisión del Chief 2026-12-29). El pago en línea nunca la lleva.
   const cobrados = mesesCobradosAnualidad(borrador.metodo, ctx.mesRegalo);
   return {
     tipo: 'anual',
@@ -433,7 +436,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
     }
   }
   const lineasExtra: RenglonCalculado[] = extras.flatMap((e) => (e.tipo === 'porta_tag' ? [] : [lineaExtra(e, e.sinCobro && borrador.entrega ? 0 : precioExtra(tarifa, e.tipo), e.cantidad)]));
-  lineasExtra.push(...lineasPortaTag(extras, tarifa.portaTag, ctx.portaTagGratis));
+  lineasExtra.push(...lineasPortaTag(extras, tarifa.portaTag, aplicaConMetodo(ctx.portaTagGratis, borrador.metodo)));
 
   const ajuste = borrador.ajuste?.centavos ?? 0;
   if (ajuste < 0) throw new ErrorNegocio('AJUSTE_NEGATIVO', 'Las rebajas se hacen con un descuento, no con un ajuste negativo.');
