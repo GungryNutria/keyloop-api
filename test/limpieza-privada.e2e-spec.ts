@@ -14,7 +14,7 @@ if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten la
 const BORRA = [
   'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
   'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_caja', 'gastos',
-  'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'titulares', 'unidades', 'importaciones',
+  'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'altas_en_espera', 'titulares', 'unidades', 'importaciones',
 ];
 const CONSERVA = ['calles', 'tarifas', 'ciclos_escolares', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
 const V = '/api/v1';
@@ -44,6 +44,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
         VALUES (e, p, 'residente', 'Titular Viejo', 'titular viejo', uni, 'propietario', '8710000088', imp) RETURNING id INTO tit;
       INSERT INTO vehiculos (empresa_id, privada_id, titular_id, marca_modelo) VALUES (e, p, tit, 'Auto Viejo') RETURNING id INTO veh;
       INSERT INTO enlaces_firma (empresa_id, privada_id, titular_id, creado_por, token_sha256, expira_en) VALUES (e, p, tit, caja, md5(p::text) || md5('x'), now() + interval '30 minutes');
+      INSERT INTO altas_en_espera (id, empresa_id, privada_id, creado_por, tipo, nombre, unidad_id, expira_en, titular_id, ligada_en) VALUES (gen_random_uuid(), e, p, caja, 'residente', 'Titular Viejo', uni, now() + interval '24 hours', tit, now());
       INSERT INTO datos_fiscales (empresa_id, privada_id, titular_id, rfc, razon_social, regimen, cp, uso_cfdi) VALUES (e, p, tit, 'XAXX010101000', 'Demo', '601', '27000', 'G03');
       INSERT INTO marbetes (empresa_id, privada_id, folio, categoria, estado, vehiculo_id) VALUES (e, p, '900', 'escolar', 'asignado', veh) RETURNING id INTO mar;
       INSERT INTO marbete_asignaciones (empresa_id, privada_id, marbete_id, vehiculo_id) VALUES (e, p, mar, veh);

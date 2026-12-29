@@ -280,6 +280,12 @@ describe('cargarConfig', () => {
     expect(cargarConfig({ ...base, ...s3 }).confiarProxies).toBe(0); // fuera de producción no hace falta
   });
 
+  it('050: exigir los documentos del alta sin `documentosAlta` está apagado por omisión; solo acepta true o false', () => {
+    expect(cargarConfig(base).documentosAltaExigir).toBe(false);
+    expect(cargarConfig({ ...base, DOCUMENTOS_ALTA_EXIGIR: 'true' }).documentosAltaExigir).toBe(true);
+    expect(() => cargarConfig({ ...base, DOCUMENTOS_ALTA_EXIGIR: 'si' } as never)).toThrow(/DOCUMENTOS_ALTA_EXIGIR/);
+  });
+
   it('045: documentos con las cuatro variables o apagado; a medias no arranca y `memoria` nunca en producción', () => {
     const s3 = { DOCUMENTOS_S3_ENDPOINT: 'https://almacen.test', DOCUMENTOS_S3_BUCKET: 'documentos-prueba', DOCUMENTOS_S3_LLAVE_ID: 'id-ficticio', DOCUMENTOS_S3_LLAVE_SECRETA: 'no-es-real' };
     expect(cargarConfig(base).documentos).toBeNull();

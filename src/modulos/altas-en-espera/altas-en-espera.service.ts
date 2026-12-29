@@ -1,0 +1,205 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { DataSource, In } from 'typeorm';
+import { ErrorApi } from '../../comun/error-api';
+import type { Config } from '../../comun/config';
+import type { SesionActual } from '../../comun/sesion';
+import { archivosAceptados, archivosFaltantes, archivosRequeridos, type ClaseDocumento, type ClaseRequerida } from '../../core/documentos';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { CONFIG } from '../../db/db.module';
+import { AltaEnEspera, DocumentoTitular, Unidad, Usuario } from '../../db/entidades';
+import { tramosDe } from '../../db/tramo';
+import { BitacoraService } from '../bitacora/bitacora.service';
+import type { SubirDocumentoDto } from '../documentos/documentos.dto';
+import { archivoRecibido, GuardadoDocumentos } from '../documentos/guardado';
+import { aReemplazar, descripcionDe } from '../documentos/reglas';
+import type { Recibidos } from '../documentos/recepcion';
+import type { DocumentosAltaDto, PrepararAltaDto } from './altas-en-espera.dto';
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const NO_APLICA = () => new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');
+const VENCIDA = () => new ErrorApi(410, 'ALTA_VENCIDA', 'Esta alta venció sin terminarse y lo que se subió ya no cuenta. Empieza el alta otra vez.');
+const YA_REGISTRADA = (titularId: string) => new ErrorApi(409, 'ALTA_YA_REGISTRADA', 'Esta alta ya se registró.', { detalles: { titularId } });
+const NOMBRES: Record<ClaseRequerida, string> = { ine: 'INE', comprobante_domicilio: 'comprobante de domicilio', contrato_arrendamiento: 'contrato de arrendamiento' };
+
+/** Lo que se sabe de un alta en espera; `horas`: cuánto vive (24 en la caja). */
+export interface DatosAlta {
+  tipo: string;
+  tenencia: string | null;
+  nombre: string | null;
+  unidadId: string | null;
+}
+
+/**
+ * Altas en espera (spec 050): el alta sube sus documentos antes de que exista el titular, colgados de una ancla cuyo id genera la web (`altaId`).
+ * Al confirmar el alta, `ligar` (dentro de la transacción del alta) los pasa al titular nuevo. Pasado `expira_en` nada de esto se ve ni se usa, y la
+ * purga (`PurgaAltasEnEspera`) borra lo que nadie ligó. Orden de candados: titular → ancla FOR UPDATE → sus documentos ORDER BY id.
+ */
+@Injectable()
+export class AltasEnEsperaService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    private readonly bitacora: BitacoraService,
+    @Inject(DataSource) private readonly ds: DataSource,
+    private readonly guardado: GuardadoDocumentos,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  private get m() {
+    return this.contexto.manager();
+  }
+  private get privadaId(): string {
+    return this.contexto.sesion().privadaActivaId as string;
+  }
+
+  /**
+   * Crea la ancla o actualiza sus datos; no alarga su vida. Reutilizable por quien no es la caja (spec 051 la crea el servidor con otra vida).
+   * 404 si la unidad no es de la privada; 409 `ALTA_YA_REGISTRADA`; 410 `ALTA_VENCIDA`.
+   */
+  async preparar(altaId: string, datos: DatosAlta, horas: number): Promise<AltaEnEspera> {
+    const s = this.contexto.sesion();
+    if (datos.unidadId && !(await this.m.existsBy(Unidad, { id: datos.unidadId, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
+    // Un id que ya usa otra privada no choca: no se inserta nada y, como no se ve, es 404.
+    await this.m.query(
+      `INSERT INTO altas_en_espera (id, empresa_id, privada_id, creado_por, tipo, tenencia, nombre, unidad_id, expira_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(hours => $9)) ON CONFLICT (id) DO NOTHING`,
+      [altaId, s.empresaId, this.privadaId, s.usuarioId, datos.tipo, datos.tenencia, datos.nombre, datos.unidadId, horas],
+    );
+    const { a } = await this.vigente(altaId, true);
+    await this.m.update(AltaEnEspera, { id: altaId }, { ...datos, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    return { ...a, ...datos };
+  }
+
+  async prepararEnCaja(altaId: string, d: PrepararAltaDto, horas: number): Promise<DocumentosAltaDto> {
+    this.guardado.almacen();
+    const a = await this.preparar(altaId, { tipo: d.tipo, tenencia: d.tenencia ?? null, nombre: d.nombre?.trim() || null, unidadId: d.unidadId ?? null }, horas);
+    return this.lista(a, false);
+  }
+
+  /** La ancla de la privada, sin ligar; `bloquea`: FOR UPDATE. Vencida es 410, salvo con `aunVencida`. */
+  private async vigente(altaId: string, bloquea: boolean, aunVencida = false): Promise<{ a: AltaEnEspera; vencida: boolean }> {
+    const q = this.m.createQueryBuilder(AltaEnEspera, 'a').addSelect('"a"."expira_en" <= now()', 'vencida').where('a.id = :id AND a.privadaId = :p', { id: altaId, p: this.privadaId });
+    const { entities: [a], raw: [r] } = await (bloquea ? q.setLock('pessimistic_write') : q).getRawAndEntities<{ vencida: boolean }>();
+    if (!a) throw NO_ENCONTRADO();
+    if (a.titularId) throw YA_REGISTRADA(a.titularId);
+    if (r.vencida && !aunVencida) throw VENCIDA();
+    return { a, vencida: r.vencida };
+  }
+
+  /** Lo que se subió en una ancla vencida y nadie ligó: en espera hasta la purga, y después `fallido` con bytes (una subida que falló no tiene). */
+  private async vencidos(altaId: string): Promise<ClaseDocumento[]> {
+    const filas: { clase: ClaseDocumento }[] = await this.m.query(
+      "SELECT DISTINCT clase FROM documentos_titular WHERE privada_id = $1 AND alta_id = $2 AND titular_id IS NULL AND (estado = 'en_espera' OR (estado = 'fallido' AND bytes IS NOT NULL)) ORDER BY clase",
+      [this.privadaId, altaId],
+    );
+    return filas.map((f) => f.clase);
+  }
+
+  // --- lista ---
+
+  /** Con la forma de la lista del titular; las firmas llegan en la F2. Una ancla vencida responde 200 con `vencida` y `vencidos`. Sin el almacén, `habilitado: false` y nada más. */
+  async vista(altaId: string): Promise<DocumentosAltaDto> {
+    if (!this.guardado.habilitado) return { habilitado: false, acepta: [], requeridos: [], faltan: [], documentos: [], firmas: [], firmasPendientes: [], enlaceFirma: null, venceEn: null, vencida: false, vencidos: [] };
+    const { a, vencida } = await this.vigente(altaId, false, true);
+    return this.lista(a, vencida);
+  }
+
+  private async lista(a: AltaEnEspera, vencida: boolean): Promise<DocumentosAltaDto> {
+    const filas = vencida ? [] : await this.m.find(DocumentoTitular, { where: { altaId: a.id, privadaId: this.privadaId, estado: 'en_espera' }, order: { activoEn: 'ASC' } });
+    const personas = filas.length ? await this.m.find(Usuario, { where: { id: In(filas.map((f) => f.creadoPor)) }, select: { id: true, nombre: true } }) : [];
+    return {
+      habilitado: true, acepta: archivosAceptados(a.tipo, a.tenencia), requeridos: archivosRequeridos(a.tipo, a.tenencia), faltan: archivosFaltantes(a.tipo, a.tenencia, filas.map((f) => f.clase)),
+      venceEn: a.expiraEn.toISOString(), vencida, vencidos: vencida ? await this.vencidos(a.id) : [],
+      documentos: filas.map((f) => ({
+        id: f.id, clase: f.clase as ClaseDocumento, descripcion: f.descripcion, origen: f.origen as 'pdf' | 'fotos', paginas: f.paginas, bytes: f.bytes as number, subidoEn: (f.activoEn as Date).toISOString(),
+        subidoPor: { id: f.creadoPor as string, nombre: personas.find((p) => p.id === f.creadoPor)?.nombre ?? '' },
+      })),
+      firmas: [], firmasPendientes: [], enlaceFirma: null,
+    };
+  }
+
+  // --- subir ---
+
+  /** Como en la ficha, pero quien sube reemplaza lo suyo sin `documento.abrir`: el alta todavía no es de nadie. */
+  async subir(s: SesionActual, altaId: string, d: SubirDocumentoDto, recibidos: Recibidos): Promise<DocumentosAltaDto> {
+    this.guardado.almacen();
+    const descripcion = descripcionDe(d);
+    const archivo = archivoRecibido(recibidos);
+    const { origen, paginas, huella } = archivo;
+    const tramo = <T>(fn: () => Promise<T>) => tramosDe(this.ds, this.contexto, s)(fn);
+    await this.guardado.guardar({
+      tramo, empresaId: s.empresaId, privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId, altaId, clase: d.clase, descripcion, origen, paginas, huella,
+      revisar: (bloquea) => this.revisar(altaId, d, huella, bloquea),
+      datos: async () => ({ datos: await archivo.datos(), paginas }),
+      activar: async (anterior, id) => {
+        if (anterior) await this.m.update(DocumentoTitular, { id: anterior.id }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+        await this.bitacora.registrar({
+          entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar', despues: { altaId, clase: d.clase, origen, ...(anterior ? { reemplazaA: anterior.id } : {}) },
+        });
+      },
+    });
+    return tramo(async () => this.lista((await this.vigente(altaId, false)).a, false));
+  }
+
+  /** Antes de recibir el archivo: la ancla es de la privada, sigue en espera y se le piden documentos. */
+  exigirQueReciba(s: SesionActual, altaId: string): Promise<void> {
+    return tramosDe(this.ds, this.contexto, s)(async () => {
+      // Todo tipo acepta al menos el adicional (A4): basta con que la ancla siga viva; la clase se revisa en `revisar`.
+      await this.vigente(altaId, false);
+    });
+  }
+
+  /** Las reglas de una subida, antes de mandar el archivo y otra vez al activarlo con la ancla bloqueada. Devuelve el que se reemplaza. */
+  private async revisar(altaId: string, d: SubirDocumentoDto, huella: string, bloquea: boolean): Promise<DocumentoTitular | null> {
+    const { a } = await this.vigente(altaId, bloquea);
+    if (!archivosAceptados(a.tipo, a.tenencia).includes(d.clase)) throw NO_APLICA();
+    return aReemplazar(await this.m.find(DocumentoTitular, { where: { altaId, privadaId: this.privadaId, clase: d.clase, estado: 'en_espera' }, order: { id: 'ASC' } }), d, huella);
+  }
+
+  /** Quien atiende el alta quita algo que subió en ella (p. ej. un adicional): deja de verse y la purga borra su archivo al vencer. 404 si no está en espera. */
+  async quitar(altaId: string, documentoId: string): Promise<DocumentosAltaDto> {
+    this.guardado.almacen();
+    const s = this.contexto.sesion();
+    const { a } = await this.vigente(altaId, true);
+    const f = await this.m.findOneBy(DocumentoTitular, { id: documentoId, altaId, privadaId: this.privadaId, estado: 'en_espera' });
+    if (!f) throw NO_ENCONTRADO();
+    await this.m.update(DocumentoTitular, { id: f.id }, { estado: 'eliminado', bajaEn: () => 'now()', bajaPor: s.usuarioId, motivoBaja: 'Se quitó en el alta', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.bitacora.registrar({ entidad: 'documento', entidadId: f.id, privadaId: this.privadaId, accion: 'eliminar', antes: { estado: 'en_espera' }, despues: { altaId, clase: f.clase }, motivo: 'Se quitó en el alta' });
+    return this.lista(a, false);
+  }
+
+  // --- ligar ---
+
+  /**
+   * Dentro de la transacción del alta, con el titular recién insertado: con el almacén encendido (D1), exige lo que `archivosRequeridos` pide a un
+   * residente (422 `DOCUMENTOS_REQUERIDOS`, `detalles.faltan`) y pasa al titular los documentos en espera que se le aceptan; lo demás se queda y se
+   * purga. 409 `ALTA_YA_REGISTRADA` si la ancla ya se ligó a otro. Una ancla vencida no aporta nada ni se liga: al residente le faltan todos y el 422
+   * lo dice en `detalles.vencidos`. Sin almacén no hace nada. Con `DOCUMENTOS_ALTA_EXIGIR` apagado (compatibilidad con la web vieja), un alta sin
+   * `documentosAlta` pasa como antes; con ancla se exige y se liga igual.
+   */
+  async ligar(titularId: string, altaId: string | undefined, tipo: string, tenencia: string | null): Promise<void> {
+    if (!this.guardado.habilitado) return;
+    if (!altaId && !this.config.documentosAltaExigir) return;
+    const requeridos = archivosRequeridos(tipo, tenencia);
+    // Sin ancla no hay nada que ligar: solo importa si se exigía algo.
+    const ancla = altaId ? await this.m.createQueryBuilder(AltaEnEspera, 'a').addSelect('"a"."expira_en" <= now()', 'vencida').setLock('pessimistic_write')
+      .where('a.id = :id AND a.privadaId = :p', { id: altaId, p: this.privadaId }).getRawAndEntities<{ vencida: boolean }>() : null;
+    const encontrada = ancla?.entities[0];
+    if (encontrada?.titularId) throw YA_REGISTRADA(encontrada.titularId);
+    const vencida = !!encontrada && !!ancla?.raw[0].vencida;
+    const a = vencida ? undefined : encontrada;
+    const filas = a ? await this.m.createQueryBuilder(DocumentoTitular, 'd').setLock('pessimistic_write')
+      .where("d.altaId = :id AND d.privadaId = :p AND d.estado = 'en_espera'", { id: a.id, p: this.privadaId }).orderBy('d.id').getMany() : [];
+    const faltan = archivosFaltantes(tipo, tenencia, filas.map((f) => f.clase));
+    if (faltan.length > 0) {
+      const vencidos = vencida ? await this.vencidos(encontrada.id) : [];
+      const aviso = vencidos.length > 0 ? ' Lo que se subió venció: empieza el alta otra vez.' : '';
+      throw new ErrorApi(422, 'DOCUMENTOS_REQUERIDOS', `Faltan documentos del titular: ${faltan.map((c) => NOMBRES[c]).join(', ')}.${aviso}`, { detalles: { faltan, requeridos, vencidos } });
+    }
+    if (!a) return;
+    const aceptados: string[] = archivosAceptados(tipo, tenencia);
+    const ligados = filas.filter((f) => aceptados.includes(f.clase)).map((f) => f.id);
+    const s = this.contexto.sesion();
+    if (ligados.length > 0) await this.m.update(DocumentoTitular, { id: In(ligados), estado: 'en_espera' }, { titularId, estado: 'activo', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.m.update(AltaEnEspera, { id: a.id }, { titularId, ligadaEn: () => 'now()', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+  }
+}

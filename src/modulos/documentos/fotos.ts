@@ -1,4 +1,3 @@
-import PDFDocument from 'pdfkit';
 import sharp, { type Sharp } from 'sharp';
 
 /** Fotos de un documento a un solo PDF (spec 045, G2). Todo en memoria: una foto de una identificación nunca toca el disco del servidor. */
@@ -54,8 +53,12 @@ async function convertir(imagen: Sharp): Promise<FotoLista> {
   return { jpeg: data, ancho: info.width, alto: info.height };
 }
 
-/** Una página carta por foto, en el orden en que llegaron, acostada si la foto lo está. */
-export function fotosAPdf(fotos: readonly FotoLista[]): Promise<Buffer> {
+/**
+ * Una página carta por foto, en el orden en que llegaron, acostada si la foto lo está. pdfkit se carga aquí y no al importar el archivo: el alta
+ * (`TitularesService`, spec 050) llega a este módulo y sus pruebas unitarias no pueden cargar pdfkit (fontkit es ESM).
+ */
+export async function fotosAPdf(fotos: readonly FotoLista[]): Promise<Buffer> {
+  const { default: PDFDocument } = await import('pdfkit');
   return new Promise((listo, mal) => {
     const doc = new PDFDocument({ autoFirstPage: false, info: { Title: 'Documento' } });
     const partes: Buffer[] = [];

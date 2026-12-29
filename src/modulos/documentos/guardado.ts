@@ -41,14 +41,18 @@ export interface ArchivoListo {
   paginas: number | null;
 }
 
-export interface PorGuardar<A> {
+/** De quién es: un titular, o un alta en espera (spec 050), que lo deja `en_espera` hasta ligarlo al titular nuevo. */
+export type DestinoDocumento = { titularId: string; altaId?: never } | { altaId: string; titularId?: never };
+
+export type PorGuardar<A> = DestinoDocumento & {
   tramo: Tramo;
   empresaId: string;
   privadaId: string;
   /** Quien lo sube, o quien atiende al que firma. */
   usuarioId: string;
-  titularId: string;
   clase: string;
+  /** Solo en `adicional` (spec 050, A4). */
+  descripcion?: string | null;
   origen: 'pdf' | 'fotos' | 'firma';
   paginas: number | null;
   huella: string;
@@ -58,10 +62,11 @@ export interface PorGuardar<A> {
   datos: (a: A) => Promise<ArchivoListo>;
   /** Lo que se escribe junto con el documento, en la misma transacción. */
   activar: (a: A, documentoId: string, archivo: ArchivoListo) => Promise<void>;
-}
+};
 
 /**
- * El único camino por el que un archivo de un titular llega al almacén (spec 045): al subirlo, al firmar en pantalla y al subir lo firmado en papel.
+ * El único camino por el que un archivo de un titular llega al almacén (spec 045): al subirlo, al firmar en pantalla y al subir lo firmado en papel;
+ * también en el alta, antes de que exista el titular (spec 050): entonces queda `en_espera` en vez de `activo`. La clave del objeto no cambia.
  * Una fila `pendiente` con la clave del objeto; el archivo al almacén, sin transacción; y la fila pasa a `activo` con lo suyo. Si algo falla queda
  * `fallido` y sin objeto; si el proceso muere a la mitad, la fila `pendiente` dice qué objeto quedó suelto (lo limpia G6).
  */
@@ -98,7 +103,7 @@ export class GuardadoDocumentos {
       antes = await d.tramo(async () => {
         const a = await d.revisar(false);
         await this.m.insert(DocumentoTitular, {
-          id, empresaId: d.empresaId, privadaId: d.privadaId, creadoPor: d.usuarioId, titularId: d.titularId, clase: d.clase, estado: 'pendiente', clave, huella: d.huella, origen: d.origen, paginas: d.paginas,
+          id, empresaId: d.empresaId, privadaId: d.privadaId, creadoPor: d.usuarioId, titularId: d.titularId ?? null, altaId: d.altaId ?? null, clase: d.clase, descripcion: d.descripcion ?? null, estado: 'pendiente', clave, huella: d.huella, origen: d.origen, paginas: d.paginas,
         });
         return a;
       });
@@ -112,7 +117,7 @@ export class GuardadoDocumentos {
       await d.tramo(async () => {
         await d.activar(await d.revisar(true), id, archivo);
         // Solo desde `pendiente`: si el borrado programado ya la dio por interrumpida, su archivo no puede quedar vigente.
-        const { affected } = await this.m.update(DocumentoTitular, { id, estado: 'pendiente' }, { estado: 'activo', bytes: archivo.datos.length, paginas: archivo.paginas, activoEn: () => 'now()', actualizadoEn: new Date(), actualizadoPor: d.usuarioId });
+        const { affected } = await this.m.update(DocumentoTitular, { id, estado: 'pendiente' }, { estado: d.altaId ? 'en_espera' : 'activo', bytes: archivo.datos.length, paginas: archivo.paginas, activoEn: () => 'now()', actualizadoEn: new Date(), actualizadoPor: d.usuarioId });
         if (!affected) throw new Error('La subida ya se había dado por interrumpida');
       });
     } catch (e) {
@@ -132,7 +137,8 @@ export class GuardadoDocumentos {
         const r = await this.m.update(DocumentoTitular, { id, estado: 'pendiente' }, { estado: 'fallido', actualizadoEn: new Date() });
         return r.affected ? 'fallido' : (await this.m.findOneBy(DocumentoTitular, { id }))?.estado;
       });
-      if (estado !== 'fallido') return estado === 'activo' ? 'activo' : 'desconocido';
+      // `en_espera` (spec 050) es tan confirmado como `activo`: la subida a un alta en espera sí quedó.
+      if (estado !== 'fallido') return estado === 'activo' || estado === 'en_espera' ? 'activo' : 'desconocido';
     } catch {
       this.log.error('No se pudo descartar una subida: su archivo queda sin borrar');
       return 'desconocido';

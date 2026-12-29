@@ -1,4 +1,4 @@
-import { archivosAceptados, archivosFaltantes, archivosRequeridos, borradoAtrasado, hayAlerta, revisarPdf } from './documentos';
+import { archivosAceptados, archivosFaltantes, archivosRequeridos, borradoAtrasado, descripcionLimpia, hayAlerta, revisarPdf } from './documentos';
 
 describe('archivos del titular (spec 045)', () => {
   it('lo que se pide depende del tipo y de la tenencia', () => {
@@ -8,10 +8,20 @@ describe('archivos del titular (spec 045)', () => {
     for (const tipo of ['proveedor', 'escolar', 'personal_especial', 'visita_programada']) expect([tipo, archivosRequeridos(tipo, 'inquilino')]).toEqual([tipo, []]);
   });
 
-  it('solo se reciben los que pueden hacer falta: el contrato, no de un propietario; de los demás tipos, ninguno', () => {
-    expect(archivosAceptados('residente', 'propietario')).toEqual(['ine', 'comprobante_domicilio']);
-    for (const tenencia of ['inquilino', null]) expect(archivosAceptados('residente', tenencia)).toEqual(['ine', 'comprobante_domicilio', 'contrato_arrendamiento']);
-    expect(archivosAceptados('proveedor', null)).toEqual([]);
+  it('solo se reciben los que pueden hacer falta (el contrato, no de un propietario) y, de cualquiera, adicionales (spec 050, A4)', () => {
+    expect(archivosAceptados('residente', 'propietario')).toEqual(['ine', 'comprobante_domicilio', 'adicional']);
+    for (const tenencia of ['inquilino', null]) expect(archivosAceptados('residente', tenencia)).toEqual(['ine', 'comprobante_domicilio', 'contrato_arrendamiento', 'adicional']);
+    for (const tipo of ['proveedor', 'escolar', 'personal_especial', 'visita_programada']) expect([tipo, archivosAceptados(tipo, null)]).toEqual([tipo, ['adicional']]);
+  });
+
+  it('un adicional nunca hace falta', () => {
+    expect(archivosFaltantes('residente', 'propietario', ['adicional'])).toEqual(['ine', 'comprobante_domicilio']);
+    expect(archivosFaltantes('proveedor', null, [])).toEqual([]);
+  });
+
+  it('la descripción de un adicional queda en una línea, sin caracteres de control; vacía es nula', () => {
+    expect(descripcionLimpia('  Carta\u0000 poder\n\tfirmada ')).toBe('Carta poder firmada');
+    for (const x of ['', '   ', '\n\u0007', null, undefined]) expect(descripcionLimpia(x)).toBeNull();
   });
 
   it('lo que falta es lo pedido menos lo que ya está, en orden', () => {

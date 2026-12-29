@@ -1954,6 +1954,346 @@
         ]
       }
     },
+    "/api/v1/altas-en-espera/{altaId}": {
+      "put": {
+        "operationId": "AltasEnEsperaController_preparar_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepararAltaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosAltaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AltasEnEspera"
+        ]
+      },
+      "get": {
+        "operationId": "AltasEnEsperaController_ver_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosAltaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AltasEnEspera"
+        ]
+      }
+    },
+    "/api/v1/altas-en-espera/{altaId}/documentos": {
+      "post": {
+        "operationId": "AltasEnEsperaController_subir_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SubirDocumentoDto"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "archivo": {
+                        "type": "string",
+                        "format": "binary"
+                      },
+                      "fotos": {
+                        "type": "array",
+                        "maxItems": 20,
+                        "items": {
+                          "type": "string",
+                          "format": "binary"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosAltaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AltasEnEspera"
+        ]
+      }
+    },
+    "/api/v1/altas-en-espera/{altaId}/documentos/{documentoId}": {
+      "delete": {
+        "operationId": "AltasEnEsperaController_quitar_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "documentoId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosAltaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AltasEnEspera"
+        ]
+      }
+    },
+    "/api/v1/titulares/{id}/documentos": {
+      "get": {
+        "operationId": "DocumentosTitularController_listar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosTitularDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DocumentosTitular"
+        ]
+      },
+      "post": {
+        "operationId": "DocumentosTitularController_subir_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SubirDocumentoDto"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "archivo": {
+                        "type": "string",
+                        "format": "binary"
+                      },
+                      "fotos": {
+                        "type": "array",
+                        "maxItems": 20,
+                        "items": {
+                          "type": "string",
+                          "format": "binary"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosTitularDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DocumentosTitular"
+        ]
+      }
+    },
+    "/api/v1/documentos/borrado": {
+      "get": {
+        "operationId": "DocumentosController_estadoBorrado_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoBorradoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Documentos"
+        ]
+      }
+    },
+    "/api/v1/documentos/{id}/archivo": {
+      "get": {
+        "operationId": "DocumentosController_archivo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Documentos"
+        ]
+      }
+    },
+    "/api/v1/documentos/{id}": {
+      "delete": {
+        "operationId": "DocumentosController_eliminar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EliminarDocumentoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosTitularDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Documentos"
+        ]
+      }
+    },
     "/api/v1/cobro/propuesta": {
       "get": {
         "operationId": "CobroController_propuesta_v1",
@@ -5261,179 +5601,6 @@
         ]
       }
     },
-    "/api/v1/titulares/{id}/documentos": {
-      "get": {
-        "operationId": "DocumentosTitularController_listar_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DocumentosTitularDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DocumentosTitular"
-        ]
-      },
-      "post": {
-        "operationId": "DocumentosTitularController_subir_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "allOf": [
-                  {
-                    "$ref": "#/components/schemas/SubirDocumentoDto"
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "archivo": {
-                        "type": "string",
-                        "format": "binary"
-                      },
-                      "fotos": {
-                        "type": "array",
-                        "maxItems": 20,
-                        "items": {
-                          "type": "string",
-                          "format": "binary"
-                        }
-                      }
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DocumentosTitularDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DocumentosTitular"
-        ]
-      }
-    },
-    "/api/v1/documentos/borrado": {
-      "get": {
-        "operationId": "DocumentosController_estadoBorrado_v1",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EstadoBorradoDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Documentos"
-        ]
-      }
-    },
-    "/api/v1/documentos/{id}/archivo": {
-      "get": {
-        "operationId": "DocumentosController_archivo_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Documentos"
-        ]
-      }
-    },
-    "/api/v1/documentos/{id}": {
-      "delete": {
-        "operationId": "DocumentosController_eliminar_v1",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EliminarDocumentoDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DocumentosTitularDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Documentos"
-        ]
-      }
-    },
     "/api/v1/titulares/{id}/firmas/{clase}/texto": {
       "get": {
         "operationId": "FirmasController_texto_v1",
@@ -8429,6 +8596,523 @@
           "motivo"
         ]
       },
+      "PrepararAltaDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "propietario",
+              "inquilino"
+            ]
+          },
+          "nombre": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "unidadId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "tipo"
+        ]
+      },
+      "PersonaDocumentoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "DocumentoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clase": {
+            "type": "string",
+            "enum": [
+              "ine",
+              "comprobante_domicilio",
+              "contrato_arrendamiento",
+              "adicional"
+            ]
+          },
+          "descripcion": {
+            "type": "string",
+            "nullable": true
+          },
+          "origen": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "fotos"
+            ]
+          },
+          "paginas": {
+            "type": "number",
+            "nullable": true
+          },
+          "bytes": {
+            "type": "number"
+          },
+          "subidoEn": {
+            "type": "string"
+          },
+          "subidoPor": {
+            "$ref": "#/components/schemas/PersonaDocumentoDto"
+          }
+        },
+        "required": [
+          "id",
+          "clase",
+          "descripcion",
+          "origen",
+          "paginas",
+          "bytes",
+          "subidoEn",
+          "subidoPor"
+        ]
+      },
+      "FirmaTitularDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "documentoId": {
+            "type": "string"
+          },
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "tipoPersona": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "firmadoEn": {
+            "type": "string"
+          },
+          "medio": {
+            "type": "string",
+            "enum": [
+              "celular",
+              "caja",
+              "papel"
+            ]
+          },
+          "paginas": {
+            "type": "number",
+            "nullable": true
+          },
+          "atendio": {
+            "$ref": "#/components/schemas/PersonaDocumentoDto"
+          },
+          "alCorriente": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "documentoId",
+          "clase",
+          "titulo",
+          "tipoPersona",
+          "version",
+          "firmadoEn",
+          "medio",
+          "paginas",
+          "atendio",
+          "alCorriente"
+        ]
+      },
+      "ImpresionFirmaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "en": {
+            "type": "string"
+          },
+          "por": {
+            "$ref": "#/components/schemas/PersonaDocumentoDto"
+          },
+          "vale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "en",
+          "por",
+          "vale"
+        ]
+      },
+      "FirmaPendienteDto": {
+        "type": "object",
+        "properties": {
+          "faltanDatos": {
+            "type": "array",
+            "deprecated": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "fraccionamientoNombre"
+              ]
+            }
+          },
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "borrador": {
+            "type": "boolean"
+          },
+          "volverAFirmar": {
+            "type": "boolean"
+          },
+          "impreso": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ImpresionFirmaDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "faltanDatos",
+          "clase",
+          "titulo",
+          "version",
+          "borrador",
+          "volverAFirmar",
+          "impreso"
+        ]
+      },
+      "EnlaceFirmaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "abiertoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "por": {
+            "$ref": "#/components/schemas/PersonaDocumentoDto"
+          }
+        },
+        "required": [
+          "id",
+          "venceEn",
+          "abiertoEn",
+          "por"
+        ]
+      },
+      "DocumentosAltaDto": {
+        "type": "object",
+        "properties": {
+          "venceEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "vencida": {
+            "type": "boolean"
+          },
+          "vencidos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento",
+                "adicional"
+              ]
+            }
+          },
+          "habilitado": {
+            "type": "boolean"
+          },
+          "acepta": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento",
+                "adicional"
+              ]
+            }
+          },
+          "requeridos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento"
+              ]
+            }
+          },
+          "faltan": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento"
+              ]
+            }
+          },
+          "documentos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentoDto"
+            }
+          },
+          "firmas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirmaTitularDto"
+            }
+          },
+          "firmasPendientes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirmaPendienteDto"
+            }
+          },
+          "enlaceFirma": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnlaceFirmaDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "venceEn",
+          "vencida",
+          "vencidos",
+          "habilitado",
+          "acepta",
+          "requeridos",
+          "faltan",
+          "documentos",
+          "firmas",
+          "firmasPendientes",
+          "enlaceFirma"
+        ]
+      },
+      "SubirDocumentoDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "enum": [
+              "ine",
+              "comprobante_domicilio",
+              "contrato_arrendamiento",
+              "adicional"
+            ],
+            "type": "string"
+          },
+          "reemplaza": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "descripcion": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "clase"
+        ]
+      },
+      "DocumentosTitularDto": {
+        "type": "object",
+        "properties": {
+          "habilitado": {
+            "type": "boolean"
+          },
+          "acepta": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento",
+                "adicional"
+              ]
+            }
+          },
+          "requeridos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento"
+              ]
+            }
+          },
+          "faltan": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento"
+              ]
+            }
+          },
+          "documentos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentoDto"
+            }
+          },
+          "firmas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirmaTitularDto"
+            }
+          },
+          "firmasPendientes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirmaPendienteDto"
+            }
+          },
+          "enlaceFirma": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EnlaceFirmaDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "habilitado",
+          "acepta",
+          "requeridos",
+          "faltan",
+          "documentos",
+          "firmas",
+          "firmasPendientes",
+          "enlaceFirma"
+        ]
+      },
+      "EstadoBorradoDto": {
+        "type": "object",
+        "properties": {
+          "habilitado": {
+            "type": "boolean"
+          },
+          "ultimaCorridaEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "borrados": {
+            "type": "number"
+          },
+          "fallidos": {
+            "type": "number"
+          },
+          "vencidos": {
+            "type": "number"
+          },
+          "alerta": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "habilitado",
+          "ultimaCorridaEn",
+          "borrados",
+          "fallidos",
+          "vencidos",
+          "alerta"
+        ]
+      },
+      "EliminarDocumentoDto": {
+        "type": "object",
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
       "ReanudaDto": {
         "type": "object",
         "properties": {
@@ -8895,6 +9579,10 @@
             "items": {
               "$ref": "#/components/schemas/TagNuevoDto"
             }
+          },
+          "documentosAlta": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -13028,8 +13716,8 @@
           "tenencia": {
             "nullable": true,
             "enum": [
-              "propietario",
-              "inquilino"
+              "inquilino",
+              "propietario"
             ],
             "type": "string"
           },
@@ -17585,374 +18273,6 @@
         ]
       },
       "RechazarFacturaDto": {
-        "type": "object",
-        "properties": {
-          "motivo": {
-            "type": "string",
-            "maxLength": 300
-          }
-        }
-      },
-      "PersonaDocumentoDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "nombre": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "nombre"
-        ]
-      },
-      "DocumentoDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "clase": {
-            "type": "string",
-            "enum": [
-              "ine",
-              "comprobante_domicilio",
-              "contrato_arrendamiento"
-            ]
-          },
-          "origen": {
-            "type": "string",
-            "enum": [
-              "pdf",
-              "fotos"
-            ]
-          },
-          "paginas": {
-            "type": "number",
-            "nullable": true
-          },
-          "bytes": {
-            "type": "number"
-          },
-          "subidoEn": {
-            "type": "string"
-          },
-          "subidoPor": {
-            "$ref": "#/components/schemas/PersonaDocumentoDto"
-          }
-        },
-        "required": [
-          "id",
-          "clase",
-          "origen",
-          "paginas",
-          "bytes",
-          "subidoEn",
-          "subidoPor"
-        ]
-      },
-      "FirmaTitularDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "documentoId": {
-            "type": "string"
-          },
-          "clase": {
-            "type": "string",
-            "enum": [
-              "aviso_privacidad",
-              "reglamento"
-            ]
-          },
-          "titulo": {
-            "type": "string"
-          },
-          "tipoPersona": {
-            "type": "string",
-            "enum": [
-              "residente",
-              "proveedor",
-              "escolar"
-            ]
-          },
-          "version": {
-            "type": "string"
-          },
-          "firmadoEn": {
-            "type": "string"
-          },
-          "medio": {
-            "type": "string",
-            "enum": [
-              "celular",
-              "caja",
-              "papel"
-            ]
-          },
-          "paginas": {
-            "type": "number",
-            "nullable": true
-          },
-          "atendio": {
-            "$ref": "#/components/schemas/PersonaDocumentoDto"
-          },
-          "alCorriente": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "documentoId",
-          "clase",
-          "titulo",
-          "tipoPersona",
-          "version",
-          "firmadoEn",
-          "medio",
-          "paginas",
-          "atendio",
-          "alCorriente"
-        ]
-      },
-      "ImpresionFirmaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
-          },
-          "en": {
-            "type": "string"
-          },
-          "por": {
-            "$ref": "#/components/schemas/PersonaDocumentoDto"
-          },
-          "vale": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "version",
-          "en",
-          "por",
-          "vale"
-        ]
-      },
-      "FirmaPendienteDto": {
-        "type": "object",
-        "properties": {
-          "faltanDatos": {
-            "type": "array",
-            "deprecated": true,
-            "items": {
-              "type": "string",
-              "enum": [
-                "fraccionamientoNombre"
-              ]
-            }
-          },
-          "clase": {
-            "type": "string",
-            "enum": [
-              "aviso_privacidad",
-              "reglamento"
-            ]
-          },
-          "titulo": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
-          },
-          "borrador": {
-            "type": "boolean"
-          },
-          "volverAFirmar": {
-            "type": "boolean"
-          },
-          "impreso": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ImpresionFirmaDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "faltanDatos",
-          "clase",
-          "titulo",
-          "version",
-          "borrador",
-          "volverAFirmar",
-          "impreso"
-        ]
-      },
-      "EnlaceFirmaDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "venceEn": {
-            "type": "string"
-          },
-          "abiertoEn": {
-            "type": "string",
-            "nullable": true
-          },
-          "por": {
-            "$ref": "#/components/schemas/PersonaDocumentoDto"
-          }
-        },
-        "required": [
-          "id",
-          "venceEn",
-          "abiertoEn",
-          "por"
-        ]
-      },
-      "DocumentosTitularDto": {
-        "type": "object",
-        "properties": {
-          "habilitado": {
-            "type": "boolean"
-          },
-          "acepta": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "ine",
-                "comprobante_domicilio",
-                "contrato_arrendamiento"
-              ]
-            }
-          },
-          "requeridos": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "ine",
-                "comprobante_domicilio",
-                "contrato_arrendamiento"
-              ]
-            }
-          },
-          "faltan": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "ine",
-                "comprobante_domicilio",
-                "contrato_arrendamiento"
-              ]
-            }
-          },
-          "documentos": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DocumentoDto"
-            }
-          },
-          "firmas": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FirmaTitularDto"
-            }
-          },
-          "firmasPendientes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FirmaPendienteDto"
-            }
-          },
-          "enlaceFirma": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/EnlaceFirmaDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "habilitado",
-          "acepta",
-          "requeridos",
-          "faltan",
-          "documentos",
-          "firmas",
-          "firmasPendientes",
-          "enlaceFirma"
-        ]
-      },
-      "SubirDocumentoDto": {
-        "type": "object",
-        "properties": {
-          "clase": {
-            "type": "string",
-            "enum": [
-              "ine",
-              "comprobante_domicilio",
-              "contrato_arrendamiento"
-            ]
-          },
-          "reemplaza": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "clase"
-        ]
-      },
-      "EstadoBorradoDto": {
-        "type": "object",
-        "properties": {
-          "habilitado": {
-            "type": "boolean"
-          },
-          "ultimaCorridaEn": {
-            "type": "string",
-            "nullable": true
-          },
-          "borrados": {
-            "type": "number"
-          },
-          "fallidos": {
-            "type": "number"
-          },
-          "vencidos": {
-            "type": "number"
-          },
-          "alerta": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "habilitado",
-          "ultimaCorridaEn",
-          "borrados",
-          "fallidos",
-          "vencidos",
-          "alerta"
-        ]
-      },
-      "EliminarDocumentoDto": {
         "type": "object",
         "properties": {
           "motivo": {

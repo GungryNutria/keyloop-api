@@ -42,7 +42,7 @@ const pesos = (x: unknown): string => {
   return `$${Math.floor(c / 100).toLocaleString('en-US')}.${String(c % 100).padStart(2, '0')}`;
 };
 
-const CLASES: Record<string, string> = { ine: 'INE', comprobante_domicilio: 'comprobante de domicilio', contrato_arrendamiento: 'contrato de arrendamiento', aviso_privacidad: 'aviso de privacidad firmado', reglamento: 'reglamento firmado' };
+const CLASES: Record<string, string> = { ine: 'INE', comprobante_domicilio: 'comprobante de domicilio', contrato_arrendamiento: 'contrato de arrendamiento', adicional: 'archivo adicional', aviso_privacidad: 'aviso de privacidad firmado', reglamento: 'reglamento firmado' };
 const POR_FIRMAR: Record<string, string> = { aviso_privacidad: 'aviso de privacidad', reglamento: 'reglamento' };
 const clase = (d: Record<string, unknown>): string => (CLASES[texto(d.clase)] ? `: ${CLASES[texto(d.clase)]}` : '');
 const FORMA_DEVOLUCION: Record<string, string> = { efectivo: 'en efectivo', transferencia: 'por transferencia' };
