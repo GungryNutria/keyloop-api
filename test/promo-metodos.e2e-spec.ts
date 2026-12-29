@@ -73,6 +73,18 @@ describe('métodos de pago por promo', () => {
     expect((await guardar('mes_regalo', { activa: true, metodos: ['transferencia', 'efectivo'] })).body.metodos).toEqual(['efectivo', 'transferencia']);
   });
 
+  it('la cajera ve en GET /configuracion los métodos del mes de regalo de hoy y cambian al editar la promo', async () => {
+    const ve = async () => (await caja().get(`${V}/configuracion`)).body.mesRegaloMetodos;
+    expect(await ve()).toEqual(['efectivo', 'transferencia']);
+    await guardar('mes_regalo', { activa: true, metodos: ['tarjeta', 'efectivo'] });
+    expect(await ve()).toEqual(['efectivo', 'tarjeta']);
+    await guardar('mes_regalo', { activa: false });
+    expect(await ve()).toEqual([]);
+    // Vuelve a la decisión de hoy para lo que sigue.
+    expect((await guardar('mes_regalo', { activa: true, metodos: ['efectivo', 'transferencia'] })).body.metodos).toEqual(['efectivo', 'transferencia']);
+    expect(await ve()).toEqual(['efectivo', 'transferencia']);
+  });
+
   it('validación: sin métodos, con en_linea, con uno desconocido o repetido es 400 en metodos y no escribe', async () => {
     const cuantas = (await bitacora()).length;
     for (const metodos of [[], ['en_linea'], ['cheque'], ['efectivo', 'efectivo'], 'efectivo']) {
