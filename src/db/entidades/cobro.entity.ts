@@ -118,10 +118,17 @@ export class Ticket extends Operativa {
 
   /**
    * Spec 043: un anulado cuyo cobro sigue contando en su día (la devolución sale aparte, el día en que se entrega). Falso en los anulados de
-   * antes y en los pagos en línea, que se cuentan como si no se hubieran cobrado.
+   * antes y en los pagos en línea, que se cuentan como si no se hubieran cobrado; spec 052: un pago en línea anulado sin autorización sí lo conserva.
    */
   @Column({ type: 'boolean', default: false })
   conservaCobro!: boolean;
+
+  /**
+   * Spec 052: se anuló con «Anular y cobrar de nuevo», sin solicitud ni autorización (`anulado_autorizo_por` nulo); su sustituto se cobró en la
+   * misma operación. Sale en la sección «Anulados y cobrados de nuevo sin autorización» del corte y del reporte.
+   */
+  @Column({ type: 'boolean', default: false })
+  anulacionSinAutorizacion!: boolean;
 
   @Column('text')
   idempotencyKey!: string;

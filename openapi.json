@@ -2326,6 +2326,15 @@
                 "true"
               ]
             }
+          },
+          {
+            "name": "anulaTicketId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5287,6 +5296,15 @@
           },
           {
             "name": "sustituyeTicketId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "anulaTicketId",
             "required": false,
             "in": "query",
             "schema": {
@@ -9257,6 +9275,50 @@
           "motivo"
         ]
       },
+      "TagReutilizableDto": {
+        "type": "object",
+        "properties": {
+          "tagId": {
+            "type": "string"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "origen": {
+            "type": "string",
+            "enum": [
+              "reposicion",
+              "nuevo"
+            ]
+          },
+          "vehiculoId": {
+            "type": "string",
+            "nullable": true
+          },
+          "repone": {
+            "type": "object",
+            "properties": {
+              "tagId": {
+                "type": "string"
+              },
+              "numero": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tagId",
+              "numero"
+            ]
+          }
+        },
+        "required": [
+          "tagId",
+          "numero",
+          "origen",
+          "vehiculoId",
+          "repone"
+        ]
+      },
       "VehiculoCubiertoDto": {
         "type": "object",
         "properties": {
@@ -9418,6 +9480,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AvisoPropuestaDto"
+            }
+          },
+          "tagsReutilizables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagReutilizableDto"
             }
           },
           "cuotaCasa": {
@@ -9810,6 +9878,14 @@
               "efectivo",
               "transferencia"
             ]
+          },
+          "anulaTicketId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "motivoAnulacion": {
+            "type": "string",
+            "maxLength": 300
           }
         },
         "required": [
@@ -10198,6 +10274,14 @@
               "transferencia"
             ],
             "type": "string"
+          },
+          "anulaTicketId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "motivoAnulacion": {
+            "type": "string",
+            "maxLength": 300
           },
           "totalEsperadoCentavos": {
             "type": "number",
@@ -10766,50 +10850,6 @@
           "en"
         ]
       },
-      "TagReutilizableDto": {
-        "type": "object",
-        "properties": {
-          "tagId": {
-            "type": "string"
-          },
-          "numero": {
-            "type": "string"
-          },
-          "origen": {
-            "type": "string",
-            "enum": [
-              "reposicion",
-              "nuevo"
-            ]
-          },
-          "vehiculoId": {
-            "type": "string",
-            "nullable": true
-          },
-          "repone": {
-            "type": "object",
-            "properties": {
-              "tagId": {
-                "type": "string"
-              },
-              "numero": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "tagId",
-              "numero"
-            ]
-          }
-        },
-        "required": [
-          "tagId",
-          "numero",
-          "origen",
-          "vehiculoId",
-          "repone"
-        ]
-      },
       "TicketDetalleDto": {
         "type": "object",
         "properties": {
@@ -10979,6 +11019,9 @@
               "nombre"
             ]
           },
+          "anulacionSinAutorizacion": {
+            "type": "boolean"
+          },
           "sustituyeA": {
             "nullable": true,
             "type": "object",
@@ -11097,6 +11140,7 @@
           "anuladoMotivo",
           "anuladoPor",
           "anuladoAutorizoPor",
+          "anulacionSinAutorizacion",
           "sustituyeA",
           "sustituidoPor",
           "devolucion",
@@ -14291,6 +14335,170 @@
           "folioNuevo"
         ]
       },
+      "TicketAnuladoSinAutorizacionDto": {
+        "type": "object",
+        "properties": {
+          "ticketId": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "dia": {
+            "type": "string"
+          },
+          "totalCentavos": {
+            "type": "number"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "tarjeta",
+              "efectivo",
+              "transferencia",
+              "en_linea"
+            ]
+          }
+        },
+        "required": [
+          "ticketId",
+          "folio",
+          "dia",
+          "totalCentavos",
+          "metodo"
+        ]
+      },
+      "TicketNuevoSinAutorizacionDto": {
+        "type": "object",
+        "properties": {
+          "ticketId": {
+            "type": "string"
+          },
+          "folio": {
+            "type": "number"
+          },
+          "totalCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ticketId",
+          "folio",
+          "totalCentavos"
+        ]
+      },
+      "AnuladoSinAutorizacionDto": {
+        "type": "object",
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "usuario": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "motivo": {
+            "type": "string"
+          },
+          "anulado": {
+            "$ref": "#/components/schemas/TicketAnuladoSinAutorizacionDto"
+          },
+          "nuevo": {
+            "$ref": "#/components/schemas/TicketNuevoSinAutorizacionDto"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "diferenciaMetodo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "tarjeta",
+              "efectivo",
+              "transferencia"
+            ]
+          }
+        },
+        "required": [
+          "en",
+          "hora",
+          "usuario",
+          "motivo",
+          "anulado",
+          "nuevo",
+          "diferenciaCentavos",
+          "diferenciaMetodo"
+        ]
+      },
+      "TotalUsuarioSinAutorizacionDto": {
+        "type": "object",
+        "properties": {
+          "usuario": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "veces": {
+            "type": "number"
+          },
+          "devueltoCentavos": {
+            "type": "number"
+          },
+          "cobradoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "usuario",
+          "veces",
+          "devueltoCentavos",
+          "cobradoCentavos"
+        ]
+      },
+      "SumaSinAutorizacionDto": {
+        "type": "object",
+        "properties": {
+          "veces": {
+            "type": "number"
+          },
+          "devueltoCentavos": {
+            "type": "number"
+          },
+          "cobradoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "veces",
+          "devueltoCentavos",
+          "cobradoCentavos"
+        ]
+      },
+      "AnuladosSinAutorizacionDto": {
+        "type": "object",
+        "properties": {
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnuladoSinAutorizacionDto"
+            }
+          },
+          "porUsuario": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TotalUsuarioSinAutorizacionDto"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/SumaSinAutorizacionDto"
+          }
+        },
+        "required": [
+          "filas",
+          "porUsuario",
+          "total"
+        ]
+      },
       "AjusteAplicadoDto": {
         "type": "object",
         "properties": {
@@ -14510,6 +14718,9 @@
               "$ref": "#/components/schemas/DineroRetenidoDto"
             }
           },
+          "anuladosSinAutorizacion": {
+            "$ref": "#/components/schemas/AnuladosSinAutorizacionDto"
+          },
           "gastosRegistrados": {
             "type": "number"
           },
@@ -14573,6 +14784,7 @@
           "ticketsEfectivo",
           "ticketsConSaldo",
           "dineroRetenido",
+          "anuladosSinAutorizacion",
           "gastosRegistrados",
           "gastosCancelados",
           "cierre",
@@ -15444,6 +15656,9 @@
               "$ref": "#/components/schemas/DineroRetenidoDto"
             }
           },
+          "anuladosSinAutorizacion": {
+            "$ref": "#/components/schemas/AnuladosSinAutorizacionDto"
+          },
           "ingresosDelDia": {
             "$ref": "#/components/schemas/IngresosDelDiaDto"
           },
@@ -15477,6 +15692,7 @@
           "gastosDelDia",
           "reembolsosDelDia",
           "dineroRetenido",
+          "anuladosSinAutorizacion",
           "ingresosDelDia",
           "gastoDiario",
           "ajustes"

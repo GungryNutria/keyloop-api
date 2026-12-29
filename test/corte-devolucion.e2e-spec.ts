@@ -90,7 +90,7 @@ describe('corte y reporte con devoluciones (spec 043, D2)', () => {
     await x.anular(todo.id, 100, 'efectivo');
     expect((await x.corte(x.hoy)).dineroRetenido).toEqual([]); // en plazo: aún no se pierde
     const suma = await x.cifras(x.hoy);
-    await x.db.query("UPDATE tickets SET anulado_en = now() - interval '48 hours 1 second' WHERE id = ANY ($1::uuid[])", [[t.id, todo.id]]);
+    await x.db.query("UPDATE tickets SET anulado_en = now() - interval '24 hours 1 second' WHERE id = ANY ($1::uuid[])", [[t.id, todo.id]]);
     const fila = { folio: t.folio, cobradoEl: x.lunes, cobradoCentavos: 54_000, devueltoCentavos: 4_000, quedoCentavos: 50_000, destino: 'perdido', folioNuevo: null };
     expect([(await x.corte(x.hoy)).dineroRetenido, (await x.reporte(x.hoy)).dineroRetenido]).toEqual([[fila], [fila]]);
     expect(await x.cifras(x.hoy)).toEqual(suma);

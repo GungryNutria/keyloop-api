@@ -11,6 +11,7 @@ import type { TarifasService } from '../catalogos/catalogos.service';
 import type { TitularesService } from '../titulares/titulares.service';
 import { CobroService } from './cobro.service';
 import type { TicketsService } from './tickets.service';
+import type { AnulacionTickets } from './anulacion';
 
 /**
  * Spec 026: qué cuentas del titular entran al candado (`vencibles`) y cómo se cruzan con lo que paga el ticket (`candadoVencidos`). Sin
@@ -34,7 +35,7 @@ function armar(tags: Tag[]) {
   const find = jest.fn(async () => tags);
   const m = { query: jest.fn(async () => [{}]), find } as unknown as EntityManager;
   const contexto = new ContextoSolicitud();
-  const cobro = new CobroService(contexto, {} as BitacoraService, {} as TitularesService, {} as TarifasService, {} as TicketsService, {} as Config) as unknown as Privado;
+  const cobro = new CobroService(contexto, {} as BitacoraService, {} as TitularesService, {} as TarifasService, {} as TicketsService, {} as Config, {} as AnulacionTickets) as unknown as Privado;
   const en = <T>(fn: () => Promise<T>) => contexto.ejecutar(m, SESION, fn);
   return { cobro, en, find };
 }

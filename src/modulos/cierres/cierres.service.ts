@@ -18,7 +18,7 @@ import { registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/a
 import { aplicarAjuste, cifrasDe } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto } from './cierres.dto';
 import {
-  dineroRetenidoDelDia, gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsConSaldo, ticketsDelDia,
+  anuladosSinAutorizacionDelDia, dineroRetenidoDelDia, gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsConSaldo, ticketsDelDia,
 } from './movimientos';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -76,7 +76,9 @@ export class CierresService {
     const primero = await this.m.findOne(CierreCaja, { where: { privadaId: this.privadaId }, order: { fecha: 'ASC' } });
     const pendiente = await this.pendiente();
     const cierre = await this.m.findOneBy(CierreCaja, { privadaId: this.privadaId, fecha: dia });
-    const base = { fecha: dia, hoy, ultimoCierreFecha: ultimo?.fecha ?? null, primerCierreFecha: primero?.fecha ?? null, dineroRetenido: await dineroRetenidoDelDia(this.m, this.privadaId, tz, dia) };
+    const base = { fecha: dia, hoy, ultimoCierreFecha: ultimo?.fecha ?? null, primerCierreFecha: primero?.fecha ?? null, dineroRetenido: await dineroRetenidoDelDia(this.m, this.privadaId, tz, dia),
+      anuladosSinAutorizacion: await anuladosSinAutorizacionDelDia(this.m, this.privadaId, tz, dia),
+    };
 
     if (cierre) {
       const resumen = cierre.resumen as unknown as ResumenCierre;

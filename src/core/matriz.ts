@@ -46,6 +46,8 @@ export const MATRIZ = {
   'solicitud.autoaprobar': ['no', 'no', 'si'],
   'cobranza.ver': ['si', 'si', 'si'],
   'ticket.anular': ['solicita', 'autoriza', 'si'],
+  // Spec 052: «Anular y cobrar de nuevo» anula y cobra el sustituto en una sola operación, sin solicitud (con motivo): los tres roles, como `ticket.cobrar`.
+  'ticket.anularYCobrar': ['si', 'si', 'si'],
   'descuento.catalogo': ['si', 'si', 'si'],
   // Spec 006 (R-4): todo cobro con descuento libre crea una solicitud `descuento_libre`, también el del administrador;
   // la aprueba o rechaza otra persona con `solicitud.autorizar`. Spec 035: la del administrador nace aprobada.

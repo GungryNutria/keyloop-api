@@ -1,5 +1,5 @@
 import { IsISO8601, IsOptional, Matches } from 'class-validator';
-import { DineroRetenidoDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
+import { AnuladosSinAutorizacionDto, DineroRetenidoDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 
 /**
@@ -374,6 +374,8 @@ export class ReporteCierreDto {
   reembolsosDelDia!: ReembolsoDelDiaDto[];
   /** Spec 043: «Dinero que se quedó de tickets anulados»: informativo, no entra en ninguna suma; vacío si no hay. */
   dineroRetenido!: DineroRetenidoDto[];
+  /** Spec 052: «Anulados y cobrados de nuevo sin autorización» del día, en vivo; informativo (el mismo que el corte). */
+  anuladosSinAutorizacion!: AnuladosSinAutorizacionDto;
   /** Spec 037 (R-3): un renglón por ticket vigente del día, por folio. */
   ingresosDelDia!: IngresosDelDiaDto;
   /** Spec 037 (R-4): el gasto de cada día del mes, del 1 al día del reporte. */

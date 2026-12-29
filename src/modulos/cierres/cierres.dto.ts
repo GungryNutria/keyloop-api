@@ -149,7 +149,7 @@ export class TicketConSaldoDto {
 }
 
 /**
- * Spec 043: dinero de un ticket anulado que se quedó en la caja. Sale el día en que se usó o se perdió (48 horas después de autorizar la
+ * Spec 043: dinero de un ticket anulado que se quedó en la caja. Sale el día en que se usó o se perdió (24 horas después de autorizar la
  * anulación) y no se suma: ya contó en el corte del día en que se cobró.
  */
 export class DineroRetenidoDto {
@@ -164,6 +164,66 @@ export class DineroRetenidoDto {
   /** `usado`: en el ticket `folioNuevo`; `perdido`: nadie lo usó a tiempo. */
   destino!: 'usado' | 'perdido';
   folioNuevo!: number | null;
+}
+
+/** Spec 052: el ticket que se anuló con «Anular y cobrar de nuevo». */
+export class TicketAnuladoSinAutorizacionDto {
+  ticketId!: string;
+  folio!: number;
+  /** Día local en que se cobró (AAAA-MM-DD). */
+  dia!: string;
+  totalCentavos!: number;
+  metodo!: 'efectivo' | 'tarjeta' | 'transferencia' | 'en_linea';
+}
+
+/** Spec 052: el ticket que lo sustituyó, cobrado en la misma operación. */
+export class TicketNuevoSinAutorizacionDto {
+  ticketId!: string;
+  folio!: number;
+  totalCentavos!: number;
+}
+
+/** Spec 052: una operación de «Anular y cobrar de nuevo» (sin solicitud ni autorización), el día en que se hizo. */
+export class AnuladoSinAutorizacionDto {
+  /** Instante en que se hizo (ISO 8601). */
+  en!: string;
+  /** Hora local de la privada (HH:mm). */
+  hora!: string;
+  /** Quien anuló y cobró. */
+  usuario!: PersonaDto;
+  motivo!: string;
+  anulado!: TicketAnuladoSinAutorizacionDto;
+  nuevo!: TicketNuevoSinAutorizacionDto;
+  /** `nuevo.totalCentavos` − `anulado.totalCentavos`: positiva, se cobró lo que faltaba; negativa, se devolvió lo que sobraba; 0, nada. */
+  diferenciaCentavos!: number;
+  /** Con diferencia positiva, cómo se cobró (el método del ticket nuevo); negativa, cómo se devolvió (efectivo o transferencia); 0, nulo. */
+  diferenciaMetodo!: 'efectivo' | 'tarjeta' | 'transferencia' | null;
+}
+
+/** Spec 052: veces, lo devuelto y lo cobrado de «Anular y cobrar de nuevo» (por separado, sin neto). */
+export class SumaSinAutorizacionDto {
+  veces!: number;
+  /** Suma de las diferencias negativas, en positivo: lo que salió. */
+  devueltoCentavos!: number;
+  /** Suma de las diferencias positivas: lo que entró. */
+  cobradoCentavos!: number;
+}
+
+export class TotalUsuarioSinAutorizacionDto extends SumaSinAutorizacionDto {
+  usuario!: PersonaDto;
+}
+
+/**
+ * Spec 052: «Anulados y cobrados de nuevo sin autorización» del día (en vivo, también en un día cerrado). Informativo: el dinero ya está en sus
+ * secciones (el cobro nuevo en los tickets del día y lo devuelto en `reembolsos`, tipo `sobrante`). Sin filas, la sección no se muestra.
+ */
+export class AnuladosSinAutorizacionDto {
+  /** Por hora. */
+  filas!: AnuladoSinAutorizacionDto[];
+  /** Por nombre del usuario. */
+  porUsuario!: TotalUsuarioSinAutorizacionDto[];
+  /** La fila Total de `porUsuario`. */
+  total!: SumaSinAutorizacionDto;
 }
 
 export class AjustePendienteDto {
@@ -205,6 +265,8 @@ export class CierreDiaDto {
   ticketsConSaldo!: TicketConSaldoDto[];
   /** Spec 043: informativo, no entra en ninguna suma; vacío si no hay. */
   dineroRetenido!: DineroRetenidoDto[];
+  /** Spec 052: «Anulados y cobrados de nuevo sin autorización» del día; informativo. */
+  anuladosSinAutorizacion!: AnuladosSinAutorizacionDto;
   gastosRegistrados!: number;
   /** Gastos del día cancelados (en un día cerrado, sin los que salen como movimiento posterior). */
   gastosCancelados!: number;

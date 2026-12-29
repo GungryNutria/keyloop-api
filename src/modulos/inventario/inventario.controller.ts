@@ -5,6 +5,7 @@ import {
   BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaDisponibilidadDto, ConsultaInventarioDto, ConsultaLibresDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto,
   TagsLibresDto, VistaPreviaBloqueDto,
 } from './inventario.dto';
+import { CobroModule } from '../cobro/cobro.controller';
 import { InventarioService } from './inventario.service';
 
 /** Inventario de TAGs (spec 041): supervisor y administrador. */
@@ -73,7 +74,7 @@ export class DisponibilidadController {
   @Permiso('ticket.cobrar')
   @ApiOkResponse({ type: DisponibilidadTagDto })
   disponibilidad(@Query() q: ConsultaDisponibilidadDto): Promise<DisponibilidadTagDto> {
-    return this.inventario.disponibilidad(q.numero, q.sustituyeTicketId);
+    return this.inventario.disponibilidad(q.numero, q.sustituyeTicketId, q.anulaTicketId);
   }
 
   /** Los tres roles: la lupa del número del TAG nuevo. Solo los Libres de la privada activa (`q`: los que empiezan así), sin historial. */
@@ -85,5 +86,5 @@ export class DisponibilidadController {
   }
 }
 
-@Module({ controllers: [InventarioController, DisponibilidadController], providers: [InventarioService] })
+@Module({ imports: [CobroModule], controllers: [InventarioController, DisponibilidadController], providers: [InventarioService] })
 export class InventarioModule {}
