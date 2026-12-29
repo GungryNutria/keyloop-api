@@ -454,7 +454,7 @@ describe('firma en el celular (spec 045, G5)', () => {
     const token = await enlace(t);
     expect((await celular('abrir', { token })).body.documentos.map((d: { clase: string }) => d.clase)).toEqual(['aviso_privacidad', 'reglamento']);
     const { texto } = await leer(token, 'reglamento');
-    expect([texto.includes('transiten en el Demo Norte.'), texto.includes('{{')]).toEqual([true, false]);
+    expect([texto.includes('transiten en el fraccionamiento Demo Norte.'), texto.includes('{{')]).toEqual([true, false]);
   });
 
   it('solo JSON: un formulario o un texto se rechaza sin leerlo, por grande que sea', async () => {

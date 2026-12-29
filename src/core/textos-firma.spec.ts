@@ -1,5 +1,6 @@
+import { leerMarkdown } from './markdown';
 import { AVISO_PRIVACIDAD_VIGENTE } from './aviso-privacidad';
-import { datosUsados, documentoDe, estaFirmado, firmaDocumentos, MANIFIESTO, resolverTexto, revisarVariables, sigueValiendo } from './textos-firma';
+import { datoEnTexto, datosUsados, documentoDe, estaFirmado, firmaDocumentos, MANIFIESTO, resolverTexto, revisarVariables, sigueValiendo } from './textos-firma';
 
 const DATOS = { nombre: 'Privada Ejemplo' };
 
@@ -32,6 +33,23 @@ describe('textos que se firman (spec 045)', () => {
   it('el fraccionamiento es el nombre de la privada, tal cual, y se guarda solo lo que usó', () => {
     expect(resolverTexto('{{fraccionamiento}}, {{ fraccionamiento }}.', DATOS)).toBe('Privada Ejemplo, Privada Ejemplo.');
     expect([datosUsados(['fraccionamiento'], DATOS), datosUsados([], DATOS)]).toEqual([DATOS, {}]);
+  });
+
+  it('el nombre de la privada no puede cambiar el formato del texto: se quitan los signos del Markdown, las llaves y los saltos de renglón', () => {
+    const raro = { nombre: '  **Privada** _Inventada_ #2 [Norte](https://x.test) `a` <b> {{fraccionamiento}} |~\\\n# Lomas (Etapa 2)  ' };
+    const limpio = 'Privada Inventada 2 Norte(https://x.test) a b fraccionamiento Lomas (Etapa 2)';
+    expect([datoEnTexto(raro.nombre), resolverTexto('en el fraccionamiento {{fraccionamiento}}.', raro), datosUsados(['fraccionamiento'], raro)]).toEqual([
+      limpio, `en el fraccionamiento ${limpio}.`, { nombre: limpio },
+    ]);
+    expect(leerMarkdown(resolverTexto('En el fraccionamiento {{fraccionamiento}}.', raro))).toEqual([{ tipo: 'parrafo', hijos: [{ tipo: 'texto', texto: `En el fraccionamiento ${limpio}.` }] }]);
+    expect(datoEnTexto('Privada Ñandú-Peña, A.C.')).toBe('Privada Ñandú-Peña, A.C.');
+  });
+
+  it('los reglamentos 2026-12-29 dicen «en el fraccionamiento <nombre>» y no exigen firmar otra vez: lo firmado con 2026-12-28-2 sigue valiendo', () => {
+    for (const d of ['reglamento_residente', 'reglamento_proveedor', 'reglamento_escolar'] as const) {
+      expect([d, MANIFIESTO[d].at(-1)]).toEqual([d, expect.objectContaining({ version: '2026-12-29', borrador: false, exigeFirmarOtraVez: false })]);
+      expect([d, estaFirmado(['2026-12-28-2'], MANIFIESTO[d])]).toEqual([d, true]);
+    }
   });
 
   it('una versión nueva solo se vuelve a firmar si lo exige; saltarse una que lo exigía cuenta', () => {
