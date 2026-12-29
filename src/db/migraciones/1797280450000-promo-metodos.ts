@@ -12,8 +12,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * - down: borra el CHECK y la columna. La bitácora es de solo inserción: sus entradas con `metodos` se quedan.
  * Sin bitácora de autor `migracion`: el cambio del mes de regalo lo aplica la regla (antes vivía fijo en el código), no un administrador.
  */
-export class PromoMetodos1797279900000 implements MigrationInterface {
-  name = 'PromoMetodos1797279900000';
+export class PromoMetodos1797280450000 implements MigrationInterface {
+  name = 'PromoMetodos1797280450000';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query("ALTER TABLE promos ADD COLUMN metodos text[] NOT NULL DEFAULT '{efectivo,tarjeta,transferencia}'");

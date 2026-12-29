@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { Promos1797277500000 } from '../src/db/migraciones/1797277500000-promos';
-import { PromoMetodos1797279900000 } from '../src/db/migraciones/1797279900000-promo-metodos';
+import { PromoMetodos1797280450000 } from '../src/db/migraciones/1797280450000-promo-metodos';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -20,7 +20,7 @@ describe('migración promos (spec 024)', () => {
   let owner: Client;
   const qr = () => ({ query: (sql: string, params?: unknown[]) => owner.query(sql, params) }) as unknown as QueryRunner;
   const migracion = new Promos1797277500000();
-  const metodos = new PromoMetodos1797279900000();
+  const metodos = new PromoMetodos1797280450000();
   const tercera = randomUUID();
   const cuarta = randomUUID();
   const tarifa = (privada: string, desde: string, meses: number) =>
@@ -43,7 +43,7 @@ describe('migración promos (spec 024)', () => {
     owner = new Client({ connectionString: e.base.urlOwner });
     await owner.connect();
     const { norte, sur } = e.ids.privadas;
-    // La columna `promos.metodos` (1797279900000) es posterior: se quita antes de borrar la tabla y vuelve al final (la entidad la mapea).
+    // La columna `promos.metodos` (1797280450000) es posterior: se quita antes de borrar la tabla y vuelve al final (la entidad la mapea).
     await metodos.down(qr());
     await migracion.down(qr());
     for (const id of [tercera, cuarta]) {
