@@ -157,6 +157,8 @@ describe('anular y cobrar de nuevo (spec 052)', () => {
     };
     await x.db.query('BEGIN');
     try {
+      // Sin los triggers de la tabla (p. ej. el que no deja cambiar el autor), para probar solo los CHECK.
+      await x.db.query("SET LOCAL session_replication_role = 'replica'");
       expect(await viola('UPDATE tickets SET anulacion_sin_autorizacion = true WHERE id = $1')).toEqual(['23514', 'tickets_anulacion_sin_autorizacion_ck']);
       const anulado = "estado = 'anulado', anulado_en = now(), anulado_por = cajero_id, anulado_motivo = 'x'";
       expect(await viola(`UPDATE tickets SET ${anulado}, anulado_autorizo_por = cajero_id, anulacion_sin_autorizacion = true WHERE id = $1`)).toEqual(['23514', 'tickets_anulacion_sin_autorizacion_ck']);
