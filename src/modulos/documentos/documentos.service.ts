@@ -13,7 +13,8 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { enlaceDe, firmasDe } from '../firmas/pendientes';
 import { TEXTOS_FIRMA } from '../firmas/textos.provider';
 import type { DocumentosTitularDto, SubirDocumentoDto } from './documentos.dto';
-import { archivoRecibido, GuardadoDocumentos, YaEstaba } from './guardado';
+import { archivoRecibido, GuardadoDocumentos } from './guardado';
+import { aReemplazar, descripcionDe } from './reglas';
 import type { Recibidos } from './recepcion';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -57,7 +58,7 @@ export class DocumentosService {
     return {
       habilitado: true, acepta: archivosAceptados(t.tipo, t.tenencia), requeridos: archivosRequeridos(t.tipo, t.tenencia), faltan: archivosFaltantes(t.tipo, t.tenencia, filas.map((f) => f.clase)),
       documentos: filas.map((f) => ({
-        id: f.id, clase: f.clase as ClaseDocumento, origen: f.origen as 'pdf' | 'fotos', paginas: f.paginas, bytes: f.bytes as number, subidoEn: (f.activoEn as Date).toISOString(),
+        id: f.id, clase: f.clase as ClaseDocumento, descripcion: f.descripcion, origen: f.origen as 'pdf' | 'fotos', paginas: f.paginas, bytes: f.bytes as number, subidoEn: (f.activoEn as Date).toISOString(),
         subidoPor: { id: f.creadoPor as string, nombre: personas.find((p) => p.id === f.creadoPor)?.nombre ?? '' },
       })),
       ...(await firmasDe(this.m, this.textos, t)),
@@ -69,16 +70,17 @@ export class DocumentosService {
 
   async subir(s: SesionActual, titularId: string, d: SubirDocumentoDto, recibidos: Recibidos): Promise<DocumentosTitularDto> {
     this.guardado.almacen();
+    const descripcion = descripcionDe(d);
     const archivo = archivoRecibido(recibidos);
     const { origen, paginas, huella } = archivo;
     await this.guardado.guardar({
-      tramo: (fn) => this.tramo(s, fn), empresaId: s.empresaId, privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId, titularId, clase: d.clase, origen, paginas, huella,
+      tramo: (fn) => this.tramo(s, fn), empresaId: s.empresaId, privadaId: s.privadaActivaId as string, usuarioId: s.usuarioId, titularId, clase: d.clase, descripcion, origen, paginas, huella,
       revisar: (bloquea) => this.revisar(titularId, d, huella, bloquea),
       datos: async () => ({ datos: await archivo.datos(), paginas }),
       activar: async (anterior, id) => {
         if (anterior) await this.m.update(DocumentoTitular, { id: anterior.id }, { estado: 'reemplazado', bajaEn: () => 'now()', bajaPor: s.usuarioId, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
         await this.bitacora.registrar({
-          entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar', despues: { titularId, clase: d.clase, origen, ...(anterior ? { reemplazaA: anterior.id } : {}) },
+          entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: anterior ? 'reemplazar' : 'adjuntar', despues: { titularId, clase: d.clase, origen, ...(descripcion ? { descripcion } : {}), ...(anterior ? { reemplazaA: anterior.id } : {}) },
         });
       },
     });
@@ -102,12 +104,7 @@ export class DocumentosService {
     if (!t) throw NO_ENCONTRADO();
     if (t.estado === 'baja') throw EN_BAJA();
     if (!archivosAceptados(t.tipo, t.tenencia).includes(d.clase)) throw NO_APLICA();
-    const actual = await this.m.findOneBy(DocumentoTitular, { titularId, clase: d.clase, estado: 'activo' });
-    if (actual?.huella === huella) throw new YaEstaba();
-    if ((actual?.id ?? undefined) !== d.reemplaza) {
-      if (actual) throw new ErrorApi(409, 'DOCUMENTO_YA_EXISTE', 'Ya hay un documento de ese tipo. Actualiza y vuelve a intentar.', { detalles: { documentoId: actual.id } });
-      throw new ErrorApi(409, 'DOCUMENTO_CAMBIO', 'El documento que ibas a reemplazar ya no está. Actualiza y vuelve a intentar.');
-    }
+    const actual = aReemplazar(await this.m.find(DocumentoTitular, { where: { titularId, clase: d.clase, estado: 'activo' }, order: { id: 'ASC' } }), d, huella);
     const rol = this.contexto.sesion().rol;
     if (actual && !puede('documento.abrir', rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { accion: 'documento.abrir', rolRequerido: ['supervisor', 'administrador'] } });
     return actual;
@@ -148,6 +145,7 @@ export class DocumentosService {
     const r = await this.m.update(DocumentoTitular, { id, estado: 'activo' }, { estado: 'eliminado', bajaEn: () => 'now()', bajaPor: s.usuarioId, motivoBaja: motivo.trim(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     if (!r.affected) throw NO_ENCONTRADO();
     await this.bitacora.registrar({ entidad: 'documento', entidadId: id, privadaId: this.privadaId, accion: 'eliminar', antes: { estado: 'activo' }, despues: { titularId: f.titularId, clase: f.clase }, motivo: motivo.trim() });
-    return this.listar(f.titularId);
+    // Solo lo `activo` llega aquí, y lo activo siempre tiene titular.
+    return this.listar(f.titularId as string);
   }
 }

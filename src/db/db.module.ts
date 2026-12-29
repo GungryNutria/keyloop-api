@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { cargarConfig, Config } from '../comun/config';
 import { AccesoDb } from './acceso';
 import { AccesoResidenteDb } from './acceso-residente';
+import { PurgaAltasDb } from './altas-en-espera';
 import { ContextoSolicitud } from './contexto-solicitud';
 import { crearDataSourceApp } from './data-source';
 import { BorradoDb } from './documentos-borrado';
@@ -28,8 +29,9 @@ export const CONFIG = 'CONFIG';
     PagosDb,
     BorradoDb,
     EnlacesFirmaDb,
+    PurgaAltasDb,
   ],
-  exports: [CONFIG, DataSource, AccesoDb, AccesoResidenteDb, ContextoSolicitud, TareaDb, PagosDb, BorradoDb, EnlacesFirmaDb],
+  exports: [CONFIG, DataSource, AccesoDb, AccesoResidenteDb, ContextoSolicitud, TareaDb, PagosDb, BorradoDb, EnlacesFirmaDb, PurgaAltasDb],
 })
 export class DbModule implements OnApplicationShutdown {
   constructor(@Inject(DataSource) private readonly ds: DataSource) {}

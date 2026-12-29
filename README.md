@@ -170,6 +170,19 @@ Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Sched
 - Antes de borrar comprueba que el almacén tenga los documentos vigentes. Si no los encuentra, no toca nada y avisa.
 - Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
 
+### Altas en espera: purga (spec 050)
+
+Lo que se sube en un alta de la caja que nunca se termina se borra al vencer (24 horas). En Coolify, recurso de la API → **Scheduled Tasks**:
+
+| Campo | Valor |
+|---|---|
+| Comando | `node dist/altas-purga.js` |
+| Frecuencia (cron) | `15 * * * *` (cada hora) |
+
+- Deja en `fallido` y borra del almacén los documentos que nadie ligó, y quita el nombre y la unidad del alta. Nunca toca lo ya ligado a un titular.
+- Sale con 1 si un archivo no se pudo borrar; se reintenta en la siguiente corrida. Sin `DOCUMENTOS_S3_*` igual quita los datos personales de las altas vencidas.
+- Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
+
 ### Arranque de una instalación nueva (spec 003, T-40)
 
 Solo para una base **vacía y ya migrada** (0 empresas). Dentro del contenedor de la API (terminal de Coolify), con `DATABASE_URL_MIGRACIONES` ya puesta (es el rol que migra):

@@ -1,4 +1,5 @@
 import { getMetadataArgsStorage } from 'typeorm';
+import type { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { TELEFONO_PROVISIONAL } from '../../core/contacto';
@@ -20,7 +21,7 @@ function armar(titular: object | null = TITULAR, filas: unknown[][] = [[], []]) 
   const m = { query, createQueryBuilder: jest.fn(() => qb) };
   const contexto = { manager: () => m, sesion: () => ({ privadaActivaId: 'priv-1', usuarioId: 'usr-1' }) };
   const bitacora = { registrar: jest.fn(async () => undefined) };
-  const s = new TitularesService(contexto as unknown as ContextoSolicitud, bitacora as unknown as BitacoraService, {} as TarifasService, {} as Config);
+  const s = new TitularesService(contexto as unknown as ContextoSolicitud, bitacora as unknown as BitacoraService, {} as TarifasService, {} as Config, {} as AltasEnEsperaService);
   const escrituras = () => query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'));
   return { s, bitacora, escrituras };
 }
