@@ -92,7 +92,8 @@ describe('anular y cobrar de nuevo (spec 052)', () => {
     });
     expect(pdf.status).toBe(200);
     const texto = textoPdf(pdf.body as Buffer);
-    for (const y of ['Anulados y cobrados de nuevo sin autorización', 'Por usuario', MOTIVO, '$300.00', '+$200.00', 'No se suma aquí.'] // el «−» no es latin1: textoPdf no lo decodifica) expect([y, texto.includes(y)]).toEqual([y, true]);
+    // El «−» del PDF no es latin1 y textoPdf no lo decodifica: se busca «$300.00».
+    for (const y of ['Anulados y cobrados de nuevo sin autorización', 'Por usuario', MOTIVO, '$300.00', '+$200.00', 'No se suma aquí.']) expect([y, texto.includes(y)]).toEqual([y, true]);
     // No va al historial de solicitudes.
     expect((await x.e.api('admin.demo').get(`${x.V}/solicitudes/historial`)).body.items).toEqual([]);
   });
