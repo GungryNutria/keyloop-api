@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsUUID, Matches, Max, Min } from 'class-validator';
-import { TOPE_BLOQUE } from '../../core/inventario';
+import { LIBRES_TOPE, TOPE_BLOQUE } from '../../core/inventario';
 
 const NUMERO = /^\d{8}$/;
 const DE_8 = { message: 'Son 8 dígitos.' };
@@ -171,4 +171,24 @@ export class DisponibilidadTagDto {
   motivoBloqueo!: 'perdido' | 'robado' | 'danado' | null;
   /** Por qué no se vende y qué hacer, según el rol; nulo si está disponible. */
   mensaje!: string | null;
+}
+
+/** La lupa de la caja (`GET /tags/libres`): los TAGs Libres de la privada activa, los que la caja puede vender. */
+export class ConsultaLibresDto {
+  /** De 1 a 8 dígitos: los que empiezan así. Sin él, todos los Libres. */
+  @IsOptional() @Matches(/^\d{1,8}$/, { context: { mensaje: 'De 1 a 8 dígitos.' } }) q?: string;
+  /** Cuántos devolver: 20 por omisión, hasta 50. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(LIBRES_TOPE) limite?: number;
+}
+
+export class TagLibreDto {
+  numero!: string;
+}
+
+export class TagsLibresDto {
+  /** Los primeros `limite` Libres que coinciden, en orden de número. */
+  items!: TagLibreDto[];
+  /** Cuántos Libres coinciden en total (puede ser más que `items`). */
+  total!: number;
+  limite!: number;
 }
