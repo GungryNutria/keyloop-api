@@ -37,6 +37,7 @@ import { mesLargo } from './pdf/ticket-imprimible';
 import type {
   AvisoPropuestaDto, BorradorACobrar, CasaResultadoDto, CrearTicketDto, PropuestaDto, ReanudaDto, TagResultadoDto, TicketCreadoDto, VistaPreviaDto,
 } from './cobro.dto';
+import { AnulacionTickets } from './anulacion';
 import { anulacionesPendientes } from './anulacion-pendiente';
 import { devolucionesDe, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
@@ -65,7 +66,7 @@ function verificarAutorDelMetodo(d: TicketACrear, autor: Autor): void {
     if (d.cargoServicioCentavos) throw new Error('La caja no cobra el cargo por servicio en línea.');
     return;
   }
-  if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste || d.sustituyeTicketId || d.renglones.some((r) => r.reanudar) || d.cuotaCasa?.reanudar) {
+  if (d.metodo !== 'en_linea' || d.alta || d.extras || d.descuento || d.ajuste || d.sustituyeTicketId || d.anulaTicketId || d.renglones.some((r) => r.reanudar) || d.cuotaCasa?.reanudar) {
     throw new Error('El sistema solo cobra en línea el borrador congelado, sin alta, extras, descuento, ajuste, sustitución ni reanudar (el pago en línea nunca reactiva).');
   }
 }
@@ -166,6 +167,15 @@ interface Resuelto {
   fiscales: DatosFiscalesCompletos | Pick<DatosFiscalesCompletos, 'rfc' | 'razonSocial'> | null;
 }
 
+/** Spec 052: lo que pide «Anular y cobrar de nuevo»: el ticket que se anula, su titular, los TAGs del borrador y el borrador como cobro que lo sustituye. */
+interface AnulaYCobra<D> {
+  ticketId: string;
+  titularId: string | undefined;
+  tagIds: string[];
+  motivo: string | null;
+  borrador: D;
+}
+
 /** Cobro: propuesta, vista previa y ticket (REQ-16 a REQ-22, REQ-54 a REQ-63, REQ-96 a REQ-98, D-1, D-2, D-8). */
 @Injectable()
 export class CobroService {
@@ -176,6 +186,7 @@ export class CobroService {
     private readonly tarifas: TarifasService,
     private readonly tickets: TicketsService,
     @Inject(CONFIG) private readonly config: Config,
+    private readonly anulacion: AnulacionTickets,
   ) {}
 
   private get m() {
@@ -243,7 +254,13 @@ export class CobroService {
 
   // --- propuesta (D-2, D-8, REQ-60, REQ-96) ---
 
-  async propuesta(titularId: string, reanudar: { reanudarTagId?: string; reanudarCasa?: boolean } = {}): Promise<PropuestaDto> {
+  async propuesta(titularId: string, reanudar: { reanudarTagId?: string; reanudarCasa?: boolean } = {}, anulaTicketId?: string): Promise<PropuestaDto> {
+    // Spec 052: la propuesta de «Anular y cobrar de nuevo», como si ese ticket ya estuviera anulado; nada queda escrito.
+    if (anulaTicketId) {
+      return this.comoAnulado(anulaTicketId, titularId, async (t) => ({
+        ...(await this.propuesta(titularId, reanudar)), tagsReutilizables: await tagsReutilizables(this.m, this.privadaId, t.id, t.titularId),
+      }));
+    }
     if (reanudar.reanudarTagId && reanudar.reanudarCasa) throw invalido('reanudarCasa', 'Indica solo uno: reanudarTagId o reanudarCasa.');
     const titular = await this.m.findOneBy(Titular, { id: titularId, privadaId: this.privadaId });
     if (!titular) throw NO_ENCONTRADO();
@@ -945,6 +962,15 @@ export class CobroService {
    * congela el total con su método); la caja llega aquí con su DTO, que solo admite `METODOS_CAJA`.
    */
   async vistaPrevia(d: BorradorACobrar): Promise<VistaPreviaDto> {
+    // Spec 052: «Anular y cobrar de nuevo» se calcula como el cobro que sustituye al ticket ya anulado (sin escribir nada). El saldo se usa en la
+    // misma operación: no vence.
+    const anula = this.anulaYCobra(d, false);
+    if (anula) {
+      return this.anulacion.simular(async () => {
+        await this.anularParaCobrar(anula);
+        return { ...(await this.vistaPrevia(anula.borrador)), saldoVenceEn: null };
+      });
+    }
     const r = await this.resolver(d, false);
     const calc = this.calcular(r);
     this.verificarReanudarConMes(calc, r);
@@ -967,7 +993,9 @@ export class CobroService {
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7), también a una web vieja que reintenta sin `desde`
     if (d.metodo !== 'en_linea') exigirDesde(d);
     // Spec 043: el cobro que sustituye a un anulado puede devolver lo que sobra: el candado COMPARTIDO del cierre va antes de todo bloqueo.
-    if (d.sustituyeTicketId) await candadoCierreCompartido(this.m, this.privadaId);
+    if (d.sustituyeTicketId || d.anulaTicketId) await candadoCierreCompartido(this.m, this.privadaId);
+    const anula = this.anulaYCobra(d, true);
+    if (anula) return this.anularYCobrar(anula, llave, llaveTitular);
 
     let r: Resuelto;
     try {
@@ -1139,5 +1167,107 @@ export class CobroService {
       },
     });
     return this.tickets.respuesta(id);
+  }
+
+  // --- anular y cobrar de nuevo (spec 052) ---
+
+  /**
+   * Spec 052: corre `fn` como si el ticket VIGENTE ya estuviera anulado por «Anular y cobrar de nuevo», sin dejar nada escrito
+   * (`AnulacionTickets.simular`), con los mismos errores que al cobrar. Para la propuesta y la disponibilidad de un número.
+   */
+  async comoAnulado<T>(ticketId: string, titularId: string | undefined, fn: (anulado: Ticket) => Promise<T>): Promise<T> {
+    return this.anulacion.simular(async () => fn(await this.anularParaCobrar({ ticketId, titularId, tagIds: [], motivo: null })));
+  }
+
+  /**
+   * Spec 052: lo que pide «Anular y cobrar de nuevo» o nulo en un cobro normal; revisa lo que no necesita la base. El cobro se arma como el que
+   * sustituye al ticket (`sustituyeTicketId`), que en ese momento ya está anulado. El motivo solo se exige al crear el ticket.
+   */
+  private anulaYCobra<D extends BorradorACobrar>(d: D, real: boolean): AnulaYCobra<D> | null {
+    if (!d.anulaTicketId) {
+      if (d.motivoAnulacion !== undefined) throw invalido('motivoAnulacion', 'El motivo de anulación solo va con anulaTicketId.');
+      return null;
+    }
+    if (d.sustituyeTicketId) throw invalido('anulaTicketId', 'Indica solo uno: anulaTicketId o sustituyeTicketId.');
+    if (d.alta?.titular) throw invalido('anulaTicketId', 'Un titular nuevo no tiene un ticket que anular.');
+    if (!puede('ticket.anularYCobrar', this.contexto.sesion().rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
+    const motivo = d.motivoAnulacion?.trim() || null;
+    if (real && !motivo) throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'Anular y cobrar de nuevo necesita un motivo.');
+    const tagIds = [...new Set([...d.renglones.map((r) => r.tagId), ...(d.extras?.reposicion ?? []).map((r) => r.tagAnteriorId)].filter((x): x is string => !!x))];
+    const borrador = { ...d, anulaTicketId: undefined, motivoAnulacion: undefined, sustituyeTicketId: d.anulaTicketId };
+    return { ticketId: d.anulaTicketId, titularId: d.titularId, tagIds, motivo, borrador };
+  }
+
+  /**
+   * Spec 052: anula el ticket sin solicitud ni autorización, como primer paso del cobro que lo sustituye y en su misma transacción (si el cobro
+   * falla, no se anula nada). Con los candados en el orden de `AnulacionTickets.bloquear` (el `cierre:` ya lo tomó quien llama, si cobra) y las
+   * reglas de anular: vigente, 48 horas desde que se emitió (también en línea), sin anulación por autorizar ni reembolso, y lo que pide
+   * `calcularRegresos`. No se devuelve nada al anular: todo el total queda de saldo para el cobro, y el pago en línea no vuelve por Openpay.
+   * La vista previa, la propuesta y la disponibilidad lo corren dentro de `AnulacionTickets.simular`. Devuelve el ticket ya anulado.
+   */
+  private async anularParaCobrar(x: { ticketId: string; titularId: string | undefined; tagIds: string[]; motivo: string | null }, llave?: string): Promise<Ticket> {
+    if (!puede('ticket.anularYCobrar', this.contexto.sesion().rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.');
+    const previo = await this.m.findOneBy(Ticket, { id: x.ticketId, privadaId: this.privadaId });
+    if (!previo) throw NO_ENCONTRADO();
+    if (x.titularId && previo.titularId !== x.titularId) {
+      throw new ErrorApi(422, 'TITULARES_DISTINTOS', `El ticket ${previo.folio} es de otro titular.`, { detalles: { folio: previo.folio, titularId: previo.titularId } });
+    }
+    const b = await this.anulacion.bloquear(x.ticketId, async (t) => {
+      // Ya no está vigente: otra caja lo anuló y lo cobró de nuevo (o es el reintento de esta misma petición, que ya terminó).
+      const sustituto = await this.m.findOneBy(Ticket, { sustituyeTicketId: t.id, privadaId: this.privadaId });
+      if (sustituto && llave && sustituto.idempotencyKey === llave) return new TicketYaCreado(sustituto.id);
+      if (sustituto) {
+        return new ErrorApi(409, 'TICKET_YA_SUSTITUIDO', `El ticket ${t.folio} ya lo sustituyó el ticket ${sustituto.folio}.`, { detalles: { sustituidoPor: await this.tickets.ligado(sustituto) } });
+      }
+      return new ErrorApi(422, 'TICKET_NO_ANULABLE', 'Solo se anulan tickets vigentes.', { detalles: { estado: t.estado } });
+    }, { tagIds: x.tagIds });
+    const t = b.ticket;
+    await this.anulacion.exigirPlazo(t, true);
+    if (await this.m.existsBy(Solicitud, { ticketId: t.id, tipo: 'anulacion', estado: 'pendiente' })) {
+      throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', `El ticket ${t.folio} tiene una anulación por autorizar: resuélvela en Solicitudes.`);
+    }
+    // En línea: el cobro se conserva y la diferencia sale de la caja. Si el pago ya no está aplicado o tuvo un contracargo, ese dinero no está.
+    if (t.metodo === 'en_linea') {
+      const [retenido]: { tipo: string }[] = b.pago?.estado === 'aplicado'
+        ? await this.m.query("SELECT tipo FROM pagos_en_linea_alertas WHERE pago_id = $1 AND tipo IN ('CONTRACARGO', 'REEMBOLSADO_FUERA') LIMIT 1", [b.pago.id])
+        : [{ tipo: b.pago?.estado ?? 'sin_pago' }];
+      if (retenido) {
+        throw new ErrorApi(409, 'PAGO_EN_LINEA_RETENIDO', `El pago en línea del ticket ${t.folio} no está completo (contracargo o devolución): anúlalo con «Anular».`, { detalles: { folio: t.folio, causa: retenido.tipo } });
+      }
+    }
+    const regresos = await this.anulacion.calcularRegresos(t);
+    const s = this.contexto.sesion();
+    await this.anulacion.aplicar(b, regresos, {
+      motivo: x.motivo ?? '', solicitadaPor: s.usuarioId, autorizoPor: null, solicitudId: null, devolucion: null, conservaCobro: t.totalCentavos > 0, sinAutorizacion: true,
+    });
+    return t;
+  }
+
+  /**
+   * Spec 052: el `POST /tickets` de «Anular y cobrar de nuevo»: anula (`anularParaCobrar`) y cobra el sustituto con el camino de siempre (`crear`
+   * con `sustituyeTicketId`: saldo, sobrante en `devoluciones_ticket` y 409 `DIA_CERRADO` si sobra dinero con la caja cerrada), y deja en la
+   * bitácora del anulado `anular_y_cobrar` con el ticket nuevo y la diferencia. Un 409 `TICKET_YA_SUSTITUIDO` si otra caja ya lo hizo; el reintento
+   * con la misma llave recibe su ticket.
+   */
+  private async anularYCobrar(a: AnulaYCobra<TicketACrear>, llave: string, llaveTitular: string | null): Promise<TicketCreadoDto> {
+    let anulado: Ticket;
+    try {
+      anulado = await this.anularParaCobrar(a, llave);
+    } catch (e) {
+      if (e instanceof TicketYaCreado) return this.tickets.respuesta(e.ticketId);
+      throw e;
+    }
+    const nuevo = await this.crear(a.borrador, llave, llaveTitular);
+    // `crear` devuelve otro ticket con un `TicketYaCreado`; aquí no debe pasar (el anulado sigue bloqueado), y si pasara la anulación no se confirma.
+    if (!(await this.m.existsBy(Ticket, { id: nuevo.id, sustituyeTicketId: anulado.id }))) throw new ErrorApi(409, 'SOLICITUD_EN_CURSO', 'Ese ticket ya se está registrando; vuelve a intentar con la misma llave.');
+    const diferenciaCentavos = nuevo.totalCentavos - anulado.totalCentavos;
+    await this.bitacora.registrar({
+      entidad: 'ticket', entidadId: anulado.id, privadaId: this.privadaId, accion: 'anular_y_cobrar', motivo: a.motivo,
+      despues: {
+        folio: anulado.folio, totalCentavos: anulado.totalCentavos, metodo: anulado.metodo, ticketNuevo: { ticketId: nuevo.id, folio: nuevo.folio, totalCentavos: nuevo.totalCentavos },
+        diferenciaCentavos, diferenciaMetodo: diferenciaCentavos > 0 ? a.borrador.metodo : diferenciaCentavos < 0 ? a.borrador.devolucionMetodo ?? null : null,
+      },
+    });
+    return nuevo;
   }
 }

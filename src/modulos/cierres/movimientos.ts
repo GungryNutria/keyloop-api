@@ -2,9 +2,9 @@ import type { EntityManager } from 'typeorm';
 import type { DiaSinCerrar, GastoDelCierre, MovimientoPosteriorEntrada, ReembolsoDelCierre, TicketDelCierre } from '../../core/cierre';
 import type { Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
-import type { CierreDiaDto } from './cierres.dto';
+import type { AnuladosSinAutorizacionDto, CierreDiaDto, SumaSinAutorizacionDto, TotalUsuarioSinAutorizacionDto } from './cierres.dto';
 import { CUENTA, ENTRO } from './dinero-ticket';
-import { PLAZO_ANULACION_HORAS } from '../../core/saldo-anulacion';
+import { PLAZO_SUSTITUCION_HORAS } from '../../core/saldo-anulacion';
 
 /**
  * Consultas del dinero de un día local de la privada (spec 011, D-8), reutilizables por el reporte de cierre (012) y la 014.
@@ -18,7 +18,8 @@ import { PLAZO_ANULACION_HORAS } from '../../core/saldo-anulacion';
  * Corren con el `EntityManager` de la petición (contexto RLS); `tz` es `privadas.zona_horaria`.
  */
 
-const PLAZO = `interval '${PLAZO_ANULACION_HORAS} hours'`;
+/** Spec 052: el saldo de un anulado se pierde 24 horas después de autorizar la anulación (`plazoParaSustituir`). */
+const PLAZO = `interval '${PLAZO_SUSTITUCION_HORAS} hours'`;
 
 /** Límites `[desde, hasta)` en `creado_en` para los días locales `desde`..`hasta` (inclusive), con `$2` = desde, `$3` = hasta, `$4` = tz. */
 const ENTRE_DIAS = `creado_en >= (CAST($2 AS date)::timestamp AT TIME ZONE $4) AND creado_en < ((CAST($3 AS date) + 1)::timestamp AT TIME ZONE $4)`;
@@ -137,7 +138,7 @@ export interface DineroRetenido {
 }
 
 /**
- * Los saldos que se usaron ese día (en el ticket que sustituye al anulado) o que se perdieron ese día: 48 horas después de autorizar la
+ * Los saldos que se usaron ese día (en el ticket que sustituye al anulado) o que se perdieron ese día: 24 horas después de autorizar la
  * anulación sin que nadie los usara. Un saldo de $0 no sale.
  */
 export async function dineroRetenidoDelDia(m: EntityManager, privadaId: string, tz: string, dia: Fecha): Promise<DineroRetenido[]> {
@@ -161,6 +162,54 @@ export async function dineroRetenidoDelDia(m: EntityManager, privadaId: string, 
     folio: Number(f.folio), cobradoEl: f.cobrado_el, cobradoCentavos: Number(f.cobrado), devueltoCentavos: Number(f.devuelto),
     quedoCentavos: Number(f.cobrado) - Number(f.devuelto), destino: f.nuevo === null ? ('perdido' as const) : ('usado' as const), folioNuevo: f.nuevo === null ? null : Number(f.nuevo),
   }));
+}
+
+/**
+ * Spec 052: «Anulados y cobrados de nuevo sin autorización» del día local en que se hicieron, por hora, con el total por usuario. No suma nada al
+ * corte: el cobro nuevo ya está en los tickets del día (solo lo que entró) y lo que sobró, en las devoluciones (`sobrante`).
+ */
+export async function anuladosSinAutorizacionDelDia(m: EntityManager, privadaId: string, tz: string, dia: Fecha): Promise<AnuladosSinAutorizacionDto> {
+  const filas: {
+    id: string; folio: string; fecha: string; total: string; metodo: Metodo; en: Date; hora: string; usuario_id: string; usuario: string | null; motivo: string | null;
+    nuevo_id: string; nuevo_folio: string; nuevo_total: string; nuevo_metodo: Metodo; devolucion: 'efectivo' | 'transferencia' | null;
+  }[] = await m.query(
+    `SELECT k.id, k.folio, ((k.creado_en AT TIME ZONE $4)::date)::text AS fecha, k.total_centavos AS total, k.metodo, k.anulado_en AS en,
+       to_char(k.anulado_en AT TIME ZONE $4, 'HH24:MI') AS hora, k.anulado_por AS usuario_id, u.nombre AS usuario, k.anulado_motivo AS motivo,
+       n.id AS nuevo_id, n.folio AS nuevo_folio, n.total_centavos AS nuevo_total, n.metodo AS nuevo_metodo, d.metodo AS devolucion
+     FROM tickets k
+     JOIN tickets n ON n.privada_id = $1 AND n.sustituye_ticket_id = k.id
+     LEFT JOIN usuarios u ON u.id = k.anulado_por
+     LEFT JOIN devoluciones_ticket d ON d.ticket_id = k.id AND d.tipo = 'sobrante'
+     WHERE k.privada_id = $1 AND k.anulacion_sin_autorizacion
+       AND k.anulado_en >= (CAST($2 AS date)::timestamp AT TIME ZONE $4) AND k.anulado_en < ((CAST($3 AS date) + 1)::timestamp AT TIME ZONE $4)
+     ORDER BY k.anulado_en, k.folio`,
+    [privadaId, dia, dia, tz],
+  );
+  const filasDto = filas.map((f) => {
+    const diferenciaCentavos = Number(f.nuevo_total) - Number(f.total);
+    return {
+      en: f.en.toISOString(), hora: f.hora, usuario: { id: f.usuario_id, nombre: f.usuario ?? '' }, motivo: f.motivo ?? '',
+      anulado: { ticketId: f.id, folio: Number(f.folio), dia: f.fecha, totalCentavos: Number(f.total), metodo: f.metodo },
+      nuevo: { ticketId: f.nuevo_id, folio: Number(f.nuevo_folio), totalCentavos: Number(f.nuevo_total) },
+      diferenciaCentavos,
+      diferenciaMetodo: diferenciaCentavos > 0 ? (f.nuevo_metodo as 'efectivo' | 'tarjeta' | 'transferencia') : diferenciaCentavos < 0 ? f.devolucion : null,
+    };
+  });
+  const sumar = (t: SumaSinAutorizacionDto, dif: number): SumaSinAutorizacionDto => ({
+    veces: t.veces + 1, devueltoCentavos: t.devueltoCentavos + Math.max(0, -dif), cobradoCentavos: t.cobradoCentavos + Math.max(0, dif),
+  });
+  const cero = { veces: 0, devueltoCentavos: 0, cobradoCentavos: 0 };
+  const porUsuario = new Map<string, TotalUsuarioSinAutorizacionDto>();
+  let total: SumaSinAutorizacionDto = cero;
+  for (const x of filasDto) {
+    porUsuario.set(x.usuario.id, { usuario: x.usuario, ...sumar(porUsuario.get(x.usuario.id) ?? cero, x.diferenciaCentavos) });
+    total = sumar(total, x.diferenciaCentavos);
+  }
+  return {
+    filas: filasDto,
+    porUsuario: [...porUsuario.values()].sort((a, b) => a.usuario.nombre.localeCompare(b.usuario.nombre) || a.usuario.id.localeCompare(b.usuario.id)),
+    total,
+  };
 }
 
 /**

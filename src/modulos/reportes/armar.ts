@@ -6,7 +6,7 @@ import { unirPeriodos, type PeriodoMeses } from '../../core/periodos-meses';
 import { formaDePago, gastoYtdPorMes, horasDeTickets, porcentajeDecimas, productividadPorHora, tablaConTotales } from '../../core/reporte-cierre';
 import type { Metodo } from '../../core/tipos';
 import type { PersonaDto } from '../solicitudes/solicitudes.dto';
-import type { DineroRetenidoDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
+import type { AnuladosSinAutorizacionDto, DineroRetenidoDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
 import type { AjusteReporteDto, EfectivoEnCajaDto, FormaDePagoPeriodoDto, GastoDelDiaDto, ReporteCierreDto, TablaResultadosDto, TicketDelDiaDto } from './reportes.dto';
 
 /**
@@ -61,6 +61,8 @@ export interface EntradaReporte {
   reembolsosDelDia?: readonly ReembolsoDelDiaDto[];
   /** Spec 043: el dinero de tickets anulados que se usó o se perdió ese día (ausente si no hubo). */
   dineroRetenido?: readonly DineroRetenidoDto[];
+  /** Spec 052: «Anulados y cobrados de nuevo sin autorización» del día (ausente si no hubo). */
+  anuladosSinAutorizacion?: AnuladosSinAutorizacionDto;
   /** Spec 025: el cargo por servicio en línea por día local, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
   cargoServicioPorDia?: readonly { fecha: Fecha; centavos: Centavos }[];
   /** Spec 044: el IVA de los tickets con factura por día local, del 1 de enero al día del reporte (vacío o ausente si no hubo). */
@@ -225,6 +227,7 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
     },
     reembolsosDelDia: [...(e.reembolsosDelDia ?? [])],
     dineroRetenido: [...(e.dineroRetenido ?? [])],
+    anuladosSinAutorizacion: e.anuladosSinAutorizacion ?? { filas: [], porUsuario: [], total: { veces: 0, devueltoCentavos: 0, cobradoCentavos: 0 } },
     ingresosDelDia: { tickets: ticketsOrdenados, totalCentavos: ticketsOrdenados.reduce((s, t) => s + t.totalCentavos, 0) },
     gastoDiario: { dias: gastoDias.map((d) => ({ ...d, porcentajeDecimas: porcentaje(d.centavos, totalGastoMes) })), totalCentavos: totalGastoMes },
     ajustes: [...e.ajustes]

@@ -3,6 +3,7 @@ import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import type { PagosDb } from '../../db/pagos';
 import type { Solicitud, Ticket } from '../../db/entidades';
 import type { BitacoraService } from '../bitacora/bitacora.service';
+import { AnulacionTickets } from '../cobro/anulacion';
 import { SolicitudesService } from './solicitudes.service';
 
 const SESION = { usuarioId: 'u-super', rol: 'supervisor', empresaId: 'e', privadas: ['p1'], privadaActivaId: 'p1' };
@@ -54,7 +55,8 @@ function armar(pago: { id: string; estado: string; totalCentavos: number; cargoI
     }),
   };
   const bitacora = { registrar: jest.fn(async () => undefined) };
-  const s = new SolicitudesService(contexto as unknown as ContextoSolicitud, bitacora as unknown as BitacoraService, {} as Config, pagos as unknown as PagosDb);
+  const anulacion = new AnulacionTickets(contexto as unknown as ContextoSolicitud, bitacora as unknown as BitacoraService, pagos as unknown as PagosDb);
+  const s = new SolicitudesService(contexto as unknown as ContextoSolicitud, bitacora as unknown as BitacoraService, {} as Config, pagos as unknown as PagosDb, anulacion);
   return { anular: () => (s as unknown as { anular(x: Solicitud): Promise<void> }).anular(SOL), orden, pagos, bitacora, m };
 }
 
@@ -108,7 +110,7 @@ describe('devolución por suspensión en línea: la rama manual de SPEI (spec 02
     t.pagos.alertar.mockImplementation(async (_m: unknown, a: { tipo: string }) => (roles.push(a.tipo), true));
     const s = new SolicitudesService(
       { sesion: () => SESION, manager: () => t.m, ejecutarAutorSistema: async (_m: unknown, _c: unknown, fn: () => unknown) => fn() } as unknown as ContextoSolicitud,
-      t.bitacora as unknown as BitacoraService, {} as Config, t.pagos as unknown as PagosDb,
+      t.bitacora as unknown as BitacoraService, {} as Config, t.pagos as unknown as PagosDb, {} as AnulacionTickets,
     );
     await (s as unknown as { devolverEnLinea(x: Solicitud, p: unknown, monto: number): Promise<void> }).devolverEnLinea(SUSP, SUGERIDO, 18_000);
     return { ...t, roles };
@@ -142,7 +144,7 @@ describe('suspender con un pago en línea abierto (spec 025): sinPagoEnCurso', (
       abiertosDeObjetivo: jest.fn(async () => (orden.push('abiertos'), abiertos)),
     };
     const s = new SolicitudesService(
-      { sesion: () => SESION, manager: () => ({}) } as unknown as ContextoSolicitud, { registrar: jest.fn() } as unknown as BitacoraService, {} as Config, pagos as unknown as PagosDb,
+      { sesion: () => SESION, manager: () => ({}) } as unknown as ContextoSolicitud, { registrar: jest.fn() } as unknown as BitacoraService, {} as Config, pagos as unknown as PagosDb, {} as AnulacionTickets,
     );
     const revisar = (objetivo: object, bloquear: boolean) => (s as unknown as { sinPagoEnCurso(o: object, b: boolean): Promise<void> }).sinPagoEnCurso(objetivo, bloquear);
     return { orden, pagos, revisar };

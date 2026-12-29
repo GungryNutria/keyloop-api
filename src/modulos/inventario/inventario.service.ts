@@ -7,6 +7,7 @@ import { puede } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { bloquearNumeros, cambiarNumero, candadoInventario, rangoEnInventario, registrarBloque, situacionDe, soltarAsignacion } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { CobroService } from '../cobro/cobro.service';
 import { tagsReutilizables } from '../cobro/tags-reutilizables';
 import type {
   AsignacionDto, BloqueAgregadoDto, BloqueDeshechoDto, BloqueDto, CambiarEstadoInventarioDto, ConsultaInventarioDto, ConsultaLibresDto, CrearBloqueDto, DisponibilidadTagDto, ListaBloquesDto, ListaInventarioDto, TagInventarioDetalleDto, TagInventarioDto,
@@ -46,6 +47,7 @@ export class InventarioService {
   constructor(
     private readonly contexto: ContextoSolicitud,
     private readonly bitacora: BitacoraService,
+    private readonly cobro: CobroService,
   ) {}
 
   private get m() {
@@ -245,7 +247,14 @@ export class InventarioService {
   // --- caja ---
 
   /** Lo que la caja dice bajo el número al completar 8 dígitos. No aparta nada: al cobrar se vuelve a revisar con candado. */
-  async disponibilidad(numero: string, sustituyeTicketId?: string): Promise<DisponibilidadTagDto> {
+  async disponibilidad(numero: string, sustituyeTicketId?: string, anulaTicketId?: string): Promise<DisponibilidadTagDto> {
+    // Spec 052: con «Anular y cobrar de nuevo», como si ese ticket ya estuviera anulado (sin escribir nada): lo que cancelaría se puede usar otra vez.
+    if (anulaTicketId) {
+      if (sustituyeTicketId) {
+        throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'anulaTicketId', codigo: 'invalido', mensaje: 'Indica solo uno: anulaTicketId o sustituyeTicketId.' }] });
+      }
+      return this.cobro.comoAnulado(anulaTicketId, undefined, () => this.disponibilidad(numero, anulaTicketId));
+    }
     const [s] = await situacionDe(this.m, this.privadaId, [numero]);
     const estado = disponibilidad(s);
     const reutiliza = estado === 'NO_DEVUELTO' && sustituyeTicketId && s.titularId

@@ -8,6 +8,7 @@ import type { TarifasService } from '../catalogos/catalogos.service';
 import type { TitularesService } from '../titulares/titulares.service';
 import { CobroService, type TicketACrear } from './cobro.service';
 import type { TicketsService } from './tickets.service';
+import type { AnulacionTickets } from './anulacion';
 
 /**
  * Spec 020 F2, T-1: `CobroService.crear` firma con `autor()` y, antes de tocar la base, exige que el sistema (la pasarela) cobre solo
@@ -21,7 +22,7 @@ function armar() {
   });
   const m = { query: jest.fn(async (sql: string) => (sql.startsWith('SELECT current_setting') ? [{}] : [])), findOneBy } as unknown as EntityManager;
   const contexto = new ContextoSolicitud();
-  const cobro = new CobroService(contexto, {} as BitacoraService, {} as TitularesService, {} as TarifasService, {} as TicketsService, {} as Config);
+  const cobro = new CobroService(contexto, {} as BitacoraService, {} as TitularesService, {} as TarifasService, {} as TicketsService, {} as Config, {} as AnulacionTickets);
   const ctx = { empresaId: 'emp-1', privadaId: 'priv-1', autor: 'pasarela' as const };
   const enPasarela = (d: Partial<TicketACrear>) =>
     contexto.ejecutarAutorSistema(m, ctx, () => cobro.crear({ ...BASE, ...d } as TicketACrear, 'en_linea:pago-1'));

@@ -48,7 +48,7 @@ describe('anular con devolución (spec 043, D1)', () => {
     expect((await db.query('SELECT estado, conserva_cobro AS conserva FROM tickets WHERE id = $1', [t.id])).rows[0]).toEqual({ estado: 'anulado', conserva: true });
     const d = await detalle(t.id);
     expect(d).toMatchObject({ estado: 'anulado', devolucion: { montoCentavos: 1000, metodo: 'efectivo', en: expect.any(String) }, plazoAnular: null, anulacionPendiente: null, plazoCobrarDeNuevo: { vencido: false } });
-    expect(Date.parse(d.plazoCobrarDeNuevo.hasta) - Date.parse(d.anuladoEn)).toBe(48 * 3_600_000);
+    expect(Date.parse(d.plazoCobrarDeNuevo.hasta) - Date.parse(d.anuladoEn)).toBe(24 * 3_600_000); // spec 052: cobrar de nuevo, 24 h
     const [log] = (await e.api('super.norte').get(`${V}/bitacora?entidad=ticket&entidadId=${t.id}`)).body.items;
     expect(log).toMatchObject({ accion: 'anular', despues: { estado: 'anulado', devolucion: { montoCentavos: 1000, metodo: 'efectivo' } } });
     const [mov] = (await e.api('super.norte').get(`${V}/titulares/${e.ids.titulares.ana}/historial?tipo=tickets`)).body.items;
@@ -118,18 +118,18 @@ describe('anular con devolución (spec 043, D1)', () => {
     expect((await detalle(tarde.id)).plazoAnular).toEqual({ hasta: expect.any(String), vencido: true });
   });
 
-  it('plazo de 48 h para cobrar el que sustituye, desde que se autorizó y no desde que se emitió (47:59 pasa, 48:01 no), en la vista previa y en el ticket', async () => {
+  it('plazo de 24 h (spec 052) para cobrar el que sustituye, desde que se autorizó y no desde que se emitió (23:59 pasa, 24:01 no), en la vista previa y en el ticket', async () => {
     const t = await cobrar(porta());
     const s = await pedir('caja.norte', t.id, { montoCentavos: 0 });
     await envejecer(t.id, '6 days'); // se autoriza tarde: el plazo corre desde aquí
     expect((await aprobar(s.body.solicitudId)).status).toBe(200);
     const autorizado = (horas: string) => db.query('UPDATE tickets SET anulado_en = now() - $2::interval WHERE id = $1', [t.id, horas]);
     const previa = () => e.api('caja.norte').post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', ...porta(), sustituyeTicketId: t.id });
-    await autorizado('48 hours 1 minute');
+    await autorizado('24 hours 1 minute');
     const real = await e.api('caja.norte').post(`${V}/tickets`, { metodo: 'efectivo', ...porta(), sustituyeTicketId: t.id, totalEsperadoCentavos: 3000 }).set('Idempotency-Key', 'ad-tarde');
     for (const r of [await previa(), real]) expect([r.status, r.body.codigo, r.body.detalles]).toEqual([422, 'SUSTITUCION_FUERA_DE_PLAZO', { folio: t.folio, hasta: expect.any(String) }]);
     expect((await detalle(t.id)).plazoCobrarDeNuevo).toEqual({ hasta: expect.any(String), vencido: true });
-    await autorizado('47 hours 59 minutes');
+    await autorizado('23 hours 59 minutes');
     expect((await previa()).status).toBe(200);
   });
 

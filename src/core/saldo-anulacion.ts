@@ -6,8 +6,10 @@ import { ErrorNegocio } from './errores';
  * en el ticket que sustituye al anulado; si nadie lo usa, se queda en la caja.
  */
 
-/** Horas para pedir la anulación (desde que se emitió el ticket) y para cobrar el que lo sustituye (desde que se autorizó). */
+/** Horas para pedir la anulación, desde que se emitió el ticket. */
 export const PLAZO_ANULACION_HORAS = 48;
+/** Spec 052: horas para cobrar el ticket que sustituye a un anulado, desde que se autorizó la anulación (antes 48). */
+export const PLAZO_SUSTITUCION_HORAS = 24;
 
 export const METODOS_DEVOLUCION = ['efectivo', 'transferencia'] as const;
 export type MetodoDevolucion = (typeof METODOS_DEVOLUCION)[number];
