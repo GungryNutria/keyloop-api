@@ -67,7 +67,7 @@ describe('TAGs libres para la caja (spec 041)', () => {
 
   it('los tres roles la usan; valida q y límite', async () => {
     for (const u of ['super.norte', 'admin.demo']) expect((await libres('?q=830000', u)).total).toBe(7);
-    for (const q of ['q=', 'q=12a', 'q=123456789', 'q=-1', 'limite=0', 'limite=51', 'limite=x']) {
+    for (const q of ['q=', 'q=12a', 'q=123456789', 'q=-1', 'limite=0', 'limite=51', 'limite=x', 'limite=1.5']) {
       const r = await e.api('caja.norte').get(`${V}/tags/libres?${q}`);
       expect([q, r.status, r.body.codigo]).toEqual([q, 400, 'VALIDACION']);
     }
