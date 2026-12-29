@@ -1,7 +1,7 @@
-import { errorFechasPromo, MESES_ANUALIDAD, mesesCobradosAnualidad, mesesDeRegalo, piezasDeRegalo, promoVigente, TIPOS_PROMO } from './promos';
+import { aplicaConMetodo, errorFechasPromo, MESES_ANUALIDAD, mesesCobradosAnualidad, mesesDeRegalo, METODOS_PROMO_OMISION, metodosVigentes, normalizarMetodosPromo, piezasDeRegalo, promoVigente, TIPOS_PROMO } from './promos';
 
 describe('promos (spec 024)', () => {
-  const promo = (activa: boolean, inicio: string | null = null, fin: string | null = null) => ({ activa, inicio, fin });
+  const promo = (activa: boolean, inicio: string | null = null, fin: string | null = null) => ({ activa, inicio, fin, metodos: ['efectivo', 'transferencia'] as const });
 
   it('sin fila o con el switch apagado no aplica, aunque la fecha caiga en el rango', () => {
     expect(promoVigente(null, '2026-12-21')).toBe(false);
@@ -29,10 +29,34 @@ describe('promos (spec 024)', () => {
     expect(() => promoVigente(promo(true), '2026-12')).toThrow(RangeError);
   });
 
-  it('la anualidad cobra 11 con el regalo en efectivo, transferencia y tarjeta; en línea siempre 12', () => {
+  it('la anualidad cobra 11 solo con un método que acepta la promo; en línea siempre 12', () => {
+    const todos = ['efectivo', 'transferencia', 'tarjeta', 'en_linea'] as const;
     expect(MESES_ANUALIDAD).toBe(12);
-    expect((['efectivo', 'transferencia', 'tarjeta', 'en_linea'] as const).map((m) => mesesCobradosAnualidad(m, true))).toEqual([11, 11, 11, 12]);
-    expect((['efectivo', 'transferencia', 'tarjeta', 'en_linea'] as const).map((m) => mesesCobradosAnualidad(m, false))).toEqual([12, 12, 12, 12]);
+    // Por omisión: efectivo y transferencia; la tarjeta cobra 12 (decisión del Chief, 2026-12-29).
+    expect(todos.map((m) => mesesCobradosAnualidad(m, METODOS_PROMO_OMISION.mes_regalo))).toEqual([11, 11, 12, 12]);
+    expect(todos.map((m) => mesesCobradosAnualidad(m, ['efectivo', 'tarjeta', 'transferencia']))).toEqual([11, 11, 11, 12]);
+    expect(todos.map((m) => mesesCobradosAnualidad(m, ['tarjeta']))).toEqual([12, 12, 11, 12]);
+    expect(todos.map((m) => mesesCobradosAnualidad(m, []))).toEqual([12, 12, 12, 12]);
+  });
+
+  it('métodos por omisión: el mes de regalo sin tarjeta, el porta TAG gratis con los tres', () => {
+    expect(METODOS_PROMO_OMISION).toEqual({ mes_regalo: ['efectivo', 'transferencia'], porta_tag_gratis: ['efectivo', 'tarjeta', 'transferencia'] });
+  });
+
+  it('metodosVigentes: los de la promo si aplica en la fecha, ninguno si no; aplicaConMetodo nunca con en_linea', () => {
+    expect(metodosVigentes(promo(true), '2026-12-21')).toEqual(['efectivo', 'transferencia']);
+    expect(metodosVigentes(promo(false), '2026-12-21')).toEqual([]);
+    expect(metodosVigentes(promo(true, null, '2026-12-20'), '2026-12-21')).toEqual([]);
+    expect(metodosVigentes(null, '2026-12-21')).toEqual([]);
+    expect([aplicaConMetodo(['efectivo'], 'efectivo'), aplicaConMetodo(['efectivo'], 'tarjeta'), aplicaConMetodo(['efectivo', 'tarjeta', 'transferencia'], 'en_linea')]).toEqual([true, false, false]);
+  });
+
+  it('normalizarMetodosPromo: al menos uno, solo de caja, sin repetir, en el orden de METODOS_CAJA', () => {
+    expect(normalizarMetodosPromo(['transferencia', 'efectivo'])).toEqual({ metodos: ['efectivo', 'transferencia'] });
+    expect(normalizarMetodosPromo(['tarjeta'])).toEqual({ metodos: ['tarjeta'] });
+    expect(normalizarMetodosPromo([])).toHaveProperty('mensaje');
+    expect(normalizarMetodosPromo(['en_linea'])).toHaveProperty('mensaje');
+    expect(normalizarMetodosPromo(['efectivo', 'efectivo'])).toHaveProperty('mensaje');
   });
 
   it('mesesRegalo sale del renglón congelado (Q7): cubiertos − cobrados solo en la anualidad', () => {

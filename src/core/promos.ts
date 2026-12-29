@@ -1,5 +1,6 @@
 import { esFecha, type Fecha } from './meses';
-import type { Metodo } from './tipos';
+import { esMetodoCaja, METODOS_CAJA } from './metodos-pago';
+import type { Metodo, MetodoCaja } from './tipos';
 
 /**
  * Promos por privada (specs 024 y 033): `mes_regalo` (la anualidad cubre 12 meses y cobra 11) y `porta_tag_gratis` (cada TAG nuevo que
@@ -15,7 +16,22 @@ export interface Promo {
   inicio: Fecha | null;
   /** Último día en que aplica (inclusive); nulo = sin límite. */
   fin: Fecha | null;
+  /**
+   * Métodos de pago de caja con los que aplica (al menos uno, sin repetir, en el orden de `METODOS_CAJA`). El pago en línea
+   * (`en_linea`) nunca lleva promo y no es opción.
+   */
+  metodos: readonly MetodoCaja[];
 }
+
+/**
+ * Métodos con los que aplica cada promo cuando no hay fila o la web no los manda al crearla (decisión del Chief, 2026-12-29): el mes de
+ * regalo no aplica con tarjeta; el porta TAG gratis aplica con los tres (como antes). La migración `1797279900000-promo-metodos` deja
+ * los mismos valores en las filas que ya existían.
+ */
+export const METODOS_PROMO_OMISION: Readonly<Record<TipoPromo, readonly MetodoCaja[]>> = {
+  mes_regalo: ['efectivo', 'transferencia'],
+  porta_tag_gratis: [...METODOS_CAJA],
+};
 
 /** Meses que cubre la anualidad (y que cobra sin la promo). */
 export const MESES_ANUALIDAD = 12;
@@ -33,11 +49,37 @@ export function promoVigente(promo: Promo | null | undefined, fecha: Fecha): boo
 }
 
 /**
- * Meses que cobra la anualidad (spec 024): 11 con el mes de regalo vigente en la caja (efectivo, transferencia y tarjeta); el pago en
- * línea (`en_linea`) cobra siempre 12 (la pasarela no lleva la promo).
+ * Métodos con los que la promo aplica en `fecha`: los suyos si está vigente (`promoVigente`), ninguno si no. Es lo que lleva el
+ * contexto del cobro (`ContextoCobro.mesRegalo` y `.portaTagGratis`).
  */
-export function mesesCobradosAnualidad(metodo: Metodo, mesRegaloVigente: boolean): number {
-  return metodo !== 'en_linea' && mesRegaloVigente ? MESES_ANUALIDAD - 1 : MESES_ANUALIDAD;
+export function metodosVigentes(promo: Promo | null | undefined, fecha: Fecha): readonly MetodoCaja[] {
+  return promo && promoVigente(promo, fecha) ? promo.metodos : [];
+}
+
+/** Si una promo con esos métodos aplica a un cobro con `metodo`. El pago en línea nunca la lleva. */
+export function aplicaConMetodo(metodos: readonly MetodoCaja[], metodo: Metodo): boolean {
+  return metodo !== 'en_linea' && metodos.includes(metodo);
+}
+
+/**
+ * Meses que cobra la anualidad (spec 024): 11 si el mes de regalo aplica hoy con el método del cobro, 12 si no. `metodosMesRegalo` son
+ * los métodos con los que aplica hoy (`metodosVigentes`; vacío si está apagada o fuera de fechas). Por omisión acepta efectivo y
+ * transferencia: con tarjeta cobra 12 (decisión del Chief, 2026-12-29). El pago en línea (`en_linea`) cobra siempre 12.
+ */
+export function mesesCobradosAnualidad(metodo: Metodo, metodosMesRegalo: readonly MetodoCaja[]): number {
+  return aplicaConMetodo(metodosMesRegalo, metodo) ? MESES_ANUALIDAD - 1 : MESES_ANUALIDAD;
+}
+
+/**
+ * Normaliza y valida los métodos de una promo: al menos uno, solo de caja (`efectivo`, `tarjeta`, `transferencia`), sin repetir. Sale en
+ * el orden de `METODOS_CAJA`. Una promo sin métodos no aplicaría nunca: para eso está el switch, así que se rechaza.
+ */
+export function normalizarMetodosPromo(metodos: readonly string[]): { metodos: MetodoCaja[] } | { mensaje: string } {
+  if (metodos.length === 0) return { mensaje: 'Marca al menos un método de pago; para que no aplique, apaga la promo.' };
+  if (metodos.some((m) => !esMetodoCaja(m)) || new Set(metodos).size !== metodos.length) {
+    return { mensaje: 'Los métodos de pago deben ser efectivo, tarjeta o transferencia, sin repetir.' };
+  }
+  return { metodos: METODOS_CAJA.filter((m) => metodos.includes(m)) };
 }
 
 /**

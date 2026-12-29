@@ -28,8 +28,8 @@ describe('promos: mes de regalo (spec 024)', () => {
     expect([r.status, r.body]).toEqual([200, {
       hoy: '2026-12-05',
       promos: [
-        { tipo: 'mes_regalo', activa: false, inicio: null, fin: null, aplicaHoy: false },
-        { tipo: 'porta_tag_gratis', activa: false, inicio: null, fin: null, aplicaHoy: false, regaladosMes: 0 },
+        { tipo: 'mes_regalo', activa: false, inicio: null, fin: null, metodos: ['efectivo', 'transferencia'], aplicaHoy: false },
+        { tipo: 'porta_tag_gratis', activa: false, inicio: null, fin: null, metodos: ['efectivo', 'tarjeta', 'transferencia'], aplicaHoy: false, regaladosMes: 0 },
       ],
     }]);
     expect(await totalAnual()).toBe(108000);
@@ -46,12 +46,13 @@ describe('promos: mes de regalo (spec 024)', () => {
 
   it('activar deja promo/activar en la bitácora y la caja cobra 11; sin cambios no escribe otra entrada', async () => {
     const r = await guardar({ activa: true });
-    expect([r.status, r.body]).toEqual([200, { tipo: 'mes_regalo', activa: true, inicio: null, fin: null, aplicaHoy: true }]);
+    expect([r.status, r.body]).toEqual([200, { tipo: 'mes_regalo', activa: true, inicio: null, fin: null, metodos: ['efectivo', 'transferencia'], aplicaHoy: true }]);
     expect(await totalAnual()).toBe(99000);
     const [ultima] = await bitacora();
     expect(ultima).toMatchObject({
       accion: 'activar', usuarioId: e.ids.usuarios['admin.demo'],
-      antes: { tipo: 'mes_regalo', activa: false, inicio: null, fin: null }, despues: { tipo: 'mes_regalo', activa: true, inicio: null, fin: null },
+      antes: { tipo: 'mes_regalo', activa: false, inicio: null, fin: null, metodos: ['efectivo', 'transferencia'] },
+      despues: { tipo: 'mes_regalo', activa: true, inicio: null, fin: null, metodos: ['efectivo', 'transferencia'] },
     });
     expect((await guardar({ activa: true })).status).toBe(200);
     expect(await bitacora()).toHaveLength(1);

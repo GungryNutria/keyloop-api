@@ -6606,6 +6606,17 @@
             "nullable": true,
             "deprecated": true
           },
+          "portaTagGratisMetodos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "efectivo",
+                "tarjeta",
+                "transferencia"
+              ]
+            }
+          },
           "privadaId": {
             "type": "string"
           },
@@ -6705,6 +6716,7 @@
           "casetaVisitas",
           "asociacionColonos",
           "telefonoEmergencia",
+          "portaTagGratisMetodos",
           "privadaId",
           "nombre",
           "mesesGracia",
@@ -16576,6 +16588,17 @@
             ],
             "type": "string"
           },
+          "metodos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "efectivo",
+                "tarjeta",
+                "transferencia"
+              ]
+            }
+          },
           "activa": {
             "type": "boolean"
           },
@@ -16596,6 +16619,7 @@
         },
         "required": [
           "tipo",
+          "metodos",
           "activa",
           "inicio",
           "fin",
@@ -16623,6 +16647,17 @@
       "GuardarPromoDto": {
         "type": "object",
         "properties": {
+          "metodos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "efectivo",
+                "tarjeta",
+                "transferencia"
+              ]
+            }
+          },
           "activa": {
             "type": "boolean"
           },
