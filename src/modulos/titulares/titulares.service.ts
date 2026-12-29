@@ -81,6 +81,8 @@ const placasNorm = (p: string): string => p.toLowerCase().replace(/[^a-z0-9]/g, 
 const lleno = (x: string | undefined | null): x is string => typeof x === 'string' && x.trim() !== '';
 /** El texto recortado, o `null` si viene vacío (los opcionales vacíos se guardan `NULL`). */
 const textoONulo = (x: string | undefined | null): string | null => (lleno(x) ? x.trim() : null);
+// `@MaxLength` no cuenta los selectores de variación (U+FE0F) y el CHECK (`char_length`) sí: se cuenta por código, como Postgres.
+const notaLarga = (x: string | undefined | null): boolean => { const n = textoONulo(x); return n !== null && [...n].length > 300; };
 /** Marca y placas de un vehículo tal como se guardan: lo vacío es `NULL` (REQ-52, P-OPC-5). */
 const datosVehiculo = (v: { marcaModelo?: string | null; placas?: string | null }) => ({
   marcaModelo: textoONulo(v.marcaModelo),
@@ -120,6 +122,7 @@ export class TitularesService {
     if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) mal('tenencia', 'La tenencia es propietario o inquilino.');
     if (lleno(d.nivel) && !NIVELES.includes(d.nivel)) mal('nivel', 'El nivel es kinder, primaria o secundaria.');
     if (lleno(d.puesto) && !PUESTOS.includes(d.puesto)) mal('puesto', 'El puesto es padre de familia o docente.');
+    if ('nota' in d && notaLarga(d.nota)) mal('nota', 'La nota admite hasta 300 caracteres.');
     if (alta) {
       // El celular ya lo revisó `validarCelular`.
       for (const k of obligatoriosDeAlta(tipo, d.puesto)) if (k !== 'celular' && !lleno(d[k])) errores.push({ campo: k, codigo: 'requerido', mensaje: FALTA[k] });
@@ -341,7 +344,7 @@ export class TitularesService {
         celular: normalizarCelular(d.celular), correo: normalizarCorreo(d.correo), unidadId: unidad?.id ?? null,
         tenencia: d.tipo === 'residente' ? textoONulo(d.tenencia) : null, razonSocial: textoONulo(d.razonSocial), conFactura: d.conFactura ?? false,
         escuela: textoONulo(d.escuela), puesto: textoONulo(d.puesto), alumno: textoONulo(d.alumno), nivel: textoONulo(d.nivel),
-        dependenciaMotivo: d.dependenciaMotivo ?? null, comentarios: d.comentarios ?? null,
+        dependenciaMotivo: d.dependenciaMotivo ?? null, comentarios: d.comentarios ?? null, nota: textoONulo(d.nota),
       });
     } catch (e) {
       // Dos altas simultáneas con la misma llave: la segunda espera a la primera y choca en el índice único; que reintente.
@@ -352,7 +355,7 @@ export class TitularesService {
     if (vehiculos.length > 0) {
       await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, ...datosVehiculo(v) })));
     }
-    await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { tipo: d.tipo, nombre: d.nombre.trim(), dependenciaMotivo: d.dependenciaMotivo ?? null } });
+    await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { tipo: d.tipo, nombre: d.nombre.trim(), dependenciaMotivo: d.dependenciaMotivo ?? null, nota: textoONulo(d.nota) } });
     if (fiscales?.datos) await this.escribirFiscales(id, fiscales.datos);
     const tagIds: string[] = [];
     for (const t of tags) {
@@ -596,8 +599,7 @@ export class TitularesService {
     const t = await this.titular(id);
     if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede cambiar su nota.');
     const nota = textoONulo(d.nota);
-    // `@MaxLength` no cuenta los selectores de variación (U+FE0F) y el CHECK (`char_length`) sí: se cuenta por código, como Postgres.
-    if (nota !== null && [...nota].length > 300) this.lanzar([{ campo: 'nota', codigo: 'invalido', mensaje: 'La nota admite hasta 300 caracteres.' }]);
+    if (notaLarga(nota)) this.lanzar([{ campo: 'nota', codigo: 'invalido', mensaje: 'La nota admite hasta 300 caracteres.' }]);
     await this.m.update(Titular, { id }, { nota, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'nota', antes: { nota: t.nota }, despues: { nota } });
     return this.ficha(id);
