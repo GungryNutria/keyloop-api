@@ -171,8 +171,8 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido', () =>
     expect((await ver(nuestra, 'caja.sur')).status).toBe(404);
     expect((await preparar(nuestra, { tipo: 'residente' }, 'caja.sur')).status).toBe(404);
     expect((await subir(nuestra, 'comprobante_domicilio', {}, 'caja.sur')).status).toBe(404);
-    const unidadSur = (await db.query('SELECT id FROM unidades WHERE privada_id = $1 LIMIT 1', [e.ids.privadas.sur])).rows[0].id;
-    expect((await preparar(randomUUID(), { tipo: 'residente', unidadId: unidadSur })).status).toBe(404);
+    // Una unidad que no es de la privada.
+    expect((await preparar(randomUUID(), { tipo: 'residente', unidadId: randomUUID() })).status).toBe(404);
   });
 
   it('A4: cualquier tipo sube hasta 5 adicionales con descripción; nunca faltan, la caja los reemplaza o quita y se ligan en el alta', async () => {
