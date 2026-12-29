@@ -6,7 +6,8 @@
  * vigente. Los cambiamos nosotros, con una publicación: un texto nuevo es un archivo nuevo, nunca una edición (la API no arranca si la huella no
  * coincide). Los `borrador` son de ejemplo: solo se usan fuera de producción.
  * Los reglamentos `2026-12-28-2` son los primeros aprobados, copiados tal cual (con su redacción y su numeración, que salta); exigen firmar otra vez para
- * que no valga lo firmado con uno de ejemplo.
+ * que no valga lo firmado con uno de ejemplo. Los `2026-12-29` solo cambian cómo se lee el nombre («en el fraccionamiento {{fraccionamiento}}», que ahora
+ * es el nombre de la privada): no exigen firmar otra vez.
  */
 export const DOCUMENTOS_FIRMA = ['aviso_privacidad', 'reglamento_residente', 'reglamento_proveedor', 'reglamento_escolar'] as const;
 export type DocumentoFirma = (typeof DOCUMENTOS_FIRMA)[number];
@@ -41,6 +42,12 @@ export interface DatosPrivada {
 }
 const CAMPO: Record<Variable, keyof DatosPrivada> = { fraccionamiento: 'nombre' };
 
+/**
+ * Un dato tal como se pone en el texto: sin lo que el Markdown de los textos (`core/markdown.ts`) lee como formato (negritas, ligas, encabezados,
+ * listas, citas), ni llaves, y en un solo renglón. El lector no tiene escapes, así que esos signos se quitan.
+ */
+export const datoEnTexto = (v: string): string => v.normalize('NFC').replace(/[*_#[\]`<>{}|\\~]/g, '').replace(/\s+/g, ' ').trim();
+
 // --- versiones ---
 
 export interface VersionTexto {
@@ -62,16 +69,19 @@ export const MANIFIESTO: Record<DocumentoFirma, readonly VersionTexto[]> = {
     { version: '2026-12-27', sha256: '268980300b29f8cec438ff263b6d4ee9b2c177a118e5ac4f7548d328129bd92c', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento', 'caseta_residentes', 'caseta_visitas', 'asociacion'] },
     { version: '2026-12-28', sha256: 'fc5eae9b79bb3fee3608cdcf2b09ddd3f42670aeab619d930b8f124aaf0b3071', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
     { version: '2026-12-28-2', sha256: 'b12ff79d3cf995ddbbf7f22953071f80fef22fde407485e26d87797fd5b2c147', borrador: false, exigeFirmarOtraVez: true, variables: ['fraccionamiento'] },
+    { version: '2026-12-29', sha256: '126bb28e2a4f6587a55e16d960a7d8e18de6894b7290da4a0aa2085ef6261852', borrador: false, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
   ],
   reglamento_proveedor: [
     { version: '2026-12-27', sha256: '1e5bafcbf789010695a4718c79fdd9f801149c2beb1de9b084f9a2284ef824a1', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento', 'caseta_visitas'] },
     { version: '2026-12-28', sha256: 'e15127ddd6c911a64c60b3f69436f1193e15a7214919e12f57200a09a4bac1f6', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
     { version: '2026-12-28-2', sha256: '8137cec8d7007b8785c0b1b6432d000dc76e93434d20f5ee98932e1420f9eb16', borrador: false, exigeFirmarOtraVez: true, variables: ['fraccionamiento'] },
+    { version: '2026-12-29', sha256: '02d495d10e7a16c2a6e9ec073b1087db9d235d29ab5f0feda74bc0a3a6da0f81', borrador: false, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
   ],
   reglamento_escolar: [
     { version: '2026-12-27', sha256: 'c8e78f6f4c26675bb839fa380d492e18b3c5e00832c850c045ab1bd9f69b5aeb', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento', 'caseta_visitas'] },
     { version: '2026-12-28', sha256: 'effc1dac8d7641d6980d7577d79965baf7a4160431a43d96685f53448ea148d6', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
     { version: '2026-12-28-2', sha256: '606260aec315e1388511569a5ab3e6e5bd12733b3100ee306923d650220e1929', borrador: false, exigeFirmarOtraVez: true, variables: ['fraccionamiento'] },
+    { version: '2026-12-29', sha256: '08148b026de6a57ffa83f51c0470712b87eb37a03af60c7564d0a9ac53cd0240', borrador: false, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },
   ],
 };
 
@@ -90,10 +100,10 @@ export function revisarVariables(texto: string, declaradas: VersionTexto['variab
 }
 
 /** El texto con los datos de la privada. */
-export const resolverTexto = (texto: string, d: DatosPrivada): string => texto.replace(USO, (_, v: Variable) => d[CAMPO[v]]);
+export const resolverTexto = (texto: string, d: DatosPrivada): string => texto.replace(USO, (_, v: Variable) => datoEnTexto(d[CAMPO[v]]));
 
 /** Solo los datos que el texto usa: lo que se guarda en la evidencia. */
-export const datosUsados = (variables: VersionTexto['variables'], d: DatosPrivada): Partial<DatosPrivada> => Object.fromEntries(VARIABLES.filter((v) => variables.includes(v)).map((v) => [CAMPO[v], d[CAMPO[v]]]));
+export const datosUsados = (variables: VersionTexto['variables'], d: DatosPrivada): Partial<DatosPrivada> => Object.fromEntries(VARIABLES.filter((v) => variables.includes(v)).map((v) => [CAMPO[v], datoEnTexto(d[CAMPO[v]])]));
 
 type Orden = readonly Pick<VersionTexto, 'version' | 'exigeFirmarOtraVez'>[];
 

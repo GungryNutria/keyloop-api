@@ -92,7 +92,7 @@ describe('firmar los textos (spec 045)', () => {
   it('el fraccionamiento es el nombre de la privada: nunca falta, así que todo se lee, se imprime y se firma', async () => {
     expect([(await pendiente('maria')).faltanDatos, (await pendiente('maria', 'aviso_privacidad')).faltanDatos]).toEqual([[], []]);
     const { texto } = await leer('maria');
-    expect([texto.includes('transiten en el Demo Norte.'), texto.includes('{{')]).toEqual([true, false]);
+    expect([texto.includes('transiten en el fraccionamiento Demo Norte.'), texto.includes('{{')]).toEqual([true, false]);
     const aviso = await leer('maria', 'aviso_privacidad');
     expect([aviso.version, aviso.huella, sha256(aviso.texto)]).toEqual([AVISO_PRIVACIDAD_VIGENTE.version, AVISO_PRIVACIDAD_VIGENTE.sha256, AVISO_PRIVACIDAD_VIGENTE.sha256]);
     expect((await firmar('maria', aviso, { clase: 'aviso_privacidad' })).status).toBe(201);
@@ -124,7 +124,7 @@ describe('firmar los textos (spec 045)', () => {
     expect((await configurar({ casetaVisitas: '' })).body.casetaVisitas).toBe('Caseta Sur');
     for (const t of ['maria', 'jardines', 'luis']) {
       const { version, texto } = await leer(t);
-      expect([t, version, texto.includes('Demo Norte'), texto.includes('PRESTADOR DE SERVICIO:'), texto.includes('Caseta Sur'), texto.includes('{{')]).toEqual([t, '2026-12-28-2', true, true, false, false]);
+      expect([t, version, texto.includes('Demo Norte'), texto.includes('PRESTADOR DE SERVICIO:'), texto.includes('Caseta Sur'), texto.includes('{{')]).toEqual([t, '2026-12-29', true, true, false, false]);
     }
     await db.query('UPDATE privadas SET caseta_visitas = NULL WHERE id = $1', [e.ids.privadas.norte]);
   });
