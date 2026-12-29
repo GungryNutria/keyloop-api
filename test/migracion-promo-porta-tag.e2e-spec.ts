@@ -20,7 +20,7 @@ describe('migración promo-porta-tag (spec 033)', () => {
   const migracion = new PromoPortaTag1797278400000();
   const filas = async () => (await db.query('SELECT tipo, activa, inicio::text AS inicio, fin::text AS fin FROM promos WHERE privada_id = $1 ORDER BY tipo', [e.ids.privadas.norte])).rows;
   const insertar = (tipo: string, activa = true) =>
-    db.query('INSERT INTO promos (empresa_id, privada_id, tipo, activa) SELECT empresa_id, id, $2, $3 FROM privadas WHERE id = $1', [e.ids.privadas.norte, tipo, activa]);
+    db.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa, metodos) SELECT empresa_id, id, $2, $3, '{efectivo,tarjeta,transferencia}' FROM privadas WHERE id = $1", [e.ids.privadas.norte, tipo, activa]);
   const forzada = async () => (await db.query("SELECT relforcerowsecurity AS f FROM pg_class WHERE relname = 'promos'")).rows[0].f as boolean;
 
   beforeAll(async () => {

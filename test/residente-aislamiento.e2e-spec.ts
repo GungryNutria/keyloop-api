@@ -147,7 +147,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       );
       await m.query("SELECT set_config('app.rol', 'administrador', true)");
       // Spec 024: la promo del mes de regalo de la privada de Ana, que el residente tampoco debe ver.
-      await m.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa) VALUES ($1, $2, 'mes_regalo', true)", [innovaccess, norte]);
+      await m.query("INSERT INTO promos (empresa_id, privada_id, tipo, activa, metodos) VALUES ($1, $2, 'mes_regalo', true, '{efectivo,transferencia}')", [innovaccess, norte]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
       for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos', 'inventario_tags', 'inventario_bloques']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
@@ -171,7 +171,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     await expect(comoAna("INSERT INTO tarifas (empresa_id, privada_id, vigente_desde, mensual_residente, mensual_proveedor, mensual_personal_especial, ciclo_escolar, nuevo_tag, reposicion, porta_tag) VALUES ($1, $2, '2027-01-01', 1, 1, 1, 1, 1, 1, 1)")).rejects.toThrow(/row-level security/);
     await expect(comoAna("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre) VALUES ($1, $2, 'proveedor', 'Intruso')")).rejects.toThrow(/row-level security/);
     // Spec 024: tampoco se regala la promo del mes de regalo.
-    await expect(comoAna("INSERT INTO promos (empresa_id, privada_id, tipo, activa) VALUES ($1, $2, 'mes_regalo', true)")).rejects.toThrow(/row-level security/);
+    await expect(comoAna("INSERT INTO promos (empresa_id, privada_id, tipo, activa, metodos) VALUES ($1, $2, 'mes_regalo', true, '{efectivo,transferencia}')")).rejects.toThrow(/row-level security/);
     await probar(ds, admin, async (m) => {
       await comoResidente(m, ids.titulares.maria);
       expect((await m.query("UPDATE vehiculos SET marca_modelo = 'Auto Nuevo'"))[1]).toBe(1);
