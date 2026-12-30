@@ -177,6 +177,10 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido y DOCUM
     expect((await subir(nuestra, 'comprobante_domicilio', {}, 'caja.sur')).status).toBe(404);
     // Una unidad que no es de la privada.
     expect((await preparar(randomUUID(), { tipo: 'residente', unidadId: randomUUID() })).status).toBe(404);
+    // Una casa dada de baja tampoco se puede apartar (spec 058, E4).
+    await db.query("UPDATE unidades SET estado = 'baja' WHERE id = $1", [unidadId]);
+    expect((await preparar(randomUUID(), { tipo: 'residente', unidadId })).status).toBe(404);
+    await db.query("UPDATE unidades SET estado = 'activa' WHERE id = $1", [unidadId]);
   });
 
   it('A4: cualquier tipo sube hasta 5 adicionales con descripción; nunca faltan, la caja los reemplaza o quita y se ligan en el alta', async () => {

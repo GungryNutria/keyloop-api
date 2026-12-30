@@ -161,6 +161,8 @@ Va en una transacción: con cualquier error no cambia nada.
 - **Domicilios:** a cada casa del respaldo le devuelve, por su id, lo pagado y la suspensión (`pagado_hasta`, `suspendida_desde`, `reanudada_periodo`), lo único que
   la limpieza le quita. **No revierte el catálogo:** las colonias, calles, edificios y casas agregados, renombrados, movidos o dados de baja después del respaldo se quedan
   como están, y cada titular vuelve a su misma casa, con el domicilio que tenga hoy.
+- **Si una casa se dio de baja después del respaldo**, sus residentes regresan a ella y sigue en baja. El bloque las lista al final en `casa_en_baja_con_residentes`;
+  con `(0 rows)` no hay nada que hacer. Agrega cada una otra vez desde el panel con la misma calle, edificio y casa: es la misma, con su mismo id, lo pagado y la suspensión.
 - **Si una casa del respaldo ya no existe** se detiene con `casas del respaldo que ya no existen` y sus id, sin restaurar nada. El sistema nunca borra casas (solo las
   da de baja, y esas sí existen): alguien la borró a mano. Averigua qué pasó antes de seguir; la opción B sí la recupera.
 - **No regresan** los enlaces de firma y de pre-registro ni las altas en espera, que son temporales: se vuelven a generar en la caja. La bitácora tampoco se revierte.
@@ -207,6 +209,8 @@ SQL
 } > /tmp/restaurar-privada.sql
 psql -X -q -v ON_ERROR_STOP=1 -d "$BD" -f /tmp/restaurar-privada.sql
 echo RESTAURADA
+psql -X -v ON_ERROR_STOP=1 -d "$BD" -c "SELECT u.id, u.clave AS casa_en_baja_con_residentes, count(*) AS residentes FROM public.titulares t JOIN public.unidades u ON u.id = t.unidad_id
+  WHERE t.privada_id = '$PRIVADA' AND t.estado = 'activo' AND u.estado = 'baja' GROUP BY u.id, u.clave ORDER BY u.clave"
 FIN
 ```
 

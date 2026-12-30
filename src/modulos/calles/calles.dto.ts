@@ -3,10 +3,13 @@ import { IsBoolean, IsOptional, IsString, IsUUID, Length, Matches } from 'class-
 
 export class CrearCalleDto {
   @IsString() @Length(1, 80) nombre!: string;
-  /** Clave corta para la clave de unidad, p. ej. UNO. */
-  @Matches(/^[A-Za-z0-9]{1,10}$/, { message: '1 a 10 letras o números' }) claveCorta!: string;
+  /** Clave corta para la clave de unidad, p. ej. UNO. Sin ella la genera el servidor, sin repetir otra de la privada. */
+  @IsOptional() @Matches(/^[A-Za-z0-9]{1,10}$/, { message: '1 a 10 letras o números' }) claveCorta?: string;
+  /** Spec 058 (E4): su colonia; sin ella queda en «Sin colonia». */
+  @IsOptional() @IsUUID() coloniaId?: string;
 }
 
+/** Para cambiarla de colonia, `POST /domicilios/mover`. */
 export class EditarCalleDto {
   @IsOptional() @IsString() @Length(1, 80) nombre?: string;
   @IsOptional() @Matches(/^[A-Za-z0-9]{1,10}$/, { message: '1 a 10 letras o números' }) claveCorta?: string;
@@ -20,10 +23,12 @@ export class CalleDto {
   unidades!: number;
 }
 
-/** Los tres últimos solo llegan con `detalle=true` o `coloniaId` (spec 058): sin ellos la lista es la de siempre. */
+/** Los cuatro últimos solo llegan con `detalle=true` o `coloniaId` (spec 058): sin ellos la lista es la de siempre. */
 export class CalleListaDto extends CalleDto {
   /** Edificios activos. */
   edificios?: number;
+  /** Titulares activos en sus casas. */
+  residentes?: number;
   /** Nulos: la calle no tiene colonia. */
   coloniaId?: string | null;
   colonia?: string | null;
@@ -41,6 +46,9 @@ export class ColoniaDto {
   nombre!: string;
   /** Calles activas de la colonia. */
   calles!: number;
+  /** Casas activas de sus calles. */
+  unidades!: number;
+  residentes!: number;
 }
 
 export class EdificioDto {
@@ -50,12 +58,14 @@ export class EdificioDto {
   dentroFraccionamiento!: boolean | null;
   /** Casas activas del edificio. */
   unidades!: number;
+  residentes!: number;
 }
 
 export class EdificiosDeCalleDto {
   edificios!: EdificioDto[];
   /** Casas activas de la calle que no están en un edificio. */
   sinEdificio!: number;
+  residentesSinEdificio!: number;
 }
 
 export class ConsultaUnidadesDto {
@@ -69,6 +79,8 @@ export class UnidadDeCalleDto {
   clave!: string;
   /** Si vive alguien ahí hoy; nunca quién. */
   conResidentes!: boolean;
+  /** Cuántos titulares activos. */
+  residentes!: number;
 }
 
 /** Spec 009, R-1: mueve todas las unidades activas de la calle a otra calle activa de la privada. */

@@ -1062,6 +1062,44 @@
         "tags": [
           "Calles"
         ]
+      },
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_crearEdificio_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearEdificioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EdificioDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
       }
     },
     "/api/v1/calles/{id}/unidades": {
@@ -1159,6 +1197,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BajaNivelDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",
@@ -1237,6 +1285,318 @@
         },
         "tags": [
           "Colonias"
+        ]
+      },
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_crearColonia_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NombreColoniaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ColoniaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/colonias/{id}": {
+      "patch": {
+        "operationId": "ConfigurarDomiciliosController_editarColonia_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NombreColoniaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ColoniaEditadaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/colonias/{id}/baja": {
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_bajaColonia_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BajaNivelDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BajaHechaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/edificios/{id}": {
+      "patch": {
+        "operationId": "ConfigurarDomiciliosController_editarEdificio_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditarEdificioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EdificioEditadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/edificios/{id}/baja": {
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_bajaEdificio_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BajaNivelDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BajaHechaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/unidades/baja-vacias": {
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_bajaVacias_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BajaVaciasDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BajaVaciasHechaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/unidades/{id}/baja": {
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_bajaUnidad_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BajaHechaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/domicilios/mover/vista-previa": {
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_vistaPrevia_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VistaPreviaMoverPedidoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaMoverDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
+        ]
+      }
+    },
+    "/api/v1/domicilios/mover": {
+      "post": {
+        "operationId": "ConfigurarDomiciliosController_mover_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoverPedidoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovidoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ConfigurarDomicilios"
         ]
       }
     },
@@ -8862,6 +9222,9 @@
           "edificios": {
             "type": "number"
           },
+          "residentes": {
+            "type": "number"
+          },
           "coloniaId": {
             "type": "string",
             "nullable": true
@@ -8905,13 +9268,17 @@
           },
           "unidades": {
             "type": "number"
+          },
+          "residentes": {
+            "type": "number"
           }
         },
         "required": [
           "id",
           "nombre",
           "dentroFraccionamiento",
-          "unidades"
+          "unidades",
+          "residentes"
         ]
       },
       "EdificiosDeCalleDto": {
@@ -8925,11 +9292,15 @@
           },
           "sinEdificio": {
             "type": "number"
+          },
+          "residentesSinEdificio": {
+            "type": "number"
           }
         },
         "required": [
           "edificios",
-          "sinEdificio"
+          "sinEdificio",
+          "residentesSinEdificio"
         ]
       },
       "UnidadDeCalleDto": {
@@ -8946,13 +9317,17 @@
           },
           "conResidentes": {
             "type": "boolean"
+          },
+          "residentes": {
+            "type": "number"
           }
         },
         "required": [
           "id",
           "interior",
           "clave",
-          "conResidentes"
+          "conResidentes",
+          "residentes"
         ]
       },
       "CrearCalleDto": {
@@ -8966,11 +9341,14 @@
           "claveCorta": {
             "type": "string",
             "pattern": "^[A-Za-z0-9]{1,10}$"
+          },
+          "coloniaId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
-          "nombre",
-          "claveCorta"
+          "nombre"
         ]
       },
       "CalleDto": {
@@ -9007,6 +9385,14 @@
           "claveCorta": {
             "type": "string",
             "pattern": "^[A-Za-z0-9]{1,10}$"
+          }
+        }
+      },
+      "BajaNivelDto": {
+        "type": "object",
+        "properties": {
+          "incluirVacios": {
+            "type": "boolean"
           }
         }
       },
@@ -9081,12 +9467,644 @@
           },
           "calles": {
             "type": "number"
+          },
+          "unidades": {
+            "type": "number"
+          },
+          "residentes": {
+            "type": "number"
           }
         },
         "required": [
           "id",
           "nombre",
-          "calles"
+          "calles",
+          "unidades",
+          "residentes"
+        ]
+      },
+      "NombreColoniaDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "nombre"
+        ]
+      },
+      "ColoniaEditadaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "BajaHechaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "calles": {
+            "type": "number"
+          },
+          "edificios": {
+            "type": "number"
+          },
+          "domicilios": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "calles",
+          "edificios",
+          "domicilios"
+        ]
+      },
+      "CrearEdificioDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "dentroFraccionamiento": {
+            "type": "boolean",
+            "nullable": true
+          }
+        },
+        "required": [
+          "nombre"
+        ]
+      },
+      "EditarEdificioDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "dentroFraccionamiento": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
+      },
+      "EdificioEditadoDto": {
+        "type": "object",
+        "properties": {
+          "dentroFraccionamiento": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dentroFraccionamiento",
+          "id",
+          "nombre"
+        ]
+      },
+      "BajaVaciasDto": {
+        "type": "object",
+        "properties": {
+          "unidadIds": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "unidadIds"
+        ]
+      },
+      "BajaVaciasHechaDto": {
+        "type": "object",
+        "properties": {
+          "bajas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "bajas"
+        ]
+      },
+      "OrigenDto": {
+        "type": "object",
+        "properties": {
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "calle",
+              "edificio"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "nivel",
+          "id"
+        ]
+      },
+      "DestinoDto": {
+        "type": "object",
+        "properties": {
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "colonia",
+              "calle",
+              "edificio"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "nivel",
+          "id"
+        ]
+      },
+      "MovimientoPedidoDto": {
+        "type": "object",
+        "properties": {
+          "origen": {
+            "$ref": "#/components/schemas/OrigenDto"
+          },
+          "destino": {
+            "$ref": "#/components/schemas/DestinoDto"
+          }
+        },
+        "required": [
+          "origen",
+          "destino"
+        ]
+      },
+      "ParejaDto": {
+        "type": "object",
+        "properties": {
+          "origenId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "destinoId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "origenId",
+          "destinoId"
+        ]
+      },
+      "VistaPreviaMoverPedidoDto": {
+        "type": "object",
+        "properties": {
+          "movimientos": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovimientoPedidoDto"
+            }
+          },
+          "juntar": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ParejaDto"
+            }
+          },
+          "darDeBaja": {
+            "$ref": "#/components/schemas/DestinoDto"
+          }
+        },
+        "required": [
+          "movimientos"
+        ]
+      },
+      "NivelVistoDto": {
+        "type": "object",
+        "properties": {
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "edificio",
+              "calle",
+              "colonia"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nivel",
+          "id",
+          "nombre"
+        ]
+      },
+      "NombreIdDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nombre"
+        ]
+      },
+      "FilaMovidaDto": {
+        "type": "object",
+        "properties": {
+          "seJuntaCon": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NombreIdDto"
+              }
+            ]
+          },
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "edificio",
+              "calle",
+              "sinEdificio"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "nombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "antes": {
+            "type": "string",
+            "nullable": true
+          },
+          "despues": {
+            "type": "string",
+            "nullable": true
+          },
+          "domicilios": {
+            "type": "number"
+          },
+          "residentes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "nivel",
+          "id",
+          "nombre",
+          "antes",
+          "despues",
+          "domicilios",
+          "residentes"
+        ]
+      },
+      "MovimientoVistoDto": {
+        "type": "object",
+        "properties": {
+          "origen": {
+            "$ref": "#/components/schemas/NivelVistoDto"
+          },
+          "destino": {
+            "$ref": "#/components/schemas/NivelVistoDto"
+          },
+          "domicilios": {
+            "type": "number"
+          },
+          "residentes": {
+            "type": "number"
+          },
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaMovidaDto"
+            }
+          }
+        },
+        "required": [
+          "origen",
+          "destino",
+          "domicilios",
+          "residentes",
+          "filas"
+        ]
+      },
+      "LadoCoincidenciaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "padre": {
+            "type": "string",
+            "nullable": true
+          },
+          "domicilios": {
+            "type": "number"
+          },
+          "residentes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "padre",
+          "domicilios",
+          "residentes"
+        ]
+      },
+      "CoincidenciaDto": {
+        "type": "object",
+        "properties": {
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "edificio",
+              "calle"
+            ]
+          },
+          "origen": {
+            "$ref": "#/components/schemas/LadoCoincidenciaDto"
+          },
+          "destino": {
+            "$ref": "#/components/schemas/LadoCoincidenciaDto"
+          }
+        },
+        "required": [
+          "nivel",
+          "origen",
+          "destino"
+        ]
+      },
+      "LadoRepetidoDto": {
+        "type": "object",
+        "properties": {
+          "unidadId": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "domicilio": {
+            "type": "string"
+          },
+          "interior": {
+            "type": "string"
+          },
+          "residentes": {
+            "type": "number"
+          },
+          "ocupada": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "unidadId",
+          "clave",
+          "domicilio",
+          "interior",
+          "residentes",
+          "ocupada"
+        ]
+      },
+      "RepetidoDto": {
+        "type": "object",
+        "properties": {
+          "mismoDomicilio": {
+            "type": "boolean"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "origen": {
+            "$ref": "#/components/schemas/LadoRepetidoDto"
+          },
+          "destino": {
+            "$ref": "#/components/schemas/LadoRepetidoDto"
+          }
+        },
+        "required": [
+          "mismoDomicilio",
+          "clave",
+          "origen",
+          "destino"
+        ]
+      },
+      "DentroDistintoDto": {
+        "type": "object",
+        "properties": {
+          "edificioId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "origen": {
+            "type": "boolean"
+          },
+          "queda": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edificioId",
+          "nombre",
+          "origen",
+          "queda"
+        ]
+      },
+      "SinDestinoDto": {
+        "type": "object",
+        "properties": {
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "edificio",
+              "calle",
+              "sinEdificio"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "nombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "domicilios": {
+            "type": "number"
+          },
+          "residentes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "nivel",
+          "id",
+          "nombre",
+          "domicilios",
+          "residentes"
+        ]
+      },
+      "VistaPreviaMoverDto": {
+        "type": "object",
+        "properties": {
+          "domicilios": {
+            "type": "number"
+          },
+          "residentes": {
+            "type": "number"
+          },
+          "movimientos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovimientoVistoDto"
+            }
+          },
+          "coincidencias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoincidenciaDto"
+            }
+          },
+          "repetidos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepetidoDto"
+            }
+          },
+          "dentroDistinto": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DentroDistintoDto"
+            }
+          },
+          "sinDestino": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SinDestinoDto"
+            }
+          },
+          "listo": {
+            "type": "boolean"
+          },
+          "huella": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "domicilios",
+          "residentes",
+          "movimientos",
+          "coincidencias",
+          "repetidos",
+          "dentroDistinto",
+          "sinDestino",
+          "listo",
+          "huella"
+        ]
+      },
+      "MoverPedidoDto": {
+        "type": "object",
+        "properties": {
+          "movimientos": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovimientoPedidoDto"
+            }
+          },
+          "juntar": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ParejaDto"
+            }
+          },
+          "darDeBaja": {
+            "$ref": "#/components/schemas/DestinoDto"
+          },
+          "huella": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "movimientos",
+          "huella"
+        ]
+      },
+      "MovidoDto": {
+        "type": "object",
+        "properties": {
+          "domicilios": {
+            "type": "number"
+          },
+          "residentes": {
+            "type": "number"
+          },
+          "dadosDeBaja": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NivelVistoDto"
+            }
+          }
+        },
+        "required": [
+          "domicilios",
+          "residentes",
+          "dadosDeBaja"
         ]
       },
       "CrearUnidadDto": {
@@ -9119,6 +10137,9 @@
           "interior": {
             "type": "string",
             "maxLength": 40
+          },
+          "sinEdificio": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -14570,6 +15591,29 @@
           "tags"
         ]
       },
+      "ConteosHojaDto": {
+        "type": "object",
+        "properties": {
+          "nuevas": {
+            "type": "number"
+          },
+          "actualizadas": {
+            "type": "number"
+          },
+          "sinCambios": {
+            "type": "number"
+          },
+          "conError": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "nuevas",
+          "actualizadas",
+          "sinCambios",
+          "conError"
+        ]
+      },
       "ConteosDto": {
         "type": "object",
         "properties": {
@@ -15044,7 +16088,7 @@
           "porHoja": {
             "type": "object",
             "additionalProperties": {
-              "$ref": "#/components/schemas/ConteosDto"
+              "$ref": "#/components/schemas/ConteosHojaDto"
             }
           },
           "id": {
@@ -22608,8 +23652,8 @@
             "enum": [
               "vehiculos",
               "datos",
-              "firmas",
-              "documentos"
+              "documentos",
+              "firmas"
             ],
             "type": "string"
           },
