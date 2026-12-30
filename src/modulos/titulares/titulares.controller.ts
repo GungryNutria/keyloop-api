@@ -8,12 +8,22 @@ import {
   ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, ReanudarDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { HistorialService } from './historial.service';
+import { ConsultaTitularesDto, PaginaTitularesDto } from './lista-titulares.dto';
+import { ListaTitularesService } from './lista-titulares.service';
 import { TitularesService } from './titulares.service';
 
 /** Las altas (`POST /titulares` y `POST /titulares/:id/tags`) están en `cobro/altas.controller.ts`: pueden emitir un ticket (spec 042). */
 @Controller('titulares')
 export class TitularesController {
-  constructor(private readonly titulares: TitularesService, private readonly historial: HistorialService) {}
+  constructor(private readonly titulares: TitularesService, private readonly historial: HistorialService, private readonly lista: ListaTitularesService) {}
+
+  /** Spec 056: la lista de Caja. Los titulares activos de la privada activa, por páginas, con el estado de pago de sus TAGs y sin datos de contacto. */
+  @Get()
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: PaginaTitularesDto })
+  listar(@Query() q: ConsultaTitularesDto): Promise<PaginaTitularesDto> {
+    return this.lista.listar(q);
+  }
 
   /** Los titulares activos de la privada con el teléfono provisional, por tipo, unidad y nombre (REQ-16). Va antes de `:id`. */
   @Get('sin-telefono')
@@ -182,5 +192,5 @@ export class TagsController {
   }
 }
 
-@Module({ imports: [CatalogosModule, AltasEnEsperaModule], controllers: [TitularesController, VehiculosController, TagsController], providers: [TitularesService, HistorialService], exports: [TitularesService] })
+@Module({ imports: [CatalogosModule, AltasEnEsperaModule], controllers: [TitularesController, VehiculosController, TagsController], providers: [TitularesService, HistorialService, ListaTitularesService], exports: [TitularesService] })
 export class TitularesModule {}
