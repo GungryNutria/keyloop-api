@@ -180,10 +180,18 @@ Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Sched
 
 Apagado hasta que exista el buzón y el Chief autorice encenderlo. La caja escribe el correo en la pantalla del QR y la API manda ese mismo enlace (`POST /api/v1/pre-registros/:id/correo`); el QR sigue sirviendo. Si el envío falla responde 502 y se usa el QR. No hay reintento automático ni cola.
 
-- Topes: 3 envíos por pre-registro, 30 intentos por usuario de caja en una hora y 5 a una misma dirección en 24 horas.
+- Topes: 3 envíos por pre-registro, 30 intentos por usuario de caja en una hora y 5 a una misma dirección en 24 horas. Si falla al conectar, cifrar o autenticarse, el intento no le cuenta a la dirección.
+- Un 502 no asegura que el correo no llegó: el servidor pudo aceptarlo sin que llegara la respuesta. Volver a mandar puede duplicarlo.
+- Una variable `CORREO_*` definida pero vacía impide arrancar, aunque el modo sea `apagado`: quítala en vez de dejarla en blanco.
 - TLS 1.2 o más con certificado válido; 15 segundos como máximo por envío.
 - La dirección y el enlace no se guardan ni salen en el log; el log lleva solo el código del fallo (p. ej. `EAUTH (535)`).
-- Antes de encender: que el dominio del remitente tenga SPF, DKIM y DMARC del proveedor, o los correos caerán en no deseados. Después, mandar uno de prueba a un correo propio desde la caja.
+- Antes de encender:
+  - el dominio del remitente con SPF, DKIM y DMARC del proveedor, o los correos caerán en no deseados;
+  - el rastreo de clics del proveedor apagado: reescribe el enlace, que lleva el token;
+  - que el buzón no guarde copia en Enviados, o limitar quién entra al buzón: cada copia tiene un enlace vivo;
+  - revisar otra vez la versión y los avisos de seguridad de `nodemailer`;
+  - tener publicada la página `/registro` de la web;
+  - OK del Chief. Después, mandar uno de prueba a un correo propio desde la caja.
 - Para apagar: `CORREO_MODO=apagado` y reiniciar la API.
 
 ### Altas en espera: purga (spec 050 y 051)

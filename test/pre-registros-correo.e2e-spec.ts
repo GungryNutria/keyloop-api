@@ -3,6 +3,7 @@ import { Client } from 'pg';
 import request from 'supertest';
 import { enviarCorreo, type EnviadorCorreo } from '../src/comun/correo';
 import { sha256 } from '../src/comun/sha256';
+import { BitacoraService } from '../src/modulos/bitacora/bitacora.service';
 import { appHttp, entrar, escenarioHttp, ORIGEN } from './arnes';
 import { legible, type SmtpFalso, smtpFalso } from './smtp-falso';
 
@@ -133,7 +134,8 @@ describe('correo del pre-registro (spec 051, E4)', () => {
     const [a, b] = [await crear(), await crear()];
     for (const p of [a, a, a, b, b]) expect((await mandar(p.id, p.token)).status).toBe(200);
     const r = await mandar(b.id, b.token, DESTINO.toUpperCase());
-    expect([r.status, r.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
+    expect([r.status, r.body.codigo, r.body.mensaje]).toEqual([429, 'CORREO_DIRECCION_LIMITE', 'A ese correo ya se intentó mandar varias veces hoy. Usa el QR u otro correo.']);
+    expect(r.body.detalles.reintentarEn).toBeGreaterThan(0);
     expect(s.mensajes).toHaveLength(5);
     expect((await mandar(b.id, b.token, 'otra@example.com')).status).toBe(200);
   });
@@ -159,11 +161,34 @@ describe('correo del pre-registro (spec 051, E4)', () => {
     expect(await contados(`pre-registro:correo:${p.id}`)).toBe(0);
     expect(await contados(`pre-registro:correo-usuario:${await usuarioCaja()}`)).toBe(4);
     expect(await bitacora(p.id)).toEqual([]);
+    // Un rechazo del destinatario ya iba de salida: a esa dirección sí le cuenta.
+    expect(await contados(`pre-registro:correo-a:${sha256('f0@example.com')}`)).toBe(1);
     expect(logs()).toContain('EENVELOPE (550)');
     for (const secreto of [p.token, 'f0@example.com', CLAVE]) expect(logs()).not.toContain(secreto);
     expect((await abrirEnElCelular(p.token)).status).toBe(200);
     s.comportamiento = {};
     expect((await mandar(p.id, p.token)).body.restantes).toBe(2);
+  });
+
+  it('las fallas al autenticarse con nuestro buzón no bloquean la dirección', async () => {
+    const p = await crear();
+    s.comportamiento = { rechazaClave: true };
+    for (let i = 0; i < 6; i++) expect((await mandar(p.id, p.token)).body.codigo).toBe('CORREO_NO_ENVIADO');
+    expect(await contados(`pre-registro:correo-a:${sha256(DESTINO)}`)).toBe(0);
+    s.comportamiento = {};
+    expect((await mandar(p.id, p.token)).status).toBe(200);
+  });
+
+  it('si ya salió y la bitácora falla, responde 200 y deja la falla sin datos personales', async () => {
+    const p = await crear();
+    const falla = jest.spyOn(e.app.get(BitacoraService), 'registrar').mockRejectedValueOnce(new Error(`no se pudo ${DESTINO} ${p.token}`));
+    const r = await mandar(p.id, p.token);
+    falla.mockRestore();
+    expect([r.status, r.body.restantes]).toEqual([200, 2]);
+    expect(s.mensajes).toHaveLength(1);
+    expect(logs()).toContain('no quedó en la bitácora');
+    expect(logs()).not.toContain(p.token);
+    expect(logs()).not.toContain(DESTINO);
   });
 
   it('mientras manda no retiene ninguna transacción', async () => {

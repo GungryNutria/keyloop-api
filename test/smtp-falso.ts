@@ -19,6 +19,12 @@ export interface Comportamiento {
   sinStartTls?: boolean;
   /** TLS desde el inicio (como el puerto 465). */
   tlsDirecto?: boolean;
+  /** 535 a la contraseña. */
+  rechazaClave?: boolean;
+  /** El saludo no termina nunca, un renglón cada 50 ms. */
+  goteaSaludo?: boolean;
+  /** Recibe el mensaje completo y corta sin contestar. */
+  cortaTrasDatos?: boolean;
   /** 550 al destinatario. */
   rechazaDestino?: boolean;
   /** Tras MAIL FROM contesta sin terminar nunca, un renglón cada 50 ms: la conexión nunca queda inactiva. */
@@ -72,6 +78,7 @@ function atender(falso: SmtpFalso, contexto: SecureContext, crudo: Socket): void
       }
       falso.mensajes.push({ ...mensaje, datos });
       datos = null;
+      if (falso.comportamiento.cortaTrasDatos) return void socket.destroy();
       return decir('250 aceptado');
     }
     const verbo = linea.split(' ')[0].toUpperCase();
@@ -88,7 +95,7 @@ function atender(falso: SmtpFalso, contexto: SecureContext, crudo: Socket): void
     if (verbo === 'AUTH') {
       const [, usuario, clave] = Buffer.from(linea.split(' ')[2] ?? '', 'base64').toString().split('\0');
       falso.autenticaciones.push({ cifrado, usuario, clave });
-      return decir('235 bien');
+      return decir(falso.comportamiento.rechazaClave ? '535 clave incorrecta' : '235 bien');
     }
     if (verbo === 'MAIL') {
       mensaje = { de: /<(.*)>/.exec(linea)?.[1] ?? '', para: [], datos: '' };
@@ -124,7 +131,8 @@ function atender(falso: SmtpFalso, contexto: SecureContext, crudo: Socket): void
   crudo.on('close', () => clearInterval(goteo));
   if (falso.comportamiento.tlsDirecto) cifrar();
   else escuchar();
-  decir('220 falso');
+  if (falso.comportamiento.goteaSaludo) goteo = setInterval(() => decir('220-sigo'), 50);
+  else decir('220 falso');
 }
 
 export async function smtpFalso(): Promise<SmtpFalso> {

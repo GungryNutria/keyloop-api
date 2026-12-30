@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, ParseUUIDPipe, Post, Put, Res, StreamableFile } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse, ApiProduces } from '@nestjs/swagger';
+import { ApiBadGatewayResponse, ApiCreatedResponse, ApiOkResponse, ApiProduces, ApiTooManyRequestsResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
 import type { Config } from '../../comun/config';
 import { ENVIADOR_CORREO, type EnviadorCorreo, enviarCorreo } from '../../comun/correo';
@@ -71,13 +71,16 @@ export class PreRegistrosController {
   /**
    * Manda por correo el enlace del QR que está en pantalla; el QR sigue sirviendo y se puede repetir. Con `correoDisponible: false` responde 404.
    * 400 `VALIDACION`. 409 `PRE_REGISTRO_TERMINADO` si la persona ya tiene su código. 410 `ENLACE_NO_VIGENTE` si el `token` ya no es el del enlace vivo
-   * (hubo otro QR). 429 `CORREOS_AGOTADOS` después de 3 envíos del pre-registro; 429 `DEMASIADOS_INTENTOS` con 30 intentos por usuario en una hora o 5
-   * a una misma dirección en 24 horas. 502 `CORREO_NO_ENVIADO` si el servidor de correo no lo aceptó.
+   * (hubo otro QR). 429 `CORREOS_AGOTADOS` después de 3 envíos del pre-registro; 429 `CORREO_DIRECCION_LIMITE` con 5 a una misma
+   * dirección en 24 horas; 429 `DEMASIADOS_INTENTOS` con 30 intentos por usuario en una hora. 502 `CORREO_NO_ENVIADO` si no se confirmó el envío: no
+   * asegura que no haya llegado.
    */
   @Post(':id/correo')
   @HttpCode(200)
   @SinTransaccion()
   @ApiOkResponse({ type: CorreoPreRegistroDto })
+  @ApiTooManyRequestsResponse({ description: '`CORREOS_AGOTADOS`: 3 envíos del pre-registro. `CORREO_DIRECCION_LIMITE`: 5 a esa dirección en 24 horas. `DEMASIADOS_INTENTOS`: 30 por usuario en una hora. Todos con `detalles.reintentarEn`.' })
+  @ApiBadGatewayResponse({ description: '`CORREO_NO_ENVIADO`: no se confirmó el envío (no asegura que no haya llegado). El QR sigue sirviendo.' })
   correo(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Body() d: EnviarCorreoPreRegistroDto): Promise<CorreoPreRegistroDto> {
     return this.preRegistros.enviarCorreo(s, id, d);
   }
