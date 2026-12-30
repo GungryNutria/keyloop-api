@@ -23,7 +23,7 @@ import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service
 import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { bloquearNumeros, entregarNumero, situacionDe } from '../../db/inventario';
-import { cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
+import { bloquearCuentas, cambiarCelularPortal, type CambioPortal, cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { accesoPadresSuspendido, altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
@@ -63,6 +63,7 @@ const FALTA: Record<DatoObligatorio, string> = {
 };
 const PLACAS_LARGAS = `Las placas llevan máximo ${PLACAS_MAX} letras o números.`;
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const TITULAR_CAMBIO = () => new ErrorApi(409, 'TITULAR_CAMBIO', 'El titular cambió mientras se guardaba. Recarga y vuelve a intentarlo.');
 const NUMERO_TAG = /^\d{8}$/;
 const INDICE_LLAVE = 'titulares_idempotencia_uq';
 const esDuplicadoDeLlave = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string; constraint?: string }).code === '23505' && (e.driverError as { constraint?: string }).constraint === INDICE_LLAVE;
@@ -532,7 +533,7 @@ export class TitularesService {
   // --- ediciones (supervisor y administrador) ---
 
   async editar(id: string, d: EditarTitularDto): Promise<TitularFichaDto> {
-    const actual = await this.titular(id);
+    const { actual, cambioCelular } = await this.tomarParaEditar(id, d);
     // Spec 008 (P-16, R-7): un residente que cambia de casa en una privada por casa: privada (FOR SHARE) → titular (FOR UPDATE) →
     // casa nueva (FOR SHARE) → sus TAGs.
     const cambiaCasa = !!d.unidadId && d.unidadId !== actual.unidadId;
@@ -546,6 +547,7 @@ export class TitularesService {
       if (d[k] !== undefined && !lleno(d[k]) && tenia && !campos.some((c) => c.campo === k)) campos.push({ campo: k, codigo: 'requerido', mensaje: FALTA[k] });
     }
     this.lanzar(campos);
+    const conservar = cambioCelular ? await this.conservarCuenta(d.cuentaPortal, cambioCelular.anterior) : false;
     const s = this.contexto.sesion();
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
@@ -568,7 +570,62 @@ export class TitularesService {
     const antes = Object.fromEntries(Object.keys(cambios).filter((k) => !['actualizadoEn', 'actualizadoPor', 'busqueda'].includes(k)).map((k) => [k, k === 'celular' ? celularVisible(actual.celular) : (actual as unknown as Record<string, unknown>)[k]]));
     const despues = Object.fromEntries(Object.keys(antes).map((k) => [k, (cambios as Record<string, unknown>)[k]]));
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes, despues });
-    return this.ficha(id);
+    if (!cambioCelular) return this.ficha(id);
+    const portalCambio = await this.moverCuenta(id, cambioCelular.anterior, cambioCelular.nuevo, conservar, d.cuentaPortal);
+    return { ...(await this.ficha(id)), portalCambio };
+  }
+
+  /**
+   * SCRUM-84: con `celular` en el cuerpo, toma los candados en orden (`cuenta:` de los dos números → privada → titular) y relee al titular: si su
+   * celular, tipo o estado cambiaron entretanto, 409 `TITULAR_CAMBIO` (sin eso se pisaría el número sin mover la cuenta).
+   */
+  private async tomarParaEditar(id: string, d: EditarTitularDto): Promise<{ actual: Titular; cambioCelular: { anterior: string | null; nuevo: string } | null }> {
+    const leido = await this.titular(id);
+    if (d.celular === undefined) return { actual: leido, cambioCelular: null };
+    const anterior = celularVisible(leido.celular);
+    const nuevo = normalizarCelular(d.celular);
+    const cambia = leido.tipo === 'residente' && leido.estado === 'activo' && nuevo !== null && !esTelefonoProvisional(nuevo) && nuevo !== anterior;
+    if (cambia) await bloquearCuentas(this.m, [anterior, nuevo]);
+    await modalidadBloqueada(this.m, this.privadaId);
+    const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (!actual) throw NO_ENCONTRADO();
+    if (actual.celular !== leido.celular || actual.tipo !== leido.tipo || actual.estado !== leido.estado) throw TITULAR_CAMBIO();
+    return { actual, cambioCelular: cambia ? { anterior, nuevo } : null };
+  }
+
+  /**
+   * SCRUM-84: el único punto de la pregunta de la caja («¿es la misma persona o el número estaba mal?», pendiente del Chief). Devuelve si la cuenta
+   * del portal se conserva. Solo se exige cuando el número anterior tiene cuenta; con el portal apagado nadie puede preguntarla y se retira.
+   */
+  private async conservarCuenta(pedido: EditarTitularDto['cuentaPortal'], anterior: string | null): Promise<boolean> {
+    if (pedido) return pedido === 'conservar';
+    if (anterior === null || (await cuentaDelPortal(this.m, anterior)) === null) return true;
+    if (!this.config.residentesHabilitado) return false;
+    const mensaje = 'Indica si es la misma persona.';
+    throw new ErrorApi(422, 'CUENTA_PORTAL_SIN_DECIDIR', mensaje, { campos: [{ campo: 'cuentaPortal', codigo: 'requerido', mensaje }] });
+  }
+
+  /** SCRUM-84: mueve, separa o retira la cuenta y lo deja en la bitácora, sin celulares (ni nombres de otros titulares). */
+  private async moverCuenta(id: string, anterior: string | null, nuevo: string | null, conservar: boolean, decision?: string): Promise<CambioPortal> {
+    const r = await cambiarCelularPortal(this.m, id, anterior, nuevo, conservar);
+    if (r.resultado !== 'sin_cuenta') {
+      await this.bitacora.registrar({
+        entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'cambiar_celular_portal',
+        despues: { decision: decision ?? null, resultado: r.resultado, cuentaId: r.cuentaId, cuentaAnteriorId: r.cuentaAnteriorId, sesionesCerradas: r.sesiones },
+      });
+    }
+    return r.resultado;
+  }
+
+  /** SCRUM-84: el celular con el que hoy entra al portal (residente activo), o nulo. */
+  private celularDePortal(t: Titular): string | null {
+    return t.tipo === 'residente' && t.estado === 'activo' ? celularVisible(t.celular) : null;
+  }
+
+  /** SCRUM-84: tras bloquear la fila, su número de portal tiene que ser el del candado `cuenta:` que ya se tomó. */
+  private exigirMismoPortal(leido: Titular, actual: Titular): void {
+    const celular = this.celularDePortal(actual);
+    if (celular !== null && celular !== this.celularDePortal(leido)) throw TITULAR_CAMBIO();
   }
 
   /** Cambio de casa en cobro por casa: bloquea al titular, la casa nueva y sus TAGs (en ese orden); nula si no aplica. */
@@ -588,8 +645,10 @@ export class TitularesService {
     const s = this.contexto.sesion();
     // Spec 019 (B2): candados en el orden global antes de escribir: privada FOR SHARE → titular FOR UPDATE → sus TAGs FOR UPDATE
     // ORDER BY id. Así un cobro o una suspensión en curso de estos TAGs termina antes y aquí se leen ya bloqueados.
+    await bloquearCuentas(this.m, [this.celularDePortal(t)]);
     await modalidadBloqueada(this.m, this.privadaId);
-    await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    const bloqueado = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (bloqueado) this.exigirMismoPortal(t, bloqueado);
     const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).orderBy('g.id').getMany();
     await this.m.update(Titular, { id }, { estado: 'baja', motivoBaja: d.motivo, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     const suspendidos = tags.some((x) => x.estadoAdmin !== 'cancelado' && x.suspendidoDesde);
@@ -601,6 +660,8 @@ export class TitularesService {
       await this.bitacora.registrar({ entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'cancelar', antes: { estadoAdmin: tag.estadoAdmin }, despues: { estadoAdmin: 'cancelado' }, motivo: `Baja del titular: ${d.motivo}` });
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'baja', antes: { estado: t.estado }, despues: { estado: 'baja' }, motivo: d.motivo });
+    // SCRUM-84: un número reciclado no debe abrir los datos de quien se dio de baja.
+    if (this.celularDePortal(t)) await this.moverCuenta(id, this.celularDePortal(t), null, false);
     return this.ficha(id);
   }
 
@@ -652,9 +713,14 @@ export class TitularesService {
     // se cruzan; el INSERT con FK a `titulares` (FOR KEY SHARE) ya no espera a una conversión que espera sus TAGs.
     // Spec 008 (R-7): antes que todo, la privada FOR SHARE (orden global privada → titular → unidad → TAGs): la modalidad que lee
     // `casaParaEspejo` no cambia hasta que termine la conversión.
+    // SCRUM-84: si deja de ser residente, antes va el candado `cuenta:` de su número.
+    const leido = await this.titular(id);
+    const dePortal = d.tipo !== 'residente' ? this.celularDePortal(leido) : null;
+    await bloquearCuentas(this.m, [dePortal]);
     await modalidadBloqueada(this.m, this.privadaId);
     const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!actual) throw NO_ENCONTRADO();
+    if (d.tipo !== 'residente') this.exigirMismoPortal(leido, actual);
     // Spec 008 (P-15, R-7): si queda como residente en una privada por casa, su casa (FOR SHARE) va entre el titular y sus TAGs.
     const casa = await this.casaParaEspejo(d.tipo, actual.estado, d.unidadId ?? actual.unidadId);
     const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).orderBy('g.id').getMany();
@@ -685,6 +751,7 @@ export class TitularesService {
       antes: { tipo: actual.tipo, tenencia: actual.tenencia, unidadId: actual.unidadId, celular: celularVisible(actual.celular) },
       despues: { tipo: d.tipo, tenencia, unidadId, celular: celularVisible(celular) },
     });
+    if (dePortal) await this.moverCuenta(id, dePortal, null, false);
 
     // R-4/R-5: solo los TAGs cuyo `sin_cobro` cambia; los cancelados quedan intactos. Al dejar de cobrarse, `pagado_hasta` no se toca.
     const sinCobro = sinCobroDeTipo(d.tipo, await this.tarifaSiEspecial(d.tipo));

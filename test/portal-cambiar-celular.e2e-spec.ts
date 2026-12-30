@@ -1,0 +1,346 @@
+import ExcelJS from 'exceljs';
+import { Client } from 'pg';
+import { CambiarCelular1797281400000 } from '../src/db/migraciones/1797281400000-cambiar-celular';
+import { crearDs, esperarBloqueo, escenarioResidente } from './arnes';
+import { ayudas, ApiPanel, CONTRASENA, R, V } from './sin-codigo';
+
+/** SCRUM-84: al cambiar el celular en la caja, la cuenta del portal sigue a la persona. Datos solo sintéticos. */
+describe('portal: cambiar el celular sin perder la cuenta', () => {
+  let e: Awaited<ReturnType<typeof escenarioResidente>>;
+  let h!: ReturnType<typeof ayudas>;
+  let caja!: ApiPanel;
+
+  beforeAll(async () => {
+    e = await escenarioResidente({ codigoModo: 'ninguno' });
+    h = ayudas(e);
+    caja = await h.panel('admin.demo');
+  });
+  afterAll(() => e.cerrar());
+
+  const nuevo = () => h.celularNuevo('87184');
+  /** Un residente con su cuenta del portal ya creada y una sesión abierta. */
+  const conCuenta = async (celular = nuevo(), contrasena = CONTRASENA) => {
+    const id = await e.nuevoResidente(celular, `Portal ${celular} ${Math.random()}`);
+    const alta = await h.crear(celular, contrasena);
+    expect(alta.status).toBe(200);
+    return { id, celular, token: alta.body.token as string };
+  };
+  const cambiar = (id: string, celular: string, cuentaPortal?: 'conservar' | 'retirar', extra: object = {}) =>
+    caja.patch(`${V}/titulares/${id}`, { celular, ...(cuentaPortal ? { cuentaPortal } : {}), ...extra });
+  const cambio = async (id: string, celular: string, cuentaPortal: 'conservar' | 'retirar' = 'conservar') => {
+    const r = await cambiar(id, celular, cuentaPortal);
+    expect([r.status, r.body.codigo]).toEqual([200, undefined]);
+    return r.body.portalCambio as string;
+  };
+  const siguiente = async (celular: string) => (await e.api(undefined, h.nuevaIp()).post(`${R}/acceso/celular`, { celular })).body.siguiente as string;
+  const entra = (celular: string, contrasena = CONTRASENA) => h.entrarComoResidente(celular, contrasena);
+  const ven = async (celular: string, contrasena = CONTRASENA) => (((await entra(celular, contrasena)).body.titulares ?? []) as { id: string }[]).map((t) => t.id).sort();
+  const cuenta = async (celular: string) => (await e.admin.query('SELECT id, hash FROM cuentas_residente WHERE celular = $1', [celular])).rows[0] as { id: string; hash: string } | undefined;
+  const celularDe = async (id: string) => (await e.admin.query('SELECT celular FROM titulares WHERE id = $1', [id])).rows[0].celular as string;
+  const sesiones = async (cuentaId: string) => (await e.admin.query('SELECT count(*)::int AS n FROM sesiones_residente WHERE cuenta_id = $1', [cuentaId])).rows[0].n as number;
+  const bitacora = async (id: string) =>
+    (await e.admin.query("SELECT despues FROM bitacora WHERE entidad = 'titular' AND entidad_id = $1 AND accion = 'cambiar_celular_portal' ORDER BY en, id", [id])).rows.map((x) => x.despues as Record<string, unknown>);
+  /** Una cuenta que ya no es de ningún residente activo (como las que dejó la falla). */
+  const huerfana = async (contrasena = 'clave-huerfana-1') => {
+    const a = await conCuenta(nuevo(), contrasena);
+    await e.admin.query('UPDATE titulares SET celular = $2 WHERE id = $1', [a.id, nuevo()]);
+    return a.celular;
+  };
+
+  it('AC-1 y AC-7: la misma persona entra con el nuevo y su contraseña; el anterior queda sin registrar, sus sesiones dan 401 y no se repiten los términos', async () => {
+    const a = await conCuenta();
+    const antes = await cuenta(a.celular);
+    expect((await caja.put(`${V}/titulares/${a.id}/avisos-whatsapp`, { acepta: true })).body.avisosWhatsapp?.acepta).toBe(true);
+    const b = nuevo();
+    const r = await cambiar(a.id, b, 'conservar');
+    expect([r.status, r.body.portalCambio, r.body.avisosWhatsapp.acepta, typeof r.body.portal.activadoEn]).toEqual([200, 'movida', false, 'string']);
+    expect((await h.yo(a.token)).body.codigo).toBe('NO_AUTENTICADO');
+    expect([await siguiente(a.celular), await siguiente(b)]).toEqual(['no_registrado', 'contrasena']);
+    const s = await entra(b);
+    expect([s.status, s.body.terminos.aceptado, s.body.avisoPrivacidad.aceptado]).toEqual([200, true, true]);
+    expect(await cuenta(b)).toEqual(antes);
+    const [entrada] = await bitacora(a.id);
+    expect(entrada).toEqual({ decision: 'conservar', resultado: 'movida', cuentaId: antes?.id, cuentaAnteriorId: antes?.id, sesionesCerradas: 1 });
+    const historial = await caja.get(`${V}/titulares/${a.id}/historial`);
+    expect(JSON.stringify(historial.body)).toContain('entra con el número nuevo');
+    // A → B → A
+    expect(await cambio(a.id, a.celular)).toBe('movida');
+    expect((await entra(a.celular)).status).toBe(200);
+  });
+
+  it('AC-5: sin la respuesta, 422 y nada cambia; editar otro dato o repetir el número no la pide', async () => {
+    const a = await conCuenta();
+    const b = nuevo();
+    const r = await cambiar(a.id, b, undefined, { nombre: 'Otro Nombre' });
+    expect([r.status, r.body.codigo, r.body.mensaje, r.body.campos?.[0]?.campo]).toEqual([422, 'CUENTA_PORTAL_SIN_DECIDIR', 'Indica si es la misma persona.', 'cuentaPortal']);
+    expect(await celularDe(a.id)).toBe(a.celular);
+    expect((await h.yo(a.token)).status).toBe(200);
+    expect((await caja.get(`${V}/titulares/${a.id}`)).body.nombre).not.toBe('Otro Nombre');
+    for (const cuerpo of [{ nombre: 'Otro Nombre' }, { celular: a.celular }]) {
+      const ok = await caja.patch(`${V}/titulares/${a.id}`, cuerpo);
+      expect([ok.status, ok.body.portalCambio]).toEqual([200, undefined]);
+    }
+    expect((await cambiar(a.id, b, 'otra' as never)).status).toBe(400);
+    // Sin cuenta en el anterior no se pregunta
+    const sin = await e.nuevoResidente(nuevo());
+    const libre = await cambiar(sin, nuevo());
+    expect([libre.status, libre.body.portalCambio]).toEqual([200, 'sin_cuenta']);
+    expect(await bitacora(sin)).toEqual([]);
+  });
+
+  it('AC-4: si el número estaba mal, la contraseña anterior no abre el nuevo', async () => {
+    const a = await conCuenta();
+    const b = nuevo();
+    expect(await cambio(a.id, b, 'retirar')).toBe('retirada');
+    expect((await h.yo(a.token)).status).toBe(401);
+    expect([await cuenta(a.celular), await cuenta(b)]).toEqual([undefined, undefined]);
+    expect((await entra(b)).status).toBe(401);
+    expect(await siguiente(b)).toBe('crear');
+  });
+
+  it('AC-2: número compartido: cuenta aparte con la misma contraseña, cada quien ve lo suyo; al cambiar el otro se juntan', async () => {
+    const a = await conCuenta();
+    const otro = await e.nuevoResidente(a.celular, 'Segunda Casa');
+    const vieja = (await cuenta(a.celular))!;
+    const b = nuevo();
+    expect(await cambio(a.id, b)).toBe('separada');
+    expect((await cuenta(a.celular))?.id).toBe(vieja.id);
+    expect((await cuenta(b))?.hash).toBe(vieja.hash);
+    expect([await ven(b), await ven(a.celular)]).toEqual([[a.id], [otro]]);
+    // Cuenta nueva: acepta de nuevo al entrar
+    expect((await entra(b)).body.terminos.aceptado).toBe(false);
+    expect(await cambio(otro, b)).toBe('ya_tenia');
+    expect(await ven(b)).toEqual([a.id, otro].sort());
+    expect(await cuenta(a.celular)).toBeUndefined();
+  });
+
+  it('AC-2: «otros titulares» incluye a los de una privada inactiva', async () => {
+    const a = await conCuenta();
+    const calle = (await e.admin.query("INSERT INTO calles (empresa_id, privada_id, nombre, nombre_norm, clave_corta) SELECT empresa_id, id, 'Calle Sur 84', 'calle sur 84', 'S84' FROM privadas WHERE id = $1 RETURNING id", [h.ids.privadas.sur])).rows[0].id as string;
+    const casa = (await e.admin.query("INSERT INTO unidades (empresa_id, privada_id, calle_id, interior, clave, busqueda) SELECT empresa_id, privada_id, id, '1', 'S84-1', 's84 1' FROM calles WHERE id = $1 RETURNING id", [calle])).rows[0].id as string;
+    const enSur = await e.admin.query(
+      "INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, celular) SELECT empresa_id, privada_id, 'residente', 'En Sur', 'en sur', id, $2 FROM unidades WHERE id = $1",
+      [casa, a.celular],
+    );
+    expect(enSur.rowCount).toBe(1);
+    await e.admin.query("UPDATE privadas SET estado = 'inactiva' WHERE id = $1", [h.ids.privadas.sur]);
+    try {
+      expect(await cambio(a.id, nuevo(), 'retirar')).toBe('retirada');
+      expect(await cuenta(a.celular)).toBeDefined();
+    } finally {
+      await e.admin.query("UPDATE privadas SET estado = 'activa' WHERE id = $1", [h.ids.privadas.sur]);
+    }
+  });
+
+  it('AC-3: si el nuevo ya tenía cuenta, no cambian su contraseña ni sus sesiones', async () => {
+    const a = await conCuenta();
+    const b = await conCuenta(nuevo(), 'clave-del-otro-1');
+    const suya = (await cuenta(b.celular))!;
+    expect(await cambio(a.id, b.celular)).toBe('ya_tenia');
+    expect(await cuenta(b.celular)).toEqual(suya);
+    expect((await h.yo(b.token)).status).toBe(200);
+    expect((await h.yo(a.token)).status).toBe(401);
+    expect((await entra(b.celular)).status).toBe(401);
+    expect(await ven(b.celular, 'clave-del-otro-1')).toEqual([a.id, b.id].sort());
+    expect(await cuenta(a.celular)).toBeUndefined();
+  });
+
+  it('una cuenta huérfana en el nuevo se elimina: nunca vale su contraseña', async () => {
+    const libre = await huerfana();
+    const a = await conCuenta();
+    expect(await cambio(a.id, libre)).toBe('movida');
+    expect((await entra(libre, 'clave-huerfana-1')).status).toBe(401);
+    expect(await ven(libre)).toEqual([a.id]);
+    // También cuando quien cambia no tenía cuenta
+    const otra = await huerfana();
+    const sin = await e.nuevoResidente(nuevo());
+    expect((await cambiar(sin, otra)).body.portalCambio).toBe('sin_cuenta');
+    expect(await cuenta(otra)).toBeUndefined();
+  });
+
+  it('AC-6: si algo falla, no cambian ni el titular ni la cuenta', async () => {
+    const a = await conCuenta();
+    const antes = await cuenta(a.celular);
+    await e.admin.query(`CREATE FUNCTION falla_prueba() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.accion = 'cambiar_celular_portal' THEN RAISE EXCEPTION 'falla de prueba'; END IF; RETURN NEW; END $$`);
+    await e.admin.query('CREATE TRIGGER falla_prueba BEFORE INSERT ON bitacora FOR EACH ROW EXECUTE FUNCTION falla_prueba()');
+    try {
+      expect((await cambiar(a.id, nuevo(), 'conservar')).status).toBe(500);
+    } finally {
+      await e.admin.query('DROP TRIGGER falla_prueba ON bitacora');
+      await e.admin.query('DROP FUNCTION falla_prueba()');
+    }
+    expect(await celularDe(a.id)).toBe(a.celular);
+    expect(await cuenta(a.celular)).toEqual(antes);
+    expect((await h.yo(a.token)).status).toBe(200);
+  });
+
+  it('AC-9: la baja y la conversión no dejan cuentas sueltas; la que usa otra casa sigue intacta', async () => {
+    const baja = (id: string) => caja.post(`${V}/titulares/${id}/baja`, { motivo: 'Se mudó' });
+    const convertir = (id: string) => caja.post(`${V}/titulares/${id}/tipo`, { tipo: 'proveedor', motivo: 'Prueba' });
+    for (const [accion, salir] of [['baja', baja], ['convertir', convertir]] as const) {
+      const a = await conCuenta();
+      const r = await salir(a.id);
+      expect([accion, r.status]).toEqual([accion, 200]);
+      expect([accion, await cuenta(a.celular)]).toEqual([accion, undefined]);
+      expect((await h.yo(a.token)).status).toBe(401);
+      expect((await bitacora(a.id)).map((x) => x.resultado)).toEqual(['retirada']);
+
+      const c = await conCuenta();
+      const otro = await e.nuevoResidente(c.celular, `Comparte ${accion}`);
+      const antes = await cuenta(c.celular);
+      expect((await salir(c.id)).status).toBe(200);
+      expect(await cuenta(c.celular)).toEqual(antes);
+      expect(await ven(c.celular)).toEqual([otro]);
+    }
+  });
+
+  it('409 TITULAR_CAMBIO: si el número cambia mientras se guarda, no se pisa', async () => {
+    const a = await conCuenta();
+    const db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+    try {
+      await db.query('BEGIN');
+      await db.query('UPDATE titulares SET celular = $2 WHERE id = $1', [a.id, nuevo()]);
+      const pendiente = caja.patch(`${V}/titulares/${a.id}`, { celular: a.celular }).then((r) => r);
+      await esperarBloqueo(db);
+      await db.query('COMMIT');
+      const r = await pendiente;
+      expect([r.status, r.body.codigo]).toEqual([409, 'TITULAR_CAMBIO']);
+    } finally {
+      await db.end();
+    }
+  });
+
+  it.each(['conservar', 'retirar'] as const)('entrar mientras se cambia el número (%s) no deja sesión del anterior ni da 500', async (decision) => {
+    const a = await conCuenta();
+    await e.admin.query('DELETE FROM sesiones_residente');
+    const id = (await cuenta(a.celular))!.id;
+    const b = nuevo();
+    const db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+    try {
+      // La caja a medio cambio: con el candado y la cuenta ya movida o eliminada, sin confirmar.
+      await db.query('BEGIN');
+      await db.query("SELECT pg_advisory_xact_lock(hashtext('cuenta:' || $1))", [a.celular]);
+      await db.query('UPDATE titulares SET celular = $2 WHERE id = $1', [a.id, b]);
+      await db.query('SELECT * FROM residente_cambiar_celular($1, $2, $3, $4)', [a.id, a.celular, b, decision === 'conservar']);
+      const pendiente = entra(a.celular).then((r) => r);
+      await esperarBloqueo(db);
+      await db.query('COMMIT');
+      const r = await pendiente;
+      expect([r.status, r.body.codigo]).toEqual([401, 'SIN_TITULARES']);
+      expect(await sesiones(id)).toBe(0);
+    } finally {
+      await db.end();
+    }
+  });
+
+  it('a la vez que crear, restablecer, eliminar la cuenta, entrar, otro cambio y un intercambio: sin 500 ni cuentas sueltas en quien cambió', async () => {
+    const sinErrores = async (pedidos: PromiseLike<{ status: number; body: unknown }>[]) => {
+      const rs = await Promise.all(pedidos);
+      expect(rs.filter((r) => r.status >= 500).map((r) => r.body)).toEqual([]);
+      return rs;
+    };
+    for (let vuelta = 0; vuelta < 3; vuelta++) {
+      const a = await conCuenta();
+      const b = nuevo();
+      await sinErrores([cambiar(a.id, b, 'conservar'), h.crear(a.celular), h.crear(b)]);
+      expect(await celularDe(a.id)).toBe(b);
+      expect(await cuenta(a.celular)).toBeUndefined();
+
+      const c = await conCuenta();
+      await sinErrores([cambiar(c.id, nuevo(), 'conservar'), h.restablecer(caja, c.id), entra(c.celular)]);
+      expect(await cuenta(c.celular)).toBeUndefined();
+
+      const d = await conCuenta();
+      await sinErrores([cambiar(d.id, nuevo(), 'conservar'), e.api(d.token, h.nuevaIp()).delete(`${R}/cuenta`), entra(d.celular)]);
+      expect(await cuenta(d.celular)).toBeUndefined();
+
+      const f = await conCuenta();
+      const [x, y] = [nuevo(), nuevo()];
+      const rs = await sinErrores([cambiar(f.id, x, 'conservar'), cambiar(f.id, y, 'conservar')]);
+      expect(rs.map((r) => r.status).filter((s) => s === 200).length).toBeGreaterThan(0);
+      const quedo = await celularDe(f.id);
+      expect([await ven(quedo), await cuenta(f.celular)]).toEqual([[f.id], undefined]);
+
+      const g = await conCuenta(nuevo(), 'clave-de-g-123');
+      const i = await conCuenta(nuevo(), 'clave-de-i-123');
+      await sinErrores([cambiar(g.id, i.celular, 'conservar'), cambiar(i.id, g.celular, 'conservar')]);
+      expect([await celularDe(g.id), await celularDe(i.id)]).toEqual([i.celular, g.celular]);
+    }
+  });
+
+  it('cambiar de casa y de número a la vez mueve las dos cosas', async () => {
+    const a = await conCuenta();
+    const [u] = (await e.admin.query('SELECT id FROM unidades WHERE privada_id = $1 AND id <> (SELECT unidad_id FROM titulares WHERE id = $2) LIMIT 1', [h.ids.privadas.norte, a.id])).rows;
+    const b = nuevo();
+    const r = await cambiar(a.id, b, 'conservar', { unidadId: u.id });
+    expect([r.status, r.body.portalCambio, await celularDe(a.id)]).toEqual([200, 'movida', b]);
+    expect(await ven(b)).toEqual([a.id]);
+  });
+
+  it('la migración se revierte y se repite', async () => {
+    const ds = crearDs(e.base.urlOwner);
+    await ds.initialize();
+    const qr = ds.createQueryRunner();
+    try {
+      const migracion = new CambiarCelular1797281400000();
+      await qr.startTransaction();
+      await migracion.down(qr);
+      expect((await qr.query("SELECT to_regprocedure('residente_cambiar_celular(uuid,text,text,boolean)') AS f"))[0].f).toBeNull();
+      await migracion.up(qr);
+      await qr.rollbackTransaction();
+    } finally {
+      await qr.release();
+      await ds.destroy();
+    }
+  });
+
+  describe('AC-8: importar', () => {
+    let n = 0;
+    /** Un residente con su clave, como los que ya se importaron una vez. */
+    const importado = async (celular: string, cuentaPortal = false) => {
+      const id = cuentaPortal ? (await conCuenta(celular)).id : await e.nuevoResidente(celular, `Importado ${celular}`);
+      const clave = `K84-${++n}`;
+      await e.admin.query('UPDATE titulares SET clave_externa = $2 WHERE id = $1', [id, clave]);
+      return { id, clave, celular };
+    };
+    const vistaPrevia = async (filas: string[][]) => {
+      const libro = new ExcelJS.Workbook();
+      const calles = libro.addWorksheet('Calles');
+      [['nombre', 'clave_corta'], ['Calle Importada', 'IMP']].forEach((f) => calles.addRow(f));
+      const hoja = libro.addWorksheet('Titulares');
+      [['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'interior'], ...filas.map((f) => [...f, 'Calle Importada', f[0]])].forEach((f) => hoja.addRow(f));
+      const r = await caja.enviarArchivo(`${V}/importaciones`, Buffer.from(await libro.xlsx.writeBuffer()), 'celulares.xlsx');
+      expect(r.status).toBeLessThan(300);
+      return r.body as { id: string; advertencias: { motivo: string }[] };
+    };
+    const confirmar = (id: string) => caja.post(`${V}/importaciones/${id}/confirmar`);
+    const fila = (t: { id: string; clave: string; celular: string }, celular: string) => [t.clave, 'residente', `Importado ${t.celular}`, celular];
+
+    it('quien ya usa el portal conserva su número y se avisa; los demás cambian y una cuenta huérfana no les llega', async () => {
+      const conPortal = await importado(nuevo(), true);
+      const sin = await importado(nuevo());
+      const libre = await huerfana();
+      const otro = nuevo();
+      const previa = await vistaPrevia([fila(conPortal, otro), fila(sin, libre)]);
+      expect(previa.advertencias.filter((a) => a.motivo === 'Ya usa el portal: cambia su teléfono en su ficha.')).toHaveLength(1);
+      expect((await confirmar(previa.id)).status).toBe(200);
+      expect([await celularDe(conPortal.id), await celularDe(sin.id)]).toEqual([conPortal.celular, libre]);
+      expect(await cuenta(conPortal.celular)).toBeDefined();
+      expect(await cuenta(libre)).toBeUndefined();
+    });
+
+    it('quien activa el portal entre la vista previa y la confirmación también conserva su número, y su búsqueda', async () => {
+      const t = await importado(nuevo());
+      const otro = nuevo();
+      const previa = await vistaPrevia([fila(t, otro)]);
+      expect((await h.crear(t.celular)).status).toBe(200);
+      expect((await confirmar(previa.id)).status).toBe(200);
+      expect(await celularDe(t.id)).toBe(t.celular);
+      const { busqueda } = (await e.admin.query('SELECT busqueda FROM titulares WHERE id = $1', [t.id])).rows[0];
+      expect([busqueda.includes(t.celular), busqueda.includes(otro)]).toEqual([true, false]);
+      expect(await ven(t.celular)).toEqual([t.id]);
+    });
+  });
+});
