@@ -70,6 +70,23 @@ export class CrearTitularDto {
   @IsOptional() @IsUUID() documentosAlta?: string;
 }
 
+/** SCRUM-85: los valores que la persona tenía en pantalla de los campos que manda; nulo o vacío, si no había. */
+export class TitularVistoDto {
+  @IsOptional() @IsString() @MaxLength(2000) nombre?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) celular?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) correo?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) unidadId?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) tenencia?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) razonSocial?: string | null;
+  @IsOptional() @IsBoolean() conFactura?: boolean | null;
+  @IsOptional() @IsString() @MaxLength(2000) escuela?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) puesto?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) alumno?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) nivel?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) dependenciaMotivo?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) comentarios?: string | null;
+}
+
 /** Editar no exige lo que ya faltaba (salvo el teléfono de residente, proveedor y escolar), pero no deja vaciar un obligatorio del alta que tenía valor. */
 export class EditarTitularDto {
   /**
@@ -90,6 +107,8 @@ export class EditarTitularDto {
   @IsOptional() @IsString() nivel?: string | null;
   @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string | null;
   @IsOptional() @IsString() @MaxLength(500) comentarios?: string | null;
+  /** SCRUM-85: 409 `TITULAR_CAMBIO`, sin guardar nada, si un campo que se manda ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. */
+  @IsOptional() @ValidateNested() @Type(() => TitularVistoDto) visto?: TitularVistoDto;
 }
 
 /** Solo los datos opcionales que marca REQ-126 más el correo; lo que ya tiene valor no se cambia por aquí (REQ-129). */
@@ -116,9 +135,16 @@ export class BajaDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
 
+/** SCRUM-85: la nota que se veía. */
+export class NotaVistaDto {
+  @IsOptional() @IsString() @MaxLength(2000) nota?: string | null;
+}
+
 /** Nota visible al cobrar (spec 004, R-6); `""`, `null` o sin el campo la borran. */
 export class NotaTitularDto {
   @IsOptional() @IsString() @MaxLength(300) nota?: string | null;
+  /** SCRUM-85: 409 `TITULAR_CAMBIO`, sin guardar nada, si un campo que se manda ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. */
+  @IsOptional() @ValidateNested() @Type(() => NotaVistaDto) visto?: NotaVistaDto;
 }
 
 /** Spec 021: el titular acepta (o ya no) recibir avisos de pago por WhatsApp en su celular. */
@@ -153,9 +179,17 @@ export class CrearVehiculoDto {
   @IsOptional() @IsString() @MaxLength(20) placas?: string;
 }
 
+/** SCRUM-85: lo que se veía del vehículo. */
+export class VehiculoVistoDto {
+  @IsOptional() @IsString() @MaxLength(2000) marcaModelo?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) placas?: string | null;
+}
+
 export class EditarVehiculoDto {
   @IsOptional() @IsString() @MaxLength(80) marcaModelo?: string | null;
   @IsOptional() @IsString() @MaxLength(20) placas?: string | null;
+  /** SCRUM-85: 409 `TITULAR_CAMBIO`, sin guardar nada, si un campo que se manda ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. */
+  @IsOptional() @ValidateNested() @Type(() => VehiculoVistoDto) visto?: VehiculoVistoDto;
 }
 
 export class CrearTagDto {
@@ -163,9 +197,17 @@ export class CrearTagDto {
   @IsOptional() @IsUUID() vehiculoId?: string;
 }
 
+/** SCRUM-85: los ids que se veían; nulo o vacío, si no tenía. */
+export class TagVistoDto {
+  @IsOptional() @IsString() @MaxLength(2000) unidadId?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) vehiculoId?: string | null;
+}
+
 export class EditarTagDto {
   @IsOptional() @IsUUID() unidadId?: string;
   @IsOptional() @IsUUID() vehiculoId?: string;
+  /** SCRUM-85: 409 `TITULAR_CAMBIO`, sin guardar nada, si un campo que se manda ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. */
+  @IsOptional() @ValidateNested() @Type(() => TagVistoDto) visto?: TagVistoDto;
 }
 
 /**
