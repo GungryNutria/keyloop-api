@@ -329,7 +329,7 @@ describe('documentos en el alta (spec 050, D1) con el almacén apagado', () => {
   it('AC-4: el alta de un residente sigue como hoy; la ancla responde DOCUMENTOS_APAGADOS y la lista, habilitado: false', async () => {
     const unidadId = (await db.query('SELECT id FROM unidades WHERE privada_id = $1 ORDER BY clave LIMIT 1', [e.ids.privadas.norte])).rows[0].id;
     for (const extra of [{}, { documentosAlta: randomUUID() }]) {
-      const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'residente', nombre: 'Residente Sin Almacen', celular: '8710000955', unidadId, tenencia: 'inquilino', ...extra });
+      const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'residente', nombre: 'Residente Sin Almacen', celular: 'documentosAlta' in extra ? '8710000956' : '8710000955', unidadId, tenencia: 'inquilino', ...extra });
       expect(r.status).toBe(201);
     }
     const altaId = randomUUID();

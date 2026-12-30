@@ -1,5 +1,9 @@
 import { escenarioHttp } from './arnes';
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87129${String(++serie).padStart(5, '0')}`;
+
 describe('nota del titular (spec 004: R-6, AC-9)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   const V = '/api/v1';
@@ -56,7 +60,7 @@ describe('nota del titular (spec 004: R-6, AC-9)', () => {
   });
 
   describe('la caja la pone al dar de alta', () => {
-    const alta = (cuerpo: object) => e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', celular: '8710000351', ...cuerpo });
+    const alta = (cuerpo: object) => e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', celular: cel(), ...cuerpo });
     const bitacoraAlta = async (id: string) => (await e.api('super.norte').get(`${V}/bitacora?entidad=titular&entidadId=${id}`)).body.items.find((x: { accion: string }) => x.accion === 'crear');
 
     it('con nota: se guarda limpia, la ficha la trae y la bitácora del alta la incluye', async () => {
@@ -83,7 +87,7 @@ describe('nota del titular (spec 004: R-6, AC-9)', () => {
     });
 
     it('en el alta del cobro: la vista previa rechaza más de 300 y el ticket la guarda', async () => {
-      const titular = { tipo: 'escolar', nombre: 'Padre Con Nota', celular: '8710000352', puesto: 'padre de familia', alumno: 'Alumno Nota', nivel: 'primaria' };
+      const titular = { tipo: 'escolar', nombre: 'Padre Con Nota', celular: cel(), puesto: 'padre de familia', alumno: 'Alumno Nota', nivel: 'primaria' };
       const borrador = { metodo: 'efectivo', alta: { titular: { ...titular, nota: 'Viene por la tarde' }, tags: [] }, renglones: [], extras: { portaTag: 1 } };
       const larga = { ...borrador, alta: { ...borrador.alta, titular: { ...titular, nota: 'e'.repeat(301) } } };
       const malPrevia = await e.api('caja.norte').post(`${V}/cobro/vista-previa`, larga);

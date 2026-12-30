@@ -1,6 +1,10 @@
 import { escenarioHttp, textoPdf, conDesde } from './arnes';
 
 /** Teléfono obligatorio y provisional (003: REQ-10 a REQ-16; AC-9, AC-10, AC-13, AC-15 y la parte de API de AC-12). */
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87133${String(++serie).padStart(5, '0')}`;
+
 describe('teléfono obligatorio y provisional (003, AC-9, AC-10, AC-12, AC-13, AC-15)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   const V = '/api/v1';
@@ -62,8 +66,9 @@ describe('teléfono obligatorio y provisional (003, AC-9, AC-10, AC-12, AC-13, A
       expect([c.tipo, corto.status, campos(corto)]).toEqual([c.tipo, 400, [{ campo: 'celular', codigo: 'invalido', mensaje: 'Escriba un teléfono de 10 dígitos' }]]);
       const vacio = await alta({ ...c, celular: '   ' });
       expect([c.tipo, vacio.status, campos(vacio)]).toEqual([c.tipo, 400, requerido]);
-      const ok = await alta({ ...c, celular: '871 000 0010' });
-      expect([c.tipo, ok.status, ok.body.celular, ok.body.telefonoProvisional]).toEqual([c.tipo, 201, '8710000010', false]);
+      const n = cel(); // SCRUM-84: un número por titular
+      const ok = await alta({ ...c, celular: `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}` });
+      expect([c.tipo, ok.status, ok.body.celular, ok.body.telefonoProvisional]).toEqual([c.tipo, 201, n, false]);
     }
   });
 

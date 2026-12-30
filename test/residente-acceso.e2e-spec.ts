@@ -361,20 +361,19 @@ describe('residente: acceso (spec 002, T-3)', () => {
     expect(ajeno.status).toBe(404);
     expect((await t.put(`${R}/sesion/titular`, { titularId: 'no-es-uuid' })).status).toBe(400);
 
-    // AC-3: la caja le cambia el celular a uno: la siguiente petición ya no lo ve (el dueño anterior pierde el acceso) y el otro queda como activo
+    // AC-3 con SCRUM-84: la caja le cambia el celular a uno: la siguiente petición ya no lo ve y el otro queda como activo
     const { api: caja } = await entrar(e.app, 'super.norte');
-    expect((await caja.patch(`/api/v1/titulares/${b}`, { celular: '8719100012' })).status).toBe(200);
+    const primero = await caja.patch(`/api/v1/titulares/${b}`, { celular: '8719100012', cuentaPortal: 'conservar' });
+    expect([primero.status, primero.body.portalCambio]).toEqual([200, 'separada']);
     const uno = (await t.get(`${R}/yo`)).body;
     expect([uno.titulares.map((x: { id: string }) => x.id), uno.titularActivoId]).toEqual([[a], a]);
-    // ... y lo mismo con el otro: ya no queda ningún titular con ese celular
-    expect((await caja.patch(`/api/v1/titulares/${a}`, { celular: '8719100011' })).status).toBe(200);
+    // ... y al cambiar el otro, la cuenta se va con él: la sesión del número anterior se cierra y ese número queda "no registrado"
+    const segundo = await caja.patch(`/api/v1/titulares/${a}`, { celular: '8719100011', cuentaPortal: 'conservar' });
+    expect([segundo.status, segundo.body.portalCambio]).toEqual([200, 'movida']);
     const sin = await t.get(`${R}/yo`);
-    expect([sin.status, sin.body.codigo]).toEqual([401, 'SIN_TITULARES']);
-    expect((await t.get(`${R}/yo`)).body.codigo).toBe('NO_AUTENTICADO'); // la sesión ya se cerró
+    expect([sin.status, sin.body.codigo]).toEqual([401, 'NO_AUTENTICADO']);
     expect((await api().post(`${R}/acceso/celular`, { celular })).body.siguiente).toBe('no_registrado');
-    // Con contraseña correcta pero sin titulares: SIN_TITULARES
-    const entra = await api().post(`${R}/sesion`, { celular, contrasena: 'clave-doble-1' });
-    expect([entra.status, entra.body.codigo]).toEqual([401, 'SIN_TITULARES']);
+    expect((await api().post(`${R}/sesion`, { celular, contrasena: 'clave-doble-1' })).status).toBe(401);
     expect(e.ids.titulares.jose).toBeDefined();
   });
 

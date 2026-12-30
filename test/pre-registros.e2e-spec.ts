@@ -127,6 +127,29 @@ describe('pre-registros en la caja (spec 051)', () => {
   const hay = async (nombre: string) => [await cuantos('titulares WHERE nombre = $1', [nombre]), await cuantos('tickets')];
   const perdido = (motivo: string, nombre: unknown = expect.any(String)) => ({ codigo: 'PRE_REGISTRO_PERDIDO', detalles: { motivo, tomadoPor: motivo === 'SIN_TOMAR' ? null : { nombre }, desde: motivo === 'SIN_TOMAR' ? null : expect.any(String) } });
 
+  it('SCRUM-84: la persona no se entera de que su número está en uso; la caja sí, al registrarla', async () => {
+    const ocupado = (await una("SELECT celular FROM titulares WHERE privada_id = $1 AND estado = 'activo' AND celular <> '0000000000' ORDER BY celular LIMIT 1", [e.ids.privadas.norte])).celular as string;
+    const respuestas = [];
+    for (const celular of [ocupado, '8710005190']) {
+      const token = (await crear('proveedor')).token;
+      const x = await vigente(token);
+      const datos = await registro.guardarDatos(x, token, { nombre: 'Persona Sin Saber', celular, correo: 'persona@ejemplo.test', ...extras('proveedor') });
+      respuestas.push(JSON.parse(JSON.stringify(datos ?? null).split(celular).join('CELULAR')));
+    }
+    expect(respuestas[0]).toEqual(respuestas[1]);
+
+    const { id, token } = await crear('proveedor');
+    const x = await vigente(token);
+    await registro.guardarDatos(x, token, { nombre: 'Proveedor Repetido', celular: ocupado, correo: 'persona@ejemplo.test', ...extras('proveedor') });
+    await registro.guardarVehiculos(x, token, []);
+    await firmarCon((await registro.codigoDeFirma(x, token)).token);
+    const p: Pre = { id, token, tipo: 'proveedor', nombre: 'Proveedor Repetido', celular: ocupado };
+    expect((await retomar(await registro.terminar(await vigente(token), token))).status).toBe(200);
+    const r = await registrar(p);
+    expect([r.status, r.body.codigo]).toEqual([409, 'CELULAR_EN_USO']);
+    expect(await hay(p.nombre)).toEqual([0, expect.any(Number)]);
+  });
+
   it('crear, estado y retomar: 48 h, validación, sin datos de la persona en el estado y todo lo capturado al retomar', async () => {
     for (const mal of [{ tipo: 'residente' }, { tipo: 'proveedor', unidadId: unidades[0] }, { tipo: 'visita_programada' }]) expect([mal, (await e.api('caja.norte').post(P, mal)).status]).toEqual([mal, 400]);
     expect((await e.api('caja.norte').post(P, { tipo: 'residente', unidadId: randomUUID() })).status).toBe(404);

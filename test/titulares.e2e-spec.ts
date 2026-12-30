@@ -1,5 +1,9 @@
 import { escenarioHttp } from './arnes';
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87124${String(++serie).padStart(5, '0')}`;
+
 describe('titulares y vehículos (AC-20, AC-52, AC-53, AC-84, AC-90, AC-120)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   const V = '/api/v1';
@@ -77,9 +81,9 @@ describe('titulares y vehículos (AC-20, AC-52, AC-53, AC-84, AC-90, AC-120)', (
     };
     const residente = await aceptado({ tipo: 'residente', nombre: 'Residente Mínimo', celular: tel, unidadId });
     expect(residente).toMatchObject({ celular: tel, correo: null, tenencia: null, vehiculos: [], tags: [] });
-    expect(await aceptado({ tipo: 'proveedor', nombre: 'Proveedor Mínimo', celular: tel })).toMatchObject({ razonSocial: null, conFactura: false });
-    expect(await aceptado({ tipo: 'escolar', nombre: 'Escolar Mínimo', celular: tel, puesto: 'docente', escuela: 'Escuela Demo' })).toMatchObject({ escuela: 'Escuela Demo', alumno: null, nivel: null });
-    const vehiculos = (await aceptado({ tipo: 'proveedor', nombre: 'Dos Vehículos', celular: tel, correo: '  Mayus@Demo.Test ', vehiculos: [{ marcaModelo: 'Auto sin placas' }, { placas: 'QWE-111-A' }] }));
+    expect(await aceptado({ tipo: 'proveedor', nombre: 'Proveedor Mínimo', celular: cel() })).toMatchObject({ razonSocial: null, conFactura: false });
+    expect(await aceptado({ tipo: 'escolar', nombre: 'Escolar Mínimo', celular: cel(), puesto: 'docente', escuela: 'Escuela Demo' })).toMatchObject({ escuela: 'Escuela Demo', alumno: null, nivel: null });
+    const vehiculos = (await aceptado({ tipo: 'proveedor', nombre: 'Dos Vehículos', celular: cel(), correo: '  Mayus@Demo.Test ', vehiculos: [{ marcaModelo: 'Auto sin placas' }, { placas: 'QWE-111-A' }] }));
     expect(vehiculos.correo).toBe('mayus@demo.test');
     expect(vehiculos.vehiculos.map((v: { marcaModelo: string | null; placas: string | null }) => [v.marcaModelo, v.placas])).toEqual(expect.arrayContaining([['Auto sin placas', null], [null, 'QWE-111-A']]));
 
