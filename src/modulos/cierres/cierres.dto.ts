@@ -1,4 +1,7 @@
-import { IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ApiProperty, OmitType } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { DENOMINACIONES, MAX_PIEZAS } from '../../core/denominaciones';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -7,9 +10,26 @@ const fechaExiste = { context: { mensaje: 'La fecha no existe.' } };
 // Constante y no `-Number.MAX_SAFE_INTEGER` en línea: el plugin de @nestjs/swagger truena al clonar un negativo que no es
 // literal y omite la propiedad entera de openapi.json sin avisar (lo cuida `src/comun/openapi-contrato.spec.ts`).
 const MIN_CENTAVOS_CON_SIGNO = -Number.MAX_SAFE_INTEGER;
+const MIN_PIEZAS_CON_SIGNO = -MAX_PIEZAS;
+
+/** Spec 053: cuántos billetes o monedas hay de una denominación. Las que están en 0 se pueden omitir; en las respuestas no vienen. */
+export class PiezasDto {
+  /** Valor del billete o la moneda, en centavos: de 100000 ($1000) a 50 (50¢). */
+  @ApiProperty({ enum: DENOMINACIONES, type: Number })
+  @IsIn(DENOMINACIONES) denominacionCentavos!: number;
+  @IsInt() @Min(0) @Max(MAX_PIEZAS) cantidad!: number;
+}
+
+/** Spec 053: las piezas que un ajuste suma (positivas) o quita (negativas) de una denominación. */
+export class PiezasAjusteDto {
+  /** Valor del billete o la moneda, en centavos: de 100000 ($1000) a 50 (50¢). */
+  @ApiProperty({ enum: DENOMINACIONES, type: Number })
+  @IsIn(DENOMINACIONES) denominacionCentavos!: number;
+  @IsInt() @Min(MIN_PIEZAS_CON_SIGNO) @Max(MAX_PIEZAS) cantidad!: number;
+}
 
 export class ConsultaCierreDiaDto {
-  /** Día local de la privada (AAAA-MM-DD); por omisión, hoy en su zona horaria. Un día futuro da 422 `FECHA_FUTURA`. */
+  /** Día local de la privada (AAAA-MM-DD); por omisión, hoy en su zona horaria. Un día futuro da 422 `FECHA_FUTURA`; al cajero, otro día que no sea hoy, 403 `SOLO_DIA_DE_HOY`. */
   @IsOptional() @Matches(FECHA, fechaFormato) @IsISO8601({ strict: true }, fechaExiste)
   fecha?: string;
 }
@@ -19,16 +39,30 @@ export class ConsultaCierreDiaDto {
  * 422 `FECHA_FUTURA`; 409 `AJUSTE_PENDIENTE` si el último cierre tiene un ajuste por autorizar.
  */
 export class CerrarDiaDto {
-  /** Día local a cerrar (AAAA-MM-DD). */
+  /** Día local a cerrar (AAAA-MM-DD). El cajero solo cierra hoy (403 `SOLO_DIA_DE_HOY`; spec 053, D9). */
   @Matches(FECHA, fechaFormato) @IsISO8601({ strict: true }, fechaExiste)
   fecha!: string;
   /** El esperado en caja que vio el usuario (D-11). Si el servidor calcula otro (entró un movimiento), 409 `CIFRAS_CAMBIARON`. */
   @IsInt() @Min(MIN_CENTAVOS_CON_SIGNO) @Max(Number.MAX_SAFE_INTEGER) esperadoCentavos!: number;
-  /** Efectivo contado antes del retiro. */
+  /** Efectivo contado antes del retiro. Con `contadoDesglose` es su suma (422 `DESGLOSE_NO_COINCIDE`). */
   @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) contadoCentavos!: number;
-  /** No puede ser mayor que lo contado (422 `RETIRO_MAYOR_QUE_CONTADO`). */
+  /**
+   * El retiro para corte (spec 053), solo en efectivo; 0 si no hay. No puede ser mayor que lo contado, tampoco por denominación (422
+   * `RETIRO_MAYOR_QUE_CONTADO`, con `detalles.denominaciones`).
+   */
   @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) retiroBancoCentavos!: number;
-  /** Obligatorias si la diferencia ≠ 0 (422 `OBSERVACIONES_REQUERIDAS`), hasta 300 caracteres. */
+  /**
+   * Spec 053: lo contado por billetes y monedas (`[]` si la caja está vacía). Con él, el día siguiente arranca con contado − retiro. Todavía es
+   * opcional: sin él, el cierre conserva la fórmula anterior (esperado − retiro). Repetir una denominación da 422 `DESGLOSE_INVALIDO`.
+   */
+  @IsOptional() @IsArray() @ArrayMaxSize(DENOMINACIONES.length) @ValidateNested({ each: true }) @Type(() => PiezasDto)
+  contadoDesglose?: PiezasDto[];
+  /** Spec 053: obligatorio si hay retiro y `contadoDesglose` (422 `DESGLOSE_REQUERIDO`); suma `retiroBancoCentavos`. */
+  @IsOptional() @IsArray() @ArrayMaxSize(DENOMINACIONES.length) @ValidateNested({ each: true }) @Type(() => PiezasDto)
+  retiroDesglose?: PiezasDto[];
+  /** Spec 053: quien recibe el retiro, hasta 80 caracteres. Obligatorio si hay retiro y `contadoDesglose` (422 `RETIRO_SIN_RECIBE`). */
+  @IsOptional() @IsString() @MaxLength(80) retiroRecibe?: string;
+  /** Obligatorias si la diferencia ≠ 0; con `contadoDesglose`, desde 50 centavos (422 `OBSERVACIONES_REQUERIDAS`). Hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
   /**
    * Solo en el primer cierre de la privada (R-3), que hace un administrador: el efectivo con el que arrancó la caja. Falta en el primer
@@ -41,6 +75,13 @@ export class CerrarDiaDto {
 export class AjusteCierreDto {
   /** El ajuste acumulado del cierre (saldo correcto − saldo calculado), con signo; no un incremento sobre el ajuste anterior. */
   @IsInt() @Min(MIN_CENTAVOS_CON_SIGNO) @Max(Number.MAX_SAFE_INTEGER) ajusteCentavos!: number;
+  /**
+   * Spec 053: el ajuste acumulado por billetes y monedas; suma `ajusteCentavos` (`[]` para dejarlo en 0). Obligatorio si el cierre tiene
+   * `contadoDesglose` (422 `DESGLOSE_REQUERIDO`); si no lo tiene, no se manda (422 `DESGLOSE_NO_APLICA`). Ninguna denominación queda en
+   * negativo (422 `AJUSTE_MAYOR_QUE_SALDO`).
+   */
+  @IsOptional() @IsArray() @ArrayMaxSize(DENOMINACIONES.length) @ValidateNested({ each: true }) @Type(() => PiezasAjusteDto)
+  ajusteDesglose?: PiezasAjusteDto[];
   /** Obligatorio (si falta o va vacío, 422 `MOTIVO_REQUERIDO`), hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
 }
@@ -81,16 +122,30 @@ export class CierreDto {
   contadoCentavos!: number;
   diferenciaCentavos!: number;
   retiroBancoCentavos!: number;
-  /** Esperado − retiro (D-1). */
+  /** Con `contadoDesglose`, contado − retiro (spec 053); sin él, esperado − retiro (spec 011, D-1). */
   saldoCalculadoCentavos!: number;
-  ajusteSaldoCentavos!: number;
+  /** 0 si el cierre no tiene ajuste. Nulo solo para el cajero, tenga ajuste o no. */
+  @ApiProperty({ description: '0 si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
+  ajusteSaldoCentavos!: number | null;
   /** Saldo calculado + ajuste: el saldo inicial que arrastra el día siguiente. */
   saldoAContinuarCentavos!: number;
   observaciones!: string | null;
   cerradoPor!: PersonaDto;
   cerradoEn!: string;
-  /** Nulo si el cierre no tiene ajuste. */
+  /** Nulo si el cierre no tiene ajuste. También para el cajero, aunque lo tenga. */
+  @ApiProperty({ description: 'Nulo si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
   ajuste!: AjusteAplicadoDto | null;
+  /** Spec 053: lo contado por billetes y monedas, de mayor a menor; nulo en un cierre sin desglose. */
+  contadoDesglose!: PiezasDto[] | null;
+  /** Nulo si no hubo retiro o el cierre no tiene desglose. */
+  retiroDesglose!: PiezasDto[] | null;
+  /** Quien recibió el retiro para corte; nulo en los mismos casos. */
+  retiroRecibe!: string | null;
+  /** Con signo; nulo si no hay ajuste o el cierre no tiene desglose, y siempre para el cajero. */
+  @ApiProperty({ description: 'Con signo; nulo si no hay ajuste o el cierre no tiene desglose. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
+  ajusteDesglose!: PiezasAjusteDto[] | null;
+  /** Lo que quedó en la caja (contado − retiro + ajuste): suma `saldoAContinuarCentavos`. Nulo en un cierre sin desglose. */
+  saldoDesglose!: PiezasDto[] | null;
 }
 
 export class MovimientoPosteriorDto {
@@ -135,6 +190,12 @@ export class ReembolsoDelDiaDto {
   ticketFolios!: number[];
   /** Spec 043: día en que se cobró el ticket anulado (AAAA-MM-DD); nulo en una suspensión. */
   ticketFecha!: string | null;
+}
+
+/** Una devolución como sale en el corte (spec 053): al cajero, sin nombres. */
+export class ReembolsoDelCorteDto extends OmitType(ReembolsoDelDiaDto, ['autorizoPor'] as const) {
+  /** Quien aprobó; en un `sobrante`, el cajero que lo entregó. Nulo para el cajero (igual que `titularNombre`). */
+  autorizoPor!: PersonaDto | null;
 }
 
 /** Spec 043: un ticket del día que usó el saldo del anulado al que sustituye; cuenta solo lo que entró. */
@@ -226,12 +287,22 @@ export class AnuladosSinAutorizacionDto {
   total!: SumaSinAutorizacionDto;
 }
 
+/** Al cajero solo le llega `cierreFecha` (spec 053, D6). */
 export class AjustePendienteDto {
-  solicitudId!: string;
-  cierreId!: string;
+  /** No viene para el cajero. */
+  @ApiProperty({ description: 'No viene para el cajero.' })
+  solicitudId?: string;
+  /** No viene para el cajero. */
+  @ApiProperty({ description: 'No viene para el cajero.' })
+  cierreId?: string;
+  @ApiProperty({ description: 'El cierre cuyo ajuste espera autorización (AAAA-MM-DD). Es lo único de esta sección que recibe el cajero.' })
   cierreFecha!: string;
-  /** El ajuste acumulado que quedaría al autorizarlo. */
-  ajusteCentavos!: number;
+  /** El ajuste acumulado que quedaría al autorizarlo. No viene para el cajero. */
+  @ApiProperty({ description: 'El ajuste acumulado que quedaría al autorizarlo. No viene para el cajero.' })
+  ajusteCentavos?: number;
+  /** Spec 053: ese ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero. */
+  @ApiProperty({ description: 'El ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero.' })
+  ajusteDesglose?: PiezasAjusteDto[];
 }
 
 /** `GET /cierres/dia` (API-1): el corte de un día, en vivo si está abierto o del snapshot si está cerrado. */
@@ -253,7 +324,7 @@ export class CierreDiaDto {
   /** Reembolsos (spec 019) y devoluciones de tickets anulados (spec 043) en efectivo del día (del cierre si está cerrado). */
   reembolsosEfectivoCentavos!: number;
   /** Todo el dinero que salió en el día (efectivo y transferencia), por hora: reembolsos (spec 019) y devoluciones de tickets anulados (spec 043). */
-  reembolsos!: ReembolsoDelDiaDto[];
+  reembolsos!: ReembolsoDelCorteDto[];
   /**
    * Saldo inicial + efectivo − gastos − reembolsos en efectivo; nulo si no hay saldo inicial. Es el que se manda como `esperadoCentavos`
    * al cerrar.
@@ -263,7 +334,7 @@ export class CierreDiaDto {
   ticketsEfectivo!: number;
   /** Spec 043: los que usaron el saldo de un ticket anulado y cuentan solo lo que entró; vacío si no hay. */
   ticketsConSaldo!: TicketConSaldoDto[];
-  /** Spec 043: informativo, no entra en ninguna suma; vacío si no hay. */
+  /** Spec 043: informativo, no entra en ninguna suma; vacío si no hay y para el cajero. */
   dineroRetenido!: DineroRetenidoDto[];
   /** Spec 052: «Anulados y cobrados de nuevo sin autorización» del día; informativo. */
   anuladosSinAutorizacion!: AnuladosSinAutorizacionDto;
@@ -275,8 +346,17 @@ export class CierreDiaDto {
   /** Solo en un día cerrado; vacío si no hay. */
   movimientosPosteriores!: MovimientoPosteriorDto[];
   efectoPosteriorCentavos!: number;
-  /** Saldo calculado + efecto de los movimientos posteriores; nulo si el día no está cerrado. */
+  /**
+   * Sin desglose: saldo calculado + efecto de los movimientos posteriores. Con desglose (spec 053) es `cierre.saldoAContinuarCentavos`: el
+   * saldo sale de lo contado y no se sugiere otro. Nulo si el día no está cerrado.
+   */
   saldoConMovimientosCentavos!: number | null;
+  /**
+   * Spec 053: al cerrar un día atrasado, el neto de efectivo (cobros − gastos − devoluciones) de los días posteriores, hasta hoy; ese dinero ya
+   * está en la caja y no es del día que se cierra. Negativo si salió más de lo que entró; 0 si es hoy. Nulo si el día no se puede cerrar (`cerrado`, `fueraDeOrden`) y para el cajero.
+   */
+  @ApiProperty({ description: 'Neto de efectivo (cobros − gastos − devoluciones) de los días posteriores al que se cierra, hasta hoy. Negativo si salió más de lo que entró; 0 si es hoy. Nulo si el día no se puede cerrar y siempre para el cajero.' })
+  efectivoPosteriorCentavos!: number | null;
   /** El ajuste por autorizar que afecta este día: el de su cierre, o (día abierto) el del último cierre, que impide cerrar. */
   ajustePendiente!: AjustePendienteDto | null;
   /** El día cerrado es el último cierre de la privada (solo ese se ajusta). */

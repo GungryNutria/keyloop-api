@@ -273,6 +273,12 @@ export class GastoSolicitudDto {
   estado!: 'registrado' | 'cancelado';
 }
 
+/** Spec 053: las piezas que un ajuste suma (positivas) o quita (negativas) de una denominación. */
+export class PiezasAjusteSolicitudDto {
+  denominacionCentavos!: number;
+  cantidad!: number;
+}
+
 /** Spec 011 (API-4): el cierre de una solicitud `cierre_ajuste`. */
 export class CierreAjusteSolicitudDto {
   cierreId!: string;
@@ -280,6 +286,8 @@ export class CierreAjusteSolicitudDto {
   saldoCalculadoCentavos!: number;
   /** El ajuste acumulado que quedaría al autorizarla (saldo correcto − saldo calculado), no un incremento sobre el ajuste anterior. */
   ajusteCentavos!: number;
+  /** Spec 053: ese ajuste por billetes y monedas (con signo); solo si el cierre tiene desglose. */
+  ajusteDesglose?: PiezasAjusteSolicitudDto[];
 }
 
 export class SolicitudDto {

@@ -1,5 +1,5 @@
 import {
-  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, reembolsosDelResumen, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre, type CifrasCierre,
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, mismoAjuste, reembolsosDelResumen, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre, type CifrasCierre,
 } from './cierre';
 import { ErrorNegocio } from './errores';
 
@@ -318,5 +318,66 @@ describe('esperadoDelDia (spec 019: una sola fórmula para la vista del día y e
     expect(calcularCierre({ ...base, contado: esperado, retiroBanco: 0 }).esperado).toBe(esperado);
     const con = esperadoDelDia({ ...base, reembolsos: [{ metodo: 'efectivo', montoCentavos: 30_000 }] });
     expect(calcularCierre({ ...base, reembolsosEfectivo: con.reembolsosEfectivo, contado: con.esperado, retiroBanco: 0 }).esperado).toBe(con.esperado);
+  });
+});
+
+describe('corte por denominación (spec 053)', () => {
+  // Esperado $1,000; contado $950 (1 de 500, 4 de 100, 1 de 50): faltan $50.
+  const dia = { saldoInicial: 20_000, efectivoCobrado: 90_000, gastosEfectivo: 10_000, contado: 95_000, retiroBanco: 0, observaciones: 'Faltó un billete' };
+  const contadoDesglose = { '50000': 1, '10000': 4, '5000': 1 };
+  const conRetiro = { ...dia, contadoDesglose, retiroBanco: 60_000, retiroDesglose: { '50000': 1, '10000': 1 }, retiroRecibe: ' Persona Prueba ' };
+
+  it('AC-2: con desglose el saldo sale de lo contado y el faltante no se arrastra; sin desglose, la fórmula anterior', () => {
+    expect(calcularCierre({ ...dia, contadoDesglose })).toMatchObject({ esperado: 100_000, diferencia: -5_000, saldoCalculado: 95_000, saldoAContinuar: 95_000 });
+    const anterior = calcularCierre(dia);
+    expect(anterior).toMatchObject({ esperado: 100_000, diferencia: -5_000, saldoCalculado: 100_000, saldoAContinuar: 100_000 });
+    expect('desglose' in anterior).toBe(false);
+  });
+
+  it('R-2: retiro con su desglose y quien recibe (recortado)', () => {
+    const c = calcularCierre(conRetiro);
+    expect([c.saldoCalculado, c.desglose]).toEqual([35_000, { contado: contadoDesglose, retiro: { '50000': 1, '10000': 1 }, retiroRecibe: 'Persona Prueba', ajuste: null }]);
+    expect(calcularCierre({ ...dia, contadoDesglose, retiroDesglose: {} }).desglose?.retiro).toBeNull();
+  });
+
+  it.each<[string, object, string, object | undefined]>([
+    ['R-1: el total no coincide', { contadoDesglose: { '50000': 1 } }, 'DESGLOSE_NO_COINCIDE', { campo: 'contadoDesglose', desgloseCentavos: 50_000, declaradoCentavos: 95_000 }],
+    ['AC-3: más piezas de las contadas aunque el total alcance', { retiroDesglose: { '20000': 3 } }, 'RETIRO_MAYOR_QUE_CONTADO', { retiroBanco: 60_000, contado: 95_000, denominaciones: [{ denominacionCentavos: 20_000, contadas: 0, retiradas: 3 }] }],
+    ['el retiro no suma', { retiroDesglose: { '50000': 1 } }, 'DESGLOSE_NO_COINCIDE', { campo: 'retiroDesglose', desgloseCentavos: 50_000, declaradoCentavos: 60_000 }],
+    ['retiro sin desglose', { retiroDesglose: null }, 'DESGLOSE_REQUERIDO', { campo: 'retiroDesglose' }],
+    ['AC-4: retiro sin nombre', { retiroRecibe: '  ' }, 'RETIRO_SIN_RECIBE', undefined],
+    ['nombre sin retiro', { retiroBanco: 0, retiroDesglose: null }, 'RETIRO_SIN_MONTO', undefined],
+    ['desglose de un retiro en 0', { retiroBanco: 0, retiroRecibe: null }, 'DESGLOSE_NO_COINCIDE', { campo: 'retiroDesglose', desgloseCentavos: 60_000, declaradoCentavos: 0 }],
+    ['retiro desglosado sin contar', { contadoDesglose: null }, 'DESGLOSE_REQUERIDO', { campo: 'contadoDesglose' }],
+    ['nombre sin contar', { contadoDesglose: null, retiroDesglose: null }, 'DESGLOSE_REQUERIDO', { campo: 'contadoDesglose' }],
+  ])('%s', (_, cambio, codigo, detalles) => {
+    const e = falla(() => calcularCierre({ ...conRetiro, ...cambio }));
+    expect([e.codigo, e.detalles]).toEqual([codigo, detalles]);
+  });
+
+  it('R-3: el ajuste va por denominación, suma o resta, y ninguna queda en negativo', () => {
+    const c = calcularCierre(conRetiro);
+    const a = ajustarSaldo(c, -4_000, 'x', { '5000': -1, '1000': 1 }).cifras;
+    expect([a.saldoCalculado, a.ajusteSaldo, a.saldoAContinuar, a.desglose?.ajuste]).toEqual([35_000, -4_000, 31_000, { '5000': -1, '1000': 1 }]);
+    const e = falla(() => ajustarSaldo(c, -50_000, 'x', { '50000': -1 }));
+    expect([e.codigo, e.detalles]).toEqual(['AJUSTE_MAYOR_QUE_SALDO', { denominaciones: [{ denominacionCentavos: 50_000, enCaja: 0, ajuste: -1 }] }]);
+    expect(falla(() => ajustarSaldo(c, -4_000, 'x')).codigo).toBe('DESGLOSE_REQUERIDO');
+    expect(falla(() => ajustarSaldo(c, 1, 'x', { '50': 1 })).codigo).toBe('DESGLOSE_NO_COINCIDE');
+    expect(falla(() => ajustarSaldo(calcularCierre(dia), 50, 'x', { '50': 1 })).codigo).toBe('DESGLOSE_NO_APLICA');
+    expect(ajustarSaldo(a, 0, 'x', {}).cifras.desglose?.ajuste).toBeNull();
+  });
+
+  it('D8: con desglose, una diferencia de menos de 50 centavos se guarda sin pedir observaciones; sin desglose, siempre se piden', () => {
+    const con = (efectivoCobrado: number, extra: object = { contadoDesglose }) => () => calcularCierre({ ...dia, efectivoCobrado, observaciones: undefined, ...extra });
+    // Contado 95,000 con saldo inicial 20,000 y gastos 10,000: cuadra con 85,000 cobrados.
+    expect([85_049, 84_951].map((x) => { const c = con(x)(); return [c.diferencia, c.observaciones]; })).toEqual([[-49, null], [49, null]]);
+    for (const x of [85_050, 84_950]) expect(falla(con(x)).codigo).toBe('OBSERVACIONES_REQUERIDAS');
+    expect(falla(con(85_001, {})).codigo).toBe('OBSERVACIONES_REQUERIDAS');
+  });
+
+  it('mismoAjuste: el mismo total en otras piezas sí es un cambio', () => {
+    const c = calcularCierre(conRetiro);
+    const a = ajustarSaldo(c, 5_000, 'x', { '5000': 1 }).cifras;
+    expect([mismoAjuste(a, ajustarSaldo(a, 5_000, 'x', { '5000': 1 }).cifras), mismoAjuste(a, ajustarSaldo(a, 5_000, 'x', { '1000': 5 }).cifras), mismoAjuste(c, a)]).toEqual([true, false, false]);
   });
 });

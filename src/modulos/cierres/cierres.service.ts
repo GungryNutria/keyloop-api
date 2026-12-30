@@ -4,9 +4,10 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import {
-  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre,
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, mismoAjuste, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre,
   type CifrasCierre, type ResumenCierre, type SaldoInicial,
 } from '../../core/cierre';
+import { desgloseDe, filasDesglose, saldoDesglose, type Desglose } from '../../core/denominaciones';
 import type { Fecha } from '../../core/meses';
 import { puedeAutorizar, puedeSolicitar } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -26,6 +27,20 @@ const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e
 const DIA_CERRADO = (fecha: string) => new ErrorApi(409, 'DIA_CERRADO', 'Ese día ya está cerrado.', { detalles: { fecha } });
 /** El día anterior o siguiente de una fecha AAAA-MM-DD (aritmética en UTC: sin horario de verano). */
 const sumarDias = (f: Fecha, n: number): Fecha => new Date(Date.parse(`${f}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Spec 053 (D9, mínimo privilegio): el cajero recibe las cifras del corte sin los nombres de titulares ni de quien autorizó y sin el dinero
+ * retenido, que es informativo y no entra en ninguna suma. «Anulados y cobrados de nuevo sin autorización» sí la ve completa (D7). Del ajuste
+ * no recibe nada (D6): solo el saldo real y, si hay uno pendiente, la fecha del cierre que le impide cerrar.
+ */
+const paraCajero = (c: CierreDiaDto): CierreDiaDto => ({
+  ...c,
+  dineroRetenido: [],
+  reembolsos: c.reembolsos.map((x) => ({ ...x, titularNombre: null, autorizoPor: null })),
+  cierre: c.cierre && { ...c.cierre, ajusteSaldoCentavos: null, ajuste: null, ajusteDesglose: null },
+  ajustePendiente: c.ajustePendiente && { cierreFecha: c.ajustePendiente.cierreFecha },
+  efectivoPosteriorCentavos: null,
+});
 
 /**
  * Cierre de caja del día y privada (spec 011). Concurrencia (D-7): cerrar y ajustar toman el candado EXCLUSIVO `cierre:` antes de leer
@@ -66,11 +81,34 @@ export class CierresService {
     return saldoInicialDelDia(fecha, { tipo: 'arrastre', ultimoCierre: { fecha: desde.fecha, saldoAContinuar: desde.saldoAContinuarCentavos }, diasSinCerrar: dias });
   }
 
+  /** Lo que movieron en la caja los días que siguen a `dia`, hasta hoy: quien cierra un día atrasado también tiene ese dinero enfrente al contar. */
+  private async efectivoPosterior(tz: string, dia: Fecha, hoy: Fecha): Promise<number> {
+    const dias = await netosPorDia(this.m, this.privadaId, tz, sumarDias(dia, 1), hoy);
+    return dias.reduce((s, d) => s + d.efectivoCobrado - d.gastosEfectivo - (d.reembolsosEfectivo ?? 0), 0);
+  }
+
+  /** Spec 053 (D9): el cajero solo consulta y cierra hoy (en la zona de la privada); un día atrasado, supervisor o administrador. */
+  private exigirDiaPermitido(dia: Fecha, hoy: Fecha): void {
+    if (this.contexto.sesion().rol !== 'cajero' || dia === hoy) return;
+    throw new ErrorApi(403, 'SOLO_DIA_DE_HOY', 'Solo puedes ver y cerrar el corte de hoy. Un día atrasado lo cierra un supervisor o un administrador.', { detalles: { fecha: dia, hoy } });
+  }
+
   // --- consulta (API-1) ---
 
   async dia(fecha: Fecha | undefined): Promise<CierreDiaDto> {
-    const { tz, hoy } = await this.privada();
-    const dia = fecha ?? hoy;
+    const p = await this.privada();
+    const dia = fecha ?? p.hoy;
+    this.exigirDiaPermitido(dia, p.hoy);
+    return this.corte(dia, p);
+  }
+
+  /** El corte como lo ve quien pregunta. Recibe el `hoy` ya leído: si la medianoche pasa a medio cierre, la respuesta sigue siendo la de ese día. */
+  private async corte(dia: Fecha, p: { tz: string; hoy: Fecha }): Promise<CierreDiaDto> {
+    const corte = await this.corteCompleto(dia, p);
+    return this.contexto.sesion().rol === 'cajero' ? paraCajero(corte) : corte;
+  }
+
+  private async corteCompleto(dia: Fecha, { tz, hoy }: { tz: string; hoy: Fecha }): Promise<CierreDiaDto> {
     if (dia > hoy) throw new ErrorApi(422, 'FECHA_FUTURA', 'No se puede consultar ni cerrar un día futuro.', { detalles: { fecha: dia, hoy } });
     const ultimo = await this.ultimoCierre();
     const primero = await this.m.findOne(CierreCaja, { where: { privadaId: this.privadaId }, order: { fecha: 'ASC' } });
@@ -102,7 +140,9 @@ export class CierresService {
         cierre: await this.cierreDto(cierre),
         movimientosPosteriores: delta.movimientos.map((x) => ({ tipo: x.tipo, folio: x.folio, metodo: x.metodo, montoCentavos: x.montoCentavos, en: x.en, hora: x.hora, efectoCentavos: x.efectoCentavos })),
         efectoPosteriorCentavos: delta.efectoCentavos,
-        saldoConMovimientosCentavos: delta.saldoConMovimientosCentavos,
+        // Spec 053: con desglose el saldo sale de lo contado; un movimiento posterior no sugiere otro.
+        saldoConMovimientosCentavos: cierre.contadoDesglose ? cierre.saldoAContinuarCentavos : delta.saldoConMovimientosCentavos,
+        efectivoPosteriorCentavos: null,
         ajustePendiente: pendiente?.cierreId === cierre.id ? this.pendienteDto(pendiente, cierre) : null,
         esUltimoCierre: ultimo?.id === cierre.id,
       };
@@ -139,6 +179,7 @@ export class CierresService {
       movimientosPosteriores: [],
       efectoPosteriorCentavos: 0,
       saldoConMovimientosCentavos: null,
+      efectivoPosteriorCentavos: fueraDeOrden ? null : await this.efectivoPosterior(tz, dia, hoy),
       // Un ajuste pendiente (siempre del último cierre) impide cerrar el día siguiente (D-6).
       ajustePendiente: !fueraDeOrden && pendiente && ultimo ? this.pendienteDto(pendiente, ultimo) : null,
       esUltimoCierre: false,
@@ -152,6 +193,7 @@ export class CierresService {
     // D-7, D-11: el candado exclusivo va antes de leer nada; el esperado se compara ya dentro de él.
     await candadoCierreExclusivo(this.m, this.privadaId);
     const { tz, hoy } = await this.privada();
+    this.exigirDiaPermitido(d.fecha, hoy);
     if (await this.m.existsBy(CierreCaja, { privadaId: this.privadaId, fecha: d.fecha })) throw DIA_CERRADO(d.fecha);
     const ultimo = await this.ultimoCierre();
     validarFechaCierre(d.fecha, hoy, ultimo?.fecha ?? null);
@@ -189,6 +231,8 @@ export class CierresService {
     }
     const cifras = calcularCierre({
       saldoInicial: saldoInicial.centavos, efectivoCobrado, gastosEfectivo, reembolsosEfectivo, contado: d.contadoCentavos, retiroBanco: d.retiroBancoCentavos, observaciones: d.observaciones,
+      contadoDesglose: d.contadoDesglose ? desgloseDe('contadoDesglose', d.contadoDesglose) : null,
+      retiroDesglose: d.retiroDesglose ? desgloseDe('retiroDesglose', d.retiroDesglose) : null, retiroRecibe: d.retiroRecibe,
     });
     const resumen = construirResumen({
       fecha: d.fecha, saldoInicial, cifras, tickets, gastos,
@@ -203,6 +247,7 @@ export class CierresService {
         esperadoCentavos: cifras.esperado, contadoCentavos: cifras.contado, diferenciaCentavos: cifras.diferencia, retiroBancoCentavos: cifras.retiroBanco,
         saldoCalculadoCentavos: cifras.saldoCalculado, ajusteSaldoCentavos: 0, saldoAContinuarCentavos: cifras.saldoAContinuar,
         observaciones: cifras.observaciones, resumen: resumen as object,
+        contadoDesglose: cifras.desglose?.contado ?? null, retiroDesglose: cifras.desglose?.retiro ?? null, retiroRecibe: cifras.desglose?.retiroRecibe ?? null,
       })).identifiers[0].id as string;
     } catch (e) {
       // Con el candado no debería pasar; `cierres_caja_fecha_uq` es la última defensa (D-3).
@@ -213,7 +258,7 @@ export class CierresService {
       entidad: 'cierre', entidadId: id, privadaId: this.privadaId, accion: 'cerrar',
       despues: { fecha: d.fecha, origenSaldoInicial: saldoInicial.origen, ...cifras },
     });
-    return this.dia(d.fecha);
+    return this.corte(d.fecha, { tz, hoy });
   }
 
   // --- ajustar (D-6) ---
@@ -224,12 +269,15 @@ export class CierresService {
     const cierre = await this.m.findOneBy(CierreCaja, { id, privadaId: this.privadaId });
     if (!cierre) throw NO_ENCONTRADO();
     // Valida motivo y monto antes de las reglas de estado: un ajuste sin motivo es 422 aunque haya otro pendiente.
-    const { motivo } = ajustarSaldo(cifrasDe(cierre), d.ajusteCentavos, d.motivo);
+    const antes = cifrasDe(cierre);
+    const { cifras, motivo } = ajustarSaldo(antes, d.ajusteCentavos, d.motivo, d.ajusteDesglose ? desgloseDe('ajusteDesglose', d.ajusteDesglose, true) : null);
+    // Un ajuste en 0 de un cierre con desglose se guarda en la solicitud como `{}`: al autorizarlo se vuelve a exigir el desglose.
+    const ajusteDesglose: Desglose | null = cifras.desglose ? cifras.desglose.ajuste ?? {} : null;
     const ultimo = await this.ultimoCierre();
     if (ultimo?.id !== cierre.id) {
       throw new ErrorApi(409, 'NO_ES_ULTIMO_CIERRE', 'Solo se ajusta el último cierre.', { detalles: { ultimoCierreFecha: ultimo?.fecha ?? null } });
     }
-    if (d.ajusteCentavos === cierre.ajusteSaldoCentavos) {
+    if (mismoAjuste(antes, cifras)) {
       throw new ErrorApi(422, 'AJUSTE_SIN_CAMBIO', 'Es igual al saldo a continuar actual: no hay nada que cambiar.');
     }
     const pendiente = await this.pendiente();
@@ -240,13 +288,13 @@ export class CierresService {
       // el candado exclusivo `cierre:` y sin pendiente (arriba): no hay nada que esperar ni que choque con el único parcial de pendientes.
       const solicitudId = (await this.m.insert(Solicitud, {
         empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'cierre_ajuste', ...resueltaAlNacer(s.usuarioId), cierreId: cierre.id,
-        montoCentavos: d.ajusteCentavos, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
+        montoCentavos: d.ajusteCentavos, ajusteDesglose, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
       })).identifiers[0].id as string;
       await this.bitacora.registrar({
         entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_ajuste_cierre',
         despues: { cierreId: cierre.id, fecha: cierre.fecha, ajusteCentavos: d.ajusteCentavos }, motivo,
       });
-      await aplicarAjuste(this.m, this.bitacora, cierre, { ajusteCentavos: d.ajusteCentavos, motivo, solicitadoPor: s.usuarioId, autorizoId: s.usuarioId });
+      await aplicarAjuste(this.m, this.bitacora, cierre, { ajusteCentavos: d.ajusteCentavos, ajusteDesglose, motivo, solicitadoPor: s.usuarioId, autorizoId: s.usuarioId });
       await registrarAprobacionAutomatica(this.bitacora, { solicitudId, privadaId: this.privadaId, usuarioId: s.usuarioId, motivo, despues: { cierreId: cierre.id, fecha: cierre.fecha, ajusteCentavos: d.ajusteCentavos } });
     } else if (puedeSolicitar('cierre.modificar', s.rol)) {
       let solicitudId: string;
@@ -254,7 +302,7 @@ export class CierresService {
         // Sin `registro_dinero_por`: nadie "cobró" el ajuste; lo autoriza siempre un administrador (D-T5) distinto de quien lo pidió.
         solicitudId = (await this.m.insert(Solicitud, {
           empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'cierre_ajuste', estado: 'pendiente', cierreId: cierre.id,
-          montoCentavos: d.ajusteCentavos, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
+          montoCentavos: d.ajusteCentavos, ajusteDesglose, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
         })).identifiers[0].id as string;
       } catch (e) {
         if (esDuplicado(e)) throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Este cierre ya tiene un ajuste de saldo pendiente de autorizar.');
@@ -273,7 +321,7 @@ export class CierresService {
   // --- armado ---
 
   private pendienteDto(sol: Solicitud, cierre: CierreCaja): AjustePendienteDto {
-    return { solicitudId: sol.id, cierreId: cierre.id, cierreFecha: cierre.fecha, ajusteCentavos: sol.montoCentavos as number };
+    return { solicitudId: sol.id, cierreId: cierre.id, cierreFecha: cierre.fecha, ajusteCentavos: sol.montoCentavos as number, ...(sol.ajusteDesglose ? { ajusteDesglose: filasDesglose(sol.ajusteDesglose) } : {}) };
   }
 
   private async cierreDto(c: CierreCaja): Promise<CierreDto> {
@@ -288,6 +336,11 @@ export class CierresService {
       ajuste: c.motivoAjuste
         ? { motivo: c.motivoAjuste, solicitadoPor: persona(c.ajusteSolicitadoPor as string), autorizoPor: persona(c.ajusteAutorizoPor as string), en: (c.ajustadoEn as Date).toISOString() }
         : null,
+      contadoDesglose: cifras.desglose ? filasDesglose(cifras.desglose.contado) : null,
+      retiroDesglose: cifras.desglose?.retiro ? filasDesglose(cifras.desglose.retiro) : null,
+      retiroRecibe: cifras.desglose?.retiroRecibe ?? null,
+      ajusteDesglose: cifras.desglose?.ajuste ? filasDesglose(cifras.desglose.ajuste) : null,
+      saldoDesglose: cifras.desglose ? filasDesglose(saldoDesglose(cifras.desglose.contado, cifras.desglose.retiro, cifras.desglose.ajuste)) : null,
     };
   }
 }
