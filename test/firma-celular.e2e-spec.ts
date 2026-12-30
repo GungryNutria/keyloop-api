@@ -443,7 +443,7 @@ describe('firma en el celular (spec 045, G5)', () => {
     const r = await firmar(token, p, 'reglamento');
     expect([r.status, r.body]).toEqual(aviso);
     // Sin leerlo con este código tampoco, aunque se conozca la huella.
-    expect((await firmar(token, { version: '2026-12-20', huella: textos.vigente('aviso_privacidad')?.sha256 as string })).body.codigo).toBe('DATOS_CAMBIARON');
+    expect((await firmar(token, { version: textos.vigente('aviso_privacidad')?.version as string, huella: textos.vigente('aviso_privacidad')?.sha256 as string })).body.codigo).toBe('DATOS_CAMBIARON');
     const listo = await firmar(token, await leer(token, 'reglamento'), 'reglamento');
     expect([listo.status, (await db.query('SELECT impreso FROM firmas_titular WHERE titular_id = $1', [e.ids.titulares[t]])).rows]).toEqual([200, [{ impreso: expect.objectContaining({ nombre: 'Otra Persona' }) }]]);
   });

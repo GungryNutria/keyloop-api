@@ -21,19 +21,14 @@ export interface TerminosCondiciones {
   borrador: boolean;
 }
 
-/** Versión del texto provisional: el definitivo nunca puede publicarse con ella (ver arriba). */
+/** Versión del texto provisional (un archivo con exactamente `PROVISIONAL` + LF), ya publicada: el definitivo nunca puede usarla (ver arriba). */
 export const VERSION_TERMINOS_PROVISIONAL = '2026-12-21';
 
-/**
- * PROVISIONAL: el texto definitivo se publica aparte. Mientras, el hash es el de un archivo cuyo contenido es exactamente `PROVISIONAL` +
- * LF (12 bytes). Para publicar el definitivo: una **versión nueva** (la fecha de publicación, distinta de `2026-12-21`), su archivo y su
- * línea en el manifiesto de keyloop-web, y aquí su copia en `src/legal/terminos` y esa versión con su sha256 y `borrador: false`, en el mismo release que la web (la api
- * primero). Todas las cuentas volverán a aceptar (409 `ACEPTAR_TERMINOS`).
- */
+/** Texto definitivo de InnovAccess (spec 055), el primero. Quien aceptó la provisional vuelve a aceptar (409 `ACEPTAR_TERMINOS`). */
 export const TERMINOS_VIGENTES: TerminosCondiciones = {
-  version: VERSION_TERMINOS_PROVISIONAL,
-  sha256: 'b866e8056fcf1a92cdcf05917ba0c7bda4b8b51bcf51c8295d060311e8e6decb',
-  borrador: true,
+  version: '2026-12-29',
+  sha256: '4a77726db7ca5e47bece4befcba7f955d1aa217676452b31e6ca716c3e603b3c',
+  borrador: false,
 };
 
 /**
