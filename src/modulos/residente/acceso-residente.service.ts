@@ -26,7 +26,7 @@ const ENTRADAS = { ventana: 15 * 60, max: 5 }; // REQ-R22, por celular
 /** Argon2 corre en rutas públicas: además del límite por celular, uno por IP antes de hashear. */
 const ENTRADAS_IP = { ventana: 15 * 60, max: 30 };
 const CONTRASENAS_IP = { ventana: 15 * 60, max: 20 };
-/** Spec 031: crear cuenta sin código. Por IP frena la creación masiva (puede estorbar tras el WiFi de la caja: revisar antes de producción); por celular, quien insiste con uno. */
+/** Spec 031: crear cuenta sin código. Por IP frena la creación masiva (cuenta también las que salen bien: puede estorbar tras el WiFi de la caja); por celular, quien insiste con uno. */
 const CREAR_IP = { ventana: 60 * 60, max: 10 };
 const CREAR_CELULAR = { ventana: 15 * 60, max: 5 };
 /** Hash de relleno: el tiempo de una contraseña incorrecta no delata si el celular tiene cuenta. */

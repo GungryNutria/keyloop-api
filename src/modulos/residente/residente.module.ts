@@ -18,7 +18,7 @@ import { ResidenteService } from './residente.service';
 export function enviadorPara(c: Config): EnviadorCodigo {
   if (c.codigoModo === 'registro') return enviadorRegistro;
   if (c.codigoModo === 'ninguno') {
-    if (c.residentesHabilitado) new Logger('ResidenteModule').warn('CODIGO_MODO=ninguno: el portal de residentes entra sin código de verificación (solo desarrollo).');
+    if (c.residentesHabilitado) new Logger('ResidenteModule').warn('CODIGO_MODO=ninguno: el portal de residentes entra sin código de verificación.');
     return async () => {
       throw new Error('CODIGO_MODO=ninguno no manda códigos.');
     };
