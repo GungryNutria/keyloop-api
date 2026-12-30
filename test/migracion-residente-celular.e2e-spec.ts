@@ -3,6 +3,7 @@ import type { QueryRunner } from 'typeorm';
 import { ResidenteCelular1797276100000 } from '../src/db/migraciones/1797276100000-residente-celular';
 import { ResidenteSesionWeb1797276200000 } from '../src/db/migraciones/1797276200000-residente-sesion-web';
 import { SesionAppVence1797280600000 } from '../src/db/migraciones/1797280600000-sesion-app-vence';
+import { CambiarCelular1797281400000 } from '../src/db/migraciones/1797281400000-cambiar-celular';
 import { escenarioResidente } from './arnes';
 
 const R = '/api/v1/residente';
@@ -19,6 +20,7 @@ describe('migraciones residente-celular y residente-sesion-web (spec 020, AC-4)'
   const celular = new ResidenteCelular1797276100000();
   const web = new ResidenteSesionWeb1797276200000();
   const vence = new SesionAppVence1797280600000();
+  const titular = new CambiarCelular1797281400000();
   /** Como el runner de TypeORM: cada migración en su transacción (los `SET LOCAL ROLE` lo necesitan). */
   const enTransaccion = async (fn: () => Promise<void>) => {
     await db.query('BEGIN');
@@ -90,6 +92,7 @@ describe('migraciones residente-celular y residente-sesion-web (spec 020, AC-4)'
 
   it('down vuelve al correo vaciando las cuentas; up vacía las de la PoC; up → down → up deja todo igual y la app funciona', async () => {
     await e.activar('8710000003'); // Ana: una sesión de la app
+    await enTransaccion(() => titular.down(qr())); // posterior: su liga apunta a las cuentas que `celular.down` vacía
     await enTransaccion(() => vence.down(qr())); // posterior: quita el CHECK que `web.down` borra
     await enTransaccion(() => web.down(qr()));
     await enTransaccion(() => celular.down(qr()));
@@ -109,6 +112,7 @@ describe('migraciones residente-celular y residente-sesion-web (spec 020, AC-4)'
     await expect(db.query("INSERT INTO cuentas_residente (celular, hash) VALUES ('871000000', 'x')")).rejects.toThrow(/cuentas_residente_celular_ck/);
     await expect(db.query("INSERT INTO sesiones_residente (cuenta_id, token_sha256, canal) VALUES (gen_random_uuid(), 'y', 'web')")).rejects.toThrow(/sesiones_residente_expira_ck/);
     await enTransaccion(() => vence.up(qr()));
+    await enTransaccion(() => titular.up(qr()));
     expect(await estructura()).toEqual(CELULAR);
 
     // Con las cuentas vacías, Ana se vuelve a activar por celular y entra

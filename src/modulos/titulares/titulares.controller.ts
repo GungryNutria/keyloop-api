@@ -48,6 +48,7 @@ export class TitularesController {
     return this.historial.listar(id, q);
   }
 
+  /** Con `visto`, 409 `TITULAR_CAMBIO` si otra persona cambió lo que se manda. */
   @Patch(':id')
   @Permiso('titular.editar')
   @ApiOkResponse({ type: TitularFichaDto })
@@ -64,7 +65,7 @@ export class TitularesController {
     return this.titulares.completar(id, d);
   }
 
-  /** Spec 004: la nota visible al cobrar la escribe cualquier rol; `""` o `null` la borran. 409 `TITULAR_EN_BAJA`. */
+  /** Spec 004: la nota visible al cobrar la escribe cualquier rol; `""` o `null` la borran. 409 `TITULAR_EN_BAJA` o, con `visto`, `TITULAR_CAMBIO`. */
   @Put(':id/nota')
   @Permiso('titular.nota')
   @ApiOkResponse({ type: TitularFichaDto })
@@ -138,6 +139,7 @@ export class TitularesController {
 export class VehiculosController {
   constructor(private readonly titulares: TitularesService) {}
 
+  /** Con `visto`, 409 `TITULAR_CAMBIO` si otra persona cambió lo que se manda. */
   @Patch(':id')
   @Permiso('titular.editar')
   @ApiOkResponse({ type: TitularFichaDto })
@@ -160,6 +162,7 @@ export class VehiculosController {
 export class TagsController {
   constructor(private readonly titulares: TitularesService) {}
 
+  /** Con `visto`, 409 `TITULAR_CAMBIO` si otra persona cambió lo que se manda. */
   @Patch(':id')
   @Permiso('titular.editar')
   @ApiOkResponse({ type: TitularFichaDto })

@@ -9418,6 +9418,16 @@
       "TitularFichaDto": {
         "type": "object",
         "properties": {
+          "portalCambio": {
+            "enum": [
+              "movida",
+              "separada",
+              "ya_tenia",
+              "sin_cuenta",
+              "retirada"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -9671,9 +9681,85 @@
           "primerRegistro"
         ]
       },
+      "TitularVistoDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "unidadId": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "conFactura": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "puesto": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "dependenciaMotivo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "comentarios": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          }
+        }
+      },
       "EditarTitularDto": {
         "type": "object",
         "properties": {
+          "cuentaPortal": {
+            "type": "string",
+            "enum": [
+              "conservar",
+              "retirar"
+            ]
+          },
           "nombre": {
             "type": "string",
             "maxLength": 120
@@ -9729,6 +9815,9 @@
             "type": "string",
             "nullable": true,
             "maxLength": 500
+          },
+          "visto": {
+            "$ref": "#/components/schemas/TitularVistoDto"
           }
         }
       },
@@ -9777,6 +9866,16 @@
           }
         }
       },
+      "NotaVistaDto": {
+        "type": "object",
+        "properties": {
+          "nota": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          }
+        }
+      },
       "NotaTitularDto": {
         "type": "object",
         "properties": {
@@ -9784,6 +9883,9 @@
             "type": "string",
             "nullable": true,
             "maxLength": 300
+          },
+          "visto": {
+            "$ref": "#/components/schemas/NotaVistaDto"
           }
         }
       },
@@ -9889,6 +9991,21 @@
           }
         }
       },
+      "VehiculoVistoDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "placas": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          }
+        }
+      },
       "EditarVehiculoDto": {
         "type": "object",
         "properties": {
@@ -9901,6 +10018,9 @@
             "type": "string",
             "nullable": true,
             "maxLength": 20
+          },
+          "visto": {
+            "$ref": "#/components/schemas/VehiculoVistoDto"
           }
         }
       },
@@ -9919,6 +10039,21 @@
           }
         }
       },
+      "TagVistoDto": {
+        "type": "object",
+        "properties": {
+          "unidadId": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "vehiculoId": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          }
+        }
+      },
       "EditarTagDto": {
         "type": "object",
         "properties": {
@@ -9929,6 +10064,9 @@
           "vehiculoId": {
             "type": "string",
             "format": "uuid"
+          },
+          "visto": {
+            "$ref": "#/components/schemas/TagVistoDto"
           }
         }
       },
