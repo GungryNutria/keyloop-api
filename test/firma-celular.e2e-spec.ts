@@ -196,16 +196,20 @@ describe('firma en el celular (spec 045, G5)', () => {
     for (const mostrado of [
       { nombre: 'Otra Persona Ficticia' }, { nombre: 'persona mostrada ficticia' }, { nombre: 'Persona M' }, { nombre: 'Persona Mostrada Ficticia', unidad: 'OTRA-1' },
       { nombre: 'Persona Mostrada Ficticia', unidad: null },
+      // El abreviado solo es de `/firma`, que no manda `unidad`; quien la manda enseñó el nombre completo.
+      { nombre: 'Persona M.', unidad: clave }, { nombre: 'Persona M.', unidad: null },
     ]) {
       const r = await firmar(token, l, 'aviso_privacidad', { mostrado });
       expect([mostrado, r.status, r.body.codigo]).toEqual([mostrado, 409, 'DATOS_CAMBIARON']);
       expect(r.body.mensaje).not.toMatch(/Persona|OTRA/);
     }
-    for (const mostrado of [{}, { nombre: '' }, { nombre: 'x'.repeat(301) }, { nombre: 'x', unidad: 'x'.repeat(61) }, { nombre: 'x', de: 'más' }, 'Persona']) {
+    for (const mostrado of [{}, { nombre: '' }, { nombre: 'x'.repeat(301) }, { nombre: 'x', unidad: 'x'.repeat(61) }, { nombre: 'x', de: 'más' }, 'Persona', [], [{ nombre: 'x' }]]) {
       expect([mostrado, (await firmar(token, l, 'aviso_privacidad', { mostrado })).status]).toEqual([mostrado, 400]);
     }
     expect(await cuenta()).toBe(antes);
     // Los espacios de más no cuentan; el envío repetido contesta igual, diga lo que diga `mostrado` o sin él.
+    // Son más envíos que el tope por código.
+    await db.query('DELETE FROM limites_residente');
     const bien = { nombre: '  Persona Mostrada Ficticia ', unidad: clave };
     expect((await firmar(token, l, 'aviso_privacidad', { mostrado: bien })).status).toBe(200);
     for (const extra of [{ mostrado: bien }, { mostrado: { nombre: 'Otra' } }, {}]) expect((await firmar(token, l, 'aviso_privacidad', extra)).status).toBe(200);

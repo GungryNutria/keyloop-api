@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { SHA256_HEX } from '../../core/aviso-privacidad';
 import { CLASES_FIRMA } from '../../core/textos-firma';
 
@@ -105,7 +105,7 @@ export class MostradoDto {
 export class FirmarEnCelularDto extends EnvioFirma {
   @IsString() @MaxLength(200) token!: string;
   /** Si no es lo que se va a imprimir, 409 `DATOS_CAMBIARON` y no se guarda nada. */
-  @IsOptional() @ValidateNested() @Type(() => MostradoDto) mostrado?: MostradoDto;
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => MostradoDto) mostrado?: MostradoDto;
 }
 
 export class DocumentoCelularDto extends DocumentoPorFirmarDto {
