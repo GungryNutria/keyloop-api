@@ -22,6 +22,10 @@ const AL_IMPORTAR: Record<Estado, string> = {
   libre: 'entregado', libre_devuelto: 'entregado', en_uso: 'rechazado', no_devuelto: 'rechazado', bloqueado: 'rechazado', retirado: 'entregado', no_registrado: 'entregado',
 };
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87126${String(++serie).padStart(5, '0')}`;
+
 describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
@@ -33,7 +37,7 @@ describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', (
     e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte']);
     db = new Client({ connectionString: e.base.urlAdmin });
     await db.connect();
-    const alta = async (nombre: string) => (await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre, celular: '8710000299' })).body.id as string;
+    const alta = async (nombre: string) => (await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre, celular: cel() })).body.id as string;
     [especial, otra] = [await alta('Visita De Los Caminos'), await alta('Quien Lo Tuvo')];
   });
   afterAll(async () => {
@@ -79,9 +83,9 @@ describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', (
   };
 
   const CAMINOS: [string, (numero: string) => Promise<string>, Record<Estado, string>][] = [
-    ['alta directa', (numero) => enCaja(e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Alta ${numero}`, celular: '8710000299', tags: [{ numero }] })), EN_CAJA],
+    ['alta directa', (numero) => enCaja(e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Alta ${numero}`, celular: cel(), tags: [{ numero }] })), EN_CAJA],
     ['TAG a un titular', (numero) => enCaja(e.api('caja.norte').post(`${V}/titulares/${especial}/tags`, { numero })), EN_CAJA],
-    ['alta con cobro', (numero) => ticket({ ...conMes(numero), alta: { titular: { tipo: 'proveedor', nombre: `Proveedor ${numero}`, celular: '8710000401', razonSocial: 'P SA' }, tags: [{ numero }] } }), EN_CAJA],
+    ['alta con cobro', (numero) => ticket({ ...conMes(numero), alta: { titular: { tipo: 'proveedor', nombre: `Proveedor ${numero}`, celular: cel(), razonSocial: 'P SA' }, tags: [{ numero }] } }), EN_CAJA],
     ['TAG nuevo a quien ya existe', (numero) => ticket({ titularId: ana(), ...conMes(numero) }), EN_CAJA],
     ['reposición', async (numero) => ticket({ titularId: ana(), renglones: [], extras: { reposicion: [{ tagAnteriorId: await nuevoDeAna(), numeroNuevo: numero }] } }), EN_CAJA],
     ['cobrar de nuevo', async (numero) => {

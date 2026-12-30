@@ -5,7 +5,7 @@ import {
 import { METODOS_CAJA } from '../../core/metodos-pago';
 import type { Metodo, MetodoCaja } from '../../core/tipos';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
-import { AdeudoPrevioDto, CrearTitularDto, DatosFiscalesDto, TagNuevoDto, VehiculoNuevoDto } from '../titulares/titulares.dto';
+import { AdeudoPrevioDto, CrearTitularDto, TagNuevoDto, VehiculoNuevoDto, VersionFiscalDto } from '../titulares/titulares.dto';
 
 export type EsquemaDto = 'mensual' | 'anual' | 'ciclo';
 /** La caja cobra con `METODOS_CAJA`: `en_linea` es solo de la pasarela (spec 020 F2), así que aquí es 400. */
@@ -364,12 +364,15 @@ export class DescuentoTicketDto {
   tags!: DescuentoTagTicketDto[];
 }
 
-/** Spec 044: la factura que pidió el ticket, con los datos del momento del cobro. */
+/** Spec 044: la factura que pidió el ticket. */
 export class FacturaTicketDto {
   id!: string;
   /** `por_cancelar`: se anuló el ticket con la factura ya hecha y falta cancelarla ante el SAT. */
   estado!: 'pendiente' | 'hecha' | 'rechazada' | 'cancelada' | 'por_cancelar';
-  datosFiscales!: DatosFiscalesDto;
+  /** SCRUM-85: pendiente, los vigentes del titular; ya atendida, los que se usaron. Nulo si no hay: faltan datos. */
+  datosFiscales!: VersionFiscalDto | null;
+  /** SCRUM-85: esos datos no son los del momento del cobro (los que imprime el ticket). */
+  cambiaronDespuesDelCobro!: boolean;
   /** Con la factura hecha. */
   folioFiscal!: string | null;
   /** Por qué se rechazó. */

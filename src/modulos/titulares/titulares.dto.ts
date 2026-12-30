@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
@@ -31,6 +32,21 @@ export class DatosFiscalesDto {
   @IsOptional() @IsString() @MaxLength(10) codigoPostal!: string;
   @IsOptional() @IsString() @MaxLength(10) usoCfdi!: string;
   @IsOptional() @IsString() @MaxLength(254) correo!: string;
+}
+
+/** SCRUM-85: los valores que la persona tenía en pantalla; nulo o vacío, si no había. */
+export class FiscalesVistosDto {
+  @IsOptional() @IsString() @MaxLength(254) rfc?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) razonSocial?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) regimenFiscal?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) codigoPostal?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) usoCfdi?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) correo?: string | null;
+}
+
+export class GuardarDatosFiscalesDto extends DatosFiscalesDto {
+  /** 409 `TITULAR_CAMBIO`, sin guardar nada, si alguno ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. */
+  @IsOptional() @ValidateNested() @Type(() => FiscalesVistosDto) visto?: FiscalesVistosDto;
 }
 
 /**
@@ -71,7 +87,13 @@ export class CrearTitularDto {
 
 /** Editar no exige lo que ya faltaba (salvo el teléfono de residente, proveedor y escolar), pero no deja vaciar un obligatorio del alta que tenía valor. */
 export class EditarTitularDto {
+  /**
+   * SCRUM-84: obligatorio si cambia el celular de un residente que ya usa el portal (422 `CUENTA_PORTAL_SIN_DECIDIR`). `conservar`: es la misma
+   * persona; `retirar`: el número estaba mal.
+   */
+  @IsOptional() @IsIn(['conservar', 'retirar']) cuentaPortal?: 'conservar' | 'retirar';
   @IsOptional() @IsString() @MaxLength(120) nombre?: string;
+  /** SCRUM-84: 409 `CELULAR_EN_USO` si otro titular activo de la privada ya lo tiene (también en el alta, al completar y al convertir). */
   @IsOptional() @IsString() celular?: string | null;
   @IsOptional() @IsString() correo?: string | null;
   @IsOptional() @IsUUID() unidadId?: string;
@@ -297,6 +319,20 @@ export class DatosFiscalesVistaDto {
   correo!: string | null;
 }
 
+/** SCRUM-85: una versión de los datos fiscales. Corregirlos crea otra, con otro `id`. */
+export class VersionFiscalDto {
+  /** Nulo, igual que `actualizadoEn`, solo en una factura que atendió la API anterior a las versiones. */
+  id!: string | null;
+  rfc!: string;
+  razonSocial!: string;
+  regimenFiscal!: string;
+  codigoPostal!: string;
+  usoCfdi!: string;
+  correo!: string | null;
+  /** Desde cuándo son estos datos. */
+  actualizadoEn!: string | null;
+}
+
 export class UnidadResumenDto {
   id!: string;
   clave!: string;
@@ -352,6 +388,9 @@ export class CasaVistaDto {
 }
 
 export class TitularFichaDto {
+  /** SCRUM-84: solo en la respuesta de `PATCH` cuando cambió el celular de un residente: qué pasó con su cuenta del portal. */
+  @ApiProperty({ enum: ['movida', 'separada', 'ya_tenia', 'sin_cuenta', 'retirada'], required: false })
+  portalCambio?: 'movida' | 'separada' | 'ya_tenia' | 'sin_cuenta' | 'retirada';
   id!: string;
   tipo!: TipoTitularDto;
   nombre!: string;

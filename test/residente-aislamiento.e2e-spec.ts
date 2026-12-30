@@ -84,7 +84,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
       'bitacora', 'gastos', 'cajas_iniciales', 'cierres_caja', 'cierres_correcciones', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos', 'devoluciones_ticket',
-      'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
+      'avisos_whatsapp', 'consentimientos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
       'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos', 'inventario_tags', 'inventario_bloques', 'documentos_titular', 'documentos_borrado_latido', 'firmas_impresiones', 'firmas_titular', 'enlaces_firma', 'altas_en_espera', 'enlaces_pre_registro', 'frases_dia', 'avisos_equipo', 'avisos_equipo_vistos',
     ];
     await probar(ds, admin, async (m) => {
@@ -160,7 +160,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       // Spec 056: un aviso al equipo, que el residente tampoco debe ver.
       await m.query("INSERT INTO avisos_equipo (empresa_id, privada_id, creado_por, titulo, texto, roles, inicio, fin, idempotency_key) VALUES ($1, $2, $3, 'Aviso ficticio', 'Texto', '{administrador}', now(), now() + interval '1 day', 'aislamiento')", [innovaccess, norte, ids.usuarios['admin.demo']]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cajas_iniciales', 'cierres_caja', 'cierres_correcciones', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos', 'inventario_tags', 'inventario_bloques', 'altas_en_espera', 'avisos_equipo']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cajas_iniciales', 'cierres_caja', 'cierres_correcciones', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'consentimientos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos', 'inventario_tags', 'inventario_bloques', 'altas_en_espera', 'avisos_equipo']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });
@@ -217,6 +217,24 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       expect((await m.query('UPDATE avisos_whatsapp SET acepta = false WHERE titular_id = $1', [ids.titulares.maria]))[1]).toBe(0);
     });
     await expect(probarResidente(ids.titulares.ana, (m) => m.query('DELETE FROM avisos_whatsapp'))).rejects.toThrow(/permission denied/);
+  });
+
+  it('AC-8a.4: del historial de consentimiento el residente solo ve y agrega lo suyo; ni él ni la caja lo cambian o borran', async () => {
+    const directo = (titularId: string) => (m: EntityManager) =>
+      m.query("INSERT INTO consentimientos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen, cuenta_residente_id, en) VALUES ($1, $2, $3, '8710000003', true, 'portal', $4, now())", [innovaccess, norte, titularId, cuenta]);
+    await expect(probarResidente(ids.titulares.ana, directo(ids.titulares.maria))).rejects.toThrow(/row-level security/);
+    await probar(ds, admin, async (m) => {
+      await m.query("INSERT INTO avisos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen, actualizado_por) VALUES ($1, $2, $3, '8710000001', true, 'caja', $4)", [innovaccess, norte, ids.titulares.maria, ids.usuarios['caja.norte']]);
+      await comoResidente(m, ids.titulares.ana);
+      await directo(ids.titulares.ana)(m);
+      // Por el trigger, con los permisos del residente.
+      await m.query("INSERT INTO avisos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen, cuenta_residente_id) VALUES ($1, $2, $3, '8710000003', false, 'portal', $4)", [innovaccess, norte, ids.titulares.ana, cuenta]);
+      expect(await m.query('SELECT titular_id, acepta FROM consentimientos_whatsapp ORDER BY numero')).toEqual([{ titular_id: ids.titulares.ana, acepta: true }, { titular_id: ids.titulares.ana, acepta: false }]);
+    });
+    for (const sql of ['UPDATE consentimientos_whatsapp SET acepta = false', 'DELETE FROM consentimientos_whatsapp', 'TRUNCATE consentimientos_whatsapp']) {
+      await expect(probarResidente(ids.titulares.ana, (m) => m.query(sql))).rejects.toMatchObject({ driverError: { code: '42501' } });
+      await expect(probar(ds, admin, (m) => m.query(sql))).rejects.toMatchObject({ driverError: { code: '42501' } });
+    }
   });
 
   it('RK-R2: toda tabla de public con RLS tiene sus 4 políticas restrictivas residente_*', async () => {

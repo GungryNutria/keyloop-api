@@ -13,7 +13,7 @@ import { vistaAviso } from './avisos-whatsapp';
 const TITULAR = { id: 'tit-1', empresaId: 'emp-1', privadaId: 'priv-1', estado: 'activo', celular: '8711234567' };
 const EN = new Date('2026-12-05T15:00:00Z');
 
-/** El servicio con la base y la bitácora de mentira: `filas` son las lecturas de `avisos_whatsapp`, en orden. */
+/** El servicio con la base y la bitácora de mentira: `filas` son las lecturas de `consentimientos_whatsapp`, en orden. */
 function armar(titular: object | null = TITULAR, filas: unknown[][] = [[], []]) {
   const lecturas = [...filas];
   const query = jest.fn(async (sql: string, _params?: unknown[]) => (sql.startsWith('SELECT') ? (lecturas.shift() ?? []) : []));

@@ -48,13 +48,13 @@ SELECT
   set_config('limpieza.privada', :'privada', true) AS x,
   set_config('limpieza.ejecutar', :'ejecutar', true) AS x2,
   -- En orden de borrado: cada tabla va antes que las que referencia.
-  set_config('limpieza.borra', 'avisos_equipo_vistos,avisos_equipo,recordatorios_envios,recordatorios_corridas,avisos_whatsapp,reembolsos,devoluciones_ticket,solicitudes,solicitudes_factura,'
+  set_config('limpieza.borra', 'avisos_equipo_vistos,avisos_equipo,recordatorios_envios,recordatorios_corridas,avisos_whatsapp,consentimientos_whatsapp,reembolsos,devoluciones_ticket,solicitudes,solicitudes_factura,'
     || 'historial_pagos_importado,proyecciones_historial,carga_panel_tags,cargas_panel,panel_personas,ticket_renglones,tags,inventario_tags,inventario_bloques,tickets,turnos,'
     || 'cierres_correcciones,cierres_caja,cajas_iniciales,gastos,datos_fiscales,marbete_asignaciones,marbetes,vehiculos,enlaces_firma,enlaces_pre_registro,altas_en_espera,titulares,unidades,importaciones', true) AS x3,
   set_config('limpieza.conserva', 'calles,tarifas,ciclos_escolares,descuentos,promos,logos,series_folio,usuario_privadas,bitacora', true) AS x4,
   -- Evidencia que sus triggers no dejan borrar, y los documentos de titulares: borrar la fila perdería dónde está su archivo en el almacén. Con una
   -- sola fila, la limpieza no procede.
-  set_config('limpieza.detiene', 'pagos_en_linea,pagos_en_linea_devoluciones,pagos_en_linea_alertas,pagos_terminos_aceptaciones,documentos_titular,firmas_impresiones,firmas_titular', true) AS x5
+  set_config('limpieza.detiene', 'pagos_en_linea,pagos_en_linea_devoluciones,pagos_en_linea_alertas,pagos_terminos_aceptaciones,documentos_titular,firmas_impresiones,firmas_titular,cuentas_titulares', true) AS x5
 \gset
 
 -- Revisiones y conteo. No escribe: corre igual en los dos modos.
