@@ -7,7 +7,7 @@ import { describirFalloOpenpay, HOST_OPENPAY, PASARELA_PAGOS, type PasarelaPagos
 import type { SesionResidente } from '../../comun/sesion';
 import { ErrorNegocio } from '../../core/errores';
 import { periodoQueVence, venceEl } from '../../core/fechas-cobranza';
-import { sumarMeses, type Fecha, type Mes } from '../../core/meses';
+import { compararMeses, sumarMeses, type Fecha, type Mes } from '../../core/meses';
 import {
   aDevolverSpei, cargoServicio, esAbierto, excedeLimite, excedeTopeDelDia, importeDelPago, importePasarela, MEDIOS_PAGAR, motivoLegible, TOPES_PAGO, urlDePagoValida, VIGENCIA_PAGO_MIN,
   type MedioPago,
@@ -23,7 +23,7 @@ import { CobroService } from '../cobro/cobro.service';
 import { ultimoDiaPago } from '../residente/limite-pago';
 import {
   ANUALIDAD_NO_DISPONIBLE, aPagarDeVista, bloquesDeVista, borradorAPagar, borradorDelGrupo, conAnualidad, dividirPorTope, elegiblesAnualidad, enAvisoDeVence, grupoDto,
-  TOPE_EXCEDIDO, type BloquePago, type GrupoPago, type VarianteAPagar,
+  sinLoNuevoDeLoPagado, TOPE_EXCEDIDO, type BloquePago, type GrupoPago, type VarianteAPagar,
 } from './a-pagar';
 import { ConfirmacionPagos } from './confirmacion.service';
 import type { APagarDto, ConceptoPagoEnLineaDto, GrupoAPagarDto, OpcionAnualDto, PagoEnLineaDto } from './pagos-en-linea.dto';
@@ -67,6 +67,8 @@ interface APagarAhora {
   /** Q-3 B: la selección de anualidad con que se calculó (la de la web o la de una división pendiente) y los pagos ya hechos de esa división. */
   anual: string[];
   previos: number;
+  /** Lo que cubrieron los pagos ya hechos de la división que se sigue. */
+  antes: Record<string, Mes> | undefined;
   propuesta: PropuestaDto;
   periodo: Mes;
   hoy: Fecha;
@@ -115,6 +117,7 @@ export class PagosEnLineaService {
    * pago; `TOPE_EXCEDIDO` solo si no se puede dividir.
    * Q-3 B: sin `anual` (`undefined`), si el último pago aplicado del titular en el periodo dejó una división sin terminar, se sigue con su
    * selección (y su numeración); con `anual` explícito gana la web (la numeración sigue solo si es la misma selección).
+   * Al seguirla se cobra lo anunciado (`sinLoNuevoDeLoPagado`); si de eso ya no queda nada, es un Pagar nuevo.
    */
   private async calcular(m: EntityManager, t: TitularResidente, p: Privada, pedida: readonly string[] | undefined): Promise<APagarAhora> {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
@@ -137,8 +140,12 @@ export class PagosEnLineaService {
       // están en el Pagar no cuentan); no sigue si la división era de anualidades y ya no queda ninguna (lo que falta se pagó en la caja).
       const enPagar = new Set(a.borrador.renglones.map((r) => r.tagId));
       const queda = (ids: readonly string[]) => ids.filter((x) => enPagar.has(x));
-      const previos = pendiente && mismaSeleccion(queda(anual), queda(pendiente.anual)) && (pendiente.anual.length === 0 || queda(pendiente.anual).length > 0) ? pendiente.numero : 0;
-      const borrador = anual.length > 0 ? conAnualidad(a.borrador, propuesta, anual) : a.borrador;
+      const sigue = pendiente && mismaSeleccion(queda(anual), queda(pendiente.anual)) && (pendiente.anual.length === 0 || queda(pendiente.anual).length > 0) ? pendiente : null;
+      const anunciado = sigue && sinLoNuevoDeLoPagado(a.borrador, propuesta, sigue.pagado, anual);
+      const resto = anunciado && anunciado.renglones.length > 0 ? anunciado : null;
+      const previos = resto ? (sigue as NonNullable<typeof sigue>).numero : 0;
+      const base = resto ?? a.borrador;
+      const borrador = anual.length > 0 ? conAnualidad(base, propuesta, anual) : base;
       const vistaCompleta = await this.cobro.vistaPrevia(borrador);
       if (vistaCompleta.totalCentavos <= 0) throw NADA_QUE_PAGAR();
       const tope = TOPES_PAGO[medio].porPago;
@@ -156,8 +163,8 @@ export class PagosEnLineaService {
         if (importeDelPago({ totalCentavos: primero.vista.totalCentavos, cargoServicioCentavos: cargo }) > tope) throw TOPE();
       }
       return {
-        borrador: primero.borrador, medio, cargoServicioCentavos: cargo, variante: a.variante, vista: primero.vista, vistaCompleta, bloques, grupos, base: a.borrador, porUnidad,
-        anual, previos, propuesta, periodo, hoy,
+        borrador: primero.borrador, medio, cargoServicioCentavos: cargo, variante: a.variante, vista: primero.vista, vistaCompleta, bloques, grupos, base, porUnidad,
+        anual, previos, antes: resto ? sigue?.pagado : undefined, propuesta, periodo, hoy,
       };
     });
   }
@@ -278,7 +285,7 @@ export class PagosEnLineaService {
       const c = await this.calcular(m, t, p, anual);
       return {
         calculo: {
-          borrador: c.borrador, desglose: { ...desgloseDeVista(c.vista), anual: c.anual, division: { numero: c.previos + 1, de: c.previos + c.grupos.length } }, medio: c.medio, totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, unidadId: c.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo,
+          borrador: c.borrador, desglose: { ...desgloseDeVista(c.vista), anual: c.anual, division: { numero: c.previos + 1, de: c.previos + c.grupos.length }, ...(c.antes ? { antes: c.antes } : {}) }, medio: c.medio, totalCentavos: c.vista.totalCentavos, cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, unidadId: c.borrador.cuotaCasa ? titular.unidadId : null, nombre: titular.nombre, correo: titular.correo,
           zonaHoraria: p.zonaHoraria,
         },
       };
@@ -304,7 +311,9 @@ export class PagosEnLineaService {
           await this.db.pasar(m, a.id, 'vencio');
         }
         const n = await this.db.intentos(m, s.cuentaId);
-        if (excedeLimite(n.hora, n.dia)) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Hiciste muchos intentos de pago. Espera un rato antes de volver a intentarlo.');
+        if (excedeLimite(n.hora, n.dia)) {
+          throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Hiciste muchos intentos de pago. Espera un rato antes de volver a intentarlo.', { detalles: { reintentarEn: n.reintentarEn } });
+        }
         // S18: el tope del día de la privada, bajo su candado y en el mismo tramo que inserta (dos POST a la vez no lo rebasan). Spec 025:
         // el del medio, sobre el importe (cuotas + cargo).
         await this.db.candadoPrivada(m, t.privadaId);
@@ -450,13 +459,19 @@ export interface DesglosePago {
   /** Q-3 B: la selección completa de anualidad (ordenada) y el lugar de este pago en su división por tope. */
   anual?: string[];
   division?: { numero: number; de: number };
+  /** En el pago 2 y siguientes: tagId → último mes que cubrieron los anteriores de la división. */
+  antes?: Record<string, Mes>;
 }
 
-/** Q-3 B: la selección de una división sin terminar (el pago `numero` de `de` ya se aplicó), o nula. */
-export function divisionPendiente(desglose: unknown): { anual: string[]; numero: number } | null {
+/** Q-3 B: la selección de una división sin terminar (el pago `numero` de `de` ya se aplicó) y lo que ya cubrió, o nula. */
+export function divisionPendiente(desglose: unknown): { anual: string[]; numero: number; pagado: Record<string, Mes> } | null {
   const d = desglose as DesglosePago | null;
   if (!d?.division || !Array.isArray(d.anual) || d.division.numero >= d.division.de) return null;
-  return { anual: normalizarSeleccion(d.anual), numero: d.division.numero };
+  const pagado = { ...d.antes };
+  for (const r of d.renglones ?? []) {
+    if (r.tagId && (!pagado[r.tagId] || compararMeses(r.hastaMes, pagado[r.tagId]) > 0)) pagado[r.tagId] = r.hastaMes;
+  }
+  return { anual: normalizarSeleccion(d.anual), numero: d.division.numero, pagado };
 }
 
 const normalizarSeleccion = (ids: readonly string[]): string[] => [...new Set(ids)].sort();

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import type { SesionResidente } from '../comun/sesion';
-import { transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type FormaDevolucion, type MedioPago, type TipoAlertaPago } from '../core/pago-en-linea';
+import { LIMITES_PAGO, transicion, type EstadoDevolucion, type EstadoPago, type EventoPago, type FormaDevolucion, type MedioPago, type TipoAlertaPago } from '../core/pago-en-linea';
 import { motivoRetenido, type CargoEnLinea } from '../core/reembolso';
 import { conContexto } from './contexto';
 import { ContextoSolicitud } from './contexto-solicitud';
@@ -445,11 +445,15 @@ export class PagosDb {
   }
 
   /** Q11: los intentos de la cuenta en la última hora y en el último día (todos, sin importar cómo terminaron). */
-  async intentos(m: EntityManager, cuentaId: string): Promise<{ hora: number; dia: number }> {
-    const [f]: { hora: number; dia: number }[] = await m.query(
-      `SELECT count(*) FILTER (WHERE creado_en > now() - interval '1 hour')::int AS hora, count(*)::int AS dia
+  async intentos(m: EntityManager, cuentaId: string): Promise<{ hora: number; dia: number; reintentarEn: number }> {
+    // `reintentarEn` (segundos): cuándo vence el intento que hace pasar cada tope; el más largo de los dos.
+    const libera = (ventana: string, n: string) =>
+      `(SELECT creado_en FROM pagos_en_linea WHERE creado_por_cuenta = $1 AND creado_en > now() - interval '${ventana}' ORDER BY creado_en DESC OFFSET ${n} LIMIT 1) + interval '${ventana}'`;
+    const [f]: { hora: number; dia: number; reintentarEn: number }[] = await m.query(
+      `SELECT count(*) FILTER (WHERE creado_en > now() - interval '1 hour')::int AS hora, count(*)::int AS dia,
+              GREATEST(1, ceil(extract(epoch FROM GREATEST(${libera('1 hour', '$2')}, ${libera('1 day', '$3')}) - now())))::int AS "reintentarEn"
        FROM pagos_en_linea WHERE creado_por_cuenta = $1 AND creado_en > now() - interval '1 day'`,
-      [cuentaId],
+      [cuentaId, LIMITES_PAGO.porHora - 1, LIMITES_PAGO.porDia - 1],
     );
     return f;
   }
