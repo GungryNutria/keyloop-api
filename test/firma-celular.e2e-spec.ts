@@ -186,6 +186,41 @@ describe('firma en el celular (spec 045, G5)', () => {
     expect([estados.slice(0, 12), estados.slice(12)]).toEqual([Array(12).fill(422), [429, 429]]);
   });
 
+  it('`mostrado`: se compara con lo que se va a imprimir, completo o abreviado, con la clave de la casa; repetir lo guardado contesta igual', async () => {
+    const t = await nuevo();
+    await db.query("UPDATE titulares SET nombre = 'Persona  Mostrada Ficticia' WHERE id = $1", [e.ids.titulares[t]]);
+    const clave = (await db.query('SELECT u.clave FROM titulares t JOIN unidades u ON u.id = t.unidad_id WHERE t.id = $1', [e.ids.titulares[t]])).rows[0].clave as string;
+    const token = await enlace(t);
+    const l = await leer(token);
+    const antes = await cuenta();
+    for (const mostrado of [
+      { nombre: 'Otra Persona Ficticia' }, { nombre: 'persona mostrada ficticia' }, { nombre: 'Persona M' }, { nombre: 'Persona Mostrada Ficticia', unidad: 'OTRA-1' },
+      { nombre: 'Persona Mostrada Ficticia', unidad: null },
+      // El abreviado solo es de `/firma`, que no manda `unidad`; quien la manda enseñó el nombre completo.
+      { nombre: 'Persona M.', unidad: clave }, { nombre: 'Persona M.', unidad: null },
+    ]) {
+      const r = await firmar(token, l, 'aviso_privacidad', { mostrado });
+      expect([mostrado, r.status, r.body.codigo]).toEqual([mostrado, 409, 'DATOS_CAMBIARON']);
+      expect(r.body.mensaje).not.toMatch(/Persona|OTRA/);
+    }
+    for (const mostrado of [{}, { nombre: '' }, { nombre: 'x'.repeat(301) }, { nombre: 'x', unidad: 'x'.repeat(61) }, { nombre: 'x', de: 'más' }, 'Persona', [], [{ nombre: 'x' }]]) {
+      expect([mostrado, (await firmar(token, l, 'aviso_privacidad', { mostrado })).status]).toEqual([mostrado, 400]);
+    }
+    expect(await cuenta()).toBe(antes);
+    // Los espacios de más no cuentan; el envío repetido contesta igual, diga lo que diga `mostrado` o sin él.
+    // Son más envíos que el tope por código.
+    await db.query('DELETE FROM limites_residente');
+    const bien = { nombre: '  Persona Mostrada Ficticia ', unidad: clave };
+    expect((await firmar(token, l, 'aviso_privacidad', { mostrado: bien })).status).toBe(200);
+    for (const extra of [{ mostrado: bien }, { mostrado: { nombre: 'Otra' } }, {}]) expect((await firmar(token, l, 'aviso_privacidad', extra)).status).toBe(200);
+    // La pantalla de `/firma`: el nombre abreviado de `abrir` y sin casa. Es el último documento: el código queda usado y repetir sigue contestando 200.
+    const abreviado = (await celular('abrir', { token })).body.nombre as string;
+    const r = await leer(token, 'reglamento');
+    for (const extra of [{ mostrado: { nombre: abreviado } }, { mostrado: { nombre: 'Otra' } }, {}]) expect((await firmar(token, r, 'reglamento', extra)).status).toBe(200);
+    expect(await cuenta()).toBe(antes + 2);
+    expect(logs.join('\n')).not.toMatch(/Persona\s+Mostrada|Otra Persona/);
+  });
+
   it('dos celulares a la vez con el mismo código: una sola firma', async () => {
     const t = await nuevo();
     const token = await enlace(t);
