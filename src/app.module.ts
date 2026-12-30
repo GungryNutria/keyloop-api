@@ -34,9 +34,10 @@ import { PreRegistrosModule } from './modulos/pre-registros/pre-registros.contro
 import { FacturasModule } from './modulos/facturas/facturas.controller';
 import { FraseModule } from './modulos/frase/frase.controller';
 import { PromosModule } from './modulos/promos/promos.controller';
+import { AvisosEquipoModule } from './modulos/avisos-equipo/avisos-equipo.controller';
 
 @Module({
-  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule, PagosEnLineaModule, PromosModule, InventarioModule, FacturasModule, DocumentosModule, AltasEnEsperaModule, FirmasModule, PreRegistrosModule, FraseModule],
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule, PagosEnLineaModule, PromosModule, InventarioModule, FacturasModule, DocumentosModule, AltasEnEsperaModule, FirmasModule, PreRegistrosModule, AvisosEquipoModule, FraseModule],
   providers: [
     // El orden importa: origen (CSRF), sesión y permiso del panel (las rutas @Residente(), @Pasarela() y @Frase() se los saltan), guard de residente,
     // guard de la pasarela (Basic del webhook) y el de la frase del día (su llave); después la transacción con el contexto de RLS.

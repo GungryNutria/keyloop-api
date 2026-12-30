@@ -12,7 +12,7 @@ const hayPsql = spawnSync(PSQL, ['--version']).status === 0;
 if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten las pruebas de scripts/limpieza-privada.sql');
 
 const BORRA = [
-  'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
+  'avisos_equipo_vistos', 'avisos_equipo', 'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
   'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_caja', 'gastos',
   'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera', 'titulares', 'unidades', 'importaciones',
 ];
@@ -79,6 +79,9 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
           rango_min_centavos, rango_max_centavos, confianza_decimas, conteos, mezcla, parametros)
         VALUES (e, p, gen_random_uuid(), '2026-02-10', '2026-03-01', 1, 0, 0, 0, 0, 0, 0, 0, '{}', '{}', '{"version": 1}');
       INSERT INTO avisos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen) VALUES (e, p, tit, '8710000088', true, 'caja');
+      INSERT INTO avisos_equipo (empresa_id, privada_id, creado_por, titulo, texto, roles, inicio, fin, idempotency_key)
+        VALUES (e, p, sup, 'Aviso viejo', 'Texto', '{cajero}', now(), now() + interval '1 day', 'limpieza');
+      INSERT INTO avisos_equipo_vistos (aviso_id, usuario_id, empresa_id, privada_id) SELECT id, caja, e, p FROM avisos_equipo WHERE privada_id = p;
       INSERT INTO recordatorios_corridas (empresa_id, privada_id, fecha) VALUES (e, p, '2026-02-10') RETURNING id INTO cor;
       INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, corrida_id, tipo, periodo, celular, unidad_id) VALUES (e, p, tit, cor, 'vence', '2026-02-01', '8710000088', uni);
       IF NOT EXISTS (SELECT 1 FROM ciclos_escolares WHERE privada_id = p) THEN INSERT INTO ciclos_escolares (empresa_id, privada_id, nombre, inicio, fin) VALUES (e, p, '2026-2027', '2026-08-01', '2027-07-31'); END IF;
