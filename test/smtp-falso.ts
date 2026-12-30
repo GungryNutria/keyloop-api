@@ -27,6 +27,8 @@ export interface Comportamiento {
   cortaTrasDatos?: boolean;
   /** 550 al destinatario. */
   rechazaDestino?: boolean;
+  /** Contesta esa orden con ese código en vez de aceptarla. */
+  rechaza?: { orden: 'MAIL' | 'RCPT' | 'DATA'; codigo: number };
   /** Tras MAIL FROM contesta sin terminar nunca, un renglón cada 50 ms: la conexión nunca queda inactiva. */
   gotea?: boolean;
   /** No contesta a tiempo en esta etapa: la respuesta sale hasta `TARDA_MUDO_MS` después. `FIN` es la del mensaje ya recibido. */
@@ -88,6 +90,7 @@ function atender(falso: SmtpFalso, contexto: SecureContext, crudo: Socket): void
       return decir('250 aceptado');
     }
     const verbo = linea.split(' ')[0].toUpperCase();
+    if (verbo === falso.comportamiento.rechaza?.orden) return decir(`${falso.comportamiento.rechaza.codigo} no se pudo`);
     if (verbo === 'EHLO') {
       decir('250-falso');
       if (!cifrado && !falso.comportamiento.sinStartTls) decir('250-STARTTLS');

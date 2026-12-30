@@ -23,7 +23,7 @@ export interface Correo {
   html: string;
 }
 
-/** `noSalio`: es seguro que el mensaje no se entregó y no fue por un rechazo del sobre (no llegó a transmitirse). En duda, falso. */
+/** `noSalio`: el mensaje no llegó a transmitirse ni rechazaron en definitivo al destinatario; el intento no cuenta a la dirección. En duda, falso. */
 export type ResultadoCorreo = { ok: true } | { ok: false; motivo: string; noSalio: boolean };
 
 /** Nulo si el envío está apagado. */
@@ -83,9 +83,15 @@ export async function enviarCorreo(c: ConfigCorreo, m: Correo, { ca, plazoMs = P
     return { ok: true };
   } catch (e) {
     const motivo = motivoDe(e);
-    // Un rechazo expreso del sobre (p. ej. 550 al destinatario) no es una falla nuestra: el intento sí cuenta.
-    return { ok: false, motivo, noSalio: !entregando && !motivo.startsWith('EENVELOPE (') };
+    // Sin transmitirse, solo cuenta que rechacen en definitivo al destinatario: un 4xx es temporal y lo demás es nuestro.
+    return { ok: false, motivo, noSalio: !entregando && !rechazaElDestinatario(e) };
   }
+}
+
+/** Un 5xx a `RCPT TO`, según el comando que nodemailer anota en el error (también `EENVELOPE` para `MAIL FROM` y `DATA`). */
+function rechazaElDestinatario(e: unknown): boolean {
+  const { command, responseCode } = (e ?? {}) as { command?: unknown; responseCode?: unknown };
+  return command === 'RCPT TO' && typeof responseCode === 'number' && responseCode >= 500;
 }
 
 /** Solo el código del fallo y el número del servidor: el mensaje del error puede llevar la dirección o el usuario. */
