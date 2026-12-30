@@ -179,6 +179,22 @@ describe('correo del pre-registro (spec 051, E4)', () => {
     expect((await mandar(p.id, p.token)).status).toBe(200);
   });
 
+  it.each([
+    ['MAIL', 553, 0],
+    ['MAIL', 451, 0],
+    ['RCPT', 451, 0],
+    ['RCPT', 550, 5],
+    ['DATA', 554, 0],
+  ] as const)('%s %i, seis envíos: a la dirección solo le cuenta el rechazo definitivo del destinatario', async (orden, codigo, cuentan) => {
+    const p = await crear();
+    s.comportamiento = { rechaza: { orden, codigo } };
+    const respuestas: string[] = [];
+    for (let i = 0; i < 6; i++) respuestas.push((await mandar(p.id, p.token)).body.codigo);
+    expect(respuestas).toEqual([...Array<string>(5).fill('CORREO_NO_ENVIADO'), cuentan ? 'CORREO_DIRECCION_LIMITE' : 'CORREO_NO_ENVIADO']);
+    expect(await contados(`pre-registro:correo-a:${sha256(DESTINO)}`)).toBe(cuentan);
+    expect(await contados(`pre-registro:correo:${p.id}`)).toBe(0);
+  });
+
   it('si ya salió y la bitácora falla, responde 200 y deja la falla sin datos personales', async () => {
     const p = await crear();
     const falla = jest.spyOn(e.app.get(BitacoraService), 'registrar').mockRejectedValueOnce(new Error(`no se pudo ${DESTINO} ${p.token}`));
