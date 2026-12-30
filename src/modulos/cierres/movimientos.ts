@@ -241,6 +241,32 @@ export async function netosPorDia(m: EntityManager, privadaId: string, tz: strin
   }));
 }
 
+/** Lo que un cierre guardó de su día (spec 054): solo columnas, nunca el snapshot `resumen` (un año serían cientos de jsonb). */
+export interface CorteDelDia {
+  fecha: Fecha;
+  efectivoCobradoCentavos: number;
+  gastosEfectivoCentavos: number;
+  reembolsosEfectivoCentavos: number;
+  retiroCentavos: number;
+  /** Contado − esperado: negativo si faltó, positivo si sobró. */
+  diferenciaCentavos: number;
+}
+
+/** Los cierres de los días locales `desde`..`hasta` (inclusive), por fecha. Léelos antes que los tickets (ver `ReportesService.periodo`). */
+export async function cortesPorDia(m: EntityManager, privadaId: string, desde: Fecha, hasta: Fecha): Promise<CorteDelDia[]> {
+  const filas: { fecha: string; efectivo: string; gastos: string; reembolsos: string; retiro: string; diferencia: string }[] = await m.query(
+    `SELECT fecha::text AS fecha, efectivo_cobrado_centavos AS efectivo, gastos_efectivo_centavos AS gastos, reembolsos_efectivo_centavos AS reembolsos,
+            retiro_banco_centavos AS retiro, diferencia_centavos AS diferencia
+     FROM cierres_caja WHERE privada_id = $1 AND fecha >= CAST($2 AS date) AND fecha <= CAST($3 AS date)
+     ORDER BY 1`,
+    [privadaId, desde, hasta],
+  );
+  return filas.map((f) => ({
+    fecha: f.fecha, efectivoCobradoCentavos: Number(f.efectivo), gastosEfectivoCentavos: Number(f.gastos), reembolsosEfectivoCentavos: Number(f.reembolsos),
+    retiroCentavos: Number(f.retiro), diferenciaCentavos: Number(f.diferencia),
+  }));
+}
+
 export interface MovimientoPosteriorFila extends MovimientoPosteriorEntrada {
   /** Hora local del movimiento en la zona de la privada (HH:mm). */
   hora: string;
