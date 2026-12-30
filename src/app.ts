@@ -28,6 +28,12 @@ export function configurarApp(app: INestApplication): void {
     const subida = /^\/documentos\/?$/i.test(req.path);
     sigue(req.is(subida ? 'multipart/form-data' : 'application/json') === false ? new ErrorApi(415, 'FORMATO_NO_ADMITIDO', subida ? 'El archivo debe ir en un formulario.' : 'La solicitud debe ir en JSON.') : undefined);
   });
+  // Spec 056 (E5): la frase la escribe una tarea desde fuera; el tope de su cuerpo se revisa antes que la llave.
+  const frase = '/api/v1/frase-del-dia';
+  app.use(frase, (req: Request, res: Response, sigue: NextFunction) => {
+    res.set('Cache-Control', 'no-store');
+    sigue(req.is('application/json') === false ? new ErrorApi(415, 'FORMATO_NO_ADMITIDO', 'La solicitud debe ir en JSON.') : undefined);
+  });
   // Envuelto: si Nest ve un `jsonParser` ya puesto, no registra el suyo y las demás rutas se quedan sin cuerpo.
   const cuerpo = (limit: string) => {
     const leer = json({ limit });
@@ -38,6 +44,7 @@ export function configurarApp(app: INestApplication): void {
   app.use(['abrir', 'aviso', 'firma', 'terminar'].map((x) => `${registro}/${x}`), cuerpo('2kb'));
   app.use(`${registro}/datos`, cuerpo('4kb'));
   app.use(`${registro}/vehiculos`, cuerpo('16kb'));
+  app.use(frase, cuerpo('2kb'));
   app.useGlobalFilters(new FiltroErrores());
   app.useGlobalPipes(crearValidationPipe());
 }

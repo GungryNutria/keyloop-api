@@ -32,3 +32,6 @@ export const SinTransaccion = () => SetMetadata('sinTransaccion', true);
  * `PasarelaGuard` con el Basic del webhook (404 con el modo apagado). Sin la transacción de la petición: llama a Openpay por HTTP.
  */
 export const Pasarela = () => applyDecorators(SetMetadata('pasarela', true), SinTransaccion());
+
+/** La ruta que escribe la frase del día (spec 056, E5). Ni sesión ni `Origin` (la llama una tarea programada): la cuida `FraseGuard` con su llave. */
+export const Frase = () => applyDecorators(SetMetadata('frase', true), SinTransaccion());
