@@ -247,7 +247,7 @@ export class CierresService {
         esperadoCentavos: cifras.esperado, contadoCentavos: cifras.contado, diferenciaCentavos: cifras.diferencia, retiroBancoCentavos: cifras.retiroBanco,
         saldoCalculadoCentavos: cifras.saldoCalculado, ajusteSaldoCentavos: 0, saldoAContinuarCentavos: cifras.saldoAContinuar,
         observaciones: cifras.observaciones, resumen: resumen as object,
-        contadoDesglose: cifras.desglose?.contado ?? null, retiroDesglose: cifras.desglose?.retiro ?? null, retiroRecibe: cifras.desglose?.retiroRecibe ?? null,
+        contadoDesglose: cifras.desglose.contado, retiroDesglose: cifras.desglose.retiro, retiroRecibe: cifras.desglose.retiroRecibe,
       })).identifiers[0].id as string;
     } catch (e) {
       // Con el candado no debería pasar; `cierres_caja_fecha_uq` es la última defensa (D-3).

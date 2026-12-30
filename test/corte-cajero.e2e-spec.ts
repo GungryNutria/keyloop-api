@@ -26,7 +26,7 @@ describe('corte del cajero (spec 053, AC-5)', () => {
   it('el primer cierre de la privada sigue siendo del administrador', async () => {
     const r = await cerrar('caja.norte', { fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: 0, contadoCentavos: 0, contadoDesglose: [], retiroBancoCentavos: 0 });
     expect([r.status, r.body.codigo]).toEqual([403, 'SIN_PERMISO']);
-    expect((await cerrar('admin.demo', { fecha: anteayer(), saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, retiroBancoCentavos: 0 })).status).toBe(201);
+    expect((await cerrar('admin.demo', { fecha: anteayer(), saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: [p(1000, 1)], retiroBancoCentavos: 0 })).status).toBe(201);
   });
 
   it('D9: otro día da 403 SOLO_DIA_DE_HOY al consultar y al cerrar, esté cerrado, atrasado o por venir; no se guarda nada', async () => {

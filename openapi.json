@@ -15973,7 +15973,8 @@
           "fecha",
           "esperadoCentavos",
           "contadoCentavos",
-          "retiroBancoCentavos"
+          "retiroBancoCentavos",
+          "contadoDesglose"
         ]
       },
       "AjusteCierreDto": {
