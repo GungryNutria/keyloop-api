@@ -209,6 +209,22 @@ export class YoDto {
   terminos!: EstadoTerminosDto;
 }
 
+/** Un texto legal vigente (spec 055): al aceptarlo, el cliente manda esta `version` y este `sha256`. */
+export class DocumentoLegalDto {
+  version!: string;
+  /** `sha256` en hexadecimal (minúsculas) de `texto` en UTF-8. */
+  sha256!: string;
+  /** Texto provisional, todavía no definitivo. */
+  borrador!: boolean;
+  /** Markdown. */
+  texto!: string;
+}
+
+export class DocumentosLegalesDto {
+  avisoPrivacidad!: DocumentoLegalDto;
+  terminos!: DocumentoLegalDto;
+}
+
 export class SesionResidenteDto extends YoDto {
   /**
    * Token opaco de la app: va en `Authorization: Bearer <token>` y la app lo guarda en el almacén seguro del sistema.

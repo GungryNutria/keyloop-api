@@ -2,6 +2,7 @@ import { Controller, Get, Module, Query, Res, StreamableFile } from '@nestjs/com
 import { ApiOkResponse, ApiProduces } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Permiso } from '../../comun/decoradores';
+import { ConsultaReporteAnioDto, ConsultaReporteMesDto, ReportePeriodoDto } from './periodo.dto';
 import { ConsultaReporteCierreDto, ReporteCierreDto } from './reportes.dto';
 import { ReportesService } from './reportes.service';
 
@@ -26,6 +27,22 @@ export class ReportesController {
     const { datos, nombre } = await this.reportes.pdf(q.fecha);
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${nombre}"`, 'Cache-Control': 'private, no-store' });
     return new StreamableFile(datos);
+  }
+
+  /** Spec 054: el reporte del mes (por omisión, el mes en curso en la zona de la privada), con una fila por día. 422 `FECHA_FUTURA`. */
+  @Get('mes')
+  @Permiso('reporte.cierre')
+  @ApiOkResponse({ type: ReportePeriodoDto })
+  mes(@Query() q: ConsultaReporteMesDto): Promise<ReportePeriodoDto> {
+    return this.reportes.periodo('mes', q.mes);
+  }
+
+  /** Spec 054: el reporte del año (por omisión, el año en curso en la zona de la privada), con una fila por mes. 422 `FECHA_FUTURA`. */
+  @Get('anio')
+  @Permiso('reporte.cierre')
+  @ApiOkResponse({ type: ReportePeriodoDto })
+  anio(@Query() q: ConsultaReporteAnioDto): Promise<ReportePeriodoDto> {
+    return this.reportes.periodo('anio', q.anio);
   }
 }
 
