@@ -18,14 +18,40 @@ export class EnlacesFirmaController {
   @Header('Cache-Control', 'no-store')
   @ApiCreatedResponse({ type: EnlaceCreadoDto })
   crear(@Param('id', ParseUUIDPipe) id: string): Promise<EnlaceCreadoDto> {
-    return this.enlaces.crear(id);
+    return this.enlaces.crear({ titularId: id });
   }
 
   /** Cancela el código sin crear otro. Si no hay ninguno vivo también responde 204. */
   @Delete()
   @HttpCode(204)
   cancelar(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
-    return this.enlaces.cancelar(id);
+    return this.enlaces.cancelar({ titularId: id });
+  }
+}
+
+/** El código del celular en un alta que todavía no se registra (spec 050, F2). */
+@Controller('altas-en-espera/:altaId/enlaces-firma')
+@Permiso('documento.firmar')
+export class EnlacesFirmaAltaController {
+  constructor(private readonly enlaces: EnlacesFirmaService) {}
+
+  /**
+   * Como `POST /titulares/:id/enlaces-firma`: dura 30 minutos, o menos si el alta vence antes, y cancela el anterior de esa alta. Deja de servir al
+   * registrarla. El avance se ve en `GET /altas-en-espera/:altaId`. 409 `NADA_POR_FIRMAR`, `ALTA_YA_REGISTRADA` o `DOCUMENTOS_APAGADOS`; 410
+   * `ALTA_VENCIDA`; 422 `DOCUMENTO_NO_APLICA` o `DATOS_INCOMPLETOS`.
+   */
+  @Post()
+  @Header('Cache-Control', 'no-store')
+  @ApiCreatedResponse({ type: EnlaceCreadoDto })
+  crear(@Param('altaId', ParseUUIDPipe) altaId: string): Promise<EnlaceCreadoDto> {
+    return this.enlaces.crear({ altaId });
+  }
+
+  /** Cancela el código sin crear otro. Si no hay ninguno vivo también responde 204. */
+  @Delete()
+  @HttpCode(204)
+  cancelar(@Param('altaId', ParseUUIDPipe) altaId: string): Promise<void> {
+    return this.enlaces.cancelar({ altaId });
   }
 }
 

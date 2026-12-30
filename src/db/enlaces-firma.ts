@@ -9,7 +9,8 @@ export interface EnlaceVigente {
   id: string;
   empresaId: string;
   privadaId: string;
-  titularId: string;
+  /** De un titular o de un alta en espera (spec 050): siempre uno de los dos. */
+  persona: { titularId: string; altaId?: never } | { altaId: string; titularId?: never };
   /** Quien lo creó: es quien atendió. */
   usuarioId: string;
   /** Ya se firmó todo: solo sirve para repetir el último envío. */
@@ -24,12 +25,14 @@ export class EnlacesFirmaDb {
     private readonly contexto: ContextoSolicitud,
   ) {}
 
-  /** Nulo si no existe, venció, se canceló, su creador ya no puede o el titular está de baja: una sola consulta en todos los casos. */
+  /** Nulo si no existe, venció, se canceló, su creador ya no puede, el titular está de baja o el alta ya se registró o venció: una sola consulta en todos los casos. */
   async resolver(tokenSha256: string): Promise<EnlaceVigente | null> {
-    const [f]: EnlaceVigente[] = await this.ds.query(
-      `SELECT enlace_id AS id, empresa_id AS "empresaId", privada_id AS "privadaId", titular_id AS "titularId", usuario_id AS "usuarioId", terminado FROM enlace_firma_resolver($1, interval '0')`, [tokenSha256],
+    const [f]: (Omit<EnlaceVigente, 'persona'> & { titular: string | null; alta: string })[] = await this.ds.query(
+      `SELECT enlace_id AS id, empresa_id AS "empresaId", privada_id AS "privadaId", titular_id AS titular, alta_id AS alta, usuario_id AS "usuarioId", terminado FROM enlace_firma_resolver($1, interval '0')`, [tokenSha256],
     );
-    return f ?? null;
+    if (!f) return null;
+    const { titular, alta, ...enlace } = f;
+    return { ...enlace, persona: titular ? { titularId: titular } : { altaId: alta } };
   }
 
   /** Transacciones cortas con la RLS de esa privada, a nombre de quien creó el código. */
