@@ -223,6 +223,26 @@ export async function restablecerCuenta(m: EntityManager, celular: string): Prom
   return { resultado: f.resultado, cuentaId: f.cuenta_id, sesiones: f.sesiones };
 }
 
+/**
+ * SCRUM-84: los candados `cuenta:` de esos celulares, siempre en el orden de su hash. Van antes de bloquear cualquier fila: el alta del portal
+ * toma `cuenta:` y luego al titular, y al revés habría interbloqueo.
+ */
+export async function bloquearCuentas(m: EntityManager, celulares: readonly (string | null)[]): Promise<void> {
+  const llaves = celulares.filter((c): c is string => c !== null).map((c) => `cuenta:${c}`);
+  if (llaves.length === 0) return;
+  await m.query('SELECT pg_advisory_xact_lock(h) FROM (SELECT DISTINCT hashtext(x)::bigint AS h FROM unnest($1::text[]) x ORDER BY h OFFSET 0) q', [llaves]);
+}
+
+export type CambioPortal = 'movida' | 'separada' | 'ya_tenia' | 'sin_cuenta' | 'retirada';
+
+/** SCRUM-84: la cuenta del portal sigue al número. Quien llama ya guardó al titular y tiene `bloquearCuentas` de los dos celulares. */
+export async function cambiarCelularPortal(
+  m: EntityManager, titularId: string, anterior: string | null, nuevo: string | null, conservar: boolean,
+): Promise<{ resultado: CambioPortal; cuentaId: string | null; cuentaAnteriorId: string | null; sesiones: number }> {
+  const [f] = await m.query('SELECT * FROM residente_cambiar_celular($1, $2, $3, $4)', [titularId, anterior, nuevo, conservar]);
+  return { resultado: f.resultado, cuentaId: f.cuenta_id, cuentaAnteriorId: f.cuenta_anterior_id, sesiones: f.sesiones };
+}
+
 /** Spec 031: cuándo se creó la cuenta del portal de ese celular (ISO), o `null` si no tiene. */
 export async function cuentaDelPortal(m: EntityManager, celular: string): Promise<string | null> {
   const [f] = await m.query('SELECT residente_cuenta_portal($1) AS en', [celular]);
