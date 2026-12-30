@@ -12,6 +12,8 @@ import {
 import { AltasController, AltasService } from './altas.controller';
 import { AnulacionTickets } from './anulacion';
 import { CobroService } from './cobro.service';
+import { MiResumenDto } from './mi-resumen.dto';
+import { MiResumenService } from './mi-resumen.service';
 import { PdfService } from './pdf/pdf.service';
 import { TicketsService } from './tickets.service';
 
@@ -43,6 +45,7 @@ export class TicketsController {
     private readonly cobro: CobroService,
     private readonly tickets: TicketsService,
     private readonly pdf: PdfService,
+    private readonly resumen: MiResumenService,
   ) {}
 
   /** Con `Idempotency-Key`: la misma llave devuelve el mismo ticket. */
@@ -58,6 +61,14 @@ export class TicketsController {
   @ApiOkResponse({ type: PaginaTicketsDto })
   listar(@Query() q: ConsultaTicketsDto): Promise<PaginaTicketsDto> {
     return this.tickets.listar(q);
+  }
+
+  /** Spec 056: lo que cobró quien consulta, hoy y en el mes, y sus atenciones por día. Sin parámetros: no se puede pedir el de otro. Va antes de `:id`. */
+  @Get('mi-resumen')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: MiResumenDto })
+  miResumen(): Promise<MiResumenDto> {
+    return this.resumen.leer();
   }
 
   @Get(':id')
@@ -97,7 +108,7 @@ export class ConfiguracionTicketController {
 @Module({
   imports: [CatalogosModule, TitularesModule, ConfiguracionModule],
   controllers: [CobroController, TicketsController, AltasController, ConfiguracionTicketController],
-  providers: [AltasService, CobroService, TicketsService, PdfService, AnulacionTickets],
+  providers: [AltasService, CobroService, TicketsService, MiResumenService, PdfService, AnulacionTickets],
   exports: [TicketsService, CobroService, PdfService, AnulacionTickets],
 })
 export class CobroModule {}
