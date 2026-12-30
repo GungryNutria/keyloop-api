@@ -43,6 +43,9 @@ describe('periodoImprimible (spec 054)', () => {
     expect(parrafos({ cortesCorregidos: 2, faltantesAlCerrarCentavos: 50_000, sobrantesAlCerrarCentavos: 0 })).toEqual([YA, '2 cortes corregidos. Al cerrar, los faltantes eran $500.00 y los sobrantes eran $0.00.']);
     expect(parrafos({ cambioDesdeAntes: true, sobrantesAlCerrarCentavos: 0 })).toEqual([YA, 'Cambió por una corrección de un corte anterior a este mes. Al cerrar, los sobrantes eran $0.00.']);
     expect(parrafos({ cambioDesdeAntes: true }, { tipo: 'anio', periodo: '2026' })[1]).toBe('Cambió por una corrección de un corte anterior a este año.');
+    // Las dos cosas a la vez: las dos frases.
+    expect(parrafos({ cortesCorregidos: 2, cambioDesdeAntes: true, faltantesAlCerrarCentavos: 50_000 })).toEqual([YA, '2 cortes corregidos. Cambió por una corrección de un corte anterior a este mes. Al cerrar, los faltantes eran $500.00.']);
+    expect(parrafos({ cortesCorregidos: 1, cambioDesdeAntes: true }, { tipo: 'anio', periodo: '2026' })[1]).toBe('1 corte corregido. Cambió por una corrección de un corte anterior a este año.');
     expect(parrafos({})).toEqual(['Lo que se guardó al cerrar 3 días.']);
   });
 
