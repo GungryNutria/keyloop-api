@@ -219,6 +219,20 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     await expect(probarResidente(ids.titulares.ana, (m) => m.query('DELETE FROM avisos_whatsapp'))).rejects.toThrow(/permission denied/);
   });
 
+  it('SCRUM-85, AC-5.7: el residente solo ve sus versiones, y la que crea al editar es suya; ni las cambia ni las borra', async () => {
+    await probar(ds, admin, async (m) => {
+      expect(await cuantas(m, 'titulares_versiones')).toBeGreaterThan(1);
+      await comoResidente(m, ids.titulares.ana);
+      expect(await cuantas(m, 'titulares_versiones')).toBe(1);
+      await m.query("UPDATE titulares SET celular = '8710000099'");
+      expect(await m.query('SELECT titular_id, numero, celular FROM titulares_versiones ORDER BY numero DESC LIMIT 1')).toEqual([{ titular_id: ids.titulares.ana, numero: 2, celular: '8710000099' }]);
+      expect(await m.query('SELECT 1 FROM titulares_versiones WHERE titular_id <> $1', [ids.titulares.ana])).toEqual([]);
+    });
+    const comoAna = (sql: string) => probarResidente(ids.titulares.ana, (m) => m.query(sql));
+    await expect(comoAna(`INSERT INTO titulares_versiones (empresa_id, privada_id, titular_id, numero, tipo, nombre) VALUES ('${innovaccess}', '${norte}', '${ids.titulares.maria}', 9, 'residente', 'Intruso')`)).rejects.toThrow(/row-level security/);
+    for (const sql of ["UPDATE titulares_versiones SET nombre = 'x'", 'DELETE FROM titulares_versiones']) await expect(comoAna(sql)).rejects.toThrow(/permission denied/);
+  });
+
   it('RK-R2: toda tabla de public con RLS tiene sus 4 políticas restrictivas residente_*', async () => {
     const tablas = (await ds.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND rowsecurity ORDER BY tablename")).map((f: { tablename: string }) => f.tablename);
     expect(tablas.length).toBeGreaterThanOrEqual(33);
