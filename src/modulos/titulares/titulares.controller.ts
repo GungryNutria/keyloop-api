@@ -74,7 +74,7 @@ export class TitularesController {
 
   /**
    * Spec 044: agrega o corrige los datos de facturación (uno solo por titular). Los tres roles agregan; corregir los que ya están es de supervisor y
-   * administrador (403 `SIN_PERMISO`). 422 `FACTURA_NO_DISPONIBLE` si no es residente ni proveedor; 409 `TITULAR_EN_BAJA`, salvo que tenga una factura pendiente.
+   * administrador (403 `SIN_PERMISO`). 422 `FACTURA_NO_DISPONIBLE` si no es residente ni proveedor y 409 `TITULAR_EN_BAJA`, salvo que tenga una factura pendiente.
    * SCRUM-85: corregir crea otra versión, con otro `id`: sus facturas pendientes pasan a usarla; las ya atendidas y los tickets impresos no cambian.
    * Con `visto`, 409 `TITULAR_CAMBIO` si otra persona los cambió.
    */

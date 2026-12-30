@@ -21,12 +21,12 @@ export class FacturaHechaDto {
   /** Con o sin guiones. 400 `VALIDACION` si no son sus 32 letras y números; 409 `FOLIO_FISCAL_REPETIDO` (`detalles.folio`: el ticket que ya lo tiene). */
   @IsString() @MaxLength(60) folioFiscal!: string;
   /**
-   * SCRUM-85: el `datosFiscales.id` que se veía al hacerla. Si el titular ya tiene otros: 409 `DATOS_FISCALES_CAMBIARON`, sin guardar nada, con
+   * SCRUM-85: el `datosFiscales.id` que se veía al hacerla. Si ya dicen otra cosa: 409 `DATOS_FISCALES_CAMBIARON`, sin guardar nada, con
    * `detalles.anteriores` y `detalles.vigentes` (los dos como `VersionFiscalDto`). 400 `VALIDACION` si no son de ese titular.
    * Opcional mientras se publica la web que lo manda: sin él se usan los vigentes, sin avisar si cambiaron.
    */
   @IsOptional() @IsUUID() datosFiscalesId?: string;
-  /** La segunda confirmación: la factura ya salió ante el SAT con `datosFiscalesId`, aunque después cambiaron. Queda guardada con esos. */
+  /** La segunda confirmación: la factura ya salió ante el SAT con `datosFiscalesId`, aunque después cambiaron. Queda guardada con esos. Sin `datosFiscalesId`, 400. */
   @IsOptional() @IsBoolean() usarAnteriores?: boolean;
 }
 

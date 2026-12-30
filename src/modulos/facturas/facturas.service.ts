@@ -5,7 +5,7 @@ import { type AccionFactura, type EstadoFactura, normalizarFolioFiscal, POR_ATEN
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { DatosFiscales, Privada, SolicitudFactura } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { ligar, versionVigente, vistaVersion } from '../titulares/fiscales';
+import { fiscalesGuardados, ligar, mismosFiscales, versionVigente, vistaVersion } from '../titulares/fiscales';
 import type { VersionFiscalDto } from '../titulares/titulares.dto';
 import { escribirFacturas } from './escritor-facturas';
 import type { ConsultaFacturasDto, FacturaDto, FacturaHechaDto, FiltroFacturasDto, ListaFacturasDto } from './facturas.dto';
@@ -90,7 +90,10 @@ export class FacturasService {
     if (!folioFiscal) {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'folioFiscal', codigo: 'invalido', mensaje: 'El folio fiscal lleva 32 letras y números.' }] });
     }
-    return this.atender(id, 'hacer', (f) => f.estado === 'hecha' && f.folioFiscal === folioFiscal && (!datosFiscalesId || f.datosFiscalesId === datosFiscalesId), { folioFiscal, emitidaEn: new Date() }, async (titularId, vigente) => {
+    if (d.usarAnteriores && !datosFiscalesId) {
+      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'datosFiscalesId', codigo: 'requerido', mensaje: 'Falta decir con cuáles datos se hizo.' }] });
+    }
+    return this.atender(id, 'hacer', async (f) => f.estado === 'hecha' && f.folioFiscal === folioFiscal && (!datosFiscalesId || (await this.usoEsos(f, datosFiscalesId))), { folioFiscal, emitidaEn: new Date() }, async (titularId, vigente) => {
       if (!vigente) throw new ErrorApi(422, 'DATOS_FISCALES_REQUERIDOS', 'Faltan los datos de facturación.');
       let usada = vigente;
       if (datosFiscalesId && vigente.id !== datosFiscalesId) {
@@ -99,10 +102,12 @@ export class FacturasService {
         if (!anterior) {
           throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'datosFiscalesId', codigo: 'invalido', mensaje: 'Esos datos de facturación no son de esa persona.' }] });
         }
-        if (!d.usarAnteriores) {
+        // A → B → A: dicen lo mismo, así que se usa la vigente.
+        const iguales = mismosFiscales(vistaVersion(anterior), vistaVersion(vigente));
+        if (!iguales && !d.usarAnteriores) {
           throw new ErrorApi(409, 'DATOS_FISCALES_CAMBIARON', 'Los datos de facturación cambiaron: revisa con cuáles se hizo la factura.', { detalles: { anteriores: vistaVersion(anterior), vigentes: vistaVersion(vigente) } });
         }
-        usada = anterior;
+        if (!iguales) usada = anterior;
       }
       const [otro]: { id: string; folio: string }[] = await this.m.query(
         'SELECT t.id, t.folio::text AS folio FROM solicitudes_factura f JOIN tickets t ON t.id = f.ticket_id WHERE f.privada_id = $1 AND f.folio_fiscal = $2',
@@ -111,6 +116,12 @@ export class FacturasService {
       if (otro) throw new ErrorApi(409, 'FOLIO_FISCAL_REPETIDO', `Ese folio fiscal ya está en el ticket ${otro.folio}.`, { detalles: { ticketId: otro.id, folio: Number(otro.folio) } });
       return usada;
     });
+  }
+
+  /** Si la factura ya hecha se guardó con esos datos, en esa versión o en otra que dice lo mismo. */
+  private async usoEsos(f: SolicitudFactura, datosFiscalesId: string): Promise<boolean> {
+    const v = await this.m.findOneBy(DatosFiscales, { id: datosFiscalesId });
+    return !!v && mismosFiscales(vistaVersion(v), await fiscalesGuardados(this.m, f));
   }
 
   async rechazar(id: string, motivo: string | undefined): Promise<FacturaDto> {
@@ -130,7 +141,7 @@ export class FacturasService {
    * factura como quedó. Una pendiente queda ligada a la versión que regrese `revisar`, o a la vigente.
    */
   private async atender(
-    id: string, accion: AccionFactura, yaEsta: (f: SolicitudFactura) => boolean, cambios: Partial<Pick<SolicitudFactura, 'folioFiscal' | 'emitidaEn' | 'motivoRechazo'>>, 
+    id: string, accion: AccionFactura, yaEsta: (f: SolicitudFactura) => boolean | Promise<boolean>, cambios: Partial<Pick<SolicitudFactura, 'folioFiscal' | 'emitidaEn' | 'motivoRechazo'>>, 
     revisar?: (titularId: string, vigente: DatosFiscales | null) => Promise<DatosFiscales>,
   ): Promise<FacturaDto> {
     const [titular]: { id: string }[] = await this.m.query(
@@ -139,7 +150,7 @@ export class FacturasService {
     if (!titular) throw NO_ENCONTRADO();
     const f = await this.m.createQueryBuilder(SolicitudFactura, 'f').setLock('pessimistic_write').where('f.id = :id AND f.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!f) throw NO_ENCONTRADO();
-    if (yaEsta(f)) return this.una(id);
+    if (await yaEsta(f)) return this.una(id);
     const estado = siguienteEstadoFactura(f.estado as EstadoFactura, accion);
     if (!estado) throw new ErrorApi(409, 'FACTURA_YA_ATENDIDA', 'Esa factura ya cambió: actualiza la lista.', { detalles: { estado: f.estado } });
     const vigente = f.estado === 'pendiente' ? await versionVigente(this.m, titular.id) : null;
