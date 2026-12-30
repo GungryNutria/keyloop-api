@@ -207,7 +207,7 @@ curl -X PUT https://<dominio>/api/v1/frase-del-dia -H "Authorization: Bearer $FR
 - El texto lleva de 10 a 120 caracteres en una línea: letras del español, números, espacios y `. , ; : ¡ ! ¿ ? ( ) « » … % -`, sin enlaces. Lo demás da 422 `FRASE_INVALIDA`; la API no lo corrige.
 - Otros errores: 404 (sin `FRASE_CLAVE_SHA256`), 401 (llave mala) y 429 (20 llaves malas en 10 minutos desde la misma red; una buena siempre pasa).
 
-**Llave.** Son 32 bytes al azar. La genera quien despliega (`openssl rand -hex 32`) y la guarda solo como secreto de la tarea, nunca en el repo ni en el chat. En Coolify va su SHA-256, en `FRASE_CLAVE_SHA256`: `printf %s "$FRASE_LLAVE" | shasum -a 256`. Para rotarla: agrega el hash nuevo separado por coma, redeploy, cambia la llave en la tarea y quita el hash viejo. Si se filtró, quita su hash y haz redeploy de una vez.
+**Llave.** Son 32 bytes al azar. La genera quien despliega (`openssl rand -hex 32`) y la guarda solo como secreto de la tarea, nunca en el repo ni en el chat. En Coolify va su SHA-256, en `FRASE_CLAVE_SHA256`: `printf %s "$FRASE_LLAVE" | shasum -a 256 | cut -d' ' -f1`. Pega solo ese valor: si está mal escrito, la API no arranca. Para rotarla: agrega el hash nuevo separado por coma, redeploy, cambia la llave en la tarea y quita el hash viejo. Si se filtró, quita su hash y haz redeploy de una vez.
 
 **Retirar la frase de hoy.** En la terminal del contenedor de Postgres, con el superusuario de la base:
 
