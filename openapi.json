@@ -6948,6 +6948,133 @@
         ]
       }
     },
+    "/api/v1/avisos-equipo/mios": {
+      "get": {
+        "operationId": "AvisosEquipoController_mios_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MisAvisosDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AvisosEquipo"
+        ]
+      }
+    },
+    "/api/v1/avisos-equipo/{id}/entendido": {
+      "post": {
+        "operationId": "AvisosEquipoController_entendido_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AvisosEquipo"
+        ]
+      }
+    },
+    "/api/v1/avisos-equipo": {
+      "get": {
+        "operationId": "AvisosEquipoController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AvisoDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AvisosEquipo"
+        ]
+      },
+      "post": {
+        "operationId": "AvisosEquipoController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearAvisoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvisoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AvisosEquipo"
+        ]
+      }
+    },
+    "/api/v1/avisos-equipo/{id}/retirar": {
+      "post": {
+        "operationId": "AvisosEquipoController_retirar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvisoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AvisosEquipo"
+        ]
+      }
+    },
     "/api/v1/frase-del-dia": {
       "get": {
         "operationId": "FraseController_leer_v1",
@@ -21481,6 +21608,170 @@
         },
         "required": [
           "clase"
+        ]
+      },
+      "MiAvisoDto": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cajero",
+                "supervisor",
+                "administrador"
+              ]
+            }
+          },
+          "entendido": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "texto": {
+            "type": "string"
+          },
+          "autor": {
+            "type": "string"
+          },
+          "inicio": {
+            "type": "string"
+          },
+          "fin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "roles",
+          "entendido",
+          "id",
+          "titulo",
+          "texto",
+          "autor",
+          "inicio",
+          "fin"
+        ]
+      },
+      "MisAvisosDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string"
+          },
+          "avisos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MiAvisoDto"
+            }
+          }
+        },
+        "required": [
+          "privadaId",
+          "avisos"
+        ]
+      },
+      "AvisoDto": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cajero",
+                "supervisor",
+                "administrador"
+              ]
+            }
+          },
+          "estado": {
+            "enum": [
+              "vigente",
+              "programado",
+              "terminado",
+              "retirado"
+            ],
+            "type": "string"
+          },
+          "retiradoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "texto": {
+            "type": "string"
+          },
+          "autor": {
+            "type": "string"
+          },
+          "inicio": {
+            "type": "string"
+          },
+          "fin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "roles",
+          "estado",
+          "retiradoEn",
+          "id",
+          "titulo",
+          "texto",
+          "autor",
+          "inicio",
+          "fin"
+        ]
+      },
+      "CrearAvisoDto": {
+        "type": "object",
+        "properties": {
+          "titulo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "texto": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 280
+          },
+          "roles": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "cajero",
+                "supervisor",
+                "administrador"
+              ]
+            }
+          },
+          "inicio": {
+            "type": "string",
+            "nullable": true
+          },
+          "fin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "titulo",
+          "texto",
+          "roles",
+          "fin"
         ]
       },
       "FraseDelDiaDto": {

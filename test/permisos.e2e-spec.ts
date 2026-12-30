@@ -28,6 +28,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
   const V = '/api/v1';
   const RUTAS: Partial<Record<Accion, Ruta>> = {
     'usuarios.administrar': ['get', `${V}/usuarios`],
+    // Spec 056 (E4): la lista de avisos (sin escribir nada). Cajero y supervisor, 403; crear y retirar están en avisos-equipo.e2e-spec.ts.
+    'aviso.administrar': ['get', `${V}/avisos-equipo`],
     // Cuerpo vacío: quien puede llega a la validación (400) sin crear nada; quien no puede recibe 403.
     'privada.alta': ['post', `${V}/privadas`, {}],
     'bitacora.ver': ['get', `${V}/bitacora`],
