@@ -243,8 +243,8 @@ export async function cambiarCelularPortal(
   return { resultado: f.resultado, cuentaId: f.cuenta_id, cuentaAnteriorId: f.cuenta_anterior_id, sesiones: f.sesiones };
 }
 
-/** Spec 031: cuándo se creó la cuenta del portal de ese celular (ISO), o `null` si no tiene. */
-export async function cuentaDelPortal(m: EntityManager, celular: string): Promise<string | null> {
-  const [f] = await m.query('SELECT residente_cuenta_portal($1) AS en', [celular]);
-  return f.en ? (f.en as Date).toISOString() : null;
+/** La cuenta del portal a la que está ligado el titular (SCRUM-84): con qué celular entra y desde cuándo, o `null`. */
+export async function cuentaDeTitular(m: EntityManager, titularId: string): Promise<{ celular: string; activadoEn: string } | null> {
+  const [f] = await m.query('SELECT * FROM residente_cuenta_titular($1)', [titularId]);
+  return f ? { celular: f.celular, activadoEn: (f.creada_en as Date).toISOString() } : null;
 }
