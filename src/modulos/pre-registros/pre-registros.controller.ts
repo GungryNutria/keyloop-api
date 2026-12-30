@@ -11,6 +11,8 @@ import { FirmasModule } from '../firmas/firmas.controller';
 import { TitularesModule } from '../titulares/titulares.controller';
 import { CrearPreRegistroDto, EstadoPreRegistroDto, GuardarPreRegistroDto, PreRegistroCreadoDto, PreRegistroRetomadoDto, RetomarPreRegistroDto } from './pre-registros.dto';
 import { PreRegistrosService } from './pre-registros.service';
+import { RegistroController, RegistroRecibe } from './registro.controller';
+import { RegistroPublicoService } from './registro-publico.service';
 import { RegistroService } from './registro.service';
 
 /**
@@ -94,5 +96,5 @@ export class PreRegistrosController {
   }
 }
 
-@Module({ imports: [AltasEnEsperaModule, DocumentosModule, FirmasModule, TitularesModule], controllers: [PreRegistrosController], providers: [PreRegistrosService, RegistroService], exports: [RegistroService] })
+@Module({ imports: [AltasEnEsperaModule, DocumentosModule, FirmasModule, TitularesModule], controllers: [PreRegistrosController, RegistroController], providers: [PreRegistrosService, RegistroService, RegistroPublicoService, RegistroRecibe], exports: [RegistroService] })
 export class PreRegistrosModule {}

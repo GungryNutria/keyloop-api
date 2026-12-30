@@ -4,7 +4,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { sha256 } from '../../comun/sha256';
 import type { CatalogoTextos } from '../../comun/textos-firma';
 import { normalizarCelular, normalizarCorreo } from '../../core/contacto';
-import { archivosFaltantes, MAX_VEHICULOS_PRE_REGISTRO } from '../../core/documentos';
+import { archivosFaltantes, MAX_ARCHIVOS_PRE_REGISTRO, MAX_VEHICULOS_PRE_REGISTRO } from '../../core/documentos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { type EnlaceRegistro, EnlacesPreRegistroDb } from '../../db/enlaces-pre-registro';
 import { AltaEnEspera, type DatosPreRegistro, DocumentoTitular } from '../../db/entidades';
@@ -40,7 +40,7 @@ type VehiculoCapturado = { marcaModelo?: string | null; placas?: string | null }
 /** Con más de unos cuantos choques seguidos algo anda mal: con mil pre-registros vivos en una privada, uno ya es raro. */
 const MAX_CODIGOS = 10;
 const lleno = (x: Texto): string | undefined => x?.trim() || undefined;
-const noVigente = () => new ErrorApi(410, 'ENLACE_NO_VIGENTE', 'Este enlace ya no sirve. Pide uno nuevo en la caja.');
+export const noVigente = () => new ErrorApi(410, 'ENLACE_NO_VIGENTE', 'Este enlace ya no sirve. Pide uno nuevo en la caja.');
 const incompleto = (paso: PasoRegistro) => new ErrorApi(409, 'REGISTRO_INCOMPLETO', 'Todavía falta algo para terminar.', { detalles: { paso } });
 const codigoRepetido = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string; constraint?: string }).code === '23505' && (e.driverError as { constraint?: string }).constraint === 'enlaces_pre_registro_codigo_uq';
 
@@ -107,16 +107,24 @@ export class RegistroService {
   /** La ancla bloqueada, si su enlace todavía sirve. Terminada también. */
   private async conEnlace(e: EnlaceRegistro, tokenSha256: string): Promise<AltaEnEspera> {
     const { a } = await this.altas.buscar(e.privadaId, e.altaId, true);
-    await this.exigirEnlace(tokenSha256);
+    await this.exigirEnlace(e, tokenSha256);
     return a;
   }
 
-  private async exigirEnlace(tokenSha256: string): Promise<void> {
-    const [sirve]: unknown[] = await this.m.query('SELECT 1 FROM pre_registro_resolver($1)', [tokenSha256]);
+  /** `e` tiene que ser el enlace de ese token, no otro que también sirva. */
+  private async exigirEnlace(e: EnlaceRegistro, tokenSha256: string): Promise<void> {
+    const [sirve]: unknown[] = await this.m.query('SELECT 1 FROM pre_registro_resolver($1) WHERE enlace_id = $2', [tokenSha256, e.id]);
     if (!sirve) throw noVigente();
   }
 
-  private exigirSinTerminar(a: AltaEnEspera): void {
+  /** Como está ahora, si su enlace todavía sirve. Dentro de un tramo del enlace. */
+  async leer(e: EnlaceRegistro, token: string): Promise<AltaEnEspera> {
+    const { a } = await this.altas.buscar(e.privadaId, e.altaId, false);
+    await this.exigirEnlace(e, sha256(token));
+    return a;
+  }
+
+  exigirSinTerminar(a: AltaEnEspera): void {
     if (a.terminadoEn) throw new ErrorApi(409, 'REGISTRO_TERMINADO', 'Ya terminaste tu registro. Si algo está mal, dilo en la caja.');
   }
 
@@ -139,11 +147,20 @@ export class RegistroService {
     });
   }
 
+  /** 409 `SUBIDAS_AGOTADAS` con `MAX_ARCHIVOS_PRE_REGISTRO` ya guardados, también los que reemplazó. Lo que falló no cuenta. */
+  async exigirLugar(e: EnlaceRegistro): Promise<void> {
+    const [{ n }]: { n: number }[] = await this.m.query(
+      "SELECT count(*)::int AS n FROM documentos_titular WHERE privada_id = $1 AND alta_id = $2 AND enlace_registro_id IS NOT NULL AND estado NOT IN ('pendiente', 'fallido')", [e.privadaId, e.altaId],
+    );
+    if (n >= MAX_ARCHIVOS_PRE_REGISTRO) throw new ErrorApi(409, 'SUBIDAS_AGOTADAS', 'Ya subiste muchos archivos. Si falta algo, llévalo a la caja.', { detalles: { maximo: MAX_ARCHIVOS_PRE_REGISTRO } });
+  }
+
   /** Como en la caja, pero queda dicho que lo subió la persona. */
   subir(e: EnlaceRegistro, token: string, d: SubirDocumentoDto, recibidos: Recibidos): Promise<void> {
     const comprobar = async () => {
-      await this.exigirEnlace(sha256(token));
+      await this.exigirEnlace(e, sha256(token));
       this.exigirSinTerminar((await this.altas.buscar(e.privadaId, e.altaId, false)).a);
+      await this.exigirLugar(e);
     };
     return this.altas.recibir({ tramo: this.db.tramo(e), empresaId: e.empresaId, privadaId: e.privadaId, usuarioId: e.usuarioId, registro: { enlaceId: e.id, comprobar } }, e.altaId, d, recibidos);
   }

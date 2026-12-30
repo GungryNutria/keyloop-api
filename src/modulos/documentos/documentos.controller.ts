@@ -13,7 +13,7 @@ import { DocumentosTitularDto, EliminarDocumentoDto, EstadoBorradoDto, SubirDocu
 import { DocumentosService } from './documentos.service';
 import { entregarArchivo } from './entrega';
 import { GuardadoDocumentos } from './guardado';
-import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos, TitularRecibe } from './recepcion';
+import { CupoSubidas, LIMITES_SUBIDA, LugaresSubida, MAX_FOTOS, RecepcionDocumentos, type Recibidos, TitularRecibe } from './recepcion';
 
 /** Los archivos del titular (spec 045). Sin el almacén configurado, la lista dice `habilitado: false` y lo demás responde 409 `DOCUMENTOS_APAGADOS`. */
 @Controller('titulares/:id/documentos')
@@ -98,6 +98,7 @@ export class DocumentosController {
   controllers: [DocumentosTitularController, DocumentosController],
   providers: [
     DocumentosService,
+    LugaresSubida,
     CupoSubidas,
     TitularRecibe,
     GuardadoDocumentos,
@@ -109,6 +110,6 @@ export class DocumentosController {
       useFactory: ({ documentos }: Config): AlmacenArchivos | null => (documentos === null ? null : documentos === 'memoria' ? new AlmacenMemoria() : new AlmacenS3(documentos)),
     },
   ],
-  exports: [DocumentosService, GuardadoDocumentos, CupoSubidas, ALMACEN_ARCHIVOS, TEXTOS_FIRMA],
+  exports: [DocumentosService, GuardadoDocumentos, LugaresSubida, CupoSubidas, ALMACEN_ARCHIVOS, TEXTOS_FIRMA],
 })
 export class DocumentosModule {}
