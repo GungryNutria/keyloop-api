@@ -3,7 +3,7 @@ import { IsIn, IsOptional } from 'class-validator';
 
 export class ConsultaImportacionDto {
   /** Solo para CSV: a qué hoja de la plantilla corresponde (si no, se reconoce por sus encabezados). */
-  @IsOptional() @IsIn(['Calles', 'Titulares', 'Vehiculos', 'Tags', 'Historial']) hoja?: string;
+  @IsOptional() @IsIn(['Calles', 'Domicilios', 'Titulares', 'Vehiculos', 'Tags', 'Historial']) hoja?: string;
 }
 
 export class ConteosDto {
@@ -50,7 +50,7 @@ export class ArranqueDto {
 
 /**
  * Agregados de la hoja Historial (spec 015, D-8). La unidad es la celda (un TAG en un mes); nunca trae filas por celda y no se
- * suma en `conteos`, que sigue contando filas de Calles, Titulares, Vehiculos y Tags. Reimportar reemplaza por TAG del archivo ×
+ * suma en `conteos`, que sigue contando filas de Calles, Domicilios, Titulares, Vehiculos y Tags. Reimportar reemplaza por TAG del archivo ×
  * rango de meses: lo guardado que el archivo ya no trae pasa a 0 (`aCero`).
  */
 export class HistorialResumenDto {
@@ -160,6 +160,18 @@ export class TitularesQueCambianDto {
   lista!: TitularQueCambiaDto[];
 }
 
+/** Lo que crea o cambia la hoja Domicilios en cada nivel (spec 058, E2). */
+export class DomiciliosResumenDto {
+  coloniasNuevas!: number;
+  callesNuevas!: number;
+  /** Ya existían y toman colonia o clave corta. */
+  callesActualizadas!: number;
+  edificiosNuevos!: number;
+  /** Ya existían y cambia «dentro del fraccionamiento». */
+  edificiosActualizados!: number;
+  domiciliosNuevos!: number;
+}
+
 export class ResumenImportacionDto {
   id!: string;
   conteos!: ConteosDto;
@@ -167,6 +179,13 @@ export class ResumenImportacionDto {
   advertencias!: AdvertenciaFilaDto[];
   unidadesNuevas!: string[];
   noNormalizadas!: NoNormalizadaDto[];
+  /**
+   * Filas de Titulares que no entran por su domicilio (spec 058, E2); con más de 0 se descargan en `GET /importaciones/:id/no-coinciden.xlsx`.
+   * Ausente en las importaciones anteriores: no tienen lista.
+   */
+  noCoinciden?: number;
+  /** Solo si el archivo trae la hoja Domicilios. */
+  domicilios?: DomiciliosResumenDto;
   tags!: TagImportadoDto[];
   titularesNuevos!: number;
   /** Spec 046. Ausente al consultar una importación anterior. */

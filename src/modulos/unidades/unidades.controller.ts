@@ -16,7 +16,7 @@ import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
 import { ReanudarDto } from '../titulares/titulares.dto';
 import { esUnicoDuplicado } from '../usuarios/usuarios.service';
 import { modalidadCobro, vistaCasa } from './casa';
-import { edificioPorNombre, nombreDeEdificio } from './edificios';
+import { coloniaPorNombre, edificioPorNombre, nombreDeEdificio } from './edificios';
 import { CambiarEstadoUnidadDto, CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -79,26 +79,12 @@ export class UnidadesService {
 
   /** Spec 058: la colonia elegida o escrita; una escrita que ya existe se usa y, si no, se crea. Nula si no se mandó. */
   private async coloniaDe(d: CrearUnidadDto): Promise<Colonia | null> {
-    const buscar = (donde: object) => this.m.findOne(Colonia, { where: { ...donde, privadaId: this.privadaId, estado: 'activa' }, lock: { mode: 'pessimistic_read' } });
-    let colonia: Colonia | null;
-    if (d.coloniaId) colonia = await buscar({ id: d.coloniaId });
-    else if (d.colonia?.trim()) {
-      const { empresaId, privadaId, usuarioId } = this.quien;
-      const nombre = d.colonia.trim();
-      const nombreNorm = normalizarTexto(nombre);
-      colonia = await buscar({ nombreNorm });
-      if (!colonia) {
-        const [creada]: { id: string }[] = await this.m.query(
-          `INSERT INTO colonias (empresa_id, privada_id, nombre, nombre_norm, creado_por) VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (privada_id, nombre_norm) WHERE estado = 'activa' DO NOTHING RETURNING id`,
-          [empresaId, privadaId, nombre, nombreNorm, usuarioId],
-        );
-        if (creada) await this.bitacora.registrar({ entidad: 'colonia', entidadId: creada.id, privadaId, accion: 'crear', despues: { nombre } });
-        colonia = await buscar({ nombreNorm });
-      }
-    } else return null;
-    if (!colonia) throw NO_ENCONTRADO();
-    return colonia;
+    if (d.coloniaId) {
+      const colonia = await this.m.findOne(Colonia, { where: { id: d.coloniaId, privadaId: this.privadaId, estado: 'activa' }, lock: { mode: 'pessimistic_read' } });
+      if (!colonia) throw NO_ENCONTRADO();
+      return colonia;
+    }
+    return d.colonia?.trim() ? coloniaPorNombre(this.m, this.bitacora, { ...this.quien, nombre: d.colonia }) : null;
   }
 
   /** Spec 058: la calle elegida (de la colonia que se mandó) o la escrita, que se crea con su clave corta si no existe. */
