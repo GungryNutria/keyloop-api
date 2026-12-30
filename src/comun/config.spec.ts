@@ -113,7 +113,7 @@ describe('cargarConfig', () => {
       expect(cargarConfig({ ...base, WHATSAPP_TOKEN: 'token-de-prueba' }).whatsapp).toBeNull();
     });
 
-    it('sesión web del residente: 7 días sin uso y 30 de vida máxima por omisión, configurables en días (AC-16)', () => {
+    it('sesión del residente: 7 días sin uso y 30 de vida máxima por omisión, configurables en días (AC-16)', () => {
       expect(cargarConfig(base).residenteSesion).toEqual({ inactividadDias: 7, vidaMaximaDias: 30 });
       expect(cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '3', RESIDENTE_SESION_VIDA_MAXIMA_DIAS: '10' }).residenteSesion).toEqual({ inactividadDias: 3, vidaMaximaDias: 10 });
       expect(() => cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '0' })).toThrow(/RESIDENTE_SESION_INACTIVIDAD_DIAS/);

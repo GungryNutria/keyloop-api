@@ -4,7 +4,7 @@ import { cambiarContexto } from './contexto';
 import { sha256 } from '../comun/sha256';
 
 export type Proposito = 'activar' | 'recuperar';
-/** `app`: Bearer sin vencimiento; `web`: cookie `__Host-keyloop-residente` con vencimiento (spec 020, T-4). */
+/** `app`: Bearer; `web`: cookie `__Host-keyloop-residente` (spec 020, T-4). Las dos vencen igual (spec 055). */
 export type Canal = 'app' | 'web';
 
 export interface TitularResidente {
@@ -34,7 +34,7 @@ export interface Limite {
 /** Lo que se guarda del código: nunca el código en claro. El celular y el propósito hacen de sal. */
 export const huellaCodigo = (celular: string, proposito: Proposito, codigo: string): string => sha256(`${celular}:${proposito}:${codigo}`);
 
-/** Vencimiento de la sesión web en días (la app no vence). */
+/** Vencimiento de la sesión del residente en días, igual en la web y en la app (spec 055). */
 export interface VidaSesion {
   inactividadDias: number;
   vidaMaximaDias: number;
@@ -141,7 +141,7 @@ export class AccesoResidenteDb {
     await this.ds.query('SELECT residente_crear_sesion($1, $2, $3, $4::interval)', [cuentaId, tokenSha, canal, dias(vida.vidaMaximaDias)]);
   }
 
-  /** Solo con el canal por el que llegó el token; una sesión web vencida (sin uso o por vida máxima) se borra y da `null`. */
+  /** Solo con el canal por el que llegó el token; una sesión vencida (sin uso o por vida máxima) se borra y da `null`. */
   async resolverSesion(tokenSha: string, canal: Canal, vida: VidaSesion): Promise<SesionResidenteResuelta | null> {
     const [f] = await this.ds.query('SELECT * FROM residente_resolver_sesion($1, $2, $3::interval)', [tokenSha, canal, dias(vida.inactividadDias)]);
     return f ? { sesionId: f.sesion_id, cuentaId: f.cuenta_id, celular: f.celular, titulares: f.titulares, titularActivoId: f.titular_activo_id } : null;

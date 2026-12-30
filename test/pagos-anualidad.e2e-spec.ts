@@ -1,4 +1,4 @@
-import { CUERPO_PAGAR, clienteResidenteWeb, cookieResidente, entrar } from './arnes';
+import { CONTRASENA_F1R, CUERPO_PAGAR, clienteResidenteWeb, cookieResidente, entrar } from './arnes';
 import { CELULARES_F1R } from '../src/db/semillas-f1r';
 import { openpayFalso } from './openpay-falso';
 import { R, piezas } from './pagos-piezas';
@@ -300,6 +300,31 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
       // Ya no está en curso: la anualidad se pide con otra referencia.
       const otro = await pagar('c-2', [t2()]);
       expect([otro.status, otro.body.id !== r.body.id, otro.body.totalCentavos]).toEqual([201, true, 15 * 9000]);
+    });
+
+    it('spec 055 (AC-9): con la sesión de la app crea la referencia, repite la llave, cancela y vuelve a pagar; el límite por hora sigue y la bitácora guarda el canal', async () => {
+      await p.liberarLimite();
+      const { token } = (await p.e.api(undefined, '198.51.100.62').post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R })).body;
+      const app = p.e.api(token, '198.51.100.62');
+      const crear = (llave: string) => app.post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', llave);
+      const cargos = f.cargos.length;
+      const r = await crear('app-1');
+      expect([r.status, r.body.estado, r.body.medio, r.body.spei?.clabe]).toEqual([201, 'pendiente', 'spei', expect.stringMatching(/^\d{18}$/)]);
+      expect((await crear('app-1')).body.id).toBe(r.body.id);
+      expect(f.cargos.length).toBe(cargos + 1);
+      // La evidencia de los términos va con el pago, igual que en la web.
+      expect((await p.e.admin.query('SELECT version FROM pagos_terminos_aceptaciones WHERE pago_id = $1', [r.body.id])).rows).toEqual([{ version: CUERPO_PAGAR.terminos.version }]);
+      const c = await app.post(`${R}/pagos/${r.body.id}/cancelar`);
+      expect([c.status, c.body.estado, c.body.motivo]).toEqual([200, 'expirado', 'CANCELADO']);
+      expect((await p.bitacoraDe(r.body.id)).map((b) => [b.accion, b.despues.canal])).toEqual([['crear', 'app'], ['cancelar', 'app']]);
+      // El límite por hora de la cuenta (5) también corta a la app.
+      for (let i = 2; i <= 5; i++) {
+        const x = await crear(`app-${i}`);
+        expect(x.status).toBe(201);
+        expect((await app.post(`${R}/pagos/${x.body.id}/cancelar`)).status).toBe(200);
+      }
+      const limite = await crear('app-6');
+      expect([limite.status, limite.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
     });
 
     it('un pago inexistente o de otro titular: 404', async () => {

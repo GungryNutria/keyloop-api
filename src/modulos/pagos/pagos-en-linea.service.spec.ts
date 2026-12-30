@@ -168,7 +168,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     // El borrador congelado es el del Pagar con método en_linea (R3: la vista previa lo acepta).
     expect(cobro.vistaPrevia).toHaveBeenCalledWith({ titularId: T.id, renglones: [{ tagId: 'g1', esquema: 'mensual', desde: '2026-11', meses: 2 }], metodo: 'en_linea' });
     expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr1', urlPago: URL_OK });
-    expect(bitacora).toEqual([{ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: 'pago-1', accion: 'crear', despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01' } }]);
+    expect(bitacora).toEqual([{ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: 'pago-1', accion: 'crear', despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01', canal: 'web' } }]);
   });
 
   it('AC-3 / AC-4: la misma llave, u otra con un pago abierto vigente, devuelve el mismo pago sin otro cargo', async () => {
@@ -196,9 +196,21 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     expect(llamadas).toHaveLength(5);
   });
 
-  it('S13: con el Bearer de la app es 403 y no toca la base ni Openpay', async () => {
-    expect(await codigo(crear(sesion('app')))).toBe('403 PAGO_SOLO_WEB');
-    expect([pagos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0]);
+  it('spec 055 (AC-9): con la sesión de la app se paga igual que en la web: idempotente, con los mismos límites y el canal en la bitácora', async () => {
+    const a = await crear(sesion('app'));
+    expect([a.estado, a.totalCentavos, bitacora]).toEqual(['pendiente', 36000, [expect.objectContaining({ accion: 'crear', despues: expect.objectContaining({ canal: 'app' }) })]]);
+    // La misma llave, u otra desde la web, devuelve el mismo pago: hay uno solo abierto por titular, sin importar el canal.
+    expect(await crear(sesion('app'))).toEqual(a);
+    expect(await crear(sesion('web'), 'otra-llave')).toEqual(a);
+    expect([pagos.length, llamadas.length, bitacora.length]).toEqual([1, 1, 1]);
+    // El límite por hora es de la cuenta: suma los intentos de los dos canales.
+    pagos[0].estado = 'rechazado';
+    for (let i = 1; i < 5; i++) {
+      await crear(sesion(i % 2 ? 'web' : 'app'), `k${i}`);
+      pagos[i].estado = 'rechazado';
+    }
+    expect(await codigo(crear(sesion('app'), 'k5'))).toBe('429 DEMASIADOS_INTENTOS');
+    expect(llamadas).toHaveLength(5);
   });
 
   it('sin Idempotency-Key, con el modo apagado, la privada apagada, sin correo o sin nada que pagar: no hay cargo', async () => {
@@ -480,16 +492,22 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect((await servicio().aPagar(sesion())).division.map((g) => [g.numero, g.anual])).toEqual([[1, []]]);
     });
 
-    it('cancelar: solo un pago propio abierto y con la sesión web; queda expirado con motivo CANCELADO y bitácora; deja pagar otra vez', async () => {
+    it('cancelar: solo un pago propio abierto; queda expirado con motivo CANCELADO y bitácora; deja pagar otra vez', async () => {
       const r = await crear();
-      expect(await codigo(servicio().cancelar(sesion('app'), r.id))).toBe('403 PAGO_SOLO_WEB');
       expect(await codigo(servicio().cancelar(sesion(), 'no-existe'))).toBe('404 NO_ENCONTRADO');
       const c = await servicio().cancelar(sesion(), r.id);
       expect([c.estado, c.motivo, c.spei, pagos[0].estado]).toEqual(['expirado', 'CANCELADO', null, 'expirado']);
-      expect(bitacora.at(-1)).toEqual({ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: r.id, accion: 'cancelar', despues: { estadoAnterior: 'pendiente', estado: 'expirado', motivo: 'CANCELADO' } });
+      expect(bitacora.at(-1)).toEqual({ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: r.id, accion: 'cancelar', despues: { estadoAnterior: 'pendiente', estado: 'expirado', motivo: 'CANCELADO', canal: 'web' } });
       expect(await codigo(servicio().cancelar(sesion(), r.id))).toBe('409 PAGO_NO_CANCELABLE');
       // Ya no está en curso: otra llave crea otro pago.
       expect((await crear(sesion(), 'otra')).id).not.toBe(r.id);
+    });
+
+    it('spec 055 (AC-9): cancelar con la sesión de la app funciona, también un pago creado en la web; la bitácora guarda el canal', async () => {
+      const r = await crear(sesion('web'));
+      const c = await servicio().cancelar(sesion('app'), r.id);
+      expect([c.estado, c.motivo]).toEqual(['expirado', 'CANCELADO']);
+      expect(bitacora.at(-1)).toMatchObject({ pagoId: r.id, accion: 'cancelar', despues: { motivo: 'CANCELADO', canal: 'app' } });
     });
 
     it('cancelar (tester #102, M5): un pago aplicado, rechazado, por_reembolsar, reembolsado o expirado no se cancela: 409 sin tocarlo ni bitácora', async () => {
