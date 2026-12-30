@@ -6,6 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { sha256 } from '../../comun/guards';
 import type { Config } from '../../comun/config';
 import type { SesionResidente } from '../../comun/sesion';
+import { redDe } from '../../comun/red';
 import { AVISO_PRIVACIDAD_VIGENTE, esAvisoVigente } from '../../core/aviso-privacidad';
 import { normalizarCelularMx } from '../../core/contacto';
 import { sonTerminosCondicionesVigentes, TERMINOS_VIGENTES } from '../../core/terminos';
@@ -26,8 +27,13 @@ const ENTRADAS = { ventana: 15 * 60, max: 5 }; // REQ-R22, por celular
 /** Argon2 corre en rutas públicas: además del límite por celular, uno por IP antes de hashear. */
 const ENTRADAS_IP = { ventana: 15 * 60, max: 30 };
 const CONTRASENAS_IP = { ventana: 15 * 60, max: 20 };
-/** Spec 031: crear cuenta sin código. Por IP frena la creación masiva (cuenta también las que salen bien: puede estorbar tras el WiFi de la caja); por celular, quien insiste con uno. */
+/** Spec 031 y 055: crear cuenta sin código. Por IP solo cuentan los intentos que no crean la cuenta (varias personas en el WiFi de la caja no se estorban); por celular, quien insiste con uno. */
 const CREAR_IP = { ventana: 60 * 60, max: 10 };
+/** Spec 055: altas por IP (de una IPv6, su red: `redDe`). Sin código, es lo que frena la creación masiva de cuentas ajenas. */
+const ALTAS_IP_HORA = { ventana: 60 * 60, max: 30 };
+const ALTAS_IP_DIA = { ventana: 24 * 60 * 60, max: 60 };
+/** Spec 055: respuestas «no registrado» por IP, de `acceso/celular` y `acceso/crear` juntas: frena probar números para saber cuáles están dados de alta. */
+const NO_REGISTRADOS_IP = { ventana: 24 * 60 * 60, max: 40 };
 const CREAR_CELULAR = { ventana: 15 * 60, max: 5 };
 /** Hash de relleno: el tiempo de una contraseña incorrecta no delata si el celular tiene cuenta. */
 const HASH_RELLENO = hash('relleno-sin-uso');
@@ -112,12 +118,39 @@ export class AccesoResidenteService {
     return new ErrorApi(429, 'DEMASIADOS_ENVIOS', mensaje, { detalles: { reintentarEnSegundos: r.reintentarEn } });
   }
 
+  /**
+   * `estadoCelular` con el tope de «no registrado» de la IP. El lugar se aparta ANTES de consultar y se libera si el celular sí está registrado: al tope,
+   * el 429 sale con cualquier celular y no delata cuáles existen.
+   */
+  private async estadoConTope(celular: string, ip: string) {
+    const llave = `noreg:ip:${redDe(ip)}`;
+    await this.limitarIp(llave, NO_REGISTRADOS_IP);
+    const estado = await this.db.estadoCelular(celular);
+    if (estado !== 'no_registrado') await this.db.liberarLimite(llave);
+    return estado;
+  }
+
+  /**
+   * Aparta un alta de la IP: 30 por hora y 60 en 24 h. Dos llaves para que cada tope sea atómico con altas simultáneas; si el del día no deja, se
+   * devuelve el lugar de la hora. El alta apartada ya no se libera.
+   */
+  private async apartarAlta(ip: string): Promise<void> {
+    const hora = `altas:ip:${redDe(ip)}`;
+    await this.limitarIp(hora, ALTAS_IP_HORA);
+    try {
+      await this.limitarIp(`altas-dia:ip:${redDe(ip)}`, ALTAS_IP_DIA);
+    } catch (e) {
+      await this.db.liberarLimite(hora);
+      throw e;
+    }
+  }
+
   /** REQ-R2 (FX-R1): a dónde sigue el residente; con `codigo` ya se mandó el de activar. */
   async consultarCelular(crudo: string, ip: string): Promise<SiguientePasoDto> {
     const celular = this.celularValido(crudo);
     const l = await this.db.limite(`consulta:ip:${ip}`, CONSULTAS.ventana, CONSULTAS.max, true);
     if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
-    const siguiente = await this.db.estadoCelular(celular);
+    const siguiente = await this.estadoConTope(celular, ip);
     // Spec 031: sin código, la primera vez es `crear` (nunca emite ni manda nada) y quien olvidó su contraseña va a la caja.
     if (this.config.codigoModo === 'ninguno') {
       if (siguiente === 'codigo') return { siguiente: 'crear' };
@@ -165,7 +198,8 @@ export class AccesoResidenteService {
   /** Registra un intento de esa IP (atómico) y, si ya rebasó el tope, responde 429 sin gastar CPU en argon2. */
   private async limitarIp(llave: string, tope: { ventana: number; max: number }): Promise<void> {
     const l = await this.db.limite(llave, tope.ventana, tope.max, true);
-    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
+    const espera = l.reintentarEn > 60 * 60 ? 'Intenta de nuevo más tarde.' : 'Espera unos minutos.';
+    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', `Demasiados intentos. ${espera}`, { detalles: { reintentarEnSegundos: l.reintentarEn } });
   }
 
   /** Activar crea la cuenta; recuperar cambia la contraseña y cierra todas las sesiones anteriores. En los dos casos entra con sesión nueva (FX-R2, FX-R4). */
@@ -189,7 +223,7 @@ export class AccesoResidenteService {
 
   /**
    * Spec 031 (`CODIGO_MODO=ninguno`): primera vez sin código. Orden: modo (404) → celular, contraseña, aviso y términos (400/409) → límites (429) →
-   * estado del celular (cuenta existente o celular sin titulares, 409/401, sin gastar argon2) → hash → una transacción con la cuenta, la
+   * estado del celular (cuenta existente o celular sin titulares, 409/401, sin gastar argon2) → tope de altas de la IP (429) → hash → una transacción con la cuenta, la
    * evidencia del aviso y de los términos (spec 025 T-5, como `acceso/contrasena`), la bitácora `activar_portal` (`sinCodigo`) de cada titular y la casilla de WhatsApp. Nunca cambia una cuenta existente.
    */
   async crearCuenta(d: CrearCuentaDto, ip: string, canal: Canal): Promise<SesionConToken> {
@@ -197,20 +231,23 @@ export class AccesoResidenteService {
     const celular = this.celularValido(d.celular);
     this.validarContrasena(d.contrasena);
     const { aviso, terminos } = this.documentosParaActivar(d.avisoPrivacidad, d.terminos, ip);
-    await this.limitarIp(`contrasena:ip:${ip}`, CONTRASENAS_IP);
-    await this.limitarIp(`crear:ip:${ip}`, CREAR_IP);
+    const llaveIp = `crear:ip:${redDe(ip)}`;
+    await this.limitarIp(llaveIp, CREAR_IP);
     const llave = `crear:${celular}`;
     const l = await this.db.limite(llave, CREAR_CELULAR.ventana, CREAR_CELULAR.max, true);
     if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
-    const estado = await this.db.estadoCelular(celular);
+    const estado = await this.estadoConTope(celular, ip);
     if (estado === 'no_registrado') throw SIN_TITULARES();
     if (estado === 'contrasena') throw CUENTA_YA_EXISTE_SIN_CODIGO();
+    await this.apartarAlta(ip);
     const token = randomBytes(32).toString('base64url');
     const porTitular = this.activarPortal(celular, canal, d.aceptaAvisos === true);
     const r = await this.db.crearCuenta(celular, await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aviso, terminos, porTitular);
     if (r.resultado === 'no_registrado') throw SIN_TITULARES();
     if (r.resultado === 'cuenta_ya_existe') throw CUENTA_YA_EXISTE_SIN_CODIGO();
-    await this.db.liberarLimite(llave); // solo los intentos que no lograron crear cuentan
+    // Solo cuentan los intentos que no lograron crear
+    await this.db.liberarLimite(llave);
+    await this.db.liberarLimite(llaveIp);
     return this.sesionNueva(token, canal);
   }
 
