@@ -39,6 +39,10 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `CONFIAR_PROXIES` | saltos de proxy de confianza para leer la IP real del cliente (límites del portal, de la firma en el celular y del pre-registro, y evidencia de cada firma); 0 por omisión. Es 2 con cliente → Traefik → nginx → API, en desarrollo y en producción. Obligatoria (1 o más) con `APP_ENV=production` y los documentos encendidos (`DOCUMENTOS_S3_*`): sin ella la API no arranca |
 | `DOCUMENTOS_ALTA_EXIGIR` | opcional, spec 050: `true` exige los documentos (INE, comprobante y, si es inquilino, contrato) a todo residente que se da de alta con los documentos encendidos. Apagado por omisión: solo se exigen cuando el alta trae `documentosAlta` (la web nueva), para que la web vieja siga dando altas durante la publicación. Encenderlo cuando la web nueva ya esté publicada |
 | `FIRMAS_ALTA_EXIGIR` | opcional, spec 050 (F2): `true` exige el aviso de privacidad y el reglamento firmados a todo residente, proveedor o escolar que se da de alta con los documentos encendidos. Apagado por omisión: no se exigen nunca, tampoco cuando el alta trae `documentosAlta` (la web de la F1 lo manda y no tiene dónde firmar); lo que sí se firmó se liga igual. Encenderlo cuando la web con el paso de firmas ya esté publicada, y apagarlo antes de regresar a una web anterior. No aplica a los pre-registros (spec 051): ahí las firmas se exigen siempre |
+| `CORREO_MODO` | opcional, spec 051: `apagado` (por omisión) o `smtp`. Con `smtp`, la caja puede mandar por correo el enlace del pre-registro y son obligatorias las seis que siguen: si falta una, la API no arranca y dice cuál. Ver «Correo del pre-registro» |
+| `CORREO_SMTP_HOST` / `CORREO_SMTP_PUERTO` | servidor de salida y puerto: `465` (TLS desde el inicio) o `587` (STARTTLS obligatorio) |
+| `CORREO_SMTP_USUARIO` / `CORREO_SMTP_CLAVE` | cuenta del buzón. La clave es secreta: solo en Coolify |
+| `CORREO_REMITENTE` / `CORREO_RESPONDER_A` | una sola dirección cada una, sin nombre (el nombre visible es siempre «InnovAccess») |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 
@@ -171,6 +175,16 @@ Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Sched
 - El administrador lo ve en `GET /api/v1/documentos/borrado`, que también avisa si la tarea lleva más de 48 horas sin correr.
 - Antes de borrar comprueba que el almacén tenga los documentos vigentes. Si no los encuentra, no toca nada y avisa.
 - Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
+
+### Correo del pre-registro (spec 051, E4)
+
+Apagado hasta que exista el buzón y el Chief autorice encenderlo. La caja escribe el correo en la pantalla del QR y la API manda ese mismo enlace (`POST /api/v1/pre-registros/:id/correo`); el QR sigue sirviendo. Si el envío falla responde 502 y se usa el QR. No hay reintento automático ni cola.
+
+- Topes: 3 envíos por pre-registro, 30 intentos por usuario de caja en una hora y 5 a una misma dirección en 24 horas.
+- TLS 1.2 o más con certificado válido; 15 segundos como máximo por envío.
+- La dirección y el enlace no se guardan ni salen en el log; el log lleva solo el código del fallo (p. ej. `EAUTH (535)`).
+- Antes de encender: que el dominio del remitente tenga SPF, DKIM y DMARC del proveedor, o los correos caerán en no deseados. Después, mandar uno de prueba a un correo propio desde la caja.
+- Para apagar: `CORREO_MODO=apagado` y reiniciar la API.
 
 ### Altas en espera: purga (spec 050 y 051)
 
