@@ -18,3 +18,7 @@ export async function cancelarCodigosDe(m: EntityManager, usuarioId: string, por
     [usuarioId, por, conserva],
   );
 }
+
+/** Cancela el código vivo de un alta, con la ancla ya bloqueada (spec 051): lo que se pidió antes de terminarla, tomarla, soltarla o cancelarla ya no firma. */
+export const cancelarCodigoDelAlta = (m: EntityManager, privadaId: string, altaId: string, por: string): Promise<unknown> =>
+  m.query('UPDATE enlaces_firma SET cancelado_en = now(), actualizado_en = now(), actualizado_por = $3 WHERE privada_id = $1 AND alta_id = $2 AND cancelado_en IS NULL', [privadaId, altaId, por]);

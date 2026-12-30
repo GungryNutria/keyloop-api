@@ -272,6 +272,10 @@ export class DocumentoTitular extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   altaId!: string | null;
 
+  /** Spec 051: lo subió la persona en su celular, con ese enlace; `creadoPor` es quien hizo el QR. */
+  @Column({ type: 'uuid', nullable: true })
+  enlaceRegistroId!: string | null;
+
   @Column('text')
   clase!: string;
 
@@ -346,6 +350,40 @@ export class AltaEnEspera extends Operativa {
 
   @Column({ type: 'timestamptz', nullable: true })
   purgadaEn!: Date | null;
+
+  /** Spec 051: quién la llena, `caja` o `residente` (un pre-registro, en su celular). Lo que sigue solo lo usan los pre-registros. */
+  @Column('text')
+  origen!: string;
+
+  /** Lo capturado además de nombre, tenencia y unidad. Nulo al ligarla, cancelarla o purgarla. */
+  @Column({ type: 'jsonb', nullable: true })
+  datos!: DatosPreRegistro | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  terminadoEn!: Date | null;
+
+  /** Quién la tiene en la caja. El candado es por sesión: el mismo usuario en dos equipos tampoco guarda a la vez. */
+  @Column({ type: 'uuid', nullable: true })
+  tomadoPor!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  tomadoSesion!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  tomadoEn!: Date | null;
+}
+
+/** Spec 051: el borrador de un pre-registro. Nunca lleva nota, facturación ni TAGs. */
+export interface DatosPreRegistro {
+  celular?: string;
+  correo?: string;
+  razonSocial?: string;
+  puesto?: string;
+  alumno?: string;
+  nivel?: string;
+  escuela?: string;
+  /** Ausente: no ha pasado por ese paso. Vacío: dijo que no tiene. */
+  vehiculos?: { marcaModelo?: string; placas?: string }[];
 }
 
 /** Spec 045: a quién y qué texto, ya con los datos de la privada. Los textos viven en `src/legal`. */

@@ -12,6 +12,8 @@ on:
       - 'src/core/**'
       - 'src/modulos/documentos/**'
       - 'src/modulos/firmas/**'
+      - 'src/modulos/altas-en-espera/**'
+      - 'src/modulos/pre-registros/**'
       - 'src/comun/pdf-firma.ts'
       - 'src/legal/**'
       - 'nest-cli.json'
