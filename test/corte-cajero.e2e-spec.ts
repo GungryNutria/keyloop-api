@@ -2,6 +2,7 @@ import type { Config } from '../src/comun/config';
 import { CONFIG } from '../src/db/db.module';
 import { BitacoraService } from '../src/modulos/bitacora/bitacora.service';
 import { escenarioHttp } from './arnes';
+import { sinCongelar } from './escenarios/corte';
 import { prepararDevoluciones } from './escenarios/devoluciones';
 
 /**
@@ -59,7 +60,7 @@ describe('corte del cajero (spec 053, AC-5)', () => {
     expect(completo.anuladosSinAutorizacion.filas).toHaveLength(1);
     // Todo lo demás es idéntico, incluida la sección de D7.
     expect(suyo).toEqual({
-      ...completo, dineroRetenido: [], efectivoPosteriorCentavos: null, reembolsos: completo.reembolsos.map((r: object) => ({ ...r, titularNombre: null, autorizoPor: null })),
+      ...completo, dineroRetenido: [], efectivoPosteriorCentavos: null, reembolsos: completo.reembolsos.map((r: object) => ({ ...r, titularNombre: null, autorizoPor: null })), original: undefined,
     });
   });
 
@@ -113,7 +114,7 @@ describe('corte del cajero (spec 053, AC-5)', () => {
     expect(JSON.stringify(aplicado)).not.toContain('Motivo del ajuste');
 
     // Con el día abierto y el último cierre por autorizar, sabe por qué no puede cerrar y nada más.
-    await x.db.query('UPDATE cierres_caja SET fecha = fecha - 1 WHERE id = $1', [id]);
+    await sinCongelar(x.db, () => x.db.query('UPDATE cierres_caja SET fecha = fecha - 1 WHERE id = $1', [id]));
     await x.e.api('super.norte').post(`${V}/cierres/${id}/ajuste`, { ...ajuste, ajusteCentavos: 10_000, ajusteDesglose: [p(50, 2)] });
     expect(await suyo()).toMatchObject({ estado: 'abierto', cierre: null });
     expect((await suyo()).ajustePendiente).toEqual({ cierreFecha: masDias(x.hoy, -1) });

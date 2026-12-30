@@ -123,7 +123,7 @@ describe('reporteImprimible: un decimal solo en % y promedios; el dinero con cen
     );
     expect(v.encabezado.estado).toBe('Día sin cerrar');
     expect(v.encabezado.periodos).toBe('MTD 1–14 dic 2026 · YTD 1 ene–14 dic 2026');
-    expect(v.caja).toEqual({ titulo: 'Efectivo en caja', filas: null, sinCerrar: 'Día sin cerrar: el efectivo en caja aparece cuando se cierre el día.' });
+    expect(v.caja).toEqual({ titulo: 'Efectivo en caja', filas: null, sinCerrar: 'Día sin cerrar: el efectivo en caja aparece cuando se cierre el día.', avisos: [] });
     expect(v.pagos[0]).toMatchObject({ granTotal: '$0.00', totalPorcentaje: '—' });
     expect(v.productividad.valores).toEqual(['0', '0', '0', '0.0', '$0.00']);
     expect(v.recaudacion.total.at(-1)).toBe('—');
@@ -215,7 +215,7 @@ describe('corte por denominación en el PDF (spec 053)', () => {
   const meta = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
   const caja = entradaF1().efectivoEnCaja as NonNullable<EntradaReporte['efectivoEnCaja']>;
   const filas = (x: Partial<typeof caja>) => reporteImprimible(armarReporte({ ...entradaF1(), efectivoEnCaja: { ...caja, ...x } }), meta).caja.filas ?? [];
-  const desglose = { contado: [], retiro: [], retiroRecibe: null, ajuste: [], saldo: [] };
+  const desglose = { contado: [], retiro: [], retiroRecibe: null, ajuste: [], correccion: [], saldo: [] };
 
   it('con desglose el faltante o el sobrante es un renglón de la suma; sin desglose las filas y las cifras son las de siempre', () => {
     expect(caja.diferenciaCentavos).toBe(-5_000);
@@ -224,6 +224,20 @@ describe('corte por denominación en el PDF (spec 053)', () => {
     expect(filas({ desglose })).toEqual([...antes.slice(0, 3), { etiqueta: '– Faltante', valor: '$50.00' }, ...antes.slice(3)]);
     expect(filas({ desglose, diferenciaCentavos: 700 })[3]).toEqual({ etiqueta: '+ Sobrante', valor: '$7.00' });
     expect(filas({ desglose, diferenciaCentavos: 0 }).map((f) => f.etiqueta)).toEqual(antes.map((f) => f.etiqueta));
+  });
+
+  it('spec 057: la corrección va después del ajuste, y bajo la tabla lo que decía el corte; con un ajuste no dice «al cerrar»', () => {
+    const de = (x: Partial<typeof caja>) => reporteImprimible(armarReporte({ ...entradaF1(), efectivoEnCaja: { ...caja, desglose, ...x } }), meta).caja;
+    const original = { saldoInicialCentavos: 421_530, diferenciaCentavos: -5_000, saldoAContinuarCentavos: 300_000 };
+    const corregida = de({ correcciones: 1, correccionesCentavos: -50_000, saldoAContinuarCentavos: 250_000, original });
+    expect(corregida.filas?.find((f) => f.etiqueta === '± Correcciones')).toEqual({ etiqueta: '± Correcciones', valor: '-$500.00' });
+    expect(corregida.avisos).toEqual(['Corte corregido. Al cerrar, el saldo a continuar era $3,000.00.']);
+    expect(de({ correcciones: 2, correccionesCentavos: 0, ajusteSaldoCentavos: 100, original }).avisos).toEqual(['Corte corregido. Sin la corrección, el saldo a continuar era $3,000.00.']);
+    const siguiente = (diferenciaCentavos: number) => de({ original: { ...original, diferenciaCentavos }, saldoInicialCorregido: { montoCentavos: -50_000, cierreFecha: '2026-12-13' } }).avisos;
+    expect(siguiente(-5_000)).toEqual(['Cambió por la corrección del dom 13 dic 2026. Al cerrar, el saldo inicial era $4,215.30 y faltaban $50.00.']);
+    expect(siguiente(0)[0]).toMatch(/\$4,215\.30 y cuadraba\.$/);
+    expect(siguiente(700)[0]).toMatch(/ y sobraban \$7\.00\.$/);
+    expect(de({}).avisos).toEqual([]);
   });
 });
 

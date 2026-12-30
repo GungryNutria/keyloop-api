@@ -1,6 +1,6 @@
 import type { EntityManager } from 'typeorm';
 import type { DiaSinCerrar, GastoDelCierre, MovimientoPosteriorEntrada, ReembolsoDelCierre, TicketDelCierre } from '../../core/cierre';
-import type { Fecha } from '../../core/meses';
+import { sumarDias, type Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
 import type { AnuladosSinAutorizacionDto, CierreDiaDto, ReembolsoDelDiaDto, SumaSinAutorizacionDto, TotalUsuarioSinAutorizacionDto } from './cierres.dto';
 import { CUENTA, ENTRO } from './dinero-ticket';
@@ -241,6 +241,12 @@ export async function netosPorDia(m: EntityManager, privadaId: string, tz: strin
   }));
 }
 
+/** Lo que movió la caja (cobros − gastos − devoluciones, en efectivo) después del día `despuesDe` y hasta `hasta`, inclusive. */
+export async function netoEntre(m: EntityManager, privadaId: string, tz: string, despuesDe: Fecha, hasta: Fecha): Promise<number> {
+  const dias = await netosPorDia(m, privadaId, tz, sumarDias(despuesDe, 1), hasta);
+  return dias.reduce((s, d) => s + d.efectivoCobrado - d.gastosEfectivo - (d.reembolsosEfectivo ?? 0), 0);
+}
+
 /** Lo que un cierre guardó de su día (spec 054): solo columnas, nunca el snapshot `resumen` (un año serían cientos de jsonb). */
 export interface CorteDelDia {
   fecha: Fecha;
@@ -250,20 +256,25 @@ export interface CorteDelDia {
   retiroCentavos: number;
   /** Contado − esperado: negativo si faltó, positivo si sobró. */
   diferenciaCentavos: number;
+  /** Spec 057: tiene al menos una corrección. */
+  corregido: boolean;
+  /** Spec 057: lo que cambió su saldo inicial por corregir el corte anterior; la diferencia al cerrar era `diferenciaCentavos` + esto. */
+  saldoInicialCorreccionCentavos: number;
 }
 
 /** Los cierres de los días locales `desde`..`hasta` (inclusive), por fecha. Léelos antes que los tickets (ver `ReportesService.periodo`). */
 export async function cortesPorDia(m: EntityManager, privadaId: string, desde: Fecha, hasta: Fecha): Promise<CorteDelDia[]> {
-  const filas: { fecha: string; efectivo: string; gastos: string; reembolsos: string; retiro: string; diferencia: string }[] = await m.query(
+  const filas: { fecha: string; efectivo: string; gastos: string; reembolsos: string; retiro: string; diferencia: string; corregido: boolean; inicial: string }[] = await m.query(
     `SELECT fecha::text AS fecha, efectivo_cobrado_centavos AS efectivo, gastos_efectivo_centavos AS gastos, reembolsos_efectivo_centavos AS reembolsos,
-            retiro_banco_centavos AS retiro, diferencia_centavos AS diferencia
+            retiro_banco_centavos AS retiro, diferencia_centavos AS diferencia, saldo_inicial_correccion_centavos AS inicial,
+            EXISTS (SELECT 1 FROM cierres_correcciones x WHERE x.privada_id = $1 AND x.cierre_id = cierres_caja.id) AS corregido
      FROM cierres_caja WHERE privada_id = $1 AND fecha >= CAST($2 AS date) AND fecha <= CAST($3 AS date)
      ORDER BY 1`,
     [privadaId, desde, hasta],
   );
   return filas.map((f) => ({
     fecha: f.fecha, efectivoCobradoCentavos: Number(f.efectivo), gastosEfectivoCentavos: Number(f.gastos), reembolsosEfectivoCentavos: Number(f.reembolsos),
-    retiroCentavos: Number(f.retiro), diferenciaCentavos: Number(f.diferencia),
+    retiroCentavos: Number(f.retiro), diferenciaCentavos: Number(f.diferencia), corregido: f.corregido, saldoInicialCorreccionCentavos: Number(f.inicial),
   }));
 }
 

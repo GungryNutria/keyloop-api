@@ -124,6 +124,7 @@ function armarFilas(e: EntradaPeriodo, dias: ReadonlyMap<Fecha, DineroDelDia>): 
 
 function armarCortes(e: EntradaPeriodo, dias: ReadonlyMap<Fecha, DineroDelDia>, diasSinCerrar: number): CortesPeriodoDto {
   let [retiro, faltantes, sobrantes, diasConCambios, efectoPosterior] = [0, 0, 0, 0, 0];
+  let [faltantesAlCerrar, sobrantesAlCerrar] = [0, 0];
   for (const c of e.cortes) {
     const vivo = dias.get(c.fecha) ?? diaEnCero();
     const cambios = [
@@ -134,6 +135,9 @@ function armarCortes(e: EntradaPeriodo, dias: ReadonlyMap<Fecha, DineroDelDia>, 
     retiro += c.retiroCentavos;
     if (c.diferenciaCentavos < 0) faltantes -= c.diferenciaCentavos;
     else sobrantes += c.diferenciaCentavos;
+    const alCerrar = c.diferenciaCentavos + c.saldoInicialCorreccionCentavos; // spec 057
+    if (alCerrar < 0) faltantesAlCerrar -= alCerrar;
+    else sobrantesAlCerrar += alCerrar;
     // Por componente y no por el neto: una anulación y un gasto cancelado del mismo monto se compensan, pero el día sí cambió.
     if (cambios.some((x) => x !== 0)) diasConCambios += 1;
     efectoPosterior += cambios.reduce((s, x) => s + x, 0);
@@ -147,5 +151,10 @@ function armarCortes(e: EntradaPeriodo, dias: ReadonlyMap<Fecha, DineroDelDia>, 
     sobrantesCentavos: hay ? sobrantes : null,
     diasConCambios,
     efectoPosteriorCentavos: efectoPosterior,
+    cortesCorregidos: e.cortes.filter((c) => c.corregido).length,
+    faltantesAlCerrarCentavos: hay ? faltantesAlCerrar : null,
+    sobrantesAlCerrarCentavos: hay ? sobrantesAlCerrar : null,
+    // El cambio pasa solo al corte siguiente: el que viene de otro periodo cae en el primero de este (`cortes` va por fecha).
+    cambioDesdeAntes: hay && e.cortes[0].saldoInicialCorreccionCentavos !== 0,
   };
 }
