@@ -85,6 +85,8 @@ export const MATRIZ = {
   // Spec 051: abrir lo que la persona subió desde su celular, solo del pre-registro que esa sesión tiene tomado. No cambia `documento.abrir`.
   'preRegistro.abrirDocumento': ['si', 'si', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
+  // Spec 056 (E4): publicar y retirar avisos al equipo. Verlos y tocar «Entendido» es de los tres roles.
+  'aviso.administrar': ['no', 'no', 'si'],
   'config.administrar': ['no', 'no', 'si'],
   'usuarios.administrar': ['no', 'no', 'si'],
   'bitacora.ver': ['no', 'si', 'si'],

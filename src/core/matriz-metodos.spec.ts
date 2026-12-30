@@ -44,6 +44,10 @@ describe('matriz de permisos', () => {
     expect(puede('documento.abrir', 'cajero')).toBe(false);
   });
 
+  it('056: solo el administrador publica y retira avisos al equipo', () => {
+    expect(ROLES.filter((r) => puede('aviso.administrar', r))).toEqual(['administrador']);
+  });
+
   it('044: los tres roles capturan datos fiscales y cobran con factura; corregirlos y atender las facturas, supervisor y administrador', () => {
     for (const a of ['fiscales.capturar', 'ticket.marcarFactura'] as const) expect(ROLES.filter((r) => puede(a, r))).toEqual(['cajero', 'supervisor', 'administrador']);
     for (const a of ['fiscales.editar', 'factura.gestionar'] as const) expect(ROLES.filter((r) => puede(a, r))).toEqual(['supervisor', 'administrador']);

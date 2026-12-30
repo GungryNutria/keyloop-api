@@ -61,7 +61,9 @@ export class SesionGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request & { sesion?: SesionActual }>();
     const token = leerCookie(req.headers.cookie, NOMBRE_COOKIE);
     const tokenSha256 = token ? sha256(token) : null;
-    const s = tokenSha256 ? await this.acceso.resolverSesion(tokenSha256, this.config.sesionInactividadHoras) : null;
+    // Spec 056 (E4): lo que la pantalla pregunta sola no cuenta como actividad. Las mismas revisiones; solo no se marca.
+    const resolver = req.headers['x-sondeo'] === '1' ? 'sondearSesion' : 'resolverSesion';
+    const s = tokenSha256 ? await this.acceso[resolver](tokenSha256, this.config.sesionInactividadHoras) : null;
     if (!s || !tokenSha256) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
     req.sesion = { ...s, tokenSha256 };
 
