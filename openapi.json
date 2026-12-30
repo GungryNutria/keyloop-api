@@ -2508,6 +2508,27 @@
         ]
       }
     },
+    "/api/v1/tickets/mi-resumen": {
+      "get": {
+        "operationId": "TicketsController_miResumen_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MiResumenDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Tickets"
+        ]
+      }
+    },
     "/api/v1/tickets/{id}": {
       "get": {
         "operationId": "TicketsController_detalle_v1",
@@ -11627,6 +11648,118 @@
           "tamano",
           "totalCentavos",
           "totalesPorPrivada"
+        ]
+      },
+      "MetodoMiResumenDto": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "tarjeta",
+              "efectivo",
+              "transferencia",
+              "en_linea"
+            ]
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "entroCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "metodo",
+          "tickets",
+          "entroCentavos"
+        ]
+      },
+      "MisTicketsDto": {
+        "type": "object",
+        "properties": {
+          "tickets": {
+            "type": "number"
+          },
+          "entroCentavos": {
+            "type": "number"
+          },
+          "metodos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetodoMiResumenDto"
+            }
+          },
+          "sinCobro": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tickets",
+          "entroCentavos",
+          "metodos",
+          "sinCobro"
+        ]
+      },
+      "DiaRitmoDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "atenciones": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "fecha",
+          "atenciones"
+        ]
+      },
+      "MiRitmoDto": {
+        "type": "object",
+        "properties": {
+          "hoy": {
+            "type": "number"
+          },
+          "dias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaRitmoDto"
+            }
+          },
+          "promedio": {
+            "type": "number",
+            "nullable": true
+          },
+          "diasDelPromedio": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "hoy",
+          "dias",
+          "promedio",
+          "diasDelPromedio"
+        ]
+      },
+      "MiResumenDto": {
+        "type": "object",
+        "properties": {
+          "hoy": {
+            "$ref": "#/components/schemas/MisTicketsDto"
+          },
+          "mes": {
+            "$ref": "#/components/schemas/MisTicketsDto"
+          },
+          "ritmo": {
+            "$ref": "#/components/schemas/MiRitmoDto"
+          }
+        },
+        "required": [
+          "hoy",
+          "mes",
+          "ritmo"
         ]
       },
       "PersonaDto": {
