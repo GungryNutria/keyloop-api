@@ -1,6 +1,6 @@
 import { entradaF1, ESPERADO_F1, FECHA } from '../../../test/escenarios/reporte-f1';
 import { entradaPesada } from '../../../test/escenarios/reporte-completo';
-import { armarReporte } from './armar';
+import { armarReporte, type EntradaReporte } from './armar';
 import { decimal, dinero, NOTA_AJUSTES, porcentaje, reporteImprimible, textoMeses } from './pdf/reporte-imprimible';
 
 describe('armarReporte: cifras F1 del diseño (frames 14 y 17 a 19)', () => {
@@ -204,10 +204,26 @@ describe('spec 019: fila "− Reembolsos" y reembolsos en efectivo en caja', () 
       ],
     });
     expect(imp.resultados.total[2]).toBe(dinero(E.dia.efectivo + E.dia.tarjeta + E.dia.transferencia - E.dia.gastos - 210_000));
-    expect(imp.caja.filas?.map((f) => f.etiqueta).slice(0, 5)).toEqual(['Saldo inicial', '+ Efectivo cobrado', '– Gastos en efectivo', '– Devoluciones en efectivo', '– Retiro al banco']);
+    expect(imp.caja.filas?.map((f) => f.etiqueta).slice(0, 5)).toEqual(['Saldo inicial', '+ Efectivo cobrado', '– Gastos en efectivo', '– Devoluciones en efectivo', '– Retiro para corte']);
     expect(imp.caja.filas?.[3].valor).toBe('$1,200.00');
     // discriminante: sin reembolsos en efectivo no hay línea
     expect(reporteImprimible(armarReporte(base), meta).caja.filas?.map((f) => f.etiqueta)).not.toContain('– Devoluciones en efectivo');
+  });
+});
+
+describe('corte por denominación en el PDF (spec 053)', () => {
+  const meta = { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' };
+  const caja = entradaF1().efectivoEnCaja as NonNullable<EntradaReporte['efectivoEnCaja']>;
+  const filas = (x: Partial<typeof caja>) => reporteImprimible(armarReporte({ ...entradaF1(), efectivoEnCaja: { ...caja, ...x } }), meta).caja.filas ?? [];
+  const desglose = { contado: [], retiro: [], retiroRecibe: null, ajuste: [], saldo: [] };
+
+  it('con desglose el faltante o el sobrante es un renglón de la suma; sin desglose las filas y las cifras son las de siempre', () => {
+    expect(caja.diferenciaCentavos).toBe(-5_000);
+    const antes = filas({});
+    expect(antes.map((f) => f.etiqueta)).toEqual(['Saldo inicial', '+ Efectivo cobrado', '– Gastos en efectivo', '– Retiro para corte', 'Saldo a continuar', 'Contado · diferencia', 'Movimientos posteriores (2)']);
+    expect(filas({ desglose })).toEqual([...antes.slice(0, 3), { etiqueta: '– Faltante', valor: '$50.00' }, ...antes.slice(3)]);
+    expect(filas({ desglose, diferenciaCentavos: 700 })[3]).toEqual({ etiqueta: '+ Sobrante', valor: '$7.00' });
+    expect(filas({ desglose, diferenciaCentavos: 0 }).map((f) => f.etiqueta)).toEqual(antes.map((f) => f.etiqueta));
   });
 });
 
