@@ -134,7 +134,7 @@ describe('aprobación automática del administrador (spec 035)', () => {
     expect(log[1].despues).toMatchObject({ automatica: true });
   });
 
-  it('AC-1 ajuste del corte: el ajuste directo del administrador deja además su solicitud aprobada (para el Historial); el segundo clic da AJUSTE_SIN_CAMBIO', async () => {
+  it('AC-1 ajuste del corte: el ajuste directo del administrador deja además su solicitud aprobada (para el Historial); el segundo clic da CIFRAS_CAMBIARON y, con la versión nueva, AJUSTE_SIN_CAMBIO', async () => {
     // Un día sin movimientos, cerrado por la API (el snapshot lo arma ella).
     const cerrado = await e.api('admin.demo').post(`${V}/cierres`, contando(await conCajaInicial(db, e.ids.privadas.norte, { fecha: '2026-11-30', esperadoCentavos: 0, contadoCentavos: 0, retiroBancoCentavos: 0, saldoInicialCentavos: 0 })));
     expect([cerrado.status, cerrado.body.codigo]).toEqual([201, undefined]);
@@ -146,11 +146,14 @@ describe('aprobación automática del administrador (spec 035)', () => {
     expect((await db.query('SELECT ajuste_saldo_centavos::int AS a FROM cierres_caja WHERE id = $1', [cierre])).rows[0].a).toBe(700);
     await esAutomatica(s.id, 'solicitar_ajuste_cierre');
     const [a, b] = await juntas(
-      e.api('admin.demo').post(`${V}/cierres/${cierre}/ajuste`, { ajusteCentavos: 900, ajusteDesglose: enPiezas(900), motivo: 'otro' }),
-      e.api('admin.demo').post(`${V}/cierres/${cierre}/ajuste`, { ajusteCentavos: 900, ajusteDesglose: enPiezas(900), motivo: 'otro' }),
+      e.api('admin.demo').post(`${V}/cierres/${cierre}/ajuste`, { ajusteCentavos: 900, ajusteDesglose: enPiezas(900), motivo: 'otro', versionVista: 2 }),
+      e.api('admin.demo').post(`${V}/cierres/${cierre}/ajuste`, { ajusteCentavos: 900, ajusteDesglose: enPiezas(900), motivo: 'otro', versionVista: 2 }),
     );
-    expect([a.status, b.status].sort()).toEqual([201, 422]);
-    expect([a, b].find((x) => x.status === 422)?.body.codigo).toBe('AJUSTE_SIN_CAMBIO');
+    // SCRUM-91: los dos clics llevan la misma versión, y el primero la movió.
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expect([a, b].find((x) => x.status === 409)?.body.codigo).toBe('CIFRAS_CAMBIARON');
+    const igual = await e.api('admin.demo').post(`${V}/cierres/${cierre}/ajuste`, { ajusteCentavos: 900, ajusteDesglose: enPiezas(900), motivo: 'otro', versionVista: 3 });
+    expect([igual.status, igual.body.codigo]).toEqual([422, 'AJUSTE_SIN_CAMBIO']);
     expect((await db.query("SELECT count(*)::int AS n FROM solicitudes WHERE cierre_id = $1", [cierre])).rows[0].n).toBe(2);
   });
 

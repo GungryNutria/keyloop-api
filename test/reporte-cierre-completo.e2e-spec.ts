@@ -73,8 +73,8 @@ describe('reporte de cierre completo (spec 037)', () => {
     const c = await e.api('admin.demo').post(`${V}/cierres`, contando(await conCajaInicial(db, norte, { fecha: '2026-12-02', esperadoCentavos: 10_000, contadoCentavos: 10_000, retiroBancoCentavos: 0, saldoInicialCentavos: 10_000 })));
     expect([c.status, c.body.estado]).toEqual([201, 'cerrado']);
     const idCierre = (await db.query('SELECT id FROM cierres_caja WHERE privada_id = $1', [norte])).rows[0].id;
-    for (const ajusteCentavos of [1_500, 4_000]) {
-      const a = await e.api('admin.demo').post(`${V}/cierres/${idCierre}/ajuste`, { ajusteCentavos, ajusteDesglose: enPiezas(ajusteCentavos), motivo: `Ajuste de saldo a ${ajusteCentavos}` });
+    for (const [ajusteCentavos, versionVista] of [[1_500, 1], [4_000, 2]]) {
+      const a = await e.api('admin.demo').post(`${V}/cierres/${idCierre}/ajuste`, { ajusteCentavos, ajusteDesglose: enPiezas(ajusteCentavos), motivo: `Ajuste de saldo a ${ajusteCentavos}`, versionVista });
       expect(a.status).toBe(201);
     }
 

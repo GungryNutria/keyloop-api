@@ -175,8 +175,8 @@ describe('corregir cortes cerrados (spec 057, E1)', () => {
     await x.gasto(D3, 300_000);
     expect(await da(x.corrige(dos, -50_000))).toEqual([422, 'EFECTIVO_INSUFICIENTE', { maximoCentavos: 0 }]);
     expect((await x.ajusta(dos, 5_000)).status).toBe(201);
-    expect(await da(x.ajusta(dos, 1_000))).toEqual([422, 'EFECTIVO_INSUFICIENTE', { maximoCentavos: 0 }]); // de +$50 a +$10: baja
-    expect((await x.ajusta(dos, 10_000)).status).toBe(201);
+    expect(await da(x.ajusta(dos, 1_000, 'admin.demo', { versionVista: 2 }))).toEqual([422, 'EFECTIVO_INSUFICIENTE', { maximoCentavos: 0 }]); // de +$50 a +$10: baja
+    expect((await x.ajusta(dos, 10_000, 'admin.demo', { versionVista: 2 })).status).toBe(201);
   });
 
   it('un ajuste que ya no se puede al autorizarlo responde 422 y la solicitud sigue pendiente', async () => {
@@ -208,7 +208,7 @@ describe('corregir cortes cerrados (spec 057, E1)', () => {
 
   it('ajuste y corrección en el mismo corte: se suman, el ajuste no cuenta la corrección y pide la versión que se vio', async () => {
     const uno = await x.cierra(D1, 200_000, 0, 200_000);
-    expect((await x.ajusta(uno, 5_000)).status).toBe(201); // sin correcciones, la versión no hace falta
+    expect((await x.ajusta(uno, 5_000)).status).toBe(201); // recién cerrado, la versión no hace falta
     const r = await x.corrige(uno, -100_000);
     expect(r.body).toMatchObject({ original: { saldoAContinuarCentavos: 205_000 }, cierre: { version: 3, ajusteSaldoCentavos: 5_000, saldoCalculadoCentavos: 200_000, correccionCentavos: -100_000, saldoAContinuarCentavos: 105_000, saldoDesglose: [p(1000, 1), p(50, 1)] } });
     for (const y of [{}, { versionVista: 2 }]) {
