@@ -13,7 +13,7 @@ if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten la
 
 const BORRA = [
   'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
-  'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_caja', 'gastos',
+  'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_correcciones', 'cierres_caja', 'gastos',
   'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera', 'titulares', 'unidades', 'importaciones',
 ];
 const CONSERVA = ['calles', 'tarifas', 'ciclos_escolares', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
@@ -65,6 +65,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO cierres_caja (empresa_id, privada_id, fecha, saldo_inicial_centavos, efectivo_cobrado_centavos, gastos_efectivo_centavos, esperado_centavos, contado_centavos, diferencia_centavos,
           retiro_banco_centavos, saldo_calculado_centavos, saldo_a_continuar_centavos, cerrado_por, resumen)
         VALUES (e, p, '2026-02-10', 0, 9000, 100, 8900, 8900, 0, 0, 8900, 8900, caja, '{"version": 1}') RETURNING id INTO cie;
+      INSERT INTO cierres_correcciones (empresa_id, privada_id, cierre_id, monto_centavos, desglose, motivo, antes, idempotency_key, creado_por) VALUES (e, p, cie, -100, '{"100": -1}', 'x', '{}', 'c1', sup);
       INSERT INTO solicitudes (empresa_id, privada_id, tipo, motivo, solicitada_por, gasto_id) VALUES (e, p, 'gasto_cancelacion', 'x', caja, gas);
       INSERT INTO solicitudes (empresa_id, privada_id, tipo, motivo, solicitada_por, cierre_id, monto_centavos) VALUES (e, p, 'cierre_ajuste', 'x', caja, cie, 5);
       INSERT INTO solicitudes (empresa_id, privada_id, tipo, motivo, solicitada_por, ticket_id) VALUES (e, p, 'anulacion', 'x', caja, tik);

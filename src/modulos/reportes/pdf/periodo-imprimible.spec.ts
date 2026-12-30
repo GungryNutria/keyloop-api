@@ -10,7 +10,7 @@ const reporte = (x: Partial<ReportePeriodoDto> = {}, cortes: Partial<ReportePeri
   tipo: 'mes', periodo: '2026-12', desde: '2026-12-01', hasta: '2026-12-14', hoy: '2026-12-14', enCurso: true, privada: { id: 'p', nombre: 'Demo Norte' }, empresa: 'Accesos Demo', zonaHoraria: 'America/Mexico_City',
   datosDesde: '2026-10-01', metodos: ['efectivo'], resultados: { filas: [{ etiqueta: 'efectivo', valores: [500, -200], total: 300 }], totalesColumna: [500, -200], granTotal: 300 },
   formaDePago: { segmentos: [{ metodo: 'efectivo', centavos: 500, porcentajeDecimas: 1000 }], granTotalCentavos: 500 }, tickets: 1,
-  cortes: { diasCerrados: 0, diasSinCerrar: 0, retiroCentavos: null, faltantesCentavos: null, sobrantesCentavos: null, diasConCambios: 0, efectoPosteriorCentavos: 0, ...cortes }, filas: [], ...x,
+  cortes: { diasCerrados: 0, diasSinCerrar: 0, retiroCentavos: null, faltantesCentavos: null, sobrantesCentavos: null, diasConCambios: 0, efectoPosteriorCentavos: 0, cortesCorregidos: 0, faltantesAlCerrarCentavos: null, sobrantesAlCerrarCentavos: null, cambioDesdeAntes: false, ...cortes }, filas: [], ...x,
 });
 const imprimir = (r: ReportePeriodoDto) => periodoImprimible(r, { generadoEl: { fecha: '2026-12-15', hora: '08:12' }, generadoPor: 'super.norte' });
 const texto = (tramos: { texto: string }[]) => tramos.map((t) => t.texto).join('');
@@ -32,6 +32,18 @@ describe('periodoImprimible (spec 054)', () => {
     expect(filas[0].celdas).toEqual(['mar 1', '$5.00', '$5.00', '–$2.00', '$5.00', '1', '—']);
     expect(filas[2].celdas).toEqual(['jue 3', '$0.00', '$0.00', '$0.00', '$0.00', '0', 'Cerrado']);
     expect(filas[3].celdas.slice(1)).toEqual(Array(6).fill('—'));
+  });
+
+  it('spec 057: cortes corregidos: solo nombra lo que cambió, y avisa si la corrección es de antes del periodo', () => {
+    const parrafos = (c: Partial<ReportePeriodoDto['cortes']>, x: Partial<ReportePeriodoDto> = {}) =>
+      imprimir(reporte(x, { diasCerrados: 3, retiroCentavos: 0, faltantesCentavos: 0, sobrantesCentavos: 200, faltantesAlCerrarCentavos: 0, sobrantesAlCerrarCentavos: 200, ...c })).cortes.parrafos.map(texto);
+    const YA = 'Retiros y diferencias de 3 días, ya con las correcciones.';
+    expect(parrafos({ cortesCorregidos: 1 })).toEqual([YA, '1 corte corregido.']);
+    expect(parrafos({ cortesCorregidos: 1, faltantesAlCerrarCentavos: 50_000 })).toEqual([YA, '1 corte corregido. Al cerrar, los faltantes eran $500.00.']);
+    expect(parrafos({ cortesCorregidos: 2, faltantesAlCerrarCentavos: 50_000, sobrantesAlCerrarCentavos: 0 })).toEqual([YA, '2 cortes corregidos. Al cerrar, los faltantes eran $500.00 y los sobrantes eran $0.00.']);
+    expect(parrafos({ cambioDesdeAntes: true, sobrantesAlCerrarCentavos: 0 })).toEqual([YA, 'Cambió por una corrección de un corte anterior a este mes. Al cerrar, los sobrantes eran $0.00.']);
+    expect(parrafos({ cambioDesdeAntes: true }, { tipo: 'anio', periodo: '2026' })[1]).toBe('Cambió por una corrección de un corte anterior a este año.');
+    expect(parrafos({})).toEqual(['Lo que se guardó al cerrar 3 días.']);
   });
 
   it('textos de los cortes: sin ninguno cerrado, uno y varios; los días sin cerrar dicen «con efectivo»', () => {

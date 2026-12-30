@@ -8,7 +8,8 @@ import { ultimoDiaDelMes, type Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
+import { CierreCaja, CierreCorreccion, Empresa, Privada, Usuario } from '../../db/entidades';
+import { originalDe, saldoInicialCorregidoDe } from '../cierres/correccion';
 import { anuladosSinAutorizacionDelDia, cortesPorDia, dineroRetenidoDelDia, movimientosPosteriores, primerCorte, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
 import { armarPeriodo } from './armar-periodo';
@@ -148,6 +149,7 @@ export class ReportesService {
     const snapshot = { ticketIds: resumen.tickets.map((t) => t.id), gastoIds: resumen.gastos.map((g) => g.id), cerradoEn: c.cerradoEn };
     const delta = deltaPosterior(c.saldoCalculadoCentavos, await movimientosPosteriores(this.m, privadaId, tz, c.fecha, snapshot));
     const quien = await this.m.findOneBy(Usuario, { id: c.cerradoPor });
+    const correcciones = await this.m.countBy(CierreCorreccion, { privadaId, cierreId: c.id });
     return {
       cerradoPor: { id: c.cerradoPor, nombre: quien?.nombre ?? '' },
       cerradoEn: c.cerradoEn.toISOString(),
@@ -159,7 +161,11 @@ export class ReportesService {
       retiroBancoCentavos: c.retiroBancoCentavos,
       saldoCalculadoCentavos: c.saldoCalculadoCentavos,
       ajusteSaldoCentavos: c.ajusteSaldoCentavos,
+      correccionesCentavos: c.correccionCentavos,
+      correcciones,
       saldoAContinuarCentavos: c.saldoAContinuarCentavos,
+      original: originalDe(c, correcciones > 0),
+      saldoInicialCorregido: await saldoInicialCorregidoDe(this.m, c),
       contadoCentavos: c.contadoCentavos,
       diferenciaCentavos: c.diferenciaCentavos,
       movimientosPosteriores: delta.movimientos.length,
@@ -168,7 +174,8 @@ export class ReportesService {
         ? {
             desglose: {
               contado: filasDesglose(c.contadoDesglose), retiro: filasDesglose(c.retiroDesglose ?? {}), retiroRecibe: c.retiroRecibe,
-              ajuste: filasDesglose(c.ajusteDesglose ?? {}), saldo: filasDesglose(saldoDesglose(c.contadoDesglose, c.retiroDesglose, c.ajusteDesglose)),
+              ajuste: filasDesglose(c.ajusteDesglose ?? {}), correccion: filasDesglose(c.correccionDesglose ?? {}),
+              saldo: filasDesglose(saldoDesglose(c.contadoDesglose, c.retiroDesglose, c.ajusteDesglose, c.correccionDesglose)),
             },
           }
         : {}),

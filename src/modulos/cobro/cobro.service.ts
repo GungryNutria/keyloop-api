@@ -992,8 +992,9 @@ export class CobroService {
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7), también a una web vieja que reintenta sin `desde`
     if (d.metodo !== 'en_linea') exigirDesde(d);
-    // Spec 043: el cobro que sustituye a un anulado puede devolver lo que sobra: el candado COMPARTIDO del cierre va antes de todo bloqueo.
-    if (d.sustituyeTicketId || d.anulaTicketId) await candadoCierreCompartido(this.m, this.privadaId);
+    // El candado COMPARTIDO del cierre va antes de todo bloqueo: en un cobro en efectivo (spec 057: no entra dinero a medio cerrar o corregir) y en el que
+    // sustituye a un anulado, que puede devolver lo que sobra (spec 043). Los cobros no se esperan entre sí.
+    if ((d.metodo === 'efectivo' && d.totalEsperadoCentavos > 0) || d.sustituyeTicketId || d.anulaTicketId) await candadoCierreCompartido(this.m, this.privadaId);
     const anula = this.anulaYCobra(d, true);
     if (anula) return this.anularYCobrar(anula, llave, llaveTitular);
 

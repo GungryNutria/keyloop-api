@@ -64,6 +64,8 @@ export interface CifrasCierre {
   observaciones: string | null;
   /** Spec 053: solo falta en un cierre anterior, sin desglose. Decide la base del saldo. */
   desglose?: DesgloseCierre;
+  /** Spec 057: lo que se corrigió después de cerrar, acumulado; solo si lo hay. Entra en el saldo a continuar. */
+  correccion?: { centavos: Centavos; desglose: Desglose };
 }
 
 /** Un reembolso del día con su método (spec 019): solo el efectivo sale de la caja; la transferencia solo se lista. */
@@ -176,7 +178,7 @@ function cuadra(campo: string, d: Desglose, declarado: Centavos): void {
 /**
  * Ajuste de saldo (D-6): fija el ajuste acumulado del cierre y recalcula el saldo a continuar; exige motivo y lo devuelve recortado
  * (D-13), para que quien lo guarde no repita la limpieza. Spec 053 (R-3): en un cierre con desglose el ajuste va por denominación (suma o
- * resta) y ninguna queda en negativo; en uno sin desglose va solo en pesos, como antes.
+ * resta) y ninguna queda en negativo; en uno sin desglose va solo en pesos, como antes. La corrección (spec 057) se conserva y va aparte.
  */
 export function ajustarSaldo(
   cifras: CifrasCierre, ajusteSaldo: Centavos, motivo: string | null | undefined, ajusteDesglose: Desglose | null = null,
@@ -184,18 +186,18 @@ export function ajustarSaldo(
   entero('ajusteSaldo', ajusteSaldo);
   const limpio = textoONulo(motivo);
   if (limpio === null) throw new ErrorNegocio('MOTIVO_REQUERIDO', 'Escribe el motivo del ajuste de saldo.');
-  const desglose = desgloseAjustado(cifras.desglose, ajusteSaldo, ajusteDesglose);
-  return { cifras: { ...cifras, ajusteSaldo, saldoAContinuar: cifras.saldoCalculado + ajusteSaldo, ...(desglose ? { desglose } : {}) }, motivo: limpio };
+  const desglose = desgloseAjustado(cifras.desglose, ajusteSaldo, ajusteDesglose, cifras.correccion?.desglose);
+  return { cifras: { ...cifras, ajusteSaldo, saldoAContinuar: cifras.saldoCalculado + ajusteSaldo + (cifras.correccion?.centavos ?? 0), ...(desglose ? { desglose } : {}) }, motivo: limpio };
 }
 
-function desgloseAjustado(actual: DesgloseCierre | undefined, ajusteSaldo: Centavos, ajuste: Desglose | null): DesgloseCierre | null {
+function desgloseAjustado(actual: DesgloseCierre | undefined, ajusteSaldo: Centavos, ajuste: Desglose | null, correccion: Desglose | undefined): DesgloseCierre | null {
   if (!actual) {
     if (ajuste) throw new ErrorNegocio('DESGLOSE_NO_APLICA', 'Este corte se cerró sin contar billetes y monedas: el ajuste va solo en pesos.', { campo: 'ajusteDesglose' });
     return null;
   }
   if (!ajuste) throw desgloseRequerido('ajusteDesglose', 'Captura el ajuste por billetes y monedas.');
   cuadra('ajusteDesglose', ajuste, ajusteSaldo);
-  const saldo = saldoDesglose(actual.contado, actual.retiro, null);
+  const saldo = saldoDesglose(actual.contado, actual.retiro, null, correccion);
   const denominaciones = DENOMINACIONES.filter((d) => piezasDe(saldo, d) + piezasDe(ajuste, d) < 0)
     .map((d) => ({ denominacionCentavos: d, enCaja: piezasDe(saldo, d), ajuste: piezasDe(ajuste, d) }));
   if (denominaciones.length > 0) throw new ErrorNegocio('AJUSTE_MAYOR_QUE_SALDO', 'El ajuste quita más billetes o monedas de los que quedaron en la caja.', { denominaciones });

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { In, LessThan, QueryFailedError } from 'typeorm';
+import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
@@ -7,45 +7,59 @@ import {
   ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, mismoAjuste, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre,
   type CifrasCierre, type ResumenCierre, type SaldoInicial,
 } from '../../core/cierre';
-import { desgloseDe, filasDesglose, saldoDesglose, type Desglose } from '../../core/denominaciones';
-import type { Fecha } from '../../core/meses';
+import { desgloseDe, filasDesglose, mismoDesglose, type Desglose } from '../../core/denominaciones';
+import { sumarDias, type Fecha } from '../../core/meses';
 import { puedeAutorizar, puedeSolicitar } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CierreCaja, Privada, Solicitud, Usuario } from '../../db/entidades';
+import { CierreCaja, CierreCorreccion, Privada, Solicitud, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { candadoCierreExclusivo } from '../gastos/cierre-del-dia';
+import { candadoCierreCompartido, candadoCierreExclusivo } from '../gastos/cierre-del-dia';
 import { registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
-import { aplicarAjuste, cifrasDe } from './ajuste';
-import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto } from './cierres.dto';
+import { aplicarAjuste, cifrasDe, exigirEfectivoDelAjuste } from './ajuste';
+import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto, CorreccionDto, GuardarCorreccionDto, VistaCorreccionDto } from './cierres.dto';
+import { calcularCorreccion, cierreAnterior, correccionesDe, corregibleDe, guardarCorreccion, originalDe, saldoDe, saldoInicialCorregidoDe, siguienteCierre, vistaCorreccion } from './correccion';
 import {
-  anuladosSinAutorizacionDelDia, dineroRetenidoDelDia, gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsConSaldo, ticketsDelDia,
+  anuladosSinAutorizacionDelDia, dineroRetenidoDelDia, gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netoEntre, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsConSaldo, ticketsDelDia,
 } from './movimientos';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const esDuplicado = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505';
 const DIA_CERRADO = (fecha: string) => new ErrorApi(409, 'DIA_CERRADO', 'Ese día ya está cerrado.', { detalles: { fecha } });
-/** El día anterior o siguiente de una fecha AAAA-MM-DD (aritmética en UTC: sin horario de verano). */
-const sumarDias = (f: Fecha, n: number): Fecha => new Date(Date.parse(`${f}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const invalido = (campo: string, mensaje: string) => new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo, codigo: 'invalido', mensaje }] });
+const CIFRAS_CAMBIARON = () => new ErrorApi(409, 'CIFRAS_CAMBIARON', 'Alguien movió este corte mientras lo revisabas. Revisa las cifras nuevas y vuelve a guardar.');
 
 /**
  * Spec 053 (D9, mínimo privilegio): el cajero recibe las cifras del corte sin los nombres de titulares ni de quien autorizó y sin el dinero
  * retenido, que es informativo y no entra en ninguna suma. «Anulados y cobrados de nuevo sin autorización» sí la ve completa (D7). Del ajuste
  * no recibe nada (D6): solo el saldo real y, si hay uno pendiente, la fecha del cierre que le impide cerrar.
+ * Spec 057: de una corrección solo sabe que la hubo. Si es de su corte, no recibe el saldo (con lo contado y el retiro sacaría el monto); si es del corte
+ * anterior, recibe el suyo como se cerró y la fecha del que se corrigió. Es el único lugar donde se decide.
  */
 const paraCajero = (c: CierreDiaDto): CierreDiaDto => ({
   ...c,
+  saldoInicial: c.saldoInicial && { ...c.saldoInicial, centavos: c.original?.saldoInicialCentavos ?? c.saldoInicial.centavos },
+  esperadoCentavos: c.esperadoCentavos === null ? null : c.esperadoCentavos - (c.saldoInicialCorregido?.montoCentavos ?? 0),
+  original: undefined,
+  corregible: undefined,
+  saldoInicialCorregido: c.saldoInicialCorregido && { cierreFecha: c.saldoInicialCorregido.cierreFecha },
+  saldoConMovimientosCentavos: c.cierre?.corregido ? null : c.saldoConMovimientosCentavos,
   dineroRetenido: [],
   reembolsos: c.reembolsos.map((x) => ({ ...x, titularNombre: null, autorizoPor: null })),
-  cierre: c.cierre && { ...c.cierre, ajusteSaldoCentavos: null, ajuste: null, ajusteDesglose: null },
+  cierre: c.cierre && {
+    ...c.cierre, ajusteSaldoCentavos: null, ajuste: null, ajusteDesglose: null,
+    diferenciaCentavos: c.original?.diferenciaCentavos ?? c.cierre.diferenciaCentavos,
+    ...(c.cierre.corregido ? { saldoAContinuarCentavos: null, saldoDesglose: null } : {}),
+    version: undefined, correccionCentavos: undefined, correccionDesglose: undefined, correcciones: undefined,
+  },
   ajustePendiente: c.ajustePendiente && { cierreFecha: c.ajustePendiente.cierreFecha },
   efectivoPosteriorCentavos: null,
 });
 
 /**
- * Cierre de caja del día y privada (spec 011). Concurrencia (D-7): cerrar y ajustar toman el candado EXCLUSIVO `cierre:` antes de leer
- * nada; el alta de un gasto toma el COMPARTIDO, así que no hay gastos a medias durante un cierre. Los cobros no se bloquean (Q3): uno
- * que entra después de leer el snapshot sale como movimiento posterior.
+ * Cierre de caja del día y privada (spec 011). Concurrencia (D-7): cerrar, ajustar y corregir (spec 057) toman el candado EXCLUSIVO `cierre:` antes de
+ * leer nada; todo lo que mueve efectivo toma el COMPARTIDO, así que no hay dinero a medias durante un cierre. Un cobro que llega durante el cierre lo
+ * espera y sale como movimiento posterior (Q3).
  */
 @Injectable()
 export class CierresService {
@@ -68,7 +82,8 @@ export class CierresService {
   }
 
   private ultimoCierre(antesDe?: Fecha): Promise<CierreCaja | null> {
-    return this.m.findOne(CierreCaja, { where: { privadaId: this.privadaId, ...(antesDe ? { fecha: LessThan(antesDe) } : {}) }, order: { fecha: 'DESC' } });
+    if (antesDe) return cierreAnterior(this.m, this.privadaId, antesDe);
+    return this.m.findOne(CierreCaja, { where: { privadaId: this.privadaId }, order: { fecha: 'DESC' } });
   }
 
   private pendiente(): Promise<Solicitud | null> {
@@ -82,9 +97,8 @@ export class CierresService {
   }
 
   /** Lo que movieron en la caja los días que siguen a `dia`, hasta hoy: quien cierra un día atrasado también tiene ese dinero enfrente al contar. */
-  private async efectivoPosterior(tz: string, dia: Fecha, hoy: Fecha): Promise<number> {
-    const dias = await netosPorDia(this.m, this.privadaId, tz, sumarDias(dia, 1), hoy);
-    return dias.reduce((s, d) => s + d.efectivoCobrado - d.gastosEfectivo - (d.reembolsosEfectivo ?? 0), 0);
+  private efectivoPosterior(tz: string, dia: Fecha, hoy: Fecha): Promise<number> {
+    return netoEntre(this.m, this.privadaId, tz, dia, hoy);
   }
 
   /** Spec 053 (D9): el cajero solo consulta y cierra hoy (en la zona de la privada); un día atrasado, supervisor o administrador. */
@@ -122,11 +136,14 @@ export class CierresService {
       const resumen = cierre.resumen as unknown as ResumenCierre;
       const snapshot = { ticketIds: resumen.tickets.map((t) => t.id), gastoIds: resumen.gastos.map((g) => g.id), cerradoEn: cierre.cerradoEn };
       const delta = deltaPosterior(cierre.saldoCalculadoCentavos, await movimientosPosteriores(this.m, this.privadaId, tz, dia, snapshot));
+      const dto = await this.cierreDto(cierre);
+      const ajustePendiente = pendiente?.cierreId === cierre.id ? this.pendienteDto(pendiente, cierre) : null;
       return {
         ...base,
         estado: 'cerrado',
         requiereSaldoInicial: false,
-        saldoInicial: resumen.saldoInicial,
+        // El snapshot no cambia al corregir el corte anterior (spec 057): la cifra vigente es la columna.
+        saldoInicial: { ...resumen.saldoInicial, centavos: cierre.saldoInicialCentavos },
         efectivoCobradoCentavos: cierre.efectivoCobradoCentavos,
         gastosEfectivoCentavos: cierre.gastosEfectivoCentavos,
         reembolsosEfectivoCentavos: cierre.reembolsosEfectivoCentavos,
@@ -137,14 +154,17 @@ export class CierresService {
         ticketsConSaldo: ticketsConSaldo(await ticketsDelDia(this.m, this.privadaId, tz, dia)),
         gastosRegistrados: resumen.gastos.length,
         gastosCancelados: await gastosCanceladosDelDia(this.m, this.privadaId, tz, dia, snapshot.gastoIds),
-        cierre: await this.cierreDto(cierre),
+        cierre: dto,
         movimientosPosteriores: delta.movimientos.map((x) => ({ tipo: x.tipo, folio: x.folio, metodo: x.metodo, montoCentavos: x.montoCentavos, en: x.en, hora: x.hora, efectoCentavos: x.efectoCentavos })),
         efectoPosteriorCentavos: delta.efectoCentavos,
         // Spec 053: con desglose el saldo sale de lo contado; un movimiento posterior no sugiere otro.
         saldoConMovimientosCentavos: cierre.contadoDesglose ? cierre.saldoAContinuarCentavos : delta.saldoConMovimientosCentavos,
         efectivoPosteriorCentavos: null,
-        ajustePendiente: pendiente?.cierreId === cierre.id ? this.pendienteDto(pendiente, cierre) : null,
+        ajustePendiente,
         esUltimoCierre: ultimo?.id === cierre.id,
+        original: originalDe(cierre, dto.corregido),
+        saldoInicialCorregido: await saldoInicialCorregidoDe(this.m, cierre),
+        ...(this.contexto.sesion().rol === 'administrador' ? { corregible: corregibleDe(cierre, await siguienteCierre(this.m, this.privadaId, dia), ajustePendiente !== null) } : {}),
       };
     }
 
@@ -183,6 +203,8 @@ export class CierresService {
       // Un ajuste pendiente (siempre del último cierre) impide cerrar el día siguiente (D-6).
       ajustePendiente: !fueraDeOrden && pendiente && ultimo ? this.pendienteDto(pendiente, ultimo) : null,
       esUltimoCierre: false,
+      original: null,
+      saldoInicialCorregido: null,
     };
   }
 
@@ -268,6 +290,8 @@ export class CierresService {
     await candadoCierreExclusivo(this.m, this.privadaId);
     const cierre = await this.m.findOneBy(CierreCaja, { id, privadaId: this.privadaId });
     if (!cierre) throw NO_ENCONTRADO();
+    // Spec 057: una pestaña de antes de las correcciones calcularía otro total (el ajuste no cuenta la corrección).
+    if (d.versionVista !== cierre.version && (await this.corregido(cierre))) throw CIFRAS_CAMBIARON();
     // Valida motivo y monto antes de las reglas de estado: un ajuste sin motivo es 422 aunque haya otro pendiente.
     const antes = cifrasDe(cierre);
     const { cifras, motivo } = ajustarSaldo(antes, d.ajusteCentavos, d.motivo, d.ajusteDesglose ? desgloseDe('ajusteDesglose', d.ajusteDesglose, true) : null);
@@ -282,6 +306,7 @@ export class CierresService {
     }
     const pendiente = await this.pendiente();
     if (pendiente) throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Este cierre ya tiene un ajuste de saldo pendiente de autorizar.', { detalles: { solicitudId: pendiente.id } });
+    await exigirEfectivoDelAjuste(this.m, await this.privada(), cierre, cifras.saldoAContinuar);
 
     if (puedeAutorizar('cierre.modificar', s.rol)) {
       // Spec 035 (R3): el ajuste directo del administrador deja además su solicitud ya aprobada, para que salga en el Historial. Corre bajo
@@ -318,6 +343,56 @@ export class CierresService {
     return this.dia(cierre.fecha);
   }
 
+  // --- corregir (spec 057) ---
+
+  private corregido(c: CierreCaja): Promise<boolean> {
+    return this.m.existsBy(CierreCorreccion, { privadaId: this.privadaId, cierreId: c.id });
+  }
+
+  /** El corte que se corrige y el que recibe el cambio. */
+  private async paraCorregir(id: string): Promise<{ cierre: CierreCaja; siguiente: CierreCaja | null }> {
+    const cierre = await this.m.findOneBy(CierreCaja, { id, privadaId: this.privadaId });
+    if (!cierre) throw NO_ENCONTRADO();
+    return { cierre, siguiente: await siguienteCierre(this.m, this.privadaId, cierre.fecha) };
+  }
+
+  /** Un ajuste por autorizar de ESE corte lo bloquea; el de otro no. */
+  private async sinAjustePendiente(c: CierreCaja): Promise<void> {
+    const pendiente = await this.pendiente();
+    if (pendiente?.cierreId === c.id) throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Este corte tiene un ajuste de saldo pendiente de autorizar. Resuélvelo antes de corregir.', { detalles: { solicitudId: pendiente.id } });
+  }
+
+  async vistaCorreccion(id: string, d: CorreccionDto): Promise<VistaCorreccionDto> {
+    // Compartido: las cifras salen de varias lecturas y no se mueven entre una y otra; los cobros y los gastos siguen.
+    await candadoCierreCompartido(this.m, this.privadaId);
+    const { cierre, siguiente } = await this.paraCorregir(id);
+    await this.sinAjustePendiente(cierre);
+    const p = await this.privada();
+    const c = await calcularCorreccion(this.m, p, cierre, siguiente, d);
+    const hoy = siguiente || cierre.fecha >= p.hoy ? null : await this.corteCompleto(p.hoy, p);
+    return vistaCorreccion(c, hoy && { fecha: p.hoy, saldoInicialCentavos: hoy.saldoInicial?.centavos as number, esperadoCentavos: hoy.esperadoCentavos as number });
+  }
+
+  /** Con `Idempotency-Key`, como un gasto: la misma llave no corrige dos veces. */
+  async corregir(id: string, d: GuardarCorreccionDto, llave: string | undefined): Promise<CierreDiaDto> {
+    if (!llave || llave.length > 100) throw invalido('Idempotency-Key', 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).');
+    await candadoCierreExclusivo(this.m, this.privadaId);
+    const { cierre, siguiente } = await this.paraCorregir(id);
+    const motivo = (d.motivo ?? '').trim();
+    const previa = await this.m.findOneBy(CierreCorreccion, { privadaId: this.privadaId, idempotencyKey: llave });
+    if (previa) {
+      const misma = previa.cierreId === id && previa.montoCentavos === d.correccionCentavos && previa.motivo === motivo && mismoDesglose(previa.desglose, desgloseDe('desglose', d.desglose ?? [], true));
+      if (!misma) throw invalido('Idempotency-Key', 'Esa llave ya se usó en otra corrección.');
+      return this.dia(cierre.fecha);
+    }
+    if (d.versionVista !== cierre.version || d.siguienteVista?.cierreId !== siguiente?.id || d.siguienteVista?.version !== siguiente?.version) throw CIFRAS_CAMBIARON();
+    await this.sinAjustePendiente(cierre);
+    if (motivo === '') throw new ErrorApi(422, 'MOTIVO_REQUERIDO', 'Escribe el motivo de la corrección.');
+    const c = await calcularCorreccion(this.m, await this.privada(), cierre, siguiente, d);
+    await guardarCorreccion(this.m, this.bitacora, c, { motivo, llave, usuarioId: this.contexto.sesion().usuarioId });
+    return this.dia(cierre.fecha);
+  }
+
   // --- armado ---
 
   private pendienteDto(sol: Solicitud, cierre: CierreCaja): AjustePendienteDto {
@@ -329,6 +404,8 @@ export class CierresService {
     const usuarios = await this.m.find(Usuario, { where: { id: In(ids) } });
     const persona = (id: string) => ({ id, nombre: usuarios.find((u) => u.id === id)?.nombre ?? '' });
     const cifras: CifrasCierre = cifrasDe(c);
+    const correcciones = await correccionesDe(this.m, c);
+    const saldo = saldoDe(cifras);
     return {
       id: c.id, fecha: c.fecha, contadoCentavos: cifras.contado, diferenciaCentavos: cifras.diferencia, retiroBancoCentavos: cifras.retiroBanco,
       saldoCalculadoCentavos: cifras.saldoCalculado, ajusteSaldoCentavos: cifras.ajusteSaldo, saldoAContinuarCentavos: cifras.saldoAContinuar,
@@ -340,7 +417,8 @@ export class CierresService {
       retiroDesglose: cifras.desglose?.retiro ? filasDesglose(cifras.desglose.retiro) : null,
       retiroRecibe: cifras.desglose?.retiroRecibe ?? null,
       ajusteDesglose: cifras.desglose?.ajuste ? filasDesglose(cifras.desglose.ajuste) : null,
-      saldoDesglose: cifras.desglose ? filasDesglose(saldoDesglose(cifras.desglose.contado, cifras.desglose.retiro, cifras.desglose.ajuste)) : null,
+      saldoDesglose: saldo && filasDesglose(saldo),
+      version: c.version, corregido: correcciones.length > 0, correccionCentavos: c.correccionCentavos, correccionDesglose: filasDesglose(c.correccionDesglose ?? {}), correcciones,
     };
   }
 }

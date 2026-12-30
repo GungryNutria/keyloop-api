@@ -31,7 +31,7 @@ export function entradaPeriodo(tipo: 'mes' | 'anio', periodo: string, extra: Par
     if (domingo || fecha === hoy || [8, 19, 28].includes(d)) continue;
     e.cortes.push({
       fecha, efectivoCobradoCentavos: k * 70_000 + (d === 4 ? 35_000 : d === 15 ? -45_000 : 0), gastosEfectivoCentavos: gastos, reembolsosEfectivoCentavos: d === 21 ? 35_000 : 0,
-      retiroCentavos: d % 6 === 0 ? 1_000_000 : 0, diferenciaCentavos: d === 6 ? -12_000 : d === 22 ? -5_000 : d === 13 ? 4_500 : 0,
+      retiroCentavos: d % 6 === 0 ? 1_000_000 : 0, diferenciaCentavos: d === 6 ? -12_000 : d === 22 ? -5_000 : d === 13 ? 4_500 : 0, corregido: false, saldoInicialCorreccionCentavos: 0,
     });
   }
   return {
