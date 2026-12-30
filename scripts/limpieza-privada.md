@@ -154,6 +154,16 @@ createdb -T template0 -O keyloop_owner keyloop_respaldo &&
 pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo RESPALDO RESTAURADO
 ```
 
+**Si el respaldo es de una versión anterior de la API** (no trae todas las tablas de hoy, p. ej. `titulares_versiones`), la opción A se detiene con `relation … does not exist`,
+sin cambiar nada. Antes de A, pon `keyloop_respaldo` al día con las migraciones de la API publicada, en la terminal **del contenedor de la API**. No toca la base en uso. Cada titular queda con una
+versión, la de sus datos en el respaldo, y sus tickets ligados a ella. Para la opción B no hace falta: la API migra al encender.
+
+```bash
+DATABASE_URL_MIGRACIONES="${DATABASE_URL_MIGRACIONES%/*}/keyloop_respaldo" node dist/migrar.js
+```
+
+Debe decir `Migraciones aplicadas: …`. Exige que el respaldo conserve sus dueños: con uno de Coolify que venga sin ellos, créalo con `pg_restore --no-owner --role=keyloop_owner`.
+
 **A. Solo la privada** (lo normal: las demás privadas conservan lo que hayan hecho después). La privada debe estar vacía; si ya se importó algo, repite antes el borrado del paso 5.
 Va en una transacción. No revierte las calles ni la bitácora: lo que la importación nueva haya agregado o cambiado ahí se queda.
 

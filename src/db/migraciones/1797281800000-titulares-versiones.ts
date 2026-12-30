@@ -48,14 +48,15 @@ export class TitularesVersiones1797281800000 implements MigrationInterface {
     for (const t of ['titulares', 'tickets', V]) await q.query(`ALTER TABLE ${t} NO FORCE ROW LEVEL SECURITY`);
     await q.query(`INSERT INTO ${V} (empresa_id, privada_id, titular_id, numero, ${CAMPOS.join(', ')})
       SELECT t.empresa_id, t.privada_id, t.id, 1, ${de('t')} FROM titulares t WHERE NOT EXISTS (SELECT 1 FROM ${V} v WHERE v.titular_id = t.id)`);
-    await q.query(`UPDATE tickets t SET titular_version_id = v.id FROM ${V} v WHERE v.titular_id = t.titular_id AND t.titular_version_id IS NULL
-      AND v.numero = (SELECT max(x.numero) FROM ${V} x WHERE x.titular_id = v.titular_id)`);
+    // La vigente de todos en una sola lectura: buscarla ticket por ticket tardaba 44 s con 100 mil, con la caja detenida.
+    await q.query(`UPDATE tickets t SET titular_version_id = v.id FROM (SELECT DISTINCT ON (titular_id) titular_id, id FROM ${V} ORDER BY titular_id, numero DESC) v
+      WHERE v.titular_id = t.titular_id AND t.titular_version_id IS NULL`);
     for (const t of ['titulares', 'tickets', V]) await q.query(`ALTER TABLE ${t} FORCE ROW LEVEL SECURITY`);
     await q.query('ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_titular_version_fk');
     await q.query(`ALTER TABLE tickets ADD CONSTRAINT tickets_titular_version_fk FOREIGN KEY (privada_id, titular_id, titular_version_id) REFERENCES ${V} (privada_id, titular_id, id)`);
 
     // Con la fila del titular ya bloqueada por quien la escribe, dos cambios a la vez no toman el mismo número.
-    await q.query(`CREATE OR REPLACE FUNCTION titulares_version() RETURNS trigger LANGUAGE plpgsql AS $$
+    await q.query(`CREATE OR REPLACE FUNCTION titulares_version() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
       BEGIN
         INSERT INTO ${V} (empresa_id, privada_id, titular_id, numero, ${CAMPOS.join(', ')}, creado_por)
           VALUES (NEW.empresa_id, NEW.privada_id, NEW.id, coalesce((SELECT max(numero) FROM ${V} WHERE titular_id = NEW.id), 0) + 1, ${de('NEW')},
@@ -66,7 +67,7 @@ export class TitularesVersiones1797281800000 implements MigrationInterface {
     await q.query('CREATE TRIGGER titulares_version_alta AFTER INSERT ON titulares FOR EACH ROW EXECUTE FUNCTION titulares_version()');
     await q.query(`CREATE TRIGGER titulares_version_cambio AFTER UPDATE ON titulares FOR EACH ROW WHEN ((${de('OLD')}) IS DISTINCT FROM (${de('NEW')})) EXECUTE FUNCTION titulares_version()`);
 
-    await q.query(`CREATE OR REPLACE FUNCTION tickets_titular_version() RETURNS trigger LANGUAGE plpgsql AS $$
+    await q.query(`CREATE OR REPLACE FUNCTION tickets_titular_version() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
       BEGIN
         NEW.titular_version_id := (SELECT id FROM ${V} WHERE titular_id = NEW.titular_id ORDER BY numero DESC LIMIT 1);
         RETURN NEW;
@@ -74,7 +75,7 @@ export class TitularesVersiones1797281800000 implements MigrationInterface {
     await q.query('DROP TRIGGER IF EXISTS tickets_titular_version ON tickets');
     await q.query('CREATE TRIGGER tickets_titular_version BEFORE INSERT ON tickets FOR EACH ROW WHEN (NEW.titular_version_id IS NULL) EXECUTE FUNCTION tickets_titular_version()');
 
-    await q.query(`CREATE OR REPLACE FUNCTION ${V}_fija() RETURNS trigger LANGUAGE plpgsql AS $$
+    await q.query(`CREATE OR REPLACE FUNCTION ${V}_fija() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
       BEGIN
         RAISE EXCEPTION 'Una versión de los datos de un titular no cambia' USING ERRCODE = '42501';
       END $$`);
