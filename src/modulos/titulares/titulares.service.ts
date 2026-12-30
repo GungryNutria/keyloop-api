@@ -132,6 +132,11 @@ export class TitularesService {
     return errores;
   }
 
+  /** Spec 051: las reglas del alta para los datos de un pre-registro. */
+  camposDeAlta(tipo: string, d: { [K in keyof CrearTitularDto]?: CrearTitularDto[K] | null }): Campo[] {
+    return this.validar(d as CrearTitularDto, true, tipo);
+  }
+
   /**
    * Teléfono de 10 dígitos (003/REQ-10, REQ-11). `exige`: en el alta, siempre (spec 040); en lo demás, según `exigeTelefono`.
    * `0000000000` solo lo pone el sistema: nadie lo captura, en ningún tipo.
@@ -145,7 +150,7 @@ export class TitularesService {
   }
 
   /** Cada vehículo necesita marca o placas (P-OPC-5), y las placas llevan a lo más `PLACAS_MAX` letras o números (spec 040). */
-  private validarVehiculos(vs: { marcaModelo?: string | null; placas?: string | null }[], prefijo = 'vehiculos'): Campo[] {
+  validarVehiculos(vs: { marcaModelo?: string | null; placas?: string | null }[], prefijo = 'vehiculos'): Campo[] {
     return vs.flatMap((v, i) => {
       if (!lleno(v.marcaModelo) && !lleno(v.placas)) return [{ campo: `${prefijo}.${i}`, codigo: 'invalido', mensaje: 'Escribe la marca o las placas, o quita el vehículo.' }];
       return placasDentroDelTope(v.placas ?? '') ? [] : [{ campo: `${prefijo}.${i}.placas`, codigo: 'invalido', mensaje: PLACAS_LARGAS }];

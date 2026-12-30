@@ -13,7 +13,7 @@ export interface ContextoDb {
    * transacción READ ONLY. Los ids que recibe salen de lo que ya verificó la RLS del residente.
    * `tarea` (spec 021): la tarea programada de recordatorios escribiendo en una privada (sus envíos, su corrida y la bitácora); sin sesión.
    * `pasarela` (spec 020 F2): la confirmación de un pago en línea escribiendo en una privada (el ticket y su bitácora); sin sesión.
-   * `firma` (spec 045, G5): la página pública donde un titular firma en su celular; sin sesión, solo la privada de su código.
+   * `firma` (spec 045, G5; también el pre-registro de la 051): la página pública donde una persona firma o llena su alta en su celular; sin sesión, solo la privada de su código.
    */
   rol?: 'administrador' | 'supervisor' | 'cajero' | 'residente' | 'sistema' | 'tarea' | 'pasarela' | 'firma';
   /** Solo rol `residente`: el titular que eligió (`app.titular_id`) y su cuenta (`app.cuenta_id`). */

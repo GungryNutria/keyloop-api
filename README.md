@@ -38,7 +38,7 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `RESIDENTE_SESION_INACTIVIDAD_DIAS`, `RESIDENTE_SESION_VIDA_MAXIMA_DIAS` | opcionales: la sesión web del residente (cookie `__Host-keyloop-residente`) vence tras estos días sin uso (7) o de vida (30). La app (Bearer) no vence |
 | `CONFIAR_PROXIES` | saltos de proxy de confianza para leer la IP real del cliente (límites del portal y de la firma en el celular, y evidencia de cada firma); 0 por omisión. Es 2 con cliente → Traefik → nginx → API, en desarrollo y en producción. Obligatoria (1 o más) con `APP_ENV=production` y los documentos encendidos (`DOCUMENTOS_S3_*`): sin ella la API no arranca |
 | `DOCUMENTOS_ALTA_EXIGIR` | opcional, spec 050: `true` exige los documentos (INE, comprobante y, si es inquilino, contrato) a todo residente que se da de alta con los documentos encendidos. Apagado por omisión: solo se exigen cuando el alta trae `documentosAlta` (la web nueva), para que la web vieja siga dando altas durante la publicación. Encenderlo cuando la web nueva ya esté publicada |
-| `FIRMAS_ALTA_EXIGIR` | opcional, spec 050 (F2): `true` exige el aviso de privacidad y el reglamento firmados a todo residente, proveedor o escolar que se da de alta con los documentos encendidos. Apagado por omisión: no se exigen nunca, tampoco cuando el alta trae `documentosAlta` (la web de la F1 lo manda y no tiene dónde firmar); lo que sí se firmó se liga igual. Encenderlo cuando la web con el paso de firmas ya esté publicada, y apagarlo antes de regresar a una web anterior |
+| `FIRMAS_ALTA_EXIGIR` | opcional, spec 050 (F2): `true` exige el aviso de privacidad y el reglamento firmados a todo residente, proveedor o escolar que se da de alta con los documentos encendidos. Apagado por omisión: no se exigen nunca, tampoco cuando el alta trae `documentosAlta` (la web de la F1 lo manda y no tiene dónde firmar); lo que sí se firmó se liga igual. Encenderlo cuando la web con el paso de firmas ya esté publicada, y apagarlo antes de regresar a una web anterior. No aplica a los pre-registros (spec 051): ahí las firmas se exigen siempre |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 
@@ -172,16 +172,16 @@ Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Sched
 - Antes de borrar comprueba que el almacén tenga los documentos vigentes. Si no los encuentra, no toca nada y avisa.
 - Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
 
-### Altas en espera: purga (spec 050)
+### Altas en espera: purga (spec 050 y 051)
 
-Lo que se sube en un alta de la caja que nunca se termina se borra al vencer (24 horas). En Coolify, recurso de la API → **Scheduled Tasks**:
+Lo que se sube en un alta de la caja que nunca se termina se borra al vencer (24 horas). Lo de un pre-registro que la persona llenó en su celular, a las 48 horas de crearlo; si la caja lo cancela, sus datos se borran en el momento y sus archivos y firmas en la siguiente corrida. En Coolify, recurso de la API → **Scheduled Tasks**:
 
 | Campo | Valor |
 |---|---|
 | Comando | `node dist/altas-purga.js` |
 | Frecuencia (cron) | `15 * * * *` (cada hora) |
 
-- Deja en `fallido` y borra del almacén los documentos que nadie ligó, y quita el nombre y la unidad del alta. Nunca toca lo ya ligado a un titular.
+- Deja en `fallido` y borra del almacén los documentos que nadie ligó, y quita el nombre, la unidad y lo demás que se capturó en el alta. Nunca toca lo ya ligado a un titular.
 - Sale con 1 si un archivo no se pudo borrar; se reintenta en la siguiente corrida. Sin `DOCUMENTOS_S3_*` igual quita los datos personales de las altas vencidas.
 - Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
 
