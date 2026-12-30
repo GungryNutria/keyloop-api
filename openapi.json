@@ -21576,6 +21576,16 @@
       "CrearAvisoDto": {
         "type": "object",
         "properties": {
+          "titulo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "texto": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 280
+          },
           "roles": {
             "type": "array",
             "minItems": 1,
@@ -21589,16 +21599,6 @@
               ]
             }
           },
-          "titulo": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 60
-          },
-          "texto": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 280
-          },
           "inicio": {
             "type": "string",
             "nullable": true
@@ -21608,9 +21608,9 @@
           }
         },
         "required": [
-          "roles",
           "titulo",
           "texto",
+          "roles",
           "fin"
         ]
       },

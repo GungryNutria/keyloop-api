@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { ArrayNotEmpty, ArrayUnique, IsArray, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { ArrayNotEmpty, ArrayUnique, IsArray, IsIn, IsOptional, IsString, Matches, MinLength, ValidateBy } from 'class-validator';
 import type { Rol } from '../../core/matriz';
 
 const PARA = ['cajero', 'supervisor', 'administrador'] as const;
@@ -8,9 +8,15 @@ const PARA = ['cajero', 'supervisor', 'administrador'] as const;
 const HORA_LOCAL = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d$/;
 const recortado = ({ value }: { value: unknown }): unknown => (typeof value === 'string' ? value.trim() : value);
 
+/** `@MaxLength` no cuenta los selectores de variación (U+FE0F, el de ⚠️) y el CHECK (`char_length`) sí: se cuenta por código, como Postgres. */
+const hasta = (max: number) =>
+  ValidateBy({ name: 'hasta', validator: { validate: (x: unknown) => typeof x === 'string' && [...x].length <= max, defaultMessage: () => `$property admite hasta ${max} caracteres` } });
+
 export class CrearAvisoDto {
-  @Transform(recortado) @IsString() @MinLength(1) @MaxLength(60) titulo!: string;
-  @Transform(recortado) @IsString() @MinLength(1) @MaxLength(280) texto!: string;
+  @ApiProperty({ minLength: 1, maxLength: 60 })
+  @Transform(recortado) @IsString() @MinLength(1) @hasta(60) titulo!: string;
+  @ApiProperty({ minLength: 1, maxLength: 280 })
+  @Transform(recortado) @IsString() @MinLength(1) @hasta(280) texto!: string;
   /** Los roles que lo ven. */
   @ApiProperty({ enum: PARA, isArray: true })
   @IsArray() @ArrayNotEmpty() @ArrayUnique() @IsIn(PARA, { each: true }) roles!: Rol[];
