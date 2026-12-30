@@ -84,7 +84,8 @@ export class FirmaCelularController {
 
   /**
    * Devuelve lo que falta; sin `documentos`, terminó. Repetir el mismo envío no firma otra vez. 409 `DATOS_CAMBIARON`, `DOCUMENTO_NO_VIGENTE`,
-   * `DOCUMENTO_NO_DISPONIBLE` o `YA_FIRMADO`: vuelve a abrir y a leer. 422 `TRAZO_INVALIDO` o `LECTURA_INCOMPLETA`; 503 `ALMACEN_NO_DISPONIBLE`.
+   * `DOCUMENTO_NO_DISPONIBLE` o `YA_FIRMADO`: vuelve a abrir y a leer. Con `mostrado`
+   * (lo que estaba en pantalla), `DATOS_CAMBIARON` también si el nombre o la casa ya no son esos. 422 `TRAZO_INVALIDO` o `LECTURA_INCOMPLETA`; 503 `ALMACEN_NO_DISPONIBLE`.
    */
   @Post('firmar')
   @HttpCode(200)

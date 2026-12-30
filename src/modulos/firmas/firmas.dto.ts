@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { SHA256_HEX } from '../../core/aviso-privacidad';
 import { CLASES_FIRMA } from '../../core/textos-firma';
 
@@ -94,8 +94,18 @@ export class LeerEnCelularDto extends AbrirEnCelularDto {
   @IsIn([...CLASES_FIRMA]) clase!: 'aviso_privacidad' | 'reglamento';
 }
 
+/** Lo que la persona tenía en pantalla junto a la firma, tal como se lo dio la API. */
+export class MostradoDto {
+  /** El completo (`datos.nombre` del registro) o el abreviado (`nombre` de `POST /firma/abrir`). */
+  @IsString() @MinLength(1) @MaxLength(300) nombre!: string;
+  /** La clave de su casa; nula si la pantalla decía que no tiene. Ausente si la pantalla no la enseña. */
+  @IsOptional() @IsString() @MaxLength(60) unidad?: string | null;
+}
+
 export class FirmarEnCelularDto extends EnvioFirma {
   @IsString() @MaxLength(200) token!: string;
+  /** Si no es lo que se va a imprimir, 409 `DATOS_CAMBIARON` y no se guarda nada. */
+  @IsOptional() @ValidateNested() @Type(() => MostradoDto) mostrado?: MostradoDto;
 }
 
 export class DocumentoCelularDto extends DocumentoPorFirmarDto {
