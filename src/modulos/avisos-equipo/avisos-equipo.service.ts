@@ -85,7 +85,8 @@ export class AvisosEquipoService {
       [s.empresaId, this.privadaId, s.usuarioId, d.titulo, d.texto, d.roles, d.inicio ? h.inicio : null, h.fin, llave],
     );
     const creado = (await this.uno('idempotency_key', llave)) as AvisoDto;
-    if (nuevo) await this.bitacora.registrar({ entidad: 'aviso_equipo', entidadId: nuevo.id, privadaId: this.privadaId, accion: 'crear', despues: { titulo: creado.titulo, texto: creado.texto, roles: creado.roles, inicio: creado.inicio, fin: creado.fin } });
+    // Sin título ni texto: la bitácora la lee también el supervisor y un aviso puede ser solo para administradores.
+    if (nuevo) await this.bitacora.registrar({ entidad: 'aviso_equipo', entidadId: nuevo.id, privadaId: this.privadaId, accion: 'crear', despues: { roles: creado.roles, inicio: creado.inicio, fin: creado.fin } });
     return creado;
   }
 
@@ -98,7 +99,7 @@ export class AvisosEquipoService {
     );
     const a = await this.uno('id', id);
     if (!a) throw NO_ENCONTRADO();
-    if (retirados > 0) await this.bitacora.registrar({ entidad: 'aviso_equipo', entidadId: id, privadaId: this.privadaId, accion: 'retirar', antes: { titulo: a.titulo }, despues: { retiradoEn: a.retiradoEn } });
+    if (retirados > 0) await this.bitacora.registrar({ entidad: 'aviso_equipo', entidadId: id, privadaId: this.privadaId, accion: 'retirar', despues: { roles: a.roles, inicio: a.inicio, fin: a.fin, retiradoEn: a.retiradoEn } });
     return a;
   }
 }

@@ -114,6 +114,26 @@ describe('Avisos al equipo (spec 056, E4)', () => {
     expect(bitacora).toEqual([{ accion: 'crear', n: 1 }, { accion: 'retirar', n: 1 }]);
   });
 
+  it('la bitácora, que lee el supervisor, no lleva el título ni el texto', async () => {
+    const a = (await publicar({ titulo: 'Reservado-Titulo', texto: 'Reservado-Texto', roles: ['administrador'] })).body;
+    expect((await e.api('admin.demo').post(`${R}/${a.id}/retirar`)).status).toBe(200);
+    const r = await e.api('super.norte').get(`${V}/bitacora?entidad=aviso_equipo&entidadId=${a.id}`);
+    expect(r.status).toBe(200);
+    expect(r.body.items.map((x: { accion: string }) => x.accion).sort()).toEqual(['crear', 'retirar']);
+    expect(JSON.stringify(r.body)).not.toContain('Reservado-');
+    for (const x of r.body.items) expect(x.despues).toMatchObject({ roles: ['administrador'], inicio: a.inicio, fin: a.fin });
+  });
+
+  it('el largo se cuenta como en Postgres: un emoji compuesto son dos caracteres (400, nunca 500)', async () => {
+    for (const cambio of [{ titulo: 'x'.repeat(59) + '⚠️' }, { texto: 'x'.repeat(279) + '⚠️' }]) {
+      const r = await publicar(cambio);
+      expect([r.status, r.body.codigo]).toEqual([400, 'VALIDACION']);
+    }
+    expect((await publicar({ titulo: 'x'.repeat(58) + '⚠️', texto: 'x'.repeat(278) + '⚠️' })).status).toBe(201);
+    // Un emoji fuera del plano básico es un solo carácter, aunque JavaScript lo mida como dos.
+    expect((await publicar({ titulo: '🔑'.repeat(60) })).status).toBe(201);
+  });
+
   it('la misma llave deja un solo aviso, también a la vez y aunque ya haya terminado', async () => {
     const llave = randomUUID();
     const rs = await Promise.all([1, 2, 3, 4].map(() => publicar({}, llave)));
