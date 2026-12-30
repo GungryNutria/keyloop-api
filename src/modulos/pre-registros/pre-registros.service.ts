@@ -1,23 +1,29 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { DataSource, Not } from 'typeorm';
+import type { Config } from '../../comun/config';
+import { ENVIADOR_CORREO, type EnviadorCorreo } from '../../comun/correo';
 import { ErrorApi } from '../../comun/error-api';
 import type { SesionActual } from '../../comun/sesion';
 import { sha256 } from '../../comun/sha256';
+import { normalizarCorreo } from '../../core/contacto';
 import { HORAS_PRE_REGISTRO } from '../../core/documentos';
 import { AccesoResidenteDb } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { AltaEnEspera, DocumentoTitular, Unidad } from '../../db/entidades';
+import { CONFIG } from '../../db/db.module';
+import { EnlacesPreRegistroDb } from '../../db/enlaces-pre-registro';
+import { AltaEnEspera, DocumentoTitular, Privada, Unidad } from '../../db/entidades';
 import { tramosDe } from '../../db/tramo';
 import type { DocumentosAltaDto } from '../altas-en-espera/altas-en-espera.dto';
 import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { GuardadoDocumentos } from '../documentos/guardado';
 import { cancelarCodigoDelAlta } from '../firmas/codigos';
+import { correoDePreRegistro } from './correo-registro';
 import { cancelarEnlaceRegistro, huellaDelCodigo } from './enlace';
-import type { CrearPreRegistroDto, EstadoPreRegistroDto, GuardarPreRegistroDto, PreRegistroCreadoDto, PreRegistroRetomadoDto, RetomarPreRegistroDto, UnidadPreRegistroDto } from './pre-registros.dto';
-import { borradorDe, RegistroService, vehiculosDe } from './registro.service';
+import type { CorreoPreRegistroDto, CrearPreRegistroDto, EnviarCorreoPreRegistroDto, EstadoPreRegistroDto, GuardarPreRegistroDto, PreRegistroCreadoDto, PreRegistroRetomadoDto, RetomarPreRegistroDto, UnidadPreRegistroDto } from './pre-registros.dto';
+import { borradorDe, noVigente, RegistroService, vehiculosDe } from './registro.service';
 
 const HORA = 3600;
 /** QR por usuario en una hora, contando los nuevos de un mismo pre-registro. */
@@ -25,14 +31,19 @@ const MAX_QR = 30;
 /** Códigos que no sirven. El código son solo 6 dígitos: lo que impide adivinarlo son estos dos topes. */
 const FALLOS_USUARIO = { ventana: 600, max: 5 };
 const FALLOS_PRIVADA = { ventana: HORA, max: 60 };
+/** Correos que salieron por pre-registro; la ventana es toda su vida. */
+const CORREOS_PRE_REGISTRO = { ventana: HORAS_PRE_REGISTRO * HORA, max: 3 };
+/** Intentos de envío por usuario de caja, salgan o no. */
+const CORREOS_USUARIO = { ventana: HORA, max: 30 };
+/** Intentos a una misma dirección, sumando todos los pre-registros: para que no sirva para llenarle el buzón a alguien. */
+const CORREOS_DIRECCION = { ventana: 24 * HORA, max: 5 };
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 /** El mismo para todos los casos: no dice si el código existió. */
 const CODIGO_NO_SIRVE = () => new ErrorApi(404, 'CODIGO_NO_SIRVE', 'Ese código no sirve. Revísalo con la persona: puede estar mal escrito, haber vencido o ya haberse usado.');
 const VENCIDO = () => new ErrorApi(410, 'ALTA_VENCIDA', 'Este pre-registro venció o se canceló. Empieza otro.');
 const YA_REGISTRADA = (titularId: string) => new ErrorApi(409, 'ALTA_YA_REGISTRADA', 'Esta alta ya se registró.', { detalles: { titularId } });
-/** El correo (E4) todavía no existe. */
-const CORREO_DISPONIBLE = false;
+const TERMINADO = () => new ErrorApi(409, 'PRE_REGISTRO_TERMINADO', 'La persona ya terminó. Pídele su código para retomarlo.');
 
 /**
  * El pre-registro en la caja (spec 051): crear el QR, ver cómo va, retomarlo con el código de 6 dígitos, corregirlo y abrir lo que subió la persona. Es una
@@ -41,6 +52,8 @@ const CORREO_DISPONIBLE = false;
  */
 @Injectable()
 export class PreRegistrosService {
+  private readonly log = new Logger(PreRegistrosService.name);
+
   constructor(
     private readonly contexto: ContextoSolicitud,
     @Inject(DataSource) private readonly ds: DataSource,
@@ -49,6 +62,9 @@ export class PreRegistrosService {
     private readonly guardado: GuardadoDocumentos,
     private readonly bitacora: BitacoraService,
     private readonly limites: AccesoResidenteDb,
+    private readonly enlaces: EnlacesPreRegistroDb,
+    @Inject(CONFIG) private readonly config: Config,
+    @Inject(ENVIADOR_CORREO) private readonly enviador: EnviadorCorreo | null,
   ) {}
 
   private get m() {
@@ -105,7 +121,7 @@ export class PreRegistrosService {
       if (a.titularId) throw YA_REGISTRADA(a.titularId);
       if (vencida) throw VENCIDO();
       // El código sale del token: con otro enlace, el que la persona ya tiene no serviría.
-      if (a.terminadoEn) throw new ErrorApi(409, 'PRE_REGISTRO_TERMINADO', 'La persona ya terminó. Pídele su código para retomarlo.');
+      if (a.terminadoEn) throw TERMINADO();
       await this.apagarEnlaces(a, s);
       await this.anotar(a, 'renovar_pre_registro');
       return this.enlazar(a);
@@ -124,7 +140,7 @@ export class PreRegistrosService {
       'INSERT INTO enlaces_pre_registro (empresa_id, privada_id, alta_id, creado_por, token_sha256, expira_en) SELECT $1, privada_id, id, $3, $4, expira_en FROM altas_en_espera WHERE id = $2',
       [empresaId, a.id, usuarioId, sha256(token)],
     );
-    return { id: a.id, token, venceEn: a.expiraEn.toISOString(), tipo: a.tipo as PreRegistroCreadoDto['tipo'], unidad: await this.unidad(a.unidadId), correoDisponible: CORREO_DISPONIBLE };
+    return { id: a.id, token, venceEn: a.expiraEn.toISOString(), tipo: a.tipo as PreRegistroCreadoDto['tipo'], unidad: await this.unidad(a.unidadId), correoDisponible: this.enviador !== null };
   }
 
   async estado(id: string): Promise<EstadoPreRegistroDto> {
@@ -134,7 +150,7 @@ export class PreRegistrosService {
     return {
       id, estado: a.titularId ? 'registrado' : vencida ? 'vencido' : a.tomadoEn ? 'tomado' : a.terminadoEn ? 'terminado' : abiertoEn ? 'abierto' : 'sin_abrir',
       venceEn: a.expiraEn.toISOString(), tipo: a.tipo as EstadoPreRegistroDto['tipo'], unidad: await this.unidad(a.unidadId),
-      abiertoEn: abiertoEn?.toISOString() ?? null, terminadoEn: a.terminadoEn?.toISOString() ?? null, tomadoPor: await this.altas.tomadoPor(a), tomadoEn: a.tomadoEn?.toISOString() ?? null, correoDisponible: CORREO_DISPONIBLE,
+      abiertoEn: abiertoEn?.toISOString() ?? null, terminadoEn: a.terminadoEn?.toISOString() ?? null, tomadoPor: await this.altas.tomadoPor(a), tomadoEn: a.tomadoEn?.toISOString() ?? null, correoDisponible: this.enviador !== null,
     };
   }
 
@@ -151,6 +167,70 @@ export class PreRegistrosService {
     await this.apagarEnlaces(a, s);
     await this.m.update(AltaEnEspera, { id }, { expiraEn: () => 'LEAST(expira_en, now())', nombre: null, unidadId: null, datos: null, tomadoPor: null, tomadoSesion: null, tomadoEn: null, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     if (!vencida) await this.anotar(a, 'cancelar_pre_registro');
+  }
+
+  // --- correo ---
+
+  /**
+   * Manda por correo el mismo enlace del QR (spec 051, E4): la caja devuelve el token, que aquí solo se compara con su huella, así que el QR sigue
+   * sirviendo. El envío va fuera de toda transacción y sin reintento. Si falla no cambia nada y el intento no cuenta para los 3 del pre-registro.
+   * La dirección y el token no van a la bitácora ni al log.
+   */
+  async enviarCorreo(s: SesionActual, id: string, d: EnviarCorreoPreRegistroDto): Promise<CorreoPreRegistroDto> {
+    const enviar = this.enviador;
+    if (!enviar) throw NO_ENCONTRADO();
+    this.guardado.almacen();
+    const para = normalizarCorreo(d.correo);
+    if (!para) this.registro.lanzar([{ campo: 'correo', codigo: 'invalido', mensaje: 'El correo no tiene un formato válido.' }]);
+    await this.limitar(`pre-registro:correo-usuario:${s.usuarioId}`, CORREOS_USUARIO.ventana, CORREOS_USUARIO.max);
+
+    const { a, privada } = await this.tramo(s, async () => {
+      const { a, vencida } = await this.buscar(id, false);
+      if (a.titularId) throw YA_REGISTRADA(a.titularId);
+      if (vencida) throw VENCIDO();
+      if (a.terminadoEn) throw TERMINADO();
+      return { a, privada: await this.m.findOneByOrFail(Privada, { id: this.privadaId }) };
+    });
+    // Fuera del tramo: usa su propia conexión. Solo pasa el token del enlace vivo de ESTE pre-registro (también 410 si ya cambió el QR).
+    const enlace = await this.enlaces.resolver(sha256(d.token));
+    if (enlace?.altaId !== id) throw noVigente();
+
+    const porDireccion = `pre-registro:correo-a:${sha256(para as string)}`;
+    const porPreRegistro = `pre-registro:correo:${id}`;
+    const direccion = await this.limites.limite(porDireccion, CORREOS_DIRECCION.ventana, CORREOS_DIRECCION.max, true);
+    if (!direccion.permitido) {
+      throw new ErrorApi(429, 'CORREO_DIRECCION_LIMITE', 'A ese correo ya se intentó mandar varias veces hoy. Usa el QR u otro correo.', { detalles: { reintentarEn: direccion.reintentarEn } });
+    }
+    const lugar = await this.limites.limite(porPreRegistro, CORREOS_PRE_REGISTRO.ventana, CORREOS_PRE_REGISTRO.max, true);
+    if (!lugar.permitido) {
+      await this.limites.liberarLimite(porDireccion);
+      throw new ErrorApi(429, 'CORREOS_AGOTADOS', 'Ya se mandó este enlace las veces permitidas. La persona puede usar el QR.', { detalles: { reintentarEn: lugar.reintentarEn } });
+    }
+
+    const r = await enviar(correoDePreRegistro({ para: para as string, privada: privada.nombre, zona: privada.zonaHoraria, origen: this.config.appOrigen, token: d.token, venceEn: a.expiraEn }));
+    if (!r.ok) {
+      await this.limites.liberarLimite(porPreRegistro);
+      // Una falla nuestra no debe dejar bloqueada la dirección.
+      if (r.noSalio) await this.limites.liberarLimite(porDireccion);
+      this.log.warn(`No se mandó el correo de un pre-registro: ${r.motivo}`);
+      throw new ErrorApi(502, 'CORREO_NO_ENVIADO', 'No se pudo mandar el correo. Intenta otra vez o usa el QR, que sigue sirviendo.');
+    }
+    // El correo ya salió: responder un error haría que se mande otra vez.
+    try {
+      await this.tramo(s, () => this.anotar(a, 'enviar_correo_pre_registro'));
+    } catch (e) {
+      this.log.error(`El correo de un pre-registro salió pero no quedó en la bitácora (alta ${id}): ${(e as { code?: string }).code ?? 'ERROR'}`);
+    }
+    return { enviadoEn: new Date().toISOString(), restantes: await this.restantes(porPreRegistro) };
+  }
+
+  /** Sin anotar nada: cuántos caben todavía en la ventana. */
+  private async restantes(llave: string): Promise<number> {
+    let libres = 0;
+    for (const max of Array.from({ length: CORREOS_PRE_REGISTRO.max }, (_, i) => i + 1)) {
+      if ((await this.limites.limite(llave, CORREOS_PRE_REGISTRO.ventana, max, false)).permitido) libres += 1;
+    }
+    return libres;
   }
 
   // --- retomar ---
