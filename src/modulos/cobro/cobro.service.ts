@@ -1058,10 +1058,13 @@ export class CobroService {
       });
     } catch (e) {
       if (e instanceof QueryFailedError && (e.driverError as { code?: string }).code === '23505') {
+        const { constraint } = e.driverError as { constraint?: string };
         // Spec 040: otra caja cobró el sustituto entre la revisión y este INSERT.
-        if (r.sustituido && (e.driverError as { constraint?: string }).constraint === 'tickets_sustituye_uq') {
+        if (r.sustituido && constraint === 'tickets_sustituye_uq') {
           throw new ErrorApi(409, 'TICKET_YA_SUSTITUIDO', `El ticket ${r.sustituido.folio} ya lo sustituyó otro ticket.`);
         }
+        // Un duplicado de otra tabla (lo que escriba un trigger) no se arregla reintentando: es un error interno, con su restricción en el log.
+        if (!constraint?.startsWith('tickets_')) throw e;
         throw new ErrorApi(409, 'SOLICITUD_EN_CURSO', 'Ese ticket ya se está registrando; vuelve a intentar con la misma llave.');
       }
       throw e;

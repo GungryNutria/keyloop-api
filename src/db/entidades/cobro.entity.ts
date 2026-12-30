@@ -38,6 +38,10 @@ export class Ticket extends Operativa {
   @Column({ type: 'boolean', default: false })
   requiereFactura!: boolean;
 
+  /** SCRUM-85, etapa 5: los datos del titular al cobrar. La pone un trigger al insertar; nula, el PDF usa los de hoy. */
+  @Column({ type: 'uuid', nullable: true })
+  titularVersionId!: string | null;
+
   /** SCRUM-85: la versión de los datos fiscales al cobrar: la imprime el ticket. Con factura, siempre; sin ella, solo en un proveedor. */
   @Column({ type: 'uuid', nullable: true })
   datosFiscalesId!: string | null;
