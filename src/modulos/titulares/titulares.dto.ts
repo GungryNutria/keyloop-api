@@ -60,9 +60,10 @@ export class CrearTitularDto {
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => VehiculoNuevoDto) vehiculos?: VehiculoNuevoDto[];
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => TagNuevoDto) tags?: TagNuevoDto[];
   /**
-   * Spec 050: el `altaId` con el que se subieron sus documentos (`/altas-en-espera`). Con el almacén encendido, un residente sin los que pide su
+   * Spec 050: el `altaId` con el que se subieron sus documentos y se firmó (`/altas-en-espera`). Con el almacén encendido, un residente sin los que pide su
    * tenencia es 422 `DOCUMENTOS_REQUERIDOS` (`detalles`: `faltan`, `requeridos` y `vencidos`, lo subido en una ancla vencida) y no se crea nada; al
-   * darlo de alta se le ligan. 409 `ALTA_YA_REGISTRADA` (`detalles.titularId`) si esa ancla ya se usó.
+   * darlo de alta se le ligan. Con `FIRMAS_ALTA_EXIGIR`, el mismo 422 si a un residente, proveedor o escolar le falta firmar: `detalles.firmas[]` =
+   * `{ clase, titulo, version, motivo }` (`SIN_FIRMAR`, `VERSION_NUEVA` o `DATOS_CAMBIARON`: se firmó con otro nombre u otra unidad). 409 `ALTA_YA_REGISTRADA` (`detalles.titularId`) si esa ancla ya se usó.
    */
   @IsOptional() @IsUUID() documentosAlta?: string;
 }

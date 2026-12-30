@@ -174,6 +174,14 @@ class VariablesEntorno {
   @IsIn(['true', 'false'])
   DOCUMENTOS_ALTA_EXIGIR?: 'true' | 'false';
 
+  /**
+   * Spec 050 (F2): `true` exige el aviso y el reglamento firmados a todo residente, proveedor o escolar que se da de alta (R-7). Apagado por omisión
+   * (compatibilidad): no se exigen nunca, tampoco con `documentosAlta`, porque la web de la F1 ya lo manda y todavía no tiene dónde firmar.
+   */
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  FIRMAS_ALTA_EXIGIR?: 'true' | 'false';
+
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
   @Matches(/^\d$/, { message: 'debe ser un número de saltos de 0 a 9' })
@@ -210,6 +218,8 @@ export interface Config {
   documentos: ConfigAlmacenS3 | 'memoria' | null;
   /** Spec 050: exige los documentos del alta aunque no llegue `documentosAlta` (si no, solo cuando llega). */
   documentosAltaExigir: boolean;
+  /** Spec 050 (F2): exige las firmas en el alta. Apagada, lo que se haya firmado se liga igual, pero no se pide. */
+  firmasAltaExigir: boolean;
 }
 
 export interface ConfigPagosEnLinea {
@@ -340,6 +350,7 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
       ? { endpoint: vars.DOCUMENTOS_S3_ENDPOINT as string, bucket: vars.DOCUMENTOS_S3_BUCKET as string, llaveId: vars.DOCUMENTOS_S3_LLAVE_ID as string, llaveSecreta: vars.DOCUMENTOS_S3_LLAVE_SECRETA as string }
       : vars.DOCUMENTOS_ALMACEN ?? null,
     documentosAltaExigir: vars.DOCUMENTOS_ALTA_EXIGIR === 'true',
+    firmasAltaExigir: vars.FIRMAS_ALTA_EXIGIR === 'true',
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
     pagosEnLinea: {
       modo: pagosModo,
