@@ -135,9 +135,11 @@ function correcciones(c: ReportePeriodoDto['cortes'], mes: boolean): Tramo[][] {
   if (!corregido(c)) return [];
   const eran = ([['los faltantes', c.faltantesAlCerrarCentavos, c.faltantesCentavos], ['los sobrantes', c.sobrantesAlCerrarCentavos, c.sobrantesCentavos]] as const)
     .flatMap(([que, antes, ahora]) => (antes !== null && antes !== ahora ? [`${que} eran ${monto(antes)}`] : []));
-  const titulo = c.cortesCorregidos > 0
-    ? `${c.cortesCorregidos === 1 ? '1 corte corregido' : `${numero(c.cortesCorregidos)} cortes corregidos`}.`
-    : `Cambió por una corrección de un corte anterior a este ${mes ? 'mes' : 'año'}.`;
+  // Las dos si pasaron las dos cosas: el corte anterior al periodo no está en `cortesCorregidos`.
+  const titulo = [
+    ...(c.cortesCorregidos > 0 ? [`${c.cortesCorregidos === 1 ? '1 corte corregido' : `${numero(c.cortesCorregidos)} cortes corregidos`}.`] : []),
+    ...(c.cambioDesdeAntes ? [`Cambió por una corrección de un corte anterior a este ${mes ? 'mes' : 'año'}.`] : []),
+  ].join(' ');
   return [[{ texto: titulo, negrita: true }, ...(eran.length > 0 ? [{ texto: ` Al cerrar, ${eran.join(' y ')}.` }] : [])]];
 }
 
