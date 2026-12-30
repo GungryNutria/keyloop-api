@@ -107,7 +107,7 @@ export class EditarTitularDto {
   @IsOptional() @IsString() nivel?: string | null;
   @IsOptional() @IsString() @MaxLength(200) dependenciaMotivo?: string | null;
   @IsOptional() @IsString() @MaxLength(500) comentarios?: string | null;
-  /** SCRUM-85: 409 `TITULAR_CAMBIO`, sin guardar nada, si un campo que se manda ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. */
+  /** SCRUM-85: 409 `TITULAR_CAMBIO`, sin guardar nada, si un campo que se manda ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. `detalles` puede faltar: si el celular, el tipo o el estado cambiaron justo al guardar, hay que recargar la ficha. */
   @IsOptional() @ValidateNested() @Type(() => TitularVistoDto) visto?: TitularVistoDto;
 }
 
