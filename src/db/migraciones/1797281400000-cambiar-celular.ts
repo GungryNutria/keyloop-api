@@ -129,9 +129,10 @@ const CAMBIAR = `CREATE FUNCTION residente_cambiar_celular(p_titular uuid, p_ant
       IF a IS NOT DISTINCT FROM b THEN RETURN QUERY SELECT 'sin_cuenta', NULL::uuid, NULL::uuid, 0; RETURN; END IF;
       -- Se quita la liga del titular; abajo se vuelve a poner donde le toca.
       DELETE FROM ${T} l WHERE l.titular_id = p_titular;
-      SELECT x.id INTO de_a FROM cuentas_residente x WHERE x.celular = a;
+      -- FOR UPDATE antes de mirar quién más está ligado: un alta a la vez (FOR KEY SHARE) termina primero y se cuenta, o espera y ya no liga.
+      SELECT x.id INTO de_a FROM cuentas_residente x WHERE x.celular = a FOR UPDATE;
       otros := ${otrosLigados('de_a')};
-      SELECT x.id INTO de_b FROM cuentas_residente x WHERE x.celular = b;
+      SELECT x.id INTO de_b FROM cuentas_residente x WHERE x.celular = b FOR UPDATE;
       IF de_b IS NOT NULL AND NOT ${otrosLigados('de_b')} THEN
         SELECT count(*)::integer INTO n FROM sesiones_residente s WHERE s.cuenta_id = de_b;
         PERFORM residente_eliminar_cuenta(de_b);

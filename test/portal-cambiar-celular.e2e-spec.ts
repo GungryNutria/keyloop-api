@@ -211,6 +211,48 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
     }
   });
 
+  it('B7: un alta con el número anterior a la vez que el cambio no queda en la cuenta que se mueve: separada', async () => {
+    const a = await conCuenta();
+    const b = nuevo();
+    const db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+    try {
+      await db.query('BEGIN');
+      const alta = await db.query(
+        `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, celular)
+         SELECT empresa_id, privada_id, 'residente', 'Alta A La Vez 84', 'alta a la vez 84', unidad_id, $1 FROM titulares WHERE id = $2 RETURNING id`,
+        [a.celular, h.ids.titulares.ana],
+      );
+      const pendiente = cambio(a.id, b);
+      await esperarBloqueo(db);
+      await db.query('COMMIT');
+      expect(await pendiente).toBe('separada');
+      expect(await ven(b)).toEqual([a.id]);
+      expect(await ven(a.celular)).toEqual([alta.rows[0].id]);
+    } finally {
+      await db.end();
+    }
+  });
+
+  it('convertir a otro tipo elimina la cuenta que era solo suya y regresarlo no la recupera; compartida, se queda', async () => {
+    const unidadId = (await e.admin.query('SELECT unidad_id FROM titulares WHERE id = $1', [h.ids.titulares.ana])).rows[0].unidad_id as string;
+    const convertir = (id: string, tipo: 'proveedor' | 'residente') => caja.post(`${V}/titulares/${id}/tipo`, { tipo, unidadId, motivo: 'Prueba' });
+    const solo = await conCuenta();
+    const ida = await convertir(solo.id, 'proveedor');
+    expect([ida.status, ida.body.portalCambio, ida.body.portal]).toEqual([200, undefined, undefined]);
+    expect(await cuenta(solo.celular)).toBeUndefined();
+    const vuelta = await convertir(solo.id, 'residente');
+    expect([vuelta.status, vuelta.body.portal]).toEqual([200, { activadoEn: null }]);
+    expect(await siguiente(solo.celular)).toBe('crear');
+
+    const a = await conCuenta();
+    const otro = await e.nuevoResidente(a.celular, 'Comparte Tipo 84');
+    expect((await convertir(a.id, 'proveedor')).status).toBe(200);
+    expect(await ven(a.celular)).toEqual([otro]);
+    expect((await convertir(a.id, 'residente')).status).toBe(200);
+    expect(await ven(a.celular)).toEqual([a.id, otro].sort());
+  });
+
   it.each(['conservar', 'retirar'] as const)('entrar mientras se cambia el número (%s) no deja sesión del anterior ni da 500', async (decision) => {
     const a = await conCuenta();
     await e.admin.query('DELETE FROM sesiones_residente');
