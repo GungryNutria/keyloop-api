@@ -38,7 +38,7 @@ const FOLIO = '11111111-2222-4333-8444-555555555555';
     return { codigo: r.status, salida: `${r.stdout}${r.stderr}` };
   };
   const inventario = async () => Object.fromEntries((await db.query("SELECT numero, estado, motivo_bloqueo AS motivo FROM inventario_tags WHERE privada_id = $1 AND numero IN ('10000001', '10000003', '10000004', '10000950') ORDER BY 1", [e.ids.privadas.norte])).rows.map((f) => [f.numero, [f.estado, f.motivo]]));
-  const facturas = async () => (await db.query('SELECT ticket_id, estado, folio_fiscal, motivo_cancelacion FROM solicitudes_factura ORDER BY creado_en')).rows;
+  const facturas = async () => (await db.query('SELECT ticket_id, estado, folio_fiscal, motivo_cancelacion, datos_fiscales_id FROM solicitudes_factura ORDER BY creado_en')).rows;
 
   it('se niega con un rol que no ve todas las filas, y no cambia nada', async () => {
     await db.query("DELETE FROM inventario_tags WHERE privada_id = $1 AND numero = '10000004'", [e.ids.privadas.norte]);
@@ -68,7 +68,7 @@ const FOLIO = '11111111-2222-4333-8444-555555555555';
     const comoLaApi = await facturas();
     expect(comoLaApi.map((f) => f.estado)).toEqual(['por_cancelar', 'cancelada']);
     // La versión vieja anula el ticket y no toca la factura.
-    for (const f of antes) await db.query('UPDATE solicitudes_factura SET estado = $2, motivo_cancelacion = $3 WHERE ticket_id = $1', [f.ticket_id, f.estado, f.motivo_cancelacion]);
+    for (const f of antes) await db.query('UPDATE solicitudes_factura SET estado = $2, motivo_cancelacion = $3, datos_fiscales_id = $4 WHERE ticket_id = $1', [f.ticket_id, f.estado, f.motivo_cancelacion, f.datos_fiscales_id]);
 
     const r = correr(e.base.urlAdmin);
     expect([r.codigo, r.salida]).toEqual([0, expect.stringContaining('LISTO')]);
