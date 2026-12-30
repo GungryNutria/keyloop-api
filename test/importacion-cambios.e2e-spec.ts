@@ -16,7 +16,10 @@ async function xlsx(hojas: Record<string, Fila[]>): Promise<Buffer> {
   return Buffer.from(await libro.xlsx.writeBuffer());
 }
 
-/** Spec 046: la vista previa dice a qué personas que ya existen les cambiarían los datos. Solo avisa: la importación sigue igual. Datos ficticios. */
+/**
+ * Spec 046: la vista previa dice a qué personas que ya existen les cambiarían los datos. Desde la 047, por el TAG solo se reconoce a la misma persona con el
+ * nombre corregido; si es otra, se mueve el TAG (`importacion-mueve-tag`). Datos ficticios.
+ */
 describe('importar avisa los cambios a personas que ya existen (spec 046)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
@@ -52,15 +55,15 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
      FROM titulares t LEFT JOIN unidades u ON u.id = t.unidad_id LEFT JOIN calles c ON c.id = u.calle_id WHERE t.id = $1`, [e.ids.titulares.ana])).rows[0];
 
   it('una clave desconocida con el TAG de Ana: dice cómo se llamará, con sus datos de antes y después, y confirmar hace justo eso', async () => {
-    const r = await previa([['X-9', 'residente', 'Importada Nueve', '8710000999', ...casa, 'Razón Nueve SA']], [['10000003', 'X-9']]);
+    const r = await previa([['X-9', 'residente', 'Ana Prueba Nueve', '8710000999', ...casa, 'Razón Nueve SA']], [['10000003', 'X-9']]);
     expect(r.errores).toEqual([]);
-    expect(deNombre(r)).toEqual([{ hoja: 'Titulares', fila: 2, columna: 'nombre', motivo: 'El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve.' }]);
+    expect(deNombre(r)).toEqual([{ hoja: 'Titulares', fila: 2, columna: 'nombre', motivo: 'El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Ana Prueba Nueve.' }]);
     const igual = { casa: casaDeAna, correo: null, tenencia: 'propietario' };
     expect(r.titularesQueCambian).toEqual({
-      total: 1, otraPersona: 1,
+      total: 1, otraPersona: 0,
       lista: [{
-        titularId: e.ids.titulares.ana, fila: 2, reconocidoPor: 'tag', tag: '10000003', tagAjeno: null, otraPersona: true, enBaja: false, campos: ['nombre', 'celular', 'razonSocial', 'claveExterna'], otrosDatos: [], conserva: [],
-        antes: { nombre: 'Ana Prueba', celular: '8710000091', razonSocial: null, claveExterna: null, ...igual }, despues: { nombre: 'Importada Nueve', celular: '8710000999', razonSocial: 'Razón Nueve SA', claveExterna: 'X-9', ...igual },
+        titularId: e.ids.titulares.ana, fila: 2, reconocidoPor: 'tag', tag: '10000003', tagAjeno: null, otraPersona: false, enBaja: false, campos: ['nombre', 'celular', 'razonSocial', 'claveExterna'], otrosDatos: [], conserva: [],
+        antes: { nombre: 'Ana Prueba', celular: '8710000091', razonSocial: null, claveExterna: null, ...igual }, despues: { nombre: 'Ana Prueba Nueve', celular: '8710000999', razonSocial: 'Razón Nueve SA', claveExterna: 'X-9', ...igual },
       }],
     });
     // Lo mismo al volver a abrirla, y la vista previa no cambió nada.
@@ -72,9 +75,9 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
 
   it('con otra casa en el archivo la advertencia lo dice, y se ven casa, correo, tenencia y qué otros datos cambian', async () => {
     const r = await previa(
-      [['X-9', 'residente', 'Importada Nueve', '', 'Calle Mudanza', '', '15', 'inquilino', '', 'nueve@ejemplo.test', 'Escuela Nueve', 'docente', 'Alumno Nueve', 'primaria', 'Motivo nueve', 'Comentario nueve', 'si']], [['10000003', 'X-9']], [['Calle Mudanza', 'MUD']],
+      [['X-9', 'residente', 'Ana Prueba Nueve', '', 'Calle Mudanza', '', '15', 'inquilino', '', 'nueve@ejemplo.test', 'Escuela Nueve', 'docente', 'Alumno Nueve', 'primaria', 'Motivo nueve', 'Comentario nueve', 'si']], [['10000003', 'X-9']], [['Calle Mudanza', 'MUD']],
     );
-    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve y a vivir en Calle Mudanza 15.']);
+    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Ana Prueba Nueve y a vivir en Calle Mudanza 15.']);
     const [x] = r.titularesQueCambian.lista;
     expect(x).toMatchObject({
       campos: ['nombre', 'claveExterna', 'casa', 'correo', 'tenencia'], otrosDatos: ['conFactura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependenciaMotivo', 'comentarios'],
@@ -85,7 +88,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     expect((await e.api('admin.demo').post(`${V}/importaciones/${r.id}/confirmar`)).status).toBe(200);
     expect(await ana()).toEqual(x.despues);
     // Ya importado, el mismo archivo no cambia nada; y si solo cambia un «otro dato», la persona sale.
-    const fila: Fila = ['X-9', 'residente', 'Importada Nueve', '', 'Calle Mudanza', '', '15', 'inquilino', '', '', '', '', '', '', '', ''];
+    const fila: Fila = ['X-9', 'residente', 'Ana Prueba Nueve', '', 'Calle Mudanza', '', '15', 'inquilino', '', '', '', '', '', '', '', ''];
     expect((await previa([fila], [['10000003', 'X-9']])).titularesQueCambian.total).toBe(0);
     const y = await previa([[...fila.slice(0, 15), 'Otro comentario']], [['10000003', 'X-9']]);
     expect([y.titularesQueCambian.total, y.titularesQueCambian.lista[0].campos, y.titularesQueCambian.lista[0].otrosDatos]).toEqual([1, [], ['comentarios']]);
@@ -95,7 +98,7 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     const fotoDe = async () => (await db.query('SELECT to_jsonb(t) AS t FROM titulares t WHERE id = $1', [e.ids.titulares.ana])).rows[0].t as Record<string, unknown>;
     const antes = await fotoDe();
     const r = await previa(
-      [['X-9', 'residente', 'Importada Nueve', '8710000999', 'Calle Mudanza', '', '16', 'inquilino', 'Razón SA', 'nueve@ejemplo.test', 'Escuela', 'docente', 'Alumno', 'primaria', 'Motivo', 'Comentario', 'si']], [['10000003', 'X-9']], [['Calle Mudanza', 'MUD']],
+      [['X-9', 'residente', 'Ana Prueba Nueve', '8710000999', 'Calle Mudanza', '', '16', 'inquilino', 'Razón SA', 'nueve@ejemplo.test', 'Escuela', 'docente', 'Alumno', 'primaria', 'Motivo', 'Comentario', 'si']], [['10000003', 'X-9']], [['Calle Mudanza', 'MUD']],
     );
     await e.api('admin.demo').post(`${V}/importaciones/${r.id}/confirmar`);
     const despues = await fotoDe();
@@ -107,8 +110,8 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
 
   it('si tiene datos de facturación, la advertencia dice que los conserva, y se quedan con ella al confirmar', async () => {
     await db.query("INSERT INTO datos_fiscales (empresa_id, privada_id, titular_id, rfc, razon_social, regimen, cp, uso_cfdi, correo) SELECT empresa_id, privada_id, id, 'XAXX010101000', 'Ana Prueba', '612', '27000', 'G03', 'ana@ejemplo.test' FROM titulares WHERE id = $1", [e.ids.titulares.ana]);
-    const r = await previa([['X-9', 'residente', 'Importada Nueve', '', ...casa]], [['10000003', 'X-9']]);
-    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Importada Nueve y conserva los datos de facturación de Ana Prueba.']);
+    const r = await previa([['X-9', 'residente', 'Ana Prueba Nueve', '', ...casa]], [['10000003', 'X-9']]);
+    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba. Al importar, esa persona pasará a llamarse Ana Prueba Nueve y conserva los datos de facturación de Ana Prueba.']);
     expect(r.titularesQueCambian.lista[0].conserva).toEqual(['datosFacturacion']);
     expect(JSON.stringify(r)).not.toMatch(/XAXX010101000|ana@ejemplo/);
     await e.api('admin.demo').post(`${V}/importaciones/${r.id}/confirmar`);
@@ -122,12 +125,12 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
     expect((await previa([['X-9', 'residente', 'Ana Prueba', '', ...casa]], [['10000003', 'X-9']])).titularesQueCambian.lista[0].conserva).toEqual([]);
   });
 
-  it('una clave conocida con otro nombre y un TAG de otra persona: el TAG no se mueve, y se avisa que a la de la clave le cambiará el nombre', async () => {
+  it('una clave conocida con otro nombre y un TAG de otra persona: manda la clave, así que se avisa que le cambiará el nombre, y el TAG pasa a ella (spec 047)', async () => {
     const jose = e.ids.titulares.jose;
     await db.query("UPDATE titulares SET clave_externa = 'J-1', nombre = 'José Muestra' WHERE id = $1", [jose]);
-    const r = await previa([['J-1', 'residente', 'Importada Nueve', '', ...casa]], [['10000003', 'J-1']]);
-    expect(r.errores).toEqual([expect.objectContaining({ hoja: 'Tags', columna: 'numero', motivo: 'El TAG ya pertenece a Ana Prueba.' })]);
-    expect(deNombre(r).map((a) => a.motivo)).toEqual(['La clave J-1 es de José Muestra y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Importada Nueve.']);
+    const r = await previa([['J-1', 'residente', 'Ana Prueba Nueve', '', ...casa]], [['10000003', 'J-1']]);
+    expect([r.errores, r.tagsQueCambianDePersona.lista]).toEqual([[], [expect.objectContaining({ numero: '10000003', loTiene: 'Ana Prueba', pasaA: 'Ana Prueba Nueve', ficha: 'existente' })]]);
+    expect(deNombre(r).map((a) => a.motivo)).toEqual(['La clave J-1 es de José Muestra y el TAG 10000003 es de Ana Prueba. Al importar, José Muestra pasará a llamarse Ana Prueba Nueve.']);
     expect(r.titularesQueCambian).toMatchObject({ total: 1, otraPersona: 1, lista: [{ titularId: jose, reconocidoPor: 'clave', tag: null, tagAjeno: '10000003', otraPersona: true }] });
     // Con su mismo nombre no hay de qué avisar.
     expect(deNombre(await previa([['J-1', 'residente', 'JOSE MUESTRA', '', ...casa]], [['10000003', 'J-1']]))).toEqual([]);
@@ -136,8 +139,8 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
 
   it('si la persona está dada de baja, el aviso lo dice', async () => {
     await db.query("UPDATE titulares SET estado = 'baja' WHERE id = $1", [e.ids.titulares.ana]);
-    const r = await previa([['X-9', 'residente', 'Importada Nueve', '', ...casa]], [['10000003', 'X-9']]);
-    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba, que está dada de baja. Al importar, esa persona pasará a llamarse Importada Nueve.']);
+    const r = await previa([['X-9', 'residente', 'Ana Prueba Nueve', '', ...casa]], [['10000003', 'X-9']]);
+    expect(deNombre(r).map((a) => a.motivo)).toEqual(['El TAG 10000003 es de Ana Prueba, que está dada de baja. Al importar, esa persona pasará a llamarse Ana Prueba Nueve.']);
     expect(r.titularesQueCambian.lista[0].enBaja).toBe(true);
   });
 
@@ -164,13 +167,13 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
 
   it('el teléfono provisional nunca se muestra', async () => {
     await db.query("UPDATE titulares SET celular = '0000000000' WHERE id = $1", [e.ids.titulares.ana]);
-    const r = await previa([['X-9', 'residente', 'Importada Nueve', '', ...casa, '']], [['10000003', 'X-9']]);
+    const r = await previa([['X-9', 'residente', 'Ana Prueba Nueve', '', ...casa, '']], [['10000003', 'X-9']]);
     expect(r.titularesQueCambian.lista[0]).toMatchObject({ antes: { celular: null }, despues: { celular: null }, campos: ['nombre', 'claveExterna'] });
     expect(JSON.stringify(r)).not.toContain('0000000000');
   });
 
   it('una fila con error no se importa: no sale como cambio', async () => {
-    const r = await previa([['X-9', 'residente', 'Importada Nueve', '', 'Calle Que No Existe', '', '1', 'propietario', '']], [['10000003', 'X-9']]);
+    const r = await previa([['X-9', 'residente', 'Ana Prueba Nueve', '', 'Calle Que No Existe', '', '1', 'propietario', '']], [['10000003', 'X-9']]);
     expect([r.conteos.conError > 0, deNombre(r), r.titularesQueCambian.total]).toEqual([true, [], 0]);
   });
 
@@ -185,8 +188,8 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
         [ana, quien, origen === 'firma' ? 'reglamento' : 'ine', estado, `k-046-${++n}`, origen],
       )).rows[0].id as string;
     const conserva = async () => {
-      const r = await previa([['X-9', 'residente', 'Importada Nueve', '', ...casa]], [['10000003', 'X-9']]);
-      return [r.titularesQueCambian.lista[0].conserva, deNombre(r)[0].motivo.split('Importada Nueve')[1]];
+      const r = await previa([['X-9', 'residente', 'Ana Prueba Nueve', '', ...casa]], [['10000003', 'X-9']]);
+      return [r.titularesQueCambian.lista[0].conserva, deNombre(r)[0].motivo.split('Ana Prueba Nueve')[1]];
     };
     await documento('eliminado', 'pdf');
     await documento('pendiente', 'pdf');
@@ -206,6 +209,6 @@ describe('importar avisa los cambios a personas que ya existen (spec 046)', () =
   it('ni el log ni la bitácora llevan nombres ni teléfonos', async () => {
     const bitacora = JSON.stringify((await db.query("SELECT * FROM bitacora WHERE entidad = 'importacion'")).rows);
     expect(bitacora).toContain('vista_previa');
-    for (const x of ['Ana Prueba', 'Importada Nueve', '8710000091', '8710000999']) expect([x, logs.join('\n').includes(x), bitacora.includes(x)]).toEqual([x, false, false]);
+    for (const x of ['Ana Prueba', 'Ana Prueba Nueve', '8710000091', '8710000999']) expect([x, logs.join('\n').includes(x), bitacora.includes(x)]).toEqual([x, false, false]);
   });
 });

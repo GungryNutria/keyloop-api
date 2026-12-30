@@ -24,6 +24,7 @@ describe('frases del historial (REQ-47)', () => {
     [fila('tag', 'soltar_numero', { despues: { numero: '10000001', causa: 'devuelto' } }), 'TAG 10000001: devuelto'],
     [fila('tag', 'soltar_numero', { despues: { numero: '10000001', causa: 'bloqueado', motivoBloqueo: 'danado' } }), 'TAG 10000001: bloqueado (dañado)'],
     [fila('tag', 'soltar_numero', { despues: { numero: '10000001', causa: 'cobro' } }), 'TAG 10000001: se usó otra vez al cobrar de nuevo'],
+    [fila('tag', 'soltar_numero', { despues: { numero: '10000001', causa: 'importacion' } }), 'TAG 10000001: pasó a otra persona al importar'],
     [fila('tag', 'recuperar_numero', { despues: { numero: '10000001' } }), 'TAG 10000001: no estaba devuelto, se corrigió'],
     [fila('ticket', 'crear', { entidadId: 'k1', despues: { sustituyeA: { folio: 40240, saldoAplicadoCentavos: 0 } } }), 'Ticket 40249 emitido, sustituye al ticket 40240'],
     [fila('ticket', 'crear', { entidadId: 'k1', despues: { sustituyeA: { folio: 40240, saldoAplicadoCentavos: 30000, sobrante: { montoCentavos: 20000, metodo: 'transferencia' } } } }), 'Ticket 40249 emitido, sustituye al ticket 40240 y usa $300.00 de él; se devolvieron $200.00 por transferencia'],

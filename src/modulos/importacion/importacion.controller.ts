@@ -49,7 +49,10 @@ export class ImportacionController {
     return this.importacion.ver(id);
   }
 
-  /** Guarda todo en una transacción (por lotes de 1,000): si algo falla, no queda nada. */
+  /**
+   * Guarda todo en una transacción (por lotes de 1,000): si algo falla, no queda nada. 409 `IMPORTACION_RESUELTA` o `VISTA_PREVIA_ANTERIOR` (spec 047: se hizo antes
+   * de que importar moviera solo el TAG y trae filas de otra persona; hay que volver a subir el archivo).
+   */
   @Post(':id/confirmar')
   @HttpCode(200)
   @ApiOkResponse({ type: ConfirmadaDto })

@@ -198,10 +198,11 @@ const agrupar = (tags: TagCubierto[]): Map<string, (string | null)[]> => {
 /**
  * Arranque de las casas (P-13 al activar el cobro por casa, P-14 al importar): cada casa con TAGs cubiertos toma el pagado más
  * reciente de ellos y se espeja. Con `conservarCobradas`, una casa que ya tiene una cuota vigente cobrada en Keyloop conserva
- * su pagado (Keyloop manda, como P-OPC-7 en los TAGs). Quien llama ya bloqueó las casas (`bloquearUnidades`); aquí se
+ * su pagado (Keyloop manda, como P-OPC-7 en los TAGs). `noBajan` (spec 047): las casas que pierden un TAG en esta importación; su pagado puede subir,
+ * nunca bajar, porque quizá lo traía ese TAG. Quien llama ya bloqueó las casas (`bloquearUnidades`); aquí se
  * bloquean sus TAGs cubiertos por id.
  */
-export async function inicializarCasas(m: EntityManager, privadaId: string, unidadIds: string[], usuarioId: string | null, conservarCobradas: boolean): Promise<{ casas: number; casasDisparejas: number }> {
+export async function inicializarCasas(m: EntityManager, privadaId: string, unidadIds: string[], usuarioId: string | null, conservarCobradas: boolean, noBajan: ReadonlySet<string> = new Set()): Promise<{ casas: number; casasDisparejas: number }> {
   if (unidadIds.length === 0) return { casas: 0, casasDisparejas: 0 };
   const cubiertos = await tagsCubiertos(m, privadaId, unidadIds, true);
   const porCasa = agrupar(cubiertos);
@@ -229,9 +230,10 @@ export async function inicializarCasas(m: EntityManager, privadaId: string, unid
   if (ids.length > 0) {
     await m.query(
       `UPDATE unidades u SET pagado_hasta = x.p, reanudada_periodo = x.r, actualizado_en = now(), actualizado_por = $3
-       FROM unnest($1::uuid[], $2::date[], $5::date[]) AS x(id, p, r)
+       FROM (SELECT v.id, CASE WHEN n.no_baja THEN GREATEST(n.p, v.pagado_hasta) ELSE n.p END AS p, CASE WHEN n.no_baja THEN GREATEST(n.r, v.reanudada_periodo) ELSE n.r END AS r
+             FROM unnest($1::uuid[], $2::date[], $5::date[], $6::boolean[]) AS n(id, p, r, no_baja) JOIN unidades v ON v.id = n.id) x
        WHERE u.id = x.id AND u.privada_id = $4 AND (u.pagado_hasta IS DISTINCT FROM x.p OR u.reanudada_periodo IS DISTINCT FROM x.r)`,
-      [ids, pagados, usuarioId, privadaId, reanudadas],
+      [ids, pagados, usuarioId, privadaId, reanudadas, ids.map((id) => noBajan.has(id))],
     );
   }
   await espejarCasa(m, privadaId, unidadIds, usuarioId);

@@ -74,8 +74,8 @@ export interface PosibleOtraPersona {
 }
 
 /**
- * La advertencia de una fila que parece hablar de otra persona, o nulo. Parece otra si el nombre es distinto y los TAGs no respaldan la clave: se le
- * reconoció por el TAG, o su clave es de una persona y su TAG de otra. Con su clave y sus TAGs, un nombre distinto es una corrección.
+ * La advertencia de una fila que le cambia el nombre a alguien sin que sus TAGs respalden la clave, o nulo: se le reconoció por el TAG (spec 047: solo si
+ * parece la misma persona, `esMismoTitular`), o su clave es de una persona y su TAG de otra. Con su clave y sus TAGs, un nombre distinto es una corrección.
  */
 export function avisoOtraPersona(x: PosibleOtraPersona): string | null {
   if (!esOtroNombre(x.actual, x.nuevo) || (!x.tag && !x.tagAjeno)) return null;
