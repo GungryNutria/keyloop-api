@@ -312,6 +312,10 @@ describe('cargarConfig', () => {
     expect(cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', CORREO_SMTP_PUERTO: '465' }).correo).toMatchObject({ puerto: 465, tlsDirecto: true });
     expect(() => cargarConfig({ ...base, CORREO_MODO: 'smtp' })).toThrow(/CORREO_SMTP_HOST, CORREO_SMTP_PUERTO, CORREO_SMTP_USUARIO, CORREO_SMTP_CLAVE, CORREO_REMITENTE, CORREO_RESPONDER_A: CORREO_MODO=smtp las exige/);
     for (const v of Object.keys(smtp)) expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', [v]: undefined })).toThrow(new RegExp(`${v}: CORREO_MODO=smtp`));
+    for (const v of Object.keys(smtp)) {
+      expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', [v]: '' })).toThrow(new RegExp(`^Configuración inválida: ${v}: CORREO_MODO=smtp las exige$`));
+    }
+    expect(cargarConfig({ ...base, CORREO_MODO: '', ...Object.fromEntries(Object.keys(smtp).map((v) => [v, ''])) }).correo).toBeNull();
     expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'registro' })).toThrow(/CORREO_MODO/);
     expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', CORREO_SMTP_PUERTO: '25' })).toThrow(/CORREO_SMTP_PUERTO/);
     for (const malo of ['avisos@example.com\r\nBcc: otra@example.com', 'a@example.com,b@example.com', 'InnovAccess <avisos@example.com>']) {

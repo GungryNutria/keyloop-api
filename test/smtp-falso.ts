@@ -29,7 +29,11 @@ export interface Comportamiento {
   rechazaDestino?: boolean;
   /** Tras MAIL FROM contesta sin terminar nunca, un renglón cada 50 ms: la conexión nunca queda inactiva. */
   gotea?: boolean;
+  /** No contesta a tiempo en esta etapa: la respuesta sale hasta `TARDA_MUDO_MS` después. `FIN` es la del mensaje ya recibido. */
+  mudo?: 'EHLO' | 'STARTTLS' | 'AUTH' | 'MAIL' | 'RCPT' | 'DATA' | 'FIN';
 }
+
+export const TARDA_MUDO_MS = 900;
 
 export interface SmtpFalso {
   puerto: number;
@@ -70,7 +74,9 @@ function atender(falso: SmtpFalso, contexto: SecureContext, crudo: Socket): void
     escuchar();
   };
 
-  const orden = (linea: string): void => {
+  const orden = (linea: string, tarde = false): void => {
+    const etapa = datos === null ? linea.split(' ')[0].toUpperCase() : linea === '.' ? 'FIN' : null;
+    if (!tarde && etapa === falso.comportamiento.mudo) return void setTimeout(() => orden(linea, true), TARDA_MUDO_MS).unref();
     if (datos !== null) {
       if (linea !== '.') {
         datos += `${linea}\r\n`;

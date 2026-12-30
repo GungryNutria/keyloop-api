@@ -306,7 +306,8 @@ export function cargarConfig(
   aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE,
   terminosPortal: TerminosCondiciones = TERMINOS_VIGENTES,
 ): Config {
-  const vars = plainToInstance(VariablesEntorno, env);
+  // Una `CORREO_*` vacía es una que falta, no un valor mal escrito.
+  const vars = plainToInstance(VariablesEntorno, Object.fromEntries(Object.entries(env).filter(([nombre, valor]) => !(nombre.startsWith('CORREO_') && valor === ''))));
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
   const habilitado = vars.RESIDENTES_HABILITADO === 'true';
   // AC-R9: el código en el log y las rutas de residente son del PoC; producción no arranca si se configuran así.

@@ -180,7 +180,7 @@ Solo con las cuatro `DOCUMENTOS_S3_*`. En Coolify, recurso de la API → **Sched
 
 Apagado hasta que exista el buzón y el Chief autorice encenderlo. La caja escribe el correo en la pantalla del QR y la API manda ese mismo enlace (`POST /api/v1/pre-registros/:id/correo`); el QR sigue sirviendo. Si el envío falla responde 502 y se usa el QR. No hay reintento automático ni cola.
 
-- Topes: 3 envíos por pre-registro, 30 intentos por usuario de caja en una hora y 5 a una misma dirección en 24 horas. Si falla al conectar, cifrar o autenticarse, el intento no le cuenta a la dirección.
+- Topes: 3 envíos por pre-registro, 30 intentos por usuario de caja en una hora y 5 a una misma dirección en 24 horas. Si el mensaje no llegó a transmitirse (falla o silencio al conectar, cifrar, autenticarse o antes de que el servidor acepte el contenido), el intento no le cuenta a la dirección; un rechazo expreso del destinatario sí cuenta, igual que un corte con el mensaje ya transmitido.
 - Un 502 no asegura que el correo no llegó: el servidor pudo aceptarlo sin que llegara la respuesta. Volver a mandar puede duplicarlo.
 - Una variable `CORREO_*` definida pero vacía impide arrancar, aunque el modo sea `apagado`: quítala en vez de dejarla en blanco.
 - TLS 1.2 o más con certificado válido; 15 segundos como máximo por envío.
