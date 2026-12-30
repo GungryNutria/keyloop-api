@@ -271,3 +271,58 @@ export function columnasDiarias(doc: Doc, x: number, y: number, ancho: number, a
   doc.moveTo(x + o.izq, base).lineTo(x + ancho, base).lineWidth(0.75).strokeColor(GRIS).stroke();
   doc.restore();
 }
+
+/** Una columna de `columnasApiladas`; `apagada`: sin datos (no ha llegado o es de antes de que la privada empezara). */
+export interface ColumnaApilada {
+  etiqueta: string;
+  apagada: boolean;
+  conFondo: boolean;
+  segmentos: readonly { metodo: Metodo; centavos: number }[];
+}
+
+/** Paso del eje: el menor de 1, 2, 2.5 o 5 × 10ⁿ con 4 divisiones o menos; nunca menos de $100, para que el eje vaya en pesos enteros. */
+function pasoDelEje(maximo: number): number {
+  const base = 10 ** Math.max(4, Math.floor(Math.log10(maximo / 4)));
+  return ([1, 2, 2.5, 5].find((k) => maximo / (k * base) <= 4) ?? 10) * base;
+}
+
+/** Columnas apiladas por forma de pago con eje de montos y sin cifras encima (spec 054, Mes). Pide al menos un cobro. */
+export function columnasApiladas(doc: Doc, x: number, y: number, ancho: number, alto: number, columnas: readonly ColumnaApilada[]): void {
+  const maximo = Math.max(...columnas.map((c) => c.segmentos.reduce((s, q) => s + q.centavos, 0)));
+  const eje = pasoDelEje(maximo);
+  const tope = Math.ceil(maximo / eje) * eje;
+  const rotulo = (c: number) => `$${(c / 100).toLocaleString('en-US')}`;
+  const arriba = y + TAM_DIA;
+  const base = y + alto - 14;
+  const altura = (c: number) => ((base - arriba) * c) / tope;
+  doc.save();
+  doc.font('Helvetica').fontSize(TAM_DIA);
+  const x0 = x + doc.widthOfString(rotulo(tope)) + 12;
+  const paso = (x + ancho - x0) / columnas.length;
+  const barra = paso * 0.66;
+  columnas.forEach((c, i) => {
+    if (c.conFondo) doc.rect(x0 + paso * i, arriba, paso, base - arriba).fill('#F3F5F8');
+  });
+  for (let c = eje; c <= tope; c += eje) {
+    const yc = base - altura(c);
+    doc.moveTo(x0, yc).lineTo(x + ancho, yc).lineWidth(0.5).strokeColor('#CBD3DE').stroke();
+    doc.font('Helvetica').fontSize(TAM_DIA);
+    textoBase(doc, rotulo(c), x0 - 5 - doc.widthOfString(rotulo(c)), yc + 3, { tam: TAM_DIA, color: GRIS, ancla: 'inicio' });
+  }
+  columnas.forEach((c, i) => {
+    const cx = x0 + paso * (i + 0.5);
+    textoBase(doc, c.etiqueta, cx, base + 10, { tam: TAM_DIA, color: c.apagada ? GRIS : TINTA });
+    let yb = base;
+    for (const s of c.segmentos.filter((q) => q.centavos > 0)) {
+      const h = altura(s.centavos);
+      yb -= h;
+      const [bx, by] = [cx - barra / 2, yb];
+      const rect = () => doc.rect(bx, by, barra, h);
+      rect().fill(COLOR_METODO[s.metodo]);
+      if (s.metodo === 'transferencia') rayar(doc, rect, bx, by, barra, h);
+      rect().lineWidth(0.6).strokeColor('#FFFFFF').stroke();
+    }
+  });
+  doc.moveTo(x0, base).lineTo(x + ancho, base).lineWidth(0.75).strokeColor(GRIS).stroke();
+  doc.restore();
+}
