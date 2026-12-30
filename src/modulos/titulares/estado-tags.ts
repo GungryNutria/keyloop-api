@@ -109,3 +109,37 @@ export function vistaTag(
     ...(cubiertoPorCasa === undefined ? {} : { cubiertoPorCasa }),
   };
 }
+
+/** Los conteos de los TAGs de un titular que enseñan la búsqueda (REQ-36) y la lista de Caja (spec 056). */
+export interface ResumenDeTags {
+  /** Sin los cancelados. */
+  total: number;
+  activos: number;
+  /** Activos en SUSPENDER (cualquier corte: la etiqueta "Moroso" de la web), sin contar los suspendidos (spec 019). */
+  enSuspender: number;
+  /** De `enSuspender`, los de 2 cortes o más (`suspension` MOROSO; spec 017, D-3). */
+  morosos: number;
+  /** Activos con suspensión vigente (spec 019). */
+  suspendidos: number;
+  /** Activos que nunca han pagado (SIN_PAGO), sin contar los suspendidos. */
+  sinPago: number;
+  accesoPadresSuspendido: boolean;
+}
+
+/** `propios`: los TAGs del titular. La regla en SQL, para filtrar y ordenar antes del límite, es `sqlEstadoTag` (cambian juntas). */
+export function resumenDeTags(propios: readonly Tag[], titular: Titular | undefined, c: ContextoEstado): ResumenDeTags {
+  const vivos = propios.filter((x) => x.estadoAdmin !== 'cancelado');
+  const activos = vivos.filter((x) => x.estadoAdmin === 'activo');
+  const estados = activos
+    .filter((x) => !suspendidoVigente(x.suspendidoDesde, c.hoy, c.diaInicio))
+    .map((x) => estadoConReanudado({ pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, reanudado: x.reanudadoPeriodo }, c));
+  return {
+    total: vivos.length,
+    activos: activos.length,
+    enSuspender: estados.filter((e) => e.estado === 'SUSPENDER').length,
+    morosos: estados.filter((e) => e.suspension === 'MOROSO').length,
+    suspendidos: activos.length - estados.length,
+    sinPago: estados.filter((e) => e.estado === 'SIN_PAGO').length,
+    accesoPadresSuspendido: titular !== undefined && activos.some((x) => accesoPadresSuspendido(x, titular, c)),
+  };
+}
