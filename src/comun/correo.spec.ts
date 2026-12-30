@@ -1,4 +1,4 @@
-import { type SmtpFalso, smtpFalso } from '../../test/smtp-falso';
+import { type SmtpFalso, smtpFalso, TARDA_MUDO_MS } from '../../test/smtp-falso';
 import { type ConfigCorreo, type Correo, enviarCorreo } from './correo';
 
 /** El cliente de correo contra un SMTP falso local (spec 051, E4). Todo es inventado. */
@@ -73,9 +73,22 @@ describe('enviarCorreo', () => {
     expect(s.mensajes).toHaveLength(1);
   });
 
-  it('cortado por el plazo, aun antes de autenticarse, no se da por no enviado', async () => {
-    s.comportamiento = { goteaSaludo: true };
-    expect(await enviar({}, { plazoMs: 500 })).toEqual({ ok: false, motivo: 'EABORT', noSalio: false });
+  it.each(['EHLO', 'STARTTLS', 'AUTH', 'MAIL', 'RCPT', 'DATA'] as const)('mudo en %s: corta, es seguro que no salió, cierra la conexión y no sale tarde', async (mudo) => {
+    s.comportamiento = { mudo };
+    expect(await enviar({}, { plazoMs: 400 })).toEqual({ ok: false, motivo: 'EABORT', noSalio: true });
+    // Pasa el momento en que el servidor por fin contesta.
+    await new Promise((r) => setTimeout(r, TARDA_MUDO_MS));
+    for (let i = 0; i < 100 && s.abiertas() > 0; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(s.abiertas()).toBe(0);
+    expect(s.mensajes).toEqual([]);
+  }, 20_000);
+
+  it('cortado con el mensaje ya transmitido, no se da por no enviado', async () => {
+    s.comportamiento = { mudo: 'FIN' };
+    expect(await enviar({}, { plazoMs: 400 })).toEqual({ ok: false, motivo: 'EABORT', noSalio: false });
+    // El mensaje sí llegó: el servidor lo anota cuando por fin contesta.
+    await new Promise((r) => setTimeout(r, TARDA_MUDO_MS));
+    expect(s.mensajes).toHaveLength(1);
   }, 20_000);
 
   it('el motivo de un rechazo no lleva la dirección', async () => {

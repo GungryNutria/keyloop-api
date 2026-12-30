@@ -23,7 +23,7 @@ export interface Correo {
   html: string;
 }
 
-/** `noSalio`: es seguro que el mensaje no se entregó (falló al conectar, cifrar o autenticar). En duda, falso. */
+/** `noSalio`: es seguro que el mensaje no se entregó y no fue por un rechazo del sobre (no llegó a transmitirse). En duda, falso. */
 export type ResultadoCorreo = { ok: true } | { ok: false; motivo: string; noSalio: boolean };
 
 /** Nulo si el envío está apagado. */
@@ -53,11 +53,19 @@ export async function enviarCorreo(c: ConfigCorreo, m: Correo, { ca, plazoMs = P
       socketTimeout: plazoMs,
       dnsTimeout: CONEXION_CORREO_MS,
     });
-    // nodemailer solo lee el mensaje ya conectado, cifrado y autenticado: desde ahí no se puede asegurar que no salió.
+    // nodemailer solo conecta el mensaje a la red cuando el servidor acepta recibirlo (354 a DATA): desde ahí no se puede asegurar que no salió.
+    // Antes de eso, al cortar cierra la conexión y ya no escribe nada en ella, así que el mensaje tampoco puede salir tarde.
     transporte.use('stream', (correo, sigue) => {
-      correo.message.transform(() => {
-        entregando = true;
-        return new PassThrough();
+      correo.message.processFunc((entrada) => {
+        const salida = new PassThrough();
+        const conectar = salida.pipe.bind(salida);
+        salida.pipe = (destino, opciones) => {
+          entregando = true;
+          return conectar(destino, opciones);
+        };
+        entrada.on('error', (e) => salida.destroy(e));
+        entrada.pipe(salida);
+        return salida;
       });
       sigue();
     });
@@ -75,8 +83,8 @@ export async function enviarCorreo(c: ConfigCorreo, m: Correo, { ca, plazoMs = P
     return { ok: true };
   } catch (e) {
     const motivo = motivoDe(e);
-    // Cortado por el plazo no se sabe dónde iba.
-    return { ok: false, motivo, noSalio: !entregando && !motivo.startsWith('EABORT') };
+    // Un rechazo expreso del sobre (p. ej. 550 al destinatario) no es una falla nuestra: el intento sí cuenta.
+    return { ok: false, motivo, noSalio: !entregando && !motivo.startsWith('EENVELOPE (') };
   }
 }
 
