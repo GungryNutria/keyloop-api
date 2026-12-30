@@ -7,7 +7,7 @@ prueba: si la privada ya cobró de verdad, no lo uses. Se corre a mano con `psql
 
 | | Tablas |
 |---|---|
-| Borra | `titulares`, `enlaces_firma`, `enlaces_pre_registro`, `altas_en_espera`, `unidades`, `vehiculos`, `tags`, `inventario_tags`, `inventario_bloques`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `cierres_correcciones`, `cajas_iniciales`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios`, `avisos_equipo`, `avisos_equipo_vistos` |
+| Borra | `titulares`, `enlaces_firma`, `enlaces_pre_registro`, `altas_en_espera`, `unidades`, `vehiculos`, `tags`, `inventario_tags`, `inventario_bloques`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `cierres_correcciones`, `cajas_iniciales`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `consentimientos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios`, `avisos_equipo`, `avisos_equipo_vistos` |
 | Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `calles`, `series_folio`, `bitacora` |
 | Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, `documentos_titular` (sus archivos están en el almacén), `firmas_impresiones`, `firmas_titular`, tickets en línea, `cuentas_residente` ligadas a la privada |
 | No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `documentos_borrado_latido`, `frases_dia`, `migrations`, `typeorm_metadata` |
@@ -25,7 +25,7 @@ lo que se borra tiene `CASCADE` o `SET NULL`.
   Si alguna carga ya se subió al panel, descárgala antes, y después reemplaza la lista completa del panel en lugar de agregarle la nueva.
 - **Inventario de TAGs:** se borra completo, también los bloques. La caja no vende TAGs nuevos ni repone hasta registrarlos otra vez, después de importar:
   limpiar, importar, registrar bloques, vender. Un bloque registrado antes de limpiar se pierde.
-- **WhatsApp:** se borra el consentimiento de cada titular (la decisión queda en la bitácora) y hay que volver a pedirlo.
+- **WhatsApp:** se borra el consentimiento de cada titular con su historial (las decisiones quedan en la bitácora) y hay que volver a pedirlo.
 - **Calles:** las que creó la importación vieja se quedan; las que sobren se dan de baja desde el panel.
 
 ## Pasos
@@ -164,11 +164,12 @@ set -euo pipefail
 TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cajas_iniciales cierres_caja cierres_correcciones turnos tickets tags
   inventario_bloques inventario_tags
   ticket_renglones panel_personas cargas_panel carga_panel_tags proyecciones_historial historial_pagos_importado solicitudes_factura
-  solicitudes reembolsos devoluciones_ticket avisos_whatsapp recordatorios_corridas recordatorios_envios
+  solicitudes reembolsos devoluciones_ticket consentimientos_whatsapp avisos_whatsapp recordatorios_corridas recordatorios_envios
   avisos_equipo avisos_equipo_vistos"
 {
   echo 'BEGIN;'
   for t in $TABLAS; do
+    # `consentimientos_whatsapp` va antes que `avisos_whatsapp`: así su trigger no repite la última decisión.
     # Sin las columnas generadas: Postgres las calcula y no deja escribirlas.
     c=$(psql -X -At -d keyloop_respaldo -c "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'public.$t'::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''")
     echo "COPY public.$t ($c) FROM stdin;"

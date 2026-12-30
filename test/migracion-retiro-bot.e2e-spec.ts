@@ -8,6 +8,7 @@ import { PagosAlertas1797277300000 } from '../src/db/migraciones/1797277300000-p
 import { DevolucionesEnLinea1797277400000 } from '../src/db/migraciones/1797277400000-devoluciones-en-linea';
 import { PagosSpei1797277600000 } from '../src/db/migraciones/1797277600000-pagos-spei';
 import { DevolucionManual1797277800000 } from '../src/db/migraciones/1797277800000-devolucion-manual';
+import { ConsentimientosWhatsapp1797281600000 } from '../src/db/migraciones/1797281600000-consentimientos-whatsapp';
 import { comoAcceso } from '../src/db/sql-residente';
 import { baseAislada, idsF1 } from './arnes';
 
@@ -84,6 +85,8 @@ describe('migración retiro del bot (spec 022 cancelada)', () => {
     // T-4: su trigger usa `tickets.autor_sistema` y sus alertas apuntan a `pagos_en_linea`: se revierte antes que todas.
     // T-0 019: las devoluciones a la tarjeta apuntan a `pagos_en_linea` y usan `app_es_pasarela()`: antes todavía.
     // Spec 025: SPEI vive en `pagos_en_linea` y `tickets`: antes que todas; la devolución manual (T-3) usa su `medio`: antes todavía.
+    // SCRUM-85: su trigger sobre `avisos_whatsapp` no admite el origen `whatsapp` del bot.
+    await enTransaccion(() => new ConsentimientosWhatsapp1797281600000().down(qr()));
     await enTransaccion(() => new DevolucionManual1797277800000().down(qr()));
     await enTransaccion(() => new PagosSpei1797277600000().down(qr()));
     await enTransaccion(() => new DevolucionesEnLinea1797277400000().down(qr()));
