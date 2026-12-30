@@ -446,6 +446,71 @@ describe('pre-registros en la caja (spec 051)', () => {
     expect(await cuantos('firmas_titular WHERE alta_id = ANY($1)', [[registrado.id, vivo.id]])).toBe(4);
   });
 
+  it('AC-20: cancelar le gana a un registro de la misma sesión que ya venía en camino', async () => {
+    const p = await tomado('proveedor', 'Persona En Camino');
+    const traba = new Client({ connectionString: e.base.urlAdmin });
+    await traba.connect();
+    try {
+      await traba.query('BEGIN');
+      await traba.query('LOCK TABLE titulares IN SHARE MODE');
+      const enCamino = Promise.resolve(registrar(p));
+      await esperarBloqueo(db);
+      expect((await e.api('caja.norte').delete(`${P}/${p.id}`)).status).toBe(204);
+      await traba.query('COMMIT');
+      const r = await enCamino;
+      expect([r.status, r.body]).toEqual([409, expect.objectContaining(perdido('SIN_TOMAR'))]);
+    } finally {
+      await traba.end();
+    }
+    expect(await cuantos('titulares WHERE nombre = $1', [p.nombre])).toBe(0);
+    expect(await una('SELECT titular_id, tomado_por, tomado_sesion, tomado_en FROM altas_en_espera WHERE id = $1', [p.id])).toEqual({ titular_id: null, tomado_por: null, tomado_sesion: null, tomado_en: null });
+  });
+
+  it('AC-19: terminar dos veces a la vez, contra cancelar y contra otro QR deja un solo estado y un solo código', async () => {
+    const vivos = async (id: string) => (await db.query('SELECT codigo_huella FROM enlaces_pre_registro WHERE alta_id = $1 AND cancelado_en IS NULL', [id])).rows;
+    /** Las lanza con la ancla retenida, en ese orden, y la suelta cuando todas la esperan. */
+    const juntas = async <T>(id: string, peticiones: (() => PromiseLike<T>)[]): Promise<T[]> => {
+      const traba = new Client({ connectionString: e.base.urlAdmin });
+      await traba.connect();
+      try {
+        await traba.query('BEGIN');
+        await traba.query('SELECT 1 FROM altas_en_espera WHERE id = $1 FOR UPDATE', [id]);
+        const enCamino: Promise<T>[] = [];
+        for (const x of peticiones) {
+          enCamino.push(Promise.resolve(x()));
+          await esperarBloqueo(db, enCamino.length);
+        }
+        await traba.query('COMMIT');
+        return await Promise.all(enCamino);
+      } finally {
+        await traba.end();
+      }
+    };
+    /** El código, o el del error. */
+    const terminar = async (p: Pre) => {
+      const x = await vigente(p.token);
+      return () => registro.terminar(x, p.token).catch((y: { response: { codigo: string } }) => y.response.codigo);
+    };
+    const doble = await llenar('proveedor', 'Persona Doble');
+    const fin = await terminar(doble);
+    const codigos = await juntas(doble.id, [fin, fin, fin]);
+    expect([codigos[0], new Set(codigos).size, (await vivos(doble.id)).length]).toEqual([expect.stringMatching(/^\d{6}$/), 1, 1]);
+    expect(await cuantos("bitacora WHERE accion = 'terminar_pre_registro' AND entidad_id = $1", [doble.id])).toBe(1);
+    for (const primero of ['terminar', 'otra'] as const) {
+      const orden = <T>(t: T, o: T): T[] => (primero === 'terminar' ? [t, o] : [o, t]);
+      const a = await llenar('proveedor', `Contra Cancelar ${primero}`);
+      const r = await juntas<unknown>(a.id, orden(await terminar(a), () => e.api('caja.norte').delete(`${P}/${a.id}`).then((x) => x.status)));
+      const [t, c] = orden(r[0], r[1]);
+      // Gane quien gane, queda cancelado y el código no sirve.
+      expect([c, t, await vivos(a.id), (await una('SELECT datos FROM altas_en_espera WHERE id = $1', [a.id])).datos]).toEqual([204, primero === 'terminar' ? expect.stringMatching(/^\d{6}$/) : 'ENLACE_NO_VIGENTE', [], null]);
+      if (primero === 'terminar') expect((await retomar(t as string)).status).toBe(404);
+      const b = await llenar('proveedor', `Contra QR ${primero}`);
+      const s = await juntas<unknown>(b.id, orden(await terminar(b), () => e.api('caja.norte').post(`${P}/${b.id}/enlace`).then((x) => x.status)));
+      const [t2, q] = orden(s[0], s[1]);
+      expect([t2, q, (await vivos(b.id)).length, (await estado(b.id)).estado]).toEqual(primero === 'terminar' ? [expect.stringMatching(/^\d{6}$/), 409, 1, 'terminado'] : ['ENLACE_NO_VIGENTE', 201, 1, 'sin_abrir']);
+    }
+  });
+
   it('AC-16: el enlace deja de servir si se desactiva a quien lo creó o pierde la privada; con otra contraseña sigue', async () => {
     const { token } = await crear('proveedor');
     const u = e.ids.usuarios['caja.norte'];

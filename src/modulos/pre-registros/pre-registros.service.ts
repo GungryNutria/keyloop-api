@@ -140,7 +140,8 @@ export class PreRegistrosService {
 
   /**
    * Cancelar es vencerlo ya: lo que comprueba la vigencia (subir, firmar, registrar, la purga) lo trata como muerto. Los datos se borran aquí; los archivos
-   * y las firmas, en la siguiente purga. Repetirlo no hace nada.
+   * y las firmas, en la siguiente purga. También se suelta: `now()` es la hora en que empezó cada transacción, así que un registro que ya venía en camino no
+   * lo ve vencido, pero sí que ya no lo tiene. Repetirlo no hace nada.
    */
   async cancelar(id: string): Promise<void> {
     const s = this.contexto.sesion();
@@ -148,7 +149,7 @@ export class PreRegistrosService {
     if (a.titularId) throw YA_REGISTRADA(a.titularId);
     if (!vencida && a.tomadoSesion && a.tomadoSesion !== s.sesionId) throw await this.altas.perdido(a);
     await this.apagarEnlaces(a, s);
-    await this.m.update(AltaEnEspera, { id }, { expiraEn: () => 'LEAST(expira_en, now())', nombre: null, unidadId: null, datos: null, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.m.update(AltaEnEspera, { id }, { expiraEn: () => 'LEAST(expira_en, now())', nombre: null, unidadId: null, datos: null, tomadoPor: null, tomadoSesion: null, tomadoEn: null, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     if (!vencida) await this.anotar(a, 'cancelar_pre_registro');
   }
 
