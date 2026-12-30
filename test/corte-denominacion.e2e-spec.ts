@@ -218,4 +218,36 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     expect([ok.status, ok.body.cierre.diferenciaCentavos, ok.body.cierre.observaciones, ok.body.cierre.saldoAContinuarCentavos]).toEqual([201, -49, null, 105_000]);
     expect((await dia('2026-11-09')).saldoInicial.centavos).toBe(105_000);
   });
+
+  it('spec 054: Mes y Año suman lo mismo que los cortes de cada día, con y sin desglose y con diferencias de centavos', async () => {
+    await ticket('2026-11-09 09:00', 970);
+    const sobran30c = await cerrar('super.norte', { fecha: '2026-11-09', esperadoCentavos: 105_970, contadoCentavos: 106_000, contadoDesglose: [p(1000, 1), p(50, 1), p(10, 1)], retiroBancoCentavos: 0 });
+    expect([sobran30c.status, sobran30c.body.cierre?.diferenciaCentavos, sobran30c.body.cierre?.observaciones]).toEqual([201, 30, null]);
+    const sobran7 = await cerrar('super.norte', {
+      fecha: '2026-11-10', esperadoCentavos: 106_000, contadoCentavos: 106_700, contadoDesglose: [p(1000, 1), p(50, 1), p(10, 1), p(5, 1), p(2, 1)], observaciones: 'Sobraron 7 pesos',
+      retiroBancoCentavos: 100_000, retiroDesglose: [p(1000, 1)], retiroRecibe: 'Persona Prueba',
+    });
+    expect([sobran7.status, sobran7.body.cierre?.saldoAContinuarCentavos]).toEqual([201, 6_700]);
+
+    const reporte = async (ruta: string) => (await e.api('super.norte').get(`${V}/reportes/${ruta}`)).body;
+    const mes = await reporte('mes?mes=2026-11');
+    // Retiros: 200 (sin desglose) + 1,000 + 500 (sin desglose) + 1,000. Faltó 50 + 50 + 10 + 0.49; sobró 0.30 + 7. El 4 quedó sin cerrar.
+    const cortes = { diasCerrados: 8, diasSinCerrar: 1, retiroCentavos: 270_000, faltantesCentavos: 11_049, sobrantesCentavos: 730, diasConCambios: 0, efectoPosteriorCentavos: 0 };
+    expect(mes.cortes).toEqual(cortes);
+    expect((await reporte('anio?anio=2026')).cortes).toMatchObject({ diasCerrados: 8, retiroCentavos: 270_000, faltantesCentavos: 11_049, sobrantesCentavos: 730, diasConCambios: 0 });
+
+    // El oráculo es el reporte de cada día.
+    let [retiro, faltantes, sobrantes, neto] = [0, 0, 0, 0];
+    for (const f of mes.filas as { clave: string; netoCentavos: number }[]) {
+      const d = await reporte(`cierre?fecha=${f.clave}`);
+      expect([f.clave, f.netoCentavos]).toEqual([f.clave, d.resultados.dia.granTotal]);
+      retiro += d.efectivoEnCaja?.retiroBancoCentavos ?? 0;
+      faltantes += Math.max(0, -(d.efectivoEnCaja?.diferenciaCentavos ?? 0));
+      sobrantes += Math.max(0, d.efectivoEnCaja?.diferenciaCentavos ?? 0);
+      neto += f.netoCentavos;
+    }
+    expect([retiro, faltantes, sobrantes]).toEqual([cortes.retiroCentavos, cortes.faltantesCentavos, cortes.sobrantesCentavos]);
+    // Las diferencias y los retiros van aparte: no cambian el neto del mes.
+    expect(mes.resultados.granTotal).toBe(neto);
+  });
 });
