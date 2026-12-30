@@ -270,11 +270,31 @@ describe('importación por domicilio (spec 058, E2)', () => {
     expect(await filas("SELECT o.nombre, c.clave_corta FROM calles c JOIN colonias o ON o.id = c.colonia_id WHERE c.nombre = 'Paseo Doble' ORDER BY 1")).toEqual([{ nombre: 'Las Lomas', clave_corta: 'PD1' }, { nombre: 'Los Pinos', clave_corta: 'PD2' }]);
   });
 
-  it('dos confirmaciones del mismo catálogo y una caja que agrega lo mismo: un solo domicilio de cada uno', async () => {
+  it.each(['las importaciones', 'la caja'])('dos confirmaciones del mismo catálogo y una caja que agrega lo mismo, primero %s: un solo domicilio de cada uno', async (primero) => {
     const [a, b] = [await subir({ Domicilios: [DOM, ...CASAS] }), await subir({ Domicilios: [DOM, ...CASAS] })];
-    const r = await Promise.all([confirmar(a.id), confirmar(b.id), e.api('caja.norte').post(`${V}/unidades`, { colonia: 'Los Pinos', calle: 'Avenida Ficticia', edificio: 'Torre 9', interior: '5' })]);
-    expect(r.slice(0, 2).map((x) => [x.status, x.body.codigo]).sort()).toEqual([[200, undefined], [409, 'IMPORTACION_DESACTUALIZADA']]);
-    expect([201, 409]).toContain(r[2].status);
+    const pedir = {
+      a: () => confirmar(a.id).then((x) => x), b: () => confirmar(b.id).then((x) => x),
+      caja: () => e.api('caja.norte').post(`${V}/unidades`, { colonia: 'Los Pinos', calle: 'Avenida Ficticia', edificio: 'Torre 9', interior: '5' }).then((x) => x),
+    };
+    // Las tres esperan el mismo candado, que Postgres da en orden de llegada: el cruce es de verdad y siempre el mismo.
+    const tx = new Client({ connectionString: e.base.urlAdmin });
+    await tx.connect();
+    await tx.query('BEGIN');
+    await tx.query("SELECT pg_advisory_xact_lock(hashtext('domicilios:' || $1::text))", [e.ids.privadas.norte]);
+    const r: Record<string, ReturnType<typeof pedir.a>> = {};
+    for (const [n, k] of (primero === 'la caja' ? ['caja', 'a', 'b'] as const : ['a', 'b', 'caja'] as const).entries()) {
+      r[k] = pedir[k]();
+      await esperarBloqueo(db, n + 1);
+    }
+    await tx.query('COMMIT');
+    await tx.end();
+    const ver = async (k: string) => { const x = await r[k]; return [x.status, x.body.codigo]; };
+    if (primero === 'la caja') {
+      // La caja se quedó con la clave corta que la vista previa le daba a otra calle: no se guarda nada y hay que volver a subir.
+      expect([await ver('caja'), await ver('a'), await ver('b')]).toEqual([[201, undefined], [409, 'DOMICILIO_CAMBIO'], [409, 'DOMICILIO_CAMBIO']]);
+      expect(await filas('SELECT nombre_norm FROM colonias')).toEqual([{ nombre_norm: 'los pinos' }]);
+      await importar({ Domicilios: [DOM, ...CASAS] });
+    } else expect([await ver('a'), await ver('b'), await ver('caja')]).toEqual([[200, undefined], [409, 'IMPORTACION_DESACTUALIZADA'], [409, 'UNIDAD_DUPLICADA']]);
     const repetidas = await filas(`SELECT c.colonia_id, c.nombre_norm, u.edificio_id, u.interior, count(*) FROM unidades u JOIN calles c ON c.id = u.calle_id WHERE u.estado = 'activa' GROUP BY 1, 2, 3, 4 HAVING count(*) > 1`);
     expect(repetidas).toEqual([]);
     expect(await filas("SELECT nombre_norm, count(*)::int AS n FROM colonias GROUP BY 1 ORDER BY 1")).toEqual([{ nombre_norm: 'las lomas', n: 1 }, { nombre_norm: 'los pinos', n: 1 }]);
