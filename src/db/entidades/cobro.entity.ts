@@ -38,7 +38,15 @@ export class Ticket extends Operativa {
   @Column({ type: 'boolean', default: false })
   requiereFactura!: boolean;
 
-  /** Spec 044: copia al cobrar. Con factura, todos (`DatosFiscalesCompletos`); en el ticket sin factura de un proveedor, solo su RFC y razón social, que se imprimen. */
+  /** SCRUM-85, etapa 5: los datos del titular al cobrar. La pone un trigger al insertar; nula, el PDF usa los de hoy. */
+  @Column({ type: 'uuid', nullable: true })
+  titularVersionId!: string | null;
+
+  /** SCRUM-85: la versión de los datos fiscales al cobrar: la imprime el ticket. Con factura, siempre; sin ella, solo en un proveedor. */
+  @Column({ type: 'uuid', nullable: true })
+  datosFiscalesId!: string | null;
+
+  /** Copia de antes de SCRUM-85. Se sigue escribiendo por si hay que regresar a la API anterior, y solo se lee donde no hay versión (`fiscalesGuardados`). */
   @Column({ type: 'jsonb', nullable: true })
   datosFiscales!: Record<string, unknown> | null;
 
@@ -285,8 +293,13 @@ export class SolicitudFactura extends Operativa {
   @Column('uuid')
   ticketId!: string;
 
-  @Column({ type: 'jsonb' })
-  datosFiscales!: Record<string, unknown>;
+  /** SCRUM-85: la versión con que se atendió. Nula mientras está pendiente: usa la vigente del titular (`versionVigente`). */
+  @Column({ type: 'uuid', nullable: true })
+  datosFiscalesId!: string | null;
+
+  /** Copia de antes de SCRUM-85. Se sigue escribiendo por si hay que regresar a la API anterior, y solo se lee donde no hay versión (`fiscalesGuardados`). */
+  @Column({ type: 'jsonb', nullable: true })
+  datosFiscales!: Record<string, unknown> | null;
 
   @Column(centavos)
   baseCentavos!: number;

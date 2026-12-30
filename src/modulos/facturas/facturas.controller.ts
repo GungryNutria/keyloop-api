@@ -38,11 +38,12 @@ export class FacturasController {
     return new StreamableFile(datos);
   }
 
+  /** 409 `DATOS_FISCALES_CAMBIARON` si los datos no son los que se veían; 422 `DATOS_FISCALES_REQUERIDOS` si el titular no tiene. */
   @Post(':id/hecha')
   @HttpCode(200)
   @ApiOkResponse({ type: FacturaDto })
   hecha(@Param('id', ParseUUIDPipe) id: string, @Body() d: FacturaHechaDto): Promise<FacturaDto> {
-    return this.facturas.hecha(id, d.folioFiscal);
+    return this.facturas.hecha(id, d);
   }
 
   /** No cambia el cobro. */

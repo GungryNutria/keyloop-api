@@ -1,4 +1,4 @@
-import { Column, Entity } from 'typeorm';
+import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 import { bigintNumero, Operativa } from './base';
 
 @Entity('unidades')
@@ -102,6 +102,55 @@ export class Titular extends Operativa {
   /** Importación con la que se creó (REQ-46); nulo en los titulares dados de alta en Keyloop. */
   @Column({ type: 'uuid', nullable: true })
   importacionId!: string | null;
+}
+
+/**
+ * SCRUM-85, etapa 5: los datos de la persona que imprime un ticket. La escribe un trigger de `titulares` al dar de alta o cambiar uno de ellos; solo se
+ * inserta. La vigente es la de `numero` mayor.
+ */
+@Entity('titulares_versiones')
+export class TitularVersion {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column('uuid')
+  empresaId!: string;
+
+  @Column('uuid')
+  privadaId!: string;
+
+  @Column('uuid')
+  titularId!: string;
+
+  @Column('int')
+  numero!: number;
+
+  @Column('text')
+  tipo!: string;
+
+  @Column('text')
+  nombre!: string;
+
+  @Column({ type: 'text', nullable: true })
+  celular!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  razonSocial!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  escuela!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  alumno!: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  unidadId!: string | null;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  creadoEn!: Date;
+
+  @Column({ type: 'uuid', nullable: true })
+  creadoPor!: string | null;
 }
 
 @Entity('vehiculos')
@@ -234,6 +283,10 @@ export class Tag extends Operativa {
   avisadoEstado!: string | null;
 }
 
+/**
+ * SCRUM-85: cada fila es una versión y no cambia (trigger 42501), salvo `activo`: corregir inserta otra y apaga la anterior. Por eso `actualizado_en` no se
+ * mueve al apagarla: dice desde cuándo son esos datos.
+ */
 @Entity('datos_fiscales')
 export class DatosFiscales extends Operativa {
   @Column('uuid')
@@ -245,13 +298,14 @@ export class DatosFiscales extends Operativa {
   @Column('text')
   razonSocial!: string;
 
-  @Column('text')
+  /** Este y los dos siguientes solo son nulos en una versión apagada: la que dejó un ticket sin factura de antes, que no los guardaba. */
+  @Column({ type: 'text', nullable: true })
   regimen!: string;
 
-  @Column('text')
+  @Column({ type: 'text', nullable: true })
   cp!: string;
 
-  @Column('text')
+  @Column({ type: 'text', nullable: true })
   usoCfdi!: string;
 
   @Column({ type: 'text', nullable: true })

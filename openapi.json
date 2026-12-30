@@ -1651,7 +1651,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DatosFiscalesDto"
+                "$ref": "#/components/schemas/GuardarDatosFiscalesDto"
               }
             }
           }
@@ -9787,9 +9787,47 @@
           }
         }
       },
-      "DatosFiscalesDto": {
+      "FiscalesVistosDto": {
         "type": "object",
         "properties": {
+          "rfc": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          },
+          "regimenFiscal": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          },
+          "codigoPostal": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          },
+          "usoCfdi": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          }
+        }
+      },
+      "GuardarDatosFiscalesDto": {
+        "type": "object",
+        "properties": {
+          "visto": {
+            "$ref": "#/components/schemas/FiscalesVistosDto"
+          },
           "rfc": {
             "type": "string",
             "maxLength": 40
@@ -10937,6 +10975,43 @@
           "avisos"
         ]
       },
+      "DatosFiscalesDto": {
+        "type": "object",
+        "properties": {
+          "rfc": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "razonSocial": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "regimenFiscal": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "codigoPostal": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "usoCfdi": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "correo": {
+            "type": "string",
+            "maxLength": 254
+          }
+        },
+        "required": [
+          "rfc",
+          "razonSocial",
+          "regimenFiscal",
+          "codigoPostal",
+          "usoCfdi",
+          "correo"
+        ]
+      },
       "VehiculoNuevoDto": {
         "type": "object",
         "properties": {
@@ -11729,6 +11804,48 @@
           "totalEsperadoCentavos"
         ]
       },
+      "VersionFiscalDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "rfc": {
+            "type": "string"
+          },
+          "razonSocial": {
+            "type": "string"
+          },
+          "regimenFiscal": {
+            "type": "string"
+          },
+          "codigoPostal": {
+            "type": "string"
+          },
+          "usoCfdi": {
+            "type": "string"
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "actualizadoEn": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "rfc",
+          "razonSocial",
+          "regimenFiscal",
+          "codigoPostal",
+          "usoCfdi",
+          "correo",
+          "actualizadoEn"
+        ]
+      },
       "FacturaTicketDto": {
         "type": "object",
         "properties": {
@@ -11746,7 +11863,16 @@
             ]
           },
           "datosFiscales": {
-            "$ref": "#/components/schemas/DatosFiscalesDto"
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VersionFiscalDto"
+              }
+            ]
+          },
+          "cambiaronDespuesDelCobro": {
+            "type": "boolean"
           },
           "folioFiscal": {
             "type": "string",
@@ -11761,6 +11887,7 @@
           "id",
           "estado",
           "datosFiscales",
+          "cambiaronDespuesDelCobro",
           "folioFiscal",
           "motivo"
         ]
@@ -20844,7 +20971,13 @@
             "$ref": "#/components/schemas/TitularDeFacturaDto"
           },
           "datosFiscales": {
-            "$ref": "#/components/schemas/DatosFiscalesDto"
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VersionFiscalDto"
+              }
+            ]
           },
           "subtotalCentavos": {
             "type": "number"
@@ -20961,6 +21094,13 @@
           "folioFiscal": {
             "type": "string",
             "maxLength": 60
+          },
+          "datosFiscalesId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "usarAnteriores": {
+            "type": "boolean"
           }
         },
         "required": [
