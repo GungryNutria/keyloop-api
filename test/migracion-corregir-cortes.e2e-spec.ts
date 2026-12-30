@@ -2,7 +2,7 @@ import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { CorregirCortes1797281100000 } from '../src/db/migraciones/1797281100000-corregir-cortes';
 import { prepararCorreccion } from './escenarios/correccion';
-import { cerrarViejo } from './escenarios/corte';
+import { cerrarViejo, conCajaInicial } from './escenarios/corte';
 
 /** Spec 057, AC-8: `down`/`up` como el dueño sobre cortes con y sin desglose, con ajuste y con diferencia; ninguna cifra cambia, y `down` se niega si hay correcciones. */
 const V = '/api/v1';
@@ -39,7 +39,7 @@ describe('migración corregir cortes (spec 057)', () => {
     x = await prepararCorreccion();
     owner = new Client({ connectionString: x.e.base.urlOwner });
     await owner.connect();
-    await cerrarViejo(x.e.api('admin.demo'), x.db, { fecha: '2026-12-01', saldoInicialCentavos: 200_000, esperadoCentavos: 200_000, contadoCentavos: 190_000, retiroBancoCentavos: 50_000, observaciones: 'Faltaron 100 pesos' });
+    await cerrarViejo(x.e.api('admin.demo'), x.db, await conCajaInicial(x.db, x.norte, { fecha: '2026-12-01', saldoInicialCentavos: 200_000, esperadoCentavos: 200_000, contadoCentavos: 190_000, retiroBancoCentavos: 50_000, observaciones: 'Faltaron 100 pesos' }));
     await x.ticket('2026-12-02', 30_000);
     const dos = await x.cierra('2026-12-02', 170_000, 50_000);
     expect((await x.ajusta(dos, 5_000)).status).toBe(201);

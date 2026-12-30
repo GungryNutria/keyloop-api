@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import { herramientas, prepararCorreccion } from './escenarios/correccion';
 import { prepararDevoluciones } from './escenarios/devoluciones';
+import { conCajaInicial } from './escenarios/corte';
 
 /**
  * Spec 057, E1: corregir un corte a la vez que otra corrección, un cierre, un ajuste o dinero que entra o sale. `enFila` forma las peticiones detrás
@@ -125,7 +126,7 @@ describe('dinero que entra o sale mientras se corrige o se cierra (spec 057, E1)
     h = herramientas(d.e, d.db);
     deAntes = (await d.cobrar(1_000)).id;
     await d.alLunes(deAntes);
-    const r = await h.cerrar({ fecha: d.lunes, saldoInicialCentavos: 100_000, esperadoCentavos: 200_000, contadoCentavos: 200_000, contadoDesglose: [{ denominacionCentavos: 100_000, cantidad: 1 }, { denominacionCentavos: 20_000, cantidad: 5 }], retiroBancoCentavos: 0 });
+    const r = await h.cerrar(await conCajaInicial(d.db, d.norte, { fecha: d.lunes, saldoInicialCentavos: 100_000, esperadoCentavos: 200_000, contadoCentavos: 200_000, contadoDesglose: [{ denominacionCentavos: 100_000, cantidad: 1 }, { denominacionCentavos: 20_000, cantidad: 5 }], retiroBancoCentavos: 0 }));
     if (r.status !== 201) throw new Error(JSON.stringify(r.body));
     uno = r.body.cierre.id;
   });

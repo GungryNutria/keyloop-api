@@ -10,7 +10,6 @@ export interface CuerpoCierre {
   contadoCentavos: number;
   retiroBancoCentavos: number;
   observaciones?: string;
-  saldoInicialCentavos?: number;
 }
 
 /** Cambia un corte cerrado a mano, sin el trigger que lo congela (spec 057). Los CHECK siguen puestos. Con la conexión de superusuario. */
@@ -62,4 +61,26 @@ export async function cerrarViejo(api: ReturnType<typeof cliente>, db: Client, c
     [r.body.cierre.id, observaciones?.trim() || null, contado, retiro],
   ));
   return api.get(`/api/v1/cierres/dia?fecha=${cuerpo.fecha}`);
+}
+
+/**
+ * SCRUM-82: la privada (sin cortes) empieza `fecha` con `centavos` en la caja, como si se hubiera configurado a primera hora de ese día; reemplaza la
+ * de la semilla (`CAJA_F1`). Con la conexión de superusuario. Las piezas son las que caben: el saldo es exacto aunque no sea múltiplo de 50 centavos.
+ */
+export async function ponerCajaInicial(db: Client, privadaId: string, fecha: string, centavos: number): Promise<void> {
+  const monto = Math.max(0, centavos - (centavos % 50));
+  const desglose = Object.fromEntries(enPiezas(monto).map((p) => [String(p.denominacionCentavos), p.cantidad]));
+  await db.query('DELETE FROM cajas_iniciales WHERE privada_id = $1', [privadaId]);
+  await db.query(
+    `INSERT INTO cajas_iniciales (empresa_id, privada_id, fecha, monto_centavos, desglose, saldo_inicial_centavos, creado_por)
+     SELECT p.empresa_id, p.id, $2, $3, $4, $5, (SELECT id FROM usuarios u WHERE u.empresa_id = p.empresa_id AND u.usuario = 'admin.demo') FROM privadas p WHERE p.id = $1`,
+    [privadaId, fecha, monto, desglose, centavos],
+  );
+}
+
+/** El primer corte de una privada: la caja empieza `cuerpo.fecha` con `saldoInicialCentavos`; el cuerpo que se manda ya no lo lleva. */
+export async function conCajaInicial<T extends { fecha: string; saldoInicialCentavos: number }>(db: Client, privadaId: string, cuerpo: T): Promise<Omit<T, 'saldoInicialCentavos'>> {
+  const { saldoInicialCentavos, ...resto } = cuerpo;
+  await ponerCajaInicial(db, privadaId, cuerpo.fecha, saldoInicialCentavos);
+  return resto;
 }

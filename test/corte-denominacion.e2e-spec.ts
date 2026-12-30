@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
-import { cerrarViejo, sinCongelar } from './escenarios/corte';
+import { cerrarViejo, conCajaInicial, sinCongelar } from './escenarios/corte';
 
 /**
  * Spec 053 (T1): el corte por billetes y monedas. Días de noviembre de 2026 de Demo Norte (America/Mexico_City), con cierres sin desglose (como
@@ -57,7 +57,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
 
   it('T4: sin desglose no se cierra: 422 con un mensaje para la pestaña vieja (sin `campos`, para que lo muestre) y no se guarda nada', async () => {
     // Lo que manda la web de antes de la spec 053, también en el primer cierre.
-    const cuerpo = { fecha: '2026-11-02', saldoInicialCentavos: 50_000, esperadoCentavos: 60_000, contadoCentavos: 60_000, retiroBancoCentavos: 20_000 };
+    const cuerpo = await conCajaInicial(db, norte, { fecha: '2026-11-02', saldoInicialCentavos: 50_000, esperadoCentavos: 60_000, contadoCentavos: 60_000, retiroBancoCentavos: 20_000 });
     for (const extra of [{}, { contadoDesglose: null }, { retiroDesglose: [p(200, 1)], retiroRecibe: 'Persona Prueba' }]) {
       const r = await cerrar('admin.demo', { ...cuerpo, ...extra });
       expect([r.status, r.body]).toEqual([422, REQUERIDO]);
@@ -68,7 +68,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
   });
 
   it('AC-6: un cierre anterior, sin desglose, conserva su fórmula y va sin desglose', async () => {
-    const r = await cerrarViejo(e.api('admin.demo'), db, { fecha: '2026-11-02', saldoInicialCentavos: 50_000, esperadoCentavos: 60_000, contadoCentavos: 55_000, retiroBancoCentavos: 20_000, observaciones: 'Faltaron 50 pesos' });
+    const r = await cerrarViejo(e.api('admin.demo'), db, await conCajaInicial(db, norte, { fecha: '2026-11-02', saldoInicialCentavos: 50_000, esperadoCentavos: 60_000, contadoCentavos: 55_000, retiroBancoCentavos: 20_000, observaciones: 'Faltaron 50 pesos' }));
     expect(r.status).toBe(200);
     // Esperado − retiro (40,000), no contado − retiro (35,000).
     expect(r.body.cierre).toMatchObject({

@@ -12,11 +12,17 @@ import { celularVisible, TELEFONO_PROVISIONAL } from '../core/contacto';
 import { normalizarTexto } from '../core/unidad';
 import { conContexto } from './contexto';
 import {
-  Calle, CicloEscolar, DatosFiscales, Descuento, Empresa, Marbete, MarbeteAsignacion, Privada, SerieFolio, Tag, Tarifa,
+  CajaInicial, Calle, CicloEscolar, DatosFiscales, Descuento, Empresa, Marbete, MarbeteAsignacion, Privada, SerieFolio, Tag, Tarifa,
   Titular, Unidad, Usuario, UsuarioPrivada, Vehiculo,
 } from './entidades';
 
 export const PASSWORD_F1 = 'demo-f1-no-real';
+
+/**
+ * SCRUM-82: las dos privadas empiezan con la caja configurada y dinero de sobra ($100,000); sin eso no se cierra ni sale efectivo. La fecha es anterior a los
+ * movimientos de cualquier escenario.
+ */
+export const CAJA_F1 = { fecha: '2026-01-01', centavos: 10_000_000 } as const;
 
 export interface IdsF1 {
   empresas: { innovaccess: string };
@@ -85,6 +91,11 @@ export async function sembrarF1(ds: DataSource): Promise<IdsF1> {
       asigna('super.norte', p.norte), asigna('caja.norte', p.norte), asigna('caja2.norte', p.norte),
       asigna('caja.sur', p.sur), asigna('caja.ambas', p.norte), asigna('caja.ambas', p.sur),
     ]);
+
+    await m.insert(CajaInicial, [p.norte, p.sur].map((privadaId) => ({
+      empresaId: e.innovaccess, privadaId, creadoPor: usuarios['admin.demo'], fecha: CAJA_F1.fecha,
+      montoCentavos: CAJA_F1.centavos, desglose: { '100000': CAJA_F1.centavos / 100_000 }, saldoInicialCentavos: CAJA_F1.centavos,
+    })));
 
     const calleId = id();
     const unidadA = id();
