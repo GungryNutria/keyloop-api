@@ -201,7 +201,7 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
 
     // D-6: con el ajuste pendiente no se cierra el día siguiente.
     const d6 = (await dia('super.norte', '2026-11-06')).body;
-    expect(d6.ajustePendiente).toEqual({ solicitudId: sol[0].id, cierreId: c5, cierreFecha: '2026-11-05', ajusteCentavos: 1_500 });
+    expect(d6.ajustePendiente).toEqual({ solicitudId: sol[0].id, cierreId: c5, cierreFecha: '2026-11-05', ajusteCentavos: 1_500, movimientoCentavos: 1_500, movimientoDesglose: null });
     const bloqueado = await cerrar('super.norte', { fecha: '2026-11-06', esperadoCentavos: d6.esperadoCentavos, contadoCentavos: d6.esperadoCentavos, retiroBancoCentavos: 0 });
     expect([bloqueado.status, bloqueado.body.codigo]).toEqual([409, 'AJUSTE_PENDIENTE']);
 

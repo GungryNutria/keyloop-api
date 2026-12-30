@@ -292,6 +292,12 @@ export class CierreAjusteSolicitudDto {
   ajusteCentavos!: number;
   /** Spec 053: ese ajuste por billetes y monedas (con signo); solo si el cierre tiene desglose. */
   ajusteDesglose?: PiezasAjusteSolicitudDto[];
+  /** SCRUM-91: lo que metió (+) o quitó (−) esta solicitud: es lo que se muestra. */
+  @ApiProperty({ description: 'Lo que metió (+) o quitó (−) esta solicitud, no el acumulado; 0 si solo cambió unas piezas por otras. Nulo si se pidió antes de guardarse este dato.' })
+  movimientoCentavos!: number | null;
+  /** Las piezas de ese movimiento. */
+  @ApiProperty({ description: 'Las piezas de ese movimiento, con signo. Nulo en los mismos casos y en un cierre sin desglose.' })
+  movimientoDesglose!: PiezasAjusteSolicitudDto[] | null;
 }
 
 export class SolicitudDto {

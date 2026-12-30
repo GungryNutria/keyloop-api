@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
 import { ajustarSaldo, type CifrasCierre } from '../../core/cierre';
 import { exigirEfectivo } from '../../core/correccion-cierre';
-import type { Desglose } from '../../core/denominaciones';
+import { filasDesglose, type Desglose, type FilaDesglose } from '../../core/denominaciones';
 import type { Fecha } from '../../core/meses';
 import { CierreCaja, type Solicitud } from '../../db/entidades';
 import type { BitacoraService } from '../bitacora/bitacora.service';
@@ -19,6 +19,11 @@ export function cifrasDe(c: CierreCaja): CifrasCierre {
     ...(c.correccionDesglose ? { correccion: { centavos: c.correccionCentavos, desglose: c.correccionDesglose } } : {}),
   };
 }
+
+/** El movimiento de una solicitud de ajuste como sale en las respuestas (SCRUM-91); nulo en las de antes. */
+export const movimientoDto = (s: Solicitud | null): { movimientoCentavos: number | null; movimientoDesglose: FilaDesglose[] | null } => ({
+  movimientoCentavos: s?.movimientoCentavos ?? null, movimientoDesglose: s?.movimientoDesglose ? filasDesglose(s.movimientoDesglose) : null,
+});
 
 /**
  * Spec 057: un ajuste que baja el saldo del último corte no saca dinero que ya salió de la caja en los días que siguen (422 `EFECTIVO_INSUFICIENTE`).

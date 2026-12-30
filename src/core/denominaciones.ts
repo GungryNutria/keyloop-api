@@ -43,6 +43,10 @@ export const mismoDesglose = (a: Desglose, b: Desglose): boolean => DENOMINACION
 export const sumarDesgloses = (a: Desglose, b: Desglose): Desglose =>
   Object.fromEntries(DENOMINACIONES.map((x) => [String(x), piezasDe(a, x) + piezasDe(b, x)] as const).filter(([, n]) => n !== 0));
 
+/** a − b por denominación, sin las que quedan en 0. */
+export const restarDesgloses = (a: Desglose, b: Desglose): Desglose =>
+  Object.fromEntries(DENOMINACIONES.map((x) => [String(x), piezasDe(a, x) - piezasDe(b, x)] as const).filter(([, n]) => n !== 0));
+
 /** Lo que queda en la caja por denominación: contado − retiro + ajuste (spec 053, R-4) + corrección (spec 057). */
 export function saldoDesglose(contado: Desglose, retiro: Desglose | null, ajuste: Desglose | null, correccion?: Desglose | null): Desglose {
   const menos = Object.fromEntries(DENOMINACIONES.map((x) => [String(x), 0 - piezasDe(retiro ?? {}, x)]));

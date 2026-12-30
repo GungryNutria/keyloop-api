@@ -13830,6 +13830,19 @@
       "CierreAjusteSolicitudDto": {
         "type": "object",
         "properties": {
+          "movimientoCentavos": {
+            "type": "number",
+            "nullable": true,
+            "description": "Lo que metió (+) o quitó (−) esta solicitud, no el acumulado; 0 si solo cambió unas piezas por otras. Nulo si se pidió antes de guardarse este dato."
+          },
+          "movimientoDesglose": {
+            "nullable": true,
+            "description": "Las piezas de ese movimiento, con signo. Nulo en los mismos casos y en un cierre sin desglose.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteSolicitudDto"
+            }
+          },
           "cierreId": {
             "type": "string"
           },
@@ -13853,6 +13866,8 @@
           }
         },
         "required": [
+          "movimientoCentavos",
+          "movimientoDesglose",
           "cierreId",
           "cierreFecha",
           "saldoCalculadoCentavos",
@@ -16785,29 +16800,6 @@
           "total"
         ]
       },
-      "AjusteAplicadoDto": {
-        "type": "object",
-        "properties": {
-          "motivo": {
-            "type": "string"
-          },
-          "solicitadoPor": {
-            "$ref": "#/components/schemas/PersonaDto"
-          },
-          "autorizoPor": {
-            "$ref": "#/components/schemas/PersonaDto"
-          },
-          "en": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "motivo",
-          "solicitadoPor",
-          "autorizoPor",
-          "en"
-        ]
-      },
       "PiezasAjusteDto": {
         "type": "object",
         "properties": {
@@ -16836,6 +16828,44 @@
         "required": [
           "denominacionCentavos",
           "cantidad"
+        ]
+      },
+      "AjusteAplicadoDto": {
+        "type": "object",
+        "properties": {
+          "movimientoCentavos": {
+            "type": "number",
+            "nullable": true,
+            "description": "Lo que metió (+) o quitó (−) el último ajuste, no el acumulado; 0 si solo cambió unas piezas por otras. Nulo si se hizo antes de guardarse este dato."
+          },
+          "movimientoDesglose": {
+            "nullable": true,
+            "description": "Las piezas de ese movimiento, con signo. Nulo en los mismos casos y en un cierre sin desglose.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "motivo": {
+            "type": "string"
+          },
+          "solicitadoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "movimientoCentavos",
+          "movimientoDesglose",
+          "motivo",
+          "solicitadoPor",
+          "autorizoPor",
+          "en"
         ]
       },
       "CorreccionAplicadaDto": {
@@ -17073,6 +17103,19 @@
           },
           "ajusteDesglose": {
             "description": "El ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "movimientoCentavos": {
+            "type": "number",
+            "nullable": true,
+            "description": "Lo que mete (+) o quita (−) esta solicitud, no el acumulado; 0 si solo cambia unas piezas por otras. Nulo si se pidió antes de guardarse este dato. No viene para el cajero."
+          },
+          "movimientoDesglose": {
+            "nullable": true,
+            "description": "Las piezas de ese movimiento, con signo. Nulo en los mismos casos y en un cierre sin desglose. No viene para el cajero.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PiezasAjusteDto"

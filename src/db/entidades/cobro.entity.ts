@@ -248,6 +248,17 @@ export class Solicitud extends Operativa {
   @Column({ type: 'jsonb', nullable: true })
   ajusteDesglose!: Record<string, number> | null;
 
+  /**
+   * Solo en `cierre_ajuste` (SCRUM-91): lo que metió (+) o quitó (−) esa solicitud, el acumulado nuevo menos el que tenía el corte. Es para mostrarse:
+   * al autorizar se aplica el acumulado. Nulo en las de antes.
+   */
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumero })
+  movimientoCentavos!: number | null;
+
+  /** Las piezas de ese movimiento, con signo; nulo en las de antes y en un cierre sin desglose. */
+  @Column({ type: 'jsonb', nullable: true })
+  movimientoDesglose!: Record<string, number> | null;
+
   /** Solo en `suspension` (spec 019) de una casa: la unidad que se suspende al aprobar (la de un TAG va en `tagId`). */
   @Column({ type: 'uuid', nullable: true })
   unidadId!: string | null;
