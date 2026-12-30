@@ -156,19 +156,45 @@ pg_restore --exit-on-error -d keyloop_respaldo /tmp/antes-limpieza.dump && echo 
 ```
 
 **A. Solo la privada** (lo normal: las demás privadas conservan lo que hayan hecho después). La privada debe estar vacía; si ya se importó algo, repite antes el borrado del paso 5.
-Va en una transacción. No revierte las calles ni la bitácora: lo que la importación nueva haya agregado o cambiado ahí se queda.
+Va en una transacción: con cualquier error no cambia nada.
+
+- **Domicilios:** a cada casa del respaldo le devuelve, por su id, lo pagado y la suspensión (`pagado_hasta`, `suspendida_desde`, `reanudada_periodo`), lo único que
+  la limpieza le quita. **No revierte el catálogo:** las colonias, calles, edificios y casas agregados, renombrados, movidos o dados de baja después del respaldo se quedan
+  como están, y cada titular vuelve a su misma casa, con el domicilio que tenga hoy.
+- **Si una casa del respaldo ya no existe** se detiene con `casas del respaldo que ya no existen` y sus id, sin restaurar nada. El sistema nunca borra casas (solo las
+  da de baja, y esas sí existen): alguien la borró a mano. Averigua qué pasó antes de seguir; la opción B sí la recupera.
+- **No regresan** los enlaces de firma y de pre-registro ni las altas en espera, que son temporales: se vuelven a generar en la caja. La bitácora tampoco se revierte.
 
 ```bash
 : "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
 bash <<'FIN'
 set -euo pipefail
-TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cajas_iniciales cierres_caja cierres_correcciones turnos tickets tags
+TABLAS="importaciones titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cajas_iniciales cierres_caja cierres_correcciones turnos tickets tags
   inventario_bloques inventario_tags
   ticket_renglones panel_personas cargas_panel carga_panel_tags proyecciones_historial historial_pagos_importado solicitudes_factura
   solicitudes reembolsos devoluciones_ticket consentimientos_whatsapp avisos_whatsapp recordatorios_corridas recordatorios_envios
   avisos_equipo avisos_equipo_vistos"
 {
   echo 'BEGIN;'
+  # Las casas no se borraron: solo se les devuelve lo pagado y la suspensión.
+  CASA="id, pagado_hasta, suspendida_desde, reanudada_periodo"
+  echo "CREATE TEMP TABLE casas_respaldo ON COMMIT DROP AS SELECT $CASA FROM public.unidades WITH NO DATA;"
+  echo "COPY casas_respaldo ($CASA) FROM stdin;"
+  psql -X -d keyloop_respaldo -c "COPY (SELECT $CASA FROM public.unidades WHERE privada_id = '$PRIVADA') TO STDOUT"
+  echo '\.'
+  cat <<SQL
+DO \$\$
+DECLARE faltan text;
+BEGIN
+  SELECT string_agg(r.id::text, ', ') INTO faltan FROM casas_respaldo r
+    WHERE NOT EXISTS (SELECT 1 FROM public.unidades u WHERE u.id = r.id AND u.privada_id = '$PRIVADA');
+  IF faltan IS NOT NULL THEN RAISE EXCEPTION 'casas del respaldo que ya no existen: %', faltan; END IF;
+END \$\$;
+UPDATE public.unidades u
+  SET pagado_hasta = r.pagado_hasta, suspendida_desde = r.suspendida_desde, reanudada_periodo = r.reanudada_periodo, actualizado_en = now()
+  FROM casas_respaldo r
+  WHERE u.id = r.id AND (u.pagado_hasta, u.suspendida_desde, u.reanudada_periodo) IS DISTINCT FROM (r.pagado_hasta, r.suspendida_desde, r.reanudada_periodo);
+SQL
   for t in $TABLAS; do
     # `consentimientos_whatsapp` va antes que `avisos_whatsapp`: así su trigger no repite la última decisión.
     # Sin las columnas generadas: Postgres las calcula y no deja escribirlas.
