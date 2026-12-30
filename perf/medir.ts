@@ -1,6 +1,6 @@
 /**
  * Medición de AC-31 y RNF-6 contra una API que ya corre (con el volumen de `scripts/generar-volumen.ts`):
- * 200 búsquedas, 200 fichas y 200 tickets (uno tras otro, como un cajero), 3 cajeros cobrando a la vez, como `super.volumen`
+ * 200 búsquedas, 200 fichas, 300 listas de titulares (spec 056) y 200 tickets (uno tras otro, como un cajero), 3 cajeros cobrando a la vez, como `super.volumen`
  * (spec 012, D-6) el reporte de cierre, su PDF y el corte del día de `FECHA_REPORTE` (por omisión 2026-11-30, con tickets y gastos)
  * y, como `admin.volumen` (spec 014, D-18/AC-14), la proyección de ingresos y su PDF (cada corrida guarda sus 3 filas en el histórico).
  *   BASE=http://localhost:3100 ORIGEN=http://localhost:5173 MUESTRA=perf/muestra.json npx ts-node --transpile-only perf/medir.ts
@@ -49,6 +49,13 @@ async function main(): Promise<void> {
   await medir(20, (i) => get(`/busqueda?q=${encodeURIComponent(consultas(i))}`)); // calentamiento
   filas.push({ nombre: 'búsqueda (RNF-1)', n: 200, ms: await medir(200, (i) => get(`/busqueda?q=${encodeURIComponent(consultas(i + 7))}`)), meta: 500 });
   filas.push({ nombre: 'ficha del titular (RNF-2)', n: 200, ms: await medir(200, (i) => get(`/titulares/${MUESTRA.titulares[(i * 7) % MUESTRA.titulares.length]}`)), meta: 1000 });
+
+  // Spec 056 (AC-3): la lista de Caja sobre 6,000 titulares y 15,000 TAGs. Rota orden, filtros, páginas hondas, el tamaño máximo y la búsqueda.
+  const listas = (i: number): string => [
+    '', '?orden=estado&tamano=50', `?pagina=${1 + (i % 240)}`, '?estado=moroso&orden=unidad&direccion=desc', `?q=${encodeURIComponent(consultas(i))}`, `?q=${encodeURIComponent(nombres[i % nombres.length])}&estado=moroso&tipo=residente`,
+  ][i % 6];
+  await medir(12, (i) => get(`/titulares${listas(i)}`)); // calentamiento
+  filas.push({ nombre: 'lista de titulares (056 AC-3)', n: 300, ms: await medir(300, (i) => get(`/titulares${listas(i)}`)), meta: 500 });
 
   let llave = Date.now();
   // Spec 036: la caja exige `desde` (el mes que toca). Se pide a la vista previa de cada TAG que se va a cobrar ANTES de medir, así que no entra en ningún tiempo.

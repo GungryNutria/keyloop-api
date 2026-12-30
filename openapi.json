@@ -1255,6 +1255,148 @@
         ]
       }
     },
+    "/api/v1/titulares": {
+      "get": {
+        "operationId": "TitularesController_listar_v1",
+        "parameters": [
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "name": "estado",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "moroso",
+                "suspendido"
+              ]
+            }
+          },
+          {
+            "name": "tipo",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "residente",
+                "proveedor",
+                "escolar",
+                "visita_programada",
+                "personal_especial"
+              ]
+            }
+          },
+          {
+            "name": "orden",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nombre",
+                "unidad",
+                "estado"
+              ]
+            }
+          },
+          {
+            "name": "direccion",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "pagina",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 1000000,
+              "type": "number"
+            }
+          },
+          {
+            "name": "tamano",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaTitularesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Titulares"
+        ]
+      },
+      "post": {
+        "operationId": "AltasController_crear_v1",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Opcional, hasta 100 caracteres: la misma llave devuelve la ficha ya creada.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearTitularDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitularFichaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Altas"
+        ]
+      }
+    },
     "/api/v1/titulares/sin-telefono": {
       "get": {
         "operationId": "TitularesController_sinTelefono_v1",
@@ -2591,47 +2733,6 @@
         },
         "tags": [
           "Tickets"
-        ]
-      }
-    },
-    "/api/v1/titulares": {
-      "post": {
-        "operationId": "AltasController_crear_v1",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Opcional, hasta 100 caracteres: la misma llave devuelve la ficha ya creada.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CrearTitularDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TitularFichaDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Altas"
         ]
       }
     },
@@ -8693,6 +8794,109 @@
             "maxLength": 40
           }
         }
+      },
+      "TitularFilaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar",
+              "visita_programada",
+              "personal_especial"
+            ]
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tagsTotal": {
+            "type": "number"
+          },
+          "tagsActivos": {
+            "type": "number"
+          },
+          "tagsMorosos": {
+            "type": "number"
+          },
+          "tagsSuspendidos": {
+            "type": "number"
+          },
+          "accesoPadresSuspendido": {
+            "type": "boolean"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "moroso",
+              "suspendido",
+              "sin_pagos",
+              "al_corriente",
+              "sin_tag"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "tipo",
+          "unidad",
+          "tags",
+          "tagsTotal",
+          "tagsActivos",
+          "tagsMorosos",
+          "tagsSuspendidos",
+          "accesoPadresSuspendido",
+          "estado"
+        ]
+      },
+      "PaginaTitularesDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitularFilaDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "morosos": {
+            "type": "number"
+          },
+          "suspendidos": {
+            "type": "number"
+          },
+          "pagina": {
+            "type": "number"
+          },
+          "tamano": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "morosos",
+          "suspendidos",
+          "pagina",
+          "tamano"
+        ]
       },
       "TitularSinTelefonoDto": {
         "type": "object",
