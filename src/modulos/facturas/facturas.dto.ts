@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min } from 'class-validator';
 import { ESTADOS_FACTURA } from '../../core/datos-fiscales';
-import { DatosFiscalesDto } from '../titulares/titulares.dto';
+import { VersionFiscalDto } from '../titulares/titulares.dto';
 
 export type EstadoFacturaDto = 'pendiente' | 'hecha' | 'rechazada' | 'cancelada' | 'por_cancelar';
 
@@ -20,6 +20,14 @@ export class ConsultaFacturasDto extends FiltroFacturasDto {
 export class FacturaHechaDto {
   /** Con o sin guiones. 400 `VALIDACION` si no son sus 32 letras y números; 409 `FOLIO_FISCAL_REPETIDO` (`detalles.folio`: el ticket que ya lo tiene). */
   @IsString() @MaxLength(60) folioFiscal!: string;
+  /**
+   * SCRUM-85: el `datosFiscales.id` que se veía al hacerla. Si ya dicen otra cosa: 409 `DATOS_FISCALES_CAMBIARON`, sin guardar nada, con
+   * `detalles.anteriores` y `detalles.vigentes` (los dos como `VersionFiscalDto`). 400 `VALIDACION` si no son de ese titular.
+   * Opcional mientras se publica la web que lo manda: sin él se usan los vigentes, sin avisar si cambiaron.
+   */
+  @IsOptional() @IsUUID() datosFiscalesId?: string;
+  /** La segunda confirmación: la factura ya salió ante el SAT con `datosFiscalesId`, aunque después cambiaron. Queda guardada con esos. Sin `datosFiscalesId`, 400. */
+  @IsOptional() @IsBoolean() usarAnteriores?: boolean;
 }
 
 export class RechazarFacturaDto {
@@ -45,14 +53,15 @@ export class PersonaFacturaDto {
   nombre!: string;
 }
 
-/** Una solicitud de factura: los datos y los importes son los del momento del cobro. */
+/** Una solicitud de factura: los importes son los del momento del cobro. */
 export class FacturaDto {
   id!: string;
   estado!: 'pendiente' | 'hecha' | 'rechazada' | 'cancelada' | 'por_cancelar';
   solicitadaEn!: string;
   ticket!: TicketDeFacturaDto;
   titular!: TitularDeFacturaDto;
-  datosFiscales!: DatosFiscalesDto;
+  /** SCRUM-85: pendiente, los vigentes del titular; ya atendida, los que se usaron. Nulo si no hay: faltan datos y no puede marcarse hecha (422). */
+  datosFiscales!: VersionFiscalDto | null;
   subtotalCentavos!: number;
   ivaCentavos!: number;
   totalCentavos!: number;

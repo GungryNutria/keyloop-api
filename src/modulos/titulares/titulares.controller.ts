@@ -4,7 +4,7 @@ import { Permiso } from '../../comun/decoradores';
 import { AltasEnEsperaModule } from '../altas-en-espera/altas-en-espera.controller';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import {
-  AvisosWhatsappDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearVehiculoDto, DatosFiscalesDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  AvisosWhatsappDto, BajaDto, CambiarEstadoTagDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearVehiculoDto, GuardarDatosFiscalesDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   ConsultaHistorialDto, HistorialTagDto, HistorialTitularDto, NotaTitularDto, ReanudarDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto,
 } from './titulares.dto';
 import { HistorialService } from './historial.service';
@@ -74,12 +74,14 @@ export class TitularesController {
 
   /**
    * Spec 044: agrega o corrige los datos de facturación (uno solo por titular). Los tres roles agregan; corregir los que ya están es de supervisor y
-   * administrador (403 `SIN_PERMISO`). 422 `FACTURA_NO_DISPONIBLE` si no es residente ni proveedor; 409 `TITULAR_EN_BAJA`. Los tickets ya cobrados no cambian.
+   * administrador (403 `SIN_PERMISO`). 422 `FACTURA_NO_DISPONIBLE` si no es residente ni proveedor y 409 `TITULAR_EN_BAJA`, salvo que tenga una factura pendiente.
+   * SCRUM-85: corregir crea otra versión, con otro `id`: sus facturas pendientes pasan a usarla; las ya atendidas y los tickets impresos no cambian.
+   * Con `visto`, 409 `TITULAR_CAMBIO` si otra persona los cambió.
    */
   @Put(':id/datos-fiscales')
   @Permiso('fiscales.capturar')
   @ApiOkResponse({ type: TitularFichaDto })
-  datosFiscales(@Param('id', ParseUUIDPipe) id: string, @Body() d: DatosFiscalesDto): Promise<TitularFichaDto> {
+  datosFiscales(@Param('id', ParseUUIDPipe) id: string, @Body() d: GuardarDatosFiscalesDto): Promise<TitularFichaDto> {
     return this.titulares.guardarFiscales(id, d);
   }
 

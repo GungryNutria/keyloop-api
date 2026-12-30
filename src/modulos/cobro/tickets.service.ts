@@ -13,6 +13,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, SolicitudFactura, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { CUENTA, ENTRO, entroDe } from '../cierres/dinero-ticket';
+import { fiscalesGuardados, mismosFiscales, versionVigente, vistaVersion } from '../titulares/fiscales';
 import { vistaTagsCubiertos } from '../unidades/casa';
 import { type DevolucionHecha, devolucionesDe, type Plazo, plazoParaAnular, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
@@ -118,6 +119,9 @@ export class TicketsService {
 
     // Spec 044: el estado de la factura es de la caja; el PDF del residente no lo usa.
     const factura = enPanel && t.requiereFactura ? await this.m.findOneBy(SolicitudFactura, { ticketId: t.id }) : null;
+    const vigente = factura?.estado === 'pendiente' ? await versionVigente(this.m, t.titularId) : null;
+    const fiscales = !factura ? null : factura.estado === 'pendiente' ? vigente && vistaVersion(vigente) : await fiscalesGuardados(this.m, factura);
+    const cambiaronDespuesDelCobro = !!factura && !mismosFiscales(fiscales, await fiscalesGuardados(this.m, t));
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
@@ -162,7 +166,7 @@ export class TicketsService {
       referencia: t.referencia,
       observaciones: t.observaciones,
       requiereFactura: t.requiereFactura,
-      factura: factura && { id: factura.id, estado: factura.estado as FacturaTicketDto['estado'], datosFiscales: factura.datosFiscales as unknown as FacturaTicketDto['datosFiscales'], folioFiscal: factura.folioFiscal, motivo: factura.motivoRechazo },
+      factura: factura && { id: factura.id, estado: factura.estado as FacturaTicketDto['estado'], datosFiscales: fiscales, cambiaronDespuesDelCobro, folioFiscal: factura.folioFiscal, motivo: factura.motivoRechazo },
       anuladoEn: t.anuladoEn?.toISOString() ?? null,
       anuladoMotivo: t.anuladoMotivo,
       anuladoPor: persona(t.anuladoPor),

@@ -33,7 +33,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
   await db.query(`DO $$
     DECLARE
       p uuid := '${privada}'; caja uuid := '${cajero}'; sup uuid := '${supervisor}'; e uuid; tar uuid;
-      calle uuid; uni uuid; imp uuid; tit uuid; veh uuid; mar uuid; tur uuid; tik uuid; tag1 uuid; tag2 uuid; gas uuid; cie uuid; car uuid; sol uuid; cor uuid; blo uuid;
+      calle uuid; uni uuid; imp uuid; tit uuid; veh uuid; mar uuid; tur uuid; tik uuid; tag1 uuid; tag2 uuid; gas uuid; cie uuid; car uuid; sol uuid; cor uuid; blo uuid; fis uuid;
     BEGIN
       SELECT empresa_id INTO e FROM privadas WHERE id = p;
       SELECT id INTO tar FROM tarifas WHERE privada_id = p LIMIT 1;
@@ -46,7 +46,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO enlaces_firma (empresa_id, privada_id, titular_id, creado_por, token_sha256, expira_en) VALUES (e, p, tit, caja, md5(p::text) || md5('x'), now() + interval '30 minutes');
       INSERT INTO altas_en_espera (id, empresa_id, privada_id, creado_por, tipo, nombre, unidad_id, expira_en, titular_id, ligada_en) VALUES (gen_random_uuid(), e, p, caja, 'residente', 'Titular Viejo', uni, now() + interval '24 hours', tit, now());
       INSERT INTO enlaces_pre_registro (empresa_id, privada_id, alta_id, creado_por, token_sha256, expira_en) SELECT e, p, id, caja, md5(p::text) || md5('y'), now() + interval '48 hours' FROM altas_en_espera WHERE titular_id = tit;
-      INSERT INTO datos_fiscales (empresa_id, privada_id, titular_id, rfc, razon_social, regimen, cp, uso_cfdi) VALUES (e, p, tit, 'XAXX010101000', 'Demo', '601', '27000', 'G03');
+      INSERT INTO datos_fiscales (empresa_id, privada_id, titular_id, rfc, razon_social, regimen, cp, uso_cfdi) VALUES (e, p, tit, 'XAXX010101000', 'Demo', '601', '27000', 'G03') RETURNING id INTO fis;
       INSERT INTO marbetes (empresa_id, privada_id, folio, categoria, estado, vehiculo_id) VALUES (e, p, '900', 'escolar', 'asignado', veh) RETURNING id INTO mar;
       INSERT INTO marbete_asignaciones (empresa_id, privada_id, marbete_id, vehiculo_id) VALUES (e, p, mar, veh);
       INSERT INTO turnos (empresa_id, privada_id, cajero_id, cerrado_en) VALUES (e, p, caja, now()) RETURNING id INTO tur;
@@ -58,7 +58,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO inventario_tags (empresa_id, privada_id, numero, estado, origen, bloque_id) VALUES (e, p, '10000777', 'entregado', 'bloque', blo) ON CONFLICT (privada_id, numero) DO UPDATE SET estado = 'entregado';
       INSERT INTO ticket_renglones (empresa_id, privada_id, ticket_id, tag_id, tipo, meses_cubiertos, meses_cobrados, cantidad, precio_unitario_centavos, importe_centavos)
         VALUES (e, p, tik, tag1, 'mensual', 1, 1, 1, 9000, 9000);
-      INSERT INTO solicitudes_factura (empresa_id, privada_id, ticket_id, datos_fiscales, base_centavos, iva_centavos, total_centavos, estado, folio_fiscal) VALUES (e, p, tik, '{}', 9000, 0, 9000, 'hecha', 'FOLIO-DEMO-' || p);
+      INSERT INTO solicitudes_factura (empresa_id, privada_id, ticket_id, datos_fiscales_id, base_centavos, iva_centavos, total_centavos, estado, folio_fiscal) VALUES (e, p, tik, fis, 9000, 0, 9000, 'hecha', 'FOLIO-DEMO-' || p);
       INSERT INTO historial_pagos_importado (empresa_id, privada_id, tag_id, mes, meses_pagados, importacion_id) VALUES (e, p, tag1, '2026-01-01', 1, imp);
       INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, usuario_id, idempotency_key) VALUES (e, p, 1, 100, 'Prueba', caja, 'g1') RETURNING id INTO gas;
       INSERT INTO series_folio (empresa_id, privada_id, serie, siguiente) VALUES (e, p, 'gasto', 2);
