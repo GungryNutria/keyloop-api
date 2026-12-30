@@ -112,6 +112,8 @@ export class GastosService {
     // FOR SHARE, dos clics tendrían cada uno el suyo y los dos esperarían el de arriba (deadlock 40P01, 500). El segundo espera, lo lee
     // cancelado y recibe 422 `GASTO_NO_CANCELABLE`.
     const automatica = autoaprueba(s.rol);
+    // Spec 057: cancelar regresa efectivo a la caja; el candado COMPARTIDO del cierre va antes de bloquear el gasto.
+    if (automatica) await candadoCierreCompartido(this.m, this.privadaId);
     await this.m.query(`SELECT id FROM gastos WHERE id = $1 AND privada_id = $2 ${automatica ? 'FOR NO KEY UPDATE' : 'FOR SHARE'}`, [id, this.privadaId]);
     const gasto = await this.m.findOneBy(Gasto, { id, privadaId: this.privadaId });
     // El cajero no ve los gastos de otros (Q4): para él no existen.

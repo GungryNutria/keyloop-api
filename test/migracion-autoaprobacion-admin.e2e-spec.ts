@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { AutoaprobacionAdmin1797278500000 } from '../src/db/migraciones/1797278500000-autoaprobacion-admin';
+import { CorregirCortes1797281100000 } from '../src/db/migraciones/1797281100000-corregir-cortes';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -120,6 +121,7 @@ describe('migración de la aprobación automática del administrador (spec 035, 
   });
 
   it('sin nada autoaprobado: down → down → up; con los CHECK de vuelta la base vuelve a rechazar a quien resuelve lo suyo, también al administrador', async () => {
+    await new CorregirCortes1797281100000().down(qr()); // spec 057: su política usa `app_es_administrador()`
     await migracion.down(qr());
     expect(await estructura()).toEqual(VIEJA);
     await migracion.down(qr()); // idempotente

@@ -1,6 +1,6 @@
 import { ApiProperty, OmitType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDefined, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, NotEquals, ValidateIf, ValidateNested } from 'class-validator';
 import { DENOMINACIONES, MAX_PIEZAS } from '../../core/denominaciones';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 
@@ -85,6 +85,88 @@ export class AjusteCierreDto {
   ajusteDesglose?: PiezasAjusteDto[];
   /** Obligatorio (si falta o va vacío, 422 `MOTIVO_REQUERIDO`), hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
+  /**
+   * Spec 057: el `cierre.version` que se vio. Si el cierre tiene correcciones, falta o es otro: 409 `CIFRAS_CAMBIARON`. El ajuste no cuenta la
+   * corrección: es lo que debe haber − (`saldoDesglose` sin el ajuste actual).
+   */
+  @IsOptional() @IsInt() @Min(1) versionVista?: number;
+}
+
+/** Spec 057: un movimiento de ese día que no se anotó en el corte. Es un movimiento, no un acumulado: para deshacerlo se hace otro al revés. */
+export class CorreccionDto {
+  /** Con signo: negativo si salió de la caja, positivo si entró. */
+  @IsInt() @NotEquals(0) @Min(MIN_CENTAVOS_CON_SIGNO) @Max(Number.MAX_SAFE_INTEGER) correccionCentavos!: number;
+  /**
+   * Las piezas que salieron (negativas) o entraron (positivas); suman `correccionCentavos`. Lleva `@IsOptional()` para que al faltar responda 422
+   * `DESGLOSE_REQUERIDO`. Signos mezclados: 422 `DESGLOSE_INVALIDO`.
+   */
+  @IsOptional() @IsArray() @ArrayMaxSize(DENOMINACIONES.length) @ValidateNested({ each: true }) @Type(() => PiezasAjusteDto)
+  desglose!: PiezasAjusteDto[];
+}
+
+export class CierreVistoDto {
+  @IsUUID() cierreId!: string;
+  @IsInt() @Min(1) version!: number;
+}
+
+export class GuardarCorreccionDto extends CorreccionDto {
+  /** Obligatorio (si falta o va vacío, 422 `MOTIVO_REQUERIDO`), hasta 300 caracteres. */
+  @IsOptional() @IsString() @MaxLength(300) motivo!: string;
+  /** `version` de la vista previa. */
+  @IsInt() @Min(1) versionVista!: number;
+  /** `siguienteVista` de la vista previa, también si es nulo. */
+  @ValidateIf((o: GuardarCorreccionDto) => o.siguienteVista !== null) @IsDefined() @ValidateNested() @Type(() => CierreVistoDto)
+  siguienteVista!: CierreVistoDto | null;
+}
+
+export class CorteAntesDto {
+  contadoCentavos!: number;
+  retiroBancoCentavos!: number;
+  saldoAContinuarCentavos!: number;
+  saldoDesglose!: PiezasDto[];
+}
+
+export class VistaCorteDto {
+  antes!: CorteAntesDto;
+  despues!: CorteAntesDto;
+}
+
+export class VistaSiguienteDto {
+  saldoInicialCentavos!: number;
+  esperadoCentavos!: number;
+  contadoCentavos!: number;
+  diferenciaCentavos!: number;
+  saldoAContinuarCentavos!: number;
+}
+
+export class VistaCorteSiguienteDto {
+  fecha!: string;
+  antes!: VistaSiguienteDto;
+  despues!: VistaSiguienteDto;
+}
+
+export class VistaAbiertoDto {
+  saldoInicialCentavos!: number;
+  esperadoCentavos!: number;
+}
+
+export class VistaDiaAbiertoDto {
+  fecha!: string;
+  antes!: VistaAbiertoDto;
+  despues!: VistaAbiertoDto;
+}
+
+/** Spec 057: cómo quedarían las cifras. No guarda nada. */
+export class VistaCorreccionDto {
+  /** Se manda de regreso como `versionVista`. */
+  version!: number;
+  /** El corte siguiente, si lo hay; se manda de regreso tal cual. */
+  siguienteVista!: CierreVistoDto | null;
+  este!: VistaCorteDto;
+  /** Ahí se detiene el cambio: los demás cortes quedan igual. Nulo si no hay. */
+  siguiente!: VistaCorteSiguienteDto | null;
+  /** Hoy, si no se ha cerrado y no hay un corte siguiente. */
+  diaAbierto!: VistaDiaAbiertoDto | null;
 }
 
 export class DiaSinCerrarDto {
@@ -116,6 +198,16 @@ export class AjusteAplicadoDto {
   en!: string;
 }
 
+/** Spec 057: una corrección ya hecha. */
+export class CorreccionAplicadaDto {
+  id!: string;
+  montoCentavos!: number;
+  desglose!: PiezasAjusteDto[];
+  motivo!: string;
+  corrigio!: PersonaDto;
+  en!: string;
+}
+
 /** Las cifras de un día cerrado, tal como quedaron (más el ajuste de saldo, que no cambia el snapshot). */
 export class CierreDto {
   id!: string;
@@ -128,8 +220,9 @@ export class CierreDto {
   /** 0 si el cierre no tiene ajuste. Nulo solo para el cajero, tenga ajuste o no. */
   @ApiProperty({ description: '0 si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
   ajusteSaldoCentavos!: number | null;
-  /** Saldo calculado + ajuste: el saldo inicial que arrastra el día siguiente. */
-  saldoAContinuarCentavos!: number;
+  /** Saldo calculado + ajuste + corrección: el saldo inicial que arrastra el día siguiente. */
+  @ApiProperty({ description: 'Saldo calculado + ajuste + corrección. Nulo solo para el cajero, si el corte se corrigió.' })
+  saldoAContinuarCentavos!: number | null;
   observaciones!: string | null;
   cerradoPor!: PersonaDto;
   cerradoEn!: string;
@@ -145,8 +238,23 @@ export class CierreDto {
   /** Con signo; nulo si no hay ajuste o el cierre no tiene desglose, y siempre para el cajero. */
   @ApiProperty({ description: 'Con signo; nulo si no hay ajuste o el cierre no tiene desglose. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
   ajusteDesglose!: PiezasAjusteDto[] | null;
-  /** Lo que quedó en la caja (contado − retiro + ajuste): suma `saldoAContinuarCentavos`. Nulo en un cierre sin desglose. */
+  /** Lo que quedó en la caja (contado − retiro + ajuste + corrección): suma `saldoAContinuarCentavos`. Nulo en un cierre sin desglose. */
+  @ApiProperty({ description: 'Lo que quedó en la caja: suma saldoAContinuarCentavos. Nulo en un cierre sin desglose y, para el cajero, si el corte se corrigió.' })
   saldoDesglose!: PiezasDto[] | null;
+  /** Spec 057: cambia con cada ajuste o corrección, de este corte o del anterior. No viene para el cajero. */
+  @ApiProperty({ description: 'Cambia con cada ajuste o corrección, de este corte o del anterior. No viene para el cajero.' })
+  version?: number;
+  /** Spec 057: tiene al menos una corrección, aunque sumen 0. */
+  corregido!: boolean;
+  /** Suma de las correcciones, con signo; 0 si no hay. No viene para el cajero. */
+  @ApiProperty({ description: 'Suma de las correcciones, con signo; 0 si no hay. No viene para el cajero.' })
+  correccionCentavos?: number;
+  /** Las piezas de esa suma; vacío si ninguna. No viene para el cajero. */
+  @ApiProperty({ description: 'Las piezas de esa suma; vacío si ninguna. No viene para el cajero.' })
+  correccionDesglose?: PiezasAjusteDto[];
+  /** De la más nueva a la más vieja. No viene para el cajero. */
+  @ApiProperty({ description: 'De la más nueva a la más vieja. No viene para el cajero.' })
+  correcciones?: CorreccionAplicadaDto[];
 }
 
 export class MovimientoPosteriorDto {
@@ -306,6 +414,28 @@ export class AjustePendienteDto {
   ajusteDesglose?: PiezasAjusteDto[];
 }
 
+/** Spec 057: las cifras sin las correcciones de este corte ni la del anterior (el ajuste sí cuenta). */
+export class OriginalDto {
+  saldoInicialCentavos!: number;
+  diferenciaCentavos!: number;
+  saldoAContinuarCentavos!: number;
+}
+
+/** Spec 057: el saldo inicial cambió porque se corrigió el corte anterior. */
+export class SaldoInicialCorregidoDto {
+  /** Con signo. No viene para el cajero. */
+  @ApiProperty({ description: 'Con signo. No viene para el cajero.' })
+  montoCentavos?: number;
+  /** El corte que se corrigió (AAAA-MM-DD). */
+  cierreFecha!: string;
+}
+
+/** Spec 057: si un administrador puede corregir este corte; si no, por qué. */
+export class CorregibleDto {
+  puede!: boolean;
+  motivo!: 'sin_desglose' | 'siguiente_sin_desglose' | 'ajuste_pendiente' | null;
+}
+
 /** `GET /cierres/dia` (API-1): el corte de un día, en vivo si está abierto o del snapshot si está cerrado. */
 export class CierreDiaDto {
   fecha!: string;
@@ -318,7 +448,7 @@ export class CierreDiaDto {
   estado!: 'abierto' | 'cerrado' | 'fueraDeOrden';
   /** Primer cierre de la privada: lo hace un administrador capturando el saldo inicial. */
   requiereSaldoInicial!: boolean;
-  /** Nulo si se requiere capturarlo o si el día es anterior al primer cierre. En un día cerrado, el del snapshot. */
+  /** Nulo si se requiere capturarlo o si el día es anterior al primer cierre. En un día cerrado, el del snapshot con `centavos` ya corregido (spec 057); al cajero, el de cuando se cerró. */
   saldoInicial!: SaldoInicialDto | null;
   efectivoCobradoCentavos!: number;
   gastosEfectivoCentavos!: number;
@@ -349,8 +479,9 @@ export class CierreDiaDto {
   efectoPosteriorCentavos!: number;
   /**
    * Sin desglose: saldo calculado + efecto de los movimientos posteriores. Con desglose (spec 053) es `cierre.saldoAContinuarCentavos`: el
-   * saldo sale de lo contado y no se sugiere otro. Nulo si el día no está cerrado.
+   * saldo sale de lo contado y no se sugiere otro. Nulo si el día no está cerrado y, para el cajero, si el corte se corrigió.
    */
+  @ApiProperty({ description: 'Sin desglose, saldo calculado + efecto de los movimientos posteriores; con desglose, el saldo a continuar. Nulo si el día no está cerrado y, para el cajero, si el corte se corrigió.' })
   saldoConMovimientosCentavos!: number | null;
   /**
    * Spec 053: al cerrar un día atrasado, el neto de efectivo (cobros − gastos − devoluciones) de los días posteriores, hasta hoy; ese dinero ya
@@ -366,4 +497,12 @@ export class CierreDiaDto {
   ultimoCierreFecha!: string | null;
   /** Fecha del primer cierre de la privada; nula si no hay cierres. */
   primerCierreFecha!: string | null;
+  /** Spec 057: nulo si el día no está cerrado, no se ha corregido y no cambió por corregir el anterior. No viene para el cajero. */
+  @ApiProperty({ description: 'Las cifras sin las correcciones; nulo si no hubo. No viene para el cajero.' })
+  original?: OriginalDto | null;
+  /** Spec 057: nulo si el saldo inicial es con el que se cerró. */
+  saldoInicialCorregido!: SaldoInicialCorregidoDto | null;
+  /** Spec 057: solo para el administrador, en un día cerrado. */
+  @ApiProperty({ description: 'Solo viene para el administrador, en un día cerrado.' })
+  corregible?: CorregibleDto;
 }

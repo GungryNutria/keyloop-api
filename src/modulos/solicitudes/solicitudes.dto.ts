@@ -284,6 +284,8 @@ export class CierreAjusteSolicitudDto {
   cierreId!: string;
   cierreFecha!: string;
   saldoCalculadoCentavos!: number;
+  /** Spec 057: lo que se corrigió del cierre, con signo; 0 si nada. El saldo que quedaría es calculado + corrección + ajuste. */
+  correccionCentavos!: number;
   /** El ajuste acumulado que quedaría al autorizarla (saldo correcto − saldo calculado), no un incremento sobre el ajuste anterior. */
   ajusteCentavos!: number;
   /** Spec 053: ese ajuste por billetes y monedas (con signo); solo si el cierre tiene desglose. */

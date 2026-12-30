@@ -154,7 +154,7 @@ export function entradaF1(opciones: { cerrado?: boolean; fecha?: string } = {}):
         : {
             cerradoPor: { id: 's', nombre: 'super.norte' }, cerradoEn: '2026-12-15T03:03:00.000Z', horaCierre: '21:03',
             saldoInicialCentavos: c.saldoInicial, efectivoCobradoCentavos: c.efectivo, gastosEfectivoCentavos: c.gastos, retiroBancoCentavos: c.retiro,
-            saldoCalculadoCentavos: c.saldoCalculado, ajusteSaldoCentavos: 0, saldoAContinuarCentavos: c.saldoCalculado, contadoCentavos: c.contado,
+            saldoCalculadoCentavos: c.saldoCalculado, ajusteSaldoCentavos: 0, correccionesCentavos: 0, correcciones: 0, original: null, saldoInicialCorregido: null, saldoAContinuarCentavos: c.saldoCalculado, contadoCentavos: c.contado,
             diferenciaCentavos: c.diferencia, movimientosPosteriores: c.posteriores, efectoPosteriorCentavos: c.efecto,
           },
   };
