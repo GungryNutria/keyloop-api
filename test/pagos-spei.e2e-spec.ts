@@ -78,7 +78,7 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
       spei_referencia: ref.referencia, spei_convenio: ref.convenio, horas: 24,
     });
     // La bitácora del intento lleva el medio y el cargo.
-    expect((await p.bitacoraDe(pago1))[0].despues).toEqual({ medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, periodo: '2027-01' });
+    expect((await p.bitacoraDe(pago1))[0].despues).toEqual({ medio: 'spei', totalCentavos: 36000, cargoServicioCentavos: 600, periodo: '2027-01', canal: 'web' });
     // Lo congelado no cambia: ni la referencia ya fijada, ni el medio, ni el cargo (trigger, también para el superusuario).
     for (const set of ["spei_clabe = '000000000000000000'", "medio = 'tarjeta'", 'cargo_servicio_centavos = 0', "desglose = '{}'::jsonb"]) {
       const error = await p.e.admin.query(`UPDATE pagos_en_linea SET ${set} WHERE id = $1`, [pago1]).then(() => null, (x: { code?: string }) => x.code);

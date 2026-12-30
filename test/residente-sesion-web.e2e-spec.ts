@@ -11,7 +11,7 @@ const atributos = (c: string | undefined) => (c ?? '').split('; ').slice(1);
 
 /**
  * Spec 020, T-4 (decisión del Chief Q3): sesión web del residente con la cookie `__Host-keyloop-residente` cuando el
- * `Origin` es el de la web; 7 días sin uso y 30 de vida máxima. La app (sin `Origin`) sigue con Bearer sin vencimiento.
+ * `Origin` es el de la web; 7 días sin uso y 30 de vida máxima. La app (sin `Origin`) sigue con Bearer y vence igual (spec 055).
  */
 describe('residente: sesión web con cookie (spec 020, T-4)', () => {
   let e: Awaited<ReturnType<typeof escenarioResidente>>;
@@ -49,12 +49,14 @@ describe('residente: sesión web con cookie (spec 020, T-4)', () => {
     expect((await e.web(cookie).get(`${R}/inicio`)).status).toBe(200);
   });
 
-  it('AC-14: sin Origin (la app) el token va en el cuerpo como hoy, sin cookie ni vencimiento', async () => {
+  it('AC-14: sin Origin (la app) el token va en el cuerpo, sin cookie, y la sesión también vence a los 30 días (spec 055)', async () => {
     const r = await e.api(undefined, '203.0.113.122').post(`${R}/sesion`, { celular: MARIA, contrasena: CONTRASENA_F1R });
     expect(r.status).toBe(200);
     expect(r.body.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(cookieResidente(r)).toBeUndefined();
-    expect(await sesionDe(r.body.token)).toMatchObject({ canal: 'app', expira_en: null });
+    const s = await sesionDe(r.body.token);
+    expect(s.canal).toBe('app');
+    expect(Math.abs(new Date(s.expira_en).getTime() - new Date(s.creada_en).getTime() - 30 * DIA_MS)).toBeLessThan(60_000);
     // Un Origin que no es el de la web tampoco recibe cookie
     const otro = await e.web(undefined, '203.0.113.123', 'https://otro.example').post(`${R}/sesion`, { celular: MARIA, contrasena: CONTRASENA_F1R });
     expect([otro.status, cookieResidente(otro), typeof otro.body.token]).toEqual([200, undefined, 'string']);
@@ -113,7 +115,7 @@ describe('residente: sesión web con cookie (spec 020, T-4)', () => {
     expect((await e.api(token).put(`${R}/sesion/titular`, cuerpo)).status).toBe(200);
   });
 
-  it('AC-16: la sesión web vence a los 7 días sin uso y a los 30 de vida aunque se use; vencida se borra; la app no vence', async () => {
+  it('AC-16: la sesión web vence a los 7 días sin uso y a los 30 de vida aunque se use; vencida se borra', async () => {
     const usada = await entrarWeb('203.0.113.129');
     const ociosa = await entrarWeb('203.0.113.130');
     const vieja = await entrarWeb('203.0.113.131');
@@ -131,10 +133,28 @@ describe('residente: sesión web con cookie (spec 020, T-4)', () => {
     await mover(vieja, "creada_en = now() - interval '30 days', expira_en = now() - interval '1 second'");
     expect((await e.web(vieja).get(`${R}/yo`)).status).toBe(401);
     expect(await sesionDe(vieja)).toBeUndefined();
-    // La app con 2 años sin uso sigue (Q-R13)
-    const token = (await e.api(undefined, '203.0.113.132').post(`${R}/sesion`, { celular: MARIA, contrasena: CONTRASENA_F1R })).body.token as string;
-    await mover(token, "ultima_actividad = now() - interval '2 years', creada_en = now() - interval '2 years'");
-    expect((await e.api(token).get(`${R}/yo`)).status).toBe(200);
+  });
+
+  it('spec 055 (AC-8): la sesión de la app vence igual que la web: 7 días sin uso o 30 de vida; vencida se borra', async () => {
+    const entrarApp = async (ip: string) => (await e.api(undefined, ip).post(`${R}/sesion`, { celular: MARIA, contrasena: CONTRASENA_F1R })).body.token as string;
+    const usada = await entrarApp('203.0.113.134');
+    const ociosa = await entrarApp('203.0.113.135');
+    const vieja = await entrarApp('203.0.113.136');
+    const mover = (token: string, set: string) => e.admin.query(`UPDATE sesiones_residente SET ${set} WHERE token_sha256 = ${HUELLA}`, [token]);
+    // 6 días y 23 h sin uso: sigue, y usarla reinicia la cuenta sin alargar la vida máxima
+    const antes = (await sesionDe(usada)).expira_en;
+    await mover(usada, "ultima_actividad = now() - interval '6 days 23 hours'");
+    expect((await e.api(usada).get(`${R}/yo`)).status).toBe(200);
+    const despues = await sesionDe(usada);
+    expect(Date.now() - new Date(despues.ultima_actividad).getTime()).toBeLessThan(60_000);
+    expect(despues.expira_en).toEqual(antes);
+    await mover(ociosa, "ultima_actividad = now() - interval '7 days 1 minute'");
+    await mover(vieja, "creada_en = now() - interval '30 days', expira_en = now() - interval '1 second'");
+    for (const token of [ociosa, vieja]) {
+      const r = await e.api(token).get(`${R}/yo`);
+      expect([r.status, r.body.codigo]).toEqual([401, 'NO_AUTENTICADO']);
+      expect(await sesionDe(token)).toBeUndefined();
+    }
   });
 
   it('AC-17: salir desde la web cierra la sesión y borra la cookie; nunca falla', async () => {
