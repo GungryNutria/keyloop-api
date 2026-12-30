@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 
 export class ConsultaImportacionDto {
@@ -93,6 +93,8 @@ export class NoNormalizadaDto {
   fila!: number;
   direccion!: string;
   motivo!: string;
+  /** De quién es la fila. Solo en la respuesta de la vista previa (`POST /importaciones`); `GET /importaciones/:id` no lo trae. */
+  nombre?: string;
 }
 
 export class TagImportadoDto {
@@ -175,6 +177,8 @@ export class DomiciliosResumenDto {
 export class ResumenImportacionDto {
   id!: string;
   conteos!: ConteosDto;
+  /** Los mismos conteos por hoja del archivo (`Calles`, `Domicilios`, `Titulares`...); solo las que traen filas. */
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { $ref: getSchemaPath(ConteosDto) } }) porHoja?: Record<string, ConteosDto>;
   errores!: ErrorFilaDto[];
   advertencias!: AdvertenciaFilaDto[];
   unidadesNuevas!: string[];

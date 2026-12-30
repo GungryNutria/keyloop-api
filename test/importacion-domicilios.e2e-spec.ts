@@ -7,7 +7,7 @@ type Celda = string | number | null;
 type Hojas = Record<string, Celda[][]>;
 interface Previa {
   id: string; conteos: Record<string, number>; porHoja: Record<string, Record<string, number>>; errores: { hoja: string; fila: number; columna: string; motivo: string }[]; advertencias: { hoja: string; columna: string; motivo: string }[];
-  noCoinciden: number; domicilios: Record<string, number>; unidadesNuevas: string[];
+  noNormalizadas: { fila: number; direccion: string; motivo: string; nombre?: string }[]; noCoinciden: number; domicilios: Record<string, number>; unidadesNuevas: string[];
 }
 
 const TIT = ['clave_externa', 'tipo', 'nombre', 'celular', 'colonia', 'calle', 'edificio', 'interior', 'tenencia', 'domicilio_id'];
@@ -191,6 +191,12 @@ describe('importación por domicilio (spec 058, E2)', () => {
       Tags: [TAGS, ['20000011', 'P-1', '2027-01'], ['20000012', 'P-1', '2027-01'], ['20000013', 'P-2', '2027-01']],
       Historial: [['tag', 'mes', 'meses_pagados'], ['20000011', '2025-01', 5], ['20000012', '2025-01', 1]],
     });
+    // El nombre sale en la vista previa; no se guarda en el resumen ni sale al consultarla.
+    expect(p.noNormalizadas.map((x) => [x.fila, x.nombre])).toEqual([[2, '=HYPERLINK("http://x","Otra")'], [3, 'Persona Dos']]);
+    const sinNombre = p.noNormalizadas.map(({ fila, direccion, motivo }) => ({ fila, direccion, motivo }));
+    const consulta = async () => (await admin().get(`${V}/importaciones/${p.id}`)).body;
+    expect((await consulta()).noNormalizadas).toEqual(sinNombre);
+    expect((await filas("SELECT resultado #> '{resumen,noNormalizadas}' AS n FROM importaciones WHERE id = $1", [p.id]))[0].n).toEqual(sinNombre);
     expect((await confirmar(p.id)).status).toBe(200);
     expect(await foto()).toEqual(antes);
     const lista = await hojaDe(`importaciones/${p.id}/no-coinciden.xlsx`);
@@ -201,6 +207,7 @@ describe('importación por domicilio (spec 058, E2)', () => {
     ]);
     // De otra privada no se ve, y una importación anterior no tiene lista.
     await db.query("UPDATE importaciones SET resultado = resultado - 'noCoinciden' WHERE id = $1", [p.id]);
+    expect((await consulta()).noNormalizadas).toEqual(sinNombre);
     expect((await admin().get(`${V}/importaciones/${p.id}/no-coinciden.xlsx`)).status).toBe(404);
     await db.query('UPDATE importaciones SET privada_id = $2 WHERE id = $1', [p.id, e.ids.privadas.sur]);
     expect((await admin().get(`${V}/importaciones/${p.id}/no-coinciden.xlsx`)).status).toBe(404);
