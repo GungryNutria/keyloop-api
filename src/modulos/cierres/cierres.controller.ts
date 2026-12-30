@@ -19,7 +19,8 @@ export class CierresController {
 
   /**
    * Cierra el día y congela el snapshot. 409 `DIA_CERRADO`, `CIERRE_FUERA_DE_ORDEN`, `CIFRAS_CAMBIARON` o `AJUSTE_PENDIENTE`;
-   * 422 `FECHA_FUTURA`, `RETIRO_MAYOR_QUE_CONTADO`, `OBSERVACIONES_REQUERIDAS`, `SALDO_INICIAL_REQUERIDO` o `SALDO_INICIAL_NO_APLICA`;
+   * 422 `FECHA_FUTURA`, `RETIRO_MAYOR_QUE_CONTADO`, `OBSERVACIONES_REQUERIDAS`, `SALDO_INICIAL_REQUERIDO`, `SALDO_INICIAL_NO_APLICA` o
+   * `EFECTIVO_INSUFICIENTE` (SCRUM-79: un día atrasado que dejaría la caja en negativo por lo que ya salió después);
    * por el desglose, obligatorio (spec 053), `DESGLOSE_INVALIDO`, `DESGLOSE_NO_COINCIDE`, `DESGLOSE_REQUERIDO`, `RETIRO_SIN_RECIBE` o `RETIRO_SIN_MONTO`.
    * El primer cierre (con saldo inicial) solo lo hace un administrador.
    */
