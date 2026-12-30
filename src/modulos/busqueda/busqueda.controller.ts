@@ -103,15 +103,18 @@ export class BusquedaService {
       for (const f of filas) agregar({ tipo: 'titular', id: f.id, titulo: f.nombre, coincide: 'nombre', exacta: false, score: normalizarTexto(f.nombre).startsWith(c.texto) ? 50 : 45, titularId: f.id });
     }
 
-    // Unidad (clave o texto) y sus titulares (REQ-113). Spec 058: primero las ocupadas, cada una seguida de su gente; las vacías del catálogo, al final
-    // de todo, para que no tapen a las personas.
+    // Unidad (clave o texto) y sus titulares (REQ-113). Spec 058: primero la escrita completa, vacía u ocupada (el selector de casas de la web
+    // elige de aquí); luego las ocupadas, cada una seguida de su gente; las demás vacías, al final de todo, para que no tapen a las personas.
     if (c.unidad) {
-      const unidades: { id: string; clave: string; ocupada: boolean }[] = await m.query(
-        `SELECT u.id, u.clave, EXISTS (SELECT 1 FROM titulares t WHERE t.unidad_id = u.id AND ($3::boolean OR t.estado = 'activo')) AS ocupada
-         FROM unidades u WHERE u.privada_id = $1 AND ${c.unidad.sql('$2')} ORDER BY ocupada DESC, u.clave LIMIT ${MAXIMO}`,
-        [p, c.unidad.valor, incluirBajas],
+      const unidades: { id: string; clave: string; ocupada: boolean; completa: boolean }[] = await m.query(
+        `SELECT u.id, u.clave, u.ocupada, u.completa FROM (
+           SELECT u.id, u.clave, EXISTS (SELECT 1 FROM titulares t WHERE t.unidad_id = u.id AND ($3::boolean OR t.estado = 'activo')) AS ocupada,
+             ${c.completa?.sql('$4') ?? 'false'} AS completa, u.busqueda
+           FROM unidades u WHERE u.privada_id = $1 AND ${c.unidad.sql('$2')}
+         ) u ORDER BY u.completa DESC, CASE WHEN u.completa THEN ${c.enOrden?.sql('$5') ?? 'false'} END DESC, u.ocupada DESC, u.clave LIMIT ${MAXIMO}`,
+        [p, c.unidad.valor, incluirBajas, ...(c.completa && c.enOrden ? [c.completa.valor, c.enOrden.valor] : [])],
       );
-      const puntos = new Map(unidades.map((u, i) => [u.id, u.ocupada ? 55 - i / 100 : 10]));
+      const puntos = new Map(unidades.map((u, i) => [u.id, u.completa ? 110 - i / 100 : u.ocupada ? 55 - i / 100 : 10]));
       // Con `estado` la unidad no se lista (no es un titular); sí sus habitantes que cumplen el filtro.
       for (const u of conEstado ? [] : unidades) {
         agregar({ tipo: 'unidad', id: u.id, titulo: `Unidad ${u.clave}`, coincide: 'unidad', exacta: false, score: puntos.get(u.id) as number, titularId: null });
