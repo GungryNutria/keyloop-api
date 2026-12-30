@@ -63,8 +63,11 @@ export interface VersionTexto {
 }
 
 export const MANIFIESTO: Record<DocumentoFirma, readonly VersionTexto[]> = {
-  // Copia idéntica del aviso del portal: `AVISO_PRIVACIDAD_VIGENTE` y keyloop-web llevan la misma huella.
-  aviso_privacidad: [{ version: '2026-12-20', sha256: '8b05a679e9c484a43130d79422af9e58e3f42bc2a24d808f9836e7070b9d6e55', borrador: false, exigeFirmarOtraVez: false, variables: [] }],
+  // Copia idéntica del aviso del portal: en la última, `AVISO_PRIVACIDAD_VIGENTE` y keyloop-web llevan la misma huella.
+  aviso_privacidad: [
+    { version: '2026-12-20', sha256: '8b05a679e9c484a43130d79422af9e58e3f42bc2a24d808f9836e7070b9d6e55', borrador: false, exigeFirmarOtraVez: false, variables: [] },
+    { version: '2026-12-29', sha256: 'befd0db79bc6455b4b85a7323ec482d478ba4ef05cafa30c4d2595fda364160e', borrador: false, exigeFirmarOtraVez: false, variables: [] },
+  ],
   reglamento_residente: [
     { version: '2026-12-27', sha256: '268980300b29f8cec438ff263b6d4ee9b2c177a118e5ac4f7548d328129bd92c', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento', 'caseta_residentes', 'caseta_visitas', 'asociacion'] },
     { version: '2026-12-28', sha256: 'fc5eae9b79bb3fee3608cdcf2b09ddd3f42670aeab619d930b8f124aaf0b3071', borrador: true, exigeFirmarOtraVez: false, variables: ['fraccionamiento'] },

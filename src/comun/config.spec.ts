@@ -81,8 +81,9 @@ describe('cargarConfig', () => {
       const borrador = { ...TERMINOS_PORTAL_DEFINITIVOS, borrador: true };
       expect(() => cargarConfig(encendida, AVISO_DEFINITIVO, borrador)).toThrow(/RESIDENTES_HABILITADO: en producción exige unos términos y condiciones definitivos \(la versión vigente 2027-01-01 es borrador\)/);
       expect(cargarConfig(encendida, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS).residentesHabilitado).toBe(true);
-      // La constante real es borrador mientras no se publique el texto: hoy producción con el portal encendido NO arranca (por defecto).
-      if (TERMINOS_VIGENTES.borrador) expect(() => cargarConfig(encendida)).toThrow(/términos y condiciones definitivos/);
+      // Las constantes reales ya son definitivas (spec 055): producción con el portal encendido arranca con ellas.
+      expect(TERMINOS_VIGENTES.borrador).toBe(false);
+      expect(cargarConfig(encendida).residentesHabilitado).toBe(true);
       // Con el portal apagado, o fuera de producción, el borrador no estorba.
       expect(cargarConfig({ ...produccion }, AVISO_DEFINITIVO, borrador).residentesHabilitado).toBe(false);
       expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' }, AVISO_DEFINITIVO, borrador).residentesHabilitado).toBe(true);
@@ -245,9 +246,9 @@ describe('cargarConfig', () => {
       // Producción con el pago encendido y términos en borrador: arranca, con las llaves y el webhook (confirmaciones y reembolsos vivos).
       const c = cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador);
       expect(c.pagosEnLinea).toEqual({ modo: 'produccion', openpay: expect.objectContaining({ modo: 'produccion' }), webhook: WEBHOOK, pagar: false });
-      // La constante real es borrador: hoy, producción encendida arranca sin Pagar.
-      expect(TERMINOS_VIGENTES.borrador).toBe(true);
-      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }).pagosEnLinea.pagar).toBe(false);
+      // La constante real ya es definitiva (spec 055): producción encendida arranca con Pagar.
+      expect(TERMINOS_VIGENTES.borrador).toBe(false);
+      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }).pagosEnLinea.pagar).toBe(true);
       // Con términos definitivos, Pagar se enciende; fuera de producción el borrador no estorba (sandbox con el texto de ejemplo).
       expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, TERMINOS_DEFINITIVOS).pagosEnLinea.pagar).toBe(true);
       expect(cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador).pagosEnLinea.pagar).toBe(true);
