@@ -11727,6 +11727,21 @@
           "estado"
         ]
       },
+      "PiezasAjusteSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "denominacionCentavos": {
+            "type": "number"
+          },
+          "cantidad": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "denominacionCentavos",
+          "cantidad"
+        ]
+      },
       "CierreAjusteSolicitudDto": {
         "type": "object",
         "properties": {
@@ -11741,6 +11756,12 @@
           },
           "ajusteCentavos": {
             "type": "number"
+          },
+          "ajusteDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteSolicitudDto"
+            }
           }
         },
         "required": [
@@ -14613,6 +14634,66 @@
           "en"
         ]
       },
+      "PiezasDto": {
+        "type": "object",
+        "properties": {
+          "denominacionCentavos": {
+            "type": "number",
+            "enum": [
+              100000,
+              50000,
+              20000,
+              10000,
+              5000,
+              2000,
+              1000,
+              500,
+              200,
+              100,
+              50
+            ]
+          },
+          "cantidad": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 99999
+          }
+        },
+        "required": [
+          "denominacionCentavos",
+          "cantidad"
+        ]
+      },
+      "PiezasAjusteDto": {
+        "type": "object",
+        "properties": {
+          "denominacionCentavos": {
+            "type": "number",
+            "enum": [
+              100000,
+              50000,
+              20000,
+              10000,
+              5000,
+              2000,
+              1000,
+              500,
+              200,
+              100,
+              50
+            ]
+          },
+          "cantidad": {
+            "type": "number",
+            "minimum": -99999,
+            "maximum": 99999
+          }
+        },
+        "required": [
+          "denominacionCentavos",
+          "cantidad"
+        ]
+      },
       "CierreDto": {
         "type": "object",
         "properties": {
@@ -14658,6 +14739,38 @@
                 "$ref": "#/components/schemas/AjusteAplicadoDto"
               }
             ]
+          },
+          "contadoDesglose": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroDesglose": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroRecibe": {
+            "type": "string",
+            "nullable": true
+          },
+          "ajusteDesglose": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "saldoDesglose": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
           }
         },
         "required": [
@@ -14672,7 +14785,12 @@
           "observaciones",
           "cerradoPor",
           "cerradoEn",
-          "ajuste"
+          "ajuste",
+          "contadoDesglose",
+          "retiroDesglose",
+          "retiroRecibe",
+          "ajusteDesglose",
+          "saldoDesglose"
         ]
       },
       "MovimientoPosteriorDto": {
@@ -14737,6 +14855,12 @@
           },
           "ajusteCentavos": {
             "type": "number"
+          },
+          "ajusteDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
           }
         },
         "required": [
@@ -14909,6 +15033,22 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "contadoDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroRecibe": {
+            "type": "string",
+            "maxLength": 80
+          },
           "observaciones": {
             "type": "string",
             "maxLength": 300
@@ -14933,6 +15073,12 @@
             "type": "number",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "ajusteDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
           },
           "motivo": {
             "type": "string",
@@ -15136,6 +15282,46 @@
           "ytd"
         ]
       },
+      "DesgloseEnCajaDto": {
+        "type": "object",
+        "properties": {
+          "contado": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiro": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroRecibe": {
+            "type": "string",
+            "nullable": true
+          },
+          "ajuste": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "saldo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          }
+        },
+        "required": [
+          "contado",
+          "retiro",
+          "retiroRecibe",
+          "ajuste",
+          "saldo"
+        ]
+      },
       "EfectivoEnCajaDto": {
         "type": "object",
         "properties": {
@@ -15183,6 +15369,9 @@
           },
           "efectoPosteriorCentavos": {
             "type": "number"
+          },
+          "desglose": {
+            "$ref": "#/components/schemas/DesgloseEnCajaDto"
           }
         },
         "required": [

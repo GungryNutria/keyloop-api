@@ -240,6 +240,10 @@ export class Solicitud extends Operativa {
   @Column({ type: 'uuid', nullable: true })
   cierreId!: string | null;
 
+  /** Solo en `cierre_ajuste` de un cierre con desglose (spec 053): las piezas que suma o quita, con signo; suman `montoCentavos`. */
+  @Column({ type: 'jsonb', nullable: true })
+  ajusteDesglose!: Record<string, number> | null;
+
   /** Solo en `suspension` (spec 019) de una casa: la unidad que se suspende al aprobar (la de un TAG va en `tagId`). */
   @Column({ type: 'uuid', nullable: true })
   unidadId!: string | null;
@@ -420,6 +424,24 @@ export class CierreCaja extends Operativa {
 
   @Column({ type: 'timestamptz', nullable: true })
   ajustadoEn!: Date | null;
+
+  /**
+   * Spec 053: piezas por denominación (`{"20000": 3}`, llaves en centavos). Nulo = cierre sin desglose: su saldo calculado es esperado −
+   * retiro; con desglose es contado − retiro.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  contadoDesglose!: Record<string, number> | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  retiroDesglose!: Record<string, number> | null;
+
+  /** Quien recibió el retiro para corte. */
+  @Column({ type: 'text', nullable: true })
+  retiroRecibe!: string | null;
+
+  /** Con signo: piezas que el ajuste suma o quita. */
+  @Column({ type: 'jsonb', nullable: true })
+  ajusteDesglose!: Record<string, number> | null;
 
   @Column('uuid')
   cerradoPor!: string;

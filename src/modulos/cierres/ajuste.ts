@@ -1,6 +1,7 @@
 import type { EntityManager } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
 import { ajustarSaldo, type CifrasCierre } from '../../core/cierre';
+import type { Desglose } from '../../core/denominaciones';
 import { CierreCaja, type Solicitud } from '../../db/entidades';
 import type { BitacoraService } from '../bitacora/bitacora.service';
 
@@ -11,6 +12,7 @@ export function cifrasDe(c: CierreCaja): CifrasCierre {
     ...(c.reembolsosEfectivoCentavos > 0 ? { reembolsosEfectivo: c.reembolsosEfectivoCentavos } : {}), esperado: c.esperadoCentavos,
     contado: c.contadoCentavos, diferencia: c.diferenciaCentavos, retiroBanco: c.retiroBancoCentavos, saldoCalculado: c.saldoCalculadoCentavos,
     ajusteSaldo: c.ajusteSaldoCentavos, saldoAContinuar: c.saldoAContinuarCentavos, observaciones: c.observaciones,
+    ...(c.contadoDesglose ? { desglose: { contado: c.contadoDesglose, retiro: c.retiroDesglose, retiroRecibe: c.retiroRecibe, ajuste: c.ajusteDesglose } } : {}),
   };
 }
 
@@ -22,18 +24,19 @@ export async function aplicarAjuste(
   m: EntityManager,
   bitacora: BitacoraService,
   cierre: CierreCaja,
-  a: { ajusteCentavos: number; motivo: string; solicitadoPor: string; autorizoId: string },
+  a: { ajusteCentavos: number; ajusteDesglose: Desglose | null; motivo: string; solicitadoPor: string; autorizoId: string },
 ): Promise<void> {
-  const { cifras, motivo } = ajustarSaldo(cifrasDe(cierre), a.ajusteCentavos, a.motivo);
+  const { cifras, motivo } = ajustarSaldo(cifrasDe(cierre), a.ajusteCentavos, a.motivo, a.ajusteDesglose);
+  const ajusteDesglose = cifras.desglose?.ajuste ?? null;
   const ahora = new Date();
   await m.update(CierreCaja, { id: cierre.id }, {
-    ajusteSaldoCentavos: cifras.ajusteSaldo, saldoAContinuarCentavos: cifras.saldoAContinuar, motivoAjuste: motivo,
+    ajusteSaldoCentavos: cifras.ajusteSaldo, saldoAContinuarCentavos: cifras.saldoAContinuar, ajusteDesglose, motivoAjuste: motivo,
     ajusteSolicitadoPor: a.solicitadoPor, ajusteAutorizoPor: a.autorizoId, ajustadoEn: ahora, actualizadoEn: ahora, actualizadoPor: a.autorizoId,
   });
   await bitacora.registrar({
     entidad: 'cierre', entidadId: cierre.id, privadaId: cierre.privadaId, accion: 'ajustar_saldo',
-    antes: { ajusteSaldo: cierre.ajusteSaldoCentavos, saldoAContinuar: cierre.saldoAContinuarCentavos },
-    despues: { ajusteSaldo: cifras.ajusteSaldo, saldoAContinuar: cifras.saldoAContinuar },
+    antes: { ajusteSaldo: cierre.ajusteSaldoCentavos, saldoAContinuar: cierre.saldoAContinuarCentavos, ...(cierre.ajusteDesglose ? { ajusteDesglose: cierre.ajusteDesglose } : {}) },
+    despues: { ajusteSaldo: cifras.ajusteSaldo, saldoAContinuar: cifras.saldoAContinuar, ...(ajusteDesglose ? { ajusteDesglose } : {}) },
     motivo, usuarioId: a.solicitadoPor, autorizoId: a.autorizoId,
   });
 }
@@ -48,5 +51,5 @@ export async function aplicarAjusteAprobado(m: EntityManager, bitacora: Bitacora
   if (!cierre) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
   const ultimo = await m.findOne(CierreCaja, { where: { privadaId: sol.privadaId }, order: { fecha: 'DESC' } });
   if (ultimo?.id !== cierre.id) throw new ErrorApi(409, 'NO_ES_ULTIMO_CIERRE', 'Solo se ajusta el último cierre.', { detalles: { ultimoCierreFecha: ultimo?.fecha ?? null } });
-  await aplicarAjuste(m, bitacora, cierre, { ajusteCentavos: sol.montoCentavos as number, motivo: sol.motivo, solicitadoPor: sol.solicitadaPor, autorizoId });
+  await aplicarAjuste(m, bitacora, cierre, { ajusteCentavos: sol.montoCentavos as number, ajusteDesglose: sol.ajusteDesglose, motivo: sol.motivo, solicitadoPor: sol.solicitadaPor, autorizoId });
 }
