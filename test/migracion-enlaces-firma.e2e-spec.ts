@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { EnlacesFirma1797279800000 } from '../src/db/migraciones/1797279800000-enlaces-firma';
+import { FirmasEnAlta1797280700000 } from '../src/db/migraciones/1797280700000-firmas-en-alta';
 import { crearDs, escenarioHttp, probar } from './arnes';
 
 /** Spec 045 (G5): los códigos para firmar en el celular. La app no puede leer la huella de un token ni alargar su vida. Corre con el dueño. */
@@ -35,6 +36,10 @@ describe('migración enlaces de firma (spec 045, G5)', () => {
     db = new Client({ connectionString: e.base.urlAdmin });
     await owner.connect();
     await db.connect();
+    // La que sigue cambia esta tabla y su función: primero se quita, como al revertir de verdad.
+    await owner.query('BEGIN');
+    await new FirmasEnAlta1797280700000().down(qr());
+    await owner.query('COMMIT');
   });
   afterAll(async () => {
     await owner.end();

@@ -11,6 +11,7 @@ import { DocumentoTitular, Titular, Usuario } from '../../db/entidades';
 import { tramosDe } from '../../db/tramo';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { enlaceDe, firmasDe } from '../firmas/pendientes';
+import { quienEs } from '../firmas/persona';
 import { TEXTOS_FIRMA } from '../firmas/textos.provider';
 import type { DocumentosTitularDto, SubirDocumentoDto } from './documentos.dto';
 import { archivoRecibido, GuardadoDocumentos } from './guardado';
@@ -61,8 +62,8 @@ export class DocumentosService {
         id: f.id, clase: f.clase as ClaseDocumento, descripcion: f.descripcion, origen: f.origen as 'pdf' | 'fotos', paginas: f.paginas, bytes: f.bytes as number, subidoEn: (f.activoEn as Date).toISOString(),
         subidoPor: { id: f.creadoPor as string, nombre: personas.find((p) => p.id === f.creadoPor)?.nombre ?? '' },
       })),
-      ...(await firmasDe(this.m, this.textos, t)),
-      enlaceFirma: await enlaceDe(this.m, t),
+      ...(await firmasDe(this.m, this.textos, quienEs(t))),
+      enlaceFirma: await enlaceDe(this.m, quienEs(t)),
     };
   }
 
