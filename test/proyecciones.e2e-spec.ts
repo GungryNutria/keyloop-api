@@ -151,8 +151,8 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect(r.body.supuestos).toEqual(await supuestosDelPdf(x.db, r.body.corridaId));
     expect(r.body.supuestos).toHaveLength(7);
     expect(r.body.supuestos[5]).toBe('Cada mes es el periodo de cobro que inicia el día 1.');
-    // Spec 025 (modelo 3): sin anualidades en los últimos 12 periodos, p = 0 y el supuesto lo dice.
-    expect(r.body.supuestos[6]).toBe('Anualidad: en caja vale 12 meses y en línea siempre 12, sin promo. No hubo anualidades en los últimos 12 periodos: se suponen todas en caja.');
+    // SCRUM-62 (modelo 4): sin la promo, la anualidad vale 12 con cualquier método.
+    expect(r.body.supuestos[6]).toBe('Anualidad: vale 12 meses con cualquier método; el mes de regalo no está vigente.');
     const p = r.body.privadas[0];
     expect(p).toMatchObject({ nombre: 'Demo Norte', modalidad: 'por_tag', fechaCorrida: '2026-12-05', diaInicioPeriodo: 1, mes: '2026-12', tarifaMensualCentavos: 9000 });
     expect(p.conteos).toMatchObject({
@@ -208,7 +208,7 @@ describe('proyección de ingresos por TAG (spec 014, T-1b)', () => {
     expect(propias[0]).toMatchObject({ fechaCorrida: '2026-12-05', xCentavos: 27000, yCentavos: 35000, zCentavos: 18000, estimadoCentavos: r.body.privadas[0].meses[0].estimadoCentavos });
     const guardadas = (await x.db.query('SELECT parametros, mezcla FROM proyecciones_historial WHERE corrida_id = $1 ORDER BY mes_objetivo', [r.body.corridaId])).rows;
     expect(guardadas).toHaveLength(3);
-    expect(guardadas[0].parametros).toMatchObject({ version: 1, modelo: 3, mes: '2026-12', diaInicioPeriodo: 1, modalidad: 'por_tag', tarifaMensualCentavos: 9000 });
+    expect(guardadas[0].parametros).toMatchObject({ version: 1, modelo: 4, mes: '2026-12', diaInicioPeriodo: 1, modalidad: 'por_tag', tarifaMensualCentavos: 9000 });
     expect(guardadas[0].mezcla).toMatchObject({ fuente: 'ytd', ytd: { efectivo: 74500, tarjeta: 9280 } });
     for (const q of ['?desde=2027-01&hasta=2026-12', '?desde=2023-12&hasta=2026-12']) {
       const mal = await x.e.api('super.norte').get(`${V}/proyecciones/historial${q}`);
@@ -396,9 +396,9 @@ describe('proyección de ingresos por casa (spec 014, T-1b, AC-7)', () => {
   });
 });
 
-describe('proyección v3: anualidades en línea (spec 025, T-4, AC-A9 y AC-A10)', () => {
+describe('proyección v4: anualidades sin mes de regalo (SCRUM-62; en línea, spec 025, T-4, AC-A9 y AC-A10)', () => {
   /*
-   * Demo Norte con la promo del mes de regalo (amc = 11). Ventana de pAnualEnLinea: periodos 2026-01 a 2026-12 (D = 1).
+   * Demo Norte con la promo del mes de regalo (amc = 11) con sus métodos por omisión, efectivo y transferencia. Ventana de la muestra: periodos 2026-01 a 2026-12 (D = 1).
    * - 10000001 (María): su única anualidad, en caja el 2025-12-10 (fuera de la ventana); pagado nov ⇒ vence en M con patrón de 12.
    * - 10000002 (María): anualidad en caja el 2026-06-10 ⇒ pagado hasta 2027-05, no vence en M..M+2.
    * - 10000003 (Ana): anualidad en línea el 2026-03-05 (con sus $6) ⇒ pagado hasta 2027-02, no vence en M..M+2. Otra en línea el
@@ -438,13 +438,16 @@ describe('proyección v3: anualidades en línea (spec 025, T-4, AC-A9 y AC-A10)'
   it('AC-A10: con 1 de 3 en línea, amc + (12 − amc)·⅓; con la de Ana anulada, p = 0 (= modelo 2); los supuestos lo dicen', async () => {
     const r = await correr();
     const [p] = r.privadas;
-    expect([p.version, p.parametros.pAnualEnLineaDecimas, p.parametros.anualidades]).toEqual([3, 333, { enLinea: 1, total: 3 }]);
+    expect(p.version).toBe(4);
+    expect(p.parametros).toMatchObject({
+      anualidadMesesCobrados: 11, metodosMesRegalo: ['efectivo', 'transferencia'], pAnualEnLineaDecimas: 333, pAnualSinPromoDecimas: 333, anualidades: { enLinea: 1, sinPromo: 1, total: 3 },
+    });
     // 10000001 vence en M con patrón de 12: (11 + 1 × ⅓) tarifas de $90.00.
     expect(p.meses[0].xCentavos).toBe(102_000);
-    expect(r.supuestos[6]).toBe('Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. Se supone que el 33.3 % se paga en línea (1 de 3 en los últimos 12 periodos).');
+    expect(r.supuestos[6]).toBe('Anualidad: por el mes de regalo vale 11 meses con efectivo o transferencia y 12 con tarjeta o en línea. Se supone que el 33.3 % paga 12 (1 de 3 en los últimos 12 periodos).');
     expect(r.supuestos).toEqual(await supuestosDelPdf(x.db, r.corridaId));
     const guardada = (await x.db.query('SELECT parametros FROM proyecciones_historial WHERE corrida_id = $1 AND horizonte = 1', [r.corridaId])).rows[0].parametros;
-    expect(guardada).toMatchObject({ version: 1, modelo: 3, anualidadMesesCobrados: 11, pAnualEnLineaDecimas: 333, anualidades: { enLinea: 1, total: 3 } });
+    expect(guardada).toMatchObject({ version: 1, modelo: 4, anualidadMesesCobrados: 11, metodosMesRegalo: ['efectivo', 'transferencia'], pAnualSinPromoDecimas: 333, anualidades: { enLinea: 1, sinPromo: 1, total: 3 } });
 
     // p = 0 con anualidades en la ventana: la anualidad vale amc, como en el modelo 2. Se restaura en el mismo `it`.
     const vigente = "SELECT t.id FROM tickets t JOIN ticket_renglones r ON r.ticket_id = t.id WHERE r.tag_id = $1 AND r.tipo = 'anual' AND t.metodo = 'en_linea' AND t.estado = 'vigente'";
@@ -453,11 +456,33 @@ describe('proyección v3: anualidades en línea (spec 025, T-4, AC-A9 y AC-A10)'
     try {
       const sinEnLinea = await correr();
       const [p0] = sinEnLinea.privadas;
-      expect([p0.parametros.pAnualEnLineaDecimas, p0.parametros.anualidades]).toEqual([0, { enLinea: 0, total: 2 }]);
+      expect([p0.parametros.pAnualSinPromoDecimas, p0.parametros.anualidades]).toEqual([0, { enLinea: 0, sinPromo: 0, total: 2 }]);
       expect(p0.meses[0].xCentavos).toBe(11 * 9000);
-      expect(sinEnLinea.supuestos[6]).toBe('Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. Se supone que el 0.0 % se paga en línea (0 de 2 en los últimos 12 periodos).');
+      expect(sinEnLinea.supuestos[6]).toBe('Anualidad: por el mes de regalo vale 11 meses con efectivo o transferencia y 12 con tarjeta o en línea. Se supone que el 0.0 % paga 12 (0 de 2 en los últimos 12 periodos).');
     } finally {
       await x.db.query("UPDATE tickets SET estado = 'vigente' WHERE id = $1", [id]);
+    }
+  });
+
+  it('SCRUM-62: la anualidad con tarjeta cobra 12 si la promo no la acepta y 11 si la acepta; con la promo apagada, siempre 12', async () => {
+    const promo = (cuerpo: object) => x.e.api('admin.demo').put(`${V}/promos/mes_regalo`, cuerpo);
+    const jose = "UPDATE tickets SET metodo = $2 WHERE id IN (SELECT ticket_id FROM ticket_renglones WHERE tag_id = $1 AND tipo = 'anual')";
+    const medir = async () => {
+      const r = await correr();
+      const [p] = r.privadas;
+      return { x: p.meses[0].xCentavos, p: p.parametros.pAnualSinPromoDecimas, anualidades: p.parametros.anualidades, amc: p.parametros.anualidadMesesCobrados, texto: r.supuestos[6] };
+    };
+    await x.db.query(jose, [x.tag('10000004'), 'tarjeta']);
+    try {
+      // María en efectivo (11), José con tarjeta y Ana en línea (12): (11 + ⅔) tarifas de $90.00.
+      expect(await medir()).toMatchObject({ x: 105_000, p: 667, amc: 11, anualidades: { enLinea: 1, sinPromo: 2, total: 3 } });
+      expect((await promo({ activa: true, metodos: ['efectivo', 'tarjeta', 'transferencia'] })).status).toBe(200);
+      expect(await medir()).toMatchObject({ x: 102_000, p: 333, anualidades: { enLinea: 1, sinPromo: 1, total: 3 } });
+      expect((await promo({ activa: false })).status).toBe(200);
+      expect(await medir()).toMatchObject({ x: 12 * 9000, amc: 12, texto: 'Anualidad: vale 12 meses con cualquier método; el mes de regalo no está vigente.' });
+    } finally {
+      await x.db.query(jose, [x.tag('10000004'), 'transferencia']);
+      expect((await promo({ activa: true, metodos: ['efectivo', 'transferencia'] })).status).toBe(200);
     }
   });
 
@@ -470,10 +495,21 @@ describe('proyección v3: anualidades en línea (spec 025, T-4, AC-A9 y AC-A10)'
     expect(r.supuestos[1]).toContain('Y es lo cobrado en caja y en línea en el periodo, sin IVA, sin el cargo por servicio y neto de descuentos.');
   });
 
+  it('una corrida del modelo 3 guardada conserva su frase de la anualidad en línea', async () => {
+    const r = await correr();
+    await x.db.query(
+      `UPDATE proyecciones_historial SET parametros = (parametros - 'pAnualSinPromoDecimas' - 'metodosMesRegalo') || '{"modelo": 3, "anualidades": {"enLinea": 1, "total": 3}}' WHERE corrida_id = $1`,
+      [r.corridaId],
+    );
+    expect((await supuestosDelPdf(x.db, r.corridaId))[6]).toBe(
+      'Anualidad: en caja vale 11 meses y en línea siempre 12, sin promo. Se supone que el 33.3 % se paga en línea (1 de 3 en los últimos 12 periodos).',
+    );
+  });
+
   it('una corrida del modelo 2 guardada se sigue leyendo con sus supuestos de entonces (sin la anualidad en línea) y se imprime', async () => {
     const r = await correr();
     await x.db.query(
-      `UPDATE proyecciones_historial SET parametros = (parametros - 'pAnualEnLineaDecimas' - 'anualidades') || '{"modelo": 2}' WHERE corrida_id = $1`,
+      `UPDATE proyecciones_historial SET parametros = (parametros - 'pAnualEnLineaDecimas' - 'pAnualSinPromoDecimas' - 'metodosMesRegalo' - 'anualidades') || '{"modelo": 2}' WHERE corrida_id = $1`,
       [r.corridaId],
     );
     const supuestos = await supuestosDelPdf(x.db, r.corridaId);
