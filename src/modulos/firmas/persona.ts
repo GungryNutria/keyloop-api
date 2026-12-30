@@ -1,6 +1,7 @@
 import type { EntityManager } from 'typeorm';
 import { Calle, Privada, type Titular, Unidad } from '../../db/entidades';
 import type { DestinoDocumento } from '../documentos/guardado';
+import { nombreDeEdificio } from '../unidades/edificios';
 
 /** De quién es una firma, una impresión o un código: un titular, o un alta en espera (spec 050) hasta que se liga al titular nuevo. */
 export type Persona = DestinoDocumento;
@@ -39,5 +40,6 @@ export async function impresoDe(m: EntityManager, q: Pick<QuienFirma, 'privadaId
   if (!unidad) return { nombre, domicilio: '' };
   const calle = await m.findOneBy(Calle, { id: unidad.calleId });
   const privada = await m.findOneByOrFail(Privada, { id: q.privadaId });
-  return { nombre, domicilio: [calle?.nombre, unidad.edificio && `edificio ${unidad.edificio}`, unidad.interior && `int. ${unidad.interior}`, privada.nombre].filter(Boolean).join(', ') };
+  const edificio = await nombreDeEdificio(m, unidad);
+  return { nombre, domicilio: [calle?.nombre, edificio && `edificio ${edificio}`, unidad.interior && `int. ${unidad.interior}`, privada.nombre].filter(Boolean).join(', ') };
 }

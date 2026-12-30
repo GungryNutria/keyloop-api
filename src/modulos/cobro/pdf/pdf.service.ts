@@ -6,6 +6,7 @@ import { Bitacora, Calle, CicloEscolar, Privada, Tag, Ticket, TicketRenglon, Tit
 import { fechaHora } from '../../../comun/fecha-hora';
 import { fiscalesGuardados } from '../../titulares/fiscales';
 import { LogoService } from '../../configuracion/logo.service';
+import { nombreDeEdificio } from '../../unidades/edificios';
 import { TicketsService } from '../tickets.service';
 import { renderizar } from './renderizadores';
 import { armarTicket, EntradaTicket, FormatoTicket, TicketImprimible } from './ticket-imprimible';
@@ -71,7 +72,7 @@ export class PdfService {
       anulado: t.estado === 'anulado' ? { fecha: ticket.anuladoEn ? fecha(ticket.anuladoEn, privada.zonaHoraria) : '', motivo: caja ? t.anuladoMotivo : null } : null,
       // Spec 042: en una entrega, el tipo que tenía al recibir el TAG: convertirlo después no cambia la reimpresión.
       titular: { tipo: ticket.entregaTipo ?? titular.tipo, nombre: titular.nombre, razonSocial: titular.razonSocial, escuela: titular.escuela, alumno: titular.alumno, celular: celularVisible(titular.celular) },
-      domicilio: unidad && calle ? { calle: calle.nombre, edificio: unidad.edificio, interior: unidad.interior } : null,
+      domicilio: unidad && calle ? { calle: calle.nombre, edificio: await nombreDeEdificio(m, unidad), interior: unidad.interior } : null,
       fiscal: fiscal ? { rfc: fiscal.rfc, razonSocial: fiscal.razonSocial } : null,
       metodo: t.metodo,
       referencia: t.referencia,

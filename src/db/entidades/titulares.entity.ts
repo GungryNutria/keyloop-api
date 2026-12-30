@@ -6,6 +6,11 @@ export class Unidad extends Operativa {
   @Column('uuid')
   calleId!: string;
 
+  /** Nulo: casa sin edificio. Siempre de su misma calle (llave compuesta). */
+  @Column({ type: 'uuid', nullable: true })
+  edificioId!: string | null;
+
+  /** Copia del nombre del edificio solo para poder volver a la API anterior (spec 058): se escribe y no se lee. Se quita en la E5. */
   @Column({ type: 'text', nullable: true })
   edificio!: string | null;
 
