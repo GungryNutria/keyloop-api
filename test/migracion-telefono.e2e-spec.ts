@@ -1,5 +1,6 @@
 import { DataSource } from 'typeorm';
 import { TelefonoProvisional1795734200000 } from '../src/db/migraciones/1795734200000-telefono-provisional';
+import { TitularesVersiones1797281800000 } from '../src/db/migraciones/1797281800000-titulares-versiones';
 import { baseAislada, crearDs, idsF1 } from './arnes';
 
 /** AC-11 (REQ-12, RNF-5): el provisional se pone solo a quien no tiene teléfono, y la bitácora cuenta por privada. */
@@ -43,6 +44,7 @@ describe('migración telefono-provisional sobre F1-I (AC-11)', () => {
     await owner.initialize();
     // "Antes": Ana, José y Visita Demo sin teléfono; María, Jardines y Luis con el suyo; un proveedor de Demo Sur con el celular vacío ('').
     await comoDueno(async (q) => {
+      await new TitularesVersiones1797281800000().down(q); // vino después: su trigger no existía
       await q.query('UPDATE titulares SET celular = NULL WHERE id = ANY($1)', [[ids.titulares.ana, ids.titulares.jose]]);
       proveedorSur = ((await q.query("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, razon_social, celular) VALUES ($1, $2, 'proveedor', 'Proveedor Sur', 'proveedor sur', 'PS SA', '') RETURNING id", [ids.empresas.innovaccess, ids.privadas.sur])) as { id: string }[])[0].id;
     });
