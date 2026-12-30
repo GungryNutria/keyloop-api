@@ -64,6 +64,13 @@ export class CortesPeriodoDto {
   diasConCambios!: number;
   /** En los días cerrados: el neto en efectivo en vivo menos el que guardó el corte, con signo (la suma del efecto posterior de cada Día). */
   efectoPosteriorCentavos!: number;
+  /** Spec 057: cortes del periodo con al menos una corrección. */
+  cortesCorregidos!: number;
+  /** Spec 057: lo que faltó y lo que sobró con las cifras de cuando se cerró; iguales a las de arriba si ninguna corrección las cambió. */
+  faltantesAlCerrarCentavos!: number | null;
+  sobrantesAlCerrarCentavos!: number | null;
+  /** Spec 057: el primer corte del periodo cambió por corregir uno anterior al periodo, que no está en `cortesCorregidos`. */
+  cambioDesdeAntes!: boolean;
 }
 
 /** `GET /reportes/mes` y `GET /reportes/anio` (spec 054). Un periodo sin movimientos responde 200 con ceros. */

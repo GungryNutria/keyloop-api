@@ -13,6 +13,16 @@ export interface CuerpoCierre {
   saldoInicialCentavos?: number;
 }
 
+/** Cambia un corte cerrado a mano, sin el trigger que lo congela (spec 057). Los CHECK siguen puestos. Con la conexión de superusuario. */
+export async function sinCongelar<T>(db: Client, f: () => Promise<T>): Promise<T> {
+  await db.query('SET session_replication_role = replica');
+  try {
+    return await f();
+  } finally {
+    await db.query('RESET session_replication_role');
+  }
+}
+
 /** El monto en billetes y monedas, de mayor a menor. Solo múltiplos de 50 centavos: lo demás no se puede contar. */
 export const enPiezas = (monto: number): Piezas => {
   let resto = monto;
@@ -43,13 +53,13 @@ export async function cerrarViejo(api: ReturnType<typeof cliente>, db: Client, c
   const { contadoCentavos: contado, retiroBancoCentavos: retiro, observaciones } = cuerpo;
   const r = await api.post('/api/v1/cierres', contando({ ...cuerpo, contadoCentavos: contado - (contado % 50), observaciones: observaciones ?? 'x' }));
   if (r.status !== 201) return r;
-  await db.query(
+  await sinCongelar(db, () => db.query(
     `UPDATE cierres_caja SET contado_desglose = NULL, retiro_desglose = NULL, retiro_recibe = NULL, observaciones = $2, contado_centavos = $3::bigint,
        diferencia_centavos = $3::bigint - esperado_centavos, saldo_calculado_centavos = esperado_centavos - $4::bigint, saldo_a_continuar_centavos = esperado_centavos - $4::bigint,
        resumen = jsonb_set(resumen, '{cifras}', (resumen -> 'cifras') - 'desglose' || jsonb_build_object('contado', $3::bigint, 'diferencia', $3::bigint - esperado_centavos,
          'saldoCalculado', esperado_centavos - $4::bigint, 'saldoAContinuar', esperado_centavos - $4::bigint, 'observaciones', $2::text))
      WHERE id = $1`,
     [r.body.cierre.id, observaciones?.trim() || null, contado, retiro],
-  );
+  ));
   return api.get(`/api/v1/cierres/dia?fecha=${cuerpo.fecha}`);
 }

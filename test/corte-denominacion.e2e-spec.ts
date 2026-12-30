@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
-import { cerrarViejo } from './escenarios/corte';
+import { cerrarViejo, sinCongelar } from './escenarios/corte';
 
 /**
  * Spec 053 (T1): el corte por billetes y monedas. Días de noviembre de 2026 de Demo Norte (America/Mexico_City), con cierres sin desglose (como
@@ -143,7 +143,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     // Y desde un día más adelante, con el 6 sin cerrar y sin movimientos.
     expect((await dia('2026-11-07')).saldoInicial).toMatchObject({ centavos: 150_000, diasSinCerrar: [] });
     const caja = (await e.api('super.norte').get(`${V}/reportes/cierre?fecha=2026-11-05`)).body.efectivoEnCaja;
-    expect(caja.desglose).toEqual({ contado: [p(500, 5)], retiro: [p(500, 2)], retiroRecibe: 'Persona Prueba', ajuste: [], saldo: [p(500, 3)] });
+    expect(caja.desglose).toEqual({ contado: [p(500, 5)], retiro: [p(500, 2)], retiroRecibe: 'Persona Prueba', ajuste: [], correccion: [], saldo: [p(500, 3)] });
     expect(caja.saldoInicialCentavos + caja.efectivoCobradoCentavos - caja.gastosEfectivoCentavos + caja.diferenciaCentavos - caja.retiroBancoCentavos).toBe(caja.saldoCalculadoCentavos);
   });
 
@@ -197,7 +197,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
   });
 
   it('los candados también están en la base (CHECK)', async () => {
-    const cambia = (sql: string, valores: unknown[] = []) => db.query(`UPDATE cierres_caja SET ${sql} WHERE privada_id = '${norte}' AND fecha = '2026-11-05'`, valores);
+    const cambia = (sql: string, valores: unknown[] = []) => sinCongelar(db, () => db.query(`UPDATE cierres_caja SET ${sql} WHERE privada_id = '${norte}' AND fecha = '2026-11-05'`, valores));
     const DESGLOSE = 'cierres_caja_desglose_ck';
     const casos: [string, unknown[], string][] = [
       [`contado_desglose = '{"50000": 4}'`, [], DESGLOSE], // no suma
@@ -222,7 +222,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
       const error = await cambia(sql, valores).then(() => null, (x: { code: string; constraint: string }) => [x.code, x.constraint]);
       expect([sql, error]).toEqual([sql, ['23514', constraint]]);
     }
-    await expect(db.query("UPDATE cierres_caja SET retiro_recibe = 'x' WHERE privada_id = $1 AND fecha = '2026-11-02'", [norte])).rejects.toMatchObject({ code: '23514', constraint: DESGLOSE });
+    await expect(sinCongelar(db, () => db.query("UPDATE cierres_caja SET retiro_recibe = 'x' WHERE privada_id = $1 AND fecha = '2026-11-02'", [norte]))).rejects.toMatchObject({ code: '23514', constraint: DESGLOSE });
     await expect(db.query("UPDATE solicitudes SET ajuste_desglose = '{\"50\": 1}' WHERE tipo = 'cierre_ajuste'")).rejects.toMatchObject({ code: '23514', constraint: 'solicitudes_ajuste_desglose_ck' });
   });
 
@@ -239,6 +239,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     const conDiferencia = async (n: number) => {
       await db.query('BEGIN');
       try {
+        await db.query('SET LOCAL session_replication_role = replica'); // sin el trigger que congela el corte (spec 057); el CHECK sigue
         return await db.query("UPDATE cierres_caja SET efectivo_cobrado_centavos = efectivo_cobrado_centavos + $2, esperado_centavos = esperado_centavos + $2, diferencia_centavos = $3 WHERE privada_id = $1 AND fecha = '2026-11-08'", [norte, -49 - n, n])
           .then((r) => r.rowCount, (x: { constraint: string }) => x.constraint);
       } finally {
@@ -262,7 +263,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     const reporte = async (ruta: string) => (await e.api('super.norte').get(`${V}/reportes/${ruta}`)).body;
     const mes = await reporte('mes?mes=2026-11');
     // Retiros: 200 (sin desglose) + 1,000 + 500 (sin desglose) + 1,000. Faltó 50 + 50 + 10 + 0.49; sobró 0.30 + 7. El 4 quedó sin cerrar.
-    const cortes = { diasCerrados: 8, diasSinCerrar: 1, retiroCentavos: 270_000, faltantesCentavos: 11_049, sobrantesCentavos: 730, diasConCambios: 0, efectoPosteriorCentavos: 0 };
+    const cortes = { diasCerrados: 8, diasSinCerrar: 1, retiroCentavos: 270_000, faltantesCentavos: 11_049, sobrantesCentavos: 730, diasConCambios: 0, efectoPosteriorCentavos: 0, cortesCorregidos: 0, faltantesAlCerrarCentavos: 11_049, sobrantesAlCerrarCentavos: 730, cambioDesdeAntes: false };
     expect(mes.cortes).toEqual(cortes);
     expect((await reporte('anio?anio=2026')).cortes).toMatchObject({ diasCerrados: 8, retiroCentavos: 270_000, faltantesCentavos: 11_049, sobrantesCentavos: 730, diasConCambios: 0 });
 

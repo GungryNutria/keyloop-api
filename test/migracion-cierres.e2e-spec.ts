@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { CierresCaja1797275400000 } from '../src/db/migraciones/1797275400000-cierres-caja';
+import { CorregirCortes1797281100000 } from '../src/db/migraciones/1797281100000-corregir-cortes';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -49,6 +50,7 @@ describe('migración cierres de caja (spec 011)', () => {
     const indice = async () => (await owner.query("SELECT to_regclass('public.tickets_creado') IS NOT NULL AS x")).rows[0].x;
     await owner.query('BEGIN');
     try {
+      await new CorregirCortes1797281100000().down(qr()); // spec 057: su tabla referencia los cierres
       await migracion.down(qr());
       expect([await existe(), await indice()]).toEqual([false, false]);
       expect((await owner.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'solicitudes' AND column_name = 'cierre_id'")).rows[0].n).toBe(0);

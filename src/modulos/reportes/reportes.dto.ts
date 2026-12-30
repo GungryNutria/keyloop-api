@@ -1,5 +1,5 @@
 import { IsISO8601, IsOptional, Matches } from 'class-validator';
-import { AnuladosSinAutorizacionDto, DineroRetenidoDto, PiezasAjusteDto, PiezasDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
+import { AnuladosSinAutorizacionDto, DineroRetenidoDto, OriginalDto, PiezasAjusteDto, PiezasDto, ReembolsoDelDiaDto, SaldoInicialCorregidoDto } from '../cierres/cierres.dto';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 
 /**
@@ -113,7 +113,9 @@ export class DesgloseEnCajaDto {
   retiroRecibe!: string | null;
   /** Con signo; vacío si no hay ajuste. */
   ajuste!: PiezasAjusteDto[];
-  /** Contado − retiro + ajuste: suma `saldoAContinuarCentavos`. */
+  /** Spec 057: con signo; vacío si no hay correcciones. */
+  correccion!: PiezasAjusteDto[];
+  /** Contado − retiro + ajuste + corrección: suma `saldoAContinuarCentavos`. */
   saldo!: PiezasDto[];
 }
 
@@ -137,8 +139,16 @@ export class EfectivoEnCajaDto {
   saldoCalculadoCentavos!: number;
   /** 0 si el cierre no tiene ajuste. */
   ajusteSaldoCentavos!: number;
-  /** Saldo calculado + ajuste. */
+  /** Spec 057: suma de las correcciones, con signo; 0 si no hay. */
+  correccionesCentavos!: number;
+  /** Spec 057: cuántas correcciones tiene el corte. */
+  correcciones!: number;
+  /** Saldo calculado + ajuste + correcciones. */
   saldoAContinuarCentavos!: number;
+  /** Spec 057: las cifras sin las correcciones; nulo si el corte no se corrigió ni cambió por corregir el anterior. */
+  original!: OriginalDto | null;
+  /** Spec 057: nulo si el saldo inicial es con el que se cerró. */
+  saldoInicialCorregido!: SaldoInicialCorregidoDto | null;
   contadoCentavos!: number;
   /** Contado − esperado: negativo si faltó, positivo si sobró. */
   diferenciaCentavos!: number;
@@ -332,11 +342,11 @@ export class GastoDiarioDto {
  * operación de ese mismo rango. Los reembolsos por suspensión y las devoluciones en línea NO son ajustes (van en `reembolsosDelDia`).
  */
 export class AjusteReporteDto {
-  /** `ticket_anulado`, `gasto_cancelado` o `saldo_ajustado` (ajuste del saldo a continuar de un corte). */
-  tipo!: 'ticket_anulado' | 'gasto_cancelado' | 'saldo_ajustado';
-  /** Folio del ticket o del gasto; nulo en `saldo_ajustado`. */
+  /** `ticket_anulado`, `gasto_cancelado`, `saldo_ajustado` (ajuste del saldo a continuar de un corte) o `saldo_corregido` (spec 057: una corrección). */
+  tipo!: 'ticket_anulado' | 'gasto_cancelado' | 'saldo_ajustado' | 'saldo_corregido';
+  /** Folio del ticket o del gasto; nulo en `saldo_ajustado` y `saldo_corregido`. */
   folio!: number | null;
-  /** Día de la operación (AAAA-MM-DD): el del ticket o gasto, o el del corte ajustado. */
+  /** Día de la operación (AAAA-MM-DD): el del ticket o gasto, o el del corte ajustado o corregido. */
   fechaOperacion!: string;
   /** Día local del ajuste (AAAA-MM-DD). */
   fechaAjuste!: string;
@@ -346,7 +356,7 @@ export class AjusteReporteDto {
   anteriorCentavos!: number;
   /**
    * 0 en un gasto cancelado; en un ticket anulado, lo que no se devolvió al anularlo (spec 043; 0 en los de antes y en los pagos en línea); en un
-   * saldo ajustado, el saldo a continuar nuevo.
+   * saldo ajustado o corregido, el saldo a continuar nuevo.
    */
   nuevoCentavos!: number;
   /** `nuevoCentavos - anteriorCentavos`. */

@@ -3,7 +3,8 @@ import { ErrorApi } from '../../comun/error-api';
 
 /**
  * Candado del cierre del día de una privada (spec 010 D-6, spec 011). Llave única para los dos lados:
- * - el alta de un gasto (y en la 011 lo que mueva dinero del día) toma el candado COMPARTIDO (`candadoCierreCompartido`);
+ * - todo lo que mueve efectivo (cobro en efectivo, alta y cancelación de un gasto, reembolso, devolución) toma el candado COMPARTIDO (`candadoCierreCompartido`):
+ *   entre ellos no se esperan;
  * - el cierre de caja (011) toma el EXCLUSIVO con la misma llave: `SELECT pg_advisory_xact_lock(${LLAVE_CANDADO_CIERRE})`.
  * Así un cierre espera a los gastos en curso y un gasto que llega durante el cierre ve el cierre ya escrito.
  * Ambos son de transacción (`_xact_`): se sueltan solos al terminar.
@@ -15,7 +16,7 @@ export async function candadoCierreCompartido(m: EntityManager, privadaId: strin
 }
 
 /**
- * El candado EXCLUSIVO del cierre (spec 011, D-7): lo toman cerrar el día y ajustar el saldo (directo, al pedirlo o al aprobarlo).
+ * El candado EXCLUSIVO del cierre (spec 011, D-7): lo toman cerrar el día, ajustar el saldo (directo, al pedirlo o al aprobarlo) y corregir un corte (spec 057).
  * Va antes de cualquier bloqueo de fila de la transacción, incluida la privada FOR SHARE.
  */
 export async function candadoCierreExclusivo(m: EntityManager, privadaId: string): Promise<void> {
