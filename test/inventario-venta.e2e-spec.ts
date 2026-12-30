@@ -10,6 +10,10 @@ const V = '/api/v1';
 type Resp = { status: number; body: { codigo?: string; mensaje?: string; detalles?: Record<string, unknown> } };
 type Creado = { id: string; folio: number; tagsCreados: { tagId: string; numero: string }[] };
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87127${String(++serie).padStart(5, '0')}`;
+
 describe('la caja vende solo TAGs libres (spec 041, I2)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
@@ -112,7 +116,7 @@ describe('la caja vende solo TAGs libres (spec 041, I2)', () => {
     const [ana, jardines] = [titulares().ana, titulares().jardines];
     await cancelar((await cobrar(nuevo(jardines, '10000321'))).tagsCreados[0].tagId);
     await ok('10000322', 'bloquear', 'robado');
-    const visita = (await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Inventario', celular: '8710000299' })).body.id as string;
+    const visita = (await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Inventario', celular: cel() })).body.id as string;
     const anulado = await cobrar({ titularId: ana, renglones: [], extras: { portaTag: 1 } });
     expect((await anular(anulado.id)).status).toBe(201);
     const foto = async () => (await db.query("SELECT (SELECT count(*)::int FROM tags) AS tags, (SELECT count(*)::int FROM tickets) AS tickets, (SELECT count(*)::int FROM titulares) AS titulares, (SELECT count(*)::int FROM bitacora) AS bitacora, (SELECT string_agg(estado, ',' ORDER BY numero) FROM inventario_tags WHERE numero IN ('10000321', '10000322')) AS inventario")).rows[0];
@@ -124,7 +128,7 @@ describe('la caja vende solo TAGs libres (spec 041, I2)', () => {
     ];
     for (const [numero, estado, cajero, supervisor] of casos) {
       const entradas: [string, (u: string) => PromiseLike<Resp>][] = [
-        ['alta directa', (u) => e.api(u).post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Otra Visita', celular: '8710000299', tags: [{ numero }] })],
+        ['alta directa', (u) => e.api(u).post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Otra Visita', celular: cel(), tags: [{ numero }] })],
         ['TAG a un titular', (u) => e.api(u).post(`${V}/titulares/${visita}/tags`, { numero })],
         ['alta con cobro', (u) => enviar({ alta: { titular: { tipo: 'proveedor', nombre: 'Proveedor Nuevo', celular: '8710000203', razonSocial: 'PN SA' }, tags: [{ numero }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } }, 31_500, u)],
         ['TAG nuevo, vista previa', (u) => previa(nuevo(ana, numero), u)],
@@ -146,7 +150,7 @@ describe('la caja vende solo TAGs libres (spec 041, I2)', () => {
     expect(await foto()).toEqual(antes);
     // Y los que sí: el mismo camino los deja entregados.
     expect((await e.api('caja.norte').post(`${V}/titulares/${visita}/tags`, { numero: '10000323' })).status).toBe(201);
-    expect((await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Libre', celular: '8710000299', tags: [{ numero: '10000324' }] })).status).toBe(201);
+    expect((await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Libre', celular: cel(), tags: [{ numero: '10000324' }] })).status).toBe(201);
     await cobrar(reponer(jardines, tag('10000010'), '10000325'));
     expect([await enInventario('10000323'), await enInventario('10000324'), await enInventario('10000325')]).toEqual(['entregado', 'entregado', 'entregado']);
   });
@@ -190,7 +194,7 @@ describe('la caja vende solo TAGs libres (spec 041, I2)', () => {
   });
 
   it('dos veces la misma alta directa con TAG y la misma llave, a la vez: un solo titular, sin TAG_DUPLICADO', async () => {
-    const alta = () => e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Doble', celular: '8710000299', tags: [{ numero: '10000360' }] }).set('Idempotency-Key', 'iv-alta-doble');
+    const alta = () => e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Doble', celular: cel(), tags: [{ numero: '10000360' }] }).set('Idempotency-Key', 'iv-alta-doble');
     const r = await Promise.all([alta(), alta()]);
     expect(r.map((x) => x.status)).toEqual([201, 201]);
     expect(r[0].body.id).toBe(r[1].body.id);

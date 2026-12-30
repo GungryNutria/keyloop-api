@@ -9418,6 +9418,16 @@
       "TitularFichaDto": {
         "type": "object",
         "properties": {
+          "portalCambio": {
+            "enum": [
+              "movida",
+              "separada",
+              "ya_tenia",
+              "sin_cuenta",
+              "retirada"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -9674,6 +9684,13 @@
       "EditarTitularDto": {
         "type": "object",
         "properties": {
+          "cuentaPortal": {
+            "type": "string",
+            "enum": [
+              "conservar",
+              "retirar"
+            ]
+          },
           "nombre": {
             "type": "string",
             "maxLength": 120

@@ -43,6 +43,8 @@ import { anulacionesPendientes } from './anulacion-pendiente';
 import { devolucionesDe, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
 import { TicketsService } from './tickets.service';
+import { bloquearCuentas } from '../../db/acceso-residente';
+import { normalizarCelular } from '../../core/contacto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const invalido = (campo: string, mensaje: string) =>
@@ -996,6 +998,9 @@ export class CobroService {
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7), también a una web vieja que reintenta sin `desde`
     if (d.metodo !== 'en_linea') exigirDesde(d);
+    // SCRUM-84: con un titular nuevo, el candado `cuenta:` de su celular va antes que cualquier otro. El reintento de la misma llave que esperó
+    // aquí encuentra su ticket en `resolver`, antes de revisar si el número está en uso.
+    if (d.alta?.titular) await bloquearCuentas(this.m, [normalizarCelular(d.alta.titular.celular)]);
     // El candado COMPARTIDO del cierre va antes de todo bloqueo: en un cobro en efectivo (spec 057: no entra dinero a medio cerrar o corregir) y en el que
     // sustituye a un anulado, que puede devolver lo que sobra (spec 043). Los cobros no se esperan entre sí.
     if ((d.metodo === 'efectivo' && d.totalEsperadoCentavos > 0) || d.sustituyeTicketId || d.anulaTicketId) await candadoCierreCompartido(this.m, this.privadaId);
