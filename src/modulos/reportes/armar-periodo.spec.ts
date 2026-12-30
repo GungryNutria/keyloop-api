@@ -14,7 +14,7 @@ const entrada = (tipo: 'mes' | 'anio', extra: Partial<EntradaPeriodo> = {}): Ent
   };
 };
 const corte = (fecha: string, x: Partial<CorteDelDia> = {}): CorteDelDia => ({
-  fecha, efectivoCobradoCentavos: 0, gastosEfectivoCentavos: 0, reembolsosEfectivoCentavos: 0, retiroCentavos: 0, diferenciaCentavos: 0, ...x,
+  fecha, efectivoCobradoCentavos: 0, gastosEfectivoCentavos: 0, reembolsosEfectivoCentavos: 0, retiroCentavos: 0, diferenciaCentavos: 0, corregido: false, saldoInicialCorreccionCentavos: 0, ...x,
 });
 const suma = <T>(xs: T[], de: (x: T) => number) => xs.reduce((s, x) => s + de(x), 0);
 
@@ -31,8 +31,16 @@ describe('armarPeriodo (spec 054)', () => {
 
   it('un faltante y un sobrante del mismo monto no se cancelan; sin días cerrados, retiro y diferencias son nulos', () => {
     const { cortes } = armarPeriodo(entrada('mes', { ingresosPorDia: [], gastosPorDia: [], cortes: [corte('2026-12-02', { diferenciaCentavos: -5_000, retiroCentavos: 100 }), corte('2026-12-03', { diferenciaCentavos: 5_000, retiroCentavos: 200 })] }));
-    expect(cortes).toEqual({ diasCerrados: 2, diasSinCerrar: 0, retiroCentavos: 300, faltantesCentavos: 5_000, sobrantesCentavos: 5_000, diasConCambios: 0, efectoPosteriorCentavos: 0 });
-    expect(armarPeriodo(entrada('mes', { ingresosPorDia: [], gastosPorDia: [] })).cortes).toEqual({ diasCerrados: 0, diasSinCerrar: 0, retiroCentavos: null, faltantesCentavos: null, sobrantesCentavos: null, diasConCambios: 0, efectoPosteriorCentavos: 0 });
+    expect(cortes).toEqual({ diasCerrados: 2, diasSinCerrar: 0, retiroCentavos: 300, faltantesCentavos: 5_000, sobrantesCentavos: 5_000, diasConCambios: 0, efectoPosteriorCentavos: 0, cortesCorregidos: 0, faltantesAlCerrarCentavos: 5_000, sobrantesAlCerrarCentavos: 5_000, cambioDesdeAntes: false });
+    expect(armarPeriodo(entrada('mes', { ingresosPorDia: [], gastosPorDia: [] })).cortes).toEqual({ diasCerrados: 0, diasSinCerrar: 0, retiroCentavos: null, faltantesCentavos: null, sobrantesCentavos: null, diasConCambios: 0, efectoPosteriorCentavos: 0, cortesCorregidos: 0, faltantesAlCerrarCentavos: null, sobrantesAlCerrarCentavos: null, cambioDesdeAntes: false });
+  });
+
+  it('spec 057: con cortes corregidos, las diferencias vigentes y las de cuando se cerró; un faltante puede pasar a sobrante', () => {
+    const cortes = [corte('2026-12-02', { corregido: true }), corte('2026-12-03', { diferenciaCentavos: 2_000, saldoInicialCorreccionCentavos: -50_000 }), corte('2026-12-04', { diferenciaCentavos: -300 })];
+    const r = (x: CorteDelDia[]) => armarPeriodo(entrada('mes', { ingresosPorDia: [], gastosPorDia: [], cortes: x })).cortes;
+    expect(r(cortes)).toMatchObject({ cortesCorregidos: 1, faltantesCentavos: 300, sobrantesCentavos: 2_000, faltantesAlCerrarCentavos: 48_300, sobrantesAlCerrarCentavos: 0, cambioDesdeAntes: false });
+    // El corregido es de un periodo anterior: aquí solo se ve el que recibió el cambio.
+    expect(r(cortes.slice(1))).toMatchObject({ cortesCorregidos: 0, faltantesAlCerrarCentavos: 48_300, cambioDesdeAntes: true });
   });
 
   it('un corte con cobro, gasto y devolución en efectivo iguales a lo vivo no tiene cambios; la devolución por transferencia no toca la caja', () => {

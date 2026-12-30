@@ -5,14 +5,14 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
 import { crearDs } from './arnes';
 
 /**
- * Spec 025 y 055: el portal llega a producción cuando su base ya va en `1797280800000-pre-registro` o más adelante (`1797280900000-frase-del-dia`, `1797281000000-avisos-equipo`), así que `1797277700000-terminos-aceptaciones` y
+ * Spec 025 y 055: el portal llega a producción cuando su base ya va en `1797280800000-pre-registro` o más adelante (`1797280900000-frase-del-dia`, `1797281000000-avisos-equipo`, `1797281100000-corregir-cortes`), así que `1797277700000-terminos-aceptaciones` y
  * `1797280600000-sesion-app-vence` corren después. El resultado tiene que ser el mismo que en una instalación nueva, y debe poder bajarse y volver a subir.
  */
 type Clase = new () => MigrationInterface;
 const DIR = join(__dirname, '../src/db/migraciones');
 const TARDIAS = ['TerminosAceptaciones1797277700000', 'SesionAppVence1797280600000'];
 
-describe('migraciones del portal sobre la base de producción (en 80800, 80900 y 81000)', () => {
+describe('migraciones del portal sobre la base de producción (en 80800, 80900, 81000 y 81100)', () => {
   let admin: Client;
   let todas: Clase[];
   const bases: string[] = [];
@@ -20,9 +20,9 @@ describe('migraciones del portal sobre la base de producción (en 80800, 80900 y
   const urlAdmin = (nombre: string) => Object.assign(new URL(process.env.TEST_PG_ADMIN_URL_USADA as string), { pathname: `/${nombre}` }).toString();
 
   beforeAll(async () => {
-    const archivos = readdirSync(DIR).filter((a) => Number(a.slice(0, 13)) <= 1797281000000).sort();
+    const archivos = readdirSync(DIR).filter((a) => Number(a.slice(0, 13)) <= 1797281100000).sort();
     todas = await Promise.all(archivos.map(async (a) => Object.values((await import(join(DIR, a))) as Record<string, Clase>)[0]));
-    expect(todas.slice(-3).map((m) => m.name)).toEqual(['PreRegistro1797280800000', 'FraseDelDia1797280900000', 'AvisosEquipo1797281000000']);
+    expect(todas.slice(-4).map((m) => m.name)).toEqual(['PreRegistro1797280800000', 'FraseDelDia1797280900000', 'AvisosEquipo1797281000000', 'CorregirCortes1797281100000']);
     admin = new Client({ connectionString: process.env.TEST_PG_ADMIN_URL_USADA });
     await admin.connect();
   });
@@ -69,7 +69,7 @@ describe('migraciones del portal sobre la base de producción (en 80800, 80900 y
     }
   };
 
-  it.each([['80800', 2], ['80900', 1], ['81000', 0]] as const)('con la base en %s aplica solo las dos que faltan, queda como una instalación nueva, y baja y sube igual', async (_base, sinLasUltimas) => {
+  it.each([['80800', 3], ['80900', 2], ['81000', 1], ['81100', 0]] as const)('con la base en %s aplica solo las dos que faltan, queda como una instalación nueva, y baja y sube igual', async (_base, sinLasUltimas) => {
     const hasta = todas.slice(0, todas.length - sinLasUltimas);
     const [referencia, produccion] = [await nueva(), await nueva()];
     await migrar(referencia, hasta);

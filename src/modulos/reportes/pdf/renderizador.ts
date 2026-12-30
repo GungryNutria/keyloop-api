@@ -361,7 +361,10 @@ function medirDelDia(doc: Doc, r: ReporteImprimible): BloquePdf {
   const caja = r.caja.filas
     ? medirTabla(doc, [{ ancho: anchoIzq * 0.5, align: 'left' }, { ancho: anchoIzq * 0.5, align: 'right' }], [], r.caja.filas.map((f) => ({ celdas: [f.etiqueta, f.valor], estilo: f.total ? ('total' as const) : undefined })))
     : null;
-  const altoCaja = caja ? altoTabla(caja) - caja.altoEncabezado : altoTexto(doc, r.caja.sinCerrar ?? '', anchoIzq, { tam: 9 }, 3);
+  const altoFilas = caja ? altoTabla(caja) - caja.altoEncabezado : altoTexto(doc, r.caja.sinCerrar ?? '', anchoIzq, { tam: 9 }, 3);
+  const avisos = r.caja.avisos.join(' ');
+  const hAvisos = avisos === '' ? 0 : altoTexto(doc, avisos, anchoIzq, { tam: TAM_NOTA }, 6);
+  const altoCaja = altoFilas + (hAvisos > 0 ? 3 + hAvisos : 0);
   const anchoProd = anchoDer / 5;
   const prod = medirTabla(doc, Array.from({ length: 5 }, () => ({ ancho: anchoProd, align: 'right' as const })), r.productividad.encabezados, [{ celdas: r.productividad.valores }]);
   const hNota = altoTexto(doc, r.productividad.nota, anchoDer, { tam: TAM_NOTA }, 3);
@@ -371,7 +374,8 @@ function medirDelDia(doc: Doc, r: ReporteImprimible): BloquePdf {
     dibujar(d, x, y) {
       titulo(d, r.caja.titulo, x, y, anchoIzq);
       if (caja) dibujarFilas(d, caja, x, y + hTitulo, 0, caja.filas.length);
-      else parrafo(d, r.caja.sinCerrar ?? '', x, y + hTitulo, anchoIzq, altoCaja, { tam: 9 });
+      else parrafo(d, r.caja.sinCerrar ?? '', x, y + hTitulo, anchoIzq, altoFilas, { tam: 9 });
+      if (hAvisos > 0) parrafo(d, avisos, x, y + hTitulo + altoFilas + 3, anchoIzq, hAvisos, { tam: TAM_NOTA });
       const xd = x + anchoIzq + hueco;
       titulo(d, 'Productividad del día', xd, y, anchoDer);
       const fin = dibujarTabla(d, prod, xd, y + hTitulo);

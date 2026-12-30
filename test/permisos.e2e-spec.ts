@@ -65,6 +65,7 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'tag.reanudar': ['post', `${V}/tags/00000000-0000-4000-8000-000000000001/reanudar`, { motivo: 'x' }],
     'tag.suspender': ['post', `${V}/tags/00000000-0000-4000-8000-000000000001/solicitar-suspension`, { motivo: 'x' }],
     // Spec 010: sin Idempotency-Key ⇒ 400 sin escribir nada; cancelar un gasto que no existe ⇒ 404
+    'cierre.corregir': ['post', `${V}/cierres/00000000-0000-4000-8000-000000000001/correcciones/vista-previa`, { correccionCentavos: 100, desglose: [] }],
     'gasto.registrar': ['post', `${V}/gastos`, {}],
     'gasto.cancelar': ['post', `${V}/gastos/00000000-0000-4000-8000-000000000001/solicitar-cancelacion`, { motivo: 'x' }],
     // Spec 011: el corte del día (sin escribir nada); ajustar un cierre que no existe ⇒ 404. El cajero ve el corte (spec 053, D6) y recibe 403 al ajustar.

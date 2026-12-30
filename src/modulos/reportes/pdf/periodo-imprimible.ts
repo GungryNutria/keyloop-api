@@ -107,9 +107,10 @@ export function periodoImprimible(r: ReportePeriodoDto, meta: MetaPeriodo): Peri
       filas: ([['Retiros para corte', c.retiroCentavos], ['Faltantes', c.faltantesCentavos], ['Sobrantes', c.sobrantesCentavos]] as const).map(([k, v]) => [k, v === null ? RAYA : monto(v)]),
       parrafos: [
         [
-          { texto: c.diasCerrados === 0 ? 'Sin días cerrados: no hay retiros ni diferencias que mostrar.' : `Lo que se guardó al cerrar ${c.diasCerrados === 1 ? 'un día' : dias(c.diasCerrados)}.` },
+          { texto: textoCortes(c) },
           ...(sinCerrar ? [{ texto: ' ' }, { texto: sinCerrar, negrita: true }, { texto: '; lo cobrado y los gastos sí están sumados.' }] : []),
         ],
+        ...correcciones(c, mes),
         ...(c.diasConCambios > 0
           ? [[{ texto: `${dias(c.diasConCambios)} con cambios después del cierre`, negrita: true }, { texto: `: ${c.efectoPosteriorCentavos > 0 ? '+' : ''}${monto(c.efectoPosteriorCentavos)} en efectivo, ya en el neto.` }]]
           : []),
@@ -119,6 +120,27 @@ export function periodoImprimible(r: ReportePeriodoDto, meta: MetaPeriodo): Peri
     grafica: mes && cobrado > 0 ? grafica(r) : null,
     renglones: renglones(r, mes ? `Día por día · ${periodo}` : 'Mes por mes'),
   };
+}
+
+const corregido = (c: ReportePeriodoDto['cortes']): boolean => c.cortesCorregidos > 0 || c.cambioDesdeAntes;
+
+function textoCortes(c: ReportePeriodoDto['cortes']): string {
+  if (c.diasCerrados === 0) return 'Sin días cerrados: no hay retiros ni diferencias que mostrar.';
+  const cuantos = c.diasCerrados === 1 ? 'un día' : dias(c.diasCerrados);
+  return corregido(c) ? `Retiros y diferencias de ${cuantos}, ya con las correcciones.` : `Lo que se guardó al cerrar ${cuantos}.`;
+}
+
+/** Spec 057: cuántos cortes se corrigieron y cuánto era al cerrar; solo se nombra lo que cambió. */
+function correcciones(c: ReportePeriodoDto['cortes'], mes: boolean): Tramo[][] {
+  if (!corregido(c)) return [];
+  const eran = ([['los faltantes', c.faltantesAlCerrarCentavos, c.faltantesCentavos], ['los sobrantes', c.sobrantesAlCerrarCentavos, c.sobrantesCentavos]] as const)
+    .flatMap(([que, antes, ahora]) => (antes !== null && antes !== ahora ? [`${que} eran ${monto(antes)}`] : []));
+  // Las dos si pasaron las dos cosas: el corte anterior al periodo no está en `cortesCorregidos`.
+  const titulo = [
+    ...(c.cortesCorregidos > 0 ? [`${c.cortesCorregidos === 1 ? '1 corte corregido' : `${numero(c.cortesCorregidos)} cortes corregidos`}.`] : []),
+    ...(c.cambioDesdeAntes ? [`Cambió por una corrección de un corte anterior a este ${mes ? 'mes' : 'año'}.`] : []),
+  ].join(' ');
+  return [[{ texto: titulo, negrita: true }, ...(eran.length > 0 ? [{ texto: ` Al cerrar, ${eran.join(' y ')}.` }] : [])]];
 }
 
 /** Anterior al primer ticket o gasto de la privada. */

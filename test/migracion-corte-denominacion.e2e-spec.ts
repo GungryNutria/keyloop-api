@@ -2,6 +2,7 @@ import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { DENOMINACIONES } from '../src/core/denominaciones';
 import { CorteDenominacion1797280500000 } from '../src/db/migraciones/1797280500000-corte-denominacion';
+import { CorregirCortes1797281100000 } from '../src/db/migraciones/1797281100000-corregir-cortes';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -13,10 +14,13 @@ describe('migración corte por denominación (spec 053)', () => {
   let db: Client;
   let owner: Client;
   const migracion = new CorteDenominacion1797280500000();
+  const posterior = new CorregirCortes1797281100000();
+  /** En el orden real: la de la spec 057, posterior y apoyada en esta, se quita antes y se pone después. */
   const correr = async (sentido: 'up' | 'down') => {
+    const qr = { query: (sql: string) => owner.query(sql) } as unknown as QueryRunner;
     await owner.query('BEGIN');
     try {
-      await migracion[sentido]({ query: (sql: string) => owner.query(sql) } as unknown as QueryRunner);
+      for (const m of sentido === 'up' ? [migracion, posterior] : [posterior, migracion]) await m[sentido](qr);
       await owner.query('COMMIT');
     } catch (x) {
       await owner.query('ROLLBACK');
@@ -25,7 +29,7 @@ describe('migración corte por denominación (spec 053)', () => {
   };
   const filas = async () => (await db.query('SELECT to_jsonb(c) AS c FROM cierres_caja c ORDER BY fecha')).rows.map((x) => x.c);
   const forzadas = async () => (await db.query("SELECT relforcerowsecurity AS f FROM pg_class WHERE relname IN ('cierres_caja', 'solicitudes') AND relkind = 'r'")).rows.map((x) => x.f);
-  const NUEVAS = { contado_desglose: null, retiro_desglose: null, retiro_recibe: null, ajuste_desglose: null };
+  const NUEVAS = { contado_desglose: null, retiro_desglose: null, retiro_recibe: null, ajuste_desglose: null, version: 1, correccion_centavos: 0, correccion_desglose: null, saldo_inicial_correccion_centavos: 0 };
 
   beforeAll(async () => {
     e = await escenarioHttp(['admin.demo']);

@@ -5,8 +5,8 @@ import type { BitacoraService } from '../bitacora/bitacora.service';
 
 /**
  * Rama `gasto_cancelacion` de `SolicitudesService.aprobar()` (spec 010, D-T4, D-1): el gasto pasa a `cancelado` con el motivo de
- * la solicitud, quién la pidió y quién la aprobó. No se borra y conserva su folio (R-4). No toma el candado del cierre: cancelar
- * después del cierre se permite y se muestra como diferencia posterior (R-5, Q3).
+ * la solicitud, quién la pidió y quién la aprobó. No se borra y conserva su folio (R-4). Quien llama ya tomó el candado
+ * COMPARTIDO del cierre (spec 057). Cancelar después del cierre se permite y se muestra como diferencia posterior (R-5, Q3).
  * Bloqueo: la solicitud (FOR UPDATE, en `paraResolver`) y luego el gasto FOR NO KEY UPDATE, que no choca con el FOR KEY SHARE de la
  * FK `solicitudes_gasto_id_fk`.
  */
