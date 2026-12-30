@@ -205,14 +205,15 @@ describe('residente: acceso (spec 002, T-3)', () => {
     expect((await api(undefined, '203.0.113.81').post(`${R}/acceso/codigo`, { celular, proposito: 'activar' })).status).toBe(200);
   });
 
-  it('AC-R4: la consulta 31 del celular en 15 minutos desde una IP recibe 429; otra IP sigue', async () => {
+  it('AC-R4: la consulta 121 del celular en 15 minutos desde una IP recibe 429, aun con cuenta; otra IP sigue', async () => {
     const ip = '203.0.113.90';
-    const consulta = () => api(undefined, ip).post(`${R}/acceso/celular`, { celular: '8719999999' });
-    for (let i = 0; i < 30; i++) expect((await consulta()).status).toBe(200);
+    await e.admin.query("INSERT INTO limites_residente (llave, en) SELECT 'consulta:ip:' || $1, now() - interval '5 minutes' FROM generate_series(1, 119)", [ip]);
+    const consulta = () => api(undefined, ip).post(`${R}/acceso/celular`, { celular: MARIA });
+    expect((await consulta()).status).toBe(200); // la 120
     const r = await consulta();
     expect([r.status, r.body.codigo, r.body.mensaje]).toEqual([429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.']);
     expect(r.body.detalles.reintentarEnSegundos).toBeGreaterThan(0);
-    expect((await api(undefined, '203.0.113.91').post(`${R}/acceso/celular`, { celular: '8719999999' })).status).toBe(200);
+    expect((await api(undefined, '203.0.113.91').post(`${R}/acceso/celular`, { celular: MARIA })).status).toBe(200);
     // Pasados 15 minutos vuelve a funcionar
     await e.admin.query("UPDATE limites_residente SET en = en - interval '16 minutes' WHERE llave = $1", [`consulta:ip:${ip}`]);
     expect((await consulta()).status).toBe(200);
@@ -253,7 +254,39 @@ describe('residente: acceso (spec 002, T-3)', () => {
     expect((await api(undefined, '198.51.103.1').post(`${R}/sesion`, { celular, contrasena: 'clave-paralelo-1' })).status).toBe(429);
   });
 
-  it('hallazgo 2: por IP se limitan /sesion (30) y /acceso/contrasena (20) antes de hashear, y una verificación inventada se rechaza sin argon2', async () => {
+  describe('spec 055: topes por IP al entrar', () => {
+    const entra = (ip: string, contrasena = CONTRASENA_F1R) => api(undefined, ip).post(`${R}/sesion`, { celular: MARIA, contrasena });
+    const previos = (llave: string, n: number) => e.admin.query("INSERT INTO limites_residente (llave, en) SELECT $1, now() - interval '5 minutes' FROM generate_series(1, $2)", [llave, n]);
+    const contar = async (llave: string) => (await e.admin.query('SELECT count(*)::int AS n FROM limites_residente WHERE llave = $1', [llave])).rows[0].n as number;
+
+    it('30 fallos en 15 minutos: las entradas buenas no gastan ni borran fallos; con el tope lleno, 429 aunque la contraseña sea correcta', async () => {
+      const ip = '198.51.105.1';
+      await previos(`entrar:ip:${ip}`, 29);
+      for (let i = 0; i < 2; i++) expect((await entra(ip)).status).toBe(200);
+      expect([await contar(`entrar:ip:${ip}`), await contar(`entrar-total:ip:${ip}`)]).toEqual([29, 2]);
+      expect((await entra(ip, 'mala-clave-1')).status).toBe(401);
+      const llena = await entra(ip);
+      expect([llena.status, llena.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
+      expect((await entra('198.51.105.2')).status).toBe(200);
+    });
+
+    it('120 entradas en total en 15 minutos, también las buenas', async () => {
+      const ip = '198.51.105.3';
+      await previos(`entrar-total:ip:${ip}`, 119);
+      expect((await entra(ip)).status).toBe(200);
+      const llena = await entra(ip);
+      expect([llena.status, llena.body.codigo]).toEqual([429, 'DEMASIADOS_INTENTOS']);
+      expect(await contar(`entrar:ip:${ip}`)).toBe(0);
+    });
+
+    it('con 119 en el total, dos buenas simultáneas dan un 200 y un 429', async () => {
+      const ip = '198.51.105.4';
+      await previos(`entrar-total:ip:${ip}`, 119);
+      expect((await Promise.all([entra(ip), entra(ip)])).map((r) => r.status).sort()).toEqual([200, 429]);
+    });
+  });
+
+  it('hallazgo 2: por IP se limitan /sesion (30 fallos) y /acceso/contrasena (20) antes de hashear, y una verificación inventada se rechaza sin argon2', async () => {
     const ip = '198.51.104.1';
     await e.admin.query("INSERT INTO limites_residente (llave, en) SELECT 'entrar:ip:' || $1, now() - interval '5 minutes' FROM generate_series(1, 30)", [ip]);
     const bloqueada = await api(undefined, ip).post(`${R}/sesion`, { celular: MARIA, contrasena: CONTRASENA_F1R });

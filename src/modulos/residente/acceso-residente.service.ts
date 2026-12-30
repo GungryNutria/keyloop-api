@@ -22,10 +22,11 @@ import { ENVIADOR_CODIGO, EnviadorCodigo, enmascarar } from './codigo';
 
 const REENVIO_SEGUNDOS = 60;
 const VENCE_SEGUNDOS = 600;
-const CONSULTAS = { ventana: 15 * 60, max: 30 }; // REQ-R20, por IP
+const CONSULTAS = { ventana: 15 * 60, max: 120 }; // REQ-R20 y spec 055, por IP: cuenta todas; holgado porque la web pasa por aquí también para entrar
 const ENTRADAS = { ventana: 15 * 60, max: 5 }; // REQ-R22, por celular
-/** Argon2 corre en rutas públicas: además del límite por celular, uno por IP antes de hashear. */
+/** Argon2 corre en rutas públicas: además del límite por celular, topes por IP antes de hashear. Al entrar, uno de fallos (se libera al acertar) y otro de todas las entradas. */
 const ENTRADAS_IP = { ventana: 15 * 60, max: 30 };
+const ENTRADAS_TOTAL_IP = { ventana: 15 * 60, max: 120 };
 const CONTRASENAS_IP = { ventana: 15 * 60, max: 20 };
 /** Spec 031 y 055: crear cuenta sin código. Por IP solo cuentan los intentos que no crean la cuenta (varias personas en el WiFi de la caja no se estorban); por celular, quien insiste con uno. */
 const CREAR_IP = { ventana: 60 * 60, max: 10 };
@@ -297,11 +298,14 @@ export class AccesoResidenteService {
     };
   }
 
-  /** REQ-R22: 5 contraseñas incorrectas por celular en 15 minutos bloquean ese celular. */
+  /** REQ-R22: 5 contraseñas incorrectas por celular en 15 minutos bloquean ese celular. Spec 055: por IP, 30 fallos y 120 entradas en total en 15 minutos. */
   async entrar(d: EntrarResidenteDto, ip: string, canal: Canal): Promise<SesionConToken> {
     const celular = this.celularValido(d.celular);
-    await this.limitarIp(`entrar:ip:${redDe(ip)}`, ENTRADAS_IP);
+    await this.limitarIp(`entrar-total:ip:${redDe(ip)}`, ENTRADAS_TOTAL_IP);
+    const llaveIp = `entrar:ip:${redDe(ip)}`;
+    await this.limitarIp(llaveIp, ENTRADAS_IP);
     const cuenta = await this.comprobarContrasena(celular, d.contrasena);
+    await this.db.liberarLimite(llaveIp); // solo cuentan los fallos: varias personas en la misma red no se estorban
     const token = randomBytes(32).toString('base64url');
     await this.db.crearSesion(cuenta.id, sha256(token), canal, this.config.residenteSesion);
     return this.sesionNueva(token, canal);
