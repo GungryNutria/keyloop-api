@@ -259,9 +259,9 @@ describe('importación e inventario (spec 041, I2)', () => {
     }
     return Buffer.from(await l.xlsx.writeBuffer());
   };
-  const subir = async (archivo: Buffer, errores: object[] = []) => {
+  const subir = async (archivo: Buffer, bloqueados: object[] = []) => {
     const v = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, archivo, 'inventario.xlsx');
-    expect([v.status, v.body.errores]).toEqual([201, errores]);
+    expect([v.status, v.body.errores, v.body.tagsQueNoSeMueven?.lista]).toEqual([201, [], bloqueados.map((b) => expect.objectContaining({ motivo: 'BLOQUEADO', ...b }))]);
     return v.body as { id: string; tags: { numero: string; accion: string }[]; advertencias: { motivo: string }[] };
   };
   const confirmar = async (id: string) => {
@@ -293,7 +293,7 @@ describe('importación e inventario (spec 041, I2)', () => {
       expect((await e.api('super.norte').post(`${V}/inventario/tags/${numero}/estado`, accion)).status).toBe(200);
     }
     const antes = await estado();
-    const otra = await subir(archivo, [{ hoja: 'Tags', fila: 4, columna: 'numero', motivo: 'Está bloqueado (perdido). Quita el bloqueo en Inventario.' }]);
+    const otra = await subir(archivo, [{ fila: 4, bloqueo: 'perdido' }]);
     expect(otra.tags.map((t) => [t.numero, t.accion])).toEqual([['81000001', 'sinCambios'], ['81000002', 'conservado'], ['10000400', 'sinCambios']]);
     expect(otra.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining(['El TAG 81000002 ya se devolvió en Inventario: se conserva así.']));
     await confirmar(otra.id);
@@ -326,8 +326,7 @@ describe('importación e inventario (spec 041, I2)', () => {
     await accionar('81000020', { accion: 'devolver' });
     await accionar('81000021', { accion: 'bloquear', motivo: 'robado' });
     await accionar('10000420', { accion: 'bloquear', motivo: 'danado' });
-    const error = (fila: number, motivo: string) => ({ hoja: 'Tags', fila, columna: 'numero', motivo: `Está bloqueado (${motivo}). Quita el bloqueo en Inventario.` });
-    const vista = await subir(await libro([['81000020', 'IMP-2', '2026-12', 'OK'], ['81000021', 'IMP-2', '2026-12', 'OK'], ['10000420', 'IMP-2', '2026-12', 'OK'], ['10000421', 'IMP-2', '2026-12', 'OK']]), [error(3, 'robado'), error(4, 'dañado')]);
+    const vista = await subir(await libro([['81000020', 'IMP-2', '2026-12', 'OK'], ['81000021', 'IMP-2', '2026-12', 'OK'], ['10000420', 'IMP-2', '2026-12', 'OK'], ['10000421', 'IMP-2', '2026-12', 'OK']]), [{ fila: 3, bloqueo: 'robado', loTuvo: 'Importado Uno' }, { fila: 4, bloqueo: 'danado', loTuvo: null }]);
     expect(vista.advertencias).toEqual([{ hoja: 'Tags', fila: 2, columna: 'numero', motivo: 'El TAG 81000020 lo tuvo Importado Uno y se devolvió: al importarlo queda asignado a esta persona.' }]);
     await confirmar(vista.id);
     expect(ultima.omitidos).toEqual([]);

@@ -36,7 +36,7 @@ describe('importar avisa si un TAG cancelado vuelve a servir (spec 046)', () => 
     hoja('Tags', [['numero', 'titular', 'pagado_hasta', 'estatus'], ...tags]);
     const r = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, Buffer.from(await libro.xlsx.writeBuffer()), 'tags.xlsx');
     expect([r.status, r.body.codigo, r.body.errores]).toEqual([201, undefined, []]);
-    return r.body as { id: string; advertencias: { hoja: string; fila: number; columna: string; motivo: string }[]; tags: { accion: string }[] };
+    return r.body as { id: string; advertencias: { hoja: string; fila: number; columna: string; motivo: string }[]; tags: { accion: string }[]; tagsQueNoSeMueven: { lista: object[] } };
   };
   const avisos = (r: Awaited<ReturnType<typeof previa>>) => r.advertencias.filter((a) => a.columna === 'estatus');
   const confirmar = async (id: string) => expect((await e.api('admin.demo').post(`${V}/importaciones/${id}/confirmar`)).status).toBe(200);
@@ -65,13 +65,14 @@ describe('importar avisa si un TAG cancelado vuelve a servir (spec 046)', () => 
     }
   });
 
-  it('uno que ya se repuso también vuelve a servir, junto con el que lo repuso: también avisa', async () => {
+  it('uno que ya se repuso no vuelve a servir: la fila se rechaza con el motivo (decisión del Chief, spec 047)', async () => {
     await cancelar('10000004', 'reposición');
     await db.query("INSERT INTO tags (empresa_id, privada_id, numero, titular_id, unidad_id, pagado_hasta, repone_a_tag_id) SELECT empresa_id, privada_id, '10000905', titular_id, unidad_id, pagado_hasta, id FROM tags WHERE id = $1", [e.ids.tags['norte:10000004']]);
     const r = await previa('jose', [['10000004', 'K-jose', '2026-12', 'OK']]);
-    expect(avisos(r).map((a) => a.motivo)).toEqual(['El TAG 10000004 de José Muestra está cancelado (reposición). Al importar, vuelve a servir.']);
+    expect(r.tagsQueNoSeMueven.lista).toEqual([{ fila: 2, numero: '10000004', loTiene: 'José Muestra', loTuvo: null, enElArchivo: 'José Muestra', motivo: 'REPUESTO', bloqueo: null, repuestoPor: '10000905' }]);
+    expect([avisos(r), r.tags]).toEqual([[], []]);
     await confirmar(r.id);
-    expect([(await tag('10000004')).estado, (await tag('10000905')).estado]).toEqual(['activo', 'activo']);
+    expect([(await tag('10000004')).estado, (await tag('10000905')).estado]).toEqual(['cancelado', 'activo']);
   });
 
   it('uno suspendido sigue suspendido: importar no lo reanuda, así que no avisa', async () => {

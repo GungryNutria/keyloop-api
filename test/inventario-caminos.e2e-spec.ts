@@ -17,9 +17,9 @@ type Resp = { status: number; body: { codigo?: string; detalles?: { estado?: str
 const EN_CAJA: Record<Estado, string> = {
   libre: 'entregado', libre_devuelto: 'entregado', en_uso: 'TAG_DUPLICADO', no_devuelto: 'NO_DEVUELTO', bloqueado: 'BLOQUEADO', retirado: 'NO_REGISTRADO', no_registrado: 'NO_REGISTRADO',
 };
-/** Al importar no hace falta que esté registrado; bloqueado o de otra persona, no. */
+/** Al importar no hace falta que esté registrado, y si es de otra persona pasa a la del archivo (spec 047); bloqueado, no. */
 const AL_IMPORTAR: Record<Estado, string> = {
-  libre: 'entregado', libre_devuelto: 'entregado', en_uso: 'rechazado', no_devuelto: 'rechazado', bloqueado: 'rechazado', retirado: 'entregado', no_registrado: 'entregado',
+  libre: 'entregado', libre_devuelto: 'entregado', en_uso: 'entregado', no_devuelto: 'entregado', bloqueado: 'rechazado', retirado: 'entregado', no_registrado: 'entregado',
 };
 
 describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', () => {
@@ -99,7 +99,7 @@ describe('todo camino que da de alta un TAG respeta el inventario (spec 041)', (
       const v = await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, Buffer.from(await l.xlsx.writeBuffer()), 'caminos.xlsx');
       const c = await e.api('admin.demo').post(`${V}/importaciones/${v.body.id}/confirmar`);
       expect([v.status, c.status]).toEqual([201, 200]);
-      return v.body.errores.length > 0 ? 'rechazado' : 'entregado';
+      return v.body.errores.length + v.body.tagsQueNoSeMueven.total > 0 ? 'rechazado' : 'entregado';
     }, AL_IMPORTAR],
   ];
 

@@ -74,6 +74,33 @@ export async function soltarAsignacion(m: EntityManager, tagId: string, usuarioI
   await m.query("UPDATE tags SET asignacion_actual = false, actualizado_en = now(), actualizado_por = $2 WHERE id = $1 AND asignacion_actual AND estado_admin = 'cancelado'", [tagId, usuarioId]);
 }
 
+export interface AsignacionSoltada {
+  id: string;
+  numero: string;
+  /** Como estaba antes de soltarla. */
+  estadoAdmin: string;
+  motivoEstado: string | null;
+  pagadoHasta: string | null;
+}
+
+/**
+ * Spec 047: suelta de una vez las asignaciones que una importación pasa a otra persona, antes de crear las nuevas (dos personas pueden intercambiar sus
+ * TAGs). Lo demás de cada una (pagado hasta, suspensión, vehículo, tickets) se queda con quien la tenía; el número sigue `entregado`. Con los TAGs y los
+ * números ya bloqueados.
+ */
+export async function soltarParaMover(m: EntityManager, privadaId: string, tagIds: readonly string[], usuarioId: string): Promise<AsignacionSoltada[]> {
+  if (tagIds.length === 0) return [];
+  const [filas]: [AsignacionSoltada[], number] = await m.query(
+    `UPDATE tags g SET asignacion_actual = false, estado_admin = 'cancelado', motivo_estado = CASE WHEN g.estado_admin = 'cancelado' THEN g.motivo_estado ELSE 'cambio de titular' END,
+       actualizado_en = now(), actualizado_por = $3
+     FROM tags viejo WHERE viejo.id = g.id AND g.privada_id = $1 AND g.id = ANY ($2::uuid[]) AND g.asignacion_actual
+     RETURNING g.id, g.numero, viejo.estado_admin AS "estadoAdmin", viejo.motivo_estado AS "motivoEstado", to_char(viejo.pagado_hasta, 'YYYY-MM') AS "pagadoHasta"`,
+    [privadaId, tagIds, usuarioId],
+  );
+  if (filas.length !== tagIds.length) throw new Error(`Se soltaron ${filas.length} TAGs de ${tagIds.length}`);
+  return filas;
+}
+
 /**
  * Los números de una importación quedan entregados sin exigir que estén registrados o Libres; uno bloqueado no se entrega nunca (quien llama ya lo
  * dejó fuera). Con `candadoInventario`, los TAGs que ya existen y los números bloqueados (`bloquearNumeros`), y antes de insertar los nuevos.

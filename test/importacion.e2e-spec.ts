@@ -110,16 +110,17 @@ describe('importación (AC-23, AC-24, AC-25, AC-55, AC-91, AC-104, REQ-39 a REQ-
     expect(f.ultimosTickets).toEqual([]); // no se crea ningún ticket histórico
   });
 
-  it('un TAG que ya es de otro titular se reporta como error y no se mueve', async () => {
-    // R-2 ya existe en Keyloop (por su clave): su fila de TAG ajeno es error
+  it('un TAG que ya es de otro titular se avisa y pasa al del archivo (spec 047)', async () => {
+    // R-2 ya existe en Keyloop (por su clave)
     await confirmar((await subir('r2.xlsx', await xlsx({ Titulares: [TITULARES[0], ['R-2', 'visita_programada', 'Otro', '8710000102']] }))).body.id);
     const r = await subir('robo.xlsx', await xlsx({ Titulares: [TITULARES[0], ['R-2', 'visita_programada', 'Otro', '8710000102']], Tags: [['numero', 'titular'], ['20000001', 'R-2'], ['20000099', 'R-2']] }));
-    expect(r.body.errores).toEqual([expect.objectContaining({ hoja: 'Tags', fila: 2, columna: 'numero', motivo: expect.stringContaining('Residente Uno') })]);
-    expect(r.body.conteos).toMatchObject({ nuevas: 1, conError: 1 });
+    expect(r.body.errores).toEqual([]);
+    expect([r.body.advertencias, r.body.tagsQueCambianDePersona.lista]).toEqual([[], [expect.objectContaining({ fila: 2, numero: '20000001', loTiene: 'Residente Uno', pasaA: 'Otro', ficha: 'existente' })]]);
+    expect([r.body.conteos.nuevas, r.body.conteos.actualizadas, r.body.conteos.conError, r.body.tagsQueCambianDePersona.total]).toEqual([1, 1, 0, 1]);
   });
 
-  it('REQ-128: un titular nuevo cuyos TAGs son de un titular que ya tiene otra fila es error ("ya corresponde a")', async () => {
-    const r = await subir('ancla-doble.xlsx', await xlsx({ Titulares: [...TITULARES, ['R-9', 'visita_programada', 'Duplicado', '8710000109']], Tags: [['numero', 'titular'], ['20000001', 'R-9']] }));
+  it('REQ-128: otra clave para la misma persona, que ya tiene su fila, es error ("ya corresponde a")', async () => {
+    const r = await subir('ancla-doble.xlsx', await xlsx({ Titulares: [...TITULARES, ['R-9', 'residente', 'Residente Uno', '8710000101', 'Calle Uno', 'Torre B', '204', 'propietario']], Tags: [['numero', 'titular'], ['20000001', 'R-9']] }));
     expect(r.body.errores).toEqual(expect.arrayContaining([expect.objectContaining({ hoja: 'Titulares', fila: 3, columna: 'clave_externa', motivo: expect.stringContaining('Residente Uno') })]));
   });
 
