@@ -61,14 +61,14 @@ export function herramientas(e: Escenario, db: Client) {
 
   /**
    * Las peticiones a la vez, en ese orden: con el candado `cierre:` tomado por otra transacción, cada una se forma detrás de la anterior antes de
-   * soltarlo. Si alguna no tomara el candado, `esperarBloqueo` fallaría.
+   * soltarlo. Si alguna no tomara el candado, `esperarBloqueo` fallaría. Con `efectivo` (SCRUM-79) se forman en ese otro candado, el de las salidas de efectivo.
    */
-  const enFila = async (peticiones: (() => PromiseLike<{ status: number; body: any }>)[]) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const enFila = async (peticiones: (() => PromiseLike<{ status: number; body: any }>)[], candado: 'cierre' | 'efectivo' = 'cierre') => { // eslint-disable-line @typescript-eslint/no-explicit-any
     const tx = new Client({ connectionString: e.base.urlAdmin });
     await tx.connect();
     try {
       await tx.query('BEGIN');
-      await tx.query("SELECT pg_advisory_xact_lock(hashtext('cierre:' || $1::text))", [norte]);
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext($2 || ':' || $1::text))", [norte, candado]);
       const vuelan: Promise<{ status: number; body: any }>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
       for (const p of peticiones) {
         vuelan.push(Promise.resolve(p()));

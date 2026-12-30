@@ -154,7 +154,8 @@ export class BorradorDto {
   @IsOptional() @IsUUID() sustituyeTicketId?: string;
   /**
    * Spec 043: cómo se devuelve lo que sobra si este ticket cuesta menos que el saldo del anulado al que sustituye. Obligatorio al crear el
-   * ticket en ese caso (422 `METODO_REQUERIDO`); en los demás se ignora. Con la caja de hoy cerrada, 409 `DIA_CERRADO`.
+   * ticket en ese caso (422 `METODO_REQUERIDO`); en los demás se ignora. Con la caja de hoy cerrada, 409 `DIA_CERRADO`; en
+   * efectivo y sin dinero suficiente en la caja, 422 `EFECTIVO_INSUFICIENTE` (SCRUM-79).
    */
   @IsOptional() @IsIn(['efectivo', 'transferencia']) devolucionMetodo?: 'efectivo' | 'transferencia';
   /**
