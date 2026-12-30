@@ -27,6 +27,7 @@ import { bloquearCuentas, cambiarCelularPortal, type CambioPortal, cuentaDeTitul
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { accesoPadresSuspendido, altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
+import { exigirVistos } from './visto';
 import type {
   AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, DatosFiscalesDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, PortalVistaDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
@@ -53,6 +54,9 @@ const COMPLETABLES: Record<keyof CompletarTitularDto, TipoTitularDto[] | null> =
   celular: null, correo: null, tenencia: ['residente'], razonSocial: ['proveedor'], escuela: ['escolar'], puesto: ['escolar'], alumno: ['escolar'], nivel: ['escolar'],
   dependenciaMotivo: ['personal_especial'],
 };
+
+/** SCRUM-85: los campos de `PATCH /titulares/:id` que se comparan con `visto`. */
+const EDITABLES = ['nombre', 'celular', 'correo', 'unidadId', 'tenencia', 'razonSocial', 'conFactura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependenciaMotivo', 'comentarios'] as const;
 
 const TELEFONO_DE_10 = 'Escriba un teléfono de 10 dígitos';
 const TELEFONO_REAL = 'Escriba el teléfono real del titular';
@@ -549,6 +553,7 @@ export class TitularesService {
       if (d[k] !== undefined && !lleno(d[k]) && tenia && !campos.some((c) => c.campo === k)) campos.push({ campo: k, codigo: 'requerido', mensaje: FALTA[k] });
     }
     this.lanzar(campos);
+    this.exigirVisto(actual, d);
     const conservar = cambioCelular ? await this.conservarCuenta(d.cuentaPortal, id) : false;
     const s = this.contexto.sesion();
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
@@ -577,20 +582,35 @@ export class TitularesService {
     return { ...(await this.ficha(id)), portalCambio };
   }
 
+  /** SCRUM-85: privada (FOR SHARE) → titular (FOR UPDATE), releído ya bloqueado: quien edita después ve lo que guardó el anterior. */
+  private async titularParaEditar(id: string): Promise<Titular> {
+    await modalidadBloqueada(this.m, this.privadaId);
+    const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (!t) throw NO_ENCONTRADO();
+    return t;
+  }
+
+  /** SCRUM-85: una casa o `conFactura` en nulo no cambian nada, así que tampoco se comparan. */
+  private exigirVisto(actual: Titular, d: EditarTitularDto): void {
+    exigirVistos(EDITABLES, actual, { ...d, unidadId: d.unidadId ?? undefined, conFactura: d.conFactura ?? undefined }, d.visto);
+  }
+
   /**
-   * SCRUM-84: con `celular` en el cuerpo, toma los candados en orden (`cuenta:` de los dos números → privada → titular) y relee al titular: si su
-   * celular, tipo o estado cambiaron entretanto, 409 `TITULAR_CAMBIO` (sin eso se pisaría el número sin mover la cuenta).
+   * Toma al titular (`titularParaEditar`). SCRUM-84: con `celular` en el cuerpo, antes el candado `cuenta:` de los dos números; si su celular, tipo o
+   * estado cambiaron entretanto, 409 `TITULAR_CAMBIO` (sin eso se pisaría el número sin mover la cuenta). Con `visto`, el 409 dice qué cambió, y el
+   * mismo guardado dos veces a la vez no es un cambio: el número ya es el nuevo.
    */
   private async tomarParaEditar(id: string, d: EditarTitularDto): Promise<{ actual: Titular; cambioCelular: { anterior: string | null; nuevo: string } | null }> {
     const leido = await this.titular(id);
-    if (d.celular === undefined) return { actual: leido, cambioCelular: null };
+    if (d.celular === undefined) return { actual: await this.titularParaEditar(id), cambioCelular: null };
     const anterior = celularVisible(leido.celular);
     const nuevo = normalizarCelular(d.celular);
     const cambia = leido.tipo === 'residente' && leido.estado === 'activo' && nuevo !== null && !esTelefonoProvisional(nuevo) && nuevo !== anterior;
     if (cambia) await bloquearCuentas(this.m, [anterior, nuevo]);
-    await modalidadBloqueada(this.m, this.privadaId);
-    const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
-    if (!actual) throw NO_ENCONTRADO();
+    const actual = await this.titularParaEditar(id);
+    if (actual.celular !== leido.celular) this.exigirVisto(actual, d);
+    const yaEsElNuevo = d.visto?.celular !== undefined && cambia && actual.celular === nuevo;
+    if (yaEsElNuevo && actual.tipo === leido.tipo && actual.estado === leido.estado) return { actual, cambioCelular: null };
     if (actual.celular !== leido.celular || actual.tipo !== leido.tipo || actual.estado !== leido.estado) throw TITULAR_CAMBIO();
     return { actual, cambioCelular: cambia ? { anterior, nuevo } : null };
   }
@@ -670,10 +690,12 @@ export class TitularesService {
 
   /** Spec 004, R-6: la escriben los tres roles; un titular en baja no la cambia (409 `TITULAR_EN_BAJA`). */
   async nota(id: string, d: NotaTitularDto): Promise<TitularFichaDto> {
-    const t = await this.titular(id);
+    const t = await this.titularParaEditar(id);
     if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se puede cambiar su nota.');
     const nota = textoONulo(d.nota);
     if (notaLarga(nota)) this.lanzar([{ campo: 'nota', codigo: 'invalido', mensaje: 'La nota admite hasta 300 caracteres.' }]);
+    // Sin el campo también se borra.
+    exigirVistos(['nota'], t, { nota }, d.visto);
     await this.m.update(Titular, { id }, { nota, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'nota', antes: { nota: t.nota }, despues: { nota } });
     return this.ficha(id);
@@ -807,12 +829,15 @@ export class TitularesService {
   }
 
   async editarVehiculo(id: string, d: EditarVehiculoDto): Promise<TitularFichaDto> {
-    const v = await this.m.findOneBy(Vehiculo, { id, privadaId: this.privadaId });
-    if (!v) throw NO_ENCONTRADO();
+    const previo = await this.m.findOneBy(Vehiculo, { id, privadaId: this.privadaId });
+    if (!previo) throw NO_ENCONTRADO();
+    await this.titularParaEditar(previo.titularId);
+    const v = await this.m.createQueryBuilder(Vehiculo, 'v').setLock('pessimistic_write').where('v.id = :id', { id }).getOneOrFail();
     // Sin el campo no cambia; con "" o null se vacía, mientras quede la marca o las placas.
     const nuevo = datosVehiculo({ marcaModelo: d.marcaModelo !== undefined ? d.marcaModelo : v.marcaModelo, placas: d.placas !== undefined ? d.placas : v.placas });
     // Spec 040: unas placas largas de antes (importadas) solo se rechazan si cambian.
     this.lanzar(this.validarVehiculos([nuevo], 'vehiculo').filter((c) => c.mensaje !== PLACAS_LARGAS || nuevo.placas !== v.placas));
+    exigirVistos(['marcaModelo', 'placas'], v, d, d.visto);
     await this.m.update(Vehiculo, { id }, { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas, placasNorm: nuevo.placasNorm, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'vehiculo', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes: { marcaModelo: v.marcaModelo, placas: v.placas }, despues: { marcaModelo: nuevo.marcaModelo, placas: nuevo.placas } });
     return this.ficha(v.titularId);
@@ -903,11 +928,15 @@ export class TitularesService {
     return v;
   }
 
+  /** SCRUM-85: candados en el orden global: privada → titular → casa (FOR SHARE, si viene) → TAG. */
   async editarTag(id: string, d: EditarTagDto): Promise<TitularFichaDto> {
-    const tag = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
-    if (!tag) throw NO_ENCONTRADO();
-    if (d.unidadId) await this.unidadDePrivada(d.unidadId);
+    const previo = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
+    if (!previo) throw NO_ENCONTRADO();
+    await this.titularParaEditar(previo.titularId);
+    if (d.unidadId && !(await this.m.createQueryBuilder(Unidad, 'u').setLock('pessimistic_read').where('u.id = :id AND u.privadaId = :p', { id: d.unidadId, p: this.privadaId }).getOne())) throw NO_ENCONTRADO();
+    const tag = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.id = :id', { id }).getOneOrFail();
     if (d.vehiculoId && !(await this.m.existsBy(Vehiculo, { id: d.vehiculoId, privadaId: this.privadaId, titularId: tag.titularId }))) throw NO_ENCONTRADO();
+    exigirVistos(['unidadId', 'vehiculoId'], tag, { unidadId: d.unidadId ?? undefined, vehiculoId: d.vehiculoId ?? undefined }, d.visto);
     const cambios = { ...(d.unidadId ? { unidadId: d.unidadId } : {}), ...(d.vehiculoId ? { vehiculoId: d.vehiculoId } : {}) };
     await this.m.update(Tag, { id }, { ...cambios, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });
     await this.bitacora.registrar({ entidad: 'tag', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes: { unidadId: tag.unidadId, vehiculoId: tag.vehiculoId }, despues: { unidadId: tag.unidadId, vehiculoId: tag.vehiculoId, ...cambios } });
