@@ -12,7 +12,7 @@ const hayPsql = spawnSync(PSQL, ['--version']).status === 0;
 if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten las pruebas de scripts/limpieza-privada.sql');
 
 const BORRA = [
-  'avisos_equipo_vistos', 'avisos_equipo', 'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
+  'avisos_equipo_vistos', 'avisos_equipo', 'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'consentimientos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
   'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_correcciones', 'cierres_caja', 'gastos',
   'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera', 'titulares_versiones', 'titulares', 'unidades', 'importaciones',
 ];
