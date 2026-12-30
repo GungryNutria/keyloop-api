@@ -107,6 +107,30 @@ describe('datos fiscales con versiones (SCRUM-85)', () => {
     expect((await guardada(b.factura.id)).copia).toEqual(OTROS);
   });
 
+  it('A → B → A: vuelve a decir lo mismo, así que ni avisa que cambiaron ni da 409; se usa la vigente', async () => {
+    const t = await cobrar();
+    const vista = t.factura.datosFiscales.id;
+    await guardar(OTROS);
+    await guardar(ANA);
+    const vigente = (await enBandeja(t.id)).datosFiscales.id;
+    expect(vigente).not.toBe(vista);
+    expect(await deTicket(t.id)).toMatchObject({ datosFiscales: { id: vigente, ...ANA }, cambiaronDespuesDelCobro: false });
+    const sin = await accion(t.factura.id, 'hecha', { folioFiscal: FOLIO(20), usarAnteriores: true });
+    expect([sin.status, sin.body.campos[0].campo]).toEqual([400, 'datosFiscalesId']);
+    for (const intento of [1, 2]) expect([intento, (await accion(t.factura.id, 'hecha', { folioFiscal: FOLIO(20), datosFiscalesId: vista })).body]).toEqual([intento, expect.objectContaining({ estado: 'hecha', datosFiscales: expect.objectContaining({ id: vigente, ...ANA }) })]);
+  });
+
+  it('el ticket con factura queda ligado a la versión del cobro, y ahí se queda al corregir', async () => {
+    const vigente = async () => (await x.db.query('SELECT id FROM datos_fiscales WHERE titular_id = $1 AND activo', [ana])).rows[0].id;
+    const t = await cobrar();
+    const alCobrar = await vigente();
+    await guardar(OTROS);
+    const u = await cobrar();
+    const liga = async (id: string) => (await x.db.query('SELECT requiere_factura, datos_fiscales_id FROM tickets WHERE id = $1', [id])).rows[0];
+    expect([await liga(t.id), await liga(u.id)]).toEqual([{ requiere_factura: true, datos_fiscales_id: alCobrar }, { requiere_factura: true, datos_fiscales_id: await vigente() }]);
+    expect(await vigente()).not.toBe(alCobrar);
+  });
+
   it('AC-5: corregir, marcar hecha y anular a la vez: sin bloqueo mutuo ni 500, y queda una versión coherente', async () => {
     for (let i = 0; i < 8; i++) {
       const t = await cobrar();
@@ -206,6 +230,21 @@ describe('datos fiscales con versiones (SCRUM-85)', () => {
     } finally {
       await app.end();
     }
+  });
+
+  it('convertido a un tipo que no factura: se corrigen solo si tiene una factura pendiente, y no puede pedir otra (por confirmar)', async () => {
+    const alta = await e.api('super.norte').post(`${V}/titulares`, { tipo: 'proveedor', nombre: 'Proveedor Convertido', celular: '8710000703', razonSocial: 'Demo Convertido', datosFiscales: ANA });
+    const id = alta.body.id;
+    const t = await cobrar({ titularId: id });
+    const c = await e.api('admin.demo').post(`${V}/titulares/${id}/tipo`, { tipo: 'visita_programada', motivo: 'prueba' });
+    expect([c.status, c.body.codigo]).toEqual([200, undefined]);
+    expect((await guardar(OTROS, id)).status).toBe(200);
+    expect((await enBandeja(t.id)).datosFiscales).toMatchObject(OTROS);
+    const otra = await e.api('caja.norte').post(`${V}/tickets`, { titularId: id, renglones: [], extras: { portaTag: 1 }, metodo: 'efectivo', requiereFactura: true, totalEsperadoCentavos: 3_480 }).set('Idempotency-Key', 'fv-conv');
+    expect([otra.status, otra.body.codigo]).toEqual([422, 'FACTURA_NO_DISPONIBLE']);
+    expect((await accion(t.factura.id, 'rechazar', { motivo: 'prueba' })).status).toBe(200);
+    const r = await guardar(ANA, id);
+    expect([r.status, r.body.codigo]).toEqual([422, 'FACTURA_NO_DISPONIBLE']);
   });
 
   it('los candados de la base: una versión no cambia, y cada estado exige o prohíbe la suya', async () => {

@@ -21,7 +21,7 @@ import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, 
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
 import { TarifasService } from '../catalogos/catalogos.service';
-import { admiteFiscalesEnBaja, corregirFiscales, exigirVisto, versionVigente } from './fiscales';
+import { admiteFiscalesSinFacturar, corregirFiscales, exigirVisto, versionVigente } from './fiscales';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { bloquearNumeros, entregarNumero, situacionDe } from '../../db/inventario';
 import { cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
@@ -63,6 +63,7 @@ const FALTA: Record<DatoObligatorio, string> = {
   nivel: 'Elige el nivel: kinder, primaria o secundaria.', escuela: 'Escribe la escuela.', dependenciaMotivo: 'Escribe la dependencia o el motivo.',
 };
 const PLACAS_LARGAS = `Las placas llevan máximo ${PLACAS_MAX} letras o números.`;
+const FACTURA_NO_DISPONIBLE = () => new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Solo se factura a residentes y proveedores.');
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const NUMERO_TAG = /^\d{8}$/;
 const INDICE_LLAVE = 'titulares_idempotencia_uq';
@@ -191,7 +192,7 @@ export class TitularesService {
 
   /** Spec 044: los datos fiscales limpios, o el error de cada campo con su prefijo. */
   private fiscales(tipo: string, d: DatosFiscalesDto, prefijo = ''): { datos: DatosFiscalesCompletos | null; campos: Campo[] } {
-    if (!aceptaFactura(tipo)) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Solo se factura a residentes y proveedores.');
+    if (!aceptaFactura(tipo)) throw FACTURA_NO_DISPONIBLE();
     const r = normalizarFiscales(d);
     return r.valido ? { datos: r.datos, campos: [] } : { datos: null, campos: r.campos.map((c) => ({ ...c, campo: `${prefijo}${c.campo}` })) };
   }
@@ -206,33 +207,29 @@ export class TitularesService {
   async guardarFiscales(id: string, d: GuardarDatosFiscalesDto): Promise<TitularFichaDto> {
     const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!t) throw NO_ENCONTRADO();
-    if (t.estado === 'baja' && !(await admiteFiscalesEnBaja(this.m, id))) throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus datos de facturación.');
-    const { datos, campos } = this.fiscales(t.tipo, d);
-    this.lanzar(campos);
+    const factura = t.estado !== 'baja' && aceptaFactura(t.tipo);
+    const admite = factura || (await admiteFiscalesSinFacturar(this.m, id));
+    if (t.estado === 'baja' && !admite) throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus datos de facturación.');
+    if (!admite) throw FACTURA_NO_DISPONIBLE();
+    const r = normalizarFiscales(d);
+    this.lanzar(r.valido ? [] : r.campos);
+    const { datos } = r as { datos: DatosFiscalesCompletos };
     const vigente = await versionVigente(this.m, id);
-    if (vigente) await corregirFiscales(this.m, this.bitacora, this.contexto.sesion(), vigente, datos as DatosFiscalesCompletos, d.visto);
+    if (vigente) await corregirFiscales(this.m, this.bitacora, this.contexto.sesion(), vigente, datos, d.visto);
     else {
-      exigirVisto(null, datos as DatosFiscalesCompletos, d.visto);
-      await this.escribirFiscales(id, datos as DatosFiscalesCompletos);
+      exigirVisto(null, datos, d.visto);
+      await this.agregarFiscales(id, datos);
     }
     return this.ficha(id);
   }
 
-  private async escribirFiscales(titularId: string, datos: DatosFiscalesCompletos): Promise<void> {
+  /** Los primeros datos del titular; corregirlos es de `corregirFiscales`. */
+  private async agregarFiscales(titularId: string, datos: DatosFiscalesCompletos): Promise<void> {
     const s = this.contexto.sesion();
-    const actual = await this.fiscalesDe(titularId);
-    const fila = { rfc: datos.rfc, razonSocial: datos.razonSocial, regimen: datos.regimenFiscal, cp: datos.codigoPostal, usoCfdi: datos.usoCfdi, correo: datos.correo };
-    if (actual) {
-      const { id, ...antes } = actual;
-      if ((Object.keys(datos) as (keyof DatosFiscalesCompletos)[]).every((k) => datos[k] === antes[k])) return; // el reintento de la misma captura
-      if (!puede('fiscales.editar', s.rol)) {
-        throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { accion: 'fiscales.editar', rolRequerido: ['supervisor', 'administrador'] } });
-      }
-      await this.m.update(DatosFiscales, { id }, { ...fila, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-      await this.bitacora.registrar({ entidad: 'titular', entidadId: titularId, privadaId: this.privadaId, accion: 'corregir_fiscales', antes, despues: datos });
-      return;
-    }
-    await this.m.insert(DatosFiscales, { ...fila, titularId, empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId });
+    await this.m.insert(DatosFiscales, {
+      titularId, empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId,
+      rfc: datos.rfc, razonSocial: datos.razonSocial, regimen: datos.regimenFiscal, cp: datos.codigoPostal, usoCfdi: datos.usoCfdi, correo: datos.correo,
+    });
     await this.bitacora.registrar({ entidad: 'titular', entidadId: titularId, privadaId: this.privadaId, accion: 'agregar_fiscales', despues: datos });
   }
 
@@ -372,7 +369,7 @@ export class TitularesService {
     // Spec 050: los documentos y las firmas del alta, en esta transacción y con el titular ya insertado (orden: titular → ancla → lo suyo). Si faltan, 422 y
     // no queda nada; si algo falla después, vuelven a quedar en espera.
     await this.altasEnEspera.ligar(id, d.documentosAlta, { tipo: d.tipo, tenencia: d.tipo === 'residente' ? textoONulo(d.tenencia) : null, nombre: d.nombre.trim(), unidadId: unidad?.id ?? null });
-    if (fiscales?.datos) await this.escribirFiscales(id, fiscales.datos);
+    if (fiscales?.datos) await this.agregarFiscales(id, fiscales.datos);
     const tagIds: string[] = [];
     for (const t of tags) {
       tagIds.push(await this.insertarTag(id, unidad?.id ?? null, t.numero, t.vehiculoIndice === undefined ? null : vehiculoIds[t.vehiculoIndice], regla.sinCobro));
