@@ -309,6 +309,37 @@ describe('registro público (spec 051)', () => {
     expect(await terminar(p)).toMatch(/^\d{6}$/);
   });
 
+  it('dos celulares y lecturas en desorden (A→B y A→B→A): con `mostrado` no queda firmado un nombre que la pantalla no enseñaba', async () => {
+    const p = await casi('residente', 'Nombre Antes');
+    const { token } = (await ok(registro('firma', p.token))) as unknown as { token: string };
+    secretos.push(token);
+    const otroCelular = (nombre: string) => ok(registro('datos', p.token, { nombre, celular: p.celular, tenencia: 'propietario' }, '203.0.113.21'));
+    const leer = async () => (await celular('/firma/texto', { token, clase: 'aviso_privacidad' })).body as { version: string; huella: string };
+    let leido: { version: string; huella: string };
+    const firmarCon = (nombre: string) => celular('/firma/firmar', { token, clase: 'aviso_privacidad', version: leido.version, huella: leido.huella, leidoCompleto: true, trazo: TRAZO, mostrado: { nombre, unidad: unidad.clave } });
+    const firmadas = () => cuantos('firmas_titular WHERE alta_id = $1', [p.id]);
+    // La pantalla leyó «Antes»; el otro celular corrige y una lectura abandonada llega tarde: queda anotado «Después».
+    leido = await leer();
+    await otroCelular('Nombre Después');
+    await leer();
+    const rechazo = await firmarCon('Nombre Antes');
+    expect([rechazo.status, rechazo.body]).toEqual([409, { codigo: 'DATOS_CAMBIARON', mensaje: expect.not.stringContaining('Nombre') }]);
+    expect(await firmadas()).toBe(0);
+    // A→B→A: la pantalla se quedó con «Después», el nombre volvió a «Antes» y la lectura tardía anotó ese.
+    await otroCelular('Nombre Antes');
+    await leer();
+    expect((await firmarCon('Nombre Después')).body.codigo).toBe('DATOS_CAMBIARON');
+    expect(await firmadas()).toBe(0);
+    // Y con la pantalla en «Antes», lo anotado con «Después» tampoco pasa: la comparación de siempre sigue.
+    await otroCelular('Nombre Después');
+    leido = await leer();
+    await otroCelular('Nombre Antes');
+    expect((await firmarCon('Nombre Antes')).body.codigo).toBe('DATOS_CAMBIARON');
+    leido = await leer();
+    expect((await firmarCon('Nombre Antes')).status).toBe(200);
+    expect((await una("SELECT impreso->>'nombre' AS n FROM firmas_titular WHERE alta_id = $1", [p.id])).n).toBe('Nombre Antes');
+  });
+
   // --- subidas ---
   const LENTO = '--lim\r\nContent-Disposition: form-data; name="clase"\r\n\r\nine\r\n--lim\r\nContent-Disposition: form-data; name="archivo"; filename="a.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7 ';
   /** Una subida que empieza y no termina. */

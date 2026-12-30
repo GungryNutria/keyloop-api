@@ -5,11 +5,11 @@ import { fechaHora } from '../../comun/fecha-hora';
 import { generarDocumento, type TextosFirma } from '../../comun/pdf-firma';
 import type { SesionActual } from '../../comun/sesion';
 import { type CatalogoTextos, sha256, type TextoCargado } from '../../comun/textos-firma';
-import { revisarTrazo, type Trazo } from '../../core/firmas';
+import { nombreIncompleto, revisarTrazo, type Trazo } from '../../core/firmas';
 import { puede } from '../../core/matriz';
 import { type ClaseFirma, type DatosPrivada, datosUsados, documentoDe, firmaDocumentos, resolverTexto, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { DocumentoTitular, FirmaTitular, ImpresionFirma, Privada, Titular, Usuario } from '../../db/entidades';
+import { DocumentoTitular, FirmaTitular, ImpresionFirma, Privada, Titular, Unidad, Usuario } from '../../db/entidades';
 import { type Tramo, tramosDe } from '../../db/tramo';
 import { AltasEnEsperaService, quienDelAlta } from '../altas-en-espera/altas-en-espera.service';
 import { BitacoraService } from '../bitacora/bitacora.service';
@@ -18,7 +18,7 @@ import type { DocumentosTitularDto } from '../documentos/documentos.dto';
 import { DocumentosService } from '../documentos/documentos.service';
 import { archivoRecibido, GuardadoDocumentos, YaEstaba } from '../documentos/guardado';
 import type { Recibidos } from '../documentos/recepcion';
-import type { FirmaEnPapelDto, FirmarDto, TextoFirmaCajaDto, TextoFirmaDto } from './firmas.dto';
+import type { FirmaEnPapelDto, FirmarDto, MostradoDto, TextoFirmaCajaDto, TextoFirmaDto } from './firmas.dto';
 import { firmasDe } from './pendientes';
 import { duenoDe, idDe, impresoDe, type Persona, quienEs, type QuienFirma, suyo } from './persona';
 import { TEXTOS_FIRMA } from './textos.provider';
@@ -154,7 +154,7 @@ export class FirmasService {
   }
 
   /** El camino de toda firma en pantalla. No usa la sesión: el firmante trae su contexto. Repetir el mismo envío no firma otra vez. */
-  async firmar(f: Firmante, persona: Persona, d: Omit<FirmarDto, 'trazo' | 'huellaImpreso'> & { trazo: unknown }): Promise<void> {
+  async firmar(f: Firmante, persona: Persona, d: Omit<FirmarDto, 'trazo' | 'huellaImpreso'> & { trazo: unknown; mostrado?: MostradoDto }): Promise<void> {
     this.guardado.almacen();
     const trazo = revisarTrazo(d.trazo);
     const huella = this.huellaEnvio(d);
@@ -175,6 +175,7 @@ export class FirmasService {
         if (vigente && vigente.version !== d.version) throw new ErrorApi(409, 'DOCUMENTO_NO_VIGENTE', 'Hay una versión nueva de este documento. Vuelve a abrirlo para leerla y firmarla.', { detalles: { version: vigente.version } });
         const lectura = await this.leer(f, t, d.clase, primera);
         if (lectura.resuelto.huellaTexto !== d.huella || (f.enlace ? leido : f.huellaImpreso) !== this.huellaImpreso(lectura.textos)) throw this.datosCambiaron();
+        if (d.mostrado && !(await this.esLoMostrado(t, d.mostrado, lectura.textos.nombre))) throw this.datosCambiaron();
         if (d.leidoCompleto !== true) throw new ErrorApi(422, 'LECTURA_INCOMPLETA', 'Falta texto por leer para poder firmar.');
         // El PDF ya se generó con lo de la primera vuelta: si alguien cambió el nombre o la casa, lo impreso ya no es cierto.
         if (primera && JSON.stringify(primera.textos) !== JSON.stringify(lectura.textos)) throw this.datosCambiaron();
@@ -184,6 +185,19 @@ export class FirmasService {
       datos: async (l) => this.pdf(l, trazo),
       activar: (l, documentoId, datos) => this.registrar(f, persona, l.resuelto, documentoId, datos.datos, { trazo, impreso: l.textos, firmadoEn: l.firmadoEn }),
     });
+  }
+
+  /**
+   * Lo que la persona dice que vio contra lo que se va a imprimir. Lo anotado al leer no basta: una lectura abandonada que llega tarde anota el
+   * dato nuevo mientras la pantalla sigue con el viejo. `nombre` es el de la impresión; la casa se compara por su clave, que es lo que se enseña.
+   */
+  private async esLoMostrado(t: Firma, m: MostradoDto, nombre: string): Promise<boolean> {
+    const limpio = (x: string) => x.trim().replace(/\s+/g, ' ');
+    const visto = limpio(m.nombre);
+    if (visto !== limpio(nombre) && visto !== nombreIncompleto(nombre)) return false;
+    if (m.unidad === undefined) return true;
+    const casa = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
+    return limpio(m.unidad ?? '') === limpio(casa?.clave ?? '');
   }
 
   /** Para reconocer el mismo envío repetido; nula si el trazo no sirve. */
