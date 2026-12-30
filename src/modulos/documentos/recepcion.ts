@@ -15,6 +15,8 @@ export const MAX_ARCHIVO = 10 * 1024 * 1024;
 export const MAX_FOTOS = 20;
 export const LIMITES_SUBIDA = { fileSize: MAX_ARCHIVO, files: MAX_FOTOS + 1, fields: 4, fieldSize: 200, parts: MAX_FOTOS + 5 };
 export const MAX_SUBIDAS = 3;
+/** Del público, dentro de esas 3 (spec 051). */
+export const MAX_SUBIDAS_PUBLICAS = 1;
 /** Sin recibir nada en este tiempo, la subida se corta (Node ya corta a los 5 minutos la que nunca termina). */
 const SIN_DATOS_MS = 30_000;
 
@@ -74,19 +76,34 @@ export class RecepcionDocumentos {
   }
 }
 
-/** A lo más 3 subidas a la vez (una foto ocupa memoria al convertirse), revisado antes de leer el cuerpo. Va antes que el interceptor de multer. */
+/** Si el cliente se fue mientras se consultaba la base, multer esperaría para siempre un archivo que no llega, y su lugar no se devolvería. Va justo antes de multer. */
+export function exigirConectado(req: Request): void {
+  if (req.destroyed) throw new ErrorApi(400, 'SOLICITUD_CORTADA', 'La subida se cortó.');
+}
+
+/**
+ * Los lugares para subir (una foto ocupa memoria al convertirse). Uno solo para toda la API: Nest crea un interceptor por módulo, así que la cuenta no puede
+ * ir en `CupoSubidas`. Del público (spec 051) hay a lo más uno de los 3: la caja siempre conserva 2.
+ */
 @Injectable()
-export class CupoSubidas implements NestInterceptor {
-  private enCurso = 0;
+export class LugaresSubida {
+  enCurso = 0;
+  publicas = 0;
+  /** Lo más que puede tardar en llegar una subida pública. */
+  cortePublicoMs = 120_000;
 
   constructor(@Inject(ALMACEN_ARCHIVOS) private readonly almacen: AlmacenArchivos | null) {}
 
-  intercept(ctx: ExecutionContext, siguiente: CallHandler): Observable<unknown> {
+  /** Aparta un lugar, antes de leer el cuerpo, y lo devuelve al terminar o cortarse. 429 `SUBIDAS_OCUPADAS`. */
+  recibir(req: Request, siguiente: CallHandler, publica = false): Observable<unknown> {
     if (!this.almacen) throw apagado();
-    if (this.enCurso >= MAX_SUBIDAS) throw new ErrorApi(429, 'SUBIDAS_OCUPADAS', 'Se están subiendo otros documentos. Intenta en un momento.');
+    exigirConectado(req);
+    if (this.enCurso >= MAX_SUBIDAS || (publica && this.publicas >= MAX_SUBIDAS_PUBLICAS)) throw new ErrorApi(429, 'SUBIDAS_OCUPADAS', 'Se están subiendo otros documentos. Intenta en un momento.');
     this.enCurso++;
-    const req = ctx.switchToHttp().getRequest<Request>();
-    req.setTimeout(SIN_DATOS_MS, () => void (req.complete || req.destroy()));
+    if (publica) this.publicas++;
+    const cortar = () => void (req.complete || req.destroy());
+    req.setTimeout(SIN_DATOS_MS, cortar);
+    const corte = publica ? setTimeout(cortar, this.cortePublicoMs) : undefined;
     return siguiente.handle().pipe(
       catchError((e: unknown) => {
         if (e instanceof PayloadTooLargeException) throw new ErrorApi(413, 'ARCHIVO_DEMASIADO_GRANDE', 'El archivo pesa más de 10 MB.');
@@ -96,9 +113,25 @@ export class CupoSubidas implements NestInterceptor {
       }),
       finalize(() => {
         this.enCurso--;
+        if (publica) this.publicas--;
+        clearTimeout(corte);
         req.setTimeout(0);
       }),
     );
+  }
+}
+
+/** A lo más 3 subidas a la vez, revisado antes de leer el cuerpo. Va antes que el interceptor de multer. */
+@Injectable()
+export class CupoSubidas implements NestInterceptor {
+  constructor(private readonly lugares: LugaresSubida) {}
+
+  get enCurso(): number {
+    return this.lugares.enCurso;
+  }
+
+  intercept(ctx: ExecutionContext, siguiente: CallHandler): Observable<unknown> {
+    return this.lugares.recibir(ctx.switchToHttp().getRequest<Request>(), siguiente);
   }
 }
 
@@ -110,6 +143,7 @@ export class TitularRecibe implements NestInterceptor {
   async intercept(ctx: ExecutionContext, siguiente: CallHandler): Promise<Observable<unknown>> {
     const req = ctx.switchToHttp().getRequest<Request & { sesion: SesionActual }>();
     await this.documentos.exigirQueReciba(req.sesion, await new ParseUUIDPipe().transform(req.params.id as string, { type: 'param' }));
+    exigirConectado(req);
     return siguiente.handle();
   }
 }

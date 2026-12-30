@@ -21,6 +21,13 @@ export function configurarApp(app: INestApplication): void {
     res.set('Cache-Control', 'no-store');
     sigue();
   });
+  // Spec 051: la página pública del pre-registro, con las mismas cabeceras. Solo JSON, menos la subida, que es un formulario.
+  const registro = '/api/v1/registro';
+  app.use(registro, (req: Request, res: Response, sigue: NextFunction) => {
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
+    const subida = /^\/documentos\/?$/i.test(req.path);
+    sigue(req.is(subida ? 'multipart/form-data' : 'application/json') === false ? new ErrorApi(415, 'FORMATO_NO_ADMITIDO', subida ? 'El archivo debe ir en un formulario.' : 'La solicitud debe ir en JSON.') : undefined);
+  });
   // Envuelto: si Nest ve un `jsonParser` ya puesto, no registra el suyo y las demás rutas se quedan sin cuerpo.
   const cuerpo = (limit: string) => {
     const leer = json({ limit });
@@ -28,6 +35,9 @@ export function configurarApp(app: INestApplication): void {
   };
   app.use([`${firma}/abrir`, `${firma}/texto`], cuerpo('2kb'));
   app.use(`${firma}/firmar`, cuerpo('96kb'));
+  app.use(['abrir', 'aviso', 'firma', 'terminar'].map((x) => `${registro}/${x}`), cuerpo('2kb'));
+  app.use(`${registro}/datos`, cuerpo('4kb'));
+  app.use(`${registro}/vehiculos`, cuerpo('16kb'));
   app.useGlobalFilters(new FiltroErrores());
   app.useGlobalPipes(crearValidationPipe());
 }

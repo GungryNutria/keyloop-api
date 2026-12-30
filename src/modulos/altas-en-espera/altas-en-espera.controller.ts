@@ -8,7 +8,7 @@ import type { SesionActual } from '../../comun/sesion';
 import { HORAS_ALTA_CAJA } from '../../core/documentos';
 import { SubirDocumentoDto } from '../documentos/documentos.dto';
 import { DocumentosModule } from '../documentos/documentos.controller';
-import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
+import { CupoSubidas, exigirConectado, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
 import { DocumentosAltaDto, PrepararAltaDto } from './altas-en-espera.dto';
 import { AltasEnEsperaService } from './altas-en-espera.service';
 import { PurgaAltasEnEspera } from './purga.job';
@@ -21,6 +21,7 @@ export class AltaRecibe implements NestInterceptor {
   async intercept(ctx: ExecutionContext, siguiente: CallHandler): Promise<Observable<unknown>> {
     const req = ctx.switchToHttp().getRequest<Request & { sesion: SesionActual }>();
     await this.altas.exigirQueReciba(req.sesion, await new ParseUUIDPipe().transform(req.params.altaId as string, { type: 'param' }));
+    exigirConectado(req);
     return siguiente.handle();
   }
 }
