@@ -1,5 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsOptional, Matches } from 'class-validator';
+import { METODOS_CAJA } from '../../core/metodos-pago';
+import type { MetodoCaja } from '../../core/tipos';
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const mesFormato = { context: { mensaje: 'El mes va como AAAA-MM.' } };
@@ -99,6 +101,9 @@ export class PGrupoDto {
 export class AnualidadesProyeccionDto {
   /** Las cobradas en línea (`metodo = 'en_linea'`): siempre 12 meses, sin promo. */
   enLinea!: number;
+  /** SCRUM-62: las cobradas con un método sin mes de regalo a la fecha de la corrida, en línea incluidas (12 meses). Sin promo vigente, todas. */
+  sinPromo!: number;
+  /** Tamaño de la muestra; 0 = sin historial: con la promo vigente se supone que todas la llevan. */
   total!: number;
 }
 
@@ -116,8 +121,18 @@ export class ParametrosProyeccionDto {
   exposicionDecimas!: number;
   /** Periodo del primer ticket de servicio (spec 015); nulo si aún no hay. */
   arranque!: string | null;
-  /** Spec 025 (modelo 3): proporción de anualidades pagadas en línea, en décimas; la anualidad vale amc + (12 − amc)·p tarifas. */
+  /** Meses que cobra la anualidad con un método que acepta el mes de regalo: 11 con la promo vigente a la fecha de la corrida, 12 sin ella. */
+  anualidadMesesCobrados!: number;
+  /** Métodos de caja con los que aplica el mes de regalo a la fecha de la corrida; vacío si no está vigente. */
+  @ApiProperty({ enum: METODOS_CAJA, isArray: true })
+  metodosMesRegalo!: readonly MetodoCaja[];
+  /** Spec 025: proporción de anualidades pagadas en línea, en décimas. Informativa desde el modelo 4: ya va dentro de `pAnualSinPromoDecimas`. */
   pAnualEnLineaDecimas!: number;
+  /**
+   * SCRUM-62 (modelo 4): proporción de anualidades pagadas con un método sin mes de regalo, en décimas. La anualidad vale
+   * amc + (12 − amc)·p tarifas (amc = `anualidadMesesCobrados`).
+   */
+  pAnualSinPromoDecimas!: number;
   anualidades!: AnualidadesProyeccionDto;
 }
 

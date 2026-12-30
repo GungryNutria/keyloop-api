@@ -1,4 +1,5 @@
 import type { FuenteMezcla } from '../../core/proyeccion';
+import type { MetodoCaja } from '../../core/tipos';
 import { type FilaSupuestos, supuestosDeCorrida, supuestosDeResultado } from './supuestos';
 
 /** Variantes de los supuestos de la corrida (spec 014, R-8): las mismas frases del PDF y de `ProyeccionDto.supuestos`. */
@@ -103,6 +104,37 @@ describe('supuestosDeCorrida (spec 014, R-8)', () => {
       expect(supuestosDeCorrida([v3({ modalidad: 'por_unidad' })], false)).toHaveLength(6);
       expect(supuestosDeCorrida([v3({ modalidad: 'por_unidad' }), fila()], true)).toHaveLength(6);
       expect(supuestosDeCorrida([fila()], false)).toHaveLength(6);
+    });
+  });
+
+  describe('anualidad por método (SCRUM-62, modelo 4)', () => {
+    const v4 = (o: { regalo?: MetodoCaja[]; sinPromo?: number; total?: number; modalidad?: 'por_tag' | 'por_unidad' } = {}): FilaSupuestos => {
+      const base = fila({ modalidad: o.modalidad });
+      const sinPromo = o.sinPromo ?? 1;
+      const total = o.total ?? 4;
+      return {
+        ...base,
+        parametros: {
+          ...base.parametros, modelo: 4, anualidadMesesCobrados: 11, metodosMesRegalo: o.regalo ?? ['efectivo', 'transferencia'], pAnualEnLineaDecimas: 0,
+          pAnualSinPromoDecimas: total === 0 ? 0 : Math.round((1000 * sinPromo) / total), anualidades: { enLinea: 0, sinPromo, total },
+        },
+      };
+    };
+
+    it.each([
+      [v4(), 'Anualidad: por el mes de regalo vale 11 meses con efectivo o transferencia y 12 con tarjeta o en línea. Se supone que el 25.0 % paga 12 (1 de 4 en los últimos 12 periodos).'],
+      [v4({ regalo: ['efectivo', 'tarjeta', 'transferencia'], sinPromo: 0 }), 'Anualidad: por el mes de regalo vale 11 meses con efectivo, tarjeta o transferencia y 12 en línea. Se supone que el 0.0 % paga 12 (0 de 4 en los últimos 12 periodos).'],
+      [v4({ sinPromo: 0, total: 0 }), 'Anualidad: por el mes de regalo vale 11 meses con efectivo o transferencia y 12 con tarjeta o en línea. No hubo anualidades en los últimos 12 periodos: se supone que todas llevan el mes de regalo.'],
+      [v4({ regalo: [], sinPromo: 4 }), 'Anualidad: vale 12 meses con cualquier método; el mes de regalo no está vigente.'],
+    ])('una privada: %#', (f, texto) => {
+      expect(supuestosDeCorrida([f], false).slice(6)).toEqual([texto]);
+    });
+
+    it('"Todas": sin cifras de una sola privada; por casa no hay anualidad', () => {
+      expect(supuestosDeCorrida([v4({ modalidad: 'por_unidad' }), v4()], true)[6]).toBe(
+        'Anualidad: vale 11 meses si se paga con un método que acepta el mes de regalo vigente y 12 si no; cuántas pagan 12 se mide en cada privada con sus anualidades de los últimos 12 periodos.',
+      );
+      expect(supuestosDeCorrida([v4({ modalidad: 'por_unidad' })], false)).toHaveLength(6);
     });
   });
 
