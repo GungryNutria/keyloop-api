@@ -182,6 +182,7 @@ Lo que se sube en un alta de la caja que nunca se termina se borra al vencer (24
 | Frecuencia (cron) | `15 * * * *` (cada hora) |
 
 - Deja en `fallido` y borra del almacén los documentos que nadie ligó, y quita el nombre, la unidad y lo demás que se capturó en el alta. Nunca toca lo ya ligado a un titular.
+- **Antes de regresar la API a una versión sin pre-registros (spec 051):** cancela los pre-registros vivos y corre esta purga con la versión nueva. La anterior no sabe de ellos: los trataría como altas de la caja, sin exigir firmas ni quién lo tiene, y su purga no borra lo que capturó la persona.
 - Sale con 1 si un archivo no se pudo borrar; se reintenta en la siguiente corrida. Sin `DOCUMENTOS_S3_*` igual quita los datos personales de las altas vencidas.
 - Un candado de Postgres evita dos corridas a la vez. Correrla a mano o de más es seguro.
 
