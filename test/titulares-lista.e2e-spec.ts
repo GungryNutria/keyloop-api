@@ -181,6 +181,7 @@ describe('lista de titulares (spec 056, AC-1 a AC-3)', () => {
     const rango = ['moroso', 'suspendido', 'sin_pagos', 'al_corriente', 'sin_tag'];
     const clave = { nombre: (f: Fila) => f.nombre, unidad: (f: Fila) => f.unidad, estado: (f: Fila) => f.estado };
     for (const orden of ['nombre', 'unidad', 'estado'] as const) {
+      let subiendo: (string | null)[] = [];
       for (const direccion of ['asc', 'desc']) {
         const filas = await todas(`orden=${orden}&direccion=${direccion}`);
         expect(filas.map((f) => f.id).sort()).toEqual(esperados);
@@ -190,6 +191,11 @@ describe('lista de titulares (spec 056, AC-1 a AC-3)', () => {
         expect(new Set(grupos).size).toBe(grupos.length);
         filas.forEach((f, i) => i > 0 && claves[i] === claves[i - 1] && expect(filas[i - 1].id < f.id).toBe(true));
         if (orden === 'unidad') expect(grupos.at(-1)).toBeNull();
+        // `desc` es `asc` al revés, salvo los de sin unidad, que no se mueven del final.
+        const conValor = grupos.filter((c) => c !== null);
+        if (direccion === 'asc') subiendo = conValor;
+        else expect(conValor).toEqual([...subiendo].reverse());
+        if (orden !== 'estado' && direccion === 'asc') expect(conValor.indexOf(orden === 'nombre' ? 'Repetido 0' : 'UNO-A-101')).toBeLessThan(conValor.indexOf(orden === 'nombre' ? 'Repetido 2' : 'UNO-B-204'));
         if (orden === 'estado') expect(grupos).toEqual((direccion === 'asc' ? rango : [...rango].reverse()).filter((x) => grupos.includes(x)));
       }
     }
