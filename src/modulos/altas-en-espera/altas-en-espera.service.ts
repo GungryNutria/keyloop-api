@@ -15,7 +15,7 @@ import { archivoRecibido, GuardadoDocumentos } from '../documentos/guardado';
 import { aReemplazar, descripcionDe } from '../documentos/reglas';
 import type { Recibidos } from '../documentos/recepcion';
 import { enlaceDe, firmasDe, ligarFirmas } from '../firmas/pendientes';
-import type { QuienFirma } from '../firmas/persona';
+import { impresoDe, type QuienFirma } from '../firmas/persona';
 import { TEXTOS_FIRMA } from '../firmas/textos.provider';
 import type { DocumentosAltaDto, PrepararAltaDto } from './altas-en-espera.dto';
 
@@ -205,8 +205,10 @@ export class AltasEnEsperaService {
     const filas = a ? (await this.m.createQueryBuilder(DocumentoTitular, 'd').setLock('pessimistic_write')
       .where("d.altaId = :id AND d.privadaId = :p AND d.estado = 'en_espera'", { id: a.id, p: this.privadaId }).orderBy('d.id').getMany()).filter((f) => f.origen !== 'firma') : [];
     const quien: QuienFirma = { persona: a ? { altaId: a.id } : null, privadaId: this.privadaId, tipo, nombre: datos.nombre, unidadId: datos.unidadId, baja: false };
+    // Una sola lectura para comprobar y para ligar: la calle o la privada pueden cambiar de nombre en medio.
+    const impreso = await impresoDe(this.m, quien);
     const faltan = exigeDocumentos ? archivosFaltantes(tipo, tenencia, filas.map((f) => f.clase)) : [];
-    const sinFirmar = this.config.firmasAltaExigir ? (await firmasDe(this.m, this.textos, quien)).firmasPendientes : [];
+    const sinFirmar = this.config.firmasAltaExigir ? (await firmasDe(this.m, this.textos, quien, impreso)).firmasPendientes : [];
     if (faltan.length + sinFirmar.length > 0) {
       const vencidos = vencida ? await this.vencidos(encontrada.id) : [];
       const mensaje = [
@@ -224,7 +226,7 @@ export class AltasEnEsperaService {
     const ligados = filas.filter((f) => aceptados.includes(f.clase)).map((f) => f.id);
     const s = this.contexto.sesion();
     if (ligados.length > 0) await this.m.update(DocumentoTitular, { id: In(ligados), estado: 'en_espera' }, { titularId, estado: 'activo', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-    await ligarFirmas(this.m, a.id, titularId, quien, s.usuarioId);
+    await ligarFirmas(this.m, a.id, titularId, quien, impreso, s.usuarioId);
     await this.m.update(AltaEnEspera, { id: a.id }, { titularId, ligadaEn: () => 'now()', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
   }
 }
