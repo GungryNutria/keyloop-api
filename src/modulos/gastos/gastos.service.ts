@@ -9,8 +9,9 @@ import { CONFIG } from '../../db/db.module';
 import { Gasto, Privada, Solicitud, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
+import { exigirEfectivoEnCaja } from '../cierres/efectivo';
 import { cancelarGastoAprobado } from './cancelacion';
-import { candadoCierreCompartido, diaCerrado } from './cierre-del-dia';
+import { candadoCierreCompartido, candadoSalidaEfectivo, diaCerrado } from './cierre-del-dia';
 import type { CancelacionSolicitadaDto, ConsultaGastosDto, CrearGastoDto, GastoDto, ListaGastosDto } from './gastos.dto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -47,10 +48,16 @@ export class GastosService {
     // D-6 (Q3): con el candado compartido del cierre, el día del gasto (el de `creado_en` = now() de esta transacción, en la zona
     // de la privada) no se puede cerrar a la mitad del alta; si ya está cerrado, 409.
     await candadoCierreCompartido(this.m, this.privadaId);
+    await candadoSalidaEfectivo(this.m, this.privadaId);
+    // SCRUM-79: si es el reintento de una petición que seguía en curso, su gasto ya se ve aquí. Sin esto podría recibir 422 por falta de efectivo
+    // y la persona lo capturaría dos veces.
+    const original = await this.m.findOneBy(Gasto, { privadaId: this.privadaId, idempotencyKey: llave });
+    if (original) return (await this.armar([original]))[0];
     const [{ dia }]: { dia: string }[] = await this.m.query('SELECT ((now() AT TIME ZONE zona_horaria)::date)::text AS dia FROM privadas WHERE id = $1', [this.privadaId]);
     if (await diaCerrado(this.m, this.privadaId, dia)) {
       throw new ErrorApi(409, 'DIA_CERRADO', 'La caja de este día ya se cerró: no se pueden capturar más gastos.', { detalles: { dia } });
     }
+    await exigirEfectivoEnCaja(this.m, this.privadaId, { montoCentavos: d.montoCentavos, rol: s.rol, tipo: 'gasto' });
 
     // Folio por privada (D-3): upsert de la serie `gasto` (nace en 1); la fila queda bloqueada hasta el fin de la transacción, así
     // que las altas se serializan y un rollback no deja huecos.

@@ -26,7 +26,8 @@ import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, DevolucionTicket, Privada, Solicitud, SolicitudFactura, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { bloquearNumeros, cambiarNumero, entregarNumero, soltarAsignacion } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { candadoCierreCompartido, exigirCajaAbierta } from '../gastos/cierre-del-dia';
+import { exigirEfectivoEnCaja } from '../cierres/efectivo';
+import { candadoCierreCompartido, candadoSalidaEfectivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { metodosMesRegalo, metodosPortaTagGratis } from '../promos/promos.service';
 import { autoaprueba, registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
@@ -995,6 +996,13 @@ export class CobroService {
     // El candado COMPARTIDO del cierre va antes de todo bloqueo: en un cobro en efectivo (spec 057: no entra dinero a medio cerrar o corregir) y en el que
     // sustituye a un anulado, que puede devolver lo que sobra (spec 043). Los cobros no se esperan entre sí.
     if ((d.metodo === 'efectivo' && d.totalEsperadoCentavos > 0) || d.sustituyeTicketId || d.anulaTicketId) await candadoCierreCompartido(this.m, this.privadaId);
+    // SCRUM-79: si puede salir efectivo (lo que sobra del saldo), se forma con las demás salidas y vuelve a buscar la llave: la petición original pudo
+    // terminar mientras esperaba. Los demás cobros no esperan aquí.
+    if ((d.sustituyeTicketId || d.anulaTicketId) && d.devolucionMetodo === 'efectivo') {
+      await candadoSalidaEfectivo(this.m, this.privadaId);
+      const original = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
+      if (original) return this.tickets.respuesta(original.id);
+    }
     const anula = this.anulaYCobra(d, true);
     if (anula) return this.anularYCobrar(anula, llave, llaveTitular);
 
@@ -1019,6 +1027,7 @@ export class CobroService {
     if (porDevolverCentavos > 0) {
       sobrante = { montoCentavos: porDevolverCentavos, metodo: exigirMetodo(d.devolucionMetodo) };
       await exigirCajaAbierta(this.m, this.privadaId, 'no se puede registrar la devolución');
+      if (sobrante.metodo === 'efectivo') await exigirEfectivoEnCaja(this.m, this.privadaId, { montoCentavos: porDevolverCentavos, rol: this.contexto.sesion().rol, tipo: 'devolucion' });
     }
 
     // Folio consecutivo por privada: el UPDATE bloquea la fila, así que las cajas se serializan y un rollback no deja huecos (AC-13).
