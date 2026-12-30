@@ -14658,6 +14658,9 @@
           },
           "motivo": {
             "type": "string"
+          },
+          "nombre": {
+            "type": "string"
           }
         },
         "required": [
@@ -15038,6 +15041,12 @@
       "ResumenImportacionDto": {
         "type": "object",
         "properties": {
+          "porHoja": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ConteosDto"
+            }
+          },
           "id": {
             "type": "string"
           },

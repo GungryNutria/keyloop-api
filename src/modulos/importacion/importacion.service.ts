@@ -210,7 +210,7 @@ export class ImportacionService {
     return this.contexto.sesion().privadaActivaId as string;
   }
 
-  async vistaPrevia(datos: Buffer, nombre: string, hojaCsv?: string): Promise<{ id: string } & Resumen> {
+  async vistaPrevia(datos: Buffer, nombre: string, hojaCsv?: string): Promise<{ id: string; noNormalizadas: (Resumen['noNormalizadas'][number] & { nombre?: string })[] } & Resumen> {
     const s = this.contexto.sesion();
     const filas = await leerArchivo(datos, nombre, hojaCsv);
     const { resumen, plan, noCoinciden } = await this.analizar(filas);
@@ -220,7 +220,9 @@ export class ImportacionService {
       creadaPor: s.usuarioId, creadoPor: s.usuarioId,
     }) as object)).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'vista_previa', despues: { archivo: nombre, ...resumen.conteos, ...(resumen.historial ? { historial: bitacoraHistorial(resumen.historial) } : {}) } });
-    return { id, ...resumen };
+    // El nombre va solo en esta respuesta: `ver` no deja bitácora y el resumen guardado no lo lleva.
+    const nombres = new Map(noCoinciden.map((x) => [x.fila, x.nombre]));
+    return { id, ...resumen, noNormalizadas: resumen.noNormalizadas.map((x) => ({ ...x, nombre: nombres.get(x.fila) })) };
   }
 
   async ver(id: string): Promise<{ id: string; estado: string; archivoNombre: string; creadaEn: string; confirmadaEn: string | null; conteos: ConteosResumen } & Partial<Resumen>> {
