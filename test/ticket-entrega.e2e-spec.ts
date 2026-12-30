@@ -3,6 +3,7 @@ import type { QueryRunner } from 'typeorm';
 import { TicketEntrega1797279300000 } from '../src/db/migraciones/1797279300000-ticket-entrega';
 import { escenarioHttp, textoPdf } from './arnes';
 import { prepararDevoluciones } from './escenarios/devoluciones';
+import { contando } from './escenarios/corte';
 
 /**
  * Spec 042: a quien no paga mensualidad se le entrega el TAG con un ticket, en $0 salvo lo que la caja decida cobrarle. Hoy 2026-12-05; TAG nuevo
@@ -339,7 +340,7 @@ describe('las entregas en $0 no son dinero (spec 042)', () => {
     expect(textoPdf(pdf.body as Buffer)).toContain('Visita 10000270TAG nuevoSin cobro$0.00');
 
     // Cerrado el día, entregar o anular una entrega no es un movimiento posterior.
-    expect((await x.e.api('admin.demo').post(`${V}/cierres`, { fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: 54_000, contadoCentavos: 54_000, retiroBancoCentavos: 0 })).status).toBe(201);
+    expect((await x.e.api('admin.demo').post(`${V}/cierres`, contando({ fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: 54_000, contadoCentavos: 54_000, retiroBancoCentavos: 0 }))).status).toBe(201);
     const cerrado = await x.corte(x.hoy);
     await entregar('10000272');
     expect((await x.e.api('admin.demo').post(`${V}/tickets/${uno.id}/solicitar-anulacion`, { motivo: 'x' })).body.estado).toBe('aprobada');

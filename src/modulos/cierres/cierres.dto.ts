@@ -44,7 +44,7 @@ export class CerrarDiaDto {
   fecha!: string;
   /** El esperado en caja que vio el usuario (D-11). Si el servidor calcula otro (entró un movimiento), 409 `CIFRAS_CAMBIARON`. */
   @IsInt() @Min(MIN_CENTAVOS_CON_SIGNO) @Max(Number.MAX_SAFE_INTEGER) esperadoCentavos!: number;
-  /** Efectivo contado antes del retiro. Con `contadoDesglose` es su suma (422 `DESGLOSE_NO_COINCIDE`). */
+  /** Efectivo contado antes del retiro: la suma de `contadoDesglose` (422 `DESGLOSE_NO_COINCIDE`). */
   @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) contadoCentavos!: number;
   /**
    * El retiro para corte (spec 053), solo en efectivo; 0 si no hay. No puede ser mayor que lo contado, tampoco por denominación (422
@@ -52,17 +52,18 @@ export class CerrarDiaDto {
    */
   @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) retiroBancoCentavos!: number;
   /**
-   * Spec 053: lo contado por billetes y monedas (`[]` si la caja está vacía). Con él, el día siguiente arranca con contado − retiro. Todavía es
-   * opcional: sin él, el cierre conserva la fórmula anterior (esperado − retiro). Repetir una denominación da 422 `DESGLOSE_INVALIDO`.
+   * Spec 053: lo contado por billetes y monedas (`[]` si la caja está vacía); el día siguiente arranca con contado − retiro. Obligatorio. Lleva
+   * `@IsOptional()` para que al faltar responda 422 `DESGLOSE_REQUERIDO`, con un mensaje que una pestaña vieja sí muestra, y no 400 `VALIDACION`.
+   * Repetir una denominación da 422 `DESGLOSE_INVALIDO`.
    */
   @IsOptional() @IsArray() @ArrayMaxSize(DENOMINACIONES.length) @ValidateNested({ each: true }) @Type(() => PiezasDto)
-  contadoDesglose?: PiezasDto[];
-  /** Spec 053: obligatorio si hay retiro y `contadoDesglose` (422 `DESGLOSE_REQUERIDO`); suma `retiroBancoCentavos`. */
+  contadoDesglose!: PiezasDto[];
+  /** Spec 053: obligatorio si hay retiro (422 `DESGLOSE_REQUERIDO`); suma `retiroBancoCentavos`. */
   @IsOptional() @IsArray() @ArrayMaxSize(DENOMINACIONES.length) @ValidateNested({ each: true }) @Type(() => PiezasDto)
   retiroDesglose?: PiezasDto[];
-  /** Spec 053: quien recibe el retiro, hasta 80 caracteres. Obligatorio si hay retiro y `contadoDesglose` (422 `RETIRO_SIN_RECIBE`). */
+  /** Spec 053: quien recibe el retiro, hasta 80 caracteres. Obligatorio si hay retiro (422 `RETIRO_SIN_RECIBE`). */
   @IsOptional() @IsString() @MaxLength(80) retiroRecibe?: string;
-  /** Obligatorias si la diferencia ≠ 0; con `contadoDesglose`, desde 50 centavos (422 `OBSERVACIONES_REQUERIDAS`). Hasta 300 caracteres. */
+  /** Obligatorias desde 50 centavos de diferencia (422 `OBSERVACIONES_REQUERIDAS`). Hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
   /**
    * Solo en el primer cierre de la privada (R-3), que hace un administrador: el efectivo con el que arrancó la caja. Falta en el primer

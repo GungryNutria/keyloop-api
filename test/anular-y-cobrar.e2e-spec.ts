@@ -3,6 +3,7 @@ import { entrar, esperarBloqueo, textoPdf } from './arnes';
 import { prepararDevoluciones } from './escenarios/devoluciones';
 import { openpayFalso } from './openpay-falso';
 import { piezas } from './pagos-piezas';
+import { contando } from './escenarios/corte';
 
 /**
  * Spec 052: «Anular y cobrar de nuevo». Un solo `POST /tickets` con `anulaTicketId` y `motivoAnulacion` anula el ticket sin solicitud ni
@@ -114,7 +115,7 @@ describe('anular y cobrar de nuevo (spec 052)', () => {
 
     // Caja de hoy cerrada: si sobra dinero, 409 DIA_CERRADO y nada anulado; si falta, se cobra.
     const c = await x.corte(x.hoy);
-    const cierre = await x.e.api('admin.demo').post(`${x.V}/cierres`, { fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: c.efectivoCobradoCentavos, contadoCentavos: c.efectivoCobradoCentavos, retiroBancoCentavos: 0 });
+    const cierre = await x.e.api('admin.demo').post(`${x.V}/cierres`, contando({ fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: c.efectivoCobradoCentavos, contadoCentavos: c.efectivoCobradoCentavos, retiroBancoCentavos: 0 }));
     expect(cierre.status).toBe(201);
     const cerrado = await mandar(t.id, 200, 'efectivo', { devolucionMetodo: 'efectivo' });
     expect([cerrado.status, cerrado.body.codigo]).toEqual([409, 'DIA_CERRADO']);

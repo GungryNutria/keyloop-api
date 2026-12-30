@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, paginasPdf } from './arnes';
+import { contando, enPiezas } from './escenarios/corte';
 
 /**
  * Spec 037 (T-2): reporte de cierre completo, datos y PDF contra Postgres. Hoy = 2026-12-14 (KEYLOOP_HOY), Demo Norte en America/Mexico_City.
@@ -69,11 +70,11 @@ describe('reporte de cierre completo (spec 037)', () => {
       tit.push(r.rows[0].id);
     }
     // Primer cierre de la privada (02 dic, sin movimientos) para poder ajustar su saldo por la API.
-    const c = await e.api('admin.demo').post(`${V}/cierres`, { fecha: '2026-12-02', esperadoCentavos: 10_000, contadoCentavos: 10_000, retiroBancoCentavos: 0, saldoInicialCentavos: 10_000 });
+    const c = await e.api('admin.demo').post(`${V}/cierres`, contando({ fecha: '2026-12-02', esperadoCentavos: 10_000, contadoCentavos: 10_000, retiroBancoCentavos: 0, saldoInicialCentavos: 10_000 }));
     expect([c.status, c.body.estado]).toEqual([201, 'cerrado']);
     const idCierre = (await db.query('SELECT id FROM cierres_caja WHERE privada_id = $1', [norte])).rows[0].id;
     for (const ajusteCentavos of [1_500, 4_000]) {
-      const a = await e.api('admin.demo').post(`${V}/cierres/${idCierre}/ajuste`, { ajusteCentavos, motivo: `Ajuste de saldo a ${ajusteCentavos}` });
+      const a = await e.api('admin.demo').post(`${V}/cierres/${idCierre}/ajuste`, { ajusteCentavos, ajusteDesglose: enPiezas(ajusteCentavos), motivo: `Ajuste de saldo a ${ajusteCentavos}` });
       expect(a.status).toBe(201);
     }
 
