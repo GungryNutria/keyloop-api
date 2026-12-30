@@ -4,6 +4,7 @@ import { ContextoSolicitud } from '../../../db/contexto-solicitud';
 import { celularVisible } from '../../../core/contacto';
 import { Bitacora, Calle, CicloEscolar, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../../db/entidades';
 import { fechaHora } from '../../../comun/fecha-hora';
+import { fiscalesGuardados } from '../../titulares/fiscales';
 import { LogoService } from '../../configuracion/logo.service';
 import { TicketsService } from '../tickets.service';
 import { renderizar } from './renderizadores';
@@ -46,8 +47,8 @@ export class PdfService {
     ]);
     const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
     const calle = unidad ? await m.findOneBy(Calle, { id: unidad.calleId }) : null;
-    // Spec 044: los congelados en el ticket, nunca los de hoy: corregir un RFC no cambia una reimpresión (REQ-35).
-    const fiscal = ticket.datosFiscales as { rfc: string; razonSocial: string } | null;
+    // SCRUM-85: la versión del cobro, nunca la vigente: corregir un RFC no cambia una reimpresión (REQ-35).
+    const fiscal = await fiscalesGuardados(m, ticket);
     // El ciclo del renglón: el que guardó, o el que contiene su "Vigente hasta". Spec 028: solo de los que existían y
     // no estaban retirados al emitirse el ticket; así ni guardar otras fechas ni agregar un ciclo después cambia una reimpresión.
     const renglonCiclo = renglones.find((r) => r.tipo === 'ciclo');

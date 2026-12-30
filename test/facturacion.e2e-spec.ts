@@ -60,15 +60,16 @@ describe('facturación (spec 044)', () => {
     const sinPermiso = await datos('caja.norte', ana(), { ...ANA, codigoPostal: '27001' });
     expect([sinPermiso.status, sinPermiso.body.codigo]).toEqual([403, 'SIN_PERMISO']);
     const corregido = await datos('super.norte', ana(), { ...ANA, codigoPostal: '27001' });
-    expect(corregido.body.datosFiscales).toEqual([{ id: r.body.datosFiscales[0].id, ...ANA, codigoPostal: '27001' }]);
+    expect(corregido.body.datosFiscales).toEqual([{ id: expect.any(String), ...ANA, codigoPostal: '27001' }]);
+    expect(corregido.body.datosFiscales[0].id).not.toBe(r.body.datosFiscales[0].id); // SCRUM-85: otra versión
     await datos('super.norte', ana(), ANA);
     expect((await e.api('super.norte').get(`${V}/titulares/${ana()}/historial`)).body.items.map((m: { frase: string }) => m.frase)).toEqual(expect.arrayContaining(['Datos de facturación agregados', 'Datos de facturación corregidos']));
 
     for (const t of ['luis', 'visita', 'pedro']) expect((await datos('admin.demo', e.ids.titulares[t], ANA)).body.codigo).toBe('FACTURA_NO_DISPONIBLE');
-    // Dos capturas a la vez dejan un solo juego.
+    // Dos capturas a la vez dejan uno solo activo.
     const dos = await Promise.all([datos('super.norte', e.ids.titulares.jose, ANA), datos('admin.demo', e.ids.titulares.jose, { ...ANA, codigoPostal: '27002' })]);
     expect(dos.map((y) => y.status)).toEqual([200, 200]);
-    expect((await x.db.query('SELECT count(*)::int AS n FROM datos_fiscales WHERE titular_id = $1', [e.ids.titulares.jose])).rows[0].n).toBe(1);
+    expect((await x.db.query('SELECT count(*)::int AS n FROM datos_fiscales WHERE titular_id = $1 AND activo', [e.ids.titulares.jose])).rows[0].n).toBe(1);
   });
 
   it('2. en el alta: directa y dentro del ticket, con todo o nada', async () => {
@@ -91,13 +92,13 @@ describe('facturación (spec 044)', () => {
     expect([t.status, t.body.requiereFactura]).toEqual([201, true]);
     expect((await detalle(t.body.id)).factura).toMatchObject({ estado: 'pendiente', datosFiscales: EMPRESA });
 
-    // Sin factura, su RFC también se congela limpio, no como se tecleó.
+    // Sin factura, su RFC también queda ligado, limpio, no como se tecleó.
     const sinFactura = await enviar(0, 31_500, {
       ...conTicket, requiereFactura: false,
       alta: { titular: { ...titular, nombre: 'Proveedor Tecleado', datosFiscales: { ...EMPRESA, rfc: ' dem010101ab1 ', razonSocial: '  Demo   Servicios ' } }, tags: [{ numero: '10000402' }] },
     });
     expect([sinFactura.status, sinFactura.body.factura]).toEqual([201, null]);
-    expect((await x.db.query('SELECT datos_fiscales FROM tickets WHERE id = $1', [sinFactura.body.id])).rows[0].datos_fiscales).toEqual({ rfc: EMPRESA.rfc, razonSocial: EMPRESA.razonSocial });
+    expect((await x.db.query('SELECT v.rfc, v.razon_social, t.datos_fiscales AS copia FROM tickets t JOIN datos_fiscales v ON v.id = t.datos_fiscales_id WHERE t.id = $1', [sinFactura.body.id])).rows).toEqual([{ rfc: EMPRESA.rfc, razon_social: EMPRESA.razonSocial, copia: { rfc: EMPRESA.rfc, razonSocial: EMPRESA.razonSocial } }]);
   });
 
   it('3. $90.00 con factura son $104.40: ticket, solicitud y PDF en la misma operación; la misma llave no pide otra', async () => {
@@ -151,15 +152,16 @@ describe('facturación (spec 044)', () => {
     expect((await previa(90, { metodo: 'en_linea' })).status).toBe(400);
   });
 
-  it('5. lo pedido queda congelado: corregir el RFC no cambia el ticket, su PDF ni la solicitud', async () => {
+  it('5. corregir el RFC no cambia el ticket impreso; la factura pendiente sí pasa a los nuevos', async () => {
     const t = await cobrar(90, 10_440);
     const antes = await pdf(t.id);
     await datos('super.norte', ana(), { ...ANA, rfc: 'PUAA900101ZZ9', razonSocial: 'Ana Otra' });
     try {
       expect(await pdf(t.id)).toBe(antes);
-      expect((await detalle(t.id)).factura.datosFiscales).toEqual(ANA);
-      expect((await facturaDe(t.id)).datosFiscales).toEqual(ANA);
-      expect((await cobrar(90, 10_440)).factura.datosFiscales.rfc).toBe('PUAA900101ZZ9');
+      const nuevos = { ...ANA, rfc: 'PUAA900101ZZ9', razonSocial: 'Ana Otra' };
+      expect((await detalle(t.id)).factura).toMatchObject({ datosFiscales: nuevos, cambiaronDespuesDelCobro: true });
+      expect((await facturaDe(t.id)).datosFiscales).toMatchObject(nuevos);
+      expect((await cobrar(90, 10_440)).factura).toMatchObject({ datosFiscales: nuevos, cambiaronDespuesDelCobro: false });
     } finally {
       await datos('super.norte', ana(), ANA);
     }
@@ -193,12 +195,12 @@ describe('facturación (spec 044)', () => {
   it('7. anular con la factura pendiente la cancela; ya hecha, queda por cancelar ante el SAT; rechazada no cambia', async () => {
     const [a, b, c] = [await cobrar(30, 3_480), await cobrar(30, 3_480), await cobrar(30, 3_480)];
     const [fa, fb, fc] = [await facturaDe(a.id), await facturaDe(b.id), await facturaDe(c.id)];
-    expect((await accion(fb.id, 'hecha', { folioFiscal: FOLIO(1).toLowerCase().replace(/-/g, '') })).body).toMatchObject({ estado: 'hecha', folioFiscal: FOLIO(1), atendidaPor: { nombre: 'super.norte' } });
+    expect((await accion(fb.id, 'hecha', { folioFiscal: FOLIO(1).toLowerCase().replace(/-/g, ''), datosFiscalesId: fb.datosFiscales.id })).body).toMatchObject({ estado: 'hecha', folioFiscal: FOLIO(1), atendidaPor: { nombre: 'super.norte' } });
     expect((await accion(fc.id, 'rechazar', { motivo: 'RFC dado de baja' })).body).toMatchObject({ estado: 'rechazada', motivo: 'RFC dado de baja' });
     for (const t of [a, b, c]) expect((await anular(t.id, { montoCentavos: 0 })).status).toBe(201);
     expect([(await facturaDe(a.id)).estado, (await facturaDe(b.id)).estado, (await facturaDe(c.id)).estado]).toEqual(['cancelada', 'por_cancelar', 'rechazada']);
     expect((await detalle(b.id)).factura).toMatchObject({ estado: 'por_cancelar', folioFiscal: FOLIO(1) });
-    const tarde = await accion(fa.id, 'hecha', { folioFiscal: FOLIO(2) });
+    const tarde = await accion(fa.id, 'hecha', { folioFiscal: FOLIO(2), datosFiscalesId: fa.datosFiscales.id });
     expect([tarde.status, tarde.body.codigo, tarde.body.detalles]).toEqual([409, 'FACTURA_YA_ATENDIDA', { estado: 'cancelada' }]);
     expect((await accion(fb.id, 'cancelada')).body).toMatchObject({ estado: 'cancelada', folioFiscal: FOLIO(1) });
     expect((await accion(fb.id, 'cancelada')).status).toBe(200); // el reintento
@@ -206,7 +208,7 @@ describe('facturación (spec 044)', () => {
     for (let i = 0; i < 3; i++) {
       const t = await cobrar(30, 3_480);
       const f = await facturaDe(t.id);
-      const [h] = await Promise.all([accion(f.id, 'hecha', { folioFiscal: FOLIO(100 + i) }), anular(t.id, { montoCentavos: 0 })]);
+      const [h] = await Promise.all([accion(f.id, 'hecha', { folioFiscal: FOLIO(100 + i), datosFiscalesId: f.datosFiscales.id }), anular(t.id, { montoCentavos: 0 })]);
       expect([h.status, (await facturaDe(t.id)).estado]).toEqual(h.status === 200 ? [200, 'por_cancelar'] : [409, 'cancelada']);
     }
   });
@@ -224,16 +226,16 @@ describe('facturación (spec 044)', () => {
     expect(enOrden(todas)).toEqual([...enOrden(todas)].sort().reverse());
     expect(todas.items[0]).toEqual({
       id: fb.id, estado: 'pendiente', solicitadaEn: expect.any(String), ticket: { id: b.id, folio: b.folio, estado: 'vigente', metodo: 'efectivo' }, titular: { id: ana(), nombre: 'Ana Prueba', tipo: 'residente' },
-      datosFiscales: ANA, subtotalCentavos: 3_000, ivaCentavos: 480, totalCentavos: 3_480, folioFiscal: null, motivo: null, atendidaEn: null, atendidaPor: null,
+      datosFiscales: { id: expect.any(String), ...ANA, actualizadoEn: expect.any(String) }, subtotalCentavos: 3_000, ivaCentavos: 480, totalCentavos: 3_480, folioFiscal: null, motivo: null, atendidaEn: null, atendidaPor: null,
     });
     expect((await facturas('?estado=todas&mes=2020-01')).items).toEqual([]);
     expect((await facturas(`?estado=todas&mes=${x.hoy.slice(0, 7)}`)).total).toBeGreaterThan(0);
 
-    const corto = await accion(fa.id, 'hecha', { folioFiscal: 'ABC' });
+    const corto = await accion(fa.id, 'hecha', { folioFiscal: 'ABC', datosFiscalesId: fa.datosFiscales.id });
     expect([corto.status, corto.body.campos]).toEqual([400, [{ campo: 'folioFiscal', codigo: 'invalido', mensaje: 'El folio fiscal lleva 32 letras y números.' }]]);
-    expect((await accion(fa.id, 'hecha', { folioFiscal: FOLIO(50) })).status).toBe(200);
-    expect((await accion(fa.id, 'hecha', { folioFiscal: FOLIO(50) })).status).toBe(200); // el reintento
-    const repetido = await accion(fb.id, 'hecha', { folioFiscal: FOLIO(50) });
+    expect((await accion(fa.id, 'hecha', { folioFiscal: FOLIO(50), datosFiscalesId: fa.datosFiscales.id })).status).toBe(200);
+    expect((await accion(fa.id, 'hecha', { folioFiscal: FOLIO(50), datosFiscalesId: fa.datosFiscales.id })).status).toBe(200); // el reintento
+    const repetido = await accion(fb.id, 'hecha', { folioFiscal: FOLIO(50), datosFiscalesId: fb.datosFiscales.id });
     expect([repetido.status, repetido.body.codigo, repetido.body.mensaje]).toEqual([409, 'FOLIO_FISCAL_REPETIDO', `Ese folio fiscal ya está en el ticket ${a.folio}.`]);
     expect((await accion(fb.id, 'rechazar', { motivo: ' ' })).body.codigo).toBe('MOTIVO_REQUERIDO');
     expect((await accion(fb.id, 'cancelada')).body.codigo).toBe('FACTURA_YA_ATENDIDA');
@@ -252,7 +254,7 @@ describe('facturación (spec 044)', () => {
     await libro.xlsx.load(r.body);
     const filas = libro.worksheets[0].getSheetValues().slice(1).map((f) => (f as unknown[]).slice(1));
     expect(filas).toHaveLength(esperadas.total + 1);
-    expect(filas[0]).toEqual(['Estado', 'Ticket', 'Fecha', 'Persona', 'RFC', 'Nombre o razón social', 'Régimen fiscal', 'Código postal', 'Uso de CFDI', 'Correo', 'Forma de pago', 'Subtotal', 'IVA', 'Total', 'Folio fiscal', 'Motivo']);
+    expect(filas[0]).toEqual(['Estado', 'Ticket', 'Fecha', 'Persona', 'RFC', 'Nombre o razón social', 'Régimen fiscal', 'Código postal', 'Uso de CFDI', 'Correo', 'Forma de pago', 'Subtotal', 'IVA', 'Total', 'Folio fiscal', 'Motivo', 'Datos actualizados el']);
     expect(filas[1].slice(3, 15)).toEqual(['Ana Prueba', 'PUAA900101AB1', 'Ana Prueba', '605 Sueldos y Salarios e Ingresos Asimilados a Salarios', '27000', 'S01 Sin efectos fiscales', ANA.correo, 'Efectivo', 30, 4.8, 34.8, FOLIO(50)]);
     const quien = (await x.db.query("SELECT usuario_id, despues FROM bitacora WHERE entidad = 'factura' AND accion = 'exportar'")).rows;
     expect(quien).toEqual([{ usuario_id: e.ids.usuarios['super.norte'], despues: { estado: 'hecha', mes: null, facturas: esperadas.total } }]);

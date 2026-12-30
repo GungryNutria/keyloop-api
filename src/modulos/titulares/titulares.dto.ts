@@ -33,6 +33,21 @@ export class DatosFiscalesDto {
   @IsOptional() @IsString() @MaxLength(254) correo!: string;
 }
 
+/** SCRUM-85: los valores que la persona tenía en pantalla; nulo o vacío, si no había. */
+export class FiscalesVistosDto {
+  @IsOptional() @IsString() @MaxLength(254) rfc?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) razonSocial?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) regimenFiscal?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) codigoPostal?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) usoCfdi?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) correo?: string | null;
+}
+
+export class GuardarDatosFiscalesDto extends DatosFiscalesDto {
+  /** 409 `TITULAR_CAMBIO`, sin guardar nada, si alguno ya no es el que se veía ni el nuevo: `detalles.campos` (sus nombres) y `detalles.vigentes`. Sin él no se revisa. */
+  @IsOptional() @ValidateNested() @Type(() => FiscalesVistosDto) visto?: FiscalesVistosDto;
+}
+
 /**
  * Obligatorios del alta (spec 040; también en `alta.titular` del cobro y su vista previa): nombre y `celular` en todos los tipos;
  * `unidadId` en residente; `puesto` en escolar, con `alumno` y `nivel` si es padre de familia o `escuela` si es docente; y
@@ -295,6 +310,20 @@ export class DatosFiscalesVistaDto {
   usoCfdi!: string;
   /** Nulo solo en datos de antes de la spec 044: así no se puede cobrar con factura. */
   correo!: string | null;
+}
+
+/** SCRUM-85: una versión de los datos fiscales. Corregirlos crea otra, con otro `id`. */
+export class VersionFiscalDto {
+  /** Nulo, igual que `actualizadoEn`, solo en una factura que atendió la API anterior a las versiones. */
+  id!: string | null;
+  rfc!: string;
+  razonSocial!: string;
+  regimenFiscal!: string;
+  codigoPostal!: string;
+  usoCfdi!: string;
+  correo!: string | null;
+  /** Desde cuándo son estos datos. */
+  actualizadoEn!: string | null;
 }
 
 export class UnidadResumenDto {

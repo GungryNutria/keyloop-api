@@ -45,9 +45,16 @@ INSERT INTO bitacora (empresa_id, privada_id, autor_sistema, entidad, entidad_id
 UPDATE inventario_tags i SET estado = 'entregado', motivo_bloqueo = NULL, estado_desde = g.creado_en, actualizado_en = now()
   FROM tags g WHERE g.privada_id = i.privada_id AND g.numero = i.numero AND g.asignacion_actual AND i.estado <> 'entregado';
 
--- Como `anularFactura` en la API: la pendiente ya no se hace; la hecha queda por cancelar ante el SAT, con su folio.
+-- Como `anularFactura` en la API: la pendiente ya no se hace; la hecha queda por cancelar ante el SAT, con su folio. Desde la migración 1797281500000, la
+-- pendiente queda además ligada a los datos fiscales vigentes del titular.
+SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'solicitudes_factura'::regclass AND attname = 'datos_fiscales_id' AND NOT attisdropped) AS versiones \gset
+\if :versiones
+  \set liga ', datos_fiscales_id = coalesce(f.datos_fiscales_id, (SELECT v.id FROM datos_fiscales v WHERE v.titular_id = t.titular_id AND v.activo))'
+\else
+  \set liga ''
+\endif
 \echo '== Facturas de tickets anulados'
-UPDATE solicitudes_factura f SET estado = CASE f.estado WHEN 'hecha' THEN 'por_cancelar' ELSE 'cancelada' END, motivo_cancelacion = 'Se anuló el ticket', actualizado_en = now()
+UPDATE solicitudes_factura f SET estado = CASE f.estado WHEN 'hecha' THEN 'por_cancelar' ELSE 'cancelada' END, motivo_cancelacion = 'Se anuló el ticket', actualizado_en = now() :liga
   FROM tickets t WHERE t.id = f.ticket_id AND t.estado = 'anulado' AND f.estado IN ('pendiente', 'hecha');
 COMMIT;
 
