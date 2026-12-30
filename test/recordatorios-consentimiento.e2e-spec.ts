@@ -1,3 +1,4 @@
+import { Client } from 'pg';
 import { AVISO_VIGENTE, TERMINOS_VIGENTE, CONTRASENA_F1R, escenarioHttp, escenarioResidente } from './arnes';
 
 const V = '/api/v1';
@@ -47,10 +48,16 @@ describe('recordatorios: con RECORDATORIOS_MODO=registro están disponibles (spe
 
 describe('recordatorios: consentimiento en la caja (spec 021, AC-13, AC-14)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
+  let admin: Client;
   beforeAll(async () => {
     e = await escenarioHttp(['super.norte', 'caja.norte', 'caja.sur']);
+    admin = new Client({ connectionString: e.base.urlAdmin });
+    await admin.connect();
   });
-  afterAll(() => e.cerrar());
+  afterAll(async () => {
+    await admin.end();
+    await e.cerrar();
+  });
 
   const avisos = (u: string, titular: string, cuerpo: object) => e.api(u).put(`${V}/titulares/${titular}/avisos-whatsapp`, cuerpo);
   const ficha = async (titular: string) => (await e.api('caja.norte').get(`${V}/titulares/${titular}`)).body;
@@ -95,6 +102,22 @@ describe('recordatorios: consentimiento en la caja (spec 021, AC-13, AC-14)', ()
     expect(log.body.items.filter((x: { accion: string }) => x.accion === 'avisos_whatsapp')).toEqual([]);
   });
 
+  it('AC-8a.1 y AC-8a.3: aceptar, retirar y aceptar deja tres filas en orden con su autor; al cambiar el celular siguen ahí y no autorizan al nuevo', async () => {
+    const luis = e.ids.titulares.luis;
+    const historial = async () => (await admin.query('SELECT acepta, celular, origen, usuario_id, cuenta_residente_id, en FROM consentimientos_whatsapp WHERE titular_id = $1 ORDER BY numero', [luis])).rows;
+    const { celular } = await ficha(luis);
+    for (const acepta of [true, true, false, true]) expect((await avisos('caja.norte', luis, { acepta })).body.avisosWhatsapp.acepta).toBe(acepta);
+    const autor = { celular, origen: 'caja', usuario_id: e.ids.usuarios['caja.norte'], cuenta_residente_id: null, en: expect.any(Date) };
+    const filas = await historial();
+    expect(filas).toEqual([{ acepta: true, ...autor }, { acepta: false, ...autor }, { acepta: true, ...autor }]);
+    expect(filas[0].en < filas[1].en && filas[1].en < filas[2].en).toBe(true);
+    expect((await ficha(luis)).avisosWhatsapp).toEqual({ acepta: true, actualizadoEn: filas[2].en.toISOString(), origen: 'caja' });
+
+    expect((await e.api('super.norte').patch(`${V}/titulares/${luis}`, { celular: '8719990085' })).status).toBe(200);
+    expect((await ficha(luis)).avisosWhatsapp).toEqual({ acepta: false, actualizadoEn: null, origen: null });
+    expect(await historial()).toEqual(filas);
+  });
+
   it('AC-13: sin acepta o con otro tipo es 400; un titular en baja da 409; uno de otra privada, 404', async () => {
     expect((await avisos('caja.norte', e.ids.titulares.luis, {})).status).toBe(400);
     expect((await avisos('caja.norte', e.ids.titulares.luis, { acepta: 'si' })).status).toBe(400);
@@ -126,6 +149,9 @@ describe('recordatorios: consentimiento en el portal del residente (spec 021, AC
     expect(log.rows).toEqual([{ residente: true, usuario_id: null, despues: { acepta: true, origen: 'portal' } }]);
     const baja = await e.api(maria).put(`${R}/avisos`, { acepta: false });
     expect([baja.status, baja.body.acepta]).toEqual([200, false]);
+    // SCRUM-85: el historial conserva las dos decisiones con la cuenta que las tomó.
+    const historial = await e.admin.query("SELECT h.acepta, h.origen, h.usuario_id, c.celular AS cuenta FROM consentimientos_whatsapp h LEFT JOIN cuentas_residente c ON c.id = h.cuenta_residente_id WHERE h.titular_id = $1 ORDER BY h.numero", [e.ids.titulares.maria]);
+    expect(historial.rows).toEqual([true, false].map((acepta) => ({ acepta, origen: 'portal', usuario_id: null, cuenta: '8710000001' })));
     expect((await e.api(maria).put(`${R}/avisos`, {})).status).toBe(400);
   });
 
