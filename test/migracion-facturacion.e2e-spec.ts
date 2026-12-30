@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { Facturacion1797279500000 } from '../src/db/migraciones/1797279500000-facturacion';
+import { VersionesFiscales1797281500000 } from '../src/db/migraciones/1797281500000-versiones-fiscales';
 import { escenarioHttp } from './arnes';
 
 /** Spec 044: un juego activo por titular, los estados de la factura y sus candados; `down` se niega si ya se pidió alguna. Corre con el dueño. */
@@ -33,6 +34,9 @@ describe('migración facturación (spec 044)', () => {
     db = new Client({ connectionString: e.base.urlAdmin });
     await owner.connect();
     await db.connect();
+    // Corre como en su momento: antes de las versiones de los datos fiscales (SCRUM-85), que sin facturas se revierten.
+    await db.query('DELETE FROM datos_fiscales');
+    await new VersionesFiscales1797281500000().down(qr());
   });
   afterAll(async () => {
     await owner.end();
