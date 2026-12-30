@@ -609,7 +609,7 @@ export class TitularesService {
     if (cambia) await bloquearCuentas(this.m, [anterior, nuevo]);
     const actual = await this.titularParaEditar(id);
     if (actual.celular !== leido.celular) this.exigirVisto(actual, d);
-    const yaEsElNuevo = d.visto?.celular !== undefined && cambia && actual.celular === nuevo;
+    const yaEsElNuevo = d.visto?.celular !== undefined && actual.celular === nuevo;
     if (yaEsElNuevo && actual.tipo === leido.tipo && actual.estado === leido.estado) return { actual, cambioCelular: null };
     if (actual.celular !== leido.celular || actual.tipo !== leido.tipo || actual.estado !== leido.estado) throw TITULAR_CAMBIO();
     return { actual, cambioCelular: cambia ? { anterior, nuevo } : null };

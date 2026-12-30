@@ -144,13 +144,13 @@ describe('editar con `visto` (SCRUM-85)', () => {
     expect((await pide(B(), y, null)).status).toBe(200);
   });
 
-  it('el celular de un residente: guardar dos veces a la vez el mismo cambio no da 409', async () => {
-    const [unidadId] = await casa();
-    const r = await A().post(`${V}/titulares`, { tipo: 'residente', nombre: 'Prueba Casa', celular: celular(), unidadId });
+  it.each(['residente', 'proveedor'])('el celular de un %s: guardar dos veces a la vez el mismo cambio no da 409', async (tipo) => {
+    const extra = tipo === 'residente' ? { unidadId: (await casa())[0] } : {};
+    const r = await A().post(`${V}/titulares`, { tipo, nombre: 'Prueba Doble', celular: celular(), ...extra });
     expect(r.status).toBe(201);
     const nuevo = celular();
     const manda = () => A().patch(`${V}/titulares/${r.body.id}`, { celular: nuevo, visto: { celular: r.body.celular } });
-    // El segundo espera el candado `cuenta:` del primero, no la fila.
+    // En el residente el segundo espera el candado `cuenta:` del primero; en el proveedor, la fila.
     const [a, b] = await aLaVez(r.body.id, manda, manda);
     expect([a.status, b.status]).toEqual([200, 200]);
     expect((await fila('titulares', r.body.id)).celular).toBe(nuevo);
