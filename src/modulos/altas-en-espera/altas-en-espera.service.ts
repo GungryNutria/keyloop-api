@@ -241,6 +241,13 @@ export class AltasEnEsperaService {
 
   // --- ligar ---
 
+  /** 409 `ALTA_YA_REGISTRADA` sin escribir nada: quien revisa el celular lo pregunta antes, o el reintento diría «en uso» por su propio titular. */
+  async exigirSinRegistrar(altaId: string | undefined): Promise<void> {
+    if (!altaId) return;
+    const a = await this.m.findOneBy(AltaEnEspera, { id: altaId, privadaId: this.privadaId });
+    if (a?.titularId) throw YA_REGISTRADA(a.titularId);
+  }
+
   /**
    * Dentro de la transacción del alta, con el titular recién insertado (`datos`: los suyos). Con el almacén encendido (D1) exige lo que
    * `archivosRequeridos` pide a un residente y el aviso y el reglamento firmados con ese nombre, esa unidad y ese tipo (R-7, R-8): si no, 422

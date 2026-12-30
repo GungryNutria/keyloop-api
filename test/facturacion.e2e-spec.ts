@@ -8,6 +8,10 @@ const ANA = { rfc: 'PUAA900101AB1', razonSocial: 'Ana Prueba', regimenFiscal: '6
 const EMPRESA = { rfc: 'DEM010101AB1', razonSocial: 'Demo Servicios', regimenFiscal: '601', codigoPostal: '27010', usoCfdi: 'G03', correo: 'facturas@ejemplo.test' };
 const FOLIO = (n: number) => `AAAA1111-BB22-CC33-DD44-${String(n).padStart(12, '0')}`;
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87125${String(++serie).padStart(5, '0')}`;
+
 describe('facturación (spec 044)', () => {
   let x: Awaited<ReturnType<typeof prepararDevoluciones>>;
   let e: Awaited<ReturnType<typeof prepararDevoluciones>>['e'];
@@ -72,7 +76,7 @@ describe('facturación (spec 044)', () => {
   });
 
   it('2. en el alta: directa y dentro del ticket, con todo o nada', async () => {
-    const titular = { tipo: 'proveedor', nombre: 'Proveedor Factura', celular: '8710000601', razonSocial: 'Demo Servicios' };
+    const titular = { tipo: 'proveedor', nombre: 'Proveedor Factura', get celular() { return cel(); }, razonSocial: 'Demo Servicios' };
     const antes = await foto();
     const mal = await e.api('caja.norte').post(`${V}/titulares`, { ...titular, datosFiscales: { ...EMPRESA, rfc: 'XAXX010101000' } });
     expect([mal.status, mal.body.campos.map((c: { campo: string }) => c.campo)]).toEqual([400, expect.arrayContaining(['datosFiscales.rfc'])]);
