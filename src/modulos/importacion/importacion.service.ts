@@ -4,6 +4,7 @@ import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { bloquearCuentas, cambiarCelularPortal, cuentaDeTitular } from '../../db/acceso-residente';
+import { titularesConCelular } from '../titulares/celular-en-uso';
 import { hoyEnZona } from '../../comun/hoy';
 import {
   avisoOtraPersona, type CampoConDetalle, CAMPOS_IMPORTADOS, camposQueCambian, type DatoConservado, domicilio, type OtroDato, valoresFinales, type ValoresTitular,
@@ -310,6 +311,11 @@ export class ImportacionService {
     const titularesUsados = new Set<string>();
     const queCambian: TitularQueCambia[] = [];
     const conservan = await datosQueConservan(this.m, this.privadaId);
+    const enElArchivo = new Map<string, number>();
+    for (const f of por('Titulares')) {
+      const c = celularVisible(normalizarCelular(f.v.celular));
+      if (c) enElArchivo.set(c, (enElArchivo.get(c) ?? 0) + 1);
+    }
     const unidadPorId = new Map(unidades.map((u) => [u.id, u]));
     const nombreCalle = new Map([...calles.map((c) => [c.nombreNorm, c.nombre] as const), ...plan.calles.map((c) => [c.nombreNorm, c.nombre] as const)]);
     const callePorId = new Map(calles.map((c) => [c.id, c.nombreNorm]));
@@ -423,6 +429,21 @@ export class ImportacionService {
         celular = null;
         avisa(f, 'celular', 'Ya usa el portal: cambia su teléfono en su ficha.');
       }
+      // SCRUM-84: un número en uso no detiene la importación; solo avisa, y no le abre a nadie la cuenta del portal de otro.
+      const suyo = celularVisible(previo?.celular);
+      if (celular !== null && celular !== suyo && !enBaja) {
+        const otros = await titularesConCelular(this.m, this.privadaId, [celular], previo?.id);
+        if (otros.length > 0 && suyo !== null) {
+          avisa(f, 'celular', 'Ese número ya está en uso: conserva el que ya tiene.');
+          celular = null;
+        } else if (await this.usaElPortal(otros)) {
+          avisa(f, 'celular', `El número ${celular} ya está en uso: se importa ${exige ? 'con teléfono provisional' : 'sin teléfono'}. Captúralo en su ficha cuando esté libre.`);
+          celular = null;
+        } else if (otros.length > 0) {
+          avisa(f, 'celular', 'Ese número ya está en uso: los dos titulares lo van a compartir.');
+        }
+      }
+      if (celular !== null && (enElArchivo.get(celular) ?? 0) > 1) avisa(f, 'celular', 'El número se repite en el archivo.');
 
       // Sin borrar (REQ-128): cada columna toma el valor del archivo solo si viene lleno; si no, conserva el de Keyloop.
       const archivo: ValoresTitular = {
@@ -678,6 +699,34 @@ export class ImportacionService {
     return mueven;
   }
 
+  private async usaElPortal(titulares: readonly Titular[]): Promise<boolean> {
+    for (const t of titulares) if ((await cuentaDeTitular(this.m, t.id)) !== null) return true;
+    return false;
+  }
+
+  /**
+   * SCRUM-84: entre la vista previa y la confirmación alguien pudo tomar un número. Se aplica la misma regla: quien ya tenía teléfono lo conserva;
+   * el nuevo o sin teléfono entra sin él solo si quien lo tiene usa el portal. No toma candados por los números del archivo: son miles.
+   */
+  private async soltarEnUso(plan: Plan): Promise<void> {
+    const escriben = plan.titulares.filter((t) => t.accion !== 'sinCambios' && t.celular);
+    if (escriben.length === 0) return;
+    const todos = await titularesConCelular(this.m, this.privadaId, [...new Set(escriben.map((t) => t.celular as string))]);
+    const porCelular = new Map<string, Titular[]>();
+    for (const t of todos) porCelular.set(t.celular as string, [...(porCelular.get(t.celular as string) ?? []), t]);
+    const ids = escriben.flatMap((t) => (t.existenteId ? [t.existenteId] : []));
+    const previos = new Map((ids.length ? await this.m.find(Titular, { where: { id: In(ids), privadaId: this.privadaId } }) : []).map((t) => [t.id, t]));
+    for (const t of escriben) {
+      const previo = t.existenteId ? previos.get(t.existenteId) : undefined;
+      const suyo = celularVisible(previo?.celular);
+      if (t.celular === suyo || previo?.estado === 'baja') continue;
+      const otros = (porCelular.get(t.celular as string) ?? []).filter((x) => x.id !== t.existenteId);
+      if (otros.length === 0 || (suyo === null && !(await this.usaElPortal(otros)))) continue;
+      t.celular = null;
+      t.busqueda = normalizarTexto(`${t.nombre} ${t.razonSocial ?? previo?.razonSocial ?? ''} ${t.alumno ?? previo?.alumno ?? ''} ${suyo ?? ''}`);
+    }
+  }
+
   async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen; omitidos: TagOmitido[] }> {
     const s = this.contexto.sesion();
     // Spec 008 (R-7): la privada FOR SHARE es el primer bloqueo (orden global privada → titular → unidad → TAGs); la modalidad no
@@ -718,7 +767,9 @@ export class ImportacionService {
       this.m.createQueryBuilder().insert().into(Unidad).values(parte.map((u) => ({ ...base, calleId: idsCalle.get(u.calleNorm) as string, edificio: u.edificio, interior: u.interior, clave: u.clave, busqueda: u.busqueda, creadoPor: s.usuarioId }))).orIgnore().execute().then(() => undefined),
     );
     const idsUnidad = new Map((await this.m.find(Unidad, { where: { privadaId: this.privadaId } })).map((u) => [u.clave, u.id]));
-    const mueven = await this.tomarCelulares(plan, celulares);
+    const tomados = await this.tomarCelulares(plan, celulares);
+    await this.soltarEnUso(plan);
+    const mueven = tomados.filter((c) => plan.titulares.some((t) => t.existenteId === c.id && t.celular !== null));
     // 3. Titulares: un titular reconocido por el ancla de sus TAGs toma la clave del archivo y después se actualiza por esa clave.
     for (const t of plan.titulares.filter((x) => x.existenteId)) {
       await this.m.query('UPDATE titulares SET clave_externa = $1 WHERE id = $2 AND clave_externa IS DISTINCT FROM $1', [t.claveExterna, t.existenteId]);

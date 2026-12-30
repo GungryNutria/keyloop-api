@@ -2,6 +2,10 @@ import { escenarioHttp } from './arnes';
 
 /** Spec 041: la lupa de la caja (`GET /tags/libres`), solo los TAGs Libres de la privada activa. Usa el bloque 83000001, que nadie más registra. */
 const V = '/api/v1';
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87131${String(++serie).padStart(5, '0')}`;
+
 describe('TAGs libres para la caja (spec 041)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   beforeAll(async () => {
@@ -24,7 +28,7 @@ describe('TAGs libres para la caja (spec 041)', () => {
     return r.body.id as string;
   };
   const visita = async (nombre: string, numero: string) => {
-    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre, celular: '8710000299', tags: [{ numero }] });
+    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre, celular: cel(), tags: [{ numero }] });
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return r.body.tags[0].id as string;
   };

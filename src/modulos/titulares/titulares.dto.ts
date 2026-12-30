@@ -78,6 +78,7 @@ export class EditarTitularDto {
    */
   @IsOptional() @IsIn(['conservar', 'retirar']) cuentaPortal?: 'conservar' | 'retirar';
   @IsOptional() @IsString() @MaxLength(120) nombre?: string;
+  /** SCRUM-84: 409 `CELULAR_EN_USO` si otro titular activo de la privada ya lo tiene (también en el alta, al completar y al convertir). */
   @IsOptional() @IsString() celular?: string | null;
   @IsOptional() @IsString() correo?: string | null;
   @IsOptional() @IsUUID() unidadId?: string;

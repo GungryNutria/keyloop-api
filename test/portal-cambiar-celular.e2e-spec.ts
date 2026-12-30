@@ -47,6 +47,20 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
     return a.celular;
   };
 
+  let casaSur: string | undefined;
+  /** Un residente de la otra privada: es como se comparte hoy un número, que dentro de una privada ya se rechaza (`CELULAR_EN_USO`). */
+  const enSur = async (celular: string, nombre = 'En Sur') => {
+    if (!casaSur) {
+      const calle = (await e.admin.query("INSERT INTO calles (empresa_id, privada_id, nombre, nombre_norm, clave_corta) SELECT empresa_id, id, 'Calle Sur 84', 'calle sur 84', 'S84' FROM privadas WHERE id = $1 RETURNING id", [h.ids.privadas.sur])).rows[0].id as string;
+      casaSur = (await e.admin.query("INSERT INTO unidades (empresa_id, privada_id, calle_id, interior, clave, busqueda) SELECT empresa_id, privada_id, id, '1', 'S84-1', 's84 1' FROM calles WHERE id = $1 RETURNING id", [calle])).rows[0].id as string;
+    }
+    const r = await e.admin.query(
+      "INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, celular) SELECT empresa_id, privada_id, 'residente', $3, lower($3), id, $2 FROM unidades WHERE id = $1 RETURNING id",
+      [casaSur, celular, nombre],
+    );
+    return r.rows[0].id as string;
+  };
+
   it('AC-1 y AC-7: la misma persona entra con el nuevo y su contraseña; el anterior queda sin registrar, sus sesiones dan 401 y no se repiten los términos', async () => {
     const a = await conCuenta();
     const antes = await cuenta(a.celular);
@@ -98,7 +112,7 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
     expect(await siguiente(b)).toBe('crear');
   });
 
-  it('AC-2: número compartido: cuenta aparte con la misma contraseña, cada quien ve lo suyo; al cambiar el otro se juntan', async () => {
+  it('AC-2: número compartido: cuenta aparte con la misma contraseña, cada quien ve lo suyo; el otro ya no puede tomar su número', async () => {
     const a = await conCuenta();
     const otro = await e.nuevoResidente(a.celular, 'Segunda Casa');
     const vieja = (await cuenta(a.celular))!;
@@ -109,20 +123,14 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
     expect([await ven(b), await ven(a.celular)]).toEqual([[a.id], [otro]]);
     // Cuenta nueva: acepta de nuevo al entrar
     expect((await entra(b)).body.terminos.aceptado).toBe(false);
-    expect(await cambio(otro, b)).toBe('ya_tenia');
-    expect(await ven(b)).toEqual([a.id, otro].sort());
-    expect(await cuenta(a.celular)).toBeUndefined();
+    const junto = await cambiar(otro, b, 'conservar');
+    expect([junto.status, junto.body.codigo]).toEqual([409, 'CELULAR_EN_USO']);
+    expect([await ven(b), await ven(a.celular)]).toEqual([[a.id], [otro]]);
   });
 
   it('AC-2: «otros titulares» incluye a los de una privada inactiva', async () => {
     const a = await conCuenta();
-    const calle = (await e.admin.query("INSERT INTO calles (empresa_id, privada_id, nombre, nombre_norm, clave_corta) SELECT empresa_id, id, 'Calle Sur 84', 'calle sur 84', 'S84' FROM privadas WHERE id = $1 RETURNING id", [h.ids.privadas.sur])).rows[0].id as string;
-    const casa = (await e.admin.query("INSERT INTO unidades (empresa_id, privada_id, calle_id, interior, clave, busqueda) SELECT empresa_id, privada_id, id, '1', 'S84-1', 's84 1' FROM calles WHERE id = $1 RETURNING id", [calle])).rows[0].id as string;
-    const enSur = await e.admin.query(
-      "INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, celular) SELECT empresa_id, privada_id, 'residente', 'En Sur', 'en sur', id, $2 FROM unidades WHERE id = $1",
-      [casa, a.celular],
-    );
-    expect(enSur.rowCount).toBe(1);
+    await enSur(a.celular);
     await e.admin.query("UPDATE privadas SET estado = 'inactiva' WHERE id = $1", [h.ids.privadas.sur]);
     try {
       expect(await cambio(a.id, nuevo(), 'retirar')).toBe('retirada');
@@ -134,7 +142,9 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
 
   it('AC-3: si el nuevo ya tenía cuenta, no cambian su contraseña ni sus sesiones', async () => {
     const a = await conCuenta();
-    const b = await conCuenta(nuevo(), 'clave-del-otro-1');
+    const deSur = nuevo();
+    const otro = await enSur(deSur, 'Ya Tenia Cuenta');
+    const b = { id: otro, celular: deSur, token: (await h.crear(deSur, 'clave-del-otro-1')).body.token as string };
     const suya = (await cuenta(b.celular))!;
     expect(await cambio(a.id, b.celular)).toBe('ya_tenia');
     expect(await cuenta(b.celular)).toEqual(suya);
@@ -246,7 +256,7 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
     expect(await siguiente(solo.celular)).toBe('crear');
 
     const a = await conCuenta();
-    const otro = await e.nuevoResidente(a.celular, 'Comparte Tipo 84');
+    const otro = await enSur(a.celular, 'Comparte Tipo 84');
     expect((await convertir(a.id, 'proveedor')).status).toBe(200);
     expect(await ven(a.celular)).toEqual([otro]);
     expect((await convertir(a.id, 'residente')).status).toBe(200);
@@ -307,8 +317,9 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
 
       const g = await conCuenta(nuevo(), 'clave-de-g-123');
       const i = await conCuenta(nuevo(), 'clave-de-i-123');
-      await sinErrores([cambiar(g.id, i.celular, 'conservar'), cambiar(i.id, g.celular, 'conservar')]);
-      expect([await celularDe(g.id), await celularDe(i.id)]).toEqual([i.celular, g.celular]);
+      const cruzados = await sinErrores([cambiar(g.id, i.celular, 'conservar'), cambiar(i.id, g.celular, 'conservar')]);
+      expect(cruzados.map((r) => r.status)).toEqual([409, 409]);
+      expect([await celularDe(g.id), await celularDe(i.id)]).toEqual([g.celular, i.celular]);
     }
   });
 
@@ -426,7 +437,7 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
   it('B2: si el número nuevo ya es de un vecino sin cuenta, la contraseña no se lleva; corregirlo no deja a nadie viendo al otro', async () => {
     const a = await conCuenta();
     const b = nuevo();
-    const vecino = await e.nuevoResidente(b, 'Vecino 84');
+    const vecino = await enSur(b, 'Vecino 84');
     expect(await cambio(a.id, b)).toBe('retirada');
     expect([await cuenta(a.celular), await cuenta(b)]).toEqual([undefined, undefined]);
     expect((await entra(b)).status).toBe(401);
@@ -440,7 +451,7 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
   it('B2: si el vecino crea su cuenta antes de corregir, «el número estaba mal» lo deja viendo solo lo suyo', async () => {
     const a = await conCuenta();
     const b = nuevo();
-    const vecino = await e.nuevoResidente(b, 'Vecino Antes 84');
+    const vecino = await enSur(b, 'Vecino Antes 84');
     expect(await cambio(a.id, b)).toBe('retirada');
     expect((await h.crear(b, 'clave-del-vecino-1')).status).toBe(200);
     const c = nuevo();
@@ -453,7 +464,7 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
     const a = await conCuenta();
     const otro = await e.nuevoResidente(a.celular, 'Comparte 84');
     const b = nuevo();
-    await e.nuevoResidente(b, 'Vecino Dos 84');
+    await enSur(b, 'Vecino Dos 84');
     expect(await cambio(a.id, b)).toBe('retirada');
     expect(await cuenta(b)).toBeUndefined();
     expect(await ven(a.celular)).toEqual([otro]);
@@ -491,7 +502,9 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
   };
 
   it('R1: un alta mientras se elimina la cuenta de ese número no da 500', async () => {
-    const a = await conCuenta();
+    const a = { celular: nuevo() };
+    await enSur(a.celular, 'Con Cuenta En Sur');
+    expect((await h.crear(a.celular)).status).toBe(200);
     const unidadId = await casaDe();
     const r = await mientrasSeElimina(a.celular, () => caja.post(`${V}/titulares`, { tipo: 'residente', nombre: 'Alta A La Vez', celular: a.celular, unidadId }));
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);

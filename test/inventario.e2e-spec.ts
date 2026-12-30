@@ -3,6 +3,10 @@ import { escenarioHttp, esperarBloqueo } from './arnes';
 
 /** Spec 041, I3: inventario, estados, bloques y disponibilidad. Hoy 2026-12-05; la semilla registra el bloque 10000001 a 10001000. */
 const V = '/api/v1';
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87128${String(++serie).padStart(5, '0')}`;
+
 describe('inventario de TAGs (spec 041, I3)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
@@ -25,7 +29,7 @@ describe('inventario de TAGs (spec 041, I3)', () => {
   const ver = async (numero: string) => (await sup().get(`${V}/inventario/tags/${numero}`)).body;
   const cambiar = (numero: string, accion: string, motivo?: string) => sup().post(`${V}/inventario/tags/${numero}/estado`, { accion, ...(motivo ? { motivo } : {}) });
   const visita = async (nombre: string, numero: string) => {
-    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre, celular: '8710000299', tags: [{ numero }] });
+    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre, celular: cel(), tags: [{ numero }] });
     expect([r.status, r.body.codigo]).toEqual([201, undefined]);
     return { titularId: r.body.id as string, tagId: r.body.tags[0].id as string };
   };
@@ -180,7 +184,7 @@ describe('inventario de TAGs (spec 041, I3)', () => {
     let enCurso: Promise<Resp>[] = [];
     try {
       await db.query("SELECT 1 FROM inventario_tags WHERE numero = '86000002' FOR UPDATE");
-      const venta = Promise.resolve(e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Justo Ahora', celular: '8710000299', tags: [{ numero: '86000002' }] }));
+      const venta = Promise.resolve(e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Justo Ahora', celular: cel(), tags: [{ numero: '86000002' }] }));
       await esperarBloqueo(db, 1);
       enCurso = [venta, Promise.resolve(sup().post(`${V}/inventario/bloques/${b}/deshacer`))];
       await esperarBloqueo(db, 2);
