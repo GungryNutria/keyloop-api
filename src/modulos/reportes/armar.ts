@@ -75,12 +75,15 @@ const CONCEPTOS: TicketDelDiaDto['conceptos'] = ['nuevo_tag', 'porta_tag', 'repo
 /** % en décimas, nulo si el total es 0 (se pinta "—"). */
 const porcentaje = (parte: Centavos, total: Centavos): number | null => (total === 0 ? null : porcentajeDecimas(parte, total));
 
-export function armarReporte(e: EntradaReporte): ReporteCierreDto {
-  if (!esFecha(e.fecha)) throw new RangeError(`fecha inválida: ${e.fecha}`);
-  const mes = e.fecha.slice(0, 7);
-  const mtdDesde = `${mes}-01`;
-  const ytdDesde = `${e.fecha.slice(0, 4)}-01-01`;
-  const enRango = (f: Fecha, desde: Fecha) => f >= desde && f <= e.fecha;
+/** Lo que necesita la tabla de resultados y el pastel de un periodo, por día local. */
+export type AgregadosPorDia = Pick<EntradaReporte, 'metodosActivos' | 'ingresosPorDia' | 'gastosPorDia' | 'reembolsosPorDia' | 'cargoServicioPorDia' | 'ivaPorDia'>;
+
+/**
+ * La tabla de resultados y la forma de pago de uno o más periodos que acaban en `hasta`; las comparten Día (DÍA, MTD y YTD) y los reportes de
+ * Mes y Año (spec 054). Las filas (`metodos`, devoluciones, cargo e IVA) se deciden una vez, con todo el rango `desdeTodo`..`hasta`.
+ */
+export function resultadosPorPeriodo(e: AgregadosPorDia, desdeTodo: Fecha, hasta: Fecha): { metodos: Metodo[]; periodo: (desde: Fecha) => { tabla: TablaResultadosDto; pastel: FormaDePagoPeriodoDto } } {
+  const enRango = (f: Fecha, desde: Fecha) => f >= desde && f <= hasta;
 
   const ingresos = (desde: Fecha): Record<Metodo, Centavos> => {
     const r: Record<Metodo, Centavos> = { efectivo: 0, tarjeta: 0, transferencia: 0, en_linea: 0 };
@@ -94,20 +97,20 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
     for (const x of porDiaReembolsos) if (enRango(x.fecha, desde)) r[x.metodo] += x.centavos;
     return r;
   };
-  // Spec 019: la fila "− Reembolsos" lleva los métodos con algún reembolso en el año, los mismos en los 3 periodos (T-0 019: y en línea).
-  // Spec 025: el renglón informativo del cargo por servicio, en los 3 periodos si hubo alguno en el año.
+  // Spec 019: la fila "− Reembolsos" lleva los métodos con algún reembolso en el rango, los mismos en todos los periodos (T-0 019: y en línea).
+  // Spec 025: el renglón informativo del cargo por servicio, en todos los periodos si hubo alguno en el rango.
   const porDiaCargo = e.cargoServicioPorDia ?? [];
-  const conCargo = porDiaCargo.some((x) => enRango(x.fecha, ytdDesde) && x.centavos > 0);
+  const conCargo = porDiaCargo.some((x) => enRango(x.fecha, desdeTodo) && x.centavos > 0);
   const cargo = (desde: Fecha): Centavos => porDiaCargo.reduce((s, x) => s + (enRango(x.fecha, desde) ? x.centavos : 0), 0);
   // Spec 044: el IVA de los tickets vigentes con factura: otro renglón informativo que no se suma, con la misma regla.
   const porDiaIva = e.ivaPorDia ?? [];
-  const conIva = porDiaIva.some((x) => enRango(x.fecha, ytdDesde) && x.centavos > 0);
+  const conIva = porDiaIva.some((x) => enRango(x.fecha, desdeTodo) && x.centavos > 0);
   const iva = (desde: Fecha): Centavos => porDiaIva.reduce((s, x) => s + (enRango(x.fecha, desde) ? x.centavos : 0), 0);
-  const metodosReembolso = METODOS_REEMBOLSO_REPORTE.filter((m) => porDiaReembolsos.some((x) => x.metodo === m && enRango(x.fecha, ytdDesde) && x.centavos > 0));
+  const metodosReembolso = METODOS_REEMBOLSO_REPORTE.filter((m) => porDiaReembolsos.some((x) => x.metodo === m && enRango(x.fecha, desdeTodo) && x.centavos > 0));
 
-  // API-5: métodos del corte en el rango YTD. Los gastos son en efectivo: si los hay, la fila Efectivo va aunque esté inactivo.
-  const conMovimientos = METODOS.filter((m) => e.ingresosPorDia.some((i) => i.metodo === m && enRango(i.fecha, ytdDesde) && i.tickets > 0));
-  const metodos = metodosDelCorte(e.metodosActivos, gastos(ytdDesde) > 0 ? [...conMovimientos, 'efectivo'] : conMovimientos);
+  // API-5: métodos del corte en todo el rango (en Día, el YTD). Los gastos son en efectivo: si los hay, la fila Efectivo va aunque esté inactivo.
+  const conMovimientos = METODOS.filter((m) => e.ingresosPorDia.some((i) => i.metodo === m && enRango(i.fecha, desdeTodo) && i.tickets > 0));
+  const metodos = metodosDelCorte(e.metodosActivos, gastos(desdeTodo) > 0 ? [...conMovimientos, 'efectivo'] : conMovimientos);
 
   const periodo = (desde: Fecha): { tabla: TablaResultadosDto; pastel: FormaDePagoPeriodoDto } => {
     const ing = ingresos(desde);
@@ -137,6 +140,15 @@ export function armarReporte(e: EntradaReporte): ReporteCierreDto {
       },
     };
   };
+  return { metodos, periodo };
+}
+
+export function armarReporte(e: EntradaReporte): ReporteCierreDto {
+  if (!esFecha(e.fecha)) throw new RangeError(`fecha inválida: ${e.fecha}`);
+  const mes = e.fecha.slice(0, 7);
+  const mtdDesde = `${mes}-01`;
+  const ytdDesde = `${e.fecha.slice(0, 4)}-01-01`;
+  const { metodos, periodo } = resultadosPorPeriodo(e, ytdDesde, e.fecha);
   const dia = periodo(e.fecha);
   const mtd = periodo(mtdDesde);
   const ytd = periodo(ytdDesde);
