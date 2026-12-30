@@ -358,9 +358,9 @@ export class TitularesService {
       await this.m.insert(Vehiculo, vehiculos.map((v, i) => ({ ...base, id: vehiculoIds[i], titularId: id, ...datosVehiculo(v) })));
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'crear', despues: { tipo: d.tipo, nombre: d.nombre.trim(), dependenciaMotivo: d.dependenciaMotivo ?? null, nota: textoONulo(d.nota) } });
-    // Spec 050: los documentos del alta, en esta transacción y con el titular ya insertado (orden: titular → ancla → sus documentos). Si faltan, 422 y
+    // Spec 050: los documentos y las firmas del alta, en esta transacción y con el titular ya insertado (orden: titular → ancla → lo suyo). Si faltan, 422 y
     // no queda nada; si algo falla después, vuelven a quedar en espera.
-    await this.altasEnEspera.ligar(id, d.documentosAlta, d.tipo, d.tipo === 'residente' ? textoONulo(d.tenencia) : null);
+    await this.altasEnEspera.ligar(id, d.documentosAlta, { tipo: d.tipo, tenencia: d.tipo === 'residente' ? textoONulo(d.tenencia) : null, nombre: d.nombre.trim(), unidadId: unidad?.id ?? null });
     if (fiscales?.datos) await this.escribirFiscales(id, fiscales.datos);
     const tagIds: string[] = [];
     for (const t of tags) {

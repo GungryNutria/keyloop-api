@@ -115,4 +115,8 @@ export function sigueValiendo(version: string, versiones: Orden): boolean {
   const i = versiones.findIndex((v) => v.version === version);
   return i >= 0 && !versiones.slice(i + 1).some((v) => v.exigeFirmarOtraVez);
 }
+/** Por qué falta una firma: nunca se firmó, salió una versión que exige firmar otra vez o, en un alta (spec 050), cambió el nombre o el domicilio. */
+export const MOTIVOS_FIRMA = ['SIN_FIRMAR', 'VERSION_NUEVA', 'DATOS_CAMBIARON'] as const;
+export type MotivoFirma = (typeof MOTIVOS_FIRMA)[number];
+
 export const estaFirmado = (firmadas: readonly string[], versiones: Orden): boolean => firmadas.some((v) => sigueValiendo(v, versiones));

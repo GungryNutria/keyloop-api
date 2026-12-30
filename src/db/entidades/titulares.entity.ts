@@ -350,8 +350,13 @@ export class AltaEnEspera extends Operativa {
 
 /** Spec 045: a quién y qué texto, ya con los datos de la privada. Los textos viven en `src/legal`. */
 abstract class SobreUnTexto extends Operativa {
-  @Column('uuid')
-  titularId!: string;
+  /** Nulo mientras es de un alta en espera (spec 050). Pasar de nulo a un id es lo único que la base deja cambiar. */
+  @Column({ type: 'uuid', nullable: true })
+  titularId!: string | null;
+
+  /** Spec 050: el alta en espera en la que se hizo; se conserva al ligarla al titular. */
+  @Column({ type: 'uuid', nullable: true })
+  altaId!: string | null;
 
   @Column('text')
   clase!: string;
@@ -376,7 +381,7 @@ abstract class SobreUnTexto extends Operativa {
   datosPrivada!: Record<string, string | null>;
 }
 
-/** Spec 045: qué texto se imprimió para firmar en papel (`creadoPor`, `creadoEn`). Solo se inserta. */
+/** Spec 045: qué texto se imprimió para firmar en papel (`creadoPor`, `creadoEn`). Solo se inserta y, si fue en un alta, se liga. */
 @Entity('firmas_impresiones')
 export class ImpresionFirma extends SobreUnTexto {
   /** El nombre, el domicilio y quien atendió que llevaba la hoja: es lo que la persona firma, aunque después se corrijan. */
@@ -384,7 +389,7 @@ export class ImpresionFirma extends SobreUnTexto {
   impreso!: { nombre: string; domicilio: string; atendio: string; fecha: string };
 }
 
-/** Spec 045: la evidencia de una firma. Solo se inserta. */
+/** Spec 045: la evidencia de una firma. Solo se inserta y, si fue en un alta, se liga. */
 @Entity('firmas_titular')
 export class FirmaTitular extends SobreUnTexto {
   /** El firmado, en `documentos_titular`. */
