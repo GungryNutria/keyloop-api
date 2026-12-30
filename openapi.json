@@ -966,7 +966,25 @@
     "/api/v1/calles": {
       "get": {
         "operationId": "CallesController_listar_v1",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "coloniaId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "detalle",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -975,7 +993,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/CalleDto"
+                    "$ref": "#/components/schemas/CalleListaDto"
                   }
                 }
               }
@@ -1006,6 +1024,78 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      }
+    },
+    "/api/v1/calles/{id}/edificios": {
+      "get": {
+        "operationId": "CallesController_edificios_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EdificiosDeCalleDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calles"
+        ]
+      }
+    },
+    "/api/v1/calles/{id}/unidades": {
+      "get": {
+        "operationId": "CallesController_unidades_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "edificioId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UnidadDeCalleDto"
+                  }
                 }
               }
             }
@@ -1123,6 +1213,30 @@
         },
         "tags": [
           "Calles"
+        ]
+      }
+    },
+    "/api/v1/colonias": {
+      "get": {
+        "operationId": "ColoniasController_listar_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ColoniaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Colonias"
         ]
       }
     },
@@ -8704,6 +8818,123 @@
           "netoVistoCentavos"
         ]
       },
+      "CalleListaDto": {
+        "type": "object",
+        "properties": {
+          "edificios": {
+            "type": "number"
+          },
+          "coloniaId": {
+            "type": "string",
+            "nullable": true
+          },
+          "colonia": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "claveCorta": {
+            "type": "string"
+          },
+          "unidades": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "claveCorta",
+          "unidades"
+        ]
+      },
+      "EdificioDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "dentroFraccionamiento": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "unidades": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "dentroFraccionamiento",
+          "unidades"
+        ]
+      },
+      "EdificiosDeCalleDto": {
+        "type": "object",
+        "properties": {
+          "edificios": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EdificioDto"
+            }
+          },
+          "sinEdificio": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "edificios",
+          "sinEdificio"
+        ]
+      },
+      "UnidadDeCalleDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "interior": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          },
+          "conResidentes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "interior",
+          "clave",
+          "conResidentes"
+        ]
+      },
+      "CrearCalleDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "claveCorta": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{1,10}$"
+          }
+        },
+        "required": [
+          "nombre",
+          "claveCorta"
+        ]
+      },
       "CalleDto": {
         "type": "object",
         "properties": {
@@ -8725,24 +8956,6 @@
           "nombre",
           "claveCorta",
           "unidades"
-        ]
-      },
-      "CrearCalleDto": {
-        "type": "object",
-        "properties": {
-          "nombre": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 80
-          },
-          "claveCorta": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9]{1,10}$"
-          }
-        },
-        "required": [
-          "nombre",
-          "claveCorta"
         ]
       },
       "EditarCalleDto": {
@@ -8819,10 +9032,45 @@
           "origenEnBaja"
         ]
       },
+      "ColoniaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "calles": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "nombre",
+          "calles"
+        ]
+      },
       "CrearUnidadDto": {
         "type": "object",
         "properties": {
+          "coloniaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "colonia": {
+            "type": "string",
+            "maxLength": 80
+          },
           "calleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "calle": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "edificioId": {
             "type": "string",
             "format": "uuid"
           },
@@ -8836,8 +9084,6 @@
           }
         },
         "required": [
-          "calleId",
-          "edificio",
           "interior"
         ]
       },
@@ -9236,6 +9482,10 @@
         "type": "object",
         "properties": {
           "calleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "edificioId": {
             "type": "string",
             "format": "uuid"
           },
@@ -13064,8 +13314,8 @@
               "titular",
               "ticket",
               "unidad",
-              "tag",
               "vehiculo",
+              "tag",
               "marbete"
             ]
           },
@@ -22274,8 +22524,8 @@
             "enum": [
               "vehiculos",
               "datos",
-              "documentos",
-              "firmas"
+              "firmas",
+              "documentos"
             ],
             "type": "string"
           },

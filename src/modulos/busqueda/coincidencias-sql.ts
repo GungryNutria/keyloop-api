@@ -33,6 +33,10 @@ export interface Coincidencias {
   nombre: Condicion | null;
   /** Clave o texto de la unidad. */
   unidad: Condicion | null;
+  /** De las que coinciden en `unidad`, la escrita completa (spec 058): las mismas palabras de su domicilio, en cualquier orden, o su clave. */
+  completa: Condicion | null;
+  /** De las completas, la que además va en el orden escrito («1 12» es edificio 1, casa 12). */
+  enOrden: Condicion | null;
 }
 
 /** Nulo si el texto es muy corto para buscar (menos de 2 caracteres). */
@@ -45,7 +49,18 @@ export function coincidencias(q: string): Coincidencias | null {
   const deUnidad = palabras.filter((x) => !PALABRAS_DE_DIRECCION.has(x));
   const patrones = (ps: string[]) => ps.map((x) => `(^| )${x}`);
   const soloDigitos = digitos.length === compacto.length;
+  // Spec 058: en un domicilio una palabra también empieza tras un guion («31-2») y los ceros iniciales no cuentan («001» es la casa 1). Cuatro dígitos o
+  // más con cero y nada más son el final de un TAG o de un celular: ahí se quedan, para que las casas no los tapen.
+  const conCeros = /^0\d{3,}$/.test(texto);
+  const deDomicilio = (x: string) => `(^|[^a-z0-9ñ])${conCeros || !/^\d/.test(x) ? x : `0*${x.replace(/^0+(?=\d)/, '')}`}`;
   const tagCompleto = digitos.length === 8;
+  const descriptivas = [...PALABRAS_DE_DIRECCION].join('|');
+  const entre = `[^a-z0-9ñ]+((${descriptivas})[^a-z0-9ñ]+)*`;
+  const enteras = deUnidad.map((x) => `${deDomicilio(x)}($|[^a-z0-9ñ])`);
+  const sueltas = deUnidad.map((x) => deDomicilio(x).replace('(^|[^a-z0-9ñ])', ''));
+  const seguidas = `^((${descriptivas})[^a-z0-9ñ]+)*${sueltas.join(entre)}$`;
+  // Una casa tiene al menos calle y número: una sola palabra nunca es un domicilio completo.
+  const esDomicilio = deUnidad.length > 1;
   return {
     texto, compacto, digitos, tagCompleto,
     tag: !/^\d{4,8}$/.test(digitos) || !soloDigitos ? null : tagCompleto
@@ -56,7 +71,13 @@ export function coincidencias(q: string): Coincidencias | null {
     placas: compacto.length >= 3 ? { sql: (n) => `v.placas_norm LIKE ${n}`, valor: `%${compacto}%` } : null,
     celular: digitos.length >= 4 && soloDigitos ? { sql: (n) => `t.celular <> '0000000000' AND t.celular LIKE ${n}`, valor: `%${digitos}%` } : null,
     nombre: palabras.length > 0 ? { sql: (n) => `t.busqueda ~ ALL (${n}::text[])`, valor: patrones(palabras) } : null,
-    unidad: deUnidad.length > 0 ? { sql: (n) => `u.busqueda ~ ALL (${n}::text[]) AND u.estado = 'activa'`, valor: patrones(deUnidad) } : null,
+    unidad: deUnidad.length > 0 ? { sql: (n) => `u.busqueda ~ ALL (${n}::text[]) AND u.estado = 'activa'`, valor: deUnidad.map(deDomicilio) } : null,
+    completa: esDomicilio ? {
+      sql: (n) => `(lower(u.clave) ~ (${n}::text[])[1] OR (u.busqueda ~ ALL ((${n}::text[])[2:])
+        AND regexp_count(u.busqueda, '(^|[^a-z0-9ñ])(?!(${descriptivas})($|[^a-z0-9ñ]))[a-z0-9ñ]') = cardinality(${n}::text[]) - 1))`,
+      valor: [`^${sueltas.join('[^a-z0-9ñ]+')}$`, ...enteras],
+    } : null,
+    enOrden: esDomicilio ? { sql: (n) => `u.busqueda ~ ${n}`, valor: seguidas } : null,
   };
 }
 

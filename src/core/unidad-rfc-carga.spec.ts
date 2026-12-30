@@ -8,7 +8,7 @@ import {
 } from './carga-panel';
 import { estadoAdminDesdeEstatus, claveAgrupacionTitular, motivoDesdeEstatus, pagadoHastaDesdeColumnas } from './precalculo-inovaccess';
 import { validarRfc } from './rfc';
-import { claveUnidad, normalizarInterior, normalizarTexto, normalizarUnidad } from './unidad';
+import { claveCortaLibre, claveUnidad, derivarUnidad, normalizarInterior, normalizarTexto, normalizarUnidad } from './unidad';
 
 describe('unidad', () => {
   const calles = [{ nombreNorm: 'calle uno', claveCorta: 'Uno' }];
@@ -133,5 +133,20 @@ describe('precálculo de INOVACCESS', () => {
   });
   it('agrupa titulares por nombre y teléfono normalizados', () => {
     expect(claveAgrupacionTitular('María  Ejemplo', '871 000-0001')).toBe(claveAgrupacionTitular('maria ejemplo', '8710000001'));
+  });
+});
+
+describe('domicilios (spec 058)', () => {
+  it('la clave y la búsqueda de una casa salen de su calle, su edificio y su interior', () => {
+    const calle = { nombre: 'Prol. Jacarandá', claveCorta: 'PJ' };
+    expect(derivarUnidad(calle, 'Torre Álamo', 'Depto 0204')).toEqual({ clave: 'PJ-ALAMO-204', busqueda: 'prol. jacaranda alamo 204' });
+    expect(derivarUnidad(calle, null, '7')).toEqual({ clave: 'PJ-7', busqueda: 'prol. jacaranda 7' });
+  });
+
+  it('la clave corta de una calle nueva no repite otra y nunca pasa de 10', () => {
+    expect(claveCortaLibre('Prol Jacaranda', new Set())).toBe('PROLJACARA');
+    expect(claveCortaLibre('Olivo', new Set(['OLIVO', 'OLIVO2']))).toBe('OLIVO3');
+    expect(claveCortaLibre('Prol Jacaranda', new Set(['PROLJACARA']))).toBe('PROLJACAR2');
+    expect(claveCortaLibre('¿?', new Set())).toBe('CALLE');
   });
 });
