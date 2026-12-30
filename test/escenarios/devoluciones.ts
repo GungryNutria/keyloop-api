@@ -1,5 +1,7 @@
 import { Client } from 'pg';
+import { CAJA_F1 } from '../../src/db/semillas-f1';
 import { escenarioHttp } from '../arnes';
+import { ponerCajaInicial } from './corte';
 
 const V = '/api/v1';
 const TZ = 'America/Mexico_City';
@@ -78,6 +80,7 @@ export async function prepararDevoluciones(hoy = hoyReal()) {
     await db.query('DELETE FROM solicitudes');
     await db.query('DELETE FROM ticket_renglones');
     await db.query('DELETE FROM tickets');
+    await ponerCajaInicial(db, norte, CAJA_F1.fecha, CAJA_F1.centavos);
   };
   return {
     e, db, V, norte, hoy, lunes, previa, enviar, cobrar, alLunes, anular, corte, reporte, cifras, invariante, limpiar,

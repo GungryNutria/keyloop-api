@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { escenarioHttp, esperarBloqueo } from '../arnes';
-import { enPiezas } from './corte';
+import { enPiezas, ponerCajaInicial } from './corte';
 
 const V = '/api/v1';
 const TZ = 'America/Mexico_City';
@@ -27,8 +27,9 @@ export function herramientas(e: Escenario, db: Client) {
       [e.ids.empresas.innovaccess, norte, ++folio, monto, e.ids.usuarios['caja.norte'], `${fecha} 10:00`, TZ],
     );
   const dia = async (fecha: string, u = 'admin.demo') => (await e.api(u).get(`${V}/cierres/dia?fecha=${fecha}`)).body;
-  /** Cierra el día contando `contado` y retirando `retiro`; las piezas del retiro van entre las contadas. */
+  /** Cierra el día contando `contado` y retirando `retiro`; las piezas del retiro van entre las contadas. Con `inicial`, la caja empieza ese día con eso. */
   const cuerpoCierre = async (fecha: string, contado: number, retiro = 0, inicial?: number) => {
+    if (inicial !== undefined) await ponerCajaInicial(db, norte, fecha, inicial);
     const d = await dia(fecha);
     const [queda, sale] = [enPiezas(contado - retiro), enPiezas(retiro)];
     const contadoDesglose = [...queda, ...sale].reduce<typeof queda>((a, p) => {
@@ -36,7 +37,7 @@ export function herramientas(e: Escenario, db: Client) {
       return ya ? a.map((x) => (x === ya ? { ...x, cantidad: x.cantidad + p.cantidad } : x)) : [...a, p];
     }, []);
     return {
-      fecha, ...(inicial === undefined ? {} : { saldoInicialCentavos: inicial }), esperadoCentavos: inicial === undefined ? d.esperadoCentavos : inicial + d.efectivoCobradoCentavos - d.gastosEfectivoCentavos - d.reembolsosEfectivoCentavos,
+      fecha, esperadoCentavos: d.esperadoCentavos,
       contadoCentavos: contado, contadoDesglose, retiroBancoCentavos: retiro, ...(retiro > 0 ? { retiroDesglose: sale, retiroRecibe: 'Persona Prueba' } : {}), observaciones: 'Prueba',
     };
   };

@@ -4,12 +4,13 @@ import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { deltaPosterior, reembolsosDelResumen, reembolsosEnEfectivo, type ResumenCierre } from '../../core/cierre';
 import { filasDesglose, saldoDesglose } from '../../core/denominaciones';
-import { ultimoDiaDelMes, type Fecha } from '../../core/meses';
+import { sumarDias, ultimoDiaDelMes, type Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CierreCaja, CierreCorreccion, Empresa, Privada, Usuario } from '../../db/entidades';
 import { originalDe, saldoInicialCorregidoDe } from '../cierres/correccion';
+import { cajaInicialDe } from '../cierres/efectivo';
 import { anuladosSinAutorizacionDelDia, cortesPorDia, dineroRetenidoDelDia, movimientosPosteriores, primerCorte, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
 import { armarPeriodo } from './armar-periodo';
@@ -104,7 +105,9 @@ export class ReportesService {
     // Los cortes van antes que el dinero: si alguien cierra a media lectura, el día sale abierto. Al revés, un cobro que entra entre las dos
     // lecturas estaría en el corte y no en los tickets, y saldría una diferencia que no existe.
     const cortes = await cortesPorDia(this.m, privadaId, desde, hasta);
-    const primero = await primerCorte(this.m, privadaId);
+    // SCRUM-82: con caja inicial cuentan todos los días desde que se configuró, como si el anterior tuviera corte.
+    const inicial = await cajaInicialDe(this.m, privadaId);
+    const primero = inicial ? sumarDias(inicial.fecha, -1) : await primerCorte(this.m, privadaId);
     return armarPeriodo({
       tipo, periodo, desde, hasta, hoy, cortes, primerCorte: primero,
       privada: { id: privada.id, nombre: privada.nombre },

@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { crearDs, escenarioHttp, probar, conDesde } from './arnes';
-import { contando, enPiezas } from './escenarios/corte';
+import { conCajaInicial, contando, enPiezas } from './escenarios/corte';
 
 /**
  * Spec 035, T-1: lo que solicita un administrador nace aprobado (AC-1 a AC-8; AC-9 en `migracion-autoaprobacion-admin`, lo pagado en
@@ -136,7 +136,7 @@ describe('aprobación automática del administrador (spec 035)', () => {
 
   it('AC-1 ajuste del corte: el ajuste directo del administrador deja además su solicitud aprobada (para el Historial); el segundo clic da AJUSTE_SIN_CAMBIO', async () => {
     // Un día sin movimientos, cerrado por la API (el snapshot lo arma ella).
-    const cerrado = await e.api('admin.demo').post(`${V}/cierres`, contando({ fecha: '2026-11-30', esperadoCentavos: 0, contadoCentavos: 0, retiroBancoCentavos: 0, saldoInicialCentavos: 0 }));
+    const cerrado = await e.api('admin.demo').post(`${V}/cierres`, contando(await conCajaInicial(db, e.ids.privadas.norte, { fecha: '2026-11-30', esperadoCentavos: 0, contadoCentavos: 0, retiroBancoCentavos: 0, saldoInicialCentavos: 0 })));
     expect([cerrado.status, cerrado.body.codigo]).toEqual([201, undefined]);
     const cierre = (await db.query("SELECT id FROM cierres_caja WHERE fecha = '2026-11-30'")).rows[0].id as string;
     const r = await e.api('admin.demo').post(`${V}/cierres/${cierre}/ajuste`, { ajusteCentavos: 700, ajusteDesglose: enPiezas(700), motivo: 'Movimientos posteriores' });

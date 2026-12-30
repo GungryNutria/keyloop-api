@@ -6,8 +6,11 @@ import { ApiBody, ApiConsumes, ApiOkResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
-import { AccesoPadresDto, AmbitoLogoDto, CambiarAccesoPadresDto, ConfiguracionDto, ConsultaLogoDto, EditarConfiguracionDto, ImpactoModalidadDto } from './configuracion.dto';
+import {
+  AccesoPadresDto, AmbitoLogoDto, CajaInicialDto, CambiarAccesoPadresDto, ConfiguracionDto, ConsultaLogoDto, EditarConfiguracionDto, GuardarCajaInicialDto, ImpactoModalidadDto,
+} from './configuracion.dto';
 import { AccesoPadresService } from './acceso-padres.service';
+import { CajaInicialService } from './caja-inicial.service';
 import { ConfiguracionService } from './configuracion.service';
 import { LogoService } from './logo.service';
 
@@ -17,6 +20,7 @@ export class ConfiguracionController {
     private readonly configuracion: ConfiguracionService,
     private readonly logo: LogoService,
     private readonly accesoPadres: AccesoPadresService,
+    private readonly cajaInicial: CajaInicialService,
   ) {}
 
   @Get()
@@ -57,6 +61,26 @@ export class ConfiguracionController {
     return this.accesoPadres.cambiar(dto.suspendido);
   }
 
+  /** SCRUM-82: el dinero con el que empieza la caja y lo que se ha movido en efectivo desde ese día. */
+  @Get('caja-inicial')
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: CajaInicialDto })
+  leerCajaInicial(): Promise<CajaInicialDto> {
+    return this.cajaInicial.leer();
+  }
+
+  /**
+   * Guarda lo que hay ahora en la caja, contado por piezas ($0 es válido). Se puede volver a contar hasta el primer corte: después, 409 `CAJA_EN_USO`.
+   * 409 `CIFRAS_CAMBIARON` si `versionVista`, `fechaVista` o `netoVistoCentavos` ya no son los de ahora: consulta otra vez y conserva lo contado.
+   * 422 `DESGLOSE_INVALIDO` o `DESGLOSE_NO_COINCIDE`. Repetir una petición cuya respuesta se perdió devuelve lo guardado, sin escribir.
+   */
+  @Put('caja-inicial')
+  @Permiso('config.administrar')
+  @ApiOkResponse({ type: CajaInicialDto })
+  guardarCajaInicial(@Body() dto: GuardarCajaInicialDto): Promise<CajaInicialDto> {
+    return this.cajaInicial.guardar(dto);
+  }
+
   /** Logo (PNG, JPEG o WebP, máximo 1 MB y 2000 × 2000 px) de la empresa o de la privada activa. */
   @Put('logo')
   @HttpCode(204)
@@ -94,5 +118,5 @@ export class ConfiguracionController {
   }
 }
 
-@Module({ controllers: [ConfiguracionController], providers: [ConfiguracionService, LogoService, AccesoPadresService], exports: [ConfiguracionService, LogoService] })
+@Module({ controllers: [ConfiguracionController], providers: [ConfiguracionService, LogoService, AccesoPadresService, CajaInicialService], exports: [ConfiguracionService, LogoService] })
 export class ConfiguracionModule {}

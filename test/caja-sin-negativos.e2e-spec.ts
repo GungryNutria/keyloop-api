@@ -123,8 +123,22 @@ describe('la caja no puede quedar en negativo (SCRUM-79)', () => {
     expect([await maximo(), await hay()]).toEqual([177_000, 177_000]);
   });
 
-  it('4 (decisión A): sin ningún corte no se bloquea', async () => {
-    expect(que(await gasto(1_000_000))).toBe('ok');
+  it('4 (SCRUM-82, AC-9): sin cortes ni caja inicial, nada sale en efectivo y no queda nada; cobrar y devolver por transferencia sí', async () => {
+    const [a, b, c] = [await x.cobrar(500, 'tarjeta'), await x.cobrar(500, 'tarjeta'), await x.cobrar(500, 'tarjeta')];
+    await pagaMeses();
+    await x.db.query('DELETE FROM cajas_iniciales');
+    expect(que(await anula(c.id, 100, 'efectivo', 'caja.norte'))).toBe('ok'); // solo la pide
+    const antes = await estado();
+    const [{ id }] = (await x.db.query("SELECT id FROM solicitudes WHERE estado = 'pendiente'")).rows;
+    const aprobar = (cuerpo: object): PromiseLike<R> => x.e.api('admin.demo').post(`${V}/solicitudes/${id}/aprobar`, cuerpo);
+    const rs = [await gasto(1, 'caja.norte'), await anula(a.id, 1, 'efectivo'), await recobra(b.id, 499, 'efectivo'), await suspende(1, 'efectivo'), await aprobar({})];
+    expect(rs.map(que)).toEqual(Array(5).fill('422 CAJA_SIN_CONFIGURAR'));
+    for (const r of rs) expect([r.body.mensaje, r.body.detalles]).toEqual([expect.stringContaining('Configuración › Caja'), undefined]);
+    expect(await estado()).toEqual(antes);
+    expect((await x.db.query('SELECT estado FROM solicitudes WHERE id = $1', [id])).rows).toEqual([{ estado: 'pendiente' }]);
+    expect(que(await x.enviar(30))).toBe('ok');
+    const porTransferencia = [await anula(a.id, 100, 'transferencia'), await recobra(b.id, 200, 'transferencia'), await suspende(100, 'transferencia'), await aprobar({ devolucion: { montoCentavos: 100, metodo: 'transferencia' } })];
+    expect(porTransferencia.map(que)).toEqual(Array(4).fill('ok'));
   });
 
   it('4: una caja que ya está en negativo rechaza toda salida en efectivo, y sí deja cobrar, cancelar un gasto y meter dinero', async () => {

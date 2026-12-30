@@ -2,7 +2,7 @@ import { CUERPO_PAGAR, entrar, textoPdf } from './arnes';
 import { openpayFalso, referenciaSandbox } from './openpay-falso';
 import { R, piezas } from './pagos-piezas';
 import { BarridoPagos } from '../src/modulos/pagos/barrido';
-import { contando } from './escenarios/corte';
+import { conCajaInicial, contando } from './escenarios/corte';
 
 const V = '/api/v1';
 
@@ -187,8 +187,8 @@ describe('pago en línea por SPEI (spec 025, T-1)', () => {
     expect(dia.granTotal).toBe(dia.totalesColumna.reduce((s: number, x: number) => s + x, 0) + (dia.reembolsos?.totalCentavos ?? 0));
     expect(rep.body.formaDePago.dia.segmentos.find((x: { metodo: string }) => x.metodo === 'en_linea')).toMatchObject({ centavos: 36000 });
 
-    const cerrar = (esperadoCentavos: number) =>
-      panel.api.post(`${V}/cierres`, contando({ fecha: DIA, saldoInicialCentavos: 10_000, esperadoCentavos, contadoCentavos: esperadoCentavos, retiroBancoCentavos: 0 }));
+    const cerrar = async (esperadoCentavos: number) =>
+      panel.api.post(`${V}/cierres`, contando(await conCajaInicial(p.e.admin, p.e.ids.privadas.norte, { fecha: DIA, saldoInicialCentavos: 10_000, esperadoCentavos, contadoCentavos: esperadoCentavos, retiroBancoCentavos: 0 })));
     let cierre = await cerrar(10_000);
     if (cierre.status === 409 && cierre.body.codigo === 'CIFRAS_CAMBIARON') cierre = await cerrar(cierre.body.detalles.esperadoCentavos);
     expect([cierre.status, cierre.body.estado]).toEqual([201, 'cerrado']);

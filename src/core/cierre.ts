@@ -1,7 +1,7 @@
 import { DENOMINACIONES, mismoDesglose, piezasDe, saldoDesglose, sumaDesglose, type Desglose } from './denominaciones';
 import type { Centavos } from './dinero';
 import { ErrorNegocio } from './errores';
-import { esFecha, type Fecha } from './meses';
+import { esFecha, sumarDias, type Fecha } from './meses';
 import { METODOS } from './metodos-pago';
 import type { Metodo, MetodoCaja } from './tipos';
 
@@ -209,12 +209,15 @@ export function mismoAjuste(antes: CifrasCierre, despues: CifrasCierre): boolean
   return antes.ajusteSaldo === despues.ajusteSaldo && mismoDesglose(antes.desglose?.ajuste ?? {}, despues.desglose?.ajuste ?? {});
 }
 
-/** D-3: el día a cerrar no es futuro, no está cerrado y va después del último cierre. */
-export function validarFechaCierre(fecha: Fecha, hoy: Fecha, ultimoCierre: Fecha | null): void {
+/** D-3: el día a cerrar no es futuro, no está cerrado y va después del último cierre; sin cierres, no es anterior al día en que se configuró la caja (SCRUM-82). */
+export function validarFechaCierre(fecha: Fecha, hoy: Fecha, ultimoCierre: Fecha | null, cajaDesde: Fecha | null = null): void {
   fechaValida('fecha', fecha);
   fechaValida('hoy', hoy);
   if (ultimoCierre !== null) fechaValida('ultimoCierre', ultimoCierre);
   if (fecha > hoy) throw new ErrorNegocio('FECHA_FUTURA', 'No se puede cerrar un día futuro.', { fecha, hoy });
+  if (ultimoCierre === null && cajaDesde !== null && fecha < cajaDesde) {
+    throw new ErrorNegocio('CIERRE_FUERA_DE_ORDEN', 'Ese día es anterior al día en que se configuró la caja: no se cierra.', { fecha, cajaDesde });
+  }
   if (ultimoCierre === null || fecha > ultimoCierre) return;
   if (fecha === ultimoCierre) throw new ErrorNegocio('DIA_CERRADO', 'Ese día ya está cerrado.', { fecha });
   throw new ErrorNegocio('CIERRE_FUERA_DE_ORDEN', 'Los cierres van en orden: ya hay un cierre posterior a ese día.', { fecha, ultimoCierre });
@@ -239,14 +242,15 @@ export interface DiaSinCerrarResumen {
 }
 
 export type OrigenSaldoInicial =
-  /** Primer cierre de la privada: lo captura el administrador una sola vez (R-3). */
-  | { tipo: 'captura'; saldoInicial: Centavos }
   /** Hay un cierre anterior: se arrastra su saldo a continuar más los netos de los días sin cerrar (D-2). */
-  | { tipo: 'arrastre'; ultimoCierre: { fecha: Fecha; saldoAContinuar: Centavos }; diasSinCerrar: readonly DiaSinCerrar[] };
+  | { tipo: 'arrastre'; ultimoCierre: { fecha: Fecha; saldoAContinuar: Centavos }; diasSinCerrar: readonly DiaSinCerrar[] }
+  /** SCRUM-82: sin cierre anterior, la caja inicial de Configuración (puede ser negativa) más los netos de los días sin cerrar desde `caja.fecha`, inclusive. */
+  | { tipo: 'configuracion'; caja: { fecha: Fecha; saldoInicial: Centavos }; diasSinCerrar: readonly DiaSinCerrar[] };
 
 export interface SaldoInicial {
   centavos: Centavos;
-  origen: 'captura' | 'arrastre';
+  /** `captura`: solo en cierres anteriores a SCRUM-82, cuando el primer cierre capturaba el saldo. */
+  origen: 'captura' | 'arrastre' | 'configuracion';
   desdeCierre: Fecha | null;
   diasSinCerrar: DiaSinCerrarResumen[];
 }
@@ -257,15 +261,19 @@ export interface SaldoInicial {
  */
 export function saldoInicialDelDia(fecha: Fecha, origen: OrigenSaldoInicial): SaldoInicial {
   fechaValida('fecha', fecha);
-  if (origen.tipo === 'captura') {
-    noNegativo('saldoInicial', origen.saldoInicial);
-    return { centavos: origen.saldoInicial, origen: 'captura', desdeCierre: null, diasSinCerrar: [] };
+  if (origen.tipo === 'configuracion') {
+    // Como un corte virtual del día anterior a `caja.fecha`.
+    const { centavos, diasSinCerrar } = arrastrar(fecha, { fecha: sumarDias(origen.caja.fecha, -1), saldoAContinuar: origen.caja.saldoInicial }, origen.diasSinCerrar);
+    return { centavos, origen: 'configuracion', desdeCierre: null, diasSinCerrar };
   }
-  const { ultimoCierre } = origen;
+  return { ...arrastrar(fecha, origen.ultimoCierre, origen.diasSinCerrar), origen: 'arrastre', desdeCierre: origen.ultimoCierre.fecha };
+}
+
+function arrastrar(fecha: Fecha, ultimoCierre: { fecha: Fecha; saldoAContinuar: Centavos }, sinCerrar: readonly DiaSinCerrar[]): Pick<SaldoInicial, 'centavos' | 'diasSinCerrar'> {
   fechaValida('ultimoCierre', ultimoCierre.fecha);
   derivadoEntero('saldoAContinuar', ultimoCierre.saldoAContinuar);
   if (fecha <= ultimoCierre.fecha) throw new RangeError('fecha debe ser posterior al último cierre');
-  const dias = [...origen.diasSinCerrar].sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+  const dias = [...sinCerrar].sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
   const diasSinCerrar = dias.map((d, i): DiaSinCerrarResumen => {
     fechaValida('diasSinCerrar.fecha', d.fecha);
     if (d.fecha <= ultimoCierre.fecha || d.fecha >= fecha) throw new RangeError(`día sin cerrar fuera de rango: ${d.fecha}`);
@@ -281,7 +289,7 @@ export function saldoInicialDelDia(fecha: Fecha, origen: OrigenSaldoInicial): Sa
     };
   });
   const centavos = diasSinCerrar.reduce((s, d) => s + d.netoCentavos, ultimoCierre.saldoAContinuar);
-  return { centavos, origen: 'arrastre', desdeCierre: ultimoCierre.fecha, diasSinCerrar };
+  return { centavos, diasSinCerrar };
 }
 
 export interface TicketDelCierre {

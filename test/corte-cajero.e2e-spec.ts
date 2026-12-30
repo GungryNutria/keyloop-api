@@ -1,8 +1,9 @@
+import { Client } from 'pg';
 import type { Config } from '../src/comun/config';
 import { CONFIG } from '../src/db/db.module';
 import { BitacoraService } from '../src/modulos/bitacora/bitacora.service';
 import { escenarioHttp } from './arnes';
-import { sinCongelar } from './escenarios/corte';
+import { ponerCajaInicial, sinCongelar } from './escenarios/corte';
 import { prepararDevoluciones } from './escenarios/devoluciones';
 
 /**
@@ -24,10 +25,12 @@ describe('corte del cajero (spec 053, AC-5)', () => {
   });
   afterAll(() => x.cerrar());
 
-  it('el primer cierre de la privada sigue siendo del administrador', async () => {
-    const r = await cerrar('caja.norte', { fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: 0, contadoCentavos: 0, contadoDesglose: [], retiroBancoCentavos: 0 });
-    expect([r.status, r.body.codigo]).toEqual([403, 'SIN_PERMISO']);
-    expect((await cerrar('admin.demo', { fecha: anteayer(), saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: [p(1000, 1)], retiroBancoCentavos: 0 })).status).toBe(201);
+  it('sin la caja configurada no hay primer cierre (SCRUM-82)', async () => {
+    await x.db.query('DELETE FROM cajas_iniciales');
+    const r = await cerrar('caja.norte', { fecha: x.hoy, esperadoCentavos: 0, contadoCentavos: 0, contadoDesglose: [], retiroBancoCentavos: 0 });
+    expect([r.status, r.body.codigo]).toEqual([422, 'CAJA_SIN_CONFIGURAR']);
+    await ponerCajaInicial(x.db, x.norte, anteayer(), 100_000);
+    expect((await cerrar('admin.demo', { fecha: anteayer(), esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: [p(1000, 1)], retiroBancoCentavos: 0 })).status).toBe(201);
   });
 
   it('D9: otro día da 403 SOLO_DIA_DE_HOY al consultar y al cerrar, esté cerrado, atrasado o por venir; no se guarda nada', async () => {
@@ -136,7 +139,11 @@ describe('corte del cajero a medianoche (spec 053, D9)', () => {
       now: MEDIANOCHE - 1_000,
       doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
     });
-    expect((await cerrar('admin.demo', '2026-12-04', { saldoInicialCentavos: 0 })).status).toBe(201);
+    const db = new Client({ connectionString: e.base.urlAdmin });
+    await db.connect();
+    await ponerCajaInicial(db, e.ids.privadas.norte, '2026-12-04', 0);
+    await db.end();
+    expect((await cerrar('admin.demo', '2026-12-04')).status).toBe(201);
   });
   afterAll(async () => {
     jest.useRealTimers();

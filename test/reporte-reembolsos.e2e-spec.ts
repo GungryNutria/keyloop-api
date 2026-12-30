@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, paginasPdf, conDesde } from './arnes';
-import { contando } from './escenarios/corte';
+import { conCajaInicial, contando } from './escenarios/corte';
 
 /**
  * Spec 019 (PR-B) sobre el reporte de cierre 012: la fila "− Reembolsos" por método en DÍA/MTD/YTD (el Total la descuenta), los
@@ -74,7 +74,7 @@ describe('reporte de cierre con reembolsos (spec 019, PR-B)', () => {
   });
 
   it('día cerrado: "Efectivo en caja" trae los reembolsos en efectivo del snapshot v2 y cuadra; los reembolsos del día van con su método', async () => {
-    const cierre = await e.api('admin.demo').post(`${V}/cierres`, contando({ fecha: '2026-11-20', saldoInicialCentavos: 10_000, esperadoCentavos: 43_000, contadoCentavos: 43_000, retiroBancoCentavos: 5_000 }));
+    const cierre = await e.api('admin.demo').post(`${V}/cierres`, contando(await conCajaInicial(db, e.ids.privadas.norte, { fecha: '2026-11-20', saldoInicialCentavos: 10_000, esperadoCentavos: 43_000, contadoCentavos: 43_000, retiroBancoCentavos: 5_000 })));
     expect([cierre.status, cierre.body.codigo]).toEqual([201, undefined]);
     const r = (await reporte('2026-11-20')).body;
     const c = r.efectivoEnCaja;
