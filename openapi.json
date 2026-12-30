@@ -15924,6 +15924,9 @@
           },
           "cortes": {
             "type": "number"
+          },
+          "diasSinCerrar": {
+            "type": "number"
           }
         },
         "required": [
@@ -15937,7 +15940,8 @@
           "devolucionesCentavos",
           "netoCentavos",
           "tickets",
-          "cortes"
+          "cortes",
+          "diasSinCerrar"
         ]
       },
       "ReportePeriodoDto": {

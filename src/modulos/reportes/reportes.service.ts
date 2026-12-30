@@ -8,7 +8,7 @@ import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
-import { anuladosSinAutorizacionDelDia, cortesPorDia, dineroRetenidoDelDia, movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
+import { anuladosSinAutorizacionDelDia, cortesPorDia, dineroRetenidoDelDia, movimientosPosteriores, primerCorte, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
 import { armarPeriodo } from './armar-periodo';
 import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, ivaPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
@@ -100,8 +100,9 @@ export class ReportesService {
     // Los cortes van antes que el dinero: si alguien cierra a media lectura, el día sale abierto. Al revés, un cobro que entra entre las dos
     // lecturas estaría en el corte y no en los tickets, y saldría una diferencia que no existe.
     const cortes = await cortesPorDia(this.m, privadaId, desde, hasta);
+    const primero = await primerCorte(this.m, privadaId);
     return armarPeriodo({
-      tipo, periodo, desde, hasta, hoy, cortes,
+      tipo, periodo, desde, hasta, hoy, cortes, primerCorte: primero,
       privada: { id: privada.id, nombre: privada.nombre },
       empresa: empresa?.nombre ?? '',
       zonaHoraria: tz,
