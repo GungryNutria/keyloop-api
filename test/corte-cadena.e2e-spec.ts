@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, esperarBloqueo } from './arnes';
+import { cerrarViejo, enPiezas, type CuerpoCierre, type Piezas } from './escenarios/corte';
 
 /**
  * Spec 053: varios días seguidos de la misma caja, contra una caja física simulada (el oráculo). Cada peso entra una sola vez al saldo, y cerrar
@@ -7,19 +8,6 @@ import { escenarioHttp, esperarBloqueo } from './arnes';
  */
 const V = '/api/v1';
 const TZ = 'America/Mexico_City';
-const DENOMINACIONES = [100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 1_000, 500, 200, 100, 50];
-type Piezas = { denominacionCentavos: number; cantidad: number }[];
-
-/** El monto en piezas, de mayor a menor (montos múltiplos de 50 centavos). */
-const enPiezas = (monto: number): Piezas => {
-  const piezas = DENOMINACIONES.map((d) => {
-    const cantidad = Math.floor(monto / d);
-    monto -= cantidad * d;
-    return { denominacionCentavos: d, cantidad };
-  }).filter((x) => x.cantidad > 0);
-  if (monto !== 0) throw new Error('monto sin piezas exactas');
-  return piezas;
-};
 const suma = (x: Piezas) => x.reduce((s, y) => s + y.denominacionCentavos * y.cantidad, 0);
 /** Azar repetible (mulberry32). */
 const azar = (semilla: number) => () => {
@@ -68,6 +56,7 @@ describe('cadena de cortes (spec 053)', () => {
     );
   };
   const dia = async (fecha: string) => (await e.api('super.norte').get(`${V}/cierres/dia?fecha=${fecha}`)).body;
+  const viejo = (cuerpo: CuerpoCierre) => cerrarViejo(e.api('admin.demo'), db, cuerpo);
   const cerrar = (cuerpo: object) => e.api('admin.demo').post(`${V}/cierres`, cuerpo);
 
   beforeEach(async () => {
@@ -115,11 +104,11 @@ describe('cadena de cortes (spec 053)', () => {
       const contado = enPiezas(fisica);
       const retiro = con ? contado.map((x) => ({ ...x, cantidad: Math.floor(r() * (x.cantidad + 1)) })).filter((x) => x.cantidad > 0) : [];
       const retirado = con ? suma(retiro) : entre(Math.min(fisica, libro) / 2);
-      const cierre = await cerrar({
+      const cuerpo = {
         fecha, ...(i === 0 ? { saldoInicialCentavos: 100_000 } : {}), esperadoCentavos: libro, contadoCentavos: fisica, retiroBancoCentavos: retirado, observaciones: 'Prueba',
-        ...(con ? { contadoDesglose: contado, ...(retirado > 0 ? { retiroDesglose: retiro, retiroRecibe: 'Persona Prueba' } : {}) } : {}),
-      });
-      expect([fecha, cierre.status, cierre.body.cierre?.diferenciaCentavos]).toEqual([fecha, 201, perdido]);
+      };
+      const cierre = con ? await cerrar({ ...cuerpo, contadoDesglose: contado, ...(retirado > 0 ? { retiroDesglose: retiro, retiroRecibe: 'Persona Prueba' } : {}) }) : await viejo(cuerpo);
+      expect([fecha, cierre.status, cierre.body.cierre?.diferenciaCentavos]).toEqual([fecha, con ? 201 : 200, perdido]);
       fisica -= retirado;
       libro -= retirado;
       if (con) {
@@ -246,7 +235,7 @@ describe('cadena de cortes (spec 053)', () => {
       await gasto(f, 10_000);
     }
     const base = { esperadoCentavos: 100_000, contadoCentavos: 100_000, retiroBancoCentavos: 0 };
-    expect((await cerrar({ ...base, fecha: '2026-11-10', saldoInicialCentavos: 100_000 })).status).toBe(201);
+    expect((await viejo({ ...base, fecha: '2026-11-10', saldoInicialCentavos: 100_000 })).status).toBe(200);
     const con = await cerrar({ ...base, fecha: '2026-11-11', contadoDesglose: enPiezas(100_000) });
     expect(con.status).toBe(201);
     await cancelar('2026-11-10');

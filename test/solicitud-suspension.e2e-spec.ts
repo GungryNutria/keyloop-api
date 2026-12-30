@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, esperarBloqueo, conDesde } from './arnes';
+import { contando } from './escenarios/corte';
 
 /**
  * Spec 019, T-0 complementario: solicitud de suspensión con reembolso (PR-A). F1 al 2026-12-05 (D = 1, gracia 1, H = 2026-12,
@@ -325,7 +326,7 @@ describe('reembolsos en el cierre de caja (spec 019, T-0 complementario + spec 0
   });
 
   it('AC-6: al cerrar, esperado = saldo + efectivo − gastos − reembolsos en efectivo; snapshot v2 con los reembolsos', async () => {
-    const base = { fecha: '2026-11-20', saldoInicialCentavos: 10_000, contadoCentavos: 43_000, retiroBancoCentavos: 0 };
+    const base = contando({ fecha: '2026-11-20', saldoInicialCentavos: 10_000, contadoCentavos: 43_000, retiroBancoCentavos: 0 });
     // discriminante: sin restar el reembolso, el esperado no cuadra
     const sinRestar = await x.e.api('admin.demo').post(`${V}/cierres`, { ...base, esperadoCentavos: 73_000 });
     expect([sinRestar.status, sinRestar.body.codigo, sinRestar.body.detalles]).toEqual([409, 'CIFRAS_CAMBIARON', { esperadoCentavos: 43_000, declaradoCentavos: 73_000 }]);
