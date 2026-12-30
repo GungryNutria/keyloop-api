@@ -47,6 +47,11 @@ const vacio = (x: string | null | undefined): string | null => (x === undefined 
 /** El TAG que se actualiza tiene al menos un renglón en un ticket vigente (dentro del `ON CONFLICT` de `tags`). */
 const CON_COBROS = "EXISTS (SELECT 1 FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id WHERE r.tag_id = tags.id AND t.estado = 'vigente')";
 const DOMICILIO_CAMBIO = () => new ErrorApi(409, 'DOMICILIO_CAMBIO', 'Un domicilio del archivo cambió después de la vista previa: no se guardó nada. Vuelve a subir el archivo.');
+/** Lo que vio la vista previa ya no es lo guardado: otra importación se confirmó después. No se guarda nada. */
+const DESACTUALIZADA = (otra: Importacion) =>
+  new ErrorApi(409, 'IMPORTACION_DESACTUALIZADA', 'Después de esta vista previa se guardó otra importación: no se guardó nada. Vuelve a subir el archivo para ver qué cambiaría ahora.', {
+    detalles: { importacionId: otra.id, archivoNombre: otra.archivoNombre, confirmadaEn: otra.confirmadaEn?.toISOString() ?? null },
+  });
 const SI = new Set(['si', 'sí', 'true', '1', 'con factura', 'con']);
 const NO = new Set(['no', 'false', '0']);
 
@@ -184,6 +189,23 @@ function elegirVehiculo<T extends VehiculoLista>(lista: T[], placas: string | nu
   return candidatos.length === 1 ? candidatos[0] : undefined;
 }
 
+/**
+ * Empareja los vehículos del archivo con los que ya tiene el titular: por placas y, si no, por marca (con placas solo completa uno sin placas). Lo que no
+ * sale en el resultado es nuevo.
+ */
+function emparejarVehiculos<T extends VehiculoLista>(lista: readonly T[], suyos: readonly Vehiculo[]): { pares: Map<T, Vehiculo>; libres: Vehiculo[] } {
+  const libres = [...suyos];
+  const pares = new Map<T, Vehiculo>();
+  const tomar = (e: T, v: Vehiculo | undefined) => { if (v) { pares.set(e, v); libres.splice(libres.indexOf(v), 1); } };
+  for (const e of lista.filter((x) => x.placas)) tomar(e, libres.find((x) => x.placasNorm !== null && x.placasNorm === placasNorm(e.placas as string)));
+  for (const e of lista.filter((x) => !pares.has(x))) {
+    tomar(e, libres.find((x) => normalizarTexto(x.marcaModelo ?? '') === normalizarTexto(e.marcaModelo ?? '') && (e.placas ? x.placas === null : true)));
+  }
+  return { pares, libres };
+}
+const accionVehiculo = (e: VehiculoLista, v: VehiculoLista | undefined): Accion =>
+  !v ? 'nueva' : (e.marcaModelo ?? v.marcaModelo) === v.marcaModelo && (e.placas ?? v.placas) === v.placas ? 'sinCambios' : 'actualizada';
+
 /** Importación de calles, titulares, vehículos y TAGs desde la plantilla (REQ-39 a REQ-43, REQ-45, REQ-101, REQ-127, REQ-128). */
 interface CambioCelular {
   id: string;
@@ -213,10 +235,12 @@ export class ImportacionService {
   async vistaPrevia(datos: Buffer, nombre: string, hojaCsv?: string): Promise<{ id: string; noNormalizadas: (Resumen['noNormalizadas'][number] & { nombre?: string })[] } & Resumen> {
     const s = this.contexto.sesion();
     const filas = await leerArchivo(datos, nombre, hojaCsv);
+    // Antes de leer lo guardado: si otra se confirma mientras tanto, esta ya nace vieja.
+    const confirmadasAntes = await this.m.countBy(Importacion, { privadaId: this.privadaId, estado: 'confirmada' });
     const { resumen, plan, noCoinciden } = await this.analizar(filas);
     const id = (await this.m.insert(Importacion, ({
       empresaId: s.empresaId as string, privadaId: this.privadaId, archivoNombre: nombre, archivoSha256: createHash('sha256').update(datos).digest('hex'),
-      estado: 'vista_previa', conteos: resumen.conteos as unknown as Record<string, unknown>, resultado: { resumen, plan, noCoinciden } as unknown as Record<string, unknown>,
+      estado: 'vista_previa', conteos: resumen.conteos as unknown as Record<string, unknown>, resultado: { resumen, plan, noCoinciden, confirmadasAntes } as unknown as Record<string, unknown>,
       creadaPor: s.usuarioId, creadoPor: s.usuarioId,
     }) as object)).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'vista_previa', despues: { archivo: nombre, ...resumen.conteos, ...(resumen.historial ? { historial: bitacoraHistorial(resumen.historial) } : {}) } });
@@ -551,7 +575,7 @@ export class ImportacionService {
 
     // Vehículos: primero se validan, después se emparejan por titular (placas y, si no hay, titular, marca y orden; REQ-128).
     const vistos = new Set<string>();
-    const entradas = new Map<string, { f: FilaLeida; marca: string | null; placas: string | null }[]>();
+    const entradas = new Map<string, { f: FilaLeida; marcaModelo: string | null; placas: string | null }[]>();
     for (const f of por('Vehiculos')) {
       const titular = vacio(f.v.titular) as string;
       if (!existeTitular(titular)) { contar(f.hoja, 'conError'); falla(f, 'titular', sinTitular(titular)); continue; }
@@ -563,29 +587,18 @@ export class ImportacionService {
         if (vistos.has(k)) { contar(f.hoja, 'conError'); falla(f, 'placas', 'El vehículo está repetido en el archivo.'); continue; }
         vistos.add(k);
       }
-      entradas.set(titular, [...(entradas.get(titular) ?? []), { f, marca, placas }]);
+      entradas.set(titular, [...(entradas.get(titular) ?? []), { f, marcaModelo: marca, placas }]);
     }
     const finales = new Map<string, (VehiculoLista & { id: string | null })[]>(); // los vehículos que tendrá cada titular del archivo
     for (const [titular, lista] of entradas) {
-      const libres = [...(vehiculosDeTitular.get(idDeClave(titular) ?? '') ?? [])];
-      const pares = new Map<(typeof lista)[number], Vehiculo>();
-      const tomar = (e: (typeof lista)[number], v: Vehiculo) => { pares.set(e, v); libres.splice(libres.indexOf(v), 1); };
-      for (const e of lista.filter((x) => x.placas)) {
-        const v = libres.find((x) => x.placasNorm !== null && x.placasNorm === placasNorm(e.placas as string));
-        if (v) tomar(e, v);
-      }
-      for (const e of lista.filter((x) => !pares.has(x))) {
-        // Con placas solo completa un vehículo sin placas; sin placas se reconoce por su marca.
-        const v = libres.find((x) => normalizarTexto(x.marcaModelo ?? '') === normalizarTexto(e.marca ?? '') && (e.placas ? x.placas === null : true));
-        if (v) tomar(e, v);
-      }
+      const { pares, libres } = emparejarVehiculos(lista, vehiculosDeTitular.get(idDeClave(titular) ?? '') ?? []);
       const resultado: (VehiculoLista & { id: string | null })[] = [];
       for (const e of lista) {
         const v = pares.get(e);
-        const accion: Accion = !v ? 'nueva' : (e.marca ?? v.marcaModelo) === v.marcaModelo && (e.placas ?? v.placas) === v.placas ? 'sinCambios' : 'actualizada';
+        const accion = accionVehiculo(e, v);
         cuenta(e.f, accion);
-        plan.vehiculos.push({ titular, marcaModelo: e.marca, placas: e.placas, existenteId: v?.id ?? null, accion });
-        resultado.push({ id: v?.id ?? null, marcaModelo: e.marca ?? v?.marcaModelo ?? null, placas: e.placas ?? v?.placas ?? null });
+        plan.vehiculos.push({ titular, marcaModelo: e.marcaModelo, placas: e.placas, existenteId: v?.id ?? null, accion });
+        resultado.push({ id: v?.id ?? null, marcaModelo: e.marcaModelo ?? v?.marcaModelo ?? null, placas: e.placas ?? v?.placas ?? null });
       }
       finales.set(titular, [...resultado, ...libres.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas }))]);
     }
@@ -667,7 +680,7 @@ export class ImportacionService {
       if (estatus) totalesExcel[estatus] = (totalesExcel[estatus] ?? 0) + 1;
       const columna = estadoParaTotales(estatus, estadoKeyloop, etiqueta);
       totalesKeyloop[columna] = (totalesKeyloop[columna] ?? 0) + 1;
-      resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && !coincideEstatusExcel(estatus, estadoKeyloop, etiqueta), estadoAdmin, accion });
+      resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && !coincideEstatusExcel(estatus, estadoKeyloop, etiqueta), estadoAdmin, accion: suelto ? 'sinCambios' : accion });
     }
 
     // Un solo aviso, en la primera fila: la causa es de la privada, no de cada TAG.
@@ -855,6 +868,43 @@ export class ImportacionService {
     }
   }
 
+  /** Con el candado del catálogo tomado: ninguna otra importación se confirmó desde que se leyó lo guardado para esta vista previa. */
+  private async exigirVigente(imp: Importacion, confirmadasAntes?: number): Promise<void> {
+    const confirmadas = { privadaId: this.privadaId, estado: 'confirmada' };
+    const ultima = await this.m.findOne(Importacion, { where: confirmadas, order: { confirmadaEn: 'DESC' }, select: { id: true, archivoNombre: true, confirmadaEn: true } });
+    if (!ultima) return;
+    // Las vistas previas de antes de este cambio no guardaron el conteo: valen las fechas.
+    const vieja = confirmadasAntes === undefined ? (ultima.confirmadaEn as Date) > imp.creadoEn : (await this.m.countBy(Importacion, confirmadas)) !== confirmadasAntes;
+    if (vieja) throw DESACTUALIZADA(ultima);
+  }
+
+  /**
+   * Un vehículo que la vista previa daba por nuevo y la caja registró mientras tanto se empareja con la misma regla, en vez de duplicarse. Los que la
+   * vista previa ya había emparejado no se vuelven a usar.
+   */
+  private async emparejarAlConfirmar(plan: Plan, idsTitular: ReadonlyMap<string, string>): Promise<{ total: number; actualizados: number }> {
+    const res = { total: 0, actualizados: 0 };
+    const porTitular = new Map<string, PlanVehiculo[]>();
+    for (const v of plan.vehiculos.filter((x) => x.accion === 'nueva')) {
+      const id = idsTitular.get(v.titular);
+      if (id) porTitular.set(id, [...(porTitular.get(id) ?? []), v]);
+    }
+    if (porTitular.size === 0) return res;
+    const usados = new Set(plan.vehiculos.flatMap((v) => v.existenteId ?? []));
+    const suyos = new Map<string, Vehiculo[]>();
+    for (const v of await this.m.find(Vehiculo, { where: { privadaId: this.privadaId, titularId: In([...porTitular.keys()]) }, order: { creadoEn: 'ASC', id: 'ASC' } })) {
+      if (!usados.has(v.id)) suyos.set(v.titularId, [...(suyos.get(v.titularId) ?? []), v]);
+    }
+    for (const [id, existentes] of suyos) {
+      for (const [v, existente] of emparejarVehiculos(porTitular.get(id) as PlanVehiculo[], existentes).pares) {
+        Object.assign(v, { existenteId: existente.id, accion: accionVehiculo(v, existente) });
+        res.total++;
+        if (v.accion === 'actualizada') res.actualizados++;
+      }
+    }
+    return res;
+  }
+
   async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen; omitidos: TagOmitido[] }> {
     const s = this.contexto.sesion();
     // Spec 008 (R-7): la privada FOR SHARE es el primer bloqueo (orden global privada → titular → unidad → TAGs); la modalidad no
@@ -868,7 +918,8 @@ export class ImportacionService {
     const imp = await this.m.createQueryBuilder(Importacion, 'i').setLock('pessimistic_write').where('i.id = :id AND i.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     if (imp.estado !== 'vista_previa') throw new ErrorApi(409, 'IMPORTACION_RESUELTA', 'Esta importación ya se confirmó.', { detalles: { estado: imp.estado } });
-    const { plan } = imp.resultado as unknown as { plan: Plan };
+    const { plan, confirmadasAntes } = imp.resultado as unknown as { plan: Plan; confirmadasAntes?: number };
+    await this.exigirVigente(imp, confirmadasAntes);
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId };
     let lote = 0;
     const lotes = async <T>(items: T[], escribir: (parte: T[]) => Promise<void>) => {
@@ -931,6 +982,7 @@ export class ImportacionService {
     const vivas: { estado: string }[] = destino.length ? await this.m.query('SELECT estado FROM unidades WHERE privada_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR SHARE', [this.privadaId, destino]) : [];
     if (vivas.length < destino.length || vivas.some((u) => u.estado !== 'activa')) throw DOMICILIO_CAMBIO();
     // 4. Vehículos: los emparejados se completan (sin borrar), los demás son nuevos
+    const yaEstaban = await this.emparejarAlConfirmar(plan, idsTitular);
     const nuevos = plan.vehiculos.filter((v) => v.accion === 'nueva');
     // Orden explícito: cada vehículo nuevo lleva un `creado_en` creciente (en el orden del archivo), así el "orden dentro del titular" no depende del UUID.
     const inicio = Date.now();
@@ -1013,10 +1065,13 @@ export class ImportacionService {
     const omitidasPrevia = (imp.resultado as unknown as { resumen: Resumen }).resumen.historial?.omitidas;
     const historial = plan.historial && omitidasPrevia ? await this.escribirHistorial(plan.historial, omitidasPrevia, id, base, s.usuarioId, lotes, new Set(omitidos.filter((x) => x.motivo !== CANCELADO).map((x) => x.numero))) : null;
 
+    // «Se conservaron porque tienen cobros»: solo los que los tienen. Los omitidos cuentan en `sinCambios` y salen con su motivo.
+    const conservados = plan.tags.filter((t) => t.accion === 'conservado' && !seOmite.has(t.numero)).map((t) => t.numero);
+    const [{ n: siguenConCobro }]: { n: number }[] = await this.m.query(`SELECT count(*)::int AS n FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual AND ${CON_COBROS}`, [this.privadaId, conservados]);
     const previos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
     const conteos: ConteosResumen = {
-      ...previos, nuevas: previos.nuevas - nuevasOmitidas, actualizadas: previos.actualizadas - nuevosConservados - yaNoCambian + cambianAhora,
-      sinCambios: previos.sinCambios + nuevosConservados + nuevasOmitidas + yaNoCambian - cambianAhora, conservados: previos.conservados + nuevosConservados + nuevasOmitidas,
+      ...previos, nuevas: previos.nuevas - nuevasOmitidas - yaEstaban.total, actualizadas: previos.actualizadas - nuevosConservados - yaNoCambian + cambianAhora + yaEstaban.actualizados,
+      sinCambios: previos.sinCambios + nuevosConservados + nuevasOmitidas + yaNoCambian - cambianAhora + yaEstaban.total - yaEstaban.actualizados, conservados: conservadosAhora.size + siguenConCobro,
     };
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}), ...(cambiaronDespues.length > 0 ? { omitidos: cambiaronDespues } : {}) } });

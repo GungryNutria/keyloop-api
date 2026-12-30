@@ -51,7 +51,7 @@ describe('confirmar una importación con un TAG que se canceló después de la v
     await cancelar();
     const r = await confirmar(p.id);
     expect(r.omitidos).toEqual(OMITIDO);
-    expect(r.conteos.conservados).toBe(p.conteos.conservados + 1);
+    expect([r.conteos.sinCambios, r.conteos.conservados]).toEqual([p.conteos.sinCambios + 1, 0]);
     expect(await tag()).toEqual({ estado: 'cancelado', motivo: 'robado', pagado: '2026-11' });
     const [b] = (await db.query("SELECT despues FROM bitacora WHERE entidad = 'importacion' AND entidad_id = $1 AND accion = 'confirmar'", [p.id])).rows;
     expect(b.despues.omitidos).toEqual(OMITIDO);

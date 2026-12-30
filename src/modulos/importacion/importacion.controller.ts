@@ -56,7 +56,11 @@ export class ImportacionController {
     return new StreamableFile(datos);
   }
 
-  /** Guarda todo en una transacción (por lotes de 1,000): si algo falla, no queda nada. */
+  /**
+   * Guarda todo en una transacción (por lotes de 1,000): si algo falla, no queda nada. 409 `IMPORTACION_RESUELTA` si esta ya se confirmó; 409
+   * `IMPORTACION_DESACTUALIZADA` (`detalles: {importacionId, archivoNombre, confirmadaEn}`, la última que se guardó) si otra se confirmó después de esta
+   * vista previa: no se guarda nada y hay que volver a subir el archivo.
+   */
   @Post(':id/confirmar')
   @HttpCode(200)
   @ApiOkResponse({ type: ConfirmadaDto })
