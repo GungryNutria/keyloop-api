@@ -12524,6 +12524,21 @@
           "estado"
         ]
       },
+      "PiezasAjusteSolicitudDto": {
+        "type": "object",
+        "properties": {
+          "denominacionCentavos": {
+            "type": "number"
+          },
+          "cantidad": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "denominacionCentavos",
+          "cantidad"
+        ]
+      },
       "CierreAjusteSolicitudDto": {
         "type": "object",
         "properties": {
@@ -12538,6 +12553,12 @@
           },
           "ajusteCentavos": {
             "type": "number"
+          },
+          "ajusteDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteSolicitudDto"
+            }
           }
         },
         "required": [
@@ -15026,19 +15047,19 @@
           "diasSinCerrar"
         ]
       },
-      "ReembolsoDelDiaDto": {
+      "ReembolsoDelCorteDto": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
           "tipo": {
-            "type": "string",
             "enum": [
               "anulacion",
               "sobrante",
               "suspension"
-            ]
+            ],
+            "type": "string"
           },
           "en": {
             "type": "string"
@@ -15053,15 +15074,12 @@
             "type": "string",
             "nullable": true
           },
-          "autorizoPor": {
-            "$ref": "#/components/schemas/PersonaDto"
-          },
           "metodo": {
-            "type": "string",
             "enum": [
               "efectivo",
               "transferencia"
-            ]
+            ],
+            "type": "string"
           },
           "montoCentavos": {
             "type": "number"
@@ -15075,6 +15093,15 @@
           "ticketFecha": {
             "type": "string",
             "nullable": true
+          },
+          "autorizoPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDto"
+              }
+            ]
           }
         },
         "required": [
@@ -15084,11 +15111,11 @@
           "hora",
           "concepto",
           "titularNombre",
-          "autorizoPor",
           "metodo",
           "montoCentavos",
           "ticketFolios",
-          "ticketFecha"
+          "ticketFecha",
+          "autorizoPor"
         ]
       },
       "TicketConSaldoDto": {
@@ -15355,9 +15382,92 @@
           "en"
         ]
       },
+      "PiezasAjusteDto": {
+        "type": "object",
+        "properties": {
+          "denominacionCentavos": {
+            "type": "number",
+            "enum": [
+              100000,
+              50000,
+              20000,
+              10000,
+              5000,
+              2000,
+              1000,
+              500,
+              200,
+              100,
+              50
+            ]
+          },
+          "cantidad": {
+            "type": "number",
+            "minimum": -99999,
+            "maximum": 99999
+          }
+        },
+        "required": [
+          "denominacionCentavos",
+          "cantidad"
+        ]
+      },
+      "PiezasDto": {
+        "type": "object",
+        "properties": {
+          "denominacionCentavos": {
+            "type": "number",
+            "enum": [
+              100000,
+              50000,
+              20000,
+              10000,
+              5000,
+              2000,
+              1000,
+              500,
+              200,
+              100,
+              50
+            ]
+          },
+          "cantidad": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 99999
+          }
+        },
+        "required": [
+          "denominacionCentavos",
+          "cantidad"
+        ]
+      },
       "CierreDto": {
         "type": "object",
         "properties": {
+          "ajusteSaldoCentavos": {
+            "type": "number",
+            "nullable": true,
+            "description": "0 si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste."
+          },
+          "ajuste": {
+            "nullable": true,
+            "description": "Nulo si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AjusteAplicadoDto"
+              }
+            ]
+          },
+          "ajusteDesglose": {
+            "nullable": true,
+            "description": "Con signo; nulo si no hay ajuste o el cierre no tiene desglose. Siempre nulo para el cajero, aunque el cierre tenga ajuste.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -15376,9 +15486,6 @@
           "saldoCalculadoCentavos": {
             "type": "number"
           },
-          "ajusteSaldoCentavos": {
-            "type": "number"
-          },
           "saldoAContinuarCentavos": {
             "type": "number"
           },
@@ -15392,29 +15499,50 @@
           "cerradoEn": {
             "type": "string"
           },
-          "ajuste": {
+          "contadoDesglose": {
             "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AjusteAplicadoDto"
-              }
-            ]
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroDesglose": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroRecibe": {
+            "type": "string",
+            "nullable": true
+          },
+          "saldoDesglose": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
           }
         },
         "required": [
+          "ajusteSaldoCentavos",
+          "ajuste",
+          "ajusteDesglose",
           "id",
           "fecha",
           "contadoCentavos",
           "diferenciaCentavos",
           "retiroBancoCentavos",
           "saldoCalculadoCentavos",
-          "ajusteSaldoCentavos",
           "saldoAContinuarCentavos",
           "observaciones",
           "cerradoPor",
           "cerradoEn",
-          "ajuste"
+          "contadoDesglose",
+          "retiroDesglose",
+          "retiroRecibe",
+          "saldoDesglose"
         ]
       },
       "MovimientoPosteriorDto": {
@@ -15469,28 +15597,41 @@
         "type": "object",
         "properties": {
           "solicitudId": {
-            "type": "string"
+            "type": "string",
+            "description": "No viene para el cajero."
           },
           "cierreId": {
-            "type": "string"
+            "type": "string",
+            "description": "No viene para el cajero."
           },
           "cierreFecha": {
-            "type": "string"
+            "type": "string",
+            "description": "El cierre cuyo ajuste espera autorización (AAAA-MM-DD). Es lo único de esta sección que recibe el cajero."
           },
           "ajusteCentavos": {
-            "type": "number"
+            "type": "number",
+            "description": "El ajuste acumulado que quedaría al autorizarlo. No viene para el cajero."
+          },
+          "ajusteDesglose": {
+            "description": "El ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
           }
         },
         "required": [
-          "solicitudId",
-          "cierreId",
-          "cierreFecha",
-          "ajusteCentavos"
+          "cierreFecha"
         ]
       },
       "CierreDiaDto": {
         "type": "object",
         "properties": {
+          "efectivoPosteriorCentavos": {
+            "type": "number",
+            "nullable": true,
+            "description": "Neto de efectivo (cobros − gastos − devoluciones) de los días posteriores al que se cierra, hasta hoy. Negativo si salió más de lo que entró; 0 si es hoy. Nulo si el día no se puede cerrar y siempre para el cajero."
+          },
           "fecha": {
             "type": "string"
           },
@@ -15529,7 +15670,7 @@
           "reembolsos": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ReembolsoDelDiaDto"
+              "$ref": "#/components/schemas/ReembolsoDelCorteDto"
             }
           },
           "esperadoCentavos": {
@@ -15604,6 +15745,7 @@
           }
         },
         "required": [
+          "efectivoPosteriorCentavos",
           "fecha",
           "hoy",
           "estado",
@@ -15651,6 +15793,22 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "contadoDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroRecibe": {
+            "type": "string",
+            "maxLength": 80
+          },
           "observaciones": {
             "type": "string",
             "maxLength": 300
@@ -15675,6 +15833,12 @@
             "type": "number",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "ajusteDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
           },
           "motivo": {
             "type": "string",
@@ -15878,6 +16042,46 @@
           "ytd"
         ]
       },
+      "DesgloseEnCajaDto": {
+        "type": "object",
+        "properties": {
+          "contado": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiro": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "retiroRecibe": {
+            "type": "string",
+            "nullable": true
+          },
+          "ajuste": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "saldo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          }
+        },
+        "required": [
+          "contado",
+          "retiro",
+          "retiroRecibe",
+          "ajuste",
+          "saldo"
+        ]
+      },
       "EfectivoEnCajaDto": {
         "type": "object",
         "properties": {
@@ -15925,6 +16129,9 @@
           },
           "efectoPosteriorCentavos": {
             "type": "number"
+          },
+          "desglose": {
+            "$ref": "#/components/schemas/DesgloseEnCajaDto"
           }
         },
         "required": [
@@ -16207,6 +16414,71 @@
         "required": [
           "items",
           "totalCentavos"
+        ]
+      },
+      "ReembolsoDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "anulacion",
+              "sobrante",
+              "suspension"
+            ]
+          },
+          "en": {
+            "type": "string"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "titularNombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "ticketFolios": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "ticketFecha": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "en",
+          "hora",
+          "concepto",
+          "titularNombre",
+          "autorizoPor",
+          "metodo",
+          "montoCentavos",
+          "ticketFolios",
+          "ticketFecha"
         ]
       },
       "PeriodoMesesDto": {

@@ -3,6 +3,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { deltaPosterior, reembolsosDelResumen, reembolsosEnEfectivo, type ResumenCierre } from '../../core/cierre';
+import { filasDesglose, saldoDesglose } from '../../core/denominaciones';
 import { ultimoDiaDelMes, type Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
@@ -142,7 +143,7 @@ export class ReportesService {
   private async efectivoEnCaja(c: CierreCaja, privadaId: string, tz: string): Promise<EfectivoEnCajaDto> {
     const resumen = c.resumen as unknown as ResumenCierre;
     // Spec 019 (review PR #72, N1): los reembolsos en efectivo del snapshot (v2; la v1 no tiene), para que el bloque cuadre:
-    // saldo inicial + efectivo − gastos − reembolsos − retiro = saldo calculado.
+    // saldo inicial + efectivo − gastos − reembolsos (+ diferencia, si se contó por denominación: spec 053) − retiro = saldo calculado.
     const reembolsosEfectivo = reembolsosEnEfectivo(reembolsosDelResumen(resumen));
     const snapshot = { ticketIds: resumen.tickets.map((t) => t.id), gastoIds: resumen.gastos.map((g) => g.id), cerradoEn: c.cerradoEn };
     const delta = deltaPosterior(c.saldoCalculadoCentavos, await movimientosPosteriores(this.m, privadaId, tz, c.fecha, snapshot));
@@ -163,6 +164,14 @@ export class ReportesService {
       diferenciaCentavos: c.diferenciaCentavos,
       movimientosPosteriores: delta.movimientos.length,
       efectoPosteriorCentavos: delta.efectoCentavos,
+      ...(c.contadoDesglose
+        ? {
+            desglose: {
+              contado: filasDesglose(c.contadoDesglose), retiro: filasDesglose(c.retiroDesglose ?? {}), retiroRecibe: c.retiroRecibe,
+              ajuste: filasDesglose(c.ajusteDesglose ?? {}), saldo: filasDesglose(saldoDesglose(c.contadoDesglose, c.retiroDesglose, c.ajusteDesglose)),
+            },
+          }
+        : {}),
     };
   }
 }

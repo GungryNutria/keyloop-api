@@ -1,5 +1,5 @@
 import { IsISO8601, IsOptional, Matches } from 'class-validator';
-import { AnuladosSinAutorizacionDto, DineroRetenidoDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
+import { AnuladosSinAutorizacionDto, DineroRetenidoDto, PiezasAjusteDto, PiezasDto, ReembolsoDelDiaDto } from '../cierres/cierres.dto';
 import { PersonaDto } from '../solicitudes/solicitudes.dto';
 
 /**
@@ -104,6 +104,19 @@ export class FormaDePagoDto {
   ytd!: FormaDePagoPeriodoDto;
 }
 
+/** Spec 053: el corte por billetes y monedas, de mayor a menor denominación. */
+export class DesgloseEnCajaDto {
+  contado!: PiezasDto[];
+  /** Vacío si no hubo retiro. */
+  retiro!: PiezasDto[];
+  /** Quien recibió el retiro para corte; nulo si no hubo. */
+  retiroRecibe!: string | null;
+  /** Con signo; vacío si no hay ajuste. */
+  ajuste!: PiezasAjusteDto[];
+  /** Contado − retiro + ajuste: suma `saldoAContinuarCentavos`. */
+  saldo!: PiezasDto[];
+}
+
 /** Del snapshot del cierre (D-8): es lo único del reporte que no se recalcula en vivo; los movimientos posteriores sí. */
 export class EfectivoEnCajaDto {
   cerradoPor!: PersonaDto;
@@ -116,11 +129,11 @@ export class EfectivoEnCajaDto {
   gastosEfectivoCentavos!: number;
   /**
    * Spec 019: reembolsos en efectivo del día (salen de la caja), del cierre; solo aparece si los hubo. Saldo inicial + efectivo −
-   * gastos − reembolsos − retiro = saldo calculado.
+   * gastos − reembolsos − retiro = saldo calculado (con `desglose`, más la diferencia).
    */
   reembolsosEfectivoCentavos?: number;
   retiroBancoCentavos!: number;
-  /** Esperado − retiro (D-1 de la 011). */
+  /** Esperado − retiro (D-1 de la 011); con `desglose`, contado − retiro (spec 053). */
   saldoCalculadoCentavos!: number;
   /** 0 si el cierre no tiene ajuste. */
   ajusteSaldoCentavos!: number;
@@ -133,6 +146,8 @@ export class EfectivoEnCajaDto {
   movimientosPosteriores!: number;
   /** Efecto de esos movimientos en la caja, con signo. */
   efectoPosteriorCentavos!: number;
+  /** Spec 053: solo si el corte se contó por billetes y monedas; sin él, el corte se muestra «sin desglose». */
+  desglose?: DesgloseEnCajaDto;
 }
 
 /**

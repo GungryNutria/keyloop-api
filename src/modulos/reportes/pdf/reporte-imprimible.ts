@@ -304,7 +304,9 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
             { etiqueta: '+ Efectivo cobrado', valor: dinero(caja.efectivoCobradoCentavos) },
             { etiqueta: '– Gastos en efectivo', valor: dinero(caja.gastosEfectivoCentavos) },
             ...(caja.reembolsosEfectivoCentavos ? [{ etiqueta: '– Devoluciones en efectivo', valor: dinero(caja.reembolsosEfectivoCentavos) }] : []),
-            { etiqueta: '– Retiro al banco', valor: dinero(caja.retiroBancoCentavos) },
+            // Spec 053: con desglose el saldo sale de lo contado; sin este renglón la suma no llegaría al saldo a continuar.
+            ...(caja.desglose && caja.diferenciaCentavos !== 0 ? [{ etiqueta: caja.diferenciaCentavos < 0 ? '– Faltante' : '+ Sobrante', valor: dinero(Math.abs(caja.diferenciaCentavos)) }] : []),
+            { etiqueta: '– Retiro para corte', valor: dinero(caja.retiroBancoCentavos) },
             ...(caja.ajusteSaldoCentavos !== 0 ? [{ etiqueta: '± Ajuste de saldo', valor: dineroConSigno(caja.ajusteSaldoCentavos) }] : []),
             { etiqueta: 'Saldo a continuar', valor: dinero(caja.saldoAContinuarCentavos), total: true },
             { etiqueta: 'Contado · diferencia', valor: `${dinero(caja.contadoCentavos)} · ${diferencia}` },

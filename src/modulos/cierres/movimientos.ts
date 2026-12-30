@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 import type { DiaSinCerrar, GastoDelCierre, MovimientoPosteriorEntrada, ReembolsoDelCierre, TicketDelCierre } from '../../core/cierre';
 import type { Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
-import type { AnuladosSinAutorizacionDto, CierreDiaDto, SumaSinAutorizacionDto, TotalUsuarioSinAutorizacionDto } from './cierres.dto';
+import type { AnuladosSinAutorizacionDto, CierreDiaDto, ReembolsoDelDiaDto, SumaSinAutorizacionDto, TotalUsuarioSinAutorizacionDto } from './cierres.dto';
 import { CUENTA, ENTRO } from './dinero-ticket';
 import { PLAZO_SUSTITUCION_HORAS } from '../../core/saldo-anulacion';
 
@@ -319,7 +319,7 @@ export async function movimientosPosteriores(
 }
 
 /** Los reembolsos del día como los muestran el corte y el reporte 012. */
-export function reembolsosDto(xs: readonly ReembolsoDelDia[]): CierreDiaDto['reembolsos'] {
+export function reembolsosDto(xs: readonly ReembolsoDelDia[]): ReembolsoDelDiaDto[] {
   return xs.map((x) => ({
     id: x.id, tipo: x.tipo, en: x.en, hora: x.hora, concepto: x.concepto, titularNombre: x.titularNombre, autorizoPor: x.autorizoPor, metodo: x.metodo, montoCentavos: x.montoCentavos, ticketFolios: x.ticketFolios, ticketFecha: x.ticketFecha,
   }));

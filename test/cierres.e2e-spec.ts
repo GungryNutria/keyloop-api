@@ -70,8 +70,8 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     await e.cerrar();
   });
 
-  it('AC-4: el cajero recibe 403 al consultar, cerrar y ajustar (Q4)', async () => {
-    expect((await dia('caja.norte', '2026-11-02')).status).toBe(403);
+  it('AC-4: el cajero recibe 403 en un día que no es hoy (spec 053, D9) y al ajustar', async () => {
+    expect((await dia('caja.norte', '2026-11-02')).body.codigo).toBe('SOLO_DIA_DE_HOY');
     expect((await cerrar('caja.norte', { fecha: '2026-11-02', esperadoCentavos: 0, contadoCentavos: 0, retiroBancoCentavos: 0 })).status).toBe(403);
     expect((await ajustar('caja.norte', '00000000-0000-4000-8000-000000000001', { ajusteCentavos: 1, motivo: 'x' })).status).toBe(403);
   });

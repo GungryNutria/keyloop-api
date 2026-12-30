@@ -1,3 +1,4 @@
+import { DENOMINACIONES, mismoDesglose, piezasDe, saldoDesglose, sumaDesglose, type Desglose } from './denominaciones';
 import type { Centavos } from './dinero';
 import { ErrorNegocio } from './errores';
 import { esFecha, type Fecha } from './meses';
@@ -21,8 +22,30 @@ export interface EntradaCierre {
   retiroBanco: Centavos;
   /** Ajuste de saldo (D-6); 0 al cerrar. */
   ajusteSaldo?: Centavos;
-  /** Obligatorias si la diferencia ≠ 0 (Q5). */
+  /** Obligatorias si la diferencia ≠ 0 (Q5); con desglose, desde 50 centavos (spec 053, D8). */
   observaciones?: string | null;
+  /** Spec 053: lo contado por billetes y monedas. Sin él, el cierre conserva la fórmula anterior (esperado − retiro). */
+  contadoDesglose?: Desglose | null;
+  /** Spec 053: obligatorios si hay retiro en un cierre con desglose; sin `contadoDesglose` no se aceptan. */
+  retiroDesglose?: Desglose | null;
+  retiroRecibe?: string | null;
+}
+
+/**
+ * Spec 053 (D8): la moneda más chica es de 50¢, así que una diferencia menor no se puede contar: en un cierre con desglose se guarda y se
+ * muestra, pero no pide observaciones. También en `cierres_caja_observaciones_ck`.
+ */
+const DIFERENCIA_CON_OBSERVACIONES: Centavos = 50;
+
+/** Spec 053: el corte por billetes y monedas. */
+export interface DesgloseCierre {
+  contado: Desglose;
+  /** Nulo si no hubo retiro. */
+  retiro: Desglose | null;
+  /** Quien recibió el retiro para corte; nulo si no hubo. */
+  retiroRecibe: string | null;
+  /** Nulo si no hay ajuste. */
+  ajuste: Desglose | null;
 }
 
 export interface CifrasCierre {
@@ -39,6 +62,8 @@ export interface CifrasCierre {
   ajusteSaldo: Centavos;
   saldoAContinuar: Centavos;
   observaciones: string | null;
+  /** Spec 053: solo aparece si se contó por denominación (así un cierre sin desglose guarda las cifras de siempre). Decide la base del saldo. */
+  desglose?: DesgloseCierre;
 }
 
 /** Un reembolso del día con su método (spec 019): solo el efectivo sale de la caja; la transferencia solo se lista. */
@@ -72,7 +97,9 @@ export function esperadoDelDia(e: {
 
 /**
  * Fórmulas del Excel (CIERRES CAJA): esperado = saldo inicial + efectivo − gastos (− reembolsos en efectivo, spec 019); diferencia = contado − esperado;
- * saldo calculado = esperado − retiro (D-1, F11 = B9−B11, reemplaza contado − retiro de R-2); saldo a continuar = saldo calculado + ajuste.
+ * saldo a continuar = saldo calculado + ajuste. El saldo calculado depende de cómo se contó:
+ * - con desglose (spec 053, D5): contado − retiro; el día siguiente arranca con lo que de verdad quedó y la diferencia se registra una vez;
+ * - sin desglose (cierres anteriores, spec 011 D-1, F11 = B9−B11): esperado − retiro.
  */
 export function calcularCierre(e: EntradaCierre): CifrasCierre {
   derivadoEntero('saldoInicial', e.saldoInicial);
@@ -84,8 +111,9 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
   noNegativo('retiroBanco', e.retiroBanco);
   const ajusteSaldo = e.ajusteSaldo ?? 0;
   entero('ajusteSaldo', ajusteSaldo);
+  const desglose = desgloseDelCierre(e);
   if (e.retiroBanco > e.contado) {
-    throw new ErrorNegocio('RETIRO_MAYOR_QUE_CONTADO', 'El retiro al banco no puede ser mayor que el efectivo contado.', {
+    throw new ErrorNegocio('RETIRO_MAYOR_QUE_CONTADO', 'El retiro para corte no puede ser mayor que el efectivo contado.', {
       retiroBanco: e.retiroBanco,
       contado: e.contado,
     });
@@ -93,9 +121,10 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
 
   const esperado = formulaEsperado(e.saldoInicial, e.efectivoCobrado, e.gastosEfectivo, reembolsosEfectivo);
   const diferencia = e.contado - esperado;
-  const saldoCalculado = esperado - e.retiroBanco;
+  const saldoCalculado = (desglose ? e.contado : esperado) - e.retiroBanco;
   const observaciones = textoONulo(e.observaciones);
-  if (diferencia !== 0 && observaciones === null) {
+  const exigeObservaciones = desglose ? Math.abs(diferencia) >= DIFERENCIA_CON_OBSERVACIONES : diferencia !== 0;
+  if (exigeObservaciones && observaciones === null) {
     throw new ErrorNegocio('OBSERVACIONES_REQUERIDAS', 'Escribe observaciones: el efectivo contado no coincide con el esperado.', { diferencia });
   }
   return {
@@ -111,18 +140,80 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
     ajusteSaldo,
     saldoAContinuar: saldoCalculado + ajusteSaldo,
     observaciones,
+    ...(desglose ? { desglose } : {}),
   };
+}
+
+/** Valida el desglose capturado al cerrar (spec 053, R-1, R-2); nulo si el cierre va sin desglose. */
+function desgloseDelCierre(e: EntradaCierre): DesgloseCierre | null {
+  const recibe = textoONulo(e.retiroRecibe);
+  if (!e.contadoDesglose) {
+    if (e.retiroDesglose || recibe !== null) throw desgloseRequerido('contadoDesglose', 'Cuenta la caja por billetes y monedas antes de registrar el retiro.');
+    return null;
+  }
+  cuadra('contadoDesglose', e.contadoDesglose, e.contado);
+  if (e.retiroBanco === 0) {
+    if (e.retiroDesglose) cuadra('retiroDesglose', e.retiroDesglose, 0);
+    if (recibe !== null) throw new ErrorNegocio('RETIRO_SIN_MONTO', 'Escribiste quién recibe el retiro, pero el retiro es de $0.');
+    return { contado: e.contadoDesglose, retiro: null, retiroRecibe: null, ajuste: null };
+  }
+  if (!e.retiroDesglose) throw desgloseRequerido('retiroDesglose', 'Captura el retiro para corte por billetes y monedas.');
+  cuadra('retiroDesglose', e.retiroDesglose, e.retiroBanco);
+  const contado = e.contadoDesglose;
+  const retiro = e.retiroDesglose;
+  const denominaciones = DENOMINACIONES.filter((d) => piezasDe(retiro, d) > piezasDe(contado, d))
+    .map((d) => ({ denominacionCentavos: d, contadas: piezasDe(contado, d), retiradas: piezasDe(retiro, d) }));
+  if (denominaciones.length > 0) {
+    throw new ErrorNegocio('RETIRO_MAYOR_QUE_CONTADO', 'El retiro para corte lleva más billetes o monedas de los que contaste.', {
+      retiroBanco: e.retiroBanco, contado: e.contado, denominaciones,
+    });
+  }
+  if (recibe === null) throw new ErrorNegocio('RETIRO_SIN_RECIBE', 'Escribe el nombre de quien recibe el retiro para corte.');
+  return { contado, retiro, retiroRecibe: recibe, ajuste: null };
+}
+
+const desgloseRequerido = (campo: string, mensaje: string): ErrorNegocio => new ErrorNegocio('DESGLOSE_REQUERIDO', mensaje, { campo });
+
+/** R-1: el total lo calcula la API; uno distinto se rechaza. */
+function cuadra(campo: string, d: Desglose, declarado: Centavos): void {
+  const suma = sumaDesglose(d);
+  if (suma !== declarado) {
+    throw new ErrorNegocio('DESGLOSE_NO_COINCIDE', 'La suma de billetes y monedas no coincide con el total.', { campo, desgloseCentavos: suma, declaradoCentavos: declarado });
+  }
 }
 
 /**
  * Ajuste de saldo (D-6): fija el ajuste acumulado del cierre y recalcula el saldo a continuar; exige motivo y lo devuelve recortado
- * (D-13), para que quien lo guarde no repita la limpieza.
+ * (D-13), para que quien lo guarde no repita la limpieza. Spec 053 (R-3): en un cierre con desglose el ajuste va por denominación (suma o
+ * resta) y ninguna queda en negativo; en uno sin desglose va solo en pesos, como antes.
  */
-export function ajustarSaldo(cifras: CifrasCierre, ajusteSaldo: Centavos, motivo: string | null | undefined): { cifras: CifrasCierre; motivo: string } {
+export function ajustarSaldo(
+  cifras: CifrasCierre, ajusteSaldo: Centavos, motivo: string | null | undefined, ajusteDesglose: Desglose | null = null,
+): { cifras: CifrasCierre; motivo: string } {
   entero('ajusteSaldo', ajusteSaldo);
   const limpio = textoONulo(motivo);
   if (limpio === null) throw new ErrorNegocio('MOTIVO_REQUERIDO', 'Escribe el motivo del ajuste de saldo.');
-  return { cifras: { ...cifras, ajusteSaldo, saldoAContinuar: cifras.saldoCalculado + ajusteSaldo }, motivo: limpio };
+  const desglose = desgloseAjustado(cifras.desglose, ajusteSaldo, ajusteDesglose);
+  return { cifras: { ...cifras, ajusteSaldo, saldoAContinuar: cifras.saldoCalculado + ajusteSaldo, ...(desglose ? { desglose } : {}) }, motivo: limpio };
+}
+
+function desgloseAjustado(actual: DesgloseCierre | undefined, ajusteSaldo: Centavos, ajuste: Desglose | null): DesgloseCierre | null {
+  if (!actual) {
+    if (ajuste) throw new ErrorNegocio('DESGLOSE_NO_APLICA', 'Este corte se cerró sin contar billetes y monedas: el ajuste va solo en pesos.', { campo: 'ajusteDesglose' });
+    return null;
+  }
+  if (!ajuste) throw desgloseRequerido('ajusteDesglose', 'Captura el ajuste por billetes y monedas.');
+  cuadra('ajusteDesglose', ajuste, ajusteSaldo);
+  const saldo = saldoDesglose(actual.contado, actual.retiro, null);
+  const denominaciones = DENOMINACIONES.filter((d) => piezasDe(saldo, d) + piezasDe(ajuste, d) < 0)
+    .map((d) => ({ denominacionCentavos: d, enCaja: piezasDe(saldo, d), ajuste: piezasDe(ajuste, d) }));
+  if (denominaciones.length > 0) throw new ErrorNegocio('AJUSTE_MAYOR_QUE_SALDO', 'El ajuste quita más billetes o monedas de los que quedaron en la caja.', { denominaciones });
+  return { ...actual, ajuste: Object.keys(ajuste).length > 0 ? ajuste : null };
+}
+
+/** ¿El ajuste nuevo deja el cierre igual? Con desglose también cuentan las piezas: el mismo total en otros billetes sí es un cambio. */
+export function mismoAjuste(antes: CifrasCierre, despues: CifrasCierre): boolean {
+  return antes.ajusteSaldo === despues.ajusteSaldo && mismoDesglose(antes.desglose?.ajuste ?? {}, despues.desglose?.ajuste ?? {});
 }
 
 /** D-3: el día a cerrar no es futuro, no está cerrado y va después del último cierre. */
