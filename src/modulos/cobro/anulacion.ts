@@ -10,6 +10,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { DevolucionTicket, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { PagosDb } from '../../db/pagos';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { exigirEfectivoEnCaja } from '../cierres/efectivo';
 import { exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import type { RegresoCasaDto, RegresoDto, RegresosAnulacionDto } from '../solicitudes/solicitudes.dto';
 import { bloquearCasa, espejarCasa, modalidadBloqueada, modalidadCobro, tagsCubiertos } from '../unidades/casa';
@@ -418,6 +419,7 @@ export class AnulacionTickets {
     });
     if (devolucion?.metodo) {
       await exigirCajaAbierta(this.m, this.privadaId, 'no se puede registrar la devolución');
+      if (devolucion.metodo === 'efectivo') await exigirEfectivoEnCaja(this.m, this.privadaId, { montoCentavos: devolucion.montoCentavos, rol: s.rol, tipo: 'devolucion' });
       await this.m.insert(DevolucionTicket, {
         empresaId: ticket.empresaId, privadaId: this.privadaId, creadoPor: s.usuarioId, ticketId: ticket.id, tipo: 'anulacion', solicitudId: sol.solicitudId,
         montoCentavos: devolucion.montoCentavos, metodo: devolucion.metodo, solicitadoPor: sol.solicitadaPor, autorizoPor: sol.autorizoPor as string,

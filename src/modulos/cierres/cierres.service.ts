@@ -19,6 +19,7 @@ import { registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/a
 import { aplicarAjuste, cifrasDe, exigirEfectivoDelAjuste } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto, CorreccionDto, GuardarCorreccionDto, VistaCorreccionDto } from './cierres.dto';
 import { calcularCorreccion, cierreAnterior, correccionesDe, corregibleDe, guardarCorreccion, originalDe, saldoDe, saldoInicialCorregidoDe, siguienteCierre, vistaCorreccion } from './correccion';
+import { exigirCierreSinNegativo } from './efectivo';
 import {
   anuladosSinAutorizacionDelDia, dineroRetenidoDelDia, gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netoEntre, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsConSaldo, ticketsDelDia,
 } from './movimientos';
@@ -256,6 +257,7 @@ export class CierresService {
       contadoDesglose: d.contadoDesglose ? desgloseDe('contadoDesglose', d.contadoDesglose) : null,
       retiroDesglose: d.retiroDesglose ? desgloseDe('retiroDesglose', d.retiroDesglose) : null, retiroRecibe: d.retiroRecibe,
     });
+    await exigirCierreSinNegativo(this.m, this.privadaId, { fecha: d.fecha, saldoAContinuarCentavos: cifras.saldoAContinuar }, { tz, hoy }); // SCRUM-79
     const resumen = construirResumen({
       fecha: d.fecha, saldoInicial, cifras, tickets, gastos,
       reembolsos: reembolsos.map((x) => ({ id: x.id, metodo: x.metodo, montoCentavos: x.montoCentavos, concepto: x.concepto, ticketIds: x.ticketIds })),

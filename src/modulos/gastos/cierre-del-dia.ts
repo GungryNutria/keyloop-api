@@ -23,6 +23,16 @@ export async function candadoCierreExclusivo(m: EntityManager, privadaId: string
   await m.query(`SELECT pg_advisory_xact_lock(${LLAVE_CANDADO_CIERRE})`, [privadaId]);
 }
 
+/**
+ * Candado EXCLUSIVO de las salidas de efectivo (SCRUM-79): lo toman solo el gasto, la devolución, el sobrante y el reembolso en efectivo, para que dos a la
+ * vez no se gasten el mismo dinero (`cierres/efectivo.ts`). Va siempre después de `cierre:` compartido y antes de cualquier bloqueo de fila. Un cobro sin
+ * devolución no lo toma: solo aumenta lo que hay y no debe esperar. Cerrar, ajustar y corregir tampoco: `cierre:` exclusivo ya los separa de todos.
+ * Quien espera aquí pudo buscar su `Idempotency-Key` antes de que la petición original terminara: después de tomarlo se busca otra vez.
+ */
+export async function candadoSalidaEfectivo(m: EntityManager, privadaId: string): Promise<void> {
+  await m.query("SELECT pg_advisory_xact_lock(hashtext('efectivo:' || $1::text))", [privadaId]);
+}
+
 /** ¿El día local `dia` (AAAA-MM-DD) de la privada ya está cerrado (spec 011)? Se llama con el candado compartido tomado. */
 export async function diaCerrado(m: EntityManager, privadaId: string, dia: string): Promise<boolean> {
   const [fila]: { x: boolean }[] = await m.query('SELECT EXISTS (SELECT 1 FROM cierres_caja WHERE privada_id = $1 AND fecha = $2::date) AS x', [privadaId, dia]);
