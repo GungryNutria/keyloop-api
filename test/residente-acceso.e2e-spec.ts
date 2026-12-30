@@ -272,10 +272,8 @@ describe('residente: acceso (spec 002, T-3)', () => {
     expect((await api(undefined, '198.51.104.5').post(`${R}/acceso/contrasena`, { ...cuerpo, contrasena: 'corta' })).status).toBe(400);
   });
 
-  it('Q-R13: la sesión nunca caduca por inactividad; salir la cierra y nunca falla', async () => {
+  it('salir cierra la sesión y nunca falla (el vencimiento se prueba en residente-sesion-web)', async () => {
     const token = (await api().post(`${R}/sesion`, { celular: MARIA, contrasena: CONTRASENA_F1R })).body.token as string;
-    expect((await api(token).get(`${R}/yo`)).status).toBe(200);
-    await e.admin.query("UPDATE sesiones_residente SET ultima_actividad = now() - interval '2 years', creada_en = now() - interval '2 years'");
     expect((await api(token).get(`${R}/yo`)).status).toBe(200);
     expect((await api(token).delete(`${R}/sesion`)).status).toBe(204);
     const despues = await api(token).get(`${R}/yo`);
