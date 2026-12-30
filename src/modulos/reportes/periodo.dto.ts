@@ -38,6 +38,8 @@ export class FilaPeriodoDto {
   tickets!: number;
   /** Días de la fila con su corte cerrado: 0 o 1 en Mes. */
   cortes!: number;
+  /** Días de la fila sin cerrar (la regla de `CortesPeriodoDto.diasSinCerrar`): 0 o 1 en Mes. Su suma es la del periodo. */
+  diasSinCerrar!: number;
 }
 
 /**
@@ -47,8 +49,9 @@ export class FilaPeriodoDto {
 export class CortesPeriodoDto {
   diasCerrados!: number;
   /**
-   * Días anteriores a hoy sin corte y con movimiento de efectivo en la caja (cobros, gastos o devoluciones en efectivo). Hoy no cuenta: está en
-   * curso. Uno anterior al último cierre ya no se puede cerrar.
+   * Días anteriores a hoy y posteriores al primer cierre de la privada, sin corte y con movimiento de efectivo en la caja (cobros, gastos o
+   * devoluciones en efectivo): los mismos que arrastra el corte. 0 si la privada nunca ha cerrado. Hoy no cuenta: está en curso. Uno anterior al
+   * último cierre ya no se puede cerrar.
    */
   diasSinCerrar!: number;
   /** Retiros para corte. */

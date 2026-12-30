@@ -267,6 +267,12 @@ export async function cortesPorDia(m: EntityManager, privadaId: string, desde: F
   }));
 }
 
+/** El día del primer cierre de la privada (spec 054); nulo si nunca ha cerrado. Antes de él no hay días sin cerrar: el corte no arrastra nada. */
+export async function primerCorte(m: EntityManager, privadaId: string): Promise<Fecha | null> {
+  const [fila]: { fecha: string | null }[] = await m.query('SELECT min(fecha)::text AS fecha FROM cierres_caja WHERE privada_id = $1', [privadaId]);
+  return fila.fecha;
+}
+
 export interface MovimientoPosteriorFila extends MovimientoPosteriorEntrada {
   /** Hora local del movimiento en la zona de la privada (HH:mm). */
   hora: string;
