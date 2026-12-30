@@ -289,8 +289,8 @@ export class CierresService {
     await candadoCierreExclusivo(this.m, this.privadaId);
     const cierre = await this.m.findOneBy(CierreCaja, { id, privadaId: this.privadaId });
     if (!cierre) throw NO_ENCONTRADO();
-    // Spec 057: una pestaña de antes de las correcciones calcularía otro total (el ajuste no cuenta la corrección).
-    if (d.versionVista !== cierre.version && (await this.corregido(cierre))) throw CIFRAS_CAMBIARON();
+    // SCRUM-91: el ajuste es acumulado; calculado sobre un corte que ya cambió, borraría lo que guardó otra persona. Sin versión, vio el corte recién cerrado.
+    if ((d.versionVista ?? 1) !== cierre.version) throw CIFRAS_CAMBIARON();
     // Valida motivo y monto antes de las reglas de estado: un ajuste sin motivo es 422 aunque haya otro pendiente.
     const antes = cifrasDe(cierre);
     const { cifras, motivo } = ajustarSaldo(antes, d.ajusteCentavos, d.motivo, d.ajusteDesglose ? desgloseDe('ajusteDesglose', d.ajusteDesglose, true) : null);
@@ -343,10 +343,6 @@ export class CierresService {
   }
 
   // --- corregir (spec 057) ---
-
-  private corregido(c: CierreCaja): Promise<boolean> {
-    return this.m.existsBy(CierreCorreccion, { privadaId: this.privadaId, cierreId: c.id });
-  }
 
   /** El corte que se corrige y el que recibe el cambio. */
   private async paraCorregir(id: string): Promise<{ cierre: CierreCaja; siguiente: CierreCaja | null }> {

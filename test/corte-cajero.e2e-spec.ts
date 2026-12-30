@@ -118,7 +118,7 @@ describe('corte del cajero (spec 053, AC-5)', () => {
 
     // Con el día abierto y el último cierre por autorizar, sabe por qué no puede cerrar y nada más.
     await sinCongelar(x.db, () => x.db.query('UPDATE cierres_caja SET fecha = fecha - 1 WHERE id = $1', [id]));
-    await x.e.api('super.norte').post(`${V}/cierres/${id}/ajuste`, { ...ajuste, ajusteCentavos: 10_000, ajusteDesglose: [p(50, 2)] });
+    await x.e.api('super.norte').post(`${V}/cierres/${id}/ajuste`, { ...ajuste, ajusteCentavos: 10_000, ajusteDesglose: [p(50, 2)], versionVista: 2 });
     expect(await suyo()).toMatchObject({ estado: 'abierto', cierre: null });
     expect((await suyo()).ajustePendiente).toEqual({ cierreFecha: masDias(x.hoy, -1) });
   });

@@ -81,8 +81,9 @@ export class AjusteCierreDto {
   /** Obligatorio (si falta o va vacío, 422 `MOTIVO_REQUERIDO`), hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
   /**
-   * Spec 057: el `cierre.version` que se vio. Si el cierre tiene correcciones, falta o es otro: 409 `CIFRAS_CAMBIARON`. El ajuste no cuenta la
-   * corrección: es lo que debe haber − (`saldoDesglose` sin el ajuste actual).
+   * El `cierre.version` que se vio. Si el cierre ya cambió (otro ajuste o una corrección), 409 `CIFRAS_CAMBIARON`: consúltalo otra vez y calcula
+   * de nuevo. Si falta, cuenta como 1, el cierre recién hecho. El ajuste no cuenta la corrección (spec 057): es lo que debe haber −
+   * (`saldoDesglose` sin el ajuste actual).
    */
   @IsOptional() @IsInt() @Min(1) versionVista?: number;
 }
