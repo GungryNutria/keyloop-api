@@ -58,6 +58,13 @@ export function tipoDeEntidad(entidad: string): TipoMovimiento | null {
   }
 }
 
+const CAMBIO_PORTAL: Record<string, string> = {
+  movida: 'Portal: entra con el número nuevo y su misma contraseña; sesiones cerradas',
+  separada: 'Portal: cuenta aparte para el número nuevo, con la misma contraseña',
+  ya_tenia: 'Portal: el número nuevo ya tenía cuenta; entra con la contraseña de esa cuenta',
+  retirada: 'Portal: se retiró el acceso con el número anterior',
+};
+
 export function frase(f: FilaBitacora, c: ContextoFrase): string {
   const antes = objeto(f.antes);
   const despues = objeto(f.despues);
@@ -76,6 +83,8 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     // Spec 031: sin código por WhatsApp, el residente crea su contraseña solo y la caja la restablece.
     case 'titular/activar_portal': return despues.sinCodigo ? 'Portal activado por el residente (sin código de verificación)' : 'Portal activado por el residente';
     case 'titular/restablecer_portal': return 'Portal restablecido en la caja: contraseña y sesiones borradas';
+    // SCRUM-84: qué pasó con la cuenta del portal al cambiar el celular, dar de baja o convertir.
+    case 'titular/cambiar_celular_portal': return CAMBIO_PORTAL[texto(despues.resultado)] ?? 'Portal: cambió el acceso';
     case 'titular/convertir': return `Cambio de tipo: ${tipo(antes.tipo)} → ${tipo(despues.tipo)}`;
     case 'vehiculo/crear': return `Vehículo agregado: ${[despues.marcaModelo, despues.placas].map(texto).filter(Boolean).join(' ') || 'sin datos'}`;
     case 'vehiculo/editar': return `Cambio de vehículo ${c.vehiculos.get(f.entidadId) ?? ''}`.trim();

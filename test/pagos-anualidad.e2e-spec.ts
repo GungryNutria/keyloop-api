@@ -247,14 +247,15 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
   describe('AC-A4 y AC-A5: la anualidad no se ofrece', () => {
     it('AC-A5: un titular que no es residente no llega al Pagar (el portal solo admite residentes: 401 SIN_TITULARES) y no hay cargo', async () => {
       // El 422 ANUALIDAD_NO_DISPONIBLE de un TAG sin anualidad (`conAnualidad`) queda como defensa; lo prueban las unitarias.
-      await p.e.admin.query("UPDATE titulares SET tipo = 'proveedor' WHERE id = $1", [maria()]);
+      // Sin disparadores: ida y vuelta por SQL dejaría la cuenta sin dueño y se eliminaría (SCRUM-84); la caja, al convertir, ya la retira.
+      await p.sinTrigger("UPDATE titulares SET tipo = 'proveedor' WHERE id = $1", [maria()]);
       try {
         const n = f.cargos.length;
         const v = await aPagar([t1()]);
         expect([v.status, v.body.codigo]).toEqual([401, 'SIN_TITULARES']);
         expect(f.cargos.length).toBe(n);
       } finally {
-        await p.e.admin.query("UPDATE titulares SET tipo = 'residente' WHERE id = $1", [maria()]);
+        await p.sinTrigger("UPDATE titulares SET tipo = 'residente' WHERE id = $1", [maria()]);
         await p.reentrar();
       }
       expect((await aPagar()).status).toBe(200);
