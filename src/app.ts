@@ -16,6 +16,11 @@ export function configurarApp(app: INestApplication): void {
     // Solo JSON: un formulario lo leería el lector general, con un tope mayor.
     sigue(req.is('application/json') === false ? new ErrorApi(415, 'FORMATO_NO_ADMITIDO', 'La solicitud debe ir en JSON.') : undefined);
   });
+  // Spec 051: lo capturado en un pre-registro, sus errores y su token no se guardan en caché.
+  app.use('/api/v1/pre-registros', (_req: Request, res: Response, sigue: NextFunction) => {
+    res.set('Cache-Control', 'no-store');
+    sigue();
+  });
   // Envuelto: si Nest ve un `jsonParser` ya puesto, no registra el suyo y las demás rutas se quedan sin cuerpo.
   const cuerpo = (limit: string) => {
     const leer = json({ limit });

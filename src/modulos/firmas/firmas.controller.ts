@@ -157,5 +157,5 @@ export class FirmasAltaController {
   }
 }
 
-@Module({ imports: [DocumentosModule, ConfiguracionModule, AltasEnEsperaModule], controllers: [FirmasController, FirmasAltaController, EnlacesFirmaController, EnlacesFirmaAltaController, FirmaCelularController], providers: [FirmasService, TitularFirma, EnlacesFirmaService], exports: [FirmasService] })
+@Module({ imports: [DocumentosModule, ConfiguracionModule, AltasEnEsperaModule], controllers: [FirmasController, FirmasAltaController, EnlacesFirmaController, EnlacesFirmaAltaController, FirmaCelularController], providers: [FirmasService, TitularFirma, EnlacesFirmaService], exports: [FirmasService, EnlacesFirmaService] })
 export class FirmasModule {}

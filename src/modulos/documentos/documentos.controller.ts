@@ -11,6 +11,7 @@ import { TEXTOS_FIRMA, textosFirma } from '../firmas/textos.provider';
 import { BorradoDocumentos } from './borrado.job';
 import { DocumentosTitularDto, EliminarDocumentoDto, EstadoBorradoDto, SubirDocumentoDto } from './documentos.dto';
 import { DocumentosService } from './documentos.service';
+import { entregarArchivo } from './entrega';
 import { GuardadoDocumentos } from './guardado';
 import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos, TitularRecibe } from './recepcion';
 
@@ -81,11 +82,7 @@ export class DocumentosController {
   @SinTransaccion()
   @ApiProduces('application/pdf')
   async archivo(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
-    const { flujo, bytes } = await this.documentos.abrir(s, id);
-    // Si quien lo pidió se va, se deja de leer del almacén.
-    res.on('close', () => flujo.destroy());
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Length': String(bytes), 'Content-Disposition': 'inline; filename="documento.pdf"', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
-    return new StreamableFile(flujo);
+    return entregarArchivo(res, await this.documentos.abrir(s, id));
   }
 
   /** Solo el administrador, con motivo. Lo firmado no se elimina: 409 `DOCUMENTO_FIRMADO`. */

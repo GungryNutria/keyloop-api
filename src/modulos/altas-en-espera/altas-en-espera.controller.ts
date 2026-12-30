@@ -30,6 +30,8 @@ export class AltaRecibe implements NestInterceptor {
  * `PUT`, sube cada documento y lo manda en `documentosAlta` al dar de alta (`POST /titulares` o `alta.titular` de `POST /tickets`). Lo que no se
  * termine se borra a las 24 horas. Errores comunes: 404 `NO_ENCONTRADO`; 409 `ALTA_YA_REGISTRADA` (`detalles.titularId`); 410 `ALTA_VENCIDA` (hay que
  * empezar con otro `altaId`); 409 `DOCUMENTOS_APAGADOS` sin el almacén (entonces el alta no los exige).
+ * Con el id de un pre-registro (spec 051), todas menos `PUT` (404: se guarda en `PUT /pre-registros/:id`) sirven igual a la sesión que lo tiene tomado; a las
+ * demás, 409 `PRE_REGISTRO_PERDIDO`.
  */
 @Controller('altas-en-espera')
 export class AltasEnEsperaController {

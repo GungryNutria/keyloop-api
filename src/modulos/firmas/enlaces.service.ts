@@ -65,13 +65,14 @@ export class EnlacesFirmaService {
 
   // --- caja ---
 
+  /** Sin sesión lo pide la persona desde su pre-registro (spec 051), a nombre de quien le dio el QR: quien llama ya comprobó ese enlace en la misma transacción. */
   async crear(persona: Persona): Promise<EnlaceCreadoDto> {
     this.guardado.almacen();
-    const { privadaActivaId, usuarioId, empresaId, sesionId } = this.contexto.sesion();
-    const privadaId = privadaActivaId as string;
+    const [privadaId, empresaId, usuarioId] = [this.contexto.privadaActiva(), this.contexto.empresaActiva(), this.contexto.autor().usuarioId as string];
+    const sesion = this.contexto.sesionOpcional();
     // Mientras se le quita el acceso a un usuario no nace ningún código suyo: se espera, y aquí se ve si todavía puede.
     await candadoCodigos(this.m, usuarioId);
-    await this.exigirQuePueda(usuarioId, sesionId, privadaId);
+    if (sesion) await this.exigirQuePueda(usuarioId, sesion.sesionId, privadaId);
     // Con el titular o la ancla bloqueados: dos cajas a la vez no dejan dos códigos vivos.
     const t = await this.firmas.quien(privadaId, persona, true);
     if (!firmaDocumentos(t.tipo)) throw new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');

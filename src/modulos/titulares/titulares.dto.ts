@@ -64,6 +64,7 @@ export class CrearTitularDto {
    * tenencia es 422 `DOCUMENTOS_REQUERIDOS` (`detalles`: `faltan`, `requeridos` y `vencidos`, lo subido en una ancla vencida) y no se crea nada; al
    * darlo de alta se le ligan. Con `FIRMAS_ALTA_EXIGIR`, el mismo 422 si a un residente, proveedor o escolar le falta firmar: `detalles.firmas[]` =
    * `{ clase, titulo, version, motivo }` (`SIN_FIRMAR`, `VERSION_NUEVA` o `DATOS_CAMBIARON`: se firmó con otro nombre u otra unidad). 409 `ALTA_YA_REGISTRADA` (`detalles.titularId`) si esa ancla ya se usó.
+   * De un pre-registro (spec 051) las firmas se exigen siempre; vencido es el mismo 422, y 409 `PRE_REGISTRO_PERDIDO` si esta sesión no lo tiene tomado.
    */
   @IsOptional() @IsUUID() documentosAlta?: string;
 }

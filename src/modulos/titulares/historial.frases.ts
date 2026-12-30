@@ -105,13 +105,20 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
       return `Ticket ${c.tickets.get(f.entidadId) ?? texto(despues.folio)} anulado y cobrado de nuevo en el ticket ${texto(nuevo.folio)}${cuanto}`;
     }
     // Spec 045: con la clase del documento.
-    case 'documento/adjuntar': return `Documento adjuntado${clase(despues)}`;
-    case 'documento/reemplazar': return `Documento reemplazado${clase(despues)}`;
+    case 'documento/adjuntar': return `Documento adjuntado${despues.enSuCelular ? ' en su celular' : ''}${clase(despues)}`;
+    case 'documento/reemplazar': return `Documento reemplazado${despues.enSuCelular ? ' en su celular' : ''}${clase(despues)}`;
     case 'documento/abrir': return `Documento abierto${clase(despues)}`;
     case 'documento/firmar': return `Documento firmado${despues.medio === 'papel' ? ' en papel' : despues.medio === 'celular' ? ' en su celular' : ''}: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
     case 'documento/imprimir_para_firmar': return `Documento impreso para firmar: ${POR_FIRMAR[texto(despues.clase)] ?? ''}`;
     case 'documento/crear_codigo_firma': return 'Código para firmar en su celular';
     case 'documento/cancelar_codigo_firma': return 'Código para firmar en su celular: cancelado';
+    // Spec 051: a nombre de la ancla del pre-registro.
+    case 'documento/crear_pre_registro': return 'Pre-registro creado para llenarlo en su celular';
+    case 'documento/renovar_pre_registro': return 'Pre-registro: QR nuevo';
+    case 'documento/terminar_pre_registro': return 'Pre-registro terminado en su celular';
+    case 'documento/retomar_pre_registro': return 'Pre-registro retomado en la caja';
+    case 'documento/soltar_pre_registro': return 'Pre-registro: la caja lo soltó';
+    case 'documento/cancelar_pre_registro': return 'Pre-registro cancelado';
     case 'documento/eliminar': return `Documento eliminado${clase(despues)}`;
     case 'documento/descargar': return 'Documento descargado';
   }
