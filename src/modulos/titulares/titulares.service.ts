@@ -23,7 +23,7 @@ import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service
 import { TarifasService } from '../catalogos/catalogos.service';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { bloquearNumeros, entregarNumero, situacionDe } from '../../db/inventario';
-import { bloquearCuentas, cambiarCelularPortal, type CambioPortal, cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
+import { bloquearCuentas, cambiarCelularPortal, type CambioPortal, cuentaDeTitular, restablecerCuenta } from '../../db/acceso-residente';
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { accesoPadresSuspendido, altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
@@ -498,7 +498,7 @@ export class TitularesService {
   private async vistaPortal(t: Titular): Promise<PortalVistaDto | null> {
     const celular = celularVisible(t.celular);
     if (!this.config.residentesHabilitado || t.tipo !== 'residente' || t.estado !== 'activo' || celular === null) return null;
-    return { activadoEn: await cuentaDelPortal(this.m, celular) };
+    return { activadoEn: (await cuentaDeTitular(this.m, t.id))?.activadoEn ?? null };
   }
 
   /**
@@ -514,7 +514,9 @@ export class TitularesService {
     if (celular === null) throw new ErrorApi(422, 'SIN_CELULAR', 'El titular no tiene celular: captúralo antes de restablecer su portal.');
     const sinPortal = () => new ErrorApi(409, 'PORTAL_SIN_ACTIVAR', 'El residente no tiene contraseña del portal que restablecer.');
     if (!this.config.residentesHabilitado || t.tipo !== 'residente') throw sinPortal();
-    const r = await restablecerCuenta(this.m, celular);
+    const cuenta = await cuentaDeTitular(this.m, id);
+    if (!cuenta) throw sinPortal();
+    const r = await restablecerCuenta(this.m, cuenta.celular);
     if (r.resultado !== 'ok') throw sinPortal();
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'restablecer_portal', despues: { cuentaId: r.cuentaId, sesionesCerradas: r.sesiones } });
     return this.ficha(id);
@@ -547,7 +549,7 @@ export class TitularesService {
       if (d[k] !== undefined && !lleno(d[k]) && tenia && !campos.some((c) => c.campo === k)) campos.push({ campo: k, codigo: 'requerido', mensaje: FALTA[k] });
     }
     this.lanzar(campos);
-    const conservar = cambioCelular ? await this.conservarCuenta(d.cuentaPortal, cambioCelular.anterior) : false;
+    const conservar = cambioCelular ? await this.conservarCuenta(d.cuentaPortal, id) : false;
     const s = this.contexto.sesion();
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
@@ -595,11 +597,12 @@ export class TitularesService {
 
   /**
    * SCRUM-84: el único punto de la pregunta de la caja («¿es la misma persona o el número estaba mal?», pendiente del Chief). Devuelve si la cuenta
-   * del portal se conserva. Solo se exige cuando el número anterior tiene cuenta; con el portal apagado nadie puede preguntarla y se retira.
+   * del portal se conserva. Solo se exige cuando el titular está ligado a una cuenta; con el portal apagado nadie puede preguntarla y se retira.
    */
-  private async conservarCuenta(pedido: EditarTitularDto['cuentaPortal'], anterior: string | null): Promise<boolean> {
+  private async conservarCuenta(pedido: EditarTitularDto['cuentaPortal'], id: string): Promise<boolean> {
+    // Sin liga no hay contraseña suya que llevar: aunque el número tenga una cuenta, es de otros.
+    if ((await cuentaDeTitular(this.m, id)) === null) return false;
     if (pedido) return pedido === 'conservar';
-    if (anterior === null || (await cuentaDelPortal(this.m, anterior)) === null) return true;
     if (!this.config.residentesHabilitado) return false;
     const mensaje = 'Indica si es la misma persona.';
     throw new ErrorApi(422, 'CUENTA_PORTAL_SIN_DECIDIR', mensaje, { campos: [{ campo: 'cuentaPortal', codigo: 'requerido', mensaje }] });

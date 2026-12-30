@@ -152,7 +152,7 @@ SELECT x.motivo, x.filas FROM (
     END IF;
     IF current_setting('limpieza.tickets_en_linea')::bigint > 0
        OR EXISTS (SELECT 1 FROM unnest(string_to_array(current_setting('limpieza.detiene'), ',')) d WHERE (conteo ->> d)::bigint > 0) THEN
-      RAISE EXCEPTION 'DETENIDO: la privada tiene filas en una tabla que detiene (pagos en línea, documentos o cuentas del portal). No se borró nada; revisa scripts/limpieza-privada.md';
+      RAISE EXCEPTION 'DETENIDO: la privada tiene pagos en línea. No se borró nada; revisa scripts/limpieza-privada.md';
     END IF;
 
     -- Casi ninguna de estas llaves foráneas tiene índice y Postgres las revisa fila por fila: sin él, 15,000 TAGs tardan minutos u horas.

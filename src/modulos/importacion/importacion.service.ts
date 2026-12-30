@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
-import { bloquearCuentas, cambiarCelularPortal, cuentaDelPortal } from '../../db/acceso-residente';
+import { bloquearCuentas, cambiarCelularPortal, cuentaDeTitular } from '../../db/acceso-residente';
 import { hoyEnZona } from '../../comun/hoy';
 import {
   avisoOtraPersona, type CampoConDetalle, CAMPOS_IMPORTADOS, camposQueCambian, type DatoConservado, domicilio, type OtroDato, valoresFinales, type ValoresTitular,
@@ -419,7 +419,7 @@ export class ImportacionService {
 
       // SCRUM-84: importar no puede preguntar si es la misma persona: quien ya usa el portal conserva su número.
       const anterior = previo?.tipo === 'residente' && previo.estado === 'activo' ? celularVisible(previo.celular) : null;
-      if (celular !== null && anterior !== null && celular !== anterior && (await cuentaDelPortal(this.m, anterior)) !== null) {
+      if (previo && celular !== null && anterior !== null && celular !== anterior && (await cuentaDeTitular(this.m, previo.id)) !== null) {
         celular = null;
         avisa(f, 'celular', 'Ya usa el portal: cambia su teléfono en su ficha.');
       }
@@ -666,7 +666,7 @@ export class ImportacionService {
     for (const c of cambios) {
       const actual = porId.get(c.id) as Titular;
       if (celularVisible(actual.celular) !== c.anterior) throw new ErrorApi(409, 'TITULAR_CAMBIO', 'Un titular cambió mientras se importaba. Vuelve a confirmar.');
-      if (c.anterior === null || (await cuentaDelPortal(this.m, c.anterior)) === null) {
+      if ((await cuentaDeTitular(this.m, c.id)) === null) {
         mueven.push(c);
         continue;
       }
@@ -739,7 +739,7 @@ export class ImportacionService {
     );
     // SCRUM-84: ninguno tiene cuenta en su número anterior; falta limpiar una cuenta huérfana del nuevo, o unirse a la que ya hay.
     for (const c of mueven) {
-      const r = await cambiarCelularPortal(this.m, c.id, c.anterior, c.nuevo, true);
+      const r = await cambiarCelularPortal(this.m, c.id, c.anterior, c.nuevo, false);
       if (r.resultado !== 'sin_cuenta') {
         await this.bitacora.registrar({ entidad: 'titular', entidadId: c.id, privadaId: this.privadaId, accion: 'cambiar_celular_portal', despues: { decision: null, resultado: r.resultado, cuentaId: r.cuentaId, cuentaAnteriorId: r.cuentaAnteriorId, sesionesCerradas: r.sesiones } });
       }
