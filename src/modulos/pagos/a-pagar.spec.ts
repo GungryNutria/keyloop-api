@@ -7,6 +7,7 @@ import { calcularTicket, type ContextoCobro, type RenglonCobro, type TagCobro } 
 import { borradorDelAviso, periodoQueVence } from '../recordatorios/monto';
 import { seleccionar } from '../recordatorios/seleccion';
 import {
+  sinLoNuevoDeLoPagado,
   aPagarDeVista, bloquesDeVista, borradorAPagar, borradorDelGrupo, conAnualidad, dividirPorTope, elegiblesAnualidad, enAvisoDeVence, grupoDto, type BloquePago,
 } from './a-pagar';
 
@@ -344,5 +345,23 @@ describe('aPagarDeVista: tagsIncluidos del renglón cuota_unidad (spec 025, fram
   it('sin casa en la vista, el renglón de la casa va nulo (no 0) y la casa sin TAGs va en 0', () => {
     expect(aPagarDeVista('al_corriente', '2027-01', vista(undefined), '2027-01-01', estado).renglones[0].tagsIncluidos).toBeNull();
     expect(aPagarDeVista('al_corriente', '2027-01', vista(casaDe(0)), '2027-01-01', estado).renglones[0].tagsIncluidos).toBe(0);
+  });
+});
+
+describe('sinLoNuevoDeLoPagado (spec 025, al seguir una división)', () => {
+  const renglon = (tagId: string, desde: string) => ({ tagId, esquema: 'mensual' as const, desde, meses: 1 });
+  const borrador: BorradorCon<'en_linea'> = { titularId: 't', metodo: 'en_linea', renglones: [renglon('a', '2027-01'), renglon('b', '2027-01')] };
+  const propuesta = (estadoActual: string) => ({ titularId: 't', renglones: ['a', 'b'].map((tagId) => ({ tagId, esquema: 'mensual', desdeMes: '2027-01', meses: 1, estadoActual })) }) as unknown as PropuestaDto;
+  const quedan = (pagado: Record<string, string>, anual: string[] = [], estado = 'AVISAR') => sinLoNuevoDeLoPagado(borrador, propuesta(estado), pagado, anual).renglones.map((r) => r.tagId);
+
+  it('quita solo la mensualidad nueva de un TAG que ya cubrió un pago anterior', () => {
+    expect(quedan({ a: '2026-12' })).toEqual(['b']);
+    expect(quedan({})).toEqual(['a', 'b']);
+  });
+
+  it('la deja si se debe, si el TAG lleva anualidad o si ese mes ya estaba cubierto y volvió a faltar', () => {
+    expect(quedan({ a: '2026-12' }, [], 'MOROSO')).toEqual(['a', 'b']);
+    expect(quedan({ a: '2026-12' }, ['a'])).toEqual(['a', 'b']);
+    expect(quedan({ a: '2027-01' })).toEqual(['a', 'b']);
   });
 });

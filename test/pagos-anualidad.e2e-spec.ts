@@ -220,15 +220,12 @@ describe('anualidad, división y cancelar en el Pagar (spec 025, T-2)', () => {
     ]);
     await transferir(uno.body.id);
     expect(await pagadoHasta(t2())).toBe('2026-11-01');
-    // Pagadas las vencidas, sigue la anualidad (dic-26..nov-27) como pago 2; la mensualidad de ene de 10000001 (por vencer junto al que
-    // debe) ya no cabe con ella y va en el 3. La misma selección explícita sigue la numeración.
+    // Pagadas las vencidas, sigue la anualidad (dic-26..nov-27) como pago 2, como se anunció. La mensualidad de ene que 10000001 gana al
+    // quedar al corriente no entra en la división: se ofrece después.
     const v2 = await aPagar([t2()]);
-    expect(v2.body.division).toEqual([
-      { numero: 2, tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 2_880_000, cargoServicioCentavos: 600, importeCentavos: 2_880_600 },
-      { numero: 3, tagIds: [t1()], anual: [], cuotaCasa: false, totalCentavos: 240_000, cargoServicioCentavos: 600, importeCentavos: 240_600 },
-    ]);
+    expect(v2.body.division).toEqual([{ numero: 2, tagIds: [t2()], anual: [t2()], cuotaCasa: false, totalCentavos: 2_880_000, cargoServicioCentavos: 600, importeCentavos: 2_880_600 }]);
     expect(v2.body.renglones.map((r: { tagId: string; tipo: string; desdeMes: string; hastaMes: string; pago: number }) => [r.tagId, r.tipo, r.desdeMes, r.hastaMes, r.pago])).toEqual([
-      [t1(), 'mensual', '2027-01', '2027-01', 3], [t2(), 'anual', '2026-12', '2027-11', 2],
+      [t2(), 'anual', '2026-12', '2027-11', 2],
     ]);
     // Para las pruebas siguientes (mismo titular y periodo): un pago sin anualidad (`anual: []`, 1 de 1) aplicado cierra la división.
     const cierre = await pagar('parte-cierre', []);

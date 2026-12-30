@@ -28,6 +28,21 @@ export function renglonesDelPeriodo<M extends Metodo>(propuesta: PropuestaDto, p
   });
 }
 
+/**
+ * Al seguir una división (spec 025, Q-3 B): quita la mensualidad que aparece solo porque un pago anterior dejó al TAG al corriente; el pago
+ * siguiente cobra lo anunciado y esa se ofrece después. `pagado`: tagId → último mes que cubrieron los pagos ya hechos de la división.
+ * Se queda lo que se debe, el TAG con anualidad elegida y el mes que ya se había cubierto y volvió a faltar (cambió de verdad). La cuota de
+ * la casa no entra: en una privada por casa no hay división.
+ */
+export function sinLoNuevoDeLoPagado<M extends Metodo>(borrador: BorradorCon<M>, propuesta: PropuestaDto, pagado: Readonly<Record<string, Mes>>, anual: readonly string[]): BorradorCon<M> {
+  const debe = new Set((borradorDeAdeudo(propuesta, borrador.metodo)?.renglones ?? []).map((r) => r.tagId));
+  const renglones = borrador.renglones.filter((r) => {
+    const hasta = r.tagId ? pagado[r.tagId] : undefined;
+    return hasta === undefined || !r.desde || debe.has(r.tagId) || anual.includes(r.tagId as string) || compararMeses(r.desde, hasta) <= 0;
+  });
+  return { ...borrador, renglones };
+}
+
 /** La cuota de la casa que vence en `periodo` (la del aviso 1 de casa): una mensualidad si la casa está al corriente y le toca ese periodo. */
 export function cuotaQueVence(propuesta: PropuestaDto, periodo: Mes): { desde: Mes; meses: 1 } | undefined {
   const c = propuesta.cuotaCasa;
