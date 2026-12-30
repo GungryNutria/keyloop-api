@@ -1,10 +1,12 @@
 import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
+import { cerrarViejo, contando, enPiezas, type CuerpoCierre } from './escenarios/corte';
 
 /**
  * Spec 011: cierre de caja (AC-1 a AC-5). Hoy = 2026-12-05 (KEYLOOP_HOY de F1); los movimientos se fechan en noviembre con SQL para
  * fijar el día local. Zona de Demo Norte: America/Mexico_City (UTC−6), así 23:30 locales caen al día siguiente en UTC (D-T2).
  * Datos sintéticos (nada del Excel). Las pruebas van en orden: cada una parte del estado que dejó la anterior.
+ * Los cierres quedan sin desglose (`cerrarViejo`), como los de antes de la spec 053: se leen, se arrastran y se ajustan igual que siempre.
  */
 describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
@@ -43,7 +45,7 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     return r.rows[0].id;
   };
   const dia = (u: string, fecha: string) => e.api(u).get(`${V}/cierres/dia?fecha=${fecha}`);
-  const cerrar = (u: string, cuerpo: object) => e.api(u).post(`${V}/cierres`, cuerpo);
+  const cerrar = (u: string, cuerpo: CuerpoCierre) => e.api(u).post(`${V}/cierres`, contando(cuerpo));
   const ajustar = (u: string, id: string, cuerpo: object) => e.api(u).post(`${V}/cierres/${id}/ajuste`, cuerpo);
   const fila = async (fecha: string) => (await db.query('SELECT * FROM cierres_caja WHERE privada_id = $1 AND fecha = $2', [norte, fecha])).rows[0];
   const cuantos = async () => (await db.query('SELECT count(*)::int AS n FROM cierres_caja')).rows[0].n as number;
@@ -99,19 +101,20 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     const casos: [object, number, string][] = [
       [{ esperadoCentavos: 63_000 }, 409, 'CIFRAS_CAMBIARON'],
       [{ observaciones: '  ' }, 422, 'OBSERVACIONES_REQUERIDAS'],
-      [{ retiroBancoCentavos: 63_001 }, 422, 'RETIRO_MAYOR_QUE_CONTADO'],
       [{ fecha: '2026-12-06' }, 422, 'FECHA_FUTURA'],
-      [{ contadoCentavos: -1 }, 400, 'VALIDACION'],
     ];
     for (const [cambio, estado, codigo] of casos) {
       const r = await cerrar('admin.demo', { ...base, saldoInicialCentavos: 50_000, ...cambio });
       expect([JSON.stringify(cambio), r.status, r.body.codigo]).toEqual([JSON.stringify(cambio), estado, codigo]);
     }
+    const crudo = async (cambio: object) => (await e.api('admin.demo').post(`${V}/cierres`, { ...contando({ ...base, saldoInicialCentavos: 50_000 }), ...cambio })).body.codigo;
+    expect(await crudo({ retiroBancoCentavos: 63_050, retiroDesglose: enPiezas(63_050) })).toBe('RETIRO_MAYOR_QUE_CONTADO');
+    expect(await crudo({ contadoCentavos: -1 })).toBe('VALIDACION');
     expect((await cerrar('admin.demo', { ...base, saldoInicialCentavos: 50_000, esperadoCentavos: 1 })).body.detalles).toEqual({ esperadoCentavos: 63_500, declaradoCentavos: 1 });
     expect(await cuantos()).toBe(0);
 
-    const ok = await cerrar('admin.demo', { ...base, saldoInicialCentavos: 50_000 });
-    expect(ok.status).toBe(201);
+    const ok = await cerrarViejo(e.api('admin.demo'), db, { ...base, saldoInicialCentavos: 50_000 });
+    expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({
       estado: 'cerrado', esUltimoCierre: true, saldoInicial: { centavos: 50_000, origen: 'captura', desdeCierre: null, diasSinCerrar: [] },
       esperadoCentavos: 63_500, ticketsEfectivo: 2, gastosRegistrados: 1, gastosCancelados: 1,
@@ -143,8 +146,8 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     });
     const cuerpo = { fecha: '2026-11-05', esperadoCentavos: 27_800, contadoCentavos: 27_800, retiroBancoCentavos: 0 };
     expect((await cerrar('super.norte', { ...cuerpo, saldoInicialCentavos: 1 })).body.codigo).toBe('SALDO_INICIAL_NO_APLICA');
-    const ok = await cerrar('super.norte', cuerpo);
-    expect([ok.status, ok.body.cierre.diferenciaCentavos, ok.body.cierre.observaciones, ok.body.cierre.saldoAContinuarCentavos]).toEqual([201, 0, null, 27_800]);
+    const ok = await cerrarViejo(e.api('super.norte'), db, cuerpo);
+    expect([ok.status, ok.body.cierre.diferenciaCentavos, ok.body.cierre.observaciones, ok.body.cierre.saldoAContinuarCentavos]).toEqual([200, 0, null, 27_800]);
     expect((await dia('super.norte', '2026-11-02')).body.esUltimoCierre).toBe(false);
 
     const fuera = await cerrar('super.norte', { ...cuerpo, fecha: '2026-11-03', esperadoCentavos: 27_300 });

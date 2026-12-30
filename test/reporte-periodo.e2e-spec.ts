@@ -1,6 +1,7 @@
 import { entrar, esperarBloqueo } from './arnes';
 import { prepararDevoluciones } from './escenarios/devoluciones';
 import { paginasPdf } from './pdf-paginas';
+import { contando } from './escenarios/corte';
 
 /**
  * Spec 054: reportes de Mes y Año contra el de Día, que es el oráculo (MTD, YTD y el efecto posterior de cada corte). Hoy = 2026-12-14
@@ -44,9 +45,9 @@ describe('reportes de Mes y Año (spec 054)', () => {
   const cerrar = async (fecha: string, diferencia: number, retiro: number, saldoInicialCentavos?: number) => {
     const c = await x.corte(fecha);
     const esperadoCentavos = c.esperadoCentavos ?? (saldoInicialCentavos as number) + c.efectivoCobradoCentavos - c.gastosEfectivoCentavos - c.reembolsosEfectivoCentavos;
-    const r = await x.e.api('admin.demo').post(`${V}/cierres`, {
+    const r = await x.e.api('admin.demo').post(`${V}/cierres`, contando({
       fecha, esperadoCentavos, contadoCentavos: esperadoCentavos + diferencia, retiroBancoCentavos: retiro, ...(diferencia ? { observaciones: 'prueba' } : {}), ...(saldoInicialCentavos === undefined ? {} : { saldoInicialCentavos }),
-    });
+    }));
     expect([fecha, r.status, r.body.codigo]).toEqual([fecha, 201, undefined]);
   };
   /** Spec 052 por la API: anula `id` y cobra `pesos` en la misma operación. */

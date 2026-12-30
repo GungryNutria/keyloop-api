@@ -1,9 +1,10 @@
 import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
+import { cerrarViejo } from './escenarios/corte';
 
 /**
  * Spec 053 (T1): el corte por billetes y monedas. Días de noviembre de 2026 de Demo Norte (America/Mexico_City), con cierres sin desglose (como
- * los de la web publicada) y con desglose, mezclados. Datos inventados. Las pruebas van en orden: cada una parte de lo que dejó la anterior.
+ * los de antes de contar por denominación, `cerrarViejo`) y con desglose, mezclados. Datos inventados. Las pruebas van en orden: cada una parte de lo que dejó la anterior.
  */
 describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
@@ -50,9 +51,25 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     await e.cerrar();
   });
 
-  it('AC-6: un cierre sin desglose (la web publicada) conserva la fórmula anterior y va sin desglose', async () => {
-    const r = await cerrar('admin.demo', { fecha: '2026-11-02', saldoInicialCentavos: 50_000, esperadoCentavos: 60_000, contadoCentavos: 55_000, retiroBancoCentavos: 20_000, observaciones: 'Faltaron 50 pesos' });
-    expect(r.status).toBe(201);
+  const REQUERIDO = {
+    codigo: 'DESGLOSE_REQUERIDO', mensaje: 'La caja ahora se cuenta por billetes y monedas. Recarga la página para cerrar el día.', detalles: { campo: 'contadoDesglose' },
+  };
+
+  it('T4: sin desglose no se cierra: 422 con un mensaje para la pestaña vieja (sin `campos`, para que lo muestre) y no se guarda nada', async () => {
+    // Lo que manda la web de antes de la spec 053, también en el primer cierre.
+    const cuerpo = { fecha: '2026-11-02', saldoInicialCentavos: 50_000, esperadoCentavos: 60_000, contadoCentavos: 60_000, retiroBancoCentavos: 20_000 };
+    for (const extra of [{}, { contadoDesglose: null }, { retiroDesglose: [p(200, 1)], retiroRecibe: 'Persona Prueba' }]) {
+      const r = await cerrar('admin.demo', { ...cuerpo, ...extra });
+      expect([r.status, r.body]).toEqual([422, REQUERIDO]);
+    }
+    // Una caja vacía sí se cuenta: `[]` es un desglose de $0.
+    expect((await cerrar('admin.demo', { ...cuerpo, contadoCentavos: 0, retiroBancoCentavos: 0, contadoDesglose: [] })).body.codigo).toBe('OBSERVACIONES_REQUERIDAS');
+    expect(await cuantos()).toBe(0);
+  });
+
+  it('AC-6: un cierre anterior, sin desglose, conserva su fórmula y va sin desglose', async () => {
+    const r = await cerrarViejo(e.api('admin.demo'), db, { fecha: '2026-11-02', saldoInicialCentavos: 50_000, esperadoCentavos: 60_000, contadoCentavos: 55_000, retiroBancoCentavos: 20_000, observaciones: 'Faltaron 50 pesos' });
+    expect(r.status).toBe(200);
     // Esperado − retiro (40,000), no contado − retiro (35,000).
     expect(r.body.cierre).toMatchObject({
       diferenciaCentavos: -5_000, saldoCalculadoCentavos: 40_000, saldoAContinuarCentavos: 40_000,
@@ -101,7 +118,6 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
       [{ retiroRecibe: '  ' }, 'RETIRO_SIN_RECIBE'],
       [{ retiroRecibe: undefined }, 'RETIRO_SIN_RECIBE'],
       [{ retiroDesglose: undefined }, 'DESGLOSE_REQUERIDO'],
-      [{ contadoDesglose: undefined }, 'DESGLOSE_REQUERIDO'],
       [{ retiroBancoCentavos: 0, retiroDesglose: [] }, 'RETIRO_SIN_MONTO'],
       [{ observaciones: undefined }, 'OBSERVACIONES_REQUERIDAS'],
     ] as const) {
@@ -164,8 +180,8 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
   });
 
   it('AC-6: un cierre sin desglose después de uno con desglose usa su fórmula; su ajuste va solo en pesos', async () => {
-    const r = await cerrar('super.norte', { fecha: '2026-11-06', esperadoCentavos: 150_000, contadoCentavos: 149_000, retiroBancoCentavos: 50_000, observaciones: 'Faltaron 10 pesos' });
-    expect([r.status, r.body.cierre.saldoAContinuarCentavos, r.body.cierre.contadoDesglose]).toEqual([201, 100_000, null]);
+    const r = await cerrarViejo(e.api('super.norte'), db, { fecha: '2026-11-06', esperadoCentavos: 150_000, contadoCentavos: 149_000, retiroBancoCentavos: 50_000, observaciones: 'Faltaron 10 pesos' });
+    expect([r.status, r.body.cierre.saldoAContinuarCentavos, r.body.cierre.contadoDesglose]).toEqual([200, 100_000, null]);
     expect((await ajustar('admin.demo', r.body.cierre.id, { ajusteCentavos: -1_000, ajusteDesglose: [p(10, -1)] })).body.codigo).toBe('DESGLOSE_NO_APLICA');
     expect((await ajustar('admin.demo', r.body.cierre.id, { ajusteCentavos: -1_000 })).body.cierre.saldoAContinuarCentavos).toBe(99_000);
     // El primer cierre no cambió ni una cifra con todo lo que vino después.
@@ -215,7 +231,6 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     const cuerpo = { fecha: '2026-11-08', esperadoCentavos: 105_049, retiroBancoCentavos: 0 };
     const faltan = await cerrar('super.norte', { ...cuerpo, contadoCentavos: 104_950, contadoDesglose: [p(1000, 1), p(20, 2), p(5, 1), p(2, 2), p(0.5, 1)] });
     expect([faltan.status, faltan.body.codigo, faltan.body.detalles]).toEqual([422, 'OBSERVACIONES_REQUERIDAS', { diferencia: -99 }]);
-    expect((await cerrar('super.norte', { ...cuerpo, contadoCentavos: 105_000 })).body.codigo).toBe('OBSERVACIONES_REQUERIDAS'); // sin desglose, como siempre
     const ok = await cerrar('super.norte', { ...cuerpo, contadoCentavos: 105_000, contadoDesglose: [p(1000, 1), p(50, 1)] });
     expect([ok.status, ok.body.cierre.diferenciaCentavos, ok.body.cierre.observaciones, ok.body.cierre.saldoAContinuarCentavos]).toEqual([201, -49, null, 105_000]);
     expect((await dia('2026-11-09')).saldoInicial.centavos).toBe(105_000);

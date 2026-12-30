@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import { escenarioHttp, paginasPdf } from './arnes';
 import { CONTADO, ESPERADO, ESPERADO_F1, FECHA, FOLIO_ANULADO, FOLIO_GASTO_CANCELADO, gastosF1, RETIRO, SALDO_INICIAL, ticketsF1 } from './escenarios/reporte-f1';
+import { cerrarViejo } from './escenarios/corte';
 
 /**
  * Spec 012: reporte de cierre (AC-1 a AC-8) con las cifras F1 del diseño (frames 14 y 17 a 19, `_generar.py`) como oráculo.
@@ -56,11 +57,11 @@ describe('reporte de cierre (spec 012: AC-1 a AC-8)', () => {
         [empresa, norte, g.folio, g.centavos, g.concepto, g.autorizo, e.ids.usuarios[g.usuario], g.local, TZ, g.estado, cancelado, e.ids.usuarios['super.norte']],
       );
     }
-    // Cierre del día por la API (011): primer cierre, lo hace el administrador con el saldo inicial.
-    const c = await e.api('admin.demo').post(`${V}/cierres`, {
+    // Primer cierre (011), del administrador con el saldo inicial; sin desglose, como los que ya existen (las cifras del diseño son de esa fórmula).
+    const c = await cerrarViejo(e.api('admin.demo'), db, {
       fecha: FECHA, esperadoCentavos: ESPERADO, contadoCentavos: CONTADO, retiroBancoCentavos: RETIRO, observaciones: 'Faltaron 50 pesos', saldoInicialCentavos: SALDO_INICIAL,
     });
-    expect([c.status, c.body.estado]).toEqual([201, 'cerrado']);
+    expect([c.status, c.body.estado]).toEqual([200, 'cerrado']);
     await db.query(`UPDATE cierres_caja SET cerrado_en = ('${FECHA} 21:03'::timestamp AT TIME ZONE $1), cerrado_por = $2 WHERE privada_id = $3`, [TZ, e.ids.usuarios['super.norte'], norte]);
     // D-8: después del cierre se anula el 1287 (efectivo, 18:20) y se cancela el gasto 15.
     await db.query(
