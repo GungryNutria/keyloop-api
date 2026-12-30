@@ -14305,19 +14305,19 @@
           "diasSinCerrar"
         ]
       },
-      "ReembolsoDelDiaDto": {
+      "ReembolsoDelCorteDto": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
           },
           "tipo": {
-            "type": "string",
             "enum": [
               "anulacion",
               "sobrante",
               "suspension"
-            ]
+            ],
+            "type": "string"
           },
           "en": {
             "type": "string"
@@ -14332,15 +14332,12 @@
             "type": "string",
             "nullable": true
           },
-          "autorizoPor": {
-            "$ref": "#/components/schemas/PersonaDto"
-          },
           "metodo": {
-            "type": "string",
             "enum": [
               "efectivo",
               "transferencia"
-            ]
+            ],
+            "type": "string"
           },
           "montoCentavos": {
             "type": "number"
@@ -14354,6 +14351,15 @@
           "ticketFecha": {
             "type": "string",
             "nullable": true
+          },
+          "autorizoPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonaDto"
+              }
+            ]
           }
         },
         "required": [
@@ -14363,11 +14369,11 @@
           "hora",
           "concepto",
           "titularNombre",
-          "autorizoPor",
           "metodo",
           "montoCentavos",
           "ticketFolios",
-          "ticketFecha"
+          "ticketFecha",
+          "autorizoPor"
         ]
       },
       "TicketConSaldoDto": {
@@ -14911,7 +14917,7 @@
           "reembolsos": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ReembolsoDelDiaDto"
+              "$ref": "#/components/schemas/ReembolsoDelCorteDto"
             }
           },
           "esperadoCentavos": {
@@ -15654,6 +15660,71 @@
         "required": [
           "items",
           "totalCentavos"
+        ]
+      },
+      "ReembolsoDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "anulacion",
+              "sobrante",
+              "suspension"
+            ]
+          },
+          "en": {
+            "type": "string"
+          },
+          "hora": {
+            "type": "string"
+          },
+          "concepto": {
+            "type": "string"
+          },
+          "titularNombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "autorizoPor": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "transferencia"
+            ]
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "ticketFolios": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "ticketFecha": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "en",
+          "hora",
+          "concepto",
+          "titularNombre",
+          "autorizoPor",
+          "metodo",
+          "montoCentavos",
+          "ticketFolios",
+          "ticketFecha"
         ]
       },
       "PeriodoMesesDto": {

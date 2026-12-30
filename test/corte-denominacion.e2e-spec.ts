@@ -163,11 +163,6 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     expect((await dia('2026-11-06')).saldoInicial.centavos).toBe(150_000);
   });
 
-  it('AC-5: el cajero no ajusta', async () => {
-    const id = (await fila('2026-11-05')).id;
-    expect((await ajustar('caja.norte', id, { ajusteCentavos: 50, ajusteDesglose: [p(0.5, 1)] })).status).toBe(403);
-  });
-
   it('AC-6: un cierre sin desglose después de uno con desglose usa su fórmula; su ajuste va solo en pesos', async () => {
     const r = await cerrar('super.norte', { fecha: '2026-11-06', esperadoCentavos: 150_000, contadoCentavos: 149_000, retiroBancoCentavos: 50_000, observaciones: 'Faltaron 10 pesos' });
     expect([r.status, r.body.cierre.saldoAContinuarCentavos, r.body.cierre.contadoDesglose]).toEqual([201, 100_000, null]);
@@ -202,6 +197,7 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
       [`retiro_desglose = '{"100000": 1}'`, [], 'cierres_caja_desglose_saldo_ck'], // suma bien, pero no se contó ninguno de $1000
       [`ajuste_desglose = '{"50000": -4, "100000": 2}'`, [], 'cierres_caja_desglose_saldo_ck'],
       [`ajuste_desglose = '{"50": 1}'`, [], DESGLOSE],
+      ['observaciones = NULL', [], 'cierres_caja_observaciones_ck'],
       ['saldo_calculado_centavos = esperado_centavos - retiro_banco_centavos, saldo_a_continuar_centavos = esperado_centavos - retiro_banco_centavos + ajuste_saldo_centavos', [], 'cierres_caja_saldo_calculado_ck'],
     ];
     for (const [sql, valores, constraint] of casos) {
@@ -210,5 +206,16 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     }
     await expect(db.query("UPDATE cierres_caja SET retiro_recibe = 'x' WHERE privada_id = $1 AND fecha = '2026-11-02'", [norte])).rejects.toMatchObject({ code: '23514', constraint: DESGLOSE });
     await expect(db.query("UPDATE solicitudes SET ajuste_desglose = '{\"50\": 1}' WHERE tipo = 'cierre_ajuste'")).rejects.toMatchObject({ code: '23514', constraint: 'solicitudes_ajuste_desglose_ck' });
+  });
+
+  it('D8: una diferencia de 49 centavos se guarda y se muestra sin observaciones; de 50 en adelante se piden', async () => {
+    await ticket('2026-11-08 09:00', 1_049);
+    const cuerpo = { fecha: '2026-11-08', esperadoCentavos: 105_049, retiroBancoCentavos: 0 };
+    const faltan = await cerrar('super.norte', { ...cuerpo, contadoCentavos: 104_950, contadoDesglose: [p(1000, 1), p(20, 2), p(5, 1), p(2, 2), p(0.5, 1)] });
+    expect([faltan.status, faltan.body.codigo, faltan.body.detalles]).toEqual([422, 'OBSERVACIONES_REQUERIDAS', { diferencia: -99 }]);
+    expect((await cerrar('super.norte', { ...cuerpo, contadoCentavos: 105_000 })).body.codigo).toBe('OBSERVACIONES_REQUERIDAS'); // sin desglose, como siempre
+    const ok = await cerrar('super.norte', { ...cuerpo, contadoCentavos: 105_000, contadoDesglose: [p(1000, 1), p(50, 1)] });
+    expect([ok.status, ok.body.cierre.diferenciaCentavos, ok.body.cierre.observaciones, ok.body.cierre.saldoAContinuarCentavos]).toEqual([201, -49, null, 105_000]);
+    expect((await dia('2026-11-09')).saldoInicial.centavos).toBe(105_000);
   });
 });

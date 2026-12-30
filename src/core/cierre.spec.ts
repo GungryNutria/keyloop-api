@@ -367,6 +367,14 @@ describe('corte por denominación (spec 053)', () => {
     expect(ajustarSaldo(a, 0, 'x', {}).cifras.desglose?.ajuste).toBeNull();
   });
 
+  it('D8: con desglose, una diferencia de menos de 50 centavos se guarda sin pedir observaciones; sin desglose, siempre se piden', () => {
+    const con = (efectivoCobrado: number, extra: object = { contadoDesglose }) => () => calcularCierre({ ...dia, efectivoCobrado, observaciones: undefined, ...extra });
+    // Contado 95,000 con saldo inicial 20,000 y gastos 10,000: cuadra con 85,000 cobrados.
+    expect([85_049, 84_951].map((x) => { const c = con(x)(); return [c.diferencia, c.observaciones]; })).toEqual([[-49, null], [49, null]]);
+    for (const x of [85_050, 84_950]) expect(falla(con(x)).codigo).toBe('OBSERVACIONES_REQUERIDAS');
+    expect(falla(con(85_001, {})).codigo).toBe('OBSERVACIONES_REQUERIDAS');
+  });
+
   it('mismoAjuste: el mismo total en otras piezas sí es un cambio', () => {
     const c = calcularCierre(conRetiro);
     const a = ajustarSaldo(c, 5_000, 'x', { '5000': 1 }).cifras;

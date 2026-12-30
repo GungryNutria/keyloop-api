@@ -4,12 +4,12 @@ import { Permiso } from '../../comun/decoradores';
 import { AjusteCierreDto, CerrarDiaDto, CierreDiaDto, ConsultaCierreDiaDto } from './cierres.dto';
 import { CierresService } from './cierres.service';
 
-/** Cierre de caja del día y privada (spec 011). El cajero no ve ni cierra (Q4): 403. */
+/** Cierre de caja del día y privada (spec 011). Lo ven y cierran los tres roles; el cajero, solo el día de hoy (403 `SOLO_DIA_DE_HOY`; spec 053, D6 y D9) y sin ajustar. */
 @Controller('cierres')
 export class CierresController {
   constructor(private readonly cierres: CierresService) {}
 
-  /** API-1: el corte del día (por omisión, hoy en la zona de la privada), en vivo si está abierto o del snapshot si está cerrado. */
+  /** API-1: el corte del día (por omisión, hoy en la zona de la privada), en vivo si está abierto o del snapshot si está cerrado. Al cajero, sin lo que no necesita para cerrar (ver `CierreDiaDto`). */
   @Get('dia')
   @Permiso('cierre.dia')
   @ApiOkResponse({ type: CierreDiaDto })

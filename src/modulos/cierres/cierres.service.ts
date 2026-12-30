@@ -29,6 +29,17 @@ const DIA_CERRADO = (fecha: string) => new ErrorApi(409, 'DIA_CERRADO', 'Ese dí
 const sumarDias = (f: Fecha, n: number): Fecha => new Date(Date.parse(`${f}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /**
+ * Spec 053 (D9, mínimo privilegio): el cajero recibe las cifras del corte sin los nombres de titulares ni de quien autorizó y sin el dinero
+ * retenido, que es informativo y no entra en ninguna suma. «Anulados y cobrados de nuevo sin autorización» sí la ve completa (D7).
+ */
+const paraCajero = (c: CierreDiaDto): CierreDiaDto => ({
+  ...c,
+  dineroRetenido: [],
+  reembolsos: c.reembolsos.map((x) => ({ ...x, titularNombre: null, autorizoPor: null })),
+  cierre: c.cierre && { ...c.cierre, ajuste: null },
+});
+
+/**
  * Cierre de caja del día y privada (spec 011). Concurrencia (D-7): cerrar y ajustar toman el candado EXCLUSIVO `cierre:` antes de leer
  * nada; el alta de un gasto toma el COMPARTIDO, así que no hay gastos a medias durante un cierre. Los cobros no se bloquean (Q3): uno
  * que entra después de leer el snapshot sale como movimiento posterior.
@@ -67,11 +78,28 @@ export class CierresService {
     return saldoInicialDelDia(fecha, { tipo: 'arrastre', ultimoCierre: { fecha: desde.fecha, saldoAContinuar: desde.saldoAContinuarCentavos }, diasSinCerrar: dias });
   }
 
+  /** Spec 053 (D9): el cajero solo consulta y cierra hoy (en la zona de la privada); un día atrasado, supervisor o administrador. */
+  private exigirDiaPermitido(dia: Fecha, hoy: Fecha): void {
+    if (this.contexto.sesion().rol !== 'cajero' || dia === hoy) return;
+    throw new ErrorApi(403, 'SOLO_DIA_DE_HOY', 'Solo puedes ver y cerrar el corte de hoy. Un día atrasado lo cierra un supervisor o un administrador.', { detalles: { fecha: dia, hoy } });
+  }
+
   // --- consulta (API-1) ---
 
   async dia(fecha: Fecha | undefined): Promise<CierreDiaDto> {
-    const { tz, hoy } = await this.privada();
-    const dia = fecha ?? hoy;
+    const p = await this.privada();
+    const dia = fecha ?? p.hoy;
+    this.exigirDiaPermitido(dia, p.hoy);
+    return this.corte(dia, p);
+  }
+
+  /** El corte como lo ve quien pregunta. Recibe el `hoy` ya leído: si la medianoche pasa a medio cierre, la respuesta sigue siendo la de ese día. */
+  private async corte(dia: Fecha, p: { tz: string; hoy: Fecha }): Promise<CierreDiaDto> {
+    const corte = await this.corteCompleto(dia, p);
+    return this.contexto.sesion().rol === 'cajero' ? paraCajero(corte) : corte;
+  }
+
+  private async corteCompleto(dia: Fecha, { tz, hoy }: { tz: string; hoy: Fecha }): Promise<CierreDiaDto> {
     if (dia > hoy) throw new ErrorApi(422, 'FECHA_FUTURA', 'No se puede consultar ni cerrar un día futuro.', { detalles: { fecha: dia, hoy } });
     const ultimo = await this.ultimoCierre();
     const primero = await this.m.findOne(CierreCaja, { where: { privadaId: this.privadaId }, order: { fecha: 'ASC' } });
@@ -153,6 +181,7 @@ export class CierresService {
     // D-7, D-11: el candado exclusivo va antes de leer nada; el esperado se compara ya dentro de él.
     await candadoCierreExclusivo(this.m, this.privadaId);
     const { tz, hoy } = await this.privada();
+    this.exigirDiaPermitido(d.fecha, hoy);
     if (await this.m.existsBy(CierreCaja, { privadaId: this.privadaId, fecha: d.fecha })) throw DIA_CERRADO(d.fecha);
     const ultimo = await this.ultimoCierre();
     validarFechaCierre(d.fecha, hoy, ultimo?.fecha ?? null);
@@ -217,7 +246,7 @@ export class CierresService {
       entidad: 'cierre', entidadId: id, privadaId: this.privadaId, accion: 'cerrar',
       despues: { fecha: d.fecha, origenSaldoInicial: saldoInicial.origen, ...cifras },
     });
-    return this.dia(d.fecha);
+    return this.corte(d.fecha, { tz, hoy });
   }
 
   // --- ajustar (D-6) ---

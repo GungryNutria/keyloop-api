@@ -9,6 +9,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *   no son enteras). `desglose_alcanza(contado, retiro, ajuste)`: ninguna denominación retira más de lo contado ni queda en negativo.
  *   Un CHECK que da NULL pasa: por eso toda comparación va con COALESCE(…, false).
  * - `cierres_caja_saldo_calculado_ck`: contado − retiro con desglose (D5); esperado − retiro sin él. Vuelve a validar las filas que ya existen.
+ * - `cierres_caja_observaciones_ck`: con desglose, una diferencia de menos de 50 centavos no pide observaciones (D8); sin él, como antes.
  * GRANT y RLS son los de cada tabla y cubren las columnas nuevas; las funciones son puras y no leen tablas.
  * `down` es simétrico: falla si ya hay cierres o solicitudes con desglose (borrarlo perdería el conteo y rompería la fórmula anterior).
  */
@@ -38,6 +39,9 @@ export class CorteDenominacion1797280500000 implements MigrationInterface {
     await q.query('ALTER TABLE cierres_caja DROP CONSTRAINT cierres_caja_saldo_calculado_ck');
     await q.query(`ALTER TABLE cierres_caja ADD CONSTRAINT cierres_caja_saldo_calculado_ck CHECK (
       saldo_calculado_centavos = CASE WHEN contado_desglose IS NULL THEN esperado_centavos ELSE contado_centavos END - retiro_banco_centavos)`);
+    await q.query('ALTER TABLE cierres_caja DROP CONSTRAINT cierres_caja_observaciones_ck');
+    await q.query(`ALTER TABLE cierres_caja ADD CONSTRAINT cierres_caja_observaciones_ck CHECK (${OBSERVACIONES}
+      AND (diferencia_centavos = 0 OR observaciones IS NOT NULL OR (contado_desglose IS NOT NULL AND abs(diferencia_centavos) < 50)))`);
     await q.query(`ALTER TABLE cierres_caja ADD CONSTRAINT cierres_caja_desglose_ck CHECK (
       CASE WHEN contado_desglose IS NULL THEN num_nonnulls(retiro_desglose, retiro_recibe, ajuste_desglose) = 0
       ELSE coalesce(suma_desglose(contado_desglose, false) = contado_centavos, false)
@@ -70,11 +74,15 @@ export class CorteDenominacion1797280500000 implements MigrationInterface {
     await q.query('ALTER TABLE cierres_caja DROP CONSTRAINT cierres_caja_desglose_ck');
     await q.query('ALTER TABLE cierres_caja DROP CONSTRAINT cierres_caja_saldo_calculado_ck');
     await q.query('ALTER TABLE cierres_caja ADD CONSTRAINT cierres_caja_saldo_calculado_ck CHECK (saldo_calculado_centavos = esperado_centavos - retiro_banco_centavos)');
+    await q.query('ALTER TABLE cierres_caja DROP CONSTRAINT cierres_caja_observaciones_ck');
+    await q.query(`ALTER TABLE cierres_caja ADD CONSTRAINT cierres_caja_observaciones_ck CHECK (${OBSERVACIONES} AND (diferencia_centavos = 0 OR observaciones IS NOT NULL))`);
     await q.query('ALTER TABLE cierres_caja DROP COLUMN contado_desglose, DROP COLUMN retiro_desglose, DROP COLUMN retiro_recibe, DROP COLUMN ajuste_desglose');
     await q.query('DROP FUNCTION desglose_alcanza(jsonb, jsonb, jsonb)');
     await q.query('DROP FUNCTION suma_desglose(jsonb, boolean)');
   }
 }
+
+const OBSERVACIONES = "(observaciones IS NULL OR (btrim(observaciones) <> '' AND char_length(observaciones) <= 300))";
 
 /** Fijo aquí y no importado de `core/denominaciones.ts`: una migración aplicada no cambia. */
 const LLAVES = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50].map((x) => `'${x}'`).join(', ');
