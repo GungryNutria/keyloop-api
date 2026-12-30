@@ -113,9 +113,15 @@ export class FirmasService {
     return { texto, huellaImpreso: this.huellaImpreso(impreso) };
   }
 
+  /** El texto vigente, solo para leerlo (spec 051): no hace falta saber quién es ni sirve para firmar. */
+  async textoParaLeer(privadaId: string, tipo: Firma['tipo'], clase: ClaseFirma): Promise<TextoFirmaDto> {
+    return this.comoTexto(await this.resolver({ privadaId, tipo }, clase, false));
+  }
+
+  private comoTexto = (r: Resuelto): TextoFirmaDto => ({ clase: r.clase, titulo: TITULOS[documentoDe(r.clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto });
+
   private async conImpreso(t: Firma, usuarioId: string, clase: ClaseFirma): Promise<{ texto: TextoFirmaDto; impreso: Omit<TextosFirma, 'fecha'> }> {
-    const r = await this.resolver(t, clase, false);
-    const texto = { clase, titulo: TITULOS[documentoDe(clase, r.tipo)], version: r.version, borrador: r.borrador, texto: r.texto, huella: r.huellaTexto };
+    const texto = this.comoTexto(await this.resolver(t, clase, false));
     return { texto, impreso: await this.datosImpresos(t, usuarioId) };
   }
 
@@ -128,7 +134,7 @@ export class FirmasService {
   }
 
   /** El texto vigente de ese documento para esa persona, con los datos de su privada. */
-  private async resolver(t: Firma, clase: ClaseFirma, bloquea: boolean): Promise<Resuelto> {
+  private async resolver(t: Pick<Firma, 'tipo' | 'privadaId'>, clase: ClaseFirma, bloquea: boolean): Promise<Resuelto> {
     const { tipo } = t;
     if (!firmaDocumentos(tipo)) throw this.noAplica();
     const vigente: TextoCargado | undefined = this.textos.vigente(documentoDe(clase, tipo));

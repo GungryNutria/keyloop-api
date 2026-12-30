@@ -11,7 +11,7 @@ import { DocumentosAltaDto } from '../altas-en-espera/altas-en-espera.dto';
 import { ConfiguracionModule } from '../configuracion/configuracion.controller';
 import { DocumentosModule } from '../documentos/documentos.controller';
 import { DocumentosTitularDto } from '../documentos/documentos.dto';
-import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
+import { CupoSubidas, exigirConectado, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
 import { EnlacesFirmaAltaController, EnlacesFirmaController, FirmaCelularController } from './enlaces.controller';
 import { EnlacesFirmaService } from './enlaces.service';
 import { FirmaEnPapelDto, FirmarDto, ImprimirFirmaDto, TextoFirmaCajaDto } from './firmas.dto';
@@ -27,6 +27,7 @@ export class TitularFirma implements NestInterceptor {
     const { id, altaId } = req.params as { id?: string; altaId?: string };
     const uuid = await new ParseUUIDPipe().transform((altaId ?? id) as string, { type: 'param' });
     await this.firmas.exigirQueFirme(req.sesion, altaId ? { altaId: uuid } : { titularId: uuid });
+    exigirConectado(req);
     return siguiente.handle();
   }
 }
@@ -157,5 +158,5 @@ export class FirmasAltaController {
   }
 }
 
-@Module({ imports: [DocumentosModule, ConfiguracionModule, AltasEnEsperaModule], controllers: [FirmasController, FirmasAltaController, EnlacesFirmaController, EnlacesFirmaAltaController, FirmaCelularController], providers: [FirmasService, TitularFirma, EnlacesFirmaService], exports: [FirmasService] })
+@Module({ imports: [DocumentosModule, ConfiguracionModule, AltasEnEsperaModule], controllers: [FirmasController, FirmasAltaController, EnlacesFirmaController, EnlacesFirmaAltaController, FirmaCelularController], providers: [FirmasService, TitularFirma, EnlacesFirmaService], exports: [FirmasService, EnlacesFirmaService] })
 export class FirmasModule {}

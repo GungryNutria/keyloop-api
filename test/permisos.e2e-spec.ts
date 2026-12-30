@@ -80,6 +80,8 @@ describe('permisos: matriz, aislamiento y bitácora (AC-1, AC-3, AC-27, AC-56, A
     'documento.subir': ['get', `${V}/titulares/${ids.titulares.ana}/documentos`],
     'documento.firmar': ['get', `${V}/titulares/${ids.titulares.ana}/firmas/reglamento/texto`],
     'documento.abrir': ['get', `${V}/documentos/00000000-0000-4000-8000-000000000001/archivo`],
+    // Spec 051: un pre-registro que no existe (409 con los documentos apagados), sin escribir nada; el 200 y el candado están en pre-registros.e2e-spec.ts.
+    'preRegistro.abrirDocumento': ['get', `${V}/pre-registros/00000000-0000-4000-8000-000000000001/documentos/00000000-0000-4000-8000-000000000002/archivo`],
     // Spec 044: la bandeja de facturas (sin escribir nada; el cajero, 403) y la captura con el cuerpo vacío (400 sin escribir, los tres roles).
     'factura.gestionar': ['get', `${V}/facturas`],
     'fiscales.capturar': ['put', `${V}/titulares/${ids.titulares.ana}/datos-fiscales`, {}],

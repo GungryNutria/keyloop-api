@@ -50,6 +50,8 @@ export type PorGuardar<A> = DestinoDocumento & {
   privadaId: string;
   /** Quien lo sube, o quien atiende al que firma. */
   usuarioId: string;
+  /** Spec 051: lo sube la persona con ese enlace de pre-registro. */
+  enlaceRegistroId?: string | null;
   clase: string;
   /** Solo en `adicional` (spec 050, A4). */
   descripcion?: string | null;
@@ -103,7 +105,7 @@ export class GuardadoDocumentos {
       antes = await d.tramo(async () => {
         const a = await d.revisar(false);
         await this.m.insert(DocumentoTitular, {
-          id, empresaId: d.empresaId, privadaId: d.privadaId, creadoPor: d.usuarioId, titularId: d.titularId ?? null, altaId: d.altaId ?? null, clase: d.clase, descripcion: d.descripcion ?? null, estado: 'pendiente', clave, huella: d.huella, origen: d.origen, paginas: d.paginas,
+          id, empresaId: d.empresaId, privadaId: d.privadaId, creadoPor: d.usuarioId, titularId: d.titularId ?? null, altaId: d.altaId ?? null, enlaceRegistroId: d.enlaceRegistroId ?? null, clase: d.clase, descripcion: d.descripcion ?? null, estado: 'pendiente', clave, huella: d.huella, origen: d.origen, paginas: d.paginas,
         });
         return a;
       });
