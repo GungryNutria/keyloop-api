@@ -195,6 +195,8 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
       ['retiro_recibe = $1', ['x'.repeat(81)], DESGLOSE],
       ['retiro_desglose = NULL', [], DESGLOSE],
       [`retiro_desglose = '{"100000": 1}'`, [], 'cierres_caja_desglose_saldo_ck'], // suma bien, pero no se contó ninguno de $1000
+      // Lo mismo aunque un ajuste compense y lo que queda no sea negativo: retirar más de lo contado nunca pasa.
+      [`retiro_desglose = '{"100000": 1}', ajuste_desglose = '{"100000": 1, "50000": -2}'`, [], 'cierres_caja_desglose_saldo_ck'],
       [`ajuste_desglose = '{"50000": -4, "100000": 2}'`, [], 'cierres_caja_desglose_saldo_ck'],
       [`ajuste_desglose = '{"50": 1}'`, [], DESGLOSE],
       ['observaciones = NULL', [], 'cierres_caja_observaciones_ck'],
@@ -217,6 +219,19 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     const ok = await cerrar('super.norte', { ...cuerpo, contadoCentavos: 105_000, contadoDesglose: [p(1000, 1), p(50, 1)] });
     expect([ok.status, ok.body.cierre.diferenciaCentavos, ok.body.cierre.observaciones, ok.body.cierre.saldoAContinuarCentavos]).toEqual([201, -49, null, 105_000]);
     expect((await dia('2026-11-09')).saldoInicial.centavos).toBe(105_000);
+
+    // El mismo borde en la base: 49 pasa y 50 no, de más o de menos.
+    const conDiferencia = async (n: number) => {
+      await db.query('BEGIN');
+      try {
+        return await db.query("UPDATE cierres_caja SET efectivo_cobrado_centavos = efectivo_cobrado_centavos + $2, esperado_centavos = esperado_centavos + $2, diferencia_centavos = $3 WHERE privada_id = $1 AND fecha = '2026-11-08'", [norte, -49 - n, n])
+          .then((r) => r.rowCount, (x: { constraint: string }) => x.constraint);
+      } finally {
+        await db.query('ROLLBACK');
+      }
+    };
+    const pide = 'cierres_caja_observaciones_ck';
+    expect([await conDiferencia(-49), await conDiferencia(49), await conDiferencia(-50), await conDiferencia(50)]).toEqual([1, 1, pide, pide]);
   });
 
   it('spec 054: Mes y Año suman lo mismo que los cortes de cada día, con y sin desglose y con diferencias de centavos', async () => {

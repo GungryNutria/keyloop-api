@@ -124,13 +124,14 @@ export class CierreDto {
   retiroBancoCentavos!: number;
   /** Con `contadoDesglose`, contado − retiro (spec 053); sin él, esperado − retiro (spec 011, D-1). */
   saldoCalculadoCentavos!: number;
-  ajusteSaldoCentavos!: number;
+  /** 0 si el cierre no tiene ajuste. Nulo solo para el cajero, tenga ajuste o no. */
+  ajusteSaldoCentavos!: number | null;
   /** Saldo calculado + ajuste: el saldo inicial que arrastra el día siguiente. */
   saldoAContinuarCentavos!: number;
   observaciones!: string | null;
   cerradoPor!: PersonaDto;
   cerradoEn!: string;
-  /** Nulo si el cierre no tiene ajuste. También para el cajero, aunque lo tenga (`ajusteSaldoCentavos` sí viene). */
+  /** Nulo si el cierre no tiene ajuste. También para el cajero, aunque lo tenga. */
   ajuste!: AjusteAplicadoDto | null;
   /** Spec 053: lo contado por billetes y monedas, de mayor a menor; nulo en un cierre sin desglose. */
   contadoDesglose!: PiezasDto[] | null;
@@ -138,7 +139,7 @@ export class CierreDto {
   retiroDesglose!: PiezasDto[] | null;
   /** Quien recibió el retiro para corte; nulo en los mismos casos. */
   retiroRecibe!: string | null;
-  /** Con signo; nulo si no hay ajuste o el cierre no tiene desglose. */
+  /** Con signo; nulo si no hay ajuste o el cierre no tiene desglose, y siempre para el cajero. */
   ajusteDesglose!: PiezasAjusteDto[] | null;
   /** Lo que quedó en la caja (contado − retiro + ajuste): suma `saldoAContinuarCentavos`. Nulo en un cierre sin desglose. */
   saldoDesglose!: PiezasDto[] | null;
@@ -283,13 +284,16 @@ export class AnuladosSinAutorizacionDto {
   total!: SumaSinAutorizacionDto;
 }
 
+/** Al cajero solo le llega `cierreFecha` (spec 053, D6). */
 export class AjustePendienteDto {
-  solicitudId!: string;
-  cierreId!: string;
+  /** No viene para el cajero. */
+  solicitudId?: string;
+  /** No viene para el cajero. */
+  cierreId?: string;
   cierreFecha!: string;
-  /** El ajuste acumulado que quedaría al autorizarlo. */
-  ajusteCentavos!: number;
-  /** Spec 053: ese ajuste por billetes y monedas; solo si el cierre tiene desglose. */
+  /** El ajuste acumulado que quedaría al autorizarlo. No viene para el cajero. */
+  ajusteCentavos?: number;
+  /** Spec 053: ese ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero. */
   ajusteDesglose?: PiezasAjusteDto[];
 }
 
@@ -334,8 +338,16 @@ export class CierreDiaDto {
   /** Solo en un día cerrado; vacío si no hay. */
   movimientosPosteriores!: MovimientoPosteriorDto[];
   efectoPosteriorCentavos!: number;
-  /** Saldo calculado + efecto de los movimientos posteriores; nulo si el día no está cerrado. */
+  /**
+   * Sin desglose: saldo calculado + efecto de los movimientos posteriores. Con desglose (spec 053) es `cierre.saldoAContinuarCentavos`: el
+   * saldo sale de lo contado y no se sugiere otro. Nulo si el día no está cerrado.
+   */
   saldoConMovimientosCentavos!: number | null;
+  /**
+   * Spec 053: al cerrar un día atrasado, el neto de efectivo (cobros − gastos − devoluciones) de los días posteriores, hasta hoy; ese dinero ya
+   * está en la caja y no es del día que se cierra. 0 si es hoy. Nulo si el día no se puede cerrar (`cerrado`, `fueraDeOrden`) y para el cajero.
+   */
+  efectivoPosteriorCentavos!: number | null;
   /** El ajuste por autorizar que afecta este día: el de su cierre, o (día abierto) el del último cierre, que impide cerrar. */
   ajustePendiente!: AjustePendienteDto | null;
   /** El día cerrado es el último cierre de la privada (solo ese se ajusta). */

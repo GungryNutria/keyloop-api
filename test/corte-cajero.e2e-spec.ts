@@ -57,7 +57,7 @@ describe('corte del cajero (spec 053, AC-5)', () => {
     expect(completo.anuladosSinAutorizacion.filas).toHaveLength(1);
     // Todo lo demás es idéntico, incluida la sección de D7.
     expect(suyo).toEqual({
-      ...completo, dineroRetenido: [], reembolsos: completo.reembolsos.map((r: object) => ({ ...r, titularNombre: null, autorizoPor: null })),
+      ...completo, dineroRetenido: [], efectivoPosteriorCentavos: null, reembolsos: completo.reembolsos.map((r: object) => ({ ...r, titularNombre: null, autorizoPor: null })),
     });
   });
 
@@ -65,6 +65,8 @@ describe('corte del cajero (spec 053, AC-5)', () => {
     // 100,000 + 540 − 40 + 0 (los $500 del saldo) + 540 + 60 pesos.
     const { esperadoCentavos } = (await corte('caja.norte')).body;
     expect(esperadoCentavos).toBe(210_000);
+    // N1: visto desde ayer, el neto de hoy ya resta la devolución de $40; al cajero no se le manda.
+    expect([(await corte('super.norte', masDias(x.hoy, -1))).body.efectivoPosteriorCentavos, (await corte('caja.norte')).body.efectivoPosteriorCentavos]).toEqual([110_000, null]);
     const cuerpo = { fecha: x.hoy, esperadoCentavos, contadoCentavos: 210_000, contadoDesglose: [p(1000, 2), p(100, 1)], retiroBancoCentavos: 100_000, retiroDesglose: [p(1000, 1)], retiroRecibe: 'Persona Prueba' };
     const cierra = await cerrar('caja.norte', cuerpo);
     expect([cierra.status, cierra.body.cierre?.saldoDesglose, cierra.body.cierre?.cerradoPor.id]).toEqual([201, [p(1000, 1), p(100, 1)], x.e.ids.usuarios['caja.norte']]);
@@ -76,9 +78,43 @@ describe('corte del cajero (spec 053, AC-5)', () => {
     const ajuste = { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)], motivo: 'Motivo del ajuste' };
     expect((await x.e.api('caja.norte').post(`${V}/cierres/${id}/ajuste`, ajuste)).status).toBe(403);
     for (const ruta of ['cierre', 'cierre/pdf']) expect((await x.e.api('caja.norte').get(`${V}/reportes/${ruta}?fecha=${x.hoy}`)).status).toBe(403);
-    // Con un ajuste aplicado ve el saldo que quedó, no quién lo pidió ni por qué.
-    expect((await x.e.api('admin.demo').post(`${V}/cierres/${id}/ajuste`, ajuste)).body.cierre.ajuste.motivo).toBe('Motivo del ajuste');
-    expect((await corte('caja.norte')).body.cierre).toMatchObject({ ajusteSaldoCentavos: 5_000, saldoAContinuarCentavos: 115_000, ajuste: null });
+  });
+
+  it('D6 (B1): POST /cierres le responde filtrado, igual que GET', async () => {
+    await x.db.query('DELETE FROM cierres_caja WHERE fecha = $1', [x.hoy]);
+    const { esperadoCentavos } = (await corte('caja.norte')).body;
+    const r = await cerrar('caja.norte', { fecha: x.hoy, esperadoCentavos, contadoCentavos: 210_000, contadoDesglose: [p(1000, 2), p(100, 1)], retiroBancoCentavos: 0 });
+    const completo = (await corte('admin.demo')).body;
+    expect(r.status).toBe(201);
+    expect([completo.dineroRetenido.length > 0, completo.reembolsos[0].titularNombre, completo.cierre.ajusteSaldoCentavos]).toEqual([true, 'Ana Prueba', 0]);
+    expect([r.body.dineroRetenido, r.body.reembolsos[0].titularNombre, r.body.reembolsos[0].autorizoPor, r.body.cierre.ajusteSaldoCentavos]).toEqual([[], null, null, null]);
+    expect(r.body).toEqual((await corte('caja.norte')).body);
+  });
+
+  it('D6 (B1): con un ajuste pendiente o aplicado solo recibe la fecha que lo bloquea y el saldo real', async () => {
+    const suyo = async () => (await corte('caja.norte')).body;
+    const id = (await suyo()).cierre.id;
+    const ajuste = { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)], motivo: 'Motivo del ajuste' };
+    const sinAjuste = { ajusteSaldoCentavos: null, ajuste: null, ajusteDesglose: null };
+    const pide = await x.e.api('super.norte').post(`${V}/cierres/${id}/ajuste`, ajuste);
+    const solicitudId = pide.body.ajustePendiente.solicitudId;
+    expect(pide.body.ajustePendiente).toEqual({ solicitudId, cierreId: id, cierreFecha: x.hoy, ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)] });
+    const pendiente = await suyo();
+    expect(pendiente.ajustePendiente).toEqual({ cierreFecha: x.hoy });
+    expect(pendiente.cierre).toMatchObject({ ...sinAjuste, saldoAContinuarCentavos: 210_000 });
+
+    expect((await x.e.api('admin.demo').post(`${V}/solicitudes/${solicitudId}/aprobar`, {})).status).toBe(200);
+    expect((await corte('super.norte')).body.cierre).toMatchObject({ ajusteSaldoCentavos: 5_000, ajuste: { motivo: 'Motivo del ajuste' }, ajusteDesglose: [p(50, 1)] });
+    const aplicado = await suyo();
+    expect(aplicado.ajustePendiente).toBeNull();
+    expect(aplicado.cierre).toMatchObject({ ...sinAjuste, saldoAContinuarCentavos: 215_000, saldoDesglose: [p(1000, 2), p(100, 1), p(50, 1)] });
+    expect(JSON.stringify(aplicado)).not.toContain('Motivo del ajuste');
+
+    // Con el día abierto y el último cierre por autorizar, sabe por qué no puede cerrar y nada más.
+    await x.db.query('UPDATE cierres_caja SET fecha = fecha - 1 WHERE id = $1', [id]);
+    await x.e.api('super.norte').post(`${V}/cierres/${id}/ajuste`, { ...ajuste, ajusteCentavos: 10_000, ajusteDesglose: [p(50, 2)] });
+    expect(await suyo()).toMatchObject({ estado: 'abierto', cierre: null });
+    expect((await suyo()).ajustePendiente).toEqual({ cierreFecha: masDias(x.hoy, -1) });
   });
 });
 
