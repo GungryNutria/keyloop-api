@@ -133,7 +133,7 @@ export class RecordatoriosJob {
     const [titulares, tags, consentimientos, casas] = await Promise.all([
       m.find(Titular, { where: { estado: 'activo' }, select: { id: true, estado: true, celular: true, tipo: true, unidadId: true, creadoEn: true } }),
       m.find(Tag, { where: { estadoAdmin: 'activo' } }),
-      m.query('SELECT titular_id, acepta, celular FROM avisos_whatsapp') as Promise<{ titular_id: string; acepta: boolean; celular: string }[]>,
+      m.query('SELECT DISTINCT ON (titular_id) titular_id, acepta, celular FROM consentimientos_whatsapp ORDER BY titular_id, numero DESC') as Promise<{ titular_id: string; acepta: boolean; celular: string }[]>,
       // T-3b: en cobro por casa, las casas (con o sin TAGs) reciben su propio aviso.
       modalidad === 'por_unidad' ? m.find(Unidad, { where: { estado: 'activa' } }) : Promise.resolve([] as Unidad[]),
     ]);
