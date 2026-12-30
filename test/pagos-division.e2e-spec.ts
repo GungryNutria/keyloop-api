@@ -170,8 +170,8 @@ describe('el pago 2 de una división cobra lo anunciado (spec 025)', () => {
     const porHora = (await generar('hora-6')).body;
     expect(porHora.codigo).toBe('DEMASIADOS_INTENTOS');
     // El más viejo de los 5 lleva 5 minutos: faltan 55.
-    expect(porHora.detalles.reintentarEn).toBeGreaterThan(3200);
-    expect(porHora.detalles.reintentarEn).toBeLessThanOrEqual(3300);
+    expect(porHora.detalles.reintentarEnSegundos).toBeGreaterThan(3200);
+    expect(porHora.detalles.reintentarEnSegundos).toBeLessThanOrEqual(3300);
     await envejecer('2 hours');
     for (const i of [1, 2, 3, 4, 5]) {
       expect((await generar(`dia-${i}`)).status).toBe(201);
@@ -179,7 +179,7 @@ describe('el pago 2 de una división cobra lo anunciado (spec 025)', () => {
     }
     const porDia = (await generar('dia-11')).body;
     // Con los dos topes pasados manda el más largo: el del día.
-    expect(porDia.detalles.reintentarEn).toBeGreaterThan(3600 * 21);
-    expect(porDia.detalles.reintentarEn).toBeLessThanOrEqual(3600 * 22);
+    expect(porDia.detalles.reintentarEnSegundos).toBeGreaterThan(3600 * 21);
+    expect(porDia.detalles.reintentarEnSegundos).toBeLessThanOrEqual(3600 * 22);
   });
 });

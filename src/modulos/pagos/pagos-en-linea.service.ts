@@ -136,11 +136,11 @@ export class PagosEnLineaService {
       const propuesta = await this.cobro.propuesta(t.id);
       const a = borradorAPagar(propuesta, periodo, 'en_linea', enAvisoDeVence(hoy, p.diaInicioPeriodo, p.avisoVenceDias));
       if (!a?.borrador) throw NADA_QUE_PAGAR();
-      // Q-3 B (review #102, M2): la numeración sigue si lo que queda de la selección pendiente es lo mismo que se pide (los TAGs que ya no
-      // están en el Pagar no cuentan); no sigue si la división era de anualidades y ya no queda ninguna (lo que falta se pagó en la caja).
+      // Q-3 B (review #102, M2): la numeración sigue si lo que queda de la selección pendiente es lo mismo que se pide; los TAGs que ya no
+      // están en el Pagar no cuentan (su anualidad se pagó en un pago de la división o en la caja, o nunca tuvieron qué pagar).
       const enPagar = new Set(a.borrador.renglones.map((r) => r.tagId));
       const queda = (ids: readonly string[]) => ids.filter((x) => enPagar.has(x));
-      const sigue = pendiente && mismaSeleccion(queda(anual), queda(pendiente.anual)) && (pendiente.anual.length === 0 || queda(pendiente.anual).length > 0) ? pendiente : null;
+      const sigue = pendiente && mismaSeleccion(queda(anual), queda(pendiente.anual)) ? pendiente : null;
       const anunciado = sigue && sinLoNuevoDeLoPagado(a.borrador, propuesta, sigue.pagado, anual);
       const resto = anunciado && anunciado.renglones.length > 0 ? anunciado : null;
       const previos = resto ? (sigue as NonNullable<typeof sigue>).numero : 0;
@@ -310,7 +310,7 @@ export class PagosEnLineaService {
         }
         const n = await this.db.intentos(m, s.cuentaId);
         if (excedeLimite(n.hora, n.dia)) {
-          throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Hiciste muchos intentos de pago. Espera un rato antes de volver a intentarlo.', { detalles: { reintentarEn: n.reintentarEn } });
+          throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Hiciste muchos intentos de pago. Espera un rato antes de volver a intentarlo.', { detalles: { reintentarEnSegundos: n.reintentarEn } });
         }
         // S18: el tope del día de la privada, bajo su candado y en el mismo tramo que inserta (dos POST a la vez no lo rebasan). Spec 025:
         // el del medio, sobre el importe (cuotas + cargo).
