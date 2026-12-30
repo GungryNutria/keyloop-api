@@ -98,12 +98,12 @@ class VariablesEntorno {
   @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
   WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO?: string;
 
-  /** Sesión web del residente (spec 020, Q3): días sin uso antes de vencer (por omisión 7). */
+  /** Sesión del residente, web y app (spec 020, Q3; spec 055): días sin uso antes de vencer (por omisión 7). */
   @IsOptional()
   @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
   RESIDENTE_SESION_INACTIVIDAD_DIAS?: string;
 
-  /** Sesión web del residente: vida máxima en días (por omisión 30). La app no vence. */
+  /** Sesión del residente, web y app: vida máxima en días (por omisión 30). */
   @IsOptional()
   @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
   RESIDENTE_SESION_VIDA_MAXIMA_DIAS?: string;
@@ -200,7 +200,7 @@ export interface Config {
   whatsapp: ConfigWhatsapp | null;
   /** Recordatorios de pago (spec 021): modo y plantillas de los avisos. */
   recordatorios: ConfigRecordatorios;
-  /** Vencimiento de la sesión web del residente, en días (spec 020, Q3: 7 sin uso y 30 de vida máxima). */
+  /** Vencimiento de la sesión del residente, web y app, en días (spec 020, Q3, y 055: 7 sin uso y 30 de vida máxima). */
   residenteSesion: { inactividadDias: number; vidaMaximaDias: number };
   /** Saltos de proxy de confianza (`trust proxy`). */
   confiarProxies: number;

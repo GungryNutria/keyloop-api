@@ -255,11 +255,9 @@ export class PagosEnLineaService {
   /**
    * `POST /residente/pagos`. Idempotente por `Idempotency-Key` (la misma llave devuelve el mismo pago sin otro cargo) y con a lo más un
    * pago abierto vigente por titular y por casa (otra llave devuelve el del titular, con su total congelado; el de otro titular de la casa
-   * es 409 `PAGO_EN_CURSO`). `ip`: la del residente, detrás de los proxies de confianza. `terminos`: la versión aceptada (T-2b).
+   * es 409 `PAGO_EN_CURSO`). Desde la web o la app (spec 055: las dos sesiones vencen); la bitácora guarda el canal. `ip`: la del residente, detrás de los proxies de confianza. `terminos`: la versión aceptada (T-2b).
    */
   async crear(s: SesionResidente, llave: string | undefined, ip: string, terminos: { version: string }, anual?: readonly string[]): Promise<PagoEnLineaDto> {
-    // S13: la app (Bearer sin vencimiento) queda fuera de la F2; solo la sesión web, que vence y pasa por OrigenGuard.
-    if (s.canal !== 'web') throw new ErrorApi(403, 'PAGO_SOLO_WEB', 'El pago en línea se hace desde el portal web.');
     if (!llave || llave.length > 100) {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'Idempotency-Key', codigo: 'invalido', mensaje: 'Falta la cabecera Idempotency-Key (hasta 100 caracteres).' }] });
     }
@@ -317,7 +315,7 @@ export class PagosEnLineaService {
           cargoServicioCentavos: c.cargoServicioCentavos, periodo: c.periodo, ipCliente: ip, vigenciaMin: VIGENCIA_PAGO_MIN[c.medio],
         });
         await this.db.aceptarTerminos(m, { ...ctx, pagoId: pago.id, cuentaId: s.cuentaId, version: TERMINOS_VIGENTES.version, sha256: TERMINOS_VIGENTES.sha256, ip });
-        await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: pago.id, accion: 'crear', despues: { medio: pago.medio, totalCentavos: pago.totalCentavos, cargoServicioCentavos: pago.cargoServicioCentavos, periodo: c.periodo } });
+        await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: pago.id, accion: 'crear', despues: { medio: pago.medio, totalCentavos: pago.totalCentavos, cargoServicioCentavos: pago.cargoServicioCentavos, periodo: c.periodo, canal: s.canal } });
         return { pago, nuevo: true };
       });
     } catch (e) {
@@ -368,13 +366,12 @@ export class PagosEnLineaService {
    * pagar otra cosa (p. ej. cambiar de mensualidad a anualidad) sin esperar las 24 h. Sin estado nuevo: pasa a `expirado` (`vencio`, con
    * motivo `CANCELADO`), que ya es «sin cobro, deja pagar otra vez»: libera el pago abierto del titular y deja de contar en el tope del día.
    * Si después llega la transferencia, la confirmación hace lo de un `expirado`: la aplica si todavía procede o la deja `por_reembolsar`
-   * (devolución manual: Openpay no devuelve SPEI). Solo el titular dueño (RLS + `titular_id`; ajeno o inexistente: 404) y solo con la sesión
-   * web; otro estado: 409 `PAGO_NO_CANCELABLE`.
+   * (devolución manual: Openpay no devuelve SPEI). Solo el titular dueño (RLS + `titular_id`; ajeno o inexistente: 404), por la web o la
+   * app; otro estado: 409 `PAGO_NO_CANCELABLE`.
    * TODO(spec 025, T-10): no se cancela el cargo en Openpay. Su API no documenta cómo cancelar un cargo `bank_account` en curso; verificarlo
    * en el sandbox. Mientras, la referencia sigue viva en Openpay hasta su `due_date` y lo que llegue se concilia como arriba.
    */
   async cancelar(s: SesionResidente, id: string): Promise<PagoEnLineaDto> {
-    if (s.canal !== 'web') throw new ErrorApi(403, 'PAGO_SOLO_WEB', 'El pago en línea se hace desde el portal web.');
     const t = s.titular as TitularResidente;
     const pago = await this.db.comoResidente(s, async (m) => {
       const p = await this.db.porId(m, id, t.id);
@@ -389,7 +386,7 @@ export class PagosEnLineaService {
       const anterior = p.estado;
       if (!esAbierto(anterior)) throw NO_CANCELABLE();
       const listo = await this.db.pasar(m, id, 'vencio', { motivo: MOTIVO_CANCELADO });
-      await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: id, accion: 'cancelar', despues: { estadoAnterior: anterior, estado: listo.estado, motivo: MOTIVO_CANCELADO } });
+      await this.db.bitacora(m, { ...ctx, cuentaId: s.cuentaId, pagoId: id, accion: 'cancelar', despues: { estadoAnterior: anterior, estado: listo.estado, motivo: MOTIVO_CANCELADO, canal: s.canal } });
       return listo;
     });
     return this.respuesta(s, cancelado);
