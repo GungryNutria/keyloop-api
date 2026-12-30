@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, OmitType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { DENOMINACIONES, MAX_PIEZAS } from '../../core/denominaciones';
@@ -29,7 +29,7 @@ export class PiezasAjusteDto {
 }
 
 export class ConsultaCierreDiaDto {
-  /** Día local de la privada (AAAA-MM-DD); por omisión, hoy en su zona horaria. Un día futuro da 422 `FECHA_FUTURA`. */
+  /** Día local de la privada (AAAA-MM-DD); por omisión, hoy en su zona horaria. Un día futuro da 422 `FECHA_FUTURA`; al cajero, otro día que no sea hoy, 403 `SOLO_DIA_DE_HOY`. */
   @IsOptional() @Matches(FECHA, fechaFormato) @IsISO8601({ strict: true }, fechaExiste)
   fecha?: string;
 }
@@ -39,7 +39,7 @@ export class ConsultaCierreDiaDto {
  * 422 `FECHA_FUTURA`; 409 `AJUSTE_PENDIENTE` si el último cierre tiene un ajuste por autorizar.
  */
 export class CerrarDiaDto {
-  /** Día local a cerrar (AAAA-MM-DD). */
+  /** Día local a cerrar (AAAA-MM-DD). El cajero solo cierra hoy (403 `SOLO_DIA_DE_HOY`; spec 053, D9). */
   @Matches(FECHA, fechaFormato) @IsISO8601({ strict: true }, fechaExiste)
   fecha!: string;
   /** El esperado en caja que vio el usuario (D-11). Si el servidor calcula otro (entró un movimiento), 409 `CIFRAS_CAMBIARON`. */
@@ -62,7 +62,7 @@ export class CerrarDiaDto {
   retiroDesglose?: PiezasDto[];
   /** Spec 053: quien recibe el retiro, hasta 80 caracteres. Obligatorio si hay retiro y `contadoDesglose` (422 `RETIRO_SIN_RECIBE`). */
   @IsOptional() @IsString() @MaxLength(80) retiroRecibe?: string;
-  /** Obligatorias si la diferencia ≠ 0 (422 `OBSERVACIONES_REQUERIDAS`), hasta 300 caracteres. */
+  /** Obligatorias si la diferencia ≠ 0; con `contadoDesglose`, desde 50 centavos (422 `OBSERVACIONES_REQUERIDAS`). Hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
   /**
    * Solo en el primer cierre de la privada (R-3), que hace un administrador: el efectivo con el que arrancó la caja. Falta en el primer
@@ -130,7 +130,7 @@ export class CierreDto {
   observaciones!: string | null;
   cerradoPor!: PersonaDto;
   cerradoEn!: string;
-  /** Nulo si el cierre no tiene ajuste. */
+  /** Nulo si el cierre no tiene ajuste. También para el cajero, aunque lo tenga (`ajusteSaldoCentavos` sí viene). */
   ajuste!: AjusteAplicadoDto | null;
   /** Spec 053: lo contado por billetes y monedas, de mayor a menor; nulo en un cierre sin desglose. */
   contadoDesglose!: PiezasDto[] | null;
@@ -186,6 +186,12 @@ export class ReembolsoDelDiaDto {
   ticketFolios!: number[];
   /** Spec 043: día en que se cobró el ticket anulado (AAAA-MM-DD); nulo en una suspensión. */
   ticketFecha!: string | null;
+}
+
+/** Una devolución como sale en el corte (spec 053): al cajero, sin nombres. */
+export class ReembolsoDelCorteDto extends OmitType(ReembolsoDelDiaDto, ['autorizoPor'] as const) {
+  /** Quien aprobó; en un `sobrante`, el cajero que lo entregó. Nulo para el cajero (igual que `titularNombre`). */
+  autorizoPor!: PersonaDto | null;
 }
 
 /** Spec 043: un ticket del día que usó el saldo del anulado al que sustituye; cuenta solo lo que entró. */
@@ -306,7 +312,7 @@ export class CierreDiaDto {
   /** Reembolsos (spec 019) y devoluciones de tickets anulados (spec 043) en efectivo del día (del cierre si está cerrado). */
   reembolsosEfectivoCentavos!: number;
   /** Todo el dinero que salió en el día (efectivo y transferencia), por hora: reembolsos (spec 019) y devoluciones de tickets anulados (spec 043). */
-  reembolsos!: ReembolsoDelDiaDto[];
+  reembolsos!: ReembolsoDelCorteDto[];
   /**
    * Saldo inicial + efectivo − gastos − reembolsos en efectivo; nulo si no hay saldo inicial. Es el que se manda como `esperadoCentavos`
    * al cerrar.
@@ -316,7 +322,7 @@ export class CierreDiaDto {
   ticketsEfectivo!: number;
   /** Spec 043: los que usaron el saldo de un ticket anulado y cuentan solo lo que entró; vacío si no hay. */
   ticketsConSaldo!: TicketConSaldoDto[];
-  /** Spec 043: informativo, no entra en ninguna suma; vacío si no hay. */
+  /** Spec 043: informativo, no entra en ninguna suma; vacío si no hay y para el cajero. */
   dineroRetenido!: DineroRetenidoDto[];
   /** Spec 052: «Anulados y cobrados de nuevo sin autorización» del día; informativo. */
   anuladosSinAutorizacion!: AnuladosSinAutorizacionDto;

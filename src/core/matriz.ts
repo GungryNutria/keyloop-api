@@ -57,7 +57,8 @@ export const MATRIZ = {
   'gasto.registrar': ['captura', 'autoriza', 'si'],
   'gasto.cancelar': ['solicita', 'autoriza', 'si'],
   'turno.corte': ['si', 'si', 'si'],
-  'cierre.dia': ['no', 'si', 'si'],
+  // Spec 053 (D6, D9): el cajero también cuenta y cierra, solo el día de hoy (lo limita `CierresService`); no ajusta ni ve el reporte de cierre.
+  'cierre.dia': ['si', 'si', 'si'],
   'cierre.modificar': ['no', 'solicita', 'autoriza'],
   'panel.exportar': ['no', 'si', 'si'],
   'privada.elegir': ['asignadas', 'asignadas', 'empresa'],

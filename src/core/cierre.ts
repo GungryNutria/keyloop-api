@@ -22,7 +22,7 @@ export interface EntradaCierre {
   retiroBanco: Centavos;
   /** Ajuste de saldo (D-6); 0 al cerrar. */
   ajusteSaldo?: Centavos;
-  /** Obligatorias si la diferencia ≠ 0 (Q5). */
+  /** Obligatorias si la diferencia ≠ 0 (Q5); con desglose, desde 50 centavos (spec 053, D8). */
   observaciones?: string | null;
   /** Spec 053: lo contado por billetes y monedas. Sin él, el cierre conserva la fórmula anterior (esperado − retiro). */
   contadoDesglose?: Desglose | null;
@@ -30,6 +30,12 @@ export interface EntradaCierre {
   retiroDesglose?: Desglose | null;
   retiroRecibe?: string | null;
 }
+
+/**
+ * Spec 053 (D8): la moneda más chica es de 50¢, así que una diferencia menor no se puede contar: en un cierre con desglose se guarda y se
+ * muestra, pero no pide observaciones. También en `cierres_caja_observaciones_ck`.
+ */
+const DIFERENCIA_CON_OBSERVACIONES: Centavos = 50;
 
 /** Spec 053: el corte por billetes y monedas. */
 export interface DesgloseCierre {
@@ -117,7 +123,8 @@ export function calcularCierre(e: EntradaCierre): CifrasCierre {
   const diferencia = e.contado - esperado;
   const saldoCalculado = (desglose ? e.contado : esperado) - e.retiroBanco;
   const observaciones = textoONulo(e.observaciones);
-  if (diferencia !== 0 && observaciones === null) {
+  const exigeObservaciones = desglose ? Math.abs(diferencia) >= DIFERENCIA_CON_OBSERVACIONES : diferencia !== 0;
+  if (exigeObservaciones && observaciones === null) {
     throw new ErrorNegocio('OBSERVACIONES_REQUERIDAS', 'Escribe observaciones: el efectivo contado no coincide con el esperado.', { diferencia });
   }
   return {
