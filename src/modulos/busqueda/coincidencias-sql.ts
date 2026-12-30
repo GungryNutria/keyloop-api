@@ -45,6 +45,10 @@ export function coincidencias(q: string): Coincidencias | null {
   const deUnidad = palabras.filter((x) => !PALABRAS_DE_DIRECCION.has(x));
   const patrones = (ps: string[]) => ps.map((x) => `(^| )${x}`);
   const soloDigitos = digitos.length === compacto.length;
+  // Spec 058: en un domicilio una palabra también empieza tras un guion («31-2») y los ceros iniciales no cuentan («001» es la casa 1). Cuatro dígitos o
+  // más con cero y nada más son el final de un TAG o de un celular: ahí se quedan, para que las casas no los tapen.
+  const conCeros = /^0\d{3,}$/.test(texto);
+  const deDomicilio = (x: string) => `(^|[^a-z0-9ñ])${conCeros || !/^\d/.test(x) ? x : `0*${x.replace(/^0+(?=\d)/, '')}`}`;
   const tagCompleto = digitos.length === 8;
   return {
     texto, compacto, digitos, tagCompleto,
@@ -56,7 +60,7 @@ export function coincidencias(q: string): Coincidencias | null {
     placas: compacto.length >= 3 ? { sql: (n) => `v.placas_norm LIKE ${n}`, valor: `%${compacto}%` } : null,
     celular: digitos.length >= 4 && soloDigitos ? { sql: (n) => `t.celular <> '0000000000' AND t.celular LIKE ${n}`, valor: `%${digitos}%` } : null,
     nombre: palabras.length > 0 ? { sql: (n) => `t.busqueda ~ ALL (${n}::text[])`, valor: patrones(palabras) } : null,
-    unidad: deUnidad.length > 0 ? { sql: (n) => `u.busqueda ~ ALL (${n}::text[]) AND u.estado = 'activa'`, valor: patrones(deUnidad) } : null,
+    unidad: deUnidad.length > 0 ? { sql: (n) => `u.busqueda ~ ALL (${n}::text[]) AND u.estado = 'activa'`, valor: deUnidad.map(deDomicilio) } : null,
   };
 }
 

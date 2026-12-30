@@ -14,9 +14,9 @@ if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten la
 const BORRA = [
   'avisos_equipo_vistos', 'avisos_equipo', 'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'consentimientos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
   'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_correcciones', 'cierres_caja', 'gastos',
-  'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera', 'titulares', 'unidades', 'importaciones',
+  'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera', 'titulares', 'importaciones',
 ];
-const CONSERVA = ['calles', 'tarifas', 'ciclos_escolares', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
+const CONSERVA = ['colonias', 'calles', 'edificios', 'unidades', 'tarifas', 'ciclos_escolares', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
 const V = '/api/v1';
 
 async function xlsx(hojas: Record<string, Fila[]>): Promise<Buffer> {
@@ -38,7 +38,8 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       SELECT empresa_id INTO e FROM privadas WHERE id = p;
       SELECT id INTO tar FROM tarifas WHERE privada_id = p LIMIT 1;
       INSERT INTO calles (empresa_id, privada_id, nombre, nombre_norm, clave_corta) VALUES (e, p, 'Calle Vieja', 'calle vieja', 'VIE') RETURNING id INTO calle;
-      INSERT INTO unidades (empresa_id, privada_id, calle_id, interior, clave, busqueda) VALUES (e, p, calle, '9', 'VIE-9', 'calle vieja 9') RETURNING id INTO uni;
+      INSERT INTO colonias (empresa_id, privada_id, nombre, nombre_norm) VALUES (e, p, 'Colonia Vieja', 'colonia vieja');
+      INSERT INTO unidades (empresa_id, privada_id, calle_id, edificio, interior, clave, busqueda) VALUES (e, p, calle, 'A', '9', 'VIE-A-9', 'calle vieja a 9') RETURNING id INTO uni;
       INSERT INTO importaciones (empresa_id, privada_id, archivo_nombre, archivo_sha256, estado, creada_por) VALUES (e, p, 'vieja.xlsx', 'x', 'confirmada', caja) RETURNING id INTO imp;
       INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular, importacion_id)
         VALUES (e, p, 'residente', 'Titular Viejo', 'titular viejo', uni, 'propietario', '8710000088', imp) RETURNING id INTO tit;
@@ -172,12 +173,12 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
   });
 
   it('un fallo a medias revierte todo; una tabla de la privada sin clasificar detiene antes de borrar', async () => {
-    // Una llave foránea hacia `unidades` (penúltima en borrarse), como la que podría agregar una migración futura.
-    await db.query('CREATE TABLE estorbo (unidad_id uuid REFERENCES unidades (id))');
-    await db.query('INSERT INTO estorbo SELECT id FROM unidades WHERE privada_id = $1 LIMIT 1', [norte]);
+    // Una llave foránea hacia `titulares` (penúltima en borrarse), como la que podría agregar una migración futura.
+    await db.query('CREATE TABLE estorbo (titular_id uuid REFERENCES titulares (id))');
+    await db.query('INSERT INTO estorbo SELECT id FROM titulares WHERE privada_id = $1 LIMIT 1', [norte]);
     let antes = await foto();
     let r = correr({ privada: norte, confirmar: 'BORRAR' });
-    expect([r.codigo, r.salida.includes('estorbo_unidad_id_fkey')]).toEqual([3, true]);
+    expect([r.codigo, r.salida.includes('estorbo_titular_id_fkey')]).toEqual([3, true]);
     expect(await foto()).toEqual(antes);
 
     await db.query('ALTER TABLE estorbo ADD COLUMN privada_id uuid');

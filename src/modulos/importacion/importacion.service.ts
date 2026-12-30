@@ -16,16 +16,17 @@ import { compararMeses, Mes, normalizarMes, sumarMeses } from '../../core/meses'
 import { sinCobroDeTipo } from '../../core/precios';
 import { estadoAdminDesdeEstatus, motivoDesdeEstatus } from '../../core/precalculo-inovaccess';
 import type { TipoTitular } from '../../core/tipos';
-import { claveUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
+import { derivarUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Calle, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
+import { Calle, Edificio, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { type MotivoBloqueo, TEXTO_MOTIVO } from '../../core/inventario';
 import { bloquearNumeros, candadoInventario, registrarImportados, type SituacionNumero, situacionDe } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
+import { edificioPorNombre, nombresDeEdificios } from '../unidades/edificios';
 import { datosQueConservan } from './conserva';
 import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
@@ -43,6 +44,12 @@ const placasNorm = (p: string): string => p.toLowerCase().replace(/[^a-z0-9]/g, 
 const vacio = (x: string | null | undefined): string | null => (x === undefined || x === null || x.trim() === '' ? null : x.trim());
 /** El TAG que se actualiza tiene al menos un renglón en un ticket vigente (dentro del `ON CONFLICT` de `tags`). */
 const CON_COBROS = "EXISTS (SELECT 1 FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id WHERE r.tag_id = tags.id AND t.estado = 'vigente')";
+const CALLE_REPETIDA = 'Hay más de una calle con ese nombre: la importación aún no distingue colonias.';
+/** Los nombres que tienen dos o más calles activas, una por colonia (spec 058). Hasta la E2 la importación no las distingue: no elige una. */
+const repetidas = (calles: readonly Calle[]): Set<string> => {
+  const vistas = new Set<string>();
+  return new Set(calles.map((c) => c.nombreNorm).filter((n) => vistas.size === vistas.add(n).size));
+};
 const SI = new Set(['si', 'sí', 'true', '1', 'con factura', 'con']);
 
 /** Cómo guarda la confirmación cada campo de una persona que ya existe (`CAMPOS_IMPORTADOS`), en el `ON CONFLICT` de `titulares`. */
@@ -265,7 +272,9 @@ export class ImportacionService {
       ) as Promise<{ id: string }[]>,
     ]);
     const callesDb = new Map(calles.map((c) => [c.nombreNorm, c]));
-    const unidadesDb = new Map(unidades.map((u) => [u.clave, u]));
+    const callesRepetidas = repetidas(calles);
+    const unidadesDb = new Map(unidades.filter((u) => u.estado === 'activa').map((u) => [u.clave, u])); // la clave solo es única entre las activas
+    const edificiosDb = await nombresDeEdificios(this.m, unidades);
     const titularesDb = new Map(titulares.filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t]));
     const tagsDb = new Map(tags.map((t) => [t.numero, t]));
     // Spec 041: los números que ya no tiene nadie (devueltos o bloqueados), con quien los tuvo al final.
@@ -291,6 +300,7 @@ export class ImportacionService {
       const norm = normalizarTexto(nombre);
       if (vistasCalle.has(norm)) { contar(f.hoja, 'conError'); falla(f, 'nombre', 'La calle está repetida en el archivo.'); continue; }
       vistasCalle.add(norm);
+      if (callesRepetidas.has(norm)) { contar(f.hoja, 'conError'); falla(f, 'nombre', CALLE_REPETIDA); continue; }
       const previa = callesDb.get(norm);
       const accion: Accion = !previa ? 'nueva' : previa.claveCorta === clave.toUpperCase() ? 'sinCambios' : 'actualizada';
       cuenta(f, accion);
@@ -325,7 +335,7 @@ export class ImportacionService {
       const u = unidadesDb.get(clave);
       const nueva = unidadesNuevas.get(clave);
       const calle = nombreCalle.get((u ? callePorId.get(u.calleId) : nueva?.calleNorm) ?? '');
-      return calle ? domicilio(calle, (u ?? nueva)?.edificio ?? null, (u ?? nueva)?.interior ?? '') : clave;
+      return calle ? domicilio(calle, (u ? u.edificioId && edificiosDb.get(u.edificioId) : nueva?.edificio) || null, (u ?? nueva)?.interior ?? '') : clave;
     };
     const unidadesNuevas = new Map<string, PlanUnidad>();
     const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo que tendrá y titular de Keyloop
@@ -377,15 +387,17 @@ export class ImportacionService {
         } else if (!claveCalle) {
           noNormalizadas.push({ fila: f.fila, direccion, motivo: 'La calle no está en el catálogo.' });
           falla(f, 'calle', 'La calle no está en el catálogo.');
+        } else if (callesRepetidas.has(normalizarTexto(v.calle))) {
+          noNormalizadas.push({ fila: f.fila, direccion, motivo: CALLE_REPETIDA });
+          falla(f, 'calle', CALLE_REPETIDA);
         } else if (normalizarInterior(v.interior ?? '') === '') {
           noNormalizadas.push({ fila: f.fila, direccion, motivo: 'Falta el depto o casa.' });
           falla(f, 'interior', 'El depto o casa es obligatorio.');
         } else {
-          const edificioNorm = normalizarEdificio(v.edificio ?? '');
-          const interiorNorm = normalizarInterior(v.interior);
-          unidadClave = claveUnidad(claveCalle, edificioNorm, interiorNorm);
+          const { clave, busqueda } = derivarUnidad({ nombre: v.calle, claveCorta: claveCalle }, v.edificio, v.interior);
+          unidadClave = clave;
           if (!unidadesDb.has(unidadClave) && !unidadesNuevas.has(unidadClave)) {
-            unidadesNuevas.set(unidadClave, { clave: unidadClave, calleNorm: normalizarTexto(v.calle), edificio: vacio(v.edificio), interior: v.interior.trim(), busqueda: normalizarTexto(`${v.calle} ${edificioNorm} ${interiorNorm}`) });
+            unidadesNuevas.set(unidadClave, { clave: unidadClave, calleNorm: normalizarTexto(v.calle), edificio: vacio(v.edificio), interior: v.interior.trim(), busqueda });
           }
         }
       }
@@ -757,16 +769,30 @@ export class ImportacionService {
       await this.m.query(`INSERT INTO ${tabla} (${columnas.join(', ')}) VALUES ${valores} ON CONFLICT (${conflicto})${predicado ? ` WHERE ${predicado}` : ''} DO UPDATE SET ${cambios.join(', ')}`, params);
     };
 
-    // 1. Calles
+    // 1. Calles. La que ya existe conserva su colonia: el único la incluye (spec 058).
+    const callesPlan = new Set([...plan.calles, ...plan.unidades].map((x) => ('nombreNorm' in x ? x.nombreNorm : x.calleNorm)));
+    const activas = () => this.m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' } });
+    const previas = await activas();
+    if ([...repetidas(previas)].some((n) => callesPlan.has(n))) throw new ErrorApi(409, 'CALLE_REPETIDA', `${CALLE_REPETIDA} Vuelve a subir el archivo.`);
+    const coloniaDe = new Map(previas.map((c) => [c.nombreNorm, c.coloniaId]));
     await lotes(plan.calles.filter((c) => c.accion !== 'sinCambios'), (parte) =>
-      crear(Calle, parte.map((c) => ({ ...base, nombre: c.nombre, nombreNorm: c.nombreNorm, claveCorta: c.claveCorta, creadoPor: s.usuarioId })), ['clave_corta', 'nombre'], ['privada_id', 'nombre_norm'], "estado = 'activa'").then(() => undefined),
+      crear(Calle, parte.map((c) => ({ ...base, coloniaId: coloniaDe.get(c.nombreNorm) ?? null, nombre: c.nombre, nombreNorm: c.nombreNorm, claveCorta: c.claveCorta, creadoPor: s.usuarioId })), ['clave_corta', 'nombre'], ['privada_id', 'colonia_id', 'nombre_norm'], "estado = 'activa'").then(() => undefined),
     );
-    const idsCalle = new Map((await this.m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' } })).map((c) => [c.nombreNorm, c.id]));
-    // 2. Unidades
+    const idsCalle = new Map((await activas()).map((c) => [c.nombreNorm, c.id]));
+    // 2. Edificios y unidades
+    const edificios = new Map<string, Edificio>();
+    const llave = (u: PlanUnidad) => `${u.calleNorm}|${normalizarEdificio(u.edificio ?? '')}`;
+    for (const u of plan.unidades) {
+      if (!u.edificio || edificios.has(llave(u))) continue;
+      edificios.set(llave(u), await edificioPorNombre(this.m, this.bitacora, { ...base, calleId: idsCalle.get(u.calleNorm) as string, nombre: u.edificio, usuarioId: s.usuarioId }));
+    }
     await lotes(plan.unidades, (parte) =>
-      this.m.createQueryBuilder().insert().into(Unidad).values(parte.map((u) => ({ ...base, calleId: idsCalle.get(u.calleNorm) as string, edificio: u.edificio, interior: u.interior, clave: u.clave, busqueda: u.busqueda, creadoPor: s.usuarioId }))).orIgnore().execute().then(() => undefined),
+      this.m.createQueryBuilder().insert().into(Unidad).values(parte.map((u) => {
+        const edificio = edificios.get(llave(u));
+        return { ...base, calleId: idsCalle.get(u.calleNorm) as string, edificioId: edificio?.id ?? null, edificio: edificio?.nombre ?? null, interior: u.interior, clave: u.clave, busqueda: u.busqueda, creadoPor: s.usuarioId };
+      })).orIgnore().execute().then(() => undefined),
     );
-    const idsUnidad = new Map((await this.m.find(Unidad, { where: { privadaId: this.privadaId } })).map((u) => [u.clave, u.id]));
+    const idsUnidad = new Map((await this.m.find(Unidad, { where: { privadaId: this.privadaId, estado: 'activa' } })).map((u) => [u.clave, u.id]));
     const tomados = await this.tomarCelulares(plan, celulares);
     await this.soltarEnUso(plan);
     const mueven = tomados.filter((c) => plan.titulares.some((t) => t.existenteId === c.id && t.celular !== null));

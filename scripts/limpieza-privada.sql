@@ -1,6 +1,6 @@
 -- Deja UNA privada sin datos operativos (titulares, TAGs, tickets, importaciones...) para importar de nuevo desde cero.
--- Conserva la empresa, la privada con su configuración, usuarios y accesos, precios, promos, descuentos, ciclos, logo, calles,
--- folios y bitácora. Pasos, respaldo y restauración: scripts/limpieza-privada.md (léelo antes de ejecutar).
+-- Conserva la empresa, la privada con su configuración, usuarios y accesos, precios, promos, descuentos, ciclos, logo, folios, bitácora
+-- y el catálogo de domicilios (colonias, calles, edificios y casas; de las casas solo vacía lo pagado y la suspensión). Pasos, respaldo y restauración: scripts/limpieza-privada.md (léelo antes de ejecutar).
 --
 --   Conteo (por omisión, solo lectura):  psql ... -v privada=<uuid> -f limpieza-privada.sql
 --   Ejecución (borra; no se deshace):    psql ... -v privada=<uuid> -v confirmar=BORRAR -f limpieza-privada.sql
@@ -50,8 +50,8 @@ SELECT
   -- En orden de borrado: cada tabla va antes que las que referencia.
   set_config('limpieza.borra', 'avisos_equipo_vistos,avisos_equipo,recordatorios_envios,recordatorios_corridas,avisos_whatsapp,consentimientos_whatsapp,reembolsos,devoluciones_ticket,solicitudes,solicitudes_factura,'
     || 'historial_pagos_importado,proyecciones_historial,carga_panel_tags,cargas_panel,panel_personas,ticket_renglones,tags,inventario_tags,inventario_bloques,tickets,turnos,'
-    || 'cierres_correcciones,cierres_caja,gastos,datos_fiscales,marbete_asignaciones,marbetes,vehiculos,enlaces_firma,enlaces_pre_registro,altas_en_espera,titulares,unidades,importaciones', true) AS x3,
-  set_config('limpieza.conserva', 'calles,tarifas,ciclos_escolares,descuentos,promos,logos,series_folio,usuario_privadas,bitacora', true) AS x4,
+    || 'cierres_correcciones,cierres_caja,gastos,datos_fiscales,marbete_asignaciones,marbetes,vehiculos,enlaces_firma,enlaces_pre_registro,altas_en_espera,titulares,importaciones', true) AS x3,
+  set_config('limpieza.conserva', 'colonias,calles,edificios,unidades,tarifas,ciclos_escolares,descuentos,promos,logos,series_folio,usuario_privadas,bitacora', true) AS x4,
   -- Evidencia que sus triggers no dejan borrar, y los documentos de titulares: borrar la fila perdería dónde está su archivo en el almacén. Con una
   -- sola fila, la limpieza no procede.
   set_config('limpieza.detiene', 'pagos_en_linea,pagos_en_linea_devoluciones,pagos_en_linea_alertas,pagos_terminos_aceptaciones,documentos_titular,firmas_impresiones,firmas_titular,cuentas_titulares', true) AS x5
@@ -172,6 +172,9 @@ SELECT x.motivo, x.filas FROM (
       GET DIAGNOSTICS n = ROW_COUNT;
       IF n <> (conteo ->> t)::bigint THEN RAISE EXCEPTION '%: se contaron % filas y se borraron %', t, conteo ->> t, n; END IF;
     END LOOP;
+    -- Las casas se quedan con su id; en cobro por casa, lo pagado y la suspensión eran de los cobros que se borraron.
+    UPDATE unidades SET pagado_hasta = NULL, suspendida_desde = NULL, reanudada_periodo = NULL, actualizado_en = now()
+      WHERE privada_id = p AND (pagado_hasta IS NOT NULL OR suspendida_desde IS NOT NULL OR reanudada_periodo IS NOT NULL);
     FOREACH t IN ARRAY string_to_array(current_setting('limpieza.conserva'), ',') LOOP
       EXECUTE format('SELECT count(*) FROM %I WHERE privada_id = $1', t) INTO n USING p;
       IF n <> (conteo ->> t)::bigint THEN RAISE EXCEPTION '%: debía conservar % filas y tiene %', t, conteo ->> t, n; END IF;

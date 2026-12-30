@@ -7,8 +7,8 @@ prueba: si la privada ya cobró de verdad, no lo uses. Se corre a mano con `psql
 
 | | Tablas |
 |---|---|
-| Borra | `titulares`, `enlaces_firma`, `enlaces_pre_registro`, `altas_en_espera`, `unidades`, `vehiculos`, `tags`, `inventario_tags`, `inventario_bloques`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `cierres_correcciones`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `consentimientos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios`, `avisos_equipo`, `avisos_equipo_vistos` |
-| Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `calles`, `series_folio`, `bitacora` |
+| Borra | `titulares`, `enlaces_firma`, `enlaces_pre_registro`, `altas_en_espera`, `vehiculos`, `tags`, `inventario_tags`, `inventario_bloques`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `cierres_correcciones`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `consentimientos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios`, `avisos_equipo`, `avisos_equipo_vistos` |
+| Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `colonias`, `calles`, `edificios`, `unidades` (solo se vacía lo pagado y la suspensión de cada casa), `series_folio`, `bitacora` |
 | Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, `documentos_titular` (sus archivos están en el almacén), `firmas_impresiones`, `firmas_titular`, tickets en línea, `cuentas_residente` ligadas a la privada, `cuentas_titulares` |
 | No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `documentos_borrado_latido`, `frases_dia`, `migrations`, `typeorm_metadata` |
 
@@ -26,7 +26,8 @@ lo que se borra tiene `CASCADE` o `SET NULL`.
 - **Inventario de TAGs:** se borra completo, también los bloques. La caja no vende TAGs nuevos ni repone hasta registrarlos otra vez, después de importar:
   limpiar, importar, registrar bloques, vender. Un bloque registrado antes de limpiar se pierde.
 - **WhatsApp:** se borra el consentimiento de cada titular con su historial (las decisiones quedan en la bitácora) y hay que volver a pedirlo.
-- **Calles:** las que creó la importación vieja se quedan; las que sobren se dan de baja desde el panel.
+- **Domicilios:** colonias, calles, edificios y casas se quedan, también los que creó la importación vieja; las calles sin casas que sobren se dan de baja
+  desde el panel. Las casas conservan su id y quedan sin nada pagado ni suspendido.
 
 ## Pasos
 

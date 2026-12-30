@@ -1,15 +1,22 @@
 import { IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 import { CasaVistaDto, TagVistaDto } from '../titulares/titulares.dto';
 
+/** Spec 058: cada nivel lleva el id de la lista o un nombre nuevo, no los dos. Colonia y edificio, solo si la calle los usa. */
 export class CrearUnidadDto {
-  @IsUUID() calleId!: string;
-  /** Obligatorio en el alta manual (Q-43); la importación lo sigue aceptando vacío. */
-  @IsString() @MaxLength(40) edificio!: string;
+  @IsOptional() @IsUUID() coloniaId?: string;
+  @IsOptional() @IsString() @MaxLength(80) colonia?: string;
+  @IsOptional() @IsUUID() calleId?: string;
+  /** Una calle nueva recibe su clave corta del servidor. */
+  @IsOptional() @IsString() @MaxLength(80) calle?: string;
+  @IsOptional() @IsUUID() edificioId?: string;
+  /** Obligatorio en el alta manual (Q-43) salvo en una calle sin edificios; la importación lo sigue aceptando vacío. */
+  @IsOptional() @IsString() @MaxLength(40) edificio?: string;
   @IsString() @MaxLength(40) interior!: string;
 }
 
 export class EditarUnidadDto {
   @IsOptional() @IsUUID() calleId?: string;
+  @IsOptional() @IsUUID() edificioId?: string;
   @IsOptional() @IsString() @MaxLength(40) edificio?: string;
   @IsOptional() @IsString() @MaxLength(40) interior?: string;
 }
