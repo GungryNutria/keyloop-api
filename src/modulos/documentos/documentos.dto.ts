@@ -69,7 +69,7 @@ export class ImpresionFirmaDto {
   version!: string;
   en!: string;
   por!: PersonaDocumentoDto;
-  /** Falso si una versión posterior exige firmar otra vez: hay que imprimirla de nuevo. */
+  /** Falso si una versión posterior exige firmar otra vez o, en un alta en espera, si cambió el nombre o el domicilio: hay que imprimirla de nuevo. */
   vale!: boolean;
 }
 
@@ -80,8 +80,13 @@ export class FirmaPendienteDto {
   version!: string;
   /** De ejemplo: nunca sale en producción. */
   borrador!: boolean;
-  /** Ya había firmado una versión anterior. */
+  /** Ya lo había firmado, pero esa firma no cuenta: `motivo` dice por qué. */
   volverAFirmar!: boolean;
+  /**
+   * `SIN_FIRMAR`; `VERSION_NUEVA`, si salió una que exige firmar otra vez; o `DATOS_CAMBIARON`, solo en un alta en espera (spec 050): lo firmado llevaba
+   * otro nombre u otro domicilio.
+   */
+  motivo!: 'SIN_FIRMAR' | 'VERSION_NUEVA' | 'DATOS_CAMBIARON';
   /** Obsoleto (spec 045): siempre vacío, porque el nombre del fraccionamiento es el de la privada y nunca falta. Se conserva para la web anterior. */
   @ApiProperty({ deprecated: true, enum: ['fraccionamientoNombre'], isArray: true }) faltanDatos!: 'fraccionamientoNombre'[];
   /** Se imprimió para firmar en papel y falta subirlo; nulo si no se ha impreso. */

@@ -10,6 +10,7 @@ import { AccesoResidenteDb } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { type EnlaceVigente, EnlacesFirmaDb } from '../../db/enlaces-firma';
 import { Privada, Titular } from '../../db/entidades';
+import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import type { FirmaPendienteDto } from '../documentos/documentos.dto';
 import { GuardadoDocumentos } from '../documentos/guardado';
@@ -17,6 +18,7 @@ import { candadoCodigos } from './codigos';
 import type { EnlaceCreadoDto, FirmaCelularDto, FirmarEnCelularDto, TextoFirmaDto } from './firmas.dto';
 import { type Firmante, FirmasService } from './firmas.service';
 import { firmasDe } from './pendientes';
+import { duenoDe, idDe, type Persona, type QuienFirma, suyo } from './persona';
 import { TEXTOS_FIRMA } from './textos.provider';
 
 const VENTANA = 600;
@@ -34,7 +36,8 @@ const noDisponible = () => new ErrorApi(409, 'DOCUMENTO_NO_DISPONIBLE', 'Ese doc
 const PUBLICOS = new Set(['DATOS_CAMBIARON', 'DOCUMENTO_NO_VIGENTE', 'DOCUMENTO_NO_DISPONIBLE', 'LECTURA_INCOMPLETA', 'TRAZO_INVALIDO', 'YA_FIRMADO', 'ALMACEN_NO_DISPONIBLE']);
 
 /**
- * La firma en el celular del cliente (spec 045, G5). La caja crea un código de un titular para todo lo que le falta firmar; el celular lo manda en el
+ * La firma en el celular del cliente (spec 045, G5). La caja crea un código de un titular o de un alta en
+ * espera (spec 050, F2) para todo lo que le falta firmar; el celular lo manda en el
  * cuerpo de cada petición, sin sesión. Es lo más expuesto del sistema: del token solo existe su huella, los ids salen de la base y no del cuerpo, lo
  * que no sirve se contesta igual y al mismo tiempo, y la firma pasa por el mismo camino que en la caja.
  */
@@ -47,6 +50,7 @@ export class EnlacesFirmaService {
     private readonly firmas: FirmasService,
     private readonly guardado: GuardadoDocumentos,
     private readonly bitacora: BitacoraService,
+    private readonly altas: AltasEnEsperaService,
     @Inject(TEXTOS_FIRMA) private readonly textos: CatalogoTextos,
   ) {}
 
@@ -55,31 +59,33 @@ export class EnlacesFirmaService {
   }
 
   /** Lo que falta firmar. */
-  private async pendientes(t: Titular): Promise<FirmaPendienteDto[]> {
+  private async pendientes(t: QuienFirma): Promise<FirmaPendienteDto[]> {
     return (await firmasDe(this.m, this.textos, t)).firmasPendientes;
   }
 
   // --- caja ---
 
-  async crear(titularId: string): Promise<EnlaceCreadoDto> {
+  async crear(persona: Persona): Promise<EnlaceCreadoDto> {
     this.guardado.almacen();
     const { privadaActivaId, usuarioId, empresaId, sesionId } = this.contexto.sesion();
     const privadaId = privadaActivaId as string;
     // Mientras se le quita el acceso a un usuario no nace ningún código suyo: se espera, y aquí se ve si todavía puede.
     await candadoCodigos(this.m, usuarioId);
     await this.exigirQuePueda(usuarioId, sesionId, privadaId);
-    // Con el titular bloqueado: dos cajas a la vez no dejan dos códigos vivos.
-    const t = await this.firmas.titular(privadaId, titularId, true);
+    // Con el titular o la ancla bloqueados: dos cajas a la vez no dejan dos códigos vivos.
+    const t = await this.firmas.quien(privadaId, persona, true);
     if (!firmaDocumentos(t.tipo)) throw new ErrorApi(422, 'DOCUMENTO_NO_APLICA', 'Ese documento no se le pide a esta persona.');
     const pendientes = await this.pendientes(t);
     if (pendientes.length === 0) throw new ErrorApi(409, 'NADA_POR_FIRMAR', 'No hay nada que esta persona pueda firmar ahora.');
     const token = randomBytes(32).toString('base64url');
-    await this.m.query('UPDATE enlaces_firma SET cancelado_en = now(), actualizado_en = now(), actualizado_por = $3 WHERE privada_id = $1 AND titular_id = $2 AND cancelado_en IS NULL', [privadaId, titularId, usuarioId]);
+    await this.m.query(`UPDATE enlaces_firma SET cancelado_en = now(), actualizado_en = now(), actualizado_por = $3 WHERE privada_id = $1 AND ${suyo(persona, 2)} AND cancelado_en IS NULL`, [privadaId, idDe(persona), usuarioId]);
     const [f]: { id: string; expira_en: Date }[] = await this.m.query(
-      "INSERT INTO enlaces_firma (empresa_id, privada_id, titular_id, creado_por, token_sha256, expira_en) VALUES ($1, $2, $3, $4, $5, now() + interval '30 minutes') RETURNING id, expira_en",
-      [empresaId, privadaId, titularId, usuarioId, sha256(token)],
+      // El de un alta no dura más que ella (LEAST ignora el nulo de un titular).
+      `INSERT INTO enlaces_firma (empresa_id, privada_id, titular_id, alta_id, creado_por, token_sha256, expira_en)
+       VALUES ($1, $2, $3, $4, $5, $6, LEAST(now() + interval '30 minutes', (SELECT a.expira_en FROM altas_en_espera a WHERE a.id = $4))) RETURNING id, expira_en`,
+      [empresaId, privadaId, persona.titularId ?? null, persona.altaId ?? null, usuarioId, sha256(token)],
     );
-    await this.bitacora.registrar({ entidad: 'documento', entidadId: titularId, privadaId, accion: 'crear_codigo_firma', despues: { titularId, clases: pendientes.map((p) => p.clase) } });
+    await this.bitacora.registrar({ entidad: 'documento', entidadId: idDe(persona) as string, privadaId, accion: 'crear_codigo_firma', despues: { ...duenoDe(persona), clases: pendientes.map((p) => p.clase) } });
     return { id: f.id, token, venceEn: f.expira_en.toISOString(), documentos: pendientes.map(({ clase, titulo }) => ({ clase, titulo })) };
   }
 
@@ -92,15 +98,16 @@ export class EnlacesFirmaService {
     if (!puede) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Inicia sesión para continuar.');
   }
 
-  /** Cancela el código vivo sin crear otro. Sin ninguno no hace nada. También con el titular de baja. */
-  async cancelar(titularId: string): Promise<void> {
+  /** Cancela el código vivo sin crear otro. Sin ninguno no hace nada. También con el titular de baja o el alta vencida. */
+  async cancelar(persona: Persona): Promise<void> {
     const { privadaActivaId: privadaId, usuarioId } = this.contexto.sesion();
-    if (!(await this.m.existsBy(Titular, { id: titularId, privadaId: privadaId as string }))) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
-    const vivo = 'privada_id = $1 AND titular_id = $2 AND cancelado_en IS NULL';
-    const [f]: unknown[] = await this.m.query(`SELECT 1 FROM enlaces_firma WHERE ${vivo} FOR NO KEY UPDATE`, [privadaId, titularId]);
+    if (persona.altaId) await this.altas.vigente(privadaId as string, persona.altaId, false, true);
+    else if (!(await this.m.existsBy(Titular, { id: persona.titularId, privadaId: privadaId as string }))) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+    const vivo = `privada_id = $1 AND ${suyo(persona, 2)} AND cancelado_en IS NULL`;
+    const [f]: unknown[] = await this.m.query(`SELECT 1 FROM enlaces_firma WHERE ${vivo} FOR NO KEY UPDATE`, [privadaId, idDe(persona)]);
     if (!f) return;
-    await this.m.query(`UPDATE enlaces_firma SET cancelado_en = now(), actualizado_en = now(), actualizado_por = $3 WHERE ${vivo}`, [privadaId, titularId, usuarioId]);
-    await this.bitacora.registrar({ entidad: 'documento', entidadId: titularId, privadaId, accion: 'cancelar_codigo_firma', despues: { titularId } });
+    await this.m.query(`UPDATE enlaces_firma SET cancelado_en = now(), actualizado_en = now(), actualizado_por = $3 WHERE ${vivo}`, [privadaId, idDe(persona), usuarioId]);
+    await this.bitacora.registrar({ entidad: 'documento', entidadId: idDe(persona) as string, privadaId, accion: 'cancelar_codigo_firma', despues: duenoDe(persona) });
   }
 
   // --- celular ---
@@ -120,10 +127,10 @@ export class EnlacesFirmaService {
   texto(token: string, clase: ClaseFirma, ip: string): Promise<TextoFirmaDto> {
     return this.conEnlace(token, ip, (e) =>
       this.db.tramo(e)(async () => {
-        const pendientes = await this.pendientes(await this.firmas.titular(e.privadaId, e.titularId, false));
+        const pendientes = await this.pendientes(await this.firmas.quien(e.privadaId, e.persona, false));
         if (pendientes.length === 0) throw noVigente();
         if (!pendientes.some((p) => p.clase === clase)) throw noDisponible();
-        const { texto, huellaImpreso } = await this.firmas.textoConHuella(e, e.titularId, clase);
+        const { texto, huellaImpreso } = await this.firmas.textoConHuella(e, e.persona, clase);
         await this.m.query('UPDATE enlaces_firma SET leido = leido || jsonb_build_object($2::text, jsonb_build_object($3::text, $4::text)), actualizado_en = now() WHERE id = $1', [e.id, clase, texto.huella, huellaImpreso]);
         return texto;
       }),
@@ -142,7 +149,7 @@ export class EnlacesFirmaService {
       };
       try {
         if (e.terminado) throw noVigente();
-        await this.firmas.firmar(firmante, e.titularId, d);
+        await this.firmas.firmar(firmante, e.persona, d);
       } catch (x) {
         const codigo = this.codigo(x);
         if (codigo !== 'YA_FIRMADO' && codigo !== 'ENLACE_NO_VIGENTE') throw x;
@@ -183,7 +190,7 @@ export class EnlacesFirmaService {
   }
 
   private async vista(e: EnlaceVigente, terminado = false): Promise<FirmaCelularDto> {
-    const t = await this.firmas.titular(e.privadaId, e.titularId, false);
+    const t = await this.firmas.quien(e.privadaId, e.persona, false);
     const { nombre } = await this.m.findOneByOrFail(Privada, { id: e.privadaId });
     const [{ expira_en }]: { expira_en: Date }[] = await this.m.query('SELECT expira_en FROM enlaces_firma WHERE id = $1', [e.id]);
     return { nombre: nombreIncompleto(t.nombre), privada: nombre, venceEn: expira_en.toISOString(), documentos: terminado ? [] : (await this.pendientes(t)).map(({ clase, titulo, borrador }) => ({ clase, titulo, borrador })) };

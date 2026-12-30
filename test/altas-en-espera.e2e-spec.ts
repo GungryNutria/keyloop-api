@@ -75,7 +75,7 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido y DOCUM
   it('AC-1: un residente sin sus documentos no se da de alta, sin TAG ni con TAG: 422 DOCUMENTOS_REQUERIDOS y no queda titular ni ticket', async () => {
     const antes = await tickets();
     const sinNada = await altaDirecta(residente('Sin Documentos Uno'));
-    expect([sinNada.status, sinNada.body.codigo, sinNada.body.detalles]).toEqual([422, 'DOCUMENTOS_REQUERIDOS', { faltan: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], vencidos: [] }]);
+    expect([sinNada.status, sinNada.body.codigo, sinNada.body.detalles]).toEqual([422, 'DOCUMENTOS_REQUERIDOS', { faltan: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], vencidos: [], firmas: [] }]);
     // Inquilino con solo la INE: le faltan el comprobante y el contrato.
     const altaId = await conDocumentos('inquilino', ['ine']);
     const sinTag = await altaDirecta(residente('Sin Documentos Dos', { tenencia: 'inquilino', documentosAlta: altaId }));
@@ -94,7 +94,9 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido y DOCUM
     const p = await preparar(altaId, { tipo: 'residente', tenencia: 'inquilino', nombre: 'Con Documentos Demo', unidadId });
     expect([p.status, p.body]).toEqual([200, {
       habilitado: true, acepta: ['ine', 'comprobante_domicilio', 'contrato_arrendamiento', 'adicional'], requeridos: ['ine', 'comprobante_domicilio', 'contrato_arrendamiento'],
-      faltan: ['ine', 'comprobante_domicilio', 'contrato_arrendamiento'], documentos: [], firmas: [], firmasPendientes: [], enlaceFirma: null, venceEn: expect.any(String), vencida: false, vencidos: [],
+      faltan: ['ine', 'comprobante_domicilio', 'contrato_arrendamiento'], documentos: [], firmas: [], enlaceFirma: null, venceEn: expect.any(String), vencida: false, vencidos: [],
+      // F2: lo que falta firmar se informa siempre; exigirlo depende de FIRMAS_ALTA_EXIGIR, apagada aquí.
+      firmasPendientes: [expect.objectContaining({ clase: 'aviso_privacidad', motivo: 'SIN_FIRMAR' }), expect.objectContaining({ clase: 'reglamento', motivo: 'SIN_FIRMAR' })],
     }]);
     const ine = await subir(altaId, 'ine');
     expect([ine.status, ine.body.faltan, ine.body.documentos.map((d: { clase: string }) => d.clase)]).toEqual([201, ['comprobante_domicilio', 'contrato_arrendamiento'], ['ine']]);
@@ -245,7 +247,7 @@ describe('documentos en el alta (spec 050, F1) con el almacén encendido y DOCUM
     expect([vista.status, vista.body.vencida, vista.body.vencidos, vista.body.documentos, vista.body.faltan]).toEqual([200, true, ['comprobante_domicilio', 'ine'], [], ['ine', 'comprobante_domicilio']]);
     for (const x of [await subir(abandonada, 'ine'), await preparar(abandonada, { tipo: 'residente' })]) expect([x.status, x.body.codigo]).toEqual([410, 'ALTA_VENCIDA']);
     const tarde = await altaDirecta(residente('Tarde Ficticia', { documentosAlta: abandonada }));
-    expect([tarde.status, tarde.body.detalles]).toEqual([422, { faltan: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], vencidos: ['comprobante_domicilio', 'ine'] }]);
+    expect([tarde.status, tarde.body.detalles]).toEqual([422, { faltan: ['ine', 'comprobante_domicilio'], requeridos: ['ine', 'comprobante_domicilio'], vencidos: ['comprobante_domicilio', 'ine'], firmas: [] }]);
 
     const purga = e.app.get(PurgaAltasEnEspera);
     expect(await purga.correr()).toEqual({ altas: 2, borrados: 5, fallidos: 0 });

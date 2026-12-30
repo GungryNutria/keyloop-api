@@ -286,6 +286,12 @@ describe('cargarConfig', () => {
     expect(() => cargarConfig({ ...base, DOCUMENTOS_ALTA_EXIGIR: 'si' } as never)).toThrow(/DOCUMENTOS_ALTA_EXIGIR/);
   });
 
+  it('050 F2: exigir las firmas del alta está apagado por omisión y no depende de la de los documentos; solo acepta true o false', () => {
+    expect(cargarConfig({ ...base, DOCUMENTOS_ALTA_EXIGIR: 'true' }).firmasAltaExigir).toBe(false);
+    expect(cargarConfig({ ...base, FIRMAS_ALTA_EXIGIR: 'true' })).toMatchObject({ firmasAltaExigir: true, documentosAltaExigir: false });
+    expect(() => cargarConfig({ ...base, FIRMAS_ALTA_EXIGIR: 'si' } as never)).toThrow(/FIRMAS_ALTA_EXIGIR/);
+  });
+
   it('045: documentos con las cuatro variables o apagado; a medias no arranca y `memoria` nunca en producción', () => {
     const s3 = { DOCUMENTOS_S3_ENDPOINT: 'https://almacen.test', DOCUMENTOS_S3_BUCKET: 'documentos-prueba', DOCUMENTOS_S3_LLAVE_ID: 'id-ficticio', DOCUMENTOS_S3_LLAVE_SECRETA: 'no-es-real' };
     expect(cargarConfig(base).documentos).toBeNull();
