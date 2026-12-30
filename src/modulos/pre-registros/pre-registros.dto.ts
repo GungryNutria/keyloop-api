@@ -57,6 +57,19 @@ export class RetomarPreRegistroDto {
   @IsOptional() @IsBoolean() tomar?: boolean;
 }
 
+export class EnviarCorreoPreRegistroDto {
+  /** A dónde se manda; una sola dirección. No se guarda. */
+  @IsString() @MaxLength(254) correo!: string;
+  /** El del QR que está en pantalla, el que dio crear o el último QR nuevo. Se manda ese mismo enlace: el QR no cambia. */
+  @Matches(/^[\w-]{43}$/) token!: string;
+}
+
+export class CorreoPreRegistroDto {
+  enviadoEn!: string;
+  /** Cuántos envíos le quedan a este pre-registro. */
+  restantes!: number;
+}
+
 export class VehiculoPreRegistroDto {
   marcaModelo?: string;
   placas?: string;

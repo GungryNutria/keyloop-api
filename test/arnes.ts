@@ -6,6 +6,7 @@ import { Client } from 'pg';
 import request from 'supertest';
 import { DataSource, EntityManager } from 'typeorm';
 import { configurarApp } from '../src/app';
+import { ENVIADOR_CORREO, type EnviadorCorreo } from '../src/comun/correo';
 import { AVISO_PRIVACIDAD_VIGENTE } from '../src/core/aviso-privacidad';
 import { MEDIOS_PAGAR, type MedioPago } from '../src/core/pago-en-linea';
 import { TERMINOS_PAGO_VIGENTES } from '../src/core/terminos-pago';
@@ -92,10 +93,12 @@ export const ORIGEN = 'http://localhost:5173';
 export const PASSWORD = 'demo-f1-no-real';
 
 /** `hoy`: el `KEYLOOP_HOY` de la app (2026-12-05 por omisión, el de F1). */
-export async function appHttp(urlApp: string, hoy = '2026-12-05'): Promise<INestApplication> {
+export async function appHttp(urlApp: string, hoy = '2026-12-05', correo?: EnviadorCorreo): Promise<INestApplication> {
   Object.assign(process.env, { APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: hoy });
   delete process.env.RESIDENTES_HABILITADO;
-  const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  let armado = Test.createTestingModule({ imports: [AppModule] });
+  if (correo) armado = armado.overrideProvider(ENVIADOR_CORREO).useValue(correo);
+  const mod = await armado.compile();
   const app = mod.createNestApplication({ logger: process.env.TEST_LOG ? ['error'] : false });
   configurarApp(app);
   await app.init();
@@ -160,9 +163,9 @@ export async function entrar(app: INestApplication, usuario: string, contrasena 
 }
 
 /** App + base aislada + sesiones ya abiertas (con Demo Norte activa) para los usuarios pedidos. */
-export async function escenarioHttp(usuarios: string[], opciones: { hoy?: string } = {}) {
+export async function escenarioHttp(usuarios: string[], opciones: { hoy?: string; correo?: EnviadorCorreo } = {}) {
   const base = await baseAislada();
-  const app = await appHttp(base.urlApp, opciones.hoy);
+  const app = await appHttp(base.urlApp, opciones.hoy, opciones.correo);
   const ids = idsF1();
   const sesiones: Record<string, Awaited<ReturnType<typeof entrar>>> = {};
   for (const u of usuarios) {
