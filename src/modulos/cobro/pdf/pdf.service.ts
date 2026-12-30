@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
 import { ContextoSolicitud } from '../../../db/contexto-solicitud';
 import { celularVisible } from '../../../core/contacto';
-import { Bitacora, Calle, CicloEscolar, Privada, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../../db/entidades';
+import { Bitacora, Calle, CicloEscolar, Privada, Tag, Ticket, TicketRenglon, Titular, TitularVersion, Unidad, Usuario } from '../../../db/entidades';
 import { fechaHora } from '../../../comun/fecha-hora';
 import { fiscalesGuardados } from '../../titulares/fiscales';
 import { LogoService } from '../../configuracion/logo.service';
@@ -39,12 +39,15 @@ export class PdfService {
     const m = this.contexto.manager();
     const t = await this.tickets.detalle(id);
     const ticket = await m.findOneByOrFail(Ticket, { id });
-    const [privada, titular, renglones, creados] = await Promise.all([
+    const [privada, actual, version, renglones, creados] = await Promise.all([
       m.findOneByOrFail(Privada, { id: ticket.privadaId }),
       m.findOneByOrFail(Titular, { id: ticket.titularId }),
+      ticket.titularVersionId ? m.findOneBy(TitularVersion, { id: ticket.titularVersionId }) : null,
       m.find(TicketRenglon, { where: { ticketId: id } }),
       m.find(Tag, { where: { creadoPorTicketId: id } }),
     ]);
+    // SCRUM-85, etapa 5: la persona y su casa como estaban al cobrar. La calle y la casa se leen vivas: si se corrige su nombre, sale el corregido.
+    const titular = version ?? actual;
     const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
     const calle = unidad ? await m.findOneBy(Calle, { id: unidad.calleId }) : null;
     // SCRUM-85: la versión del cobro, nunca la vigente: corregir un RFC no cambia una reimpresión (REQ-35).
