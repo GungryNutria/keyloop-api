@@ -80,7 +80,8 @@ export class PurgaAltasEnEspera {
           "UPDATE documentos_titular SET estado = 'fallido', activo_en = NULL, baja_en = NULL, baja_por = NULL, actualizado_en = now() WHERE privada_id = $1 AND alta_id = ANY($2) AND titular_id IS NULL AND origen = 'firma' AND estado = 'reemplazado'",
           [p.privadaId, ids],
         );
-        await m.query('UPDATE enlaces_firma SET cancelado_en = now(), actualizado_en = now() WHERE privada_id = $1 AND alta_id = ANY($2) AND cancelado_en IS NULL', [p.privadaId, ids]);
+        // `leido` guarda la huella, sin sal, del nombre y el domicilio: se vacía en todos los códigos, también en los ya usados o cancelados.
+        await m.query("UPDATE enlaces_firma SET cancelado_en = COALESCE(cancelado_en, now()), leido = '{}', actualizado_en = now() WHERE privada_id = $1 AND alta_id = ANY($2) AND (cancelado_en IS NULL OR leido <> '{}')", [p.privadaId, ids]);
         // La descripción de un adicional es texto libre (puede decir de quién es): lo que nadie ligó se queda con una fija.
         await m.query(
           'UPDATE documentos_titular SET descripcion = $3, actualizado_en = now() WHERE privada_id = $1 AND alta_id = ANY($2) AND titular_id IS NULL AND clase = \'adicional\' AND descripcion <> $3',

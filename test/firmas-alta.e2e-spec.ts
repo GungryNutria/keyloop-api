@@ -7,6 +7,7 @@ import { ALMACEN_ARCHIVOS, AlmacenMemoria } from '../src/comun/almacen-archivos'
 import { type CatalogoTextos, sha256 } from '../src/comun/textos-firma';
 import type { Trazo } from '../src/core/firmas';
 import { PurgaAltasEnEspera } from '../src/modulos/altas-en-espera/purga.job';
+import * as pendientes from '../src/modulos/firmas/pendientes';
 import { TEXTOS_FIRMA } from '../src/modulos/firmas/textos.provider';
 import { esperarBloqueo, escenarioHttp, ORIGEN } from './arnes';
 
@@ -312,6 +313,12 @@ describe('firmas en el alta (spec 050, F2) con FIRMAS_ALTA_EXIGIR=true', () => {
     expect((await c.enPapel(abandonada, { reemplaza: firmado })).status).toBe(201);
     await db.query("INSERT INTO enlaces_firma (empresa_id, privada_id, alta_id, creado_por, token_sha256, expira_en) SELECT empresa_id, privada_id, id, creado_por, $2, now() + interval '20 minutes' FROM altas_en_espera WHERE id = $1", [abandonada, sha256('abandonada')]);
     const ligada = await c.ancla('proveedor', 'Ligada Con Sobrante');
+    // Un código que se abrió para leer y se canceló: anotó la huella del nombre y el domicilio, que no lleva sal.
+    expect((await celular('texto', { token: await codigo(ligada), clase: 'reglamento' })).status).toBe(200);
+    expect((await e.api('caja.norte').delete(`${c.alta(ligada)}/enlaces-firma`)).status).toBe(204);
+    await db.query(`UPDATE enlaces_firma SET leido = '{"reglamento": {"a": "b"}}' WHERE token_sha256 = $1`, [sha256('abandonada')]);
+    const leidos = async () => (await db.query('SELECT leido FROM enlaces_firma WHERE alta_id = ANY($1)', [[abandonada, ligada]])).rows.map((x) => Object.keys(x.leido));
+    expect(await leidos()).toEqual([['reglamento'], ['reglamento']]);
     await c.firmar(ligada);
     await c.preparar(ligada, { tipo: 'proveedor', nombre: 'Ligada Definitiva' });
     await c.firmar(ligada);
@@ -333,10 +340,33 @@ describe('firmas en el alta (spec 050, F2) con FIRMAS_ALTA_EXIGIR=true', () => {
     expect([await evidencia(abandonada), await evidencia(ligada), (await evidencia(vigente)).length]).toEqual([[], deLigada, 2]);
     expect((await db.query('SELECT count(*)::int AS n FROM firmas_impresiones WHERE alta_id = $1', [abandonada])).rows[0].n).toBe(0);
     expect((await db.query('SELECT cancelado_en IS NOT NULL AS cancelado FROM enlaces_firma WHERE token_sha256 = $1', [sha256('abandonada')])).rows).toEqual([{ cancelado: true }]);
+    // Ni en los vivos ni en los que ya estaban cancelados.
+    expect(await leidos()).toEqual([[], []]);
     expect([await Promise.all(sobran.map((k) => almacen.existe(k))), await Promise.all(quedan.map((k) => almacen.existe(k)))]).toEqual([Array(5).fill(false), Array(2).fill(true)]);
     expect((await db.query('SELECT count(*)::int AS n FROM altas_en_espera WHERE id = ANY($1) AND purgada_en IS NOT NULL AND nombre IS NULL', [[abandonada, ligada]])).rows[0].n).toBe(2);
     // En ningún lado queda el nombre de quien no se registró.
     for (const t of ['bitacora', 'firmas_titular', 'firmas_impresiones', 'documentos_titular', 'altas_en_espera', 'enlaces_firma']) expect([t, (await db.query(`SELECT count(*)::int AS n FROM ${t} x WHERE x::text LIKE '%Abandonada Ficticia%' OR x::text LIKE '%Ligada Con Sobrante%'`)).rows[0].n]).toEqual([t, 0]);
+  });
+
+  it('si la calle cambia de nombre entre comprobar y ligar, se liga lo mismo que se comprobó: nunca un 201 con las firmas sueltas', async () => {
+    const id = await c.ancla('residente', 'Calle Que Cambia');
+    await c.firmar(id);
+    const [calle] = (await db.query('SELECT c.id, c.nombre FROM unidades u JOIN calles c ON c.id = u.calle_id WHERE u.id = $1', [unidades[0]])).rows;
+    const original = pendientes.firmasDe;
+    const espia = jest.spyOn(pendientes, 'firmasDe').mockImplementationOnce(async (...x) => {
+      const r = await original(...x);
+      await db.query("UPDATE calles SET nombre = 'Calle Renombrada' WHERE id = $1", [calle.id]);
+      return r;
+    });
+    try {
+      const r = await c.registrar(c.persona('residente', 'Calle Que Cambia', { documentosAlta: id }));
+      expect(r.status).toBe(201);
+      expect((await db.query('SELECT nombre FROM calles WHERE id = $1', [calle.id])).rows).toEqual([{ nombre: 'Calle Renombrada' }]);
+      expect((await evidencia(id)).map((f) => f.titular_id)).toEqual([r.body.id, r.body.id]);
+    } finally {
+      espia.mockRestore();
+      await db.query('UPDATE calles SET nombre = $2 WHERE id = $1', [calle.id, calle.nombre]);
+    }
   });
 
   it('B-1: la importación no pide firmas', async () => {

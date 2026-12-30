@@ -26,8 +26,14 @@ export const suyo = (p: Persona | null, n: number, alias = ''): string => (p?.ti
 /** Lo mismo, para buscar con las entidades y para la bitácora. */
 export const duenoDe = (p: Persona): { titularId: string } | { altaId: string } => (p.titularId ? { titularId: p.titularId } : { altaId: p.altaId as string });
 
+/** Lo que identifica a la persona en el bloque de firma. */
+export interface Impreso {
+  nombre: string;
+  domicilio: string;
+}
+
 /** El nombre y el domicilio del bloque de firma: la única regla, para el PDF, para lo que enseña la caja y para saber si cambiaron. El domicilio va vacío si no tiene casa. */
-export async function impresoDe(m: EntityManager, q: Pick<QuienFirma, 'privadaId' | 'nombre' | 'unidadId'>): Promise<{ nombre: string; domicilio: string }> {
+export async function impresoDe(m: EntityManager, q: Pick<QuienFirma, 'privadaId' | 'nombre' | 'unidadId'>): Promise<Impreso> {
   const nombre = q.nombre ?? '';
   const unidad = q.unidadId ? await m.findOneBy(Unidad, { id: q.unidadId }) : null;
   if (!unidad) return { nombre, domicilio: '' };

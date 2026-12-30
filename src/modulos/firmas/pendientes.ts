@@ -2,16 +2,17 @@ import type { EntityManager } from 'typeorm';
 import type { CatalogoTextos } from '../../comun/textos-firma';
 import { CLASES_FIRMA, type ClaseFirma, documentoDe, estaFirmado, firmaDocumentos, type MotivoFirma, sigueValiendo, type TipoQueFirma, TITULOS } from '../../core/textos-firma';
 import type { EnlaceFirmaDto, FirmaPendienteDto, FirmaTitularDto } from '../documentos/documentos.dto';
-import { idDe, impresoDe, type QuienFirma, suyo } from './persona';
+import { idDe, type Impreso, impresoDe, type QuienFirma, suyo } from './persona';
 
 /**
  * Lo que la persona firmó y lo que le falta, según el tipo que tiene hoy. Un documento sin versión vigente en este ambiente no se pide.
  * En un alta en espera (spec 050, R-8) solo cuenta lo firmado y lo impreso con el nombre y el domicilio que el alta tiene ahora. A un titular no se le
  * compara: su firma vale por los datos que llevaba, aunque después se corrijan.
+ * `impreso`: ese nombre y domicilio, si quien llama ya los leyó.
  */
-export async function firmasDe(m: EntityManager, textos: CatalogoTextos, q: QuienFirma): Promise<{ firmas: FirmaTitularDto[]; firmasPendientes: FirmaPendienteDto[] }> {
+export async function firmasDe(m: EntityManager, textos: CatalogoTextos, q: QuienFirma, impreso?: Impreso): Promise<{ firmas: FirmaTitularDto[]; firmasPendientes: FirmaPendienteDto[] }> {
   const { tipo } = q;
-  const ahora = q.persona?.titularId ? null : await impresoDe(m, q);
+  const ahora = q.persona?.titularId ? null : impreso ?? (await impresoDe(m, q));
   const conSusDatos = (x: { impreso_nombre: string | null; impreso_domicilio: string | null }) => !ahora || (x.impreso_nombre === ahora.nombre && x.impreso_domicilio === ahora.domicilio);
   // El aviso es el mismo para todos; del reglamento solo cuenta el de su tipo.
   const delMismo = (x: { clase: string; tipo_persona: string }, clase: ClaseFirma) => x.clase === clase && (clase === 'aviso_privacidad' || x.tipo_persona === tipo);
@@ -66,9 +67,9 @@ export async function enlaceDe(m: EntityManager, q: QuienFirma): Promise<EnlaceF
  * Pasa al titular nuevo lo firmado en su alta (spec 050, D6), con la ancla ya bloqueada: las firmas con los datos y el tipo con que se registró (también
  * las de papel que otra corrigió), la hoja impresa de cada una y sus archivos. Lo demás se queda sin ligar y lo borra la purga. De la evidencia solo
  * cambia `titular_id`; la base no deja cambiar otra cosa. Los códigos del celular dejan de servir (R-10).
+ * `impreso`: el mismo con el que se comprobó que no faltaba nada; leerlo otra vez dejaría firmas sin ligar si la calle o la privada cambian en medio.
  */
-export async function ligarFirmas(m: EntityManager, altaId: string, titularId: string, q: QuienFirma, usuarioId: string): Promise<void> {
-  const { nombre, domicilio } = await impresoDe(m, q);
+export async function ligarFirmas(m: EntityManager, altaId: string, titularId: string, q: QuienFirma, { nombre, domicilio }: Impreso, usuarioId: string): Promise<void> {
   const firmas: { id: string; documento_id: string; impresion_id: string | null }[] = firmaDocumentos(q.tipo) ? await m.query(
     `SELECT id, documento_id, impresion_id FROM firmas_titular WHERE privada_id = $1 AND alta_id = $2 AND titular_id IS NULL
        AND impreso->>'nombre' = $3 AND impreso->>'domicilio' = $4 AND (clase = 'aviso_privacidad' OR tipo_persona = $5) ORDER BY id`,
