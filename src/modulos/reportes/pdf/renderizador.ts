@@ -29,7 +29,20 @@ export const ANCHO_UTIL = PAGINA_ANCHO - MARGEN.izquierda - MARGEN.derecha;
 export const ALTO_UTIL = PAGINA_ALTO - MARGEN.arriba - MARGEN.abajo;
 /** Separación entre bloques; `paginar` no la suma arriba de una página. */
 export const SEPARACION = 12;
-const Y_PIE = 573;
+
+/** Página apaisada: medidas de pdfkit y la línea del pie. Los márgenes son los mismos en todas. */
+export interface Hoja {
+  tamano: 'A4' | 'LETTER';
+  ancho: number;
+  alto: number;
+  yPie: number;
+}
+/** La de siempre (Día y Proyección): es la de omisión de `nuevoDocumento`, `planDe` y `componer`. */
+export const A4: Hoja = { tamano: 'A4', ancho: PAGINA_ANCHO, alto: PAGINA_ALTO, yPie: 573 };
+/** Carta (spec 054: Mes y Año). */
+export const CARTA: Hoja = { tamano: 'LETTER', ancho: 792, alto: 612, yPie: 590 };
+export const anchoUtil = (h: Hoja): number => h.ancho - MARGEN.izquierda - MARGEN.derecha;
+export const altoUtil = (h: Hoja): number => h.alto - MARGEN.arriba - MARGEN.abajo;
 
 export const FONDO_ENCABEZADO = '#F3F5F8';
 export const FONDO_RESALTADA = '#E6ECF5';
@@ -58,7 +71,7 @@ export function altoLinea(doc: Doc, negrita: boolean, tam: number): number {
 }
 
 /** Recorta con "…" lo que no cabe en `ancho` con la fuente actual. */
-function recortar(doc: Doc, texto: string, ancho: number): string {
+export function recortar(doc: Doc, texto: string, ancho: number): string {
   if (doc.widthOfString(texto) <= ancho) return texto;
   let s = texto;
   while (s.length > 0 && doc.widthOfString(`${s}…`) > ancho) s = s.slice(0, -1);
@@ -140,6 +153,8 @@ export interface FilaTabla {
   abarca?: number;
   /** Una marca de método antes del texto de la primera celda (leyenda del pastel). */
   muestra?: keyof typeof COLOR_METODO;
+  /** Columnas en negritas en una fila que no lo es (Cobrado y Neto de Mes y Año). */
+  negritas?: readonly number[];
 }
 
 export interface LayoutTabla {
@@ -163,7 +178,7 @@ export function medirTabla(doc: Doc, columnas: ColumnaTabla[], encabezados: stri
         // Con `abarca`, la celda i (> 0) cae en la columna i + abarca − 1.
         const col = columnas[i === 0 || !f.abarca ? i : i + f.abarca - 1];
         if (!col || col.multilinea || col.lineas !== undefined || col.recortable || (f.abarca && i === 0)) return true;
-        return fuente(doc, f.estilo === 'total' || f.estilo === 'resaltada', tam).widthOfString(t) <= col.ancho - 2 * PAD_X - (f.muestra && i === 0 ? 10 : 0);
+        return fuente(doc, f.estilo === 'total' || f.estilo === 'resaltada' || (f.negritas?.includes(i) ?? false), tam).widthOfString(t) <= col.ancho - 2 * PAD_X - (f.muestra && i === 0 ? 10 : 0);
       }),
     );
   const tam = cabe(TAM_TABLA) ? TAM_TABLA : TAM_REDUCIDO;
@@ -213,7 +228,7 @@ export function dibujarFilas(doc: Doc, t: LayoutTabla, x: number, y: number, des
         muestra(doc, f.muestra, cx + PAD_X, y + (h - 7) / 2);
         linea(doc, texto, cx + 10, y, ancho - 10, h, { negrita, tam: t.tam, color, align: def.align });
       } else {
-        linea(doc, texto, cx, y, ancho, h, { negrita, tam: t.tam, color, align: span > 1 ? 'left' : def.align });
+        linea(doc, texto, cx, y, ancho, h, { negrita: negrita || (f.negritas?.includes(i) ?? false), tam: t.tam, color, align: span > 1 ? 'left' : def.align });
         // Un gasto cancelado lleva el monto tachado (y el estado escrito: nunca solo el estilo).
         if (f.estilo === 'apagada' && i === f.celdas.length - 1) {
           fuente(doc, false, t.tam);
@@ -667,16 +682,16 @@ export function bloquesDelReporte(doc: Doc, r: ReporteImprimible): BloquePdf[] {
   ];
 }
 
-export function planDe(bloques: readonly BloquePdf[]): Pagina[] {
+export function planDe(bloques: readonly BloquePdf[], hoja: Hoja = A4): Pagina[] {
   return paginar(
     bloques.map((b) => b.elemento),
-    { altoPagina: ALTO_UTIL, separacion: SEPARACION },
+    { altoPagina: altoUtil(hoja), separacion: SEPARACION },
   );
 }
 
-export function nuevoDocumento(titulo: string): Doc {
+export function nuevoDocumento(titulo: string, hoja: Hoja = A4): Doc {
   return new PDFDocument({
-    size: 'A4',
+    size: hoja.tamano,
     layout: 'landscape',
     margins: { top: MARGEN.arriba, left: MARGEN.izquierda, right: MARGEN.derecha, bottom: MARGEN.abajo },
     bufferPages: true,
@@ -690,8 +705,8 @@ export function nuevoDocumento(titulo: string): Doc {
  * Coloca los bloques según el plan de `paginar` y dibuja el pie en todas las páginas. Falla (sin dibujar nada) si el plan trae un
  * `desborda`. Devuelve el PDF completo.
  */
-export function componer(doc: Doc, bloques: readonly BloquePdf[], pie: string): Promise<Buffer> {
-  const plan = planDe(bloques);
+export function componer(doc: Doc, bloques: readonly BloquePdf[], pie: string, hoja: Hoja = A4): Promise<Buffer> {
+  const plan = planDe(bloques, hoja);
   const desborda = plan.flatMap((p) => p.elementos).filter((c) => c.desborda);
   if (desborda.length > 0) {
     throw new Error(`El reporte no cabe en la página: ${desborda.map((c) => c.id).join(', ')} desborda (defecto de layout).`);
@@ -709,18 +724,19 @@ export function componer(doc: Doc, bloques: readonly BloquePdf[], pie: string): 
     for (const c of pagina.elementos) (porId.get(c.id) as BloquePdf).dibujar(doc, MARGEN.izquierda, MARGEN.arriba + c.y, c);
   });
 
+  const ancho = anchoUtil(hoja);
   const { start, count } = doc.bufferedPageRange();
   for (let i = start; i < start + count; i++) {
     doc.switchToPage(i);
     // El pie va dentro del margen inferior: sin esto pdfkit agregaría una hoja (la hoja en blanco del prompt 7).
     doc.page.margins.bottom = 0;
-    raya(doc, MARGEN.izquierda, Y_PIE, MARGEN.izquierda + ANCHO_UTIL, Y_PIE, 0.5, LINEA_FILA);
+    raya(doc, MARGEN.izquierda, hoja.yPie, MARGEN.izquierda + ancho, hoja.yPie, 0.5, LINEA_FILA);
     const h = altoLinea(doc, false, 7.5);
     const numero = `Página ${i - start + 1} de ${count}`;
     fuente(doc, false, 7.5);
     const anchoNumero = doc.widthOfString(numero);
-    linea(doc, pie, MARGEN.izquierda - PAD_X, Y_PIE + 2, ANCHO_UTIL - anchoNumero - 12 + PAD_X, h, { tam: 7.5, color: GRIS });
-    linea(doc, numero, MARGEN.izquierda + ANCHO_UTIL - anchoNumero - PAD_X, Y_PIE + 2, anchoNumero + 2 * PAD_X, h, { tam: 7.5, color: GRIS, align: 'right' });
+    linea(doc, pie, MARGEN.izquierda - PAD_X, hoja.yPie + 2, ancho - anchoNumero - 12 + PAD_X, h, { tam: 7.5, color: GRIS });
+    linea(doc, numero, MARGEN.izquierda + ancho - anchoNumero - PAD_X, hoja.yPie + 2, anchoNumero + 2 * PAD_X, h, { tam: 7.5, color: GRIS, align: 'right' });
   }
   doc.end();
   return listo;

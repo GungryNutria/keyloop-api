@@ -1,5 +1,6 @@
 import { entrar, esperarBloqueo } from './arnes';
 import { prepararDevoluciones } from './escenarios/devoluciones';
+import { paginasPdf } from './pdf-paginas';
 
 /**
  * Spec 054: reportes de Mes y Año contra el de Día, que es el oráculo (MTD, YTD y el efecto posterior de cada corte). Hoy = 2026-12-14
@@ -210,12 +211,12 @@ describe('reportes de Mes y Año (spec 054)', () => {
       const r = await api.get(`${V}/reportes/${ruta}`);
       return [ruta, r.status, r.body.codigo];
     };
-    for (const ruta of ['mes?mes=2026-13', 'mes?mes=2026-1', 'mes?mes=2026-11-05', 'mes?mes=0000-01', 'mes?mes=', 'anio?anio=26', 'anio?anio=0000', 'anio?anio=2026-11']) {
+    for (const ruta of ['mes?mes=2026-13', 'mes?mes=2026-1', 'mes?mes=2026-11-05', 'mes?mes=0000-01', 'mes?mes=', 'anio?anio=26', 'anio?anio=0000', 'anio?anio=2026-11', 'mes/pdf?mes=2026-13', 'anio/pdf?anio=26']) {
       expect(await pedir(ruta)).toEqual([ruta, 400, 'VALIDACION']);
     }
-    for (const ruta of ['mes?mes=2027-01', 'anio?anio=2027']) expect(await pedir(ruta)).toEqual([ruta, 422, 'FECHA_FUTURA']);
+    for (const ruta of ['mes?mes=2027-01', 'anio?anio=2027', 'mes/pdf?mes=2027-01', 'anio/pdf?anio=2027']) expect(await pedir(ruta)).toEqual([ruta, 422, 'FECHA_FUTURA']);
     const sinElegir = (await entrar(x.e.app, 'admin.demo')).api;
-    for (const ruta of ['mes', 'anio']) {
+    for (const ruta of ['mes', 'anio', 'mes/pdf', 'anio/pdf']) {
       expect(await pedir(ruta, x.e.api('caja.norte'))).toEqual([ruta, 403, 'SIN_PERMISO']);
       expect(await pedir(ruta, sinElegir)).toEqual([ruta, 409, 'ELEGIR_PRIVADA']);
       expect((await pedir(ruta, x.e.api('admin.demo')))[1]).toBe(200);
@@ -229,6 +230,41 @@ describe('reportes de Mes y Año (spec 054)', () => {
       const r = (await api.get(`${V}/reportes/${ruta}`)).body;
       expect(r).toMatchObject({ privada: { id: x.e.ids.privadas.sur }, datosDesde: null, tickets: 0, resultados: { granTotal: 0 }, cortes: { diasCerrados: 0, diasSinCerrar: 0, retiroCentavos: null, efectoPosteriorCentavos: 0 } });
       expect(suma(r.filas, 'cobradoCentavos')).toBe(0);
+    }
+  });
+
+  it('el primer cierre es el de la privada activa: los de Demo Norte no marcan días sin cerrar en Demo Sur', async () => {
+    await x.db.query(
+      `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key, creado_en)
+       SELECT $1, $2, 9999, 'vigente', $3, $4, t.id, 'efectivo', 5000, 0, 5000, 0, 5000, gen_random_uuid()::text, '2026-11-12T18:00:00Z' FROM tarifas t WHERE t.privada_id = $2 LIMIT 1`,
+      [x.e.ids.empresas.innovaccess, x.e.ids.privadas.sur, x.e.ids.titulares.sur, x.e.ids.usuarios['caja.sur']],
+    );
+    // El administrador tiene las dos privadas: RLS le deja leer los cierres de Demo Norte y solo el filtro de la consulta los separa.
+    const { api } = await entrar(x.e.app, 'admin.demo');
+    expect((await api.put(`${V}/sesion/privada`, { privadaId: x.e.ids.privadas.sur })).status).toBeLessThan(300);
+    const r = (await api.get(`${V}/reportes/mes?mes=2026-11`)).body;
+    expect([r.privada.id, r.tickets, r.cortes.diasSinCerrar, suma(r.filas, 'diasSinCerrar')]).toEqual([x.e.ids.privadas.sur, 1, 0, 0]);
+  });
+
+  it('PDF: los mismos totales que los datos, en carta, con su nombre de archivo y la hora de generación', async () => {
+    const dinero = (c: number) => `${c < 0 ? '–' : ''}$${(Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+    for (const [ruta, archivo, hojas] of [['mes?mes=2026-11', 'reporte-mes-demo-norte-2026-11', 2], ['mes?mes=2024-02', 'reporte-mes-demo-norte-2024-02', 1], ['anio?anio=2026', 'reporte-anio-demo-norte-2026', 1]] as const) {
+      const pdf = await x.e.api('super.norte').get(`${V}/reportes/${ruta.replace('?', '/pdf?')}`).buffer(true).parse((res, cb) => {
+        const trozos: Buffer[] = [];
+        res.on('data', (c: Buffer) => trozos.push(c));
+        res.on('end', () => cb(null, Buffer.concat(trozos)));
+      });
+      expect([pdf.status, pdf.headers['content-type'], pdf.headers['cache-control'], pdf.headers['content-disposition']]).toEqual([200, 'application/pdf', 'private, no-store', `attachment; filename="${archivo}.pdf"`]);
+      const paginas = paginasPdf(pdf.body);
+      expect([ruta, paginas.length]).toEqual([ruta, hojas]);
+      const r = await ver(ruta);
+      const [cobrado, gastos] = r.resultados.totalesColumna;
+      const total = paginas[hojas - 1].lineas.map((l) => l.texto);
+      const fin = r.tipo === 'mes' ? `${r.cortes.diasCerrados} cerrados` : String(r.cortes.diasCerrados);
+      const devoluciones = r.resultados.reembolsos ? [dinero(r.resultados.reembolsos.totalCentavos)] : [];
+      const esperado = ['Total', ...r.resultados.filas.map((f: { valores: number[] }) => dinero(f.valores[0])), dinero(cobrado), dinero(gastos), ...devoluciones, dinero(r.resultados.granTotal), String(r.tickets), fin];
+      expect(total.slice(total.lastIndexOf('Total')).slice(0, esperado.length)).toEqual(esperado);
+      expect(paginas[0].texto).toMatch(/Generado el\n\d{1,2} [a-z]{3} \d{4}, \d{2}:\d{2}\n/);
     }
   });
 
