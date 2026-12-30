@@ -8,7 +8,7 @@ import type { Metodo, MetodoCaja } from './tipos';
 /**
  * Cierre de caja del día y privada (spec 011, R-2, D-1, D-2, D-3, D-4, D-5, D-8). Núcleo puro: todo en centavos enteros.
  * Errores de negocio: `ErrorNegocio` (422 por omisión; `DIA_CERRADO` y `CIERRE_FUERA_DE_ORDEN` son 409 en la capa HTTP).
- * Lo que captura el usuario (contado, retiro, ajuste, saldo inicial del primer cierre) es `ErrorNegocio`; lo que sale de la base
+ * Lo que captura el usuario (contado, retiro, ajuste) es `ErrorNegocio`; lo que sale de la base
  * (efectivo, gastos, arrastre, tickets y gastos del snapshot) es `RangeError` (500): un dato derivado inválido es un error de programación (D-13).
  */
 

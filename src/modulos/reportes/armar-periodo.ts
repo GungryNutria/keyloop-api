@@ -15,7 +15,7 @@ export interface EntradaPeriodo extends Omit<AgregadosPorDia, 'ingresosPorDia'>,
   /** `emitidos`: los tickets que cuenta la productividad de Día (total > 0, aunque no entrara dinero). */
   ingresosPorDia: readonly (EntradaReporte['ingresosPorDia'][number] & { emitidos: number })[];
   cortes: readonly CorteDelDia[];
-  /** El primer cierre de la privada, de cualquier periodo; nulo si nunca ha cerrado. */
+  /** El primer cierre de la privada, de cualquier periodo, o el día anterior a su caja inicial (SCRUM-82); nulo si no tiene ninguno de los dos. */
   primerCorte: Fecha | null;
 }
 
