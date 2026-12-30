@@ -3,6 +3,7 @@ import type { QueryRunner } from 'typeorm';
 import { DENOMINACIONES } from '../src/core/denominaciones';
 import { CorteDenominacion1797280500000 } from '../src/db/migraciones/1797280500000-corte-denominacion';
 import { CorregirCortes1797281100000 } from '../src/db/migraciones/1797281100000-corregir-cortes';
+import { CajaInicial1797281300000 } from '../src/db/migraciones/1797281300000-caja-inicial';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -14,13 +15,13 @@ describe('migración corte por denominación (spec 053)', () => {
   let db: Client;
   let owner: Client;
   const migracion = new CorteDenominacion1797280500000();
-  const posterior = new CorregirCortes1797281100000();
-  /** En el orden real: la de la spec 057, posterior y apoyada en esta, se quita antes y se pone después. */
+  const posteriores = [new CorregirCortes1797281100000(), new CajaInicial1797281300000()];
+  /** En el orden real: las que se apoyan en esta (spec 057 y SCRUM-82) se quitan antes y se ponen después. */
   const correr = async (sentido: 'up' | 'down') => {
     const qr = { query: (sql: string) => owner.query(sql) } as unknown as QueryRunner;
     await owner.query('BEGIN');
     try {
-      for (const m of sentido === 'up' ? [migracion, posterior] : [posterior, migracion]) await m[sentido](qr);
+      for (const m of sentido === 'up' ? [migracion, ...posteriores] : [...[...posteriores].reverse(), migracion]) await m[sentido](qr);
       await owner.query('COMMIT');
     } catch (x) {
       await owner.query('ROLLBACK');
@@ -35,6 +36,7 @@ describe('migración corte por denominación (spec 053)', () => {
     e = await escenarioHttp(['admin.demo']);
     db = new Client({ connectionString: e.base.urlAdmin });
     await db.connect();
+    await db.query('DELETE FROM cajas_iniciales'); // la de la semilla: con una, su `down` se niega
     owner = new Client({ connectionString: e.base.urlOwner });
     await owner.connect();
   });

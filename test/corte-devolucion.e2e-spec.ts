@@ -1,6 +1,6 @@
 import { textoPdf } from './arnes';
 import { type Cifras, prepararDevoluciones } from './escenarios/devoluciones';
-import { cerrarViejo, contando } from './escenarios/corte';
+import { cerrarViejo, conCajaInicial, contando } from './escenarios/corte';
 
 /**
  * Spec 043, D2: el cobro se queda en su día y la devolución sale el día en que se entrega, igual en el corte, el arrastre y el reporte. Montos
@@ -38,7 +38,7 @@ describe('corte y reporte con devoluciones (spec 043, D2)', () => {
   it('lunes cerrado y anulado el miércoles: el lunes no cambia ni tiene movimientos posteriores; el reporte del lunes solo cambia la marca y Ajustes', async () => {
     const t = await x.cobrar(540);
     await x.alLunes(t.id);
-    const cierre = await x.e.api('admin.demo').post(`${x.V}/cierres`, contando({ fecha: x.lunes, saldoInicialCentavos: 100_000, esperadoCentavos: 154_000, contadoCentavos: 154_000, retiroBancoCentavos: 0 }));
+    const cierre = await x.e.api('admin.demo').post(`${x.V}/cierres`, contando(await conCajaInicial(x.db, x.norte, { fecha: x.lunes, saldoInicialCentavos: 100_000, esperadoCentavos: 154_000, contadoCentavos: 154_000, retiroBancoCentavos: 0 })));
     expect(cierre.status).toBe(201);
     const [corteAntes, reporteAntes] = [await x.corte(x.lunes), await x.reporte(x.lunes)];
     await x.anular(t.id, 40, 'efectivo');
@@ -63,7 +63,7 @@ describe('corte y reporte con devoluciones (spec 043, D2)', () => {
 
   it('lunes sin cerrar: el arrastre del miércoles cuadra con el cobro del lunes, y la devolución de hoy resta aparte', async () => {
     const previo = new Date(Date.parse(`${x.lunes}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-    expect((await x.e.api('admin.demo').post(`${x.V}/cierres`, contando({ fecha: previo, saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, retiroBancoCentavos: 0 }))).status).toBe(201);
+    expect((await x.e.api('admin.demo').post(`${x.V}/cierres`, contando(await conCajaInicial(x.db, x.norte, { fecha: previo, saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, retiroBancoCentavos: 0 })))).status).toBe(201);
     const t = await x.cobrar(540);
     await x.alLunes(t.id);
     await x.anular(t.id, 540, 'efectivo');
@@ -75,7 +75,7 @@ describe('corte y reporte con devoluciones (spec 043, D2)', () => {
   it('un anulado de antes de la 043 se cuenta como siempre: sale de su día, es movimiento posterior de un cierre y no tiene saldo', async () => {
     const t = await x.cobrar(540);
     await x.alLunes(t.id);
-    expect((await cerrarViejo(x.e.api('admin.demo'), x.db, { fecha: x.lunes, saldoInicialCentavos: 0, esperadoCentavos: 54_000, contadoCentavos: 54_000, retiroBancoCentavos: 0 })).status).toBe(200);
+    expect((await cerrarViejo(x.e.api('admin.demo'), x.db, await conCajaInicial(x.db, x.norte, { fecha: x.lunes, saldoInicialCentavos: 0, esperadoCentavos: 54_000, contadoCentavos: 54_000, retiroBancoCentavos: 0 }))).status).toBe(200);
     await x.db.query("UPDATE tickets SET estado = 'anulado', anulado_en = now(), anulado_por = cajero_id, anulado_autorizo_por = $2, anulado_motivo = 'viejo' WHERE id = $1", [t.id, x.e.ids.usuarios['admin.demo']]);
     const c = await x.corte(x.lunes);
     expect([c.movimientosPosteriores.map((m: { tipo: string; efectoCentavos: number }) => [m.tipo, m.efectoCentavos]), c.saldoConMovimientosCentavos, c.dineroRetenido]).toEqual([[['ticket_anulado', -54_000]], 0, []]);

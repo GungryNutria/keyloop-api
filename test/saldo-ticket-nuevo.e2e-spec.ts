@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 import { mezclaMetodos } from '../src/modulos/proyecciones/consultas';
 import { esperarBloqueo, textoPdf } from './arnes';
 import { type Cifras, prepararDevoluciones } from './escenarios/devoluciones';
-import { contando } from './escenarios/corte';
+import { conCajaInicial, contando } from './escenarios/corte';
 
 /**
  * Spec 043, D3: lo que no se devolvió de un ticket anulado se usa en el que lo sustituye; se cobra la diferencia o se devuelve lo que sobra.
@@ -171,7 +171,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
       res.on('end', () => cb(null, Buffer.concat(trozos)));
     });
     expect(textoPdf(reporte.body as Buffer)).toContain('Entregó caja.norte');
-    const r = await x.e.api('admin.demo').post(`${x.V}/cierres`, contando({ fecha: x.hoy, saldoInicialCentavos: 100_000, esperadoCentavos: 76_000, contadoCentavos: 76_000, retiroBancoCentavos: 0 }));
+    const r = await x.e.api('admin.demo').post(`${x.V}/cierres`, contando(await conCajaInicial(x.db, x.norte, { fecha: x.hoy, saldoInicialCentavos: 100_000, esperadoCentavos: 76_000, contadoCentavos: 76_000, retiroBancoCentavos: 0 })));
     expect([r.status, r.body.efectivoCobradoCentavos, r.body.reembolsosEfectivoCentavos, r.body.esperadoCentavos, r.body.ticketsEfectivo]).toEqual([201, 0, 24_000, 76_000, 0]);
   });
 
@@ -182,7 +182,7 @@ describe('saldo del anulado en el ticket nuevo (spec 043, D3)', () => {
     const sin = await x.enviar(300, 'efectivo', { sustituye: t.id });
     expect([sin.status, sin.body.codigo]).toEqual([422, 'METODO_REQUERIDO']);
     expect(await foto()).toEqual(antes);
-    expect((await x.e.api('admin.demo').post(`${x.V}/cierres`, contando({ fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: 0, contadoCentavos: 0, retiroBancoCentavos: 0 }))).status).toBe(201);
+    expect((await x.e.api('admin.demo').post(`${x.V}/cierres`, contando(await conCajaInicial(x.db, x.norte, { fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: 0, contadoCentavos: 0, retiroBancoCentavos: 0 })))).status).toBe(201);
     antes = await foto();
     for (const metodo of ['efectivo', 'transferencia']) {
       const r = await x.enviar(300, 'efectivo', { sustituye: t.id, devolucionMetodo: metodo });

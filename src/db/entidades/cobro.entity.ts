@@ -478,6 +478,32 @@ export class CierreCaja extends Operativa {
   saldoInicialCorreccionCentavos!: number;
 }
 
+/**
+ * SCRUM-82: el dinero con el que empieza la caja de una privada, contado por piezas en Configuración antes del primer corte (después ya no cambia). Una fila
+ * por privada; las que ya tenían cortes no la tienen. Sin DELETE.
+ */
+@Entity('cajas_iniciales')
+export class CajaInicial extends Operativa {
+  /** Día local desde el que cuenta la caja: el de la primera configuración. No cambia. */
+  @Column('date')
+  fecha!: string;
+
+  /** Lo que se contó. */
+  @Column(centavos)
+  montoCentavos!: number;
+
+  @Column('jsonb')
+  desglose!: Record<string, number>;
+
+  /** Con cuánto empezó `fecha`: lo contado − el neto en efectivo de `fecha` hasta que se contó. Puede ser negativo. */
+  @Column(centavos)
+  saldoInicialCentavos!: number;
+
+  /** La sube la base con cada cambio (trigger `cajas_iniciales_abierta`). */
+  @Column({ type: 'int', default: 1 })
+  version!: number;
+}
+
 /** Spec 057: una corrección de un corte cerrado (quién y cuándo son `creadoPor` y `creadoEn`), con las cifras de antes. Solo SELECT e INSERT. */
 @Entity('cierres_correcciones')
 export class CierreCorreccion extends Operativa {

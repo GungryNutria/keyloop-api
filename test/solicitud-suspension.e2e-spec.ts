@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, esperarBloqueo, conDesde } from './arnes';
-import { contando } from './escenarios/corte';
+import { conCajaInicial, contando } from './escenarios/corte';
 
 /**
  * Spec 019, T-0 complementario: solicitud de suspensión con reembolso (PR-A). F1 al 2026-12-05 (D = 1, gracia 1, H = 2026-12,
@@ -317,7 +317,7 @@ describe('reembolsos en el cierre de caja (spec 019, T-0 complementario + spec 0
 
   it('AC-6: el corte del día lista los reembolsos (efectivo y transferencia) y solo el efectivo resta del esperado', async () => {
     const r = await dia('2026-11-20');
-    expect(r.body).toMatchObject({ estado: 'abierto', requiereSaldoInicial: true, efectivoCobradoCentavos: 63_000, reembolsosEfectivoCentavos: 30_000 });
+    expect(r.body).toMatchObject({ estado: 'abierto', efectivoCobradoCentavos: 63_000, reembolsosEfectivoCentavos: 30_000 });
     const ana = (await x.db.query('SELECT nombre FROM titulares WHERE id = $1', [x.e.ids.titulares.ana])).rows[0].nombre;
     expect(r.body.reembolsos.map((y: Record<string, unknown>) => [y.hora, y.concepto, y.titularNombre, y.metodo, y.montoCentavos, y.ticketFolios, (y.autorizoPor as { id: string }).id])).toEqual([
       ['10:01', 'Suspensión del TAG 10000003', ana, 'efectivo', 30_000, [folios[0]], x.e.ids.usuarios['super.norte']],
@@ -326,7 +326,7 @@ describe('reembolsos en el cierre de caja (spec 019, T-0 complementario + spec 0
   });
 
   it('AC-6: al cerrar, esperado = saldo + efectivo − gastos − reembolsos en efectivo; snapshot v2 con los reembolsos', async () => {
-    const base = contando({ fecha: '2026-11-20', saldoInicialCentavos: 10_000, contadoCentavos: 43_000, retiroBancoCentavos: 0 });
+    const base = contando(await conCajaInicial(x.db, x.e.ids.privadas.norte, { fecha: '2026-11-20', saldoInicialCentavos: 10_000, contadoCentavos: 43_000, retiroBancoCentavos: 0 }));
     // discriminante: sin restar el reembolso, el esperado no cuadra
     const sinRestar = await x.e.api('admin.demo').post(`${V}/cierres`, { ...base, esperadoCentavos: 73_000 });
     expect([sinRestar.status, sinRestar.body.codigo, sinRestar.body.detalles]).toEqual([409, 'CIFRAS_CAMBIARON', { esperadoCentavos: 43_000, declaradoCentavos: 73_000 }]);

@@ -7,7 +7,7 @@ prueba: si la privada ya cobró de verdad, no lo uses. Se corre a mano con `psql
 
 | | Tablas |
 |---|---|
-| Borra | `titulares`, `enlaces_firma`, `enlaces_pre_registro`, `altas_en_espera`, `vehiculos`, `tags`, `inventario_tags`, `inventario_bloques`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `cierres_correcciones`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `consentimientos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios`, `avisos_equipo`, `avisos_equipo_vistos` |
+| Borra | `titulares`, `enlaces_firma`, `enlaces_pre_registro`, `altas_en_espera`, `vehiculos`, `tags`, `inventario_tags`, `inventario_bloques`, `datos_fiscales`, `marbetes`, `marbete_asignaciones`, `tickets`, `ticket_renglones`, `turnos`, `solicitudes`, `solicitudes_factura`, `reembolsos`, `devoluciones_ticket`, `gastos`, `cierres_caja`, `cierres_correcciones`, `cajas_iniciales`, `importaciones`, `historial_pagos_importado`, `cargas_panel`, `carga_panel_tags`, `panel_personas`, `proyecciones_historial`, `avisos_whatsapp`, `consentimientos_whatsapp`, `recordatorios_corridas`, `recordatorios_envios`, `avisos_equipo`, `avisos_equipo_vistos` |
 | Conserva | `empresas`, `privadas`, `usuarios`, `usuario_privadas`, `sesiones`, `tarifas`, `promos`, `descuentos`, `ciclos_escolares`, `logos`, `colonias`, `calles`, `edificios`, `unidades` (solo se vacía lo pagado y la suspensión de cada casa), `series_folio`, `bitacora` |
 | Se detiene si hay | `pagos_en_linea`, `pagos_en_linea_devoluciones`, `pagos_en_linea_alertas`, `pagos_terminos_aceptaciones`, `documentos_titular` (sus archivos están en el almacén), `firmas_impresiones`, `firmas_titular`, tickets en línea, `cuentas_residente` ligadas a la privada, `cuentas_titulares` |
 | No toca (globales) | `cuentas_residente`, `sesiones_residente`, `codigos_residente`, `limites_residente`, `avisos_privacidad_*`, `intentos_acceso`, `pagos_barrido_latido`, `documentos_borrado_latido`, `frases_dia`, `migrations`, `typeorm_metadata` |
@@ -162,7 +162,7 @@ Va en una transacción. No revierte las calles ni la bitácora: lo que la import
 : "${PGUSER:?repite los export}" "${BD:?repite los export}" "${PRIVADA:?repite los export}" &&
 bash <<'FIN'
 set -euo pipefail
-TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cierres_caja cierres_correcciones turnos tickets tags
+TABLAS="importaciones unidades titulares vehiculos marbetes marbete_asignaciones datos_fiscales gastos cajas_iniciales cierres_caja cierres_correcciones turnos tickets tags
   inventario_bloques inventario_tags
   ticket_renglones panel_personas cargas_panel carga_panel_tags proyecciones_historial historial_pagos_importado solicitudes_factura
   solicitudes reembolsos devoluciones_ticket consentimientos_whatsapp avisos_whatsapp recordatorios_corridas recordatorios_envios
