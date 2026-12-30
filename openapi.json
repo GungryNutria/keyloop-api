@@ -4521,6 +4521,95 @@
         ]
       }
     },
+    "/api/v1/cierres/{id}/correcciones/vista-previa": {
+      "post": {
+        "operationId": "CierresController_vistaCorreccion_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorreccionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaCorreccionDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
+    },
+    "/api/v1/cierres/{id}/correcciones": {
+      "post": {
+        "operationId": "CierresController_corregir_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Hasta 100 caracteres.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarCorreccionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CierreDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cierres"
+        ]
+      }
+    },
     "/api/v1/reportes/cierre": {
       "get": {
         "operationId": "ReportesController_cierre_v1",
@@ -13119,6 +13208,9 @@
           "saldoCalculadoCentavos": {
             "type": "number"
           },
+          "correccionCentavos": {
+            "type": "number"
+          },
           "ajusteCentavos": {
             "type": "number"
           },
@@ -13133,6 +13225,7 @@
           "cierreId",
           "cierreFecha",
           "saldoCalculadoCentavos",
+          "correccionCentavos",
           "ajusteCentavos"
         ]
       },
@@ -15558,6 +15651,46 @@
           "estado"
         ]
       },
+      "OriginalDto": {
+        "type": "object",
+        "properties": {
+          "saldoInicialCentavos": {
+            "type": "number"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "saldoInicialCentavos",
+          "diferenciaCentavos",
+          "saldoAContinuarCentavos"
+        ]
+      },
+      "CorregibleDto": {
+        "type": "object",
+        "properties": {
+          "puede": {
+            "type": "boolean"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "sin_desglose",
+              "siguiente_sin_desglose",
+              "ajuste_pendiente"
+            ]
+          }
+        },
+        "required": [
+          "puede",
+          "motivo"
+        ]
+      },
       "DiaSinCerrarDto": {
         "type": "object",
         "properties": {
@@ -16010,6 +16143,40 @@
           "cantidad"
         ]
       },
+      "CorreccionAplicadaDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "montoCentavos": {
+            "type": "number"
+          },
+          "desglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "motivo": {
+            "type": "string"
+          },
+          "corrigio": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "montoCentavos",
+          "desglose",
+          "motivo",
+          "corrigio",
+          "en"
+        ]
+      },
       "CierreDto": {
         "type": "object",
         "properties": {
@@ -16017,6 +16184,11 @@
             "type": "number",
             "nullable": true,
             "description": "0 si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste."
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number",
+            "nullable": true,
+            "description": "Saldo calculado + ajuste + corrección. Nulo solo para el cajero, si el corte se corrigió."
           },
           "ajuste": {
             "nullable": true,
@@ -16036,6 +16208,36 @@
               "$ref": "#/components/schemas/PiezasAjusteDto"
             }
           },
+          "saldoDesglose": {
+            "nullable": true,
+            "description": "Lo que quedó en la caja: suma saldoAContinuarCentavos. Nulo en un cierre sin desglose y, para el cajero, si el corte se corrigió.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          },
+          "version": {
+            "type": "number",
+            "description": "Cambia con cada ajuste o corrección, de este corte o del anterior. No viene para el cajero."
+          },
+          "correccionCentavos": {
+            "type": "number",
+            "description": "Suma de las correcciones, con signo; 0 si no hay. No viene para el cajero."
+          },
+          "correccionDesglose": {
+            "description": "Las piezas de esa suma; vacío si ninguna. No viene para el cajero.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "correcciones": {
+            "description": "De la más nueva a la más vieja. No viene para el cajero.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorreccionAplicadaDto"
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -16052,9 +16254,6 @@
             "type": "number"
           },
           "saldoCalculadoCentavos": {
-            "type": "number"
-          },
-          "saldoAContinuarCentavos": {
             "type": "number"
           },
           "observaciones": {
@@ -16085,32 +16284,29 @@
             "type": "string",
             "nullable": true
           },
-          "saldoDesglose": {
-            "nullable": true,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PiezasDto"
-            }
+          "corregido": {
+            "type": "boolean"
           }
         },
         "required": [
           "ajusteSaldoCentavos",
+          "saldoAContinuarCentavos",
           "ajuste",
           "ajusteDesglose",
+          "saldoDesglose",
           "id",
           "fecha",
           "contadoCentavos",
           "diferenciaCentavos",
           "retiroBancoCentavos",
           "saldoCalculadoCentavos",
-          "saldoAContinuarCentavos",
           "observaciones",
           "cerradoPor",
           "cerradoEn",
           "contadoDesglose",
           "retiroDesglose",
           "retiroRecibe",
-          "saldoDesglose"
+          "corregido"
         ]
       },
       "MovimientoPosteriorDto": {
@@ -16192,13 +16388,51 @@
           "cierreFecha"
         ]
       },
+      "SaldoInicialCorregidoDto": {
+        "type": "object",
+        "properties": {
+          "montoCentavos": {
+            "type": "number",
+            "description": "Con signo. No viene para el cajero."
+          },
+          "cierreFecha": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cierreFecha"
+        ]
+      },
       "CierreDiaDto": {
         "type": "object",
         "properties": {
+          "saldoConMovimientosCentavos": {
+            "type": "number",
+            "nullable": true,
+            "description": "Sin desglose, saldo calculado + efecto de los movimientos posteriores; con desglose, el saldo a continuar. Nulo si el día no está cerrado y, para el cajero, si el corte se corrigió."
+          },
           "efectivoPosteriorCentavos": {
             "type": "number",
             "nullable": true,
             "description": "Neto de efectivo (cobros − gastos − devoluciones) de los días posteriores al que se cierra, hasta hoy. Negativo si salió más de lo que entró; 0 si es hoy. Nulo si el día no se puede cerrar y siempre para el cajero."
+          },
+          "original": {
+            "nullable": true,
+            "description": "Las cifras sin las correcciones; nulo si no hubo. No viene para el cajero.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OriginalDto"
+              }
+            ]
+          },
+          "corregible": {
+            "description": "Solo viene para el administrador, en un día cerrado.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CorregibleDto"
+              }
+            ]
           },
           "fecha": {
             "type": "string"
@@ -16287,10 +16521,6 @@
           "efectoPosteriorCentavos": {
             "type": "number"
           },
-          "saldoConMovimientosCentavos": {
-            "type": "number",
-            "nullable": true
-          },
           "ajustePendiente": {
             "nullable": true,
             "type": "object",
@@ -16310,9 +16540,19 @@
           "primerCierreFecha": {
             "type": "string",
             "nullable": true
+          },
+          "saldoInicialCorregido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SaldoInicialCorregidoDto"
+              }
+            ]
           }
         },
         "required": [
+          "saldoConMovimientosCentavos",
           "efectivoPosteriorCentavos",
           "fecha",
           "hoy",
@@ -16333,11 +16573,11 @@
           "cierre",
           "movimientosPosteriores",
           "efectoPosteriorCentavos",
-          "saldoConMovimientosCentavos",
           "ajustePendiente",
           "esUltimoCierre",
           "ultimoCierreFecha",
-          "primerCierreFecha"
+          "primerCierreFecha",
+          "saldoInicialCorregido"
         ]
       },
       "CerrarDiaDto": {
@@ -16412,10 +16652,257 @@
           "motivo": {
             "type": "string",
             "maxLength": 300
+          },
+          "versionVista": {
+            "type": "number",
+            "minimum": 1
           }
         },
         "required": [
           "ajusteCentavos"
+        ]
+      },
+      "CorreccionDto": {
+        "type": "object",
+        "properties": {
+          "correccionCentavos": {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "desglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          }
+        },
+        "required": [
+          "correccionCentavos",
+          "desglose"
+        ]
+      },
+      "CierreVistoDto": {
+        "type": "object",
+        "properties": {
+          "cierreId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "cierreId",
+          "version"
+        ]
+      },
+      "CorteAntesDto": {
+        "type": "object",
+        "properties": {
+          "contadoCentavos": {
+            "type": "number"
+          },
+          "retiroBancoCentavos": {
+            "type": "number"
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number"
+          },
+          "saldoDesglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasDto"
+            }
+          }
+        },
+        "required": [
+          "contadoCentavos",
+          "retiroBancoCentavos",
+          "saldoAContinuarCentavos",
+          "saldoDesglose"
+        ]
+      },
+      "VistaCorteDto": {
+        "type": "object",
+        "properties": {
+          "antes": {
+            "$ref": "#/components/schemas/CorteAntesDto"
+          },
+          "despues": {
+            "$ref": "#/components/schemas/CorteAntesDto"
+          }
+        },
+        "required": [
+          "antes",
+          "despues"
+        ]
+      },
+      "VistaSiguienteDto": {
+        "type": "object",
+        "properties": {
+          "saldoInicialCentavos": {
+            "type": "number"
+          },
+          "esperadoCentavos": {
+            "type": "number"
+          },
+          "contadoCentavos": {
+            "type": "number"
+          },
+          "diferenciaCentavos": {
+            "type": "number"
+          },
+          "saldoAContinuarCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "saldoInicialCentavos",
+          "esperadoCentavos",
+          "contadoCentavos",
+          "diferenciaCentavos",
+          "saldoAContinuarCentavos"
+        ]
+      },
+      "VistaCorteSiguienteDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "antes": {
+            "$ref": "#/components/schemas/VistaSiguienteDto"
+          },
+          "despues": {
+            "$ref": "#/components/schemas/VistaSiguienteDto"
+          }
+        },
+        "required": [
+          "fecha",
+          "antes",
+          "despues"
+        ]
+      },
+      "VistaAbiertoDto": {
+        "type": "object",
+        "properties": {
+          "saldoInicialCentavos": {
+            "type": "number"
+          },
+          "esperadoCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "saldoInicialCentavos",
+          "esperadoCentavos"
+        ]
+      },
+      "VistaDiaAbiertoDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "antes": {
+            "$ref": "#/components/schemas/VistaAbiertoDto"
+          },
+          "despues": {
+            "$ref": "#/components/schemas/VistaAbiertoDto"
+          }
+        },
+        "required": [
+          "fecha",
+          "antes",
+          "despues"
+        ]
+      },
+      "VistaCorreccionDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "siguienteVista": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CierreVistoDto"
+              }
+            ]
+          },
+          "este": {
+            "$ref": "#/components/schemas/VistaCorteDto"
+          },
+          "siguiente": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VistaCorteSiguienteDto"
+              }
+            ]
+          },
+          "diaAbierto": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VistaDiaAbiertoDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "siguienteVista",
+          "este",
+          "siguiente",
+          "diaAbierto"
+        ]
+      },
+      "GuardarCorreccionDto": {
+        "type": "object",
+        "properties": {
+          "correccionCentavos": {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "desglose": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "versionVista": {
+            "type": "number",
+            "minimum": 1
+          },
+          "siguienteVista": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CierreVistoDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "correccionCentavos",
+          "desglose",
+          "motivo",
+          "versionVista",
+          "siguienteVista"
         ]
       },
       "FilaResultadoDto": {
@@ -16636,6 +17123,12 @@
               "$ref": "#/components/schemas/PiezasAjusteDto"
             }
           },
+          "correccion": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PiezasAjusteDto"
+            }
+          },
           "saldo": {
             "type": "array",
             "items": {
@@ -16648,6 +17141,7 @@
           "retiro",
           "retiroRecibe",
           "ajuste",
+          "correccion",
           "saldo"
         ]
       },
@@ -16684,8 +17178,32 @@
           "ajusteSaldoCentavos": {
             "type": "number"
           },
+          "correccionesCentavos": {
+            "type": "number"
+          },
+          "correcciones": {
+            "type": "number"
+          },
           "saldoAContinuarCentavos": {
             "type": "number"
+          },
+          "original": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OriginalDto"
+              }
+            ]
+          },
+          "saldoInicialCorregido": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SaldoInicialCorregidoDto"
+              }
+            ]
           },
           "contadoCentavos": {
             "type": "number"
@@ -16713,7 +17231,11 @@
           "retiroBancoCentavos",
           "saldoCalculadoCentavos",
           "ajusteSaldoCentavos",
+          "correccionesCentavos",
+          "correcciones",
           "saldoAContinuarCentavos",
+          "original",
+          "saldoInicialCorregido",
           "contadoCentavos",
           "diferenciaCentavos",
           "movimientosPosteriores",
@@ -17202,7 +17724,8 @@
             "enum": [
               "ticket_anulado",
               "gasto_cancelado",
-              "saldo_ajustado"
+              "saldo_ajustado",
+              "saldo_corregido"
             ]
           },
           "folio": {
@@ -17398,6 +17921,20 @@
           },
           "efectoPosteriorCentavos": {
             "type": "number"
+          },
+          "cortesCorregidos": {
+            "type": "number"
+          },
+          "faltantesAlCerrarCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "sobrantesAlCerrarCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "cambioDesdeAntes": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -17407,7 +17944,11 @@
           "faltantesCentavos",
           "sobrantesCentavos",
           "diasConCambios",
-          "efectoPosteriorCentavos"
+          "efectoPosteriorCentavos",
+          "cortesCorregidos",
+          "faltantesAlCerrarCentavos",
+          "sobrantesAlCerrarCentavos",
+          "cambioDesdeAntes"
         ]
       },
       "FilaPeriodoDto": {

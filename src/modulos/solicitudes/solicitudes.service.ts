@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { In, QueryFailedError } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
+import { hoyEnZona } from '../../comun/hoy';
 import { normalizarMes, periodoDe, type Mes } from '../../core/meses';
 import { razonNoAutorizable } from '../../core/autorizacion';
 import { filasDesglose } from '../../core/denominaciones';
@@ -364,7 +365,7 @@ export class SolicitudesService {
     // Spec 011 (API-4): el cierre de un `cierre_ajuste`; `ajusteCentavos` es el ajuste acumulado que quedaría, no un incremento.
     const cierreAjuste = (f: Solicitud): SolicitudDto['cierreAjuste'] => {
       const c = cierres.find((x) => x.id === f.cierreId);
-      return c ? { cierreId: c.id, cierreFecha: c.fecha, saldoCalculadoCentavos: c.saldoCalculadoCentavos, ajusteCentavos: f.montoCentavos as number, ...(f.ajusteDesglose ? { ajusteDesglose: filasDesglose(f.ajusteDesglose) } : {}) } : null;
+      return c ? { cierreId: c.id, cierreFecha: c.fecha, saldoCalculadoCentavos: c.saldoCalculadoCentavos, correccionCentavos: c.correccionCentavos, ajusteCentavos: f.montoCentavos as number, ...(f.ajusteDesglose ? { ajusteDesglose: filasDesglose(f.ajusteDesglose) } : {}) } : null;
     };
     // Spec 019: el TAG o la casa de una `suspension`, su sugerido (solo pendientes, calculado ahora) y su reembolso (aprobadas).
     const suspensiones = filas.filter((f) => f.tipo === 'suspension');
@@ -460,6 +461,7 @@ export class SolicitudesService {
     // Spec 019: un reembolso mueve dinero del día; como el alta de un gasto, el candado COMPARTIDO del cierre va antes de todo bloqueo.
     if (previa?.tipo === 'suspension' && (dto.reembolso?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
     if (previa?.tipo === 'anulacion' && (dto.devolucion?.montoCentavos ?? previa.devolucionCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId); // spec 043
+    if (previa?.tipo === 'gasto_cancelacion') await candadoCierreCompartido(this.m, this.privadaId); // spec 057: regresa efectivo a la caja
     const sol = await this.paraResolver(id, dto.credenciales);
     if (dto.reembolso && sol.tipo !== 'suspension') {
       throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo: 'reembolso', codigo: 'invalido', mensaje: 'El reembolso solo aplica a una solicitud de suspensión.' }] });
@@ -471,7 +473,10 @@ export class SolicitudesService {
     if (sol.tipo === 'suspension') await this.aprobarSuspension(sol, dto.reembolso);
     if (sol.tipo === 'anulacion') await this.anular(sol, dto.devolucion);
     if (sol.tipo === 'gasto_cancelacion') await cancelarGastoAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
-    if (sol.tipo === 'cierre_ajuste') await aplicarAjusteAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId);
+    if (sol.tipo === 'cierre_ajuste') {
+      const { zonaHoraria: tz } = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
+      await aplicarAjusteAprobado(this.m, this.bitacora, sol, this.contexto.sesion().usuarioId, { tz, hoy: hoyEnZona(tz, this.config.keyloopHoy) });
+    }
     await this.cerrar(sol, 'aprobada', null);
     if (sol.tipo === 'suspension') {
       await this.bitacora.registrar({

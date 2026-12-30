@@ -60,6 +60,8 @@ export const MATRIZ = {
   // Spec 053 (D6, D9): el cajero también cuenta y cierra, solo el día de hoy (lo limita `CierresService`); no ajusta ni ve el reporte de cierre.
   'cierre.dia': ['si', 'si', 'si'],
   'cierre.modificar': ['no', 'solicita', 'autoriza'],
+  // Spec 057: corregir un corte ya cerrado, el último o uno anterior.
+  'cierre.corregir': ['no', 'no', 'si'],
   'panel.exportar': ['no', 'si', 'si'],
   'privada.elegir': ['asignadas', 'asignadas', 'empresa'],
   'reportes.ver': ['turno', 'dia-mes', 'todo'],

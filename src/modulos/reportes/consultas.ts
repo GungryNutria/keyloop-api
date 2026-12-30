@@ -147,6 +147,7 @@ interface FilaAjuste { instante: string; fecha_ajuste: string; hora_ajuste: stri
  * operación de ese rango (el reporte de un día pasado explica lo que se anuló después). Tres fuentes: tickets anulados (total → 0, o
  * → lo que no se devolvió al anular si conserva su cobro, spec 043),
  * gastos cancelados (monto → 0) y ajustes del saldo a continuar de un corte (de la bitácora: `cierres_caja` solo guarda el último).
+ * Spec 057: y una cuarta, las correcciones de un corte cerrado, cada una con el saldo de antes y el que dejó.
  * NO entran los reembolsos por suspensión ni las devoluciones en línea (ya están en «Reembolsos del día» y en la fila de Resultados).
  */
 export async function ajustesDelMes(m: EntityManager, privadaId: string, tz: string, mtdDesde: Fecha, dia: Fecha): Promise<AjusteCrudo[]> {
@@ -173,6 +174,13 @@ export async function ajustesDelMes(m: EntityManager, privadaId: string, tz: str
        AND ((c.fecha >= CAST($2 AS date) AND c.fecha <= CAST($3 AS date)) OR ${entreDias('b.en')})`,
     params,
   );
+  const correcciones: FilaAjuste[] = await m.query(
+    `SELECT c.fecha::text AS fecha_operacion, ${instante('x.creado_en')}, (x.antes->>'saldoAContinuarCentavos')::bigint::text AS anterior,
+            ((x.antes->>'saldoAContinuarCentavos')::bigint + x.monto_centavos)::text AS nuevo, x.motivo
+     FROM cierres_correcciones x JOIN cierres_caja c ON c.privada_id = x.privada_id AND c.id = x.cierre_id
+     WHERE x.privada_id = $1 AND ((c.fecha >= CAST($2 AS date) AND c.fecha <= CAST($3 AS date)) OR ${entreDias('x.creado_en')})`,
+    params,
+  );
   const armar = (tipo: AjusteCrudo['tipo'], f: FilaAjuste): AjusteCrudo => ({
     tipo,
     folio: f.folio === undefined ? null : Number(f.folio),
@@ -185,7 +193,7 @@ export async function ajustesDelMes(m: EntityManager, privadaId: string, tz: str
     motivo: f.motivo,
     instante: f.instante,
   });
-  return [...tickets.map((f) => armar('ticket_anulado', f)), ...gastos.map((f) => armar('gasto_cancelado', f)), ...saldos.map((f) => armar('saldo_ajustado', f))];
+  return [...tickets.map((f) => armar('ticket_anulado', f)), ...gastos.map((f) => armar('gasto_cancelado', f)), ...saldos.map((f) => armar('saldo_ajustado', f)), ...correcciones.map((f) => armar('saldo_corregido', f))];
 }
 
 /** Todos los gastos del día local (también los cancelados), por folio, con quien los registró. */

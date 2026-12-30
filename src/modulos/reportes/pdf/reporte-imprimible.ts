@@ -141,7 +141,7 @@ export interface ReporteImprimible {
     ivaIncluido: string[] | null;
   };
   pagos: PastelImprimible[];
-  caja: { titulo: string; filas: { etiqueta: string; valor: string; total?: boolean }[] | null; sinCerrar: string | null };
+  caja: { titulo: string; filas: { etiqueta: string; valor: string; total?: boolean }[] | null; sinCerrar: string | null; /** Spec 057: qué cambió por una corrección, bajo la tabla. */ avisos: string[] };
   productividad: { encabezados: string[]; valores: string[]; nota: string };
   /** Spec 037 (R-2): productividad hora por hora; sin filas si no hubo tickets. `vacia` marca las horas sin tickets (en gris). */
   horas: { filas: { celdas: [hora: string, clientes: string, tickets: string, cobrado: string]; vacia: boolean }[]; total: string[]; nota: string };
@@ -192,7 +192,21 @@ const OPERACION: Record<AjusteReporteDto['tipo'], { operacion: (folio: number | 
   ticket_anulado: { operacion: (f) => `Ticket ${f}`, tipo: 'Anulado' },
   gasto_cancelado: { operacion: (f) => `Gasto ${f}`, tipo: 'Cancelado' },
   saldo_ajustado: { operacion: () => 'Saldo del corte', tipo: 'Ajustado' },
+  saldo_corregido: { operacion: () => 'Saldo del corte', tipo: 'Corregido' },
 };
+
+/** Spec 057: qué decía el corte antes de corregirlo, a él o al anterior. Con un ajuste, «al cerrar» no sería cierto: `original` solo quita la corrección. */
+function avisosDeCorreccion({ original: o, ...c }: NonNullable<ReporteCierreDto['efectivoEnCaja']>): string[] {
+  if (!o) return [];
+  const antes = c.ajusteSaldoCentavos === 0 ? 'Al cerrar' : 'Sin la corrección';
+  const d = o.diferenciaCentavos;
+  return [
+    ...(c.correcciones > 0 ? [`Corte corregido. ${antes}, el saldo a continuar era ${dinero(o.saldoAContinuarCentavos)}.`] : []),
+    ...(c.saldoInicialCorregido
+      ? [`Cambió por la corrección del ${fechaConDia(c.saldoInicialCorregido.cierreFecha)}. Al cerrar, el saldo inicial era ${dinero(o.saldoInicialCentavos)} y ${d === 0 ? 'cuadraba' : `${d < 0 ? 'faltaban' : 'sobraban'} ${dinero(Math.abs(d))}`}.`]
+      : []),
+  ];
+}
 
 /** Una gráfica por día (R-1 o R-4): el rótulo sale del dinero (R-1) o del % (R-4) y el pie del % del mes (solo R-1). */
 function graficaDiaria(r: ReporteCierreDto, dias: { dia: number; centavos: number; porcentajeDecimas: number | null; segmentos: DiaGrafica['segmentos'] }[], modo: 'total' | 'pct'): GraficaDiaria {
@@ -308,13 +322,15 @@ export function reporteImprimible(r: ReporteCierreDto, meta: MetaImpresion): Rep
             ...(caja.desglose && caja.diferenciaCentavos !== 0 ? [{ etiqueta: caja.diferenciaCentavos < 0 ? '– Faltante' : '+ Sobrante', valor: dinero(Math.abs(caja.diferenciaCentavos)) }] : []),
             { etiqueta: '– Retiro para corte', valor: dinero(caja.retiroBancoCentavos) },
             ...(caja.ajusteSaldoCentavos !== 0 ? [{ etiqueta: '± Ajuste de saldo', valor: dineroConSigno(caja.ajusteSaldoCentavos) }] : []),
+            ...(caja.correcciones > 0 ? [{ etiqueta: '± Correcciones', valor: dineroConSigno(caja.correccionesCentavos) }] : []),
             { etiqueta: 'Saldo a continuar', valor: dinero(caja.saldoAContinuarCentavos), total: true },
             { etiqueta: 'Contado · diferencia', valor: `${dinero(caja.contadoCentavos)} · ${diferencia}` },
             ...(caja.movimientosPosteriores > 0 ? [{ etiqueta: `Movimientos posteriores (${caja.movimientosPosteriores})`, valor: dineroConSigno(caja.efectoPosteriorCentavos) }] : []),
           ],
           sinCerrar: null,
+          avisos: avisosDeCorreccion(caja),
         }
-      : { titulo: 'Efectivo en caja', filas: null, sinCerrar: 'Día sin cerrar: el efectivo en caja aparece cuando se cierre el día.' },
+      : { titulo: 'Efectivo en caja', filas: null, sinCerrar: 'Día sin cerrar: el efectivo en caja aparece cuando se cierre el día.', avisos: [] },
     productividad: {
       encabezados: ['Clientes atendidos', 'Tickets', 'Horas, de la primera a la última', 'Tickets por hora', 'Ticket promedio'],
       valores: [

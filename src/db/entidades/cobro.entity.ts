@@ -451,6 +451,51 @@ export class CierreCaja extends Operativa {
 
   @Column('jsonb')
   resumen!: object;
+
+  /** Spec 057: la sube la base con cada cambio (trigger `cierres_caja_congelado`). */
+  @Column({ type: 'int', default: 1 })
+  version!: number;
+
+  /** Spec 057: suma de sus correcciones, con signo. */
+  @Column({ ...centavos, default: 0 })
+  correccionCentavos!: number;
+
+  /** Las piezas de esa suma; nulo si ninguna. */
+  @Column({ type: 'jsonb', nullable: true })
+  correccionDesglose!: Record<string, number> | null;
+
+  /** Spec 057: lo que cambió su saldo inicial (y su esperado) por corregir el corte anterior. */
+  @Column({ ...centavos, default: 0 })
+  saldoInicialCorreccionCentavos!: number;
+}
+
+/** Spec 057: una corrección de un corte cerrado (quién y cuándo son `creadoPor` y `creadoEn`), con las cifras de antes. Solo SELECT e INSERT. */
+@Entity('cierres_correcciones')
+export class CierreCorreccion extends Operativa {
+  @Column('uuid')
+  cierreId!: string;
+
+  /** El corte siguiente, que recibió el cambio; nulo si no había. */
+  @Column({ type: 'uuid', nullable: true })
+  siguienteId!: string | null;
+
+  @Column(centavos)
+  montoCentavos!: number;
+
+  @Column('jsonb')
+  desglose!: Record<string, number>;
+
+  @Column('text')
+  motivo!: string;
+
+  @Column('jsonb')
+  antes!: object;
+
+  @Column({ type: 'jsonb', nullable: true })
+  siguienteAntes!: object | null;
+
+  @Column('text')
+  idempotencyKey!: string;
 }
 
 /**

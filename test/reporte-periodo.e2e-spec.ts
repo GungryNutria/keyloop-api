@@ -116,7 +116,7 @@ describe('reportes de Mes y Año (spec 054)', () => {
       formaDePago: { granTotalCentavos: 272_000 },
     });
     // Faltó $10 el 5 y sobró $10 el 10: no se cancelan. El 12 se saltó; el 15 solo tuvo tarjeta. Cambios: +$100 el 10 y +$50 el 20.
-    expect(r.cortes).toEqual({ diasCerrados: 3, diasSinCerrar: 1, retiroCentavos: 50_000, faltantesCentavos: 1_000, sobrantesCentavos: 1_000, diasConCambios: 2, efectoPosteriorCentavos: 15_000 });
+    expect(r.cortes).toEqual({ diasCerrados: 3, diasSinCerrar: 1, retiroCentavos: 50_000, faltantesCentavos: 1_000, sobrantesCentavos: 1_000, diasConCambios: 2, efectoPosteriorCentavos: 15_000, cortesCorregidos: 0, faltantesAlCerrarCentavos: 1_000, sobrantesAlCerrarCentavos: 1_000, cambioDesdeAntes: false });
     expect(r.filas).toHaveLength(30);
     expect(fila(r, '2026-11-30')).toEqual({
       clave: '2026-11-30', efectivoCentavos: 0, tarjetaCentavos: 0, transferenciaCentavos: 12_000, enLineaCentavos: 0, cobradoCentavos: 12_000, gastosCentavos: 0, devolucionesCentavos: 0, netoCentavos: 12_000, tickets: 1, cortes: 0, diasSinCerrar: 0,
@@ -138,7 +138,7 @@ describe('reportes de Mes y Año (spec 054)', () => {
     expect(fila(r, '2026-12-03')).toMatchObject({ cobradoCentavos: 15_000, tickets: 1 });
     expect(fila(r, '2026-12-04')).toMatchObject({ cobradoCentavos: 0, tickets: 1, diasSinCerrar: 1 });
     // Sin cerrar: 1, 2 (solo devolución), 3 y 4 (solo un ticket cubierto con saldo); hoy está en curso.
-    expect(r.cortes).toEqual({ diasCerrados: 0, diasSinCerrar: 4, retiroCentavos: null, faltantesCentavos: null, sobrantesCentavos: null, diasConCambios: 0, efectoPosteriorCentavos: 0 });
+    expect(r.cortes).toEqual({ diasCerrados: 0, diasSinCerrar: 4, retiroCentavos: null, faltantesCentavos: null, sobrantesCentavos: null, diasConCambios: 0, efectoPosteriorCentavos: 0, cortesCorregidos: 0, faltantesAlCerrarCentavos: null, sobrantesAlCerrarCentavos: null, cambioDesdeAntes: false });
   });
 
   it('año (por omisión, el en curso): una fila por mes; el 31 de diciembre a las 23:30 es del año anterior', async () => {
