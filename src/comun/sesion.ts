@@ -40,6 +40,8 @@ export interface SesionResidente {
   titular: TitularResidente | null;
   /** ¿La cuenta aceptó la versión vigente del aviso de privacidad? Falso solo en las rutas `@SinAviso()` (spec 023). */
   avisoAceptado: boolean;
+  /** ¿La cuenta aceptó la versión vigente de los términos y condiciones? Falso solo en las rutas `@SinAviso()` (spec 025, T-5). */
+  terminosAceptados: boolean;
 }
 
 /** El token de `Authorization: Bearer <token>`. */

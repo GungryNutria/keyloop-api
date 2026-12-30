@@ -8,12 +8,15 @@ import type { Config } from '../../comun/config';
 import type { SesionResidente } from '../../comun/sesion';
 import { AVISO_PRIVACIDAD_VIGENTE, esAvisoVigente } from '../../core/aviso-privacidad';
 import { normalizarCelularMx } from '../../core/contacto';
+import { sonTerminosCondicionesVigentes, TERMINOS_VIGENTES } from '../../core/terminos';
 import { AccesoResidenteDb, Canal, huellaCodigo, Proposito, SesionResidenteResuelta, TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TitularesService } from '../titulares/titulares.service';
-import type { AvisoPrivacidadDto, CambiarContrasenaResidenteDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, TitularBreveDto, VerificacionDto, YoDto } from './acceso-residente.dto';
+import type {
+  AvisoPrivacidadDto, CambiarContrasenaResidenteDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, TerminosCondicionesDto, TitularBreveDto, VerificacionDto, YoDto,
+} from './acceso-residente.dto';
 import { ENVIADOR_CODIGO, EnviadorCodigo, enmascarar } from './codigo';
 
 const REENVIO_SEGUNDOS = 60;
@@ -34,16 +37,23 @@ const SIN_TITULARES = () => new ErrorApi(401, 'SIN_TITULARES', 'Este celular no 
 const CONTRASENA_INCORRECTA = () => new ErrorApi(401, 'CONTRASENA_INCORRECTA', 'La contraseña no es correcta.');
 const CUENTA_YA_EXISTE_SIN_CODIGO = () => new ErrorApi(409, 'CUENTA_YA_EXISTE', 'Este celular ya tiene contraseña. Entra con ella; si la olvidaste, pide en la caja que la restablezcan.');
 const AVISO_DESACTUALIZADO = () => new ErrorApi(409, 'AVISO_DESACTUALIZADO', 'Actualizamos el aviso de privacidad. Recarga la página.');
+const TERMINOS_DESACTUALIZADOS = () => new ErrorApi(409, 'TERMINOS_DESACTUALIZADOS', 'Actualizamos los términos y condiciones. Recarga la página.');
 
 /** La sesión recién creada siempre trae su token; el controlador decide si va en el cuerpo (app) o en la cookie (web). */
 export type SesionConToken = SesionResidenteDto & { token: string };
 
 const aBreve = (t: TitularResidente): TitularBreveDto => ({ id: t.id, nombre: t.nombre, privada: { id: t.privadaId, nombre: t.privadaNombre }, unidad: t.unidad });
-const vistaYo = (s: Pick<SesionResidenteResuelta, 'celular' | 'titulares' | 'titularActivoId'>, avisoAceptado: boolean): YoDto => ({
+/** Lo que la cuenta ya aceptó de la versión vigente de cada documento (spec 023 y 025 T-5). */
+interface Aceptados {
+  avisoAceptado: boolean;
+  terminosAceptados: boolean;
+}
+const vistaYo = (s: Pick<SesionResidenteResuelta, 'celular' | 'titulares' | 'titularActivoId'>, a: Aceptados): YoDto => ({
   celular: s.celular,
   titulares: s.titulares.map(aBreve),
   titularActivoId: s.titularActivoId,
-  avisoPrivacidad: { vigente: AVISO_PRIVACIDAD_VIGENTE.version, aceptado: avisoAceptado },
+  avisoPrivacidad: { vigente: AVISO_PRIVACIDAD_VIGENTE.version, aceptado: a.avisoAceptado },
+  terminos: { vigente: TERMINOS_VIGENTES.version, aceptado: a.terminosAceptados },
 });
 
 /**
@@ -163,30 +173,30 @@ export class AccesoResidenteService {
     this.exigirConCodigo();
     const celular = this.celularValido(d.celular);
     this.validarContrasena(d.contrasena);
-    // Spec 023 (R-2): sin la aceptación del aviso vigente no hay cuenta. Antes de tocar la verificación: no se consume.
-    const aviso = d.proposito === 'activar' ? this.avisoParaActivar(d.avisoPrivacidad, ip) : undefined;
+    // Spec 023 (R-2) y 025 (T-5): sin la aceptación del aviso y de los términos vigentes no hay cuenta. Antes de tocar la verificación: no se consume.
+    const { aviso, terminos } = d.proposito === 'activar' ? this.documentosParaActivar(d.avisoPrivacidad, d.terminos, ip) : {};
     await this.limitarIp(`contrasena:ip:${ip}`, CONTRASENAS_IP);
     // Una verificación inventada o vencida se rechaza sin calcular argon2; `fijarContrasena` la vuelve a comprobar y la consume.
     if (!(await this.db.verificacionVigente(celular, d.proposito, sha256(d.verificacion)))) throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
     const token = randomBytes(32).toString('base64url');
     // Spec 021: la casilla del registro. Con la misma regla y bitácora que `PUT /residente/avisos`, en la transacción que crea la cuenta.
     const aceptar = d.aceptaAvisos === true && d.proposito === 'activar' ? this.aceptarAvisos(celular, canal) : undefined;
-    const r = await this.db.fijarContrasena(celular, d.proposito, sha256(d.verificacion), await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aceptar, aviso);
+    const r = await this.db.fijarContrasena(celular, d.proposito, sha256(d.verificacion), await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aceptar, aviso, terminos);
     if (r.resultado === 'verificacion_invalida') throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
     if (r.resultado === 'cuenta_ya_existe') throw new ErrorApi(409, 'CUENTA_YA_EXISTE', 'Este celular ya tiene cuenta. Entra con tu contraseña.');
     return this.sesionNueva(token, canal);
   }
 
   /**
-   * Spec 031 (`CODIGO_MODO=ninguno`): primera vez sin código. Orden: modo (404) → celular, contraseña y aviso (400/409) → límites (429) →
+   * Spec 031 (`CODIGO_MODO=ninguno`): primera vez sin código. Orden: modo (404) → celular, contraseña, aviso y términos (400/409) → límites (429) →
    * estado del celular (cuenta existente o celular sin titulares, 409/401, sin gastar argon2) → hash → una transacción con la cuenta, la
-   * evidencia del aviso, la bitácora `activar_portal` (`sinCodigo`) de cada titular y la casilla de WhatsApp. Nunca cambia una cuenta existente.
+   * evidencia del aviso y de los términos (spec 025 T-5, como `acceso/contrasena`), la bitácora `activar_portal` (`sinCodigo`) de cada titular y la casilla de WhatsApp. Nunca cambia una cuenta existente.
    */
   async crearCuenta(d: CrearCuentaDto, ip: string, canal: Canal): Promise<SesionConToken> {
     this.exigirSinCodigo();
     const celular = this.celularValido(d.celular);
     this.validarContrasena(d.contrasena);
-    const aviso = this.avisoParaActivar(d.avisoPrivacidad, ip);
+    const { aviso, terminos } = this.documentosParaActivar(d.avisoPrivacidad, d.terminos, ip);
     await this.limitarIp(`contrasena:ip:${ip}`, CONTRASENAS_IP);
     await this.limitarIp(`crear:ip:${ip}`, CREAR_IP);
     const llave = `crear:${celular}`;
@@ -197,7 +207,7 @@ export class AccesoResidenteService {
     if (estado === 'contrasena') throw CUENTA_YA_EXISTE_SIN_CODIGO();
     const token = randomBytes(32).toString('base64url');
     const porTitular = this.activarPortal(celular, canal, d.aceptaAvisos === true);
-    const r = await this.db.crearCuenta(celular, await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aviso, porTitular);
+    const r = await this.db.crearCuenta(celular, await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aviso, terminos, porTitular);
     if (r.resultado === 'no_registrado') throw SIN_TITULARES();
     if (r.resultado === 'cuenta_ya_existe') throw CUENTA_YA_EXISTE_SIN_CODIGO();
     await this.db.liberarLimite(llave); // solo los intentos que no lograron crear cuentan
@@ -208,7 +218,7 @@ export class AccesoResidenteService {
   private activarPortal(celular: string, canal: Canal, aceptaAvisos: boolean) {
     const avisos = aceptaAvisos ? this.aceptarAvisos(celular, canal) : undefined;
     return async (m: EntityManager, cuentaId: string, t: TitularResidente): Promise<void> => {
-      const residente: SesionResidente = { sesionId: '', tokenSha256: '', cuentaId, celular, canal, titulares: [t], titular: t, avisoAceptado: true };
+      const residente: SesionResidente = { sesionId: '', tokenSha256: '', cuentaId, celular, canal, titulares: [t], titular: t, avisoAceptado: true, terminosAceptados: true };
       await this.contexto.ejecutarResidente(m, residente, () =>
         this.bitacora.registrar({ entidad: 'titular', entidadId: t.id, privadaId: t.privadaId, empresaId: t.empresaId, cuentaResidenteId: cuentaId, accion: 'activar_portal', despues: { sinCodigo: true } }),
       );
@@ -216,21 +226,25 @@ export class AccesoResidenteService {
     };
   }
 
-  /** Spec 023: al activar, `avisoPrivacidad` es obligatorio (400) y tiene que ser la versión vigente (409). */
-  private avisoParaActivar(a: AvisoPrivacidadDto | undefined, ip: string) {
-    if (!a) {
-      throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', {
-        campos: [{ campo: 'avisoPrivacidad', codigo: 'requerido', mensaje: 'Acepta el aviso de privacidad para crear tu cuenta.' }],
-      });
-    }
+  /**
+   * Spec 023 y 025 (T-5): al activar, `avisoPrivacidad` y `terminos` son obligatorios (un solo 400 con los que falten) y tienen que ser las
+   * versiones vigentes (409, primero el aviso).
+   */
+  private documentosParaActivar(a: AvisoPrivacidadDto | undefined, t: TerminosCondicionesDto | undefined, ip: string) {
+    const campos = [
+      !a && { campo: 'avisoPrivacidad', codigo: 'requerido', mensaje: 'Acepta el aviso de privacidad para crear tu cuenta.' },
+      !t && { campo: 'terminos', codigo: 'requerido', mensaje: 'Acepta los términos y condiciones para crear tu cuenta.' },
+    ].filter((x) => x !== false);
+    if (!a || !t) throw new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos });
     if (!esAvisoVigente(a)) throw AVISO_DESACTUALIZADO();
-    return { version: a.version, sha256: a.sha256, ip };
+    if (!sonTerminosCondicionesVigentes(t)) throw TERMINOS_DESACTUALIZADOS();
+    return { aviso: { version: a.version, sha256: a.sha256, ip }, terminos: { version: t.version, sha256: t.sha256, ip } };
   }
 
   /** Acepta los avisos de un titular como lo haría él desde el Perfil: origen `portal`, autor la cuenta (spec 021). */
   private aceptarAvisos(celular: string, canal: Canal) {
     return (m: EntityManager, cuentaId: string, t: TitularResidente): Promise<void> => {
-      const residente: SesionResidente = { sesionId: '', tokenSha256: '', cuentaId, celular, canal, titulares: [t], titular: t, avisoAceptado: true };
+      const residente: SesionResidente = { sesionId: '', tokenSha256: '', cuentaId, celular, canal, titulares: [t], titular: t, avisoAceptado: true, terminosAceptados: true };
       const autor = { cuentaResidenteId: cuentaId, empresaId: t.empresaId, privadaId: t.privadaId, titularId: t.id };
       return this.contexto.ejecutarResidente(m, residente, async () => void (await this.titulares.avisosWhatsapp(t.id, true, autor)));
     };
@@ -269,7 +283,8 @@ export class AccesoResidenteService {
       throw SIN_TITULARES();
     }
     const avisoAceptado = await this.db.avisoAceptado(s.cuentaId, AVISO_PRIVACIDAD_VIGENTE.version);
-    return { token, ...vistaYo(s, avisoAceptado), requiereElegirTitular: s.titularActivoId === null };
+    const terminosAceptados = await this.db.terminosAceptados(s.cuentaId, TERMINOS_VIGENTES.version);
+    return { token, ...vistaYo(s, { avisoAceptado, terminosAceptados }), requiereElegirTitular: s.titularActivoId === null };
   }
 
   /** Salir nunca falla: cierra la sesión si existe. */
@@ -278,7 +293,7 @@ export class AccesoResidenteService {
   }
 
   yo(s: SesionResidente): YoDto {
-    return vistaYo({ celular: s.celular, titulares: s.titulares, titularActivoId: s.titular?.id ?? null }, s.avisoAceptado);
+    return vistaYo({ celular: s.celular, titulares: s.titulares, titularActivoId: s.titular?.id ?? null }, s);
   }
 
   /** Spec 023 (R-4): acepta la versión vigente (idempotente) con la IP de la petición y el canal de la sesión. */
@@ -288,12 +303,19 @@ export class AccesoResidenteService {
     return this.yo({ ...s, avisoAceptado: true });
   }
 
+  /** Spec 025 (T-5): acepta la versión vigente de los términos y condiciones (idempotente) con la IP de la petición y el canal de la sesión. */
+  async aceptarTerminos(s: SesionResidente, t: TerminosCondicionesDto, ip: string): Promise<YoDto> {
+    if (!sonTerminosCondicionesVigentes(t)) throw TERMINOS_DESACTUALIZADOS();
+    await this.db.aceptarTerminos(s.cuentaId, { version: t.version, sha256: t.sha256, ip }, s.canal);
+    return this.yo({ ...s, terminosAceptados: true });
+  }
+
   /** Un titular que la cuenta no ve responde igual que uno inexistente. */
   async elegirTitular(s: SesionResidente, titularId: string): Promise<YoDto> {
     if (!(await this.db.fijarTitular(s.tokenSha256, titularId))) throw NO_ENCONTRADO();
     const actual = await this.db.resolverSesion(s.tokenSha256, s.canal, this.config.residenteSesion);
     if (!actual) throw NO_ENCONTRADO();
-    return vistaYo(actual, s.avisoAceptado);
+    return vistaYo(actual, s);
   }
 
   /**

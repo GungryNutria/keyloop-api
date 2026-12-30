@@ -1,15 +1,18 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Ip, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Ip, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import type { Config } from '../../comun/config';
+import type { DocumentosLegales } from '../../comun/documentos-legales';
 import { Publico, Residente, SesionDeResidente, SinAviso, SinTitular, SinTransaccion } from '../../comun/decoradores';
 import { NOMBRE_COOKIE_RESIDENTE, SesionResidente, tokenResidente } from '../../comun/sesion';
 import type { Canal } from '../../db/acceso-residente';
 import { CONFIG } from '../../db/db.module';
 import {
-  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, VerificacionDto, VerificarCodigoDto, YoDto,
+  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, DocumentosLegalesDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, TerminosCondicionesDto, VerificacionDto,
+  VerificarCodigoDto, YoDto,
 } from './acceso-residente.dto';
 import { AccesoResidenteService, SesionConToken } from './acceso-residente.service';
+import { DOCUMENTOS_LEGALES } from './documentos-legales.provider';
 
 const OPCIONES_COOKIE = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const;
 
@@ -24,6 +27,7 @@ export class AccesoResidenteController {
   constructor(
     private readonly acceso: AccesoResidenteService,
     @Inject(CONFIG) private readonly config: Config,
+    @Inject(DOCUMENTOS_LEGALES) private readonly legales: DocumentosLegales,
   ) {}
 
   /** La web es la petición con `Origin` igual a APP_ORIGEN; sin `Origin` (la app) sigue el Bearer de siempre. */
@@ -36,6 +40,19 @@ export class AccesoResidenteController {
     if (canal === 'app') return s;
     res.cookie(NOMBRE_COOKIE_RESIDENTE, s.token, { ...OPCIONES_COOKIE, maxAge: this.config.residenteSesion.vidaMaximaDias * 86_400_000 });
     return { ...s, token: undefined };
+  }
+
+  /**
+   * Spec 055 (R-2): el aviso de privacidad y los términos y condiciones vigentes, con su texto, para leerlos también antes de tener cuenta. La
+   * app los muestra de aquí y nunca los copia: así acepta exactamente la versión que recibió. `no-cache`: se
+   * revalida siempre con el ETag, para no mostrar una versión que ya no es la vigente.
+   */
+  @Get('documentos')
+  @Publico()
+  @Header('Cache-Control', 'no-cache')
+  @ApiOkResponse({ type: DocumentosLegalesDto })
+  documentos(): DocumentosLegalesDto {
+    return this.legales;
   }
 
   @Post('acceso/celular')
@@ -73,8 +90,10 @@ export class AccesoResidenteController {
 
   /**
    * Spec 031: primera vez sin código de verificación; existe solo con `CODIGO_MODO=ninguno` (en los demás modos y con el portal apagado, 404).
-   * Crea la cuenta y abre la sesión. 400 `VALIDACION` (contraseña, o aviso sin aceptar), 409 `AVISO_DESACTUALIZADO`, 409 `CUENTA_YA_EXISTE`
-   * (nunca cambia la contraseña de una cuenta existente), 401 `SIN_TITULARES`, 429 `DEMASIADOS_INTENTOS`.
+   * Crea la cuenta y abre la sesión. Exige y guarda, en la misma transacción que la cuenta, el aviso de privacidad y los términos y
+   * condiciones vigentes (spec 025, T-5; mismo contrato y errores que `acceso/contrasena` al activar). 400 `VALIDACION` (contraseña, o
+   * aviso o términos sin aceptar), 409 `AVISO_DESACTUALIZADO`, 409 `TERMINOS_DESACTUALIZADOS`, 409 `CUENTA_YA_EXISTE` (nunca cambia la
+   * contraseña de una cuenta existente), 401 `SIN_TITULARES`, 429 `DEMASIADOS_INTENTOS`.
    */
   @Post('acceso/crear')
   @Publico()
@@ -123,6 +142,22 @@ export class AccesoResidenteController {
   @ApiOkResponse({ type: YoDto })
   aceptarAviso(@SesionDeResidente() s: SesionResidente, @Body() d: AvisoPrivacidadDto, @Ip() ip: string): Promise<YoDto> {
     return this.acceso.aceptarAvisoPrivacidad(s, d, ip);
+  }
+
+  /**
+   * Spec 025 (T-5): acepta la versión vigente de los términos y condiciones del portal. Idempotente; 409 `TERMINOS_DESACTUALIZADOS` si no
+   * es la vigente. Sirve sin haber aceptado el aviso (`@SinAviso()`): la pantalla combinada acepta los dos, uno tras otro.
+   * `@SinTransaccion()` por lo mismo que `aviso-privacidad`: el servicio pide su conexión por `AccesoResidenteDb`.
+   */
+  @Post('terminos')
+  @SinTitular()
+  @SinAviso()
+  @SinTransaccion()
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @ApiOkResponse({ type: YoDto })
+  aceptarTerminos(@SesionDeResidente() s: SesionResidente, @Body() d: TerminosCondicionesDto, @Ip() ip: string): Promise<YoDto> {
+    return this.acceso.aceptarTerminos(s, d, ip);
   }
 
   @Put('sesion/titular')

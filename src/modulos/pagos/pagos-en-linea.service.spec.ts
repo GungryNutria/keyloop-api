@@ -3,7 +3,7 @@ import type { Config } from '../../comun/config';
 import type { DatosCargo, PasarelaPagos, ResultadoOpenpay, CargoCreado } from '../../comun/openpay';
 import type { SesionResidente } from '../../comun/sesion';
 import { MEDIOS_PAGAR, transicion, type EventoPago, type MedioPago } from '../../core/pago-en-linea';
-import { TERMINOS_PAGO_VIGENTES } from '../../core/terminos-pago';
+import { TERMINOS_VIGENTES } from '../../core/terminos';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Privada, Tag, Titular } from '../../db/entidades';
 import type { CambiosPago, DetallePago, NuevoPago, PagoEnLinea, PagosDb } from '../../db/pagos';
@@ -21,7 +21,7 @@ jest.mock('../../core/pago-en-linea', () => ({ ...jest.requireActual('../../core
 const usarMedio = (medio: MedioPago) => ((MEDIOS_PAGAR as MedioPago[])[0] = medio);
 
 const T = { id: 'tit-1', empresaId: 'emp', privadaId: 'priv', privadaNombre: 'Demo Norte', unidad: null, nombre: 'María Ejemplo' };
-const sesion = (canal: 'web' | 'app' = 'web'): SesionResidente => ({ sesionId: 's', tokenSha256: 'x', cuentaId: 'cuenta-1', celular: '8710000001', canal, titulares: [T], titular: T, avisoAceptado: true });
+const sesion = (canal: 'web' | 'app' = 'web'): SesionResidente => ({ sesionId: 's', tokenSha256: 'x', cuentaId: 'cuenta-1', celular: '8710000001', canal, titulares: [T], titular: T, avisoAceptado: true, terminosAceptados: true });
 const renglon = (tagId: string, estadoActual: string, desdeMes: string, meses = 1) =>
   ({ tagId, numero: tagId, estadoActual, suspensionActual: null, esquema: 'mensual', desdeMes, meses, vigenteHastaSugerida: null, rango: null, anualidad: null }) as unknown as PropuestaRenglonDto;
 const URL_OK = 'https://sandbox-api.openpay.mx/v1/m/charges/tr1/card_capture';
@@ -130,7 +130,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     },
   };
   const servicio = () => new PagosEnLineaService(db as unknown as PagosDb, contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, pasarela, config, {} as ConfirmacionPagos);
-  const VIGENTES = { version: TERMINOS_PAGO_VIGENTES.version };
+  const VIGENTES = { version: TERMINOS_VIGENTES.version };
   const crear = (s = sesion(), llave: string | undefined = LLAVE, t = VIGENTES) => servicio().crear(s, llave, IP, t);
   const codigo = (p: Promise<unknown>) => p.then(() => 'ok', (e: { getResponse?: () => { codigo: string }; getStatus?: () => number }) => `${e.getStatus?.()} ${e.getResponse?.().codigo}`);
 
@@ -159,7 +159,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       id: 'pago-1', estado: 'pendiente', medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, importeCentavos: 36000, url: URL_OK, spei: null, expiraEn: expect.any(String),
       ticketId: null, folio: null, periodo: '2027-01',
       conceptos: [{ tipo: 'mensual', tagId: 'g1', numero: '10000001', unidad: null, desdeMes: '2026-11', hastaMes: '2026-12', meses: 2 }], division: null, motivo: null, creadoEn: expect.any(String),
-      aplicadoEn: null, reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null, claveRastreo: null,
+      aplicadoEn: null, reembolsadoEn: null, recibidoCentavos: null, recibidoEn: null, aDevolverCentavos: null, claveRastreo: null,
     });
     expect(llamadas).toEqual([{
       medio: 'tarjeta', ordenId: 'pago-1', importe: '360.00', descripcion: 'Pago de cuotas Keyloop', cliente: { nombre: 'María Ejemplo', correo: 'maria@example.com' },
@@ -168,7 +168,7 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     // El borrador congelado es el del Pagar con método en_linea (R3: la vista previa lo acepta).
     expect(cobro.vistaPrevia).toHaveBeenCalledWith({ titularId: T.id, renglones: [{ tagId: 'g1', esquema: 'mensual', desde: '2026-11', meses: 2 }], metodo: 'en_linea' });
     expect(pagos[0]).toMatchObject({ estado: 'pendiente', cargoId: 'tr1', urlPago: URL_OK });
-    expect(bitacora).toEqual([{ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: 'pago-1', accion: 'crear', despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01' } }]);
+    expect(bitacora).toEqual([{ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: 'pago-1', accion: 'crear', despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01', canal: 'web' } }]);
   });
 
   it('AC-3 / AC-4: la misma llave, u otra con un pago abierto vigente, devuelve el mismo pago sin otro cargo', async () => {
@@ -196,9 +196,21 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
     expect(llamadas).toHaveLength(5);
   });
 
-  it('S13: con el Bearer de la app es 403 y no toca la base ni Openpay', async () => {
-    expect(await codigo(crear(sesion('app')))).toBe('403 PAGO_SOLO_WEB');
-    expect([pagos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0]);
+  it('spec 055 (AC-9): con la sesión de la app se paga igual que en la web: idempotente, con los mismos límites y el canal en la bitácora', async () => {
+    const a = await crear(sesion('app'));
+    expect([a.estado, a.totalCentavos, bitacora]).toEqual(['pendiente', 36000, [expect.objectContaining({ accion: 'crear', despues: expect.objectContaining({ canal: 'app' }) })]]);
+    // La misma llave, u otra desde la web, devuelve el mismo pago: hay uno solo abierto por titular, sin importar el canal.
+    expect(await crear(sesion('app'))).toEqual(a);
+    expect(await crear(sesion('web'), 'otra-llave')).toEqual(a);
+    expect([pagos.length, llamadas.length, bitacora.length]).toEqual([1, 1, 1]);
+    // El límite por hora es de la cuenta: suma los intentos de los dos canales.
+    pagos[0].estado = 'rechazado';
+    for (let i = 1; i < 5; i++) {
+      await crear(sesion(i % 2 ? 'web' : 'app'), `k${i}`);
+      pagos[i].estado = 'rechazado';
+    }
+    expect(await codigo(crear(sesion('app'), 'k5'))).toBe('429 DEMASIADOS_INTENTOS');
+    expect(llamadas).toHaveLength(5);
   });
 
   it('sin Idempotency-Key, con el modo apagado, la privada apagada, sin correo o sin nada que pagar: no hay cargo', async () => {
@@ -290,12 +302,14 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
 
   it('T-2b: con una versión de términos que no es la vigente es 409 TERMINOS_DESACTUALIZADOS, sin calcular, sin fila, sin evidencia ni cargo', async () => {
     expect(await codigo(crear(sesion(), LLAVE, { version: '2026-01-01' }))).toBe('409 TERMINOS_DESACTUALIZADOS');
+    // Seguimiento de la 025: la versión del texto de pago de antes (2026-12-19) ya no es la vigente; manda la de los T&C del portal.
+    expect(await codigo(crear(sesion(), LLAVE, { version: '2026-12-19' }))).toBe('409 TERMINOS_DESACTUALIZADOS');
     expect([pagos.length, terminos.length, llamadas.length, cobro.vistaPrevia.mock.calls.length]).toEqual([0, 0, 0, 0]);
   });
 
   it('T-2b: la evidencia de los términos va con el pago (versión y hash de la constante, cuenta, pago e IP); repetir la llave no agrega otra', async () => {
     const r = await crear();
-    expect(terminos).toEqual([{ empresaId: 'emp', privadaId: 'priv', pagoId: r.id, cuentaId: 'cuenta-1', version: TERMINOS_PAGO_VIGENTES.version, sha256: TERMINOS_PAGO_VIGENTES.sha256, ip: IP }]);
+    expect(terminos).toEqual([{ empresaId: 'emp', privadaId: 'priv', pagoId: r.id, cuentaId: 'cuenta-1', version: TERMINOS_VIGENTES.version, sha256: TERMINOS_VIGENTES.sha256, ip: IP }]);
     await crear();
     await crear(sesion(), 'otra-llave');
     expect(terminos).toHaveLength(1);
@@ -329,9 +343,9 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
         variante: 'debe', periodo: '2027-01', subtotalCentavos: 27000, ivaCentavos: 0, totalCentavos: 27000, medio: 'tarjeta', cargoServicioCentavos: 0, importeCentavos: 27000, pagoEnCurso: null,
         renglones: [
           // g1 pagado hasta 2026-11 con D = 1 y N = 10: MOROSO; su último día para pagar es el anterior al corte (día D + N + 1 = 12).
-          { tipo: 'mensual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000, situacion: 'debe', estadoCobranza: 'MOROSO', fechaLimite: '2026-12-11', pago: 1, opcionAnual: null },
+          { tipo: 'mensual', tagId: 'g1', numero: 'G1', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 2, precioUnitarioCentavos: 9000, importeCentavos: 18000, situacion: 'debe', estadoCobranza: 'MOROSO', fechaLimite: '2026-12-11', tagsIncluidos: null, pago: 1, opcionAnual: null },
           // Lo que vence: el último día que cubre lo pagado hasta 2026-12 (el día D del mes siguiente, inclusive).
-          { tipo: 'mensual', tagId: 'g2', numero: 'G2', unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000, situacion: 'por_vencer', estadoCobranza: 'AVISAR', fechaLimite: '2027-01-01', pago: 1, opcionAnual: null },
+          { tipo: 'mensual', tagId: 'g2', numero: 'G2', unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1, precioUnitarioCentavos: 9000, importeCentavos: 9000, situacion: 'por_vencer', estadoCobranza: 'AVISAR', fechaLimite: '2027-01-01', tagsIncluidos: null, pago: 1, opcionAnual: null },
         ],
         division: [{ numero: 1, tagIds: ['g1', 'g2'], anual: [], cuotaCasa: false, totalCentavos: 27000, cargoServicioCentavos: 0, importeCentavos: 27000 }],
       });
@@ -478,16 +492,22 @@ describe('PagosEnLineaService.crear (spec 020 F2, T-2)', () => {
       expect((await servicio().aPagar(sesion())).division.map((g) => [g.numero, g.anual])).toEqual([[1, []]]);
     });
 
-    it('cancelar: solo un pago propio abierto y con la sesión web; queda expirado con motivo CANCELADO y bitácora; deja pagar otra vez', async () => {
+    it('cancelar: solo un pago propio abierto; queda expirado con motivo CANCELADO y bitácora; deja pagar otra vez', async () => {
       const r = await crear();
-      expect(await codigo(servicio().cancelar(sesion('app'), r.id))).toBe('403 PAGO_SOLO_WEB');
       expect(await codigo(servicio().cancelar(sesion(), 'no-existe'))).toBe('404 NO_ENCONTRADO');
       const c = await servicio().cancelar(sesion(), r.id);
       expect([c.estado, c.motivo, c.spei, pagos[0].estado]).toEqual(['expirado', 'CANCELADO', null, 'expirado']);
-      expect(bitacora.at(-1)).toEqual({ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: r.id, accion: 'cancelar', despues: { estadoAnterior: 'pendiente', estado: 'expirado', motivo: 'CANCELADO' } });
+      expect(bitacora.at(-1)).toEqual({ empresaId: 'emp', privadaId: 'priv', cuentaId: 'cuenta-1', pagoId: r.id, accion: 'cancelar', despues: { estadoAnterior: 'pendiente', estado: 'expirado', motivo: 'CANCELADO', canal: 'web' } });
       expect(await codigo(servicio().cancelar(sesion(), r.id))).toBe('409 PAGO_NO_CANCELABLE');
       // Ya no está en curso: otra llave crea otro pago.
       expect((await crear(sesion(), 'otra')).id).not.toBe(r.id);
+    });
+
+    it('spec 055 (AC-9): cancelar con la sesión de la app funciona, también un pago creado en la web; la bitácora guarda el canal', async () => {
+      const r = await crear(sesion('web'));
+      const c = await servicio().cancelar(sesion('app'), r.id);
+      expect([c.estado, c.motivo]).toEqual(['expirado', 'CANCELADO']);
+      expect(bitacora.at(-1)).toMatchObject({ pagoId: r.id, accion: 'cancelar', despues: { motivo: 'CANCELADO', canal: 'app' } });
     });
 
     it('cancelar (tester #102, M5): un pago aplicado, rechazado, por_reembolsar, reembolsado o expirado no se cancela: 409 sin tocarlo ni bitácora', async () => {
@@ -595,7 +615,7 @@ describe('PagosEnLineaService con SPEI (spec 025, T-1)', () => {
   const config = { appOrigen: 'https://keyloop.example', keyloopHoy: '2026-12-05', pagosEnLinea: { modo: 'sandbox', openpay: {}, pagar: true } } as unknown as Config;
   const servicio = () =>
     new PagosEnLineaService(db as unknown as PagosDb, { ejecutarSistema: (_m: unknown, _c: unknown, fn: () => Promise<unknown>) => fn() } as unknown as ContextoSolicitud, cobro as unknown as CobroService, pasarela, config, {} as ConfirmacionPagos);
-  const crear = (llave = 'k1') => servicio().crear(sesion(), llave, IP, { version: TERMINOS_PAGO_VIGENTES.version });
+  const crear = (llave = 'k1') => servicio().crear(sesion(), llave, IP, { version: TERMINOS_VIGENTES.version });
   const codigo = (p: Promise<unknown>) => p.then(() => 'ok', (e: { getResponse?: () => { codigo: string }; getStatus?: () => number }) => `${e.getStatus?.()} ${e.getResponse?.().codigo}`);
 
   beforeEach(() => {
@@ -681,7 +701,7 @@ describe('vistaDePago (T-2b)', () => {
         { tipo: 'mensual', tagId: 'g9', numero: null, unidad: null, desdeMes: '2027-01', hastaMes: '2027-01', meses: 1 },
         { tipo: 'cuota_unidad', tagId: null, numero: null, unidad: 'UNO-A-101', desdeMes: '2026-12', hastaMes: '2027-01', meses: 2 },
       ],
-      division: null, motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null, recibidoCentavos: null, aDevolverCentavos: null, claveRastreo: null,
+      division: null, motivo: null, creadoEn: '2026-12-05T10:00:00.000Z', aplicadoEn: '2026-12-05T10:05:00.000Z', reembolsadoEn: null, recibidoCentavos: null, recibidoEn: null, aDevolverCentavos: null, claveRastreo: null,
     });
     // Nada de la tarjeta ni del cargo.
     expect(Object.keys(v)).not.toEqual(expect.arrayContaining(['cargoId']));
@@ -701,6 +721,15 @@ describe('vistaDePago (T-2b)', () => {
     expect([distinto.recibidoCentavos, distinto.aDevolverCentavos]).toEqual([10_000, 10_000]);
     // Aplicado: nada que devolver.
     expect(vistaDePago(spei('aplicado', 27_600), detalle()).aDevolverCentavos).toBeNull();
+  });
+  it('spec 025 (frame 14): recibidoEn es pagado_en en ISO solo con SPEI; nulo con tarjeta, sin fecha o en los SPEI de antes que no la guardaban', () => {
+    const llego = new Date('2026-12-05T10:20:30Z');
+    const spei = (estado: PagoEnLinea['estado']): PagoEnLinea => ({ ...pago(estado), medio: 'spei', cargoServicioCentavos: 600, urlPago: null, recibidoCentavos: 27_600 });
+    expect(vistaDePago(spei('por_reembolsar'), detalle({ pagadoEn: llego, motivo: 'MONTO_DISTINTO' })).recibidoEn).toBe('2026-12-05T10:20:30.000Z');
+    expect(vistaDePago(spei('aplicado'), detalle({ pagadoEn: llego })).recibidoEn).toBe('2026-12-05T10:20:30.000Z');
+    expect(vistaDePago(pago('aplicado'), detalle({ pagadoEn: llego })).recibidoEn).toBeNull();
+    expect(vistaDePago(spei('por_reembolsar'), detalle({ pagadoEn: null })).recibidoEn).toBeNull();
+    expect(vistaDePago(spei('por_reembolsar'), detalle()).recibidoEn).toBeNull();
   });
 });
 

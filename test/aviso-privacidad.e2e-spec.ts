@@ -1,6 +1,6 @@
 import { hash } from '@node-rs/argon2';
 import { Client } from 'pg';
-import { AVISO_VIGENTE, escenarioResidente } from './arnes';
+import { AVISO_VIGENTE, escenarioResidente, TERMINOS_VIGENTE } from './arnes';
 
 const R = '/api/v1/residente';
 // La versión anterior es el borrador real que ya aceptaron las cuentas de dev (T-4): con la vigente nueva deben volver a aceptar.
@@ -27,10 +27,11 @@ describe('aviso de privacidad (spec 023)', () => {
     const v = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'activar', codigo: e.ultimoCodigo(celular) });
     return { c, verificacion: v.body.verificacion as string };
   };
-  /** Una cuenta como las de antes de la 023: sin ninguna aceptación (R-6). Devuelve el token de la app. */
+  /** Una cuenta como las de antes de la 023: sin ninguna aceptación del aviso (R-6); los términos de la 025 sí (los prueba terminos.e2e-spec). */
   const cuentaSinAviso = async (celular: string, contrasena = 'clave-sin-aviso-1') => {
     await e.nuevoResidente(celular);
     await e.admin.query('INSERT INTO cuentas_residente (celular, hash) VALUES ($1, $2)', [celular, await hash(contrasena)]);
+    await e.aceptarTerminos(celular);
     const r = await e.api().post(`${R}/sesion`, { celular, contrasena });
     expect(r.status).toBe(200);
     return r.body.token as string;
@@ -39,10 +40,10 @@ describe('aviso de privacidad (spec 023)', () => {
   it('AC-1: activar sin avisoPrivacidad → 400 (avisoPrivacidad, requerido), sin cuenta; la misma verificación sirve después con la aceptación', async () => {
     const celular = '8719230001';
     const { c, verificacion } = await verificado(celular, '203.0.113.201');
-    const sin = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-1' });
+    const sin = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-1', terminos: TERMINOS_VIGENTE });
     expect([sin.status, sin.body.codigo, sin.body.campos]).toEqual([400, 'VALIDACION', [expect.objectContaining({ campo: 'avisoPrivacidad', codigo: 'requerido' })]]);
     expect(await cuentas(celular)).toBe(0);
-    const con = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-1', avisoPrivacidad: AVISO_VIGENTE });
+    const con = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-1', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE });
     expect(con.status).toBe(200);
     expect(con.body.avisoPrivacidad).toEqual({ vigente: AVISO_VIGENTE.version, aceptado: true });
     expect(await cuentas(celular)).toBe(1);
@@ -51,7 +52,7 @@ describe('aviso de privacidad (spec 023)', () => {
   it('AC-2: con otra versión u otro hash → 409 AVISO_DESACTUALIZADO, sin cuenta; mal formado → 400', async () => {
     const celular = '8719230002';
     const { c, verificacion } = await verificado(celular, '203.0.113.202');
-    const cuerpo = { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-2' };
+    const cuerpo = { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-2', terminos: TERMINOS_VIGENTE };
     for (const avisoPrivacidad of [{ ...AVISO_VIGENTE, version: ANTERIOR.version }, { ...AVISO_VIGENTE, sha256: ANTERIOR.sha256 }]) {
       const r = await c.post(`${R}/acceso/contrasena`, { ...cuerpo, avisoPrivacidad });
       expect([r.status, r.body.codigo, r.body.mensaje]).toEqual([409, 'AVISO_DESACTUALIZADO', 'Actualizamos el aviso de privacidad. Recarga la página.']);
@@ -67,7 +68,7 @@ describe('aviso de privacidad (spec 023)', () => {
     const ip = '203.0.113.203';
     const { c, verificacion } = await verificado(celular, ip);
     const [{ antes }] = (await e.admin.query('SELECT clock_timestamp() AS antes')).rows;
-    const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-3', avisoPrivacidad: AVISO_VIGENTE });
+    const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-3', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE });
     const [{ despues }] = (await e.admin.query('SELECT clock_timestamp() AS despues')).rows;
     expect(r.status).toBe(200);
     const [{ id }] = (await e.admin.query('SELECT id FROM cuentas_residente WHERE celular = $1', [celular])).rows;
@@ -83,7 +84,7 @@ describe('aviso de privacidad (spec 023)', () => {
     const { c, verificacion } = await verificado(celular, '203.0.113.204');
     await e.admin.query(`REVOKE EXECUTE ON FUNCTION ${FIRMA} FROM keyloop_app`);
     try {
-      const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-4', avisoPrivacidad: AVISO_VIGENTE });
+      const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', verificacion, contrasena: 'clave-aviso-4', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE });
       expect(r.status).toBe(500);
     } finally {
       await e.admin.query(`GRANT EXECUTE ON FUNCTION ${FIRMA} TO keyloop_app`);

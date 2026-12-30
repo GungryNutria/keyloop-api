@@ -433,9 +433,13 @@ export class ConfirmacionPagos {
   }
 }
 
-/** Spec 025, T-3: lo que llegó de un cargo SPEI (para la devolución manual); con tarjeta, nada. */
-function recibido(medio: PagoAConfirmar['medio'], cargo: CargoConsultado): { recibidoCentavos?: number } {
-  return medio === 'spei' && cargo.importeCentavos !== null ? { recibidoCentavos: cargo.importeCentavos } : {};
+/**
+ * Spec 025, T-3: lo que llegó de un cargo SPEI (para la devolución manual) y cuándo (`pagado_en`, que el residente ve como `recibidoEn`
+ * aunque el pago no se aplique); con tarjeta, nada: ese camino queda como estaba.
+ */
+function recibido(medio: PagoAConfirmar['medio'], cargo: CargoConsultado): { recibidoCentavos?: number; pagadoEn?: Date } {
+  if (medio !== 'spei') return {};
+  return { ...(cargo.importeCentavos !== null ? { recibidoCentavos: cargo.importeCentavos } : {}), ...(cargo.pagadoEn ? { pagadoEn: cargo.pagadoEn } : {}) };
 }
 
 /**

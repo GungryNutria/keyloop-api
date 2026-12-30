@@ -3,6 +3,7 @@ import type { Config } from '../../comun/config';
 import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import type { CobroService } from '../cobro/cobro.service';
 import type { PdfService } from '../cobro/pdf/pdf.service';
+import type { PagosDb } from '../../db/pagos';
 import { ResidentePagosService } from './residente-pagos.service';
 
 // Sin el cobro ni pdfkit (ESM) reales: solo importa lo que el servicio les pide.
@@ -38,8 +39,9 @@ function armar() {
   };
   const pdfs = { pdf: jest.fn(async () => ({ datos: Buffer.from('%PDF'), folio: 1 })) };
   const config = { keyloopHoy: '2026-12-28' } as unknown as Config;
-  const s = new ResidentePagosService(contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, pdfs as unknown as PdfService, config);
-  return { s, m, contexto, cobro, pdfs };
+  const pagosDb = { mediosDeTickets: jest.fn(async (_m: unknown, ids: readonly string[]) => new Map<string, 'tarjeta' | 'spei'>(ids.filter((id) => id === 't-spei').map((id) => [id, 'spei']))) };
+  const s = new ResidentePagosService(contexto as unknown as ContextoSolicitud, cobro as unknown as CobroService, pdfs as unknown as PdfService, pagosDb as unknown as PagosDb, config);
+  return { s, m, contexto, cobro, pdfs, pagosDb };
 }
 
 describe('ResidentePagosService (spec 020, F1)', () => {
@@ -62,8 +64,17 @@ describe('ResidentePagosService (spec 020, F1)', () => {
     expect(opciones.where.estado.type).toBe('in');
     expect([...opciones.where.estado.value].sort()).toEqual(['anulado', 'vigente']);
     expect([opciones.skip, opciones.take]).toEqual([5, 5]);
-    expect(r.items).toEqual([{ id: 't-1', folio: 7, estado: 'vigente', fecha: '2026-12-20T17:00:00.000Z', metodo: 'efectivo', totalCentavos: 9000 }]);
+    expect(r.items).toEqual([{ id: 't-1', folio: 7, estado: 'vigente', fecha: '2026-12-20T17:00:00.000Z', metodo: 'efectivo', totalCentavos: 9000, medio: null }]);
     expect(JSON.stringify(r)).not.toMatch(/cajero|caja\.norte/);
+  });
+
+  it('tickets: `medio` sale del pago en línea que generó el ticket (spei) y es nulo en los de la caja (spec 025, TicketDto.medio)', async () => {
+    const { s, m, pagosDb } = armar();
+    const base = { estado: 'vigente', creadoEn: new Date('2026-12-20T17:00:00Z'), totalCentavos: 9000, cargoServicioCentavos: 0 };
+    m.findAndCount.mockResolvedValue([[{ ...base, id: 't-spei', folio: 8, metodo: 'en_linea', cargoServicioCentavos: 600 }, { ...base, id: 't-caja', folio: 7, metodo: 'efectivo' }], 2]);
+    const r = await s.tickets({});
+    expect(pagosDb.mediosDeTickets).toHaveBeenCalledWith(m, ['t-spei', 't-caja']);
+    expect(r.items.map((i) => [i.id, i.metodo, i.medio])).toEqual([['t-spei', 'en_linea', 'spei'], ['t-caja', 'efectivo', null]]);
   });
 
   it('pdf: un descartado responde 404 sin generar nada; uno propio pide la variante del residente', async () => {

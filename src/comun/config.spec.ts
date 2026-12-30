@@ -1,5 +1,5 @@
 import { AVISO_PRIVACIDAD_VIGENTE } from '../core/aviso-privacidad';
-import { TERMINOS_PAGO_VIGENTES } from '../core/terminos-pago';
+import { TERMINOS_VIGENTES } from '../core/terminos';
 import { cargarConfig } from './config';
 
 const base = {
@@ -60,18 +60,33 @@ describe('cargarConfig', () => {
     });
 
     const AVISO_DEFINITIVO = { version: '2027-01-01', sha256: 'a'.repeat(64), borrador: false };
+    /** Spec 025 (T-5): con el portal encendido en producción, también los términos del portal tienen que ser definitivos. */
+    const TERMINOS_PORTAL_DEFINITIVOS = { version: '2027-01-01', sha256: 'b'.repeat(64), borrador: false };
 
     it('spec 023 (AC-11): producción con residentes encendido no arranca si el aviso de privacidad vigente es borrador; en dev sí', () => {
       const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
       const borrador = { ...AVISO_DEFINITIVO, borrador: true };
-      expect(() => cargarConfig(encendida, borrador)).toThrow(/RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo \(la versión vigente 2027-01-01 es borrador\)/);
-      expect(cargarConfig(encendida, AVISO_DEFINITIVO).residentesHabilitado).toBe(true);
-      // La constante real ya es definitiva (T-4): producción con el portal encendido arranca con ella.
+      expect(() => cargarConfig(encendida, borrador, TERMINOS_PORTAL_DEFINITIVOS)).toThrow(/RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo \(la versión vigente 2027-01-01 es borrador\)/);
+      expect(cargarConfig(encendida, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS).residentesHabilitado).toBe(true);
+      // La constante real ya es definitiva (T-4): producción con el portal encendido arranca con ella (con unos términos del portal definitivos).
       expect(AVISO_PRIVACIDAD_VIGENTE.borrador).toBe(false);
-      expect(cargarConfig(encendida).residentesHabilitado).toBe(true);
+      expect(cargarConfig(encendida, undefined, TERMINOS_PORTAL_DEFINITIVOS).residentesHabilitado).toBe(true);
       // Con el portal apagado, o fuera de producción, el borrador no estorba.
       expect(cargarConfig({ ...produccion }, borrador).residentesHabilitado).toBe(false);
       expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' }, borrador).residentesHabilitado).toBe(true);
+    });
+
+    it('spec 025 (T-5, review #104 B1): producción con residentes encendido no arranca si los términos del portal vigentes son borrador; en dev sí', () => {
+      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
+      const borrador = { ...TERMINOS_PORTAL_DEFINITIVOS, borrador: true };
+      expect(() => cargarConfig(encendida, AVISO_DEFINITIVO, borrador)).toThrow(/RESIDENTES_HABILITADO: en producción exige unos términos y condiciones definitivos \(la versión vigente 2027-01-01 es borrador\)/);
+      expect(cargarConfig(encendida, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS).residentesHabilitado).toBe(true);
+      // Las constantes reales ya son definitivas (spec 055): producción con el portal encendido arranca con ellas.
+      expect(TERMINOS_VIGENTES.borrador).toBe(false);
+      expect(cargarConfig(encendida).residentesHabilitado).toBe(true);
+      // Con el portal apagado, o fuera de producción, el borrador no estorba.
+      expect(cargarConfig({ ...produccion }, AVISO_DEFINITIVO, borrador).residentesHabilitado).toBe(false);
+      expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' }, AVISO_DEFINITIVO, borrador).residentesHabilitado).toBe(true);
     });
 
     const WHATSAPP = { CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 'token-de-prueba', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'codigo_acceso' };
@@ -83,7 +98,7 @@ describe('cargarConfig', () => {
     });
 
     it('producción arranca con residentes encendido y WhatsApp completo; idioma y versión tienen valor por omisión (AC-9)', () => {
-      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP }, AVISO_DEFINITIVO)).toMatchObject({
+      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP }, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS)).toMatchObject({
         residentesHabilitado: true,
         codigoModo: 'whatsapp',
         whatsapp: { token: 'token-de-prueba', numeroId: '123456789', plantilla: 'codigo_acceso', idioma: 'es_MX', version: 'v21.0' },
@@ -99,7 +114,7 @@ describe('cargarConfig', () => {
       expect(cargarConfig({ ...base, WHATSAPP_TOKEN: 'token-de-prueba' }).whatsapp).toBeNull();
     });
 
-    it('sesión web del residente: 7 días sin uso y 30 de vida máxima por omisión, configurables en días (AC-16)', () => {
+    it('sesión del residente: 7 días sin uso y 30 de vida máxima por omisión, configurables en días (AC-16)', () => {
       expect(cargarConfig(base).residenteSesion).toEqual({ inactividadDias: 7, vidaMaximaDias: 30 });
       expect(cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '3', RESIDENTE_SESION_VIDA_MAXIMA_DIAS: '10' }).residenteSesion).toEqual({ inactividadDias: 3, vidaMaximaDias: 10 });
       expect(() => cargarConfig({ ...base, RESIDENTE_SESION_INACTIVIDAD_DIAS: '0' })).toThrow(/RESIDENTE_SESION_INACTIVIDAD_DIAS/);
@@ -231,9 +246,9 @@ describe('cargarConfig', () => {
       // Producción con el pago encendido y términos en borrador: arranca, con las llaves y el webhook (confirmaciones y reembolsos vivos).
       const c = cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador);
       expect(c.pagosEnLinea).toEqual({ modo: 'produccion', openpay: expect.objectContaining({ modo: 'produccion' }), webhook: WEBHOOK, pagar: false });
-      // La constante real es borrador: hoy, producción encendida arranca sin Pagar.
-      expect(TERMINOS_PAGO_VIGENTES.borrador).toBe(true);
-      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }).pagosEnLinea.pagar).toBe(false);
+      // La constante real ya es definitiva (spec 055): producción encendida arranca con Pagar.
+      expect(TERMINOS_VIGENTES.borrador).toBe(false);
+      expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }).pagosEnLinea.pagar).toBe(true);
       // Con términos definitivos, Pagar se enciende; fuera de producción el borrador no estorba (sandbox con el texto de ejemplo).
       expect(cargarConfig({ ...produccion, PAGOS_EN_LINEA_MODO: 'produccion', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, TERMINOS_DEFINITIVOS).pagosEnLinea.pagar).toBe(true);
       expect(cargarConfig({ ...base, PAGOS_EN_LINEA_MODO: 'sandbox', ...LLAVES }, AVISO_PRIVACIDAD_VIGENTE, borrador).pagosEnLinea.pagar).toBe(true);

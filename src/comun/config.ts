@@ -1,7 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
 import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
-import { TERMINOS_PAGO_VIGENTES, type TerminosPago } from '../core/terminos-pago';
+import { TERMINOS_VIGENTES, type TerminosCondiciones } from '../core/terminos';
 import type { ConfigAlmacenS3 } from './almacen-archivos';
 import type { ConfigCorreo } from './correo';
 import type { CredencialesOpenpay, ModoPagos } from './openpay';
@@ -101,12 +101,12 @@ class VariablesEntorno {
   @Matches(/^[a-z0-9_]+$/, { message: 'debe ser el nombre de la plantilla (minúsculas, dígitos y _)' })
   WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO?: string;
 
-  /** Sesión web del residente (spec 020, Q3): días sin uso antes de vencer (por omisión 7). */
+  /** Sesión del residente, web y app (spec 020, Q3; spec 055): días sin uso antes de vencer (por omisión 7). */
   @IsOptional()
   @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
   RESIDENTE_SESION_INACTIVIDAD_DIAS?: string;
 
-  /** Sesión web del residente: vida máxima en días (por omisión 30). La app no vence. */
+  /** Sesión del residente, web y app: vida máxima en días (por omisión 30). */
   @IsOptional()
   @Matches(/^[1-9]\d{0,2}$/, { message: 'debe ser un número de días' })
   RESIDENTE_SESION_VIDA_MAXIMA_DIAS?: string;
@@ -250,7 +250,7 @@ export interface Config {
   whatsapp: ConfigWhatsapp | null;
   /** Recordatorios de pago (spec 021): modo y plantillas de los avisos. */
   recordatorios: ConfigRecordatorios;
-  /** Vencimiento de la sesión web del residente, en días (spec 020, Q3: 7 sin uso y 30 de vida máxima). */
+  /** Vencimiento de la sesión del residente, web y app, en días (spec 020, Q3, y 055: 7 sin uso y 30 de vida máxima). */
   residenteSesion: { inactividadDias: number; vidaMaximaDias: number };
   /** Saltos de proxy de confianza (`trust proxy`). */
   confiarProxies: number;
@@ -276,8 +276,8 @@ export interface ConfigPagosEnLinea {
   webhook: { usuario: string; clavesSha256: string[] } | null;
   /**
    * Spec 020 F2, T-2b: el portal ofrece Pagar (`POST /residente/pagos`, `GET /residente/pagos/a-pagar`, `InicioDto.privada.pagosEnLinea`).
-   * Falso con el modo apagado y, en producción, mientras los términos y la política de reembolsos vigentes sean borrador
-   * (`core/terminos-pago.ts`). Solo corta el Pagar: el arranque, las migraciones, el webhook, el barrido, los reembolsos y el regreso siguen
+   * Falso con el modo apagado y, en producción, mientras los términos y condiciones vigentes sean borrador
+   * (`core/terminos.ts`). Solo corta el Pagar: el arranque, las migraciones, el webhook, el barrido, los reembolsos y el regreso siguen
    * con el modo (nunca se cortan las confirmaciones de pagos abiertos).
    */
   pagar: boolean;
@@ -308,10 +308,14 @@ const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATS
 
 /**
  * Valida el entorno y falla al arrancar, con todos los problemas juntos, si algo falta o es inválido. `aviso` es la versión
- * vigente del aviso de privacidad (spec 023) y `terminos` la de los términos del pago en línea (spec 020 F2, T-2b); solo las pruebas pasan
- * otras.
+ * vigente del aviso de privacidad (spec 023), `terminosPortal` la de los términos y condiciones del portal (spec 025, T-5), que también
+ * son los del Pagar (spec 020 F2, T-2b; seguimiento de la 025); solo las pruebas pasan otras.
  */
-export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE, terminos: TerminosPago = TERMINOS_PAGO_VIGENTES): Config {
+export function cargarConfig(
+  env: NodeJS.ProcessEnv,
+  aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE,
+  terminosPortal: TerminosCondiciones = TERMINOS_VIGENTES,
+): Config {
   // Una `CORREO_*` o `FRASE_CLAVE_SHA256` vacía es una que falta, no un valor mal escrito.
   const vars = plainToInstance(VariablesEntorno, Object.fromEntries(Object.entries(env).filter(([nombre, valor]) => !((nombre.startsWith('CORREO_') || nombre === 'FRASE_CLAVE_SHA256') && valor === ''))));
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
@@ -334,6 +338,10 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
   // Spec 023 (AC-11): el portal no se enciende en producción con un aviso de privacidad provisional.
   if (vars.APP_ENV === 'production' && habilitado && aviso.borrador) {
     problemas.push(`RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo (la versión vigente ${aviso.version} es borrador)`);
+  }
+  // Spec 025 (T-5, review #104 B1): tampoco con unos términos y condiciones provisionales (la evidencia sería de un texto de ejemplo).
+  if (vars.APP_ENV === 'production' && habilitado && terminosPortal.borrador) {
+    problemas.push(`RESIDENTES_HABILITADO: en producción exige unos términos y condiciones definitivos (la versión vigente ${terminosPortal.version} es borrador)`);
   }
   // Spec 021 (AC-12): los recordatorios en el log son solo de desarrollo; por WhatsApp no arrancan sin credenciales ni plantillas.
   const recordatoriosModo = vars.RECORDATORIOS_MODO ?? 'apagado';
@@ -421,7 +429,7 @@ export function cargarConfig(env: NodeJS.ProcessEnv, aviso: AvisoPrivacidad = AV
       openpay: pagosModo === 'apagado' ? null : { modo: pagosModo, merchantId: vars.OPENPAY_MERCHANT_ID as string, llavePrivada: vars.OPENPAY_LLAVE_PRIVADA as string },
       webhook: pagosModo === 'apagado' ? null : { usuario: vars.OPENPAY_WEBHOOK_USUARIO as string, clavesSha256: (vars.OPENPAY_WEBHOOK_CLAVE_SHA256 as string).split(',') },
       // T-2b (decisión del review de #93): términos en borrador en producción apagan solo el Pagar; no tumban el arranque.
-      pagar: pagosModo !== 'apagado' && !(vars.APP_ENV === 'production' && terminos.borrador),
+      pagar: pagosModo !== 'apagado' && !(vars.APP_ENV === 'production' && terminosPortal.borrador),
     },
   };
 }

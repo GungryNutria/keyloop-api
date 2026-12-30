@@ -76,7 +76,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
       url: urlSandbox('trprueba0001'), spei: null, expiraEn: expect.any(String), ticketId: null,
       // T-2b: lo congelado con sus TAGs, sin folio ni motivo ni fechas de aplicación o reembolso; nada de la tarjeta.
       folio: null, periodo: '2027-01', motivo: null, creadoEn: expect.any(String), aplicadoEn: null, reembolsadoEn: null, division: null,
-      recibidoCentavos: null, aDevolverCentavos: null, claveRastreo: null,
+      recibidoCentavos: null, recibidoEn: null, aDevolverCentavos: null, claveRastreo: null,
       conceptos: [
         { tipo: 'mensual', tagId: e.ids.tags['norte:10000001'], numero: '10000001', unidad: null, desdeMes: '2026-12', hastaMes: '2026-12', meses: 1 },
         { tipo: 'mensual', tagId: e.ids.tags['norte:10000002'], numero: '10000002', unidad: null, desdeMes: '2026-10', hastaMes: '2026-12', meses: 3 },
@@ -100,7 +100,7 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     });
     // La bitácora la firma la cuenta del residente.
     expect((await e.admin.query("SELECT accion, usuario_id, autor_sistema, cuenta_residente_id IS NOT NULL AS cuenta, despues FROM bitacora WHERE entidad = 'pago' AND entidad_id = $1", [pagoId])).rows)
-      .toEqual([{ accion: 'crear', usuario_id: null, autor_sistema: null, cuenta: true, despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01' } }]);
+      .toEqual([{ accion: 'crear', usuario_id: null, autor_sistema: null, cuenta: true, despues: { medio: 'tarjeta', totalCentavos: 36000, cargoServicioCentavos: 0, periodo: '2027-01', canal: 'web' } }]);
   });
 
   it('AC-2 / T-2b: el cuerpo no lleva montos ni titular (400), los términos son obligatorios (400) y sin Idempotency-Key tampoco; ninguno llega a Openpay', async () => {
@@ -121,10 +121,10 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     expect((await e.admin.query('SELECT count(*)::int AS n FROM pagos_en_linea')).rows[0].n).toBe(1);
   });
 
-  it('S13: con el Bearer de la app es 403 PAGO_SOLO_WEB y no llega a Openpay', async () => {
+  it('spec 055 (AC-9): con el Bearer de la app el Pagar devuelve el pago ya abierto en la web, sin otro cargo', async () => {
     const { token } = (await e.api(undefined, '203.0.113.70').post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R })).body;
     const r = await e.api(token).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'app-1');
-    expect([r.status, r.body.codigo]).toEqual([403, 'PAGO_SOLO_WEB']);
+    expect([r.status, r.body.id]).toEqual([201, pagoId]);
     expect(falso.cargos).toHaveLength(1);
   });
 
@@ -132,6 +132,8 @@ describe('pago en línea: Pagar y regreso (spec 020 F2, T-2)', () => {
     for (const origen of ['https://otro.example', null]) {
       const r = await clienteResidenteWeb(e.app, maria, IP, origen).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', 'k-origen');
       expect([r.status, r.body.codigo]).toEqual([403, 'ORIGEN_INVALIDO']);
+      const c = await clienteResidenteWeb(e.app, maria, IP, origen).post(`${R}/pagos/${pagoId}/cancelar`);
+      expect([c.status, c.body.codigo]).toEqual([403, 'ORIGEN_INVALIDO']);
     }
     expect(falso.cargos).toHaveLength(1);
   });
@@ -364,6 +366,21 @@ describe('pago en línea: carreras (spec 020 F2, T-2, AC-3/AC-4)', () => {
       expect([i, falso.cargos.length - antes]).toEqual([i, 1]);
     }
   });
+
+  it('(g) spec 025, frame 05: la vista previa de la casa trae `tagsIncluidos` = los TAGs que cubre la cuota y el nulo de los TAGs va en pagos-spei', async () => {
+    await cerrarAbiertos();
+    const casa = (await e.admin.query("SELECT id FROM unidades WHERE clave = 'UNO-B-204'")).rows[0].id;
+    const cubiertos = (await e.admin.query(
+      "SELECT count(*)::int AS n FROM tags WHERE titular_id IN (SELECT id FROM titulares WHERE unidad_id = $1 AND tipo = 'residente' AND estado = 'activo') AND NOT sin_cobro AND estado_admin <> 'cancelado'", [casa],
+    )).rows[0].n as number;
+    expect(cubiertos).toBeGreaterThan(1);
+    const r = await clienteResidenteWeb(e.app, cookies.ana, '198.51.100.32').get(`${R}/pagos/a-pagar`);
+    expect(r.status).toBe(200);
+    const cuota = r.body.renglones.filter((x: { tipo: string }) => x.tipo === 'cuota_unidad');
+    expect(cuota.map((x: { unidad: string; tagsIncluidos: number }) => [x.unidad, x.tagsIncluidos])).toEqual([['UNO-B-204', cubiertos]]);
+    // En la privada por casa no hay renglones de TAG (los cubre la cuota); el nulo de los renglones de TAG se prueba en pagos-spei.e2e-spec.ts.
+    expect(r.body.renglones).toHaveLength(1);
+  });
 });
 
 /**
@@ -375,6 +392,7 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
   const falso = openpayFalso();
   let e: Awaited<ReturnType<typeof escenarioResidente>>;
   let maria: string;
+  let tokenApp: string;
   let panel: Awaited<ReturnType<typeof entrar>>;
   const IP_TOPE = '198.51.100.41';
   const tarifa = async (mensual: number) => {
@@ -387,6 +405,8 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
     expect((await e.web(maria, IP_TOPE).get(`${R}/adeudo`)).body.totalCentavos).toBe(mensual);
   };
   const pagar = (llave: string) => clienteResidenteWeb(e.app, maria, IP_TOPE).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', llave);
+  /** Spec 055 (AC-9): lo mismo con la sesión de la app de María. */
+  const pagarApp = (llave: string) => e.api(tokenApp, IP_TOPE).post(`${R}/pagos`, CUERPO_PAGAR).set('Idempotency-Key', llave);
   const cerrarDeMaria = () => e.admin.query("UPDATE pagos_en_linea SET estado = 'rechazado', actualizado_en = now() WHERE titular_id = $1 AND estado IN ('creando', 'pendiente')", [e.ids.titulares.maria]);
   const relleno = (estado: string, total: number, hace = '0 days') =>
     e.admin.query(
@@ -404,12 +424,14 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
     await e.admin.query("UPDATE tags SET pagado_hasta = '2027-12-01' WHERE id = $1", [e.ids.tags['norte:10000002']]);
     const r = await clienteResidenteWeb(e.app, undefined, IP_TOPE).post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R });
     maria = cookieResidente(r) as string;
+    tokenApp = (await e.api(undefined, IP_TOPE).post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R })).body.token as string;
+    expect(tokenApp).toBeTruthy();
   });
   afterAll(async () => {
     await e?.cerrar();
   });
 
-  it('por pago: justo $5,000.00 crea el cargo; $5,000.01 es 422 TOPE_EXCEDIDO sin fila ni cargo', async () => {
+  it('por pago: justo $5,000.00 crea el cargo; $5,000.01 es 422 TOPE_EXCEDIDO sin fila ni cargo, en la web y en la app', async () => {
     await tarifa(500000);
     const ok = await pagar('tope-1');
     expect([ok.status, ok.body.totalCentavos, falso.cargos.map((c) => c.importe)]).toEqual([201, 500000, ['5000.00']]);
@@ -418,10 +440,12 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
     const arriba = await pagar('tope-2');
     expect([arriba.status, arriba.body.codigo]).toEqual([422, 'TOPE_EXCEDIDO']);
     expect(arriba.body.mensaje).toMatch(/caja/);
+    const app = await pagarApp('tope-app');
+    expect([app.status, app.body]).toEqual([422, arriba.body]);
     expect([await filasDeMaria(), falso.cargos.length]).toEqual([1, 1]);
   });
 
-  it('al día por privada: justo $20,000.00 crea el cargo; un centavo arriba es 422 sin fila ni cargo (rechazados, expirados y de otro día no cuentan)', async () => {
+  it('al día por privada: justo $20,000.00 crea el cargo; un centavo arriba es 422 sin fila ni cargo, en la web y en la app (rechazados, expirados y de otro día no cuentan)', async () => {
     await cerrarDeMaria();
     await tarifa(100000);
     await relleno('por_reembolsar', 1_900_000);
@@ -436,6 +460,8 @@ describe('pago en línea: topes (spec 020 F2, S18)', () => {
     const antes = [await filasDeMaria(), falso.cargos.length];
     const arriba = await pagar('dia-2');
     expect([arriba.status, arriba.body.codigo]).toEqual([422, 'TOPE_EXCEDIDO']);
+    const app = await pagarApp('dia-app');
+    expect([app.status, app.body.codigo]).toEqual([422, 'TOPE_EXCEDIDO']);
     expect([await filasDeMaria(), falso.cargos.length]).toEqual(antes);
   });
 });
