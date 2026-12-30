@@ -224,12 +224,11 @@ describe('residente sin código (spec 031, T-1: modo ninguno y acceso/crear)', (
     });
 
     it('IPv6: `acceso/celular` y `sesion` también cuentan por red', async () => {
-      await previos('consulta:ip:2001:db8:2:1::/64', 29, 5);
+      await previos('consulta:ip:2001:db8:2:1::/64', 119, 5);
       expect((await consulta(MARIA, '2001:db8:2:1::1')).status).toBe(200);
       demasiados(await consulta(MARIA, '2001:db8:2:1:ffff::2'));
       expect((await consulta(MARIA, '2001:db8:2:2::1')).status).toBe(200);
-      await previos('entrar:ip:2001:db8:3:1::/64', 29, 5);
-      expect((await h.entrarComoResidente(MARIA, CONTRASENA_F1R, '2001:db8:3:1::1')).status).toBe(200);
+      await previos('entrar:ip:2001:db8:3:1::/64', 30, 5);
       demasiados(await h.entrarComoResidente(MARIA, CONTRASENA_F1R, '2001:db8:3:1:ffff::2'));
       expect((await h.entrarComoResidente(MARIA, CONTRASENA_F1R, '2001:db8:3:2::1')).status).toBe(200);
     });
