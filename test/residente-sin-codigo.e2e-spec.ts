@@ -223,25 +223,74 @@ describe('residente sin código (spec 031, T-1: modo ninguno y acceso/crear)', (
       expect((await alta('2001:db8:1:3::1')).status).toBe(200);
     });
 
-    it('40 «no registrado» en 24 horas, entre consultar y crear; al tope da 429 con cualquier celular y otra red sigue bien', async () => {
+    it('IPv6: `acceso/celular` y `sesion` también cuentan por red', async () => {
+      await previos('consulta:ip:2001:db8:2:1::/64', 29, 5);
+      expect((await consulta(MARIA, '2001:db8:2:1::1')).status).toBe(200);
+      demasiados(await consulta(MARIA, '2001:db8:2:1:ffff::2'));
+      expect((await consulta(MARIA, '2001:db8:2:2::1')).status).toBe(200);
+      await previos('entrar:ip:2001:db8:3:1::/64', 29, 5);
+      expect((await h.entrarComoResidente(MARIA, CONTRASENA_F1R, '2001:db8:3:1::1')).status).toBe(200);
+      demasiados(await h.entrarComoResidente(MARIA, CONTRASENA_F1R, '2001:db8:3:1:ffff::2'));
+      expect((await h.entrarComoResidente(MARIA, CONTRASENA_F1R, '2001:db8:3:2::1')).status).toBe(200);
+    });
+
+    it('la evidencia del aviso y de los términos guarda la IP completa, no la red', async () => {
+      const celular = h.celularNuevo();
+      await e.nuevoResidente(celular);
+      expect((await h.crear(celular, CONTRASENA, {}, '2001:db8:4:1::abcd')).status).toBe(200);
+      for (const tabla of ['avisos_privacidad_aceptaciones', 'terminos_aceptaciones']) {
+        expect([tabla, (await e.admin.query(`SELECT host(ip::inet) AS ip FROM ${tabla} WHERE celular = $1`, [celular])).rows]).toEqual([tabla, [{ ip: '2001:db8:4:1::abcd' }]]);
+      }
+    });
+
+    /** Con el tope lleno: el que tiene cuenta sigue; sin cuenta y no registrado, el mismo 429; crear, siempre 429. */
+    const comprobarLleno = async (ip: string) => {
+      expect((await consulta(MARIA, ip)).body).toEqual({ siguiente: 'contrasena', recuperacion: 'caja' });
+      expect((await h.entrarComoResidente(MARIA, CONTRASENA_F1R, ip)).status).toBe(200);
+      const sinCuenta = h.celularNuevo();
+      await e.nuevoResidente(sinCuenta);
+      const [a, b] = [await consulta(sinCuenta, ip), await consulta('8716000099', ip)];
+      demasiados(a);
+      demasiados(b);
+      const cuerpo = (r: { body: { detalles: object } }) => ({ ...r.body, detalles: { ...r.body.detalles, reintentarEnSegundos: 0 } });
+      expect(cuerpo(a)).toEqual(cuerpo(b));
+      expect(Math.abs(a.body.detalles.reintentarEnSegundos - b.body.detalles.reintentarEnSegundos)).toBeLessThanOrEqual(5);
+      for (const c of [sinCuenta, '8716000098', MARIA]) demasiados(await h.crear(c, CONTRASENA, {}, ip));
+      expect(await h.cuentas(sinCuenta)).toBe(0);
+      return a.body as { mensaje: string };
+    };
+
+    it('40 «no registrado» en una hora, entre consultar y crear: 429 parejo, pero quien tiene cuenta sigue entrando; otra red, bien', async () => {
       const ip = '198.51.100.85';
-      await previos(`noreg:ip:${ip}`, 36, 120);
+      await previos(`noreg:ip:${ip}`, 36, 30);
       for (let i = 1; i <= 2; i++) {
-        // Un celular registrado no gasta el tope
-        expect((await consulta(MARIA, ip)).body.siguiente).toBe('contrasena');
         expect((await consulta(`871600000${i}`, ip)).body).toEqual({ siguiente: 'no_registrado' });
         expect((await h.crear(`871600001${i}`, CONTRASENA, {}, ip)).body.codigo).toBe('SIN_TITULARES');
       }
-      expect(await contar(`noreg:ip:${ip}`)).toBe(40);
-      // Igual con uno que no existe que con uno que sí: el 429 no delata cuál está dado de alta
-      const [no, si] = [await consulta('8716000099', ip), await consulta(MARIA, ip)];
-      demasiados(no);
-      demasiados(si);
-      expect(si.body.mensaje).toBe(no.body.mensaje);
-      demasiados(await alta(ip));
-      // Quien ya tiene cuenta puede entrar desde esa red
-      expect((await h.entrarComoResidente(MARIA, CONTRASENA_F1R, ip)).status).toBe(200);
+      expect([await contar(`noreg:ip:${ip}`), await contar(`noreg-dia:ip:${ip}`)]).toEqual([40, 4]);
+      await comprobarLleno(ip);
+      expect([await contar(`noreg:ip:${ip}`), await contar(`noreg-dia:ip:${ip}`)]).toEqual([40, 4]);
       expect((await consulta('8716000099', '198.51.100.86')).body).toEqual({ siguiente: 'no_registrado' });
+    });
+
+    it('con 40 de hace más de una hora se puede consultar; un registrado, con o sin cuenta, no gasta ninguna llave', async () => {
+      const ip = '198.51.100.87';
+      await previos(`noreg:ip:${ip}`, 40, 61);
+      await previos(`noreg-dia:ip:${ip}`, 40, 61);
+      const sinCuenta = h.celularNuevo();
+      await e.nuevoResidente(sinCuenta);
+      expect((await consulta(sinCuenta, ip)).body).toEqual({ siguiente: 'crear' });
+      expect((await consulta(MARIA, ip)).body.siguiente).toBe('contrasena');
+      expect([await contar(`noreg:ip:${ip}`), await contar(`noreg-dia:ip:${ip}`)]).toEqual([40, 40]);
+      expect((await consulta('8716000099', ip)).body).toEqual({ siguiente: 'no_registrado' });
+      expect([await contar(`noreg:ip:${ip}`), await contar(`noreg-dia:ip:${ip}`)]).toEqual([41, 41]);
+    });
+
+    it('con 200 en 24 horas da 429 aunque la última hora esté vacía, y devuelve el lugar de la hora', async () => {
+      const ip = '198.51.100.88';
+      await previos(`noreg-dia:ip:${ip}`, 200, 120);
+      expect((await comprobarLleno(ip)).mensaje).toBe('Demasiados intentos. Intenta de nuevo más tarde.');
+      expect([await contar(`noreg:ip:${ip}`), await contar(`noreg-dia:ip:${ip}`)]).toEqual([0, 200]);
     });
   });
 });
