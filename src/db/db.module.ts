@@ -9,6 +9,7 @@ import { crearDataSourceApp } from './data-source';
 import { BorradoDb } from './documentos-borrado';
 import { EnlacesFirmaDb } from './enlaces-firma';
 import { EnlacesPreRegistroDb } from './enlaces-pre-registro';
+import { FraseDb } from './frase';
 import { PagosDb } from './pagos';
 import { TareaDb } from './tarea';
 
@@ -32,8 +33,9 @@ export const CONFIG = 'CONFIG';
     EnlacesFirmaDb,
     EnlacesPreRegistroDb,
     PurgaAltasDb,
+    FraseDb,
   ],
-  exports: [CONFIG, DataSource, AccesoDb, AccesoResidenteDb, ContextoSolicitud, TareaDb, PagosDb, BorradoDb, EnlacesFirmaDb, EnlacesPreRegistroDb, PurgaAltasDb],
+  exports: [CONFIG, DataSource, AccesoDb, AccesoResidenteDb, ContextoSolicitud, TareaDb, PagosDb, BorradoDb, EnlacesFirmaDb, EnlacesPreRegistroDb, PurgaAltasDb, FraseDb],
 })
 export class DbModule implements OnApplicationShutdown {
   constructor(@Inject(DataSource) private readonly ds: DataSource) {}

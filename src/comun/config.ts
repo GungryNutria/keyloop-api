@@ -216,6 +216,14 @@ class VariablesEntorno {
   @Matches(DIRECCION, { message: 'debe ser una sola dirección de correo, sin nombre' })
   CORREO_RESPONDER_A?: string;
 
+  /**
+   * Spec 056 (E5): SHA-256 (hex) de la llave con la que la tarea programada manda la frase del día; dos separados por coma para rotar. Sin ella, la ruta
+   * responde 404. La llave en claro no va en la API.
+   */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{64}(,[0-9a-f]{64})?$/, { message: 'debe ser uno o dos SHA-256 en hex minúsculas, separados por coma' })
+  FRASE_CLAVE_SHA256?: string;
+
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
   @Matches(/^\d$/, { message: 'debe ser un número de saltos de 0 a 9' })
@@ -256,6 +264,8 @@ export interface Config {
   firmasAltaExigir: boolean;
   /** Spec 051 (E4): buzón que manda el enlace del pre-registro; nulo: el envío está apagado. */
   correo: ConfigCorreo | null;
+  /** Spec 056 (E5): los SHA-256 de la llave de la frase del día; nulo: `PUT /frase-del-dia` responde 404. */
+  fraseClavesSha256: string[] | null;
 }
 
 export interface ConfigPagosEnLinea {
@@ -306,8 +316,8 @@ export function cargarConfig(
   aviso: AvisoPrivacidad = AVISO_PRIVACIDAD_VIGENTE,
   terminosPortal: TerminosCondiciones = TERMINOS_VIGENTES,
 ): Config {
-  // Una `CORREO_*` vacía es una que falta, no un valor mal escrito.
-  const vars = plainToInstance(VariablesEntorno, Object.fromEntries(Object.entries(env).filter(([nombre, valor]) => !(nombre.startsWith('CORREO_') && valor === ''))));
+  // Una `CORREO_*` o `FRASE_CLAVE_SHA256` vacía es una que falta, no un valor mal escrito.
+  const vars = plainToInstance(VariablesEntorno, Object.fromEntries(Object.entries(env).filter(([nombre, valor]) => !((nombre.startsWith('CORREO_') || nombre === 'FRASE_CLAVE_SHA256') && valor === ''))));
   const problemas = validateSync(vars).map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join(', ')}`);
   const habilitado = vars.RESIDENTES_HABILITADO === 'true';
   // AC-R9: el código en el log y las rutas de residente son del PoC; producción no arranca si se configuran así.
@@ -402,6 +412,7 @@ export function cargarConfig(
     documentosAltaExigir: vars.DOCUMENTOS_ALTA_EXIGIR === 'true',
     firmasAltaExigir: vars.FIRMAS_ALTA_EXIGIR === 'true',
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
+    fraseClavesSha256: vars.FRASE_CLAVE_SHA256?.split(',') ?? null,
     correo: correoSmtp
       ? {
           host: vars.CORREO_SMTP_HOST as string,

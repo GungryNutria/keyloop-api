@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { claveCoincide } from './llave';
 
 const digest = (x: string): Buffer => createHash('sha256').update(x, 'utf8').digest();
 
@@ -14,11 +15,6 @@ export function basicValido(cabecera: string | undefined, usuario: string, hashe
   const i = plano.indexOf(':');
   const [u, clave] = i < 0 ? ['', ''] : [plano.slice(0, i), plano.slice(i + 1)];
   const usuarioOk = timingSafeEqual(digest(u), digest(usuario));
-  const h = digest(clave);
-  let claveOk = false;
-  for (const x of hashesClave) {
-    const esperado = Buffer.from(x, 'hex');
-    if (esperado.length === h.length && timingSafeEqual(h, esperado)) claveOk = true;
-  }
+  const claveOk = claveCoincide(clave, hashesClave);
   return m !== null && i >= 0 && usuarioOk && claveOk;
 }

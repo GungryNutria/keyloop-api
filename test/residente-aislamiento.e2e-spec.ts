@@ -85,7 +85,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
       'bitacora', 'gastos', 'cierres_caja', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos', 'devoluciones_ticket',
       'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
-      'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos', 'inventario_tags', 'inventario_bloques', 'documentos_titular', 'documentos_borrado_latido', 'firmas_impresiones', 'firmas_titular', 'enlaces_firma', 'altas_en_espera', 'enlaces_pre_registro',
+      'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos', 'inventario_tags', 'inventario_bloques', 'documentos_titular', 'documentos_borrado_latido', 'firmas_impresiones', 'firmas_titular', 'enlaces_firma', 'altas_en_espera', 'enlaces_pre_registro', 'frases_dia',
     ];
     await probar(ds, admin, async (m) => {
       await m.query("INSERT INTO bitacora (empresa_id, privada_id, usuario_id, entidad, entidad_id, accion) VALUES ($1, $2, $3, 'titular', 'x', 'prueba')", [innovaccess, norte, ids.usuarios['caja.norte']]);
@@ -132,6 +132,8 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
         "INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, corrida_id, tipo, periodo, celular, estado, enviado_en) VALUES ($1, $2, $3, $4, 'vence', '2026-12-01', '8710000003', 'enviado', now())",
         [innovaccess, norte, ids.titulares.ana, corrida],
       );
+      // Spec 056 (E5): la frase del día es del panel; el residente tampoco la lee.
+      await m.query("SELECT * FROM frase_registrar('Una frase inventada para la prueba.')");
       // Spec 020 F2: un pago en línea de María (solo lo escribe la pasarela); Ana no lo ve.
       await m.query("SELECT set_config('app.rol', 'pasarela', true)");
       await m.query(

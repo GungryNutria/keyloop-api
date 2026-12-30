@@ -272,6 +272,15 @@ describe('cargarConfig', () => {
     });
   });
 
+  it('056 (E5): la llave de la frase del día es uno o dos SHA-256, nunca en claro; sin ella o vacía, apagada en cualquier ambiente', () => {
+    const [a, b] = ['a'.repeat(64), 'b'.repeat(64)];
+    for (const x of [base, { ...base, APP_ENV: 'production' }]) {
+      expect([cargarConfig(x), cargarConfig({ ...x, FRASE_CLAVE_SHA256: '' })].map((c) => c.fraseClavesSha256)).toEqual([null, null]);
+      expect([a, `${a},${b}`].map((FRASE_CLAVE_SHA256) => cargarConfig({ ...x, FRASE_CLAVE_SHA256 }).fraseClavesSha256)).toEqual([[a], [a, b]]);
+      for (const mala of ['llave-en-claro', 'A'.repeat(64), `${a},`, `${a},${b},${a}`]) expect(() => cargarConfig({ ...x, FRASE_CLAVE_SHA256: mala })).toThrow(/FRASE_CLAVE_SHA256: debe ser uno o dos SHA-256/);
+    }
+  });
+
   it('045: en producción, con los documentos encendidos, exige CONFIAR_PROXIES y dice por qué; apagados, arranca como antes', () => {
     const s3 = { DOCUMENTOS_S3_ENDPOINT: 'https://almacen.test', DOCUMENTOS_S3_BUCKET: 'documentos-prueba', DOCUMENTOS_S3_LLAVE_ID: 'id-ficticio', DOCUMENTOS_S3_LLAVE_SECRETA: 'no-es-real' };
     const prod = { ...base, APP_ENV: 'production' };
