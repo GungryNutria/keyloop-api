@@ -38,7 +38,10 @@ export class DocumentoDto {
   paginas!: number | null;
   bytes!: number;
   subidoEn!: string;
+  /** Con `enSuCelular`, quien hizo el QR: no lo subió esa persona. */
   subidoPor!: PersonaDocumentoDto;
+  /** Spec 051: lo subió la propia persona en su pre-registro. Se dice «en su celular», sin `subidoPor`. */
+  enSuCelular!: boolean;
 }
 
 /** Lo que esta persona firmó. */

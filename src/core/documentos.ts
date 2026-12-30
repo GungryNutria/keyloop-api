@@ -32,6 +32,12 @@ export const archivosFaltantes = (tipo: string, tenencia: string | null, tiene: 
 
 /** Spec 050 (D2): lo que se sube en un alta de la caja que nunca se confirma se purga a las 24 horas. */
 export const HORAS_ALTA_CAJA = 24;
+/** Spec 051: lo que vive un pre-registro desde que se crea. Tomarlo en la caja o pedir otro QR no lo alarga. */
+export const HORAS_PRE_REGISTRO = 48;
+/** Archivos que una persona sube en su pre-registro, contando los que reemplaza. */
+export const MAX_ARCHIVOS_PRE_REGISTRO = 15;
+/** Vehículos que se capturan en un pre-registro. */
+export const MAX_VEHICULOS_PRE_REGISTRO = 10;
 
 export type RechazoPdf = 'PDF_INVALIDO' | 'PDF_CON_CONTRASENA';
 

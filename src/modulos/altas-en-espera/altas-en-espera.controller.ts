@@ -8,7 +8,7 @@ import type { SesionActual } from '../../comun/sesion';
 import { HORAS_ALTA_CAJA } from '../../core/documentos';
 import { SubirDocumentoDto } from '../documentos/documentos.dto';
 import { DocumentosModule } from '../documentos/documentos.controller';
-import { CupoSubidas, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
+import { CupoSubidas, exigirConectado, LIMITES_SUBIDA, MAX_FOTOS, RecepcionDocumentos, type Recibidos } from '../documentos/recepcion';
 import { DocumentosAltaDto, PrepararAltaDto } from './altas-en-espera.dto';
 import { AltasEnEsperaService } from './altas-en-espera.service';
 import { PurgaAltasEnEspera } from './purga.job';
@@ -21,6 +21,7 @@ export class AltaRecibe implements NestInterceptor {
   async intercept(ctx: ExecutionContext, siguiente: CallHandler): Promise<Observable<unknown>> {
     const req = ctx.switchToHttp().getRequest<Request & { sesion: SesionActual }>();
     await this.altas.exigirQueReciba(req.sesion, await new ParseUUIDPipe().transform(req.params.altaId as string, { type: 'param' }));
+    exigirConectado(req);
     return siguiente.handle();
   }
 }
@@ -30,6 +31,8 @@ export class AltaRecibe implements NestInterceptor {
  * `PUT`, sube cada documento y lo manda en `documentosAlta` al dar de alta (`POST /titulares` o `alta.titular` de `POST /tickets`). Lo que no se
  * termine se borra a las 24 horas. Errores comunes: 404 `NO_ENCONTRADO`; 409 `ALTA_YA_REGISTRADA` (`detalles.titularId`); 410 `ALTA_VENCIDA` (hay que
  * empezar con otro `altaId`); 409 `DOCUMENTOS_APAGADOS` sin el almacén (entonces el alta no los exige).
+ * Con el id de un pre-registro (spec 051), todas menos `PUT` (404: se guarda en `PUT /pre-registros/:id`) sirven igual a la sesión que lo tiene tomado; a las
+ * demás, 409 `PRE_REGISTRO_PERDIDO`.
  */
 @Controller('altas-en-espera')
 export class AltasEnEsperaController {

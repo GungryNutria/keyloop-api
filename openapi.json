@@ -6239,6 +6239,489 @@
           "FirmaCelular"
         ]
       }
+    },
+    "/api/v1/pre-registros": {
+      "post": {
+        "operationId": "PreRegistrosController_crear_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrearPreRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreRegistroCreadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      }
+    },
+    "/api/v1/pre-registros/retomar": {
+      "post": {
+        "operationId": "PreRegistrosController_retomar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetomarPreRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreRegistroRetomadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      }
+    },
+    "/api/v1/pre-registros/{id}": {
+      "get": {
+        "operationId": "PreRegistrosController_estado_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoPreRegistroDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      },
+      "put": {
+        "operationId": "PreRegistrosController_guardar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarPreRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosAltaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      },
+      "delete": {
+        "operationId": "PreRegistrosController_cancelar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      }
+    },
+    "/api/v1/pre-registros/{id}/enlace": {
+      "post": {
+        "operationId": "PreRegistrosController_renovar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreRegistroCreadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      }
+    },
+    "/api/v1/pre-registros/{id}/toma": {
+      "delete": {
+        "operationId": "PreRegistrosController_soltar_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      }
+    },
+    "/api/v1/pre-registros/{id}/documentos/{documentoId}/archivo": {
+      "get": {
+        "operationId": "PreRegistrosController_archivo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "documentoId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      }
+    },
+    "/api/v1/registro/abrir": {
+      "post": {
+        "operationId": "RegistroController_abrir_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnlaceRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistroDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Registro"
+        ]
+      }
+    },
+    "/api/v1/registro/datos": {
+      "post": {
+        "operationId": "RegistroController_datos_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatosRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistroDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Registro"
+        ]
+      }
+    },
+    "/api/v1/registro/vehiculos": {
+      "post": {
+        "operationId": "RegistroController_vehiculos_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VehiculosRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistroDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Registro"
+        ]
+      }
+    },
+    "/api/v1/registro/aviso": {
+      "post": {
+        "operationId": "RegistroController_aviso_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnlaceRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextoFirmaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Registro"
+        ]
+      }
+    },
+    "/api/v1/registro/firma": {
+      "post": {
+        "operationId": "RegistroController_firma_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnlaceRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirmaRegistroDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Registro"
+        ]
+      }
+    },
+    "/api/v1/registro/terminar": {
+      "post": {
+        "operationId": "RegistroController_terminar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnlaceRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistroDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Registro"
+        ]
+      }
+    },
+    "/api/v1/registro/documentos": {
+      "post": {
+        "operationId": "RegistroController_documentos_v1",
+        "parameters": [
+          {
+            "name": "X-Registro-Token",
+            "in": "header",
+            "description": "El token del enlace. Se revisa antes de leer el archivo.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SubirRegistroDto"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "archivo": {
+                        "type": "string",
+                        "format": "binary"
+                      },
+                      "fotos": {
+                        "type": "array",
+                        "maxItems": 20,
+                        "items": {
+                          "type": "string",
+                          "format": "binary"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistroDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Registro"
+        ]
+      }
     }
   },
   "info": {
@@ -9004,6 +9487,9 @@
           },
           "subidoPor": {
             "$ref": "#/components/schemas/PersonaDocumentoDto"
+          },
+          "enSuCelular": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -9014,7 +9500,8 @@
           "paginas",
           "bytes",
           "subidoEn",
-          "subidoPor"
+          "subidoPor",
+          "enSuCelular"
         ]
       },
       "FirmaTitularDto": {
@@ -19499,11 +19986,11 @@
         "type": "object",
         "properties": {
           "clase": {
-            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ]
+            ],
+            "type": "string"
           },
           "titulo": {
             "type": "string"
@@ -19564,6 +20051,781 @@
           "huella",
           "leidoCompleto",
           "trazo"
+        ]
+      },
+      "CrearPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "unidadId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "tipo"
+        ]
+      },
+      "UnidadPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clave": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "clave"
+        ]
+      },
+      "PreRegistroCreadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "tipo": {
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ],
+            "type": "string"
+          },
+          "unidad": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnidadPreRegistroDto"
+              }
+            ]
+          },
+          "correoDisponible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "token",
+          "venceEn",
+          "tipo",
+          "unidad",
+          "correoDisponible"
+        ]
+      },
+      "RetomarPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          },
+          "tomar": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "codigo"
+        ]
+      },
+      "VehiculoPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string"
+          },
+          "placas": {
+            "type": "string"
+          }
+        }
+      },
+      "PreRegistroRetomadoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "terminadoEn": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "unidad": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnidadPreRegistroDto"
+              }
+            ]
+          },
+          "nombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "inquilino",
+              "propietario"
+            ]
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true
+          },
+          "puesto": {
+            "type": "string",
+            "nullable": true
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true
+          },
+          "vehiculos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoPreRegistroDto"
+            }
+          },
+          "documentos": {
+            "$ref": "#/components/schemas/DocumentosAltaDto"
+          }
+        },
+        "required": [
+          "id",
+          "venceEn",
+          "terminadoEn",
+          "tipo",
+          "unidad",
+          "nombre",
+          "tenencia",
+          "celular",
+          "correo",
+          "razonSocial",
+          "puesto",
+          "alumno",
+          "nivel",
+          "escuela",
+          "vehiculos",
+          "documentos"
+        ]
+      },
+      "NombrePersonaDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nombre"
+        ]
+      },
+      "EstadoPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "vencido",
+              "terminado",
+              "registrado",
+              "abierto",
+              "sin_abrir",
+              "tomado"
+            ]
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ]
+          },
+          "unidad": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnidadPreRegistroDto"
+              }
+            ]
+          },
+          "abiertoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "terminadoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "tomadoPor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NombrePersonaDto"
+              }
+            ]
+          },
+          "tomadoEn": {
+            "type": "string",
+            "nullable": true
+          },
+          "correoDisponible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "estado",
+          "venceEn",
+          "tipo",
+          "unidad",
+          "abiertoEn",
+          "terminadoEn",
+          "tomadoPor",
+          "tomadoEn",
+          "correoDisponible"
+        ]
+      },
+      "GuardarPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "vehiculos": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoNuevoDto"
+            }
+          },
+          "nombre": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "celular": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          },
+          "unidadId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 40
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "puesto": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 40
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 40
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "vehiculos",
+          "nombre",
+          "celular"
+        ]
+      },
+      "EnlaceRegistroDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "VehiculoRegistroDto": {
+        "type": "object",
+        "properties": {
+          "marcaModelo": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "placas": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "DatosPersonaRegistroDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "nullable": true
+          },
+          "celular": {
+            "type": "string",
+            "nullable": true
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true
+          },
+          "puesto": {
+            "type": "string",
+            "nullable": true
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "nombre",
+          "celular",
+          "correo",
+          "tenencia",
+          "razonSocial",
+          "puesto",
+          "alumno",
+          "nivel",
+          "escuela"
+        ]
+      },
+      "SubidoRegistroDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clase": {
+            "type": "string",
+            "enum": [
+              "ine",
+              "comprobante_domicilio",
+              "contrato_arrendamiento"
+            ]
+          },
+          "origen": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "fotos"
+            ]
+          },
+          "paginas": {
+            "type": "number",
+            "nullable": true
+          },
+          "subidoEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "clase",
+          "origen",
+          "paginas",
+          "subidoEn"
+        ]
+      },
+      "DocumentosRegistroDto": {
+        "type": "object",
+        "properties": {
+          "requeridos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento"
+              ]
+            }
+          },
+          "faltan": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "ine",
+                "comprobante_domicilio",
+                "contrato_arrendamiento"
+              ]
+            }
+          },
+          "subidos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubidoRegistroDto"
+            }
+          }
+        },
+        "required": [
+          "requeridos",
+          "faltan",
+          "subidos"
+        ]
+      },
+      "FirmaHechaRegistroDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "firmadoEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clase",
+          "titulo",
+          "firmadoEn"
+        ]
+      },
+      "FirmaPendienteRegistroDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          },
+          "titulo": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "SIN_FIRMAR",
+              "VERSION_NUEVA",
+              "DATOS_CAMBIARON"
+            ]
+          }
+        },
+        "required": [
+          "clase",
+          "titulo",
+          "motivo"
+        ]
+      },
+      "RegistroDto": {
+        "type": "object",
+        "properties": {
+          "vehiculos": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoRegistroDto"
+            }
+          },
+          "estado": {
+            "enum": [
+              "terminado",
+              "llenando"
+            ],
+            "type": "string"
+          },
+          "privada": {
+            "type": "string"
+          },
+          "tipo": {
+            "enum": [
+              "residente",
+              "proveedor",
+              "escolar"
+            ],
+            "type": "string"
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "paso": {
+            "enum": [
+              "vehiculos",
+              "datos",
+              "documentos",
+              "firmas"
+            ],
+            "type": "string"
+          },
+          "datos": {
+            "$ref": "#/components/schemas/DatosPersonaRegistroDto"
+          },
+          "documentos": {
+            "$ref": "#/components/schemas/DocumentosRegistroDto"
+          },
+          "firmas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirmaHechaRegistroDto"
+            }
+          },
+          "firmasPendientes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FirmaPendienteRegistroDto"
+            }
+          },
+          "codigo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "vehiculos",
+          "estado",
+          "privada",
+          "tipo",
+          "unidad",
+          "venceEn",
+          "paso",
+          "datos",
+          "documentos",
+          "firmas",
+          "firmasPendientes",
+          "codigo"
+        ]
+      },
+      "DatosRegistroDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nombre": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "celular": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "correo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 254
+          },
+          "tenencia": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 40
+          },
+          "razonSocial": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "puesto": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 40
+          },
+          "alumno": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          },
+          "nivel": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 40
+          },
+          "escuela": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "token",
+          "nombre",
+          "celular"
+        ]
+      },
+      "VehiculosRegistroDto": {
+        "type": "object",
+        "properties": {
+          "vehiculos": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VehiculoRegistroDto"
+            }
+          },
+          "token": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "vehiculos",
+          "token"
+        ]
+      },
+      "DocumentoPorFirmarRegistroDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "type": "string",
+            "enum": [
+              "aviso_privacidad",
+              "reglamento"
+            ]
+          },
+          "titulo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clase",
+          "titulo"
+        ]
+      },
+      "FirmaRegistroDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "venceEn": {
+            "type": "string"
+          },
+          "documentos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentoPorFirmarRegistroDto"
+            }
+          }
+        },
+        "required": [
+          "token",
+          "venceEn",
+          "documentos"
+        ]
+      },
+      "SubirRegistroDto": {
+        "type": "object",
+        "properties": {
+          "clase": {
+            "type": "string",
+            "enum": [
+              "ine",
+              "comprobante_domicilio",
+              "contrato_arrendamiento"
+            ]
+          },
+          "reemplaza": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "clase"
         ]
       }
     }

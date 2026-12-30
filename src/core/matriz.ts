@@ -80,6 +80,8 @@ export const MATRIZ = {
   // Leer y recabar la firma del aviso y del reglamento, en pantalla o en papel. Los textos se publican con el código.
   'documento.firmar': ['si', 'si', 'si'],
   'documento.eliminar': ['no', 'no', 'si'],
+  // Spec 051: abrir lo que la persona subió desde su celular, solo del pre-registro que esa sesión tiene tomado. No cambia `documento.abrir`.
+  'preRegistro.abrirDocumento': ['si', 'si', 'si'],
   'inventario.gestionar': ['no', 'si', 'si'],
   'config.administrar': ['no', 'no', 'si'],
   'usuarios.administrar': ['no', 'no', 'si'],

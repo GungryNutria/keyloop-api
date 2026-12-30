@@ -12,6 +12,8 @@ on:
       - 'src/core/**'
       - 'src/modulos/documentos/**'
       - 'src/modulos/firmas/**'
+      - 'src/modulos/altas-en-espera/**'
+      - 'src/modulos/pre-registros/**'
       - 'src/comun/pdf-firma.ts'
       - 'src/legal/**'
       - 'nest-cli.json'
@@ -84,7 +86,7 @@ jobs:
           # Una copia por límite: cada corrida importa sobre la base recién sembrada.
           for libro in actual tope; do for mb in 512 384; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_${libro}_$mb TEMPLATE keyloop OWNER keyloop_owner"; done; done
           for libro in actual tope; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_cambiado_$libro TEMPLATE keyloop OWNER keyloop_owner"; done
-          for caso in progresivas png firmas; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_$caso TEMPLATE keyloop OWNER keyloop_owner"; done
+          for caso in progresivas png firmas publico; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_$caso TEMPLATE keyloop OWNER keyloop_owner"; done
 
       - name: Importar con cada límite
         run: |
@@ -174,14 +176,17 @@ jobs:
             done
             docker rm -f "kl-api-$modo"
           done
-          # 3 firmas a la vez que 3 subidas de 20 fotos.
-          docker run -d --name kl-api-firmas --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
-            -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_firmas" -e DOCUMENTOS_ALMACEN=memoria keyloop-api-perf
-          for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
-          bien=0
-          CLASE=ine BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts 3 firmas > salida.txt 2>&1 || bien=1
-          cat salida.txt
-          pico=$(docker exec kl-api-firmas cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
-          echo "| 3 × 20 y 3 firmas | $([ "$bien" = 0 ] && tail -1 salida.txt || echo 'no pasa') | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}}' kl-api-firmas
-          exit "$bien"
+          # 3 firmas a la vez que 3 subidas de 20 fotos: las 3 de la caja, o 2 y la única pública que se acepta (spec 051).
+          for modo in firmas publico; do
+            docker run -d --name "kl-api-$modo" --network keyloop-perf --memory=384m --memory-swap=384m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
+              -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_$modo" -e DOCUMENTOS_ALMACEN=memoria keyloop-api-perf
+            for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
+            bien=0
+            CLASE=ine BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts 3 "$modo" > salida.txt 2>&1 || bien=1
+            cat salida.txt
+            pico=$(docker exec "kl-api-$modo" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+            echo "| 3 × 20 y 3 firmas ($modo) | $([ "$bien" = 0 ] && tail -1 salida.txt || echo 'no pasa') | $((pico / 1048576)) MB |" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}}' "kl-api-$modo"
+            [ "$bien" = 0 ] || exit 1
+            docker rm -f "kl-api-$modo"
+          done
