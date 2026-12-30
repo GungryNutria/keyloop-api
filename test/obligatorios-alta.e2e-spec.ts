@@ -5,11 +5,14 @@ import { escenarioHttp } from './arnes';
  * Spec 040, parte A (API): lo obligatorio al dar de alta (A4, A7, A8, A10), a quién no se le exige (A9) y el tope de las placas (A1). La
  * importación no cambia (la cubren `importacion*.e2e-spec.ts`).
  */
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87132${String(++serie).padStart(5, '0')}`;
+
 describe('obligatorios del alta y tope de placas (spec 040, parte A)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
   const V = '/api/v1';
-  const celular = '8710000141';
   beforeAll(async () => {
     e = await escenarioHttp(['super.norte', 'caja.norte']);
     db = new Client({ connectionString: e.base.urlAdmin });
@@ -36,12 +39,12 @@ describe('obligatorios del alta y tope de placas (spec 040, parte A)', () => {
       const dato = tipo === 'personal_especial' ? { dependenciaMotivo: 'Bomberos Demo' } : {};
       expect([tipo, faltan(await alta({ tipo, ...dato, nombre: 'Sin Teléfono' }))]).toEqual([tipo, [400, [['celular', 'requerido']]]]);
       expect([tipo, faltan(await alta({ tipo, ...dato, nombre: 'Sin Teléfono', celular: ' ' }))]).toEqual([tipo, [400, [['celular', 'requerido']]]]);
-      expect([tipo, (await alta({ tipo, ...dato, nombre: 'Con Teléfono', celular })).status]).toEqual([tipo, 201]);
+      expect([tipo, (await alta({ tipo, ...dato, nombre: 'Con Teléfono', celular: cel() })).status]).toEqual([tipo, 201]);
     }
   });
 
   it('A7 y A8: al padre se le piden alumno y nivel (la escuela no); al docente, solo la escuela; sin puesto no hay alta', async () => {
-    const escolar = { tipo: 'escolar', nombre: 'Escolar Demo', celular };
+    const escolar = { tipo: 'escolar', nombre: 'Escolar Demo', get celular() { return cel(); } };
     expect(faltan(await alta(escolar))).toEqual([400, [['puesto', 'requerido']]]);
     expect(faltan(await alta({ ...escolar, puesto: 'director' }))).toEqual([400, [['puesto', 'invalido']]]);
     expect(faltan(await alta({ ...escolar, puesto: 'padre de familia' }))).toEqual([400, [['alumno', 'requerido'], ['nivel', 'requerido']]]);
@@ -52,14 +55,14 @@ describe('obligatorios del alta y tope de placas (spec 040, parte A)', () => {
   });
 
   it('A10: el personal especial necesita su dependencia o motivo; en la visita sigue opcional; al editar no se exige si ya faltaba, pero no se vacía', async () => {
-    const especial = { tipo: 'personal_especial', nombre: 'Especial Demo', celular };
+    const especial = { tipo: 'personal_especial', nombre: 'Especial Demo', get celular() { return cel(); } };
     for (const x of [{}, { dependenciaMotivo: ' ' }]) expect(faltan(await alta({ ...especial, ...x }))).toEqual([400, [['dependenciaMotivo', 'requerido']]]);
     const id = await crear({ ...especial, dependenciaMotivo: 'Policía Demo' });
     for (const vacio of ['', null]) expect(faltan(await editar(id, { dependenciaMotivo: vacio }))).toEqual([400, [['dependenciaMotivo', 'requerido']]]);
     expect((await editar(id, { dependenciaMotivo: 'Bomberos Demo' })).status).toBe(200);
     await db.query('UPDATE titulares SET dependencia_motivo = NULL WHERE id = $1', [id]);
     expect((await editar(id, { comentarios: 'ok', dependenciaMotivo: '' })).status).toBe(200);
-    const visita = await crear({ tipo: 'visita_programada', nombre: 'Visita Sin Motivo', celular, dependenciaMotivo: 'Plomería' });
+    const visita = await crear({ tipo: 'visita_programada', nombre: 'Visita Sin Motivo', celular: cel(), dependenciaMotivo: 'Plomería' });
     expect((await editar(visita, { dependenciaMotivo: '' })).status).toBe(200);
   });
 
@@ -79,19 +82,19 @@ describe('obligatorios del alta y tope de placas (spec 040, parte A)', () => {
     expect((await editar(viejo, { puesto: 'padre de familia' })).status).toBe(200); // cambiar el puesto no pide datos nuevos
     expect((await e.api('caja.norte').post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', titularId: viejo, renglones: [], extras: { portaTag: 1 } })).status).toBe(200);
 
-    const padre = await crear({ tipo: 'escolar', nombre: 'Padre Demo', celular, puesto: 'padre de familia', alumno: 'Alumno Demo', nivel: 'primaria', escuela: 'Escuela Demo' });
+    const padre = await crear({ tipo: 'escolar', nombre: 'Padre Demo', celular: cel(), puesto: 'padre de familia', alumno: 'Alumno Demo', nivel: 'primaria', escuela: 'Escuela Demo' });
     expect(faltan(await editar(padre, { alumno: '', nivel: null, puesto: ' ' }))).toEqual([400, [['puesto', 'requerido']]]);
     expect(faltan(await editar(padre, { alumno: '', nivel: null }))).toEqual([400, [['alumno', 'requerido'], ['nivel', 'requerido']]]);
     expect((await editar(padre, { escuela: '' })).status).toBe(200); // la escuela del padre ya no es obligatoria
     expect((await editar(padre, { puesto: 'docente', alumno: '', nivel: '' })).status).toBe(200); // de docente no se pide alumno ni nivel
-    const visita = await crear({ tipo: 'visita_programada', nombre: 'Visita Demo', celular });
+    const visita = await crear({ tipo: 'visita_programada', nombre: 'Visita Demo', celular: cel() });
     expect(faltan(await editar(visita, { celular: '' }))).toEqual([400, [['celular', 'requerido']]]);
     expect((await editar(visita, { nombre: 'Visita Editada' })).status).toBe(200);
   });
 
   it('A1: placas de máximo 8 letras o números en toda captura; guiones y espacios no cuentan', async () => {
     const larga = 'ABC-123-456';
-    const proveedor = { tipo: 'proveedor', nombre: 'Proveedor Placas', celular };
+    const proveedor = { tipo: 'proveedor', nombre: 'Proveedor Placas', get celular() { return cel(); } };
     expect(faltan(await alta({ ...proveedor, vehiculos: [{ placas: 'ABC-123-A' }, { placas: larga }] }))).toEqual([400, [['vehiculos.1.placas', 'invalido']]]);
     const id = await crear({ ...proveedor, vehiculos: [{ placas: 'AB-12-CD-34' }] });
     const enCobro = { metodo: 'efectivo', titularId: id, alta: { tags: [{ numero: '10000951', vehiculoIndice: 0 }], vehiculos: [{ placas: larga }] }, renglones: [{ tagIndiceAlta: 0, esquema: 'mensual', meses: 1 }], extras: { nuevoTag: 1 } };

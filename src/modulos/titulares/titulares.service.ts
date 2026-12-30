@@ -21,14 +21,16 @@ import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, 
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
 import { TarifasService } from '../catalogos/catalogos.service';
+import { admiteFiscalesSinFacturar, corregirFiscales, exigirVisto, versionVigente } from './fiscales';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { bloquearNumeros, entregarNumero, situacionDe } from '../../db/inventario';
-import { cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
+import { bloquearCuentas, cambiarCelularPortal, type CambioPortal, cuentaDeTitular, restablecerCuenta } from '../../db/acceso-residente';
 import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
+import { titularesConCelular } from './celular-en-uso';
 import { accesoPadresSuspendido, altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
-  AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, DatosFiscalesDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, DatosFiscalesDto, GuardarDatosFiscalesDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, PortalVistaDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
@@ -62,7 +64,9 @@ const FALTA: Record<DatoObligatorio, string> = {
   nivel: 'Elige el nivel: kinder, primaria o secundaria.', escuela: 'Escribe la escuela.', dependenciaMotivo: 'Escribe la dependencia o el motivo.',
 };
 const PLACAS_LARGAS = `Las placas llevan máximo ${PLACAS_MAX} letras o números.`;
+const FACTURA_NO_DISPONIBLE = () => new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Solo se factura a residentes y proveedores.');
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+const TITULAR_CAMBIO = () => new ErrorApi(409, 'TITULAR_CAMBIO', 'El titular cambió mientras se guardaba. Recarga y vuelve a intentarlo.');
 const NUMERO_TAG = /^\d{8}$/;
 const INDICE_LLAVE = 'titulares_idempotencia_uq';
 const esDuplicadoDeLlave = (e: unknown): boolean => e instanceof QueryFailedError && (e.driverError as { code?: string; constraint?: string }).code === '23505' && (e.driverError as { constraint?: string }).constraint === INDICE_LLAVE;
@@ -190,7 +194,7 @@ export class TitularesService {
 
   /** Spec 044: los datos fiscales limpios, o el error de cada campo con su prefijo. */
   private fiscales(tipo: string, d: DatosFiscalesDto, prefijo = ''): { datos: DatosFiscalesCompletos | null; campos: Campo[] } {
-    if (!aceptaFactura(tipo)) throw new ErrorApi(422, 'FACTURA_NO_DISPONIBLE', 'Solo se factura a residentes y proveedores.');
+    if (!aceptaFactura(tipo)) throw FACTURA_NO_DISPONIBLE();
     const r = normalizarFiscales(d);
     return r.valido ? { datos: r.datos, campos: [] } : { datos: null, campos: r.campos.map((c) => ({ ...c, campo: `${prefijo}${c.campo}` })) };
   }
@@ -201,32 +205,33 @@ export class TitularesService {
     return f && { id: f.id, rfc: f.rfc, razonSocial: f.razonSocial, regimenFiscal: f.regimen, codigoPostal: f.cp, usoCfdi: f.usoCfdi, correo: f.correo };
   }
 
-  /** Spec 044: agrega el juego de datos del titular, o corrige el que tiene. Con el titular bloqueado: un cobro con factura congela uno u otro, completo. */
-  async guardarFiscales(id: string, d: DatosFiscalesDto): Promise<TitularFichaDto> {
+  /** Spec 044: agrega el juego de datos del titular, o corrige el que tiene. Con el titular bloqueado: un cobro con factura, o quien la marca hecha, usa una versión u otra, completa. */
+  async guardarFiscales(id: string, d: GuardarDatosFiscalesDto): Promise<TitularFichaDto> {
     const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!t) throw NO_ENCONTRADO();
-    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus datos de facturación.');
-    const { datos, campos } = this.fiscales(t.tipo, d);
-    this.lanzar(campos);
-    await this.escribirFiscales(id, datos as DatosFiscalesCompletos);
+    const factura = t.estado !== 'baja' && aceptaFactura(t.tipo);
+    const admite = factura || (await admiteFiscalesSinFacturar(this.m, id));
+    if (t.estado === 'baja' && !admite) throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus datos de facturación.');
+    if (!admite) throw FACTURA_NO_DISPONIBLE();
+    const r = normalizarFiscales(d);
+    this.lanzar(r.valido ? [] : r.campos);
+    const { datos } = r as { datos: DatosFiscalesCompletos };
+    const vigente = await versionVigente(this.m, id);
+    if (vigente) await corregirFiscales(this.m, this.bitacora, this.contexto.sesion(), vigente, datos, d.visto);
+    else {
+      exigirVisto(null, datos, d.visto);
+      await this.agregarFiscales(id, datos);
+    }
     return this.ficha(id);
   }
 
-  private async escribirFiscales(titularId: string, datos: DatosFiscalesCompletos): Promise<void> {
+  /** Los primeros datos del titular; corregirlos es de `corregirFiscales`. */
+  private async agregarFiscales(titularId: string, datos: DatosFiscalesCompletos): Promise<void> {
     const s = this.contexto.sesion();
-    const actual = await this.fiscalesDe(titularId);
-    const fila = { rfc: datos.rfc, razonSocial: datos.razonSocial, regimen: datos.regimenFiscal, cp: datos.codigoPostal, usoCfdi: datos.usoCfdi, correo: datos.correo };
-    if (actual) {
-      const { id, ...antes } = actual;
-      if ((Object.keys(datos) as (keyof DatosFiscalesCompletos)[]).every((k) => datos[k] === antes[k])) return; // el reintento de la misma captura
-      if (!puede('fiscales.editar', s.rol)) {
-        throw new ErrorApi(403, 'SIN_PERMISO', 'No tienes permiso para esta acción.', { detalles: { accion: 'fiscales.editar', rolRequerido: ['supervisor', 'administrador'] } });
-      }
-      await this.m.update(DatosFiscales, { id }, { ...fila, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
-      await this.bitacora.registrar({ entidad: 'titular', entidadId: titularId, privadaId: this.privadaId, accion: 'corregir_fiscales', antes, despues: datos });
-      return;
-    }
-    await this.m.insert(DatosFiscales, { ...fila, titularId, empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId });
+    await this.m.insert(DatosFiscales, {
+      titularId, empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId,
+      rfc: datos.rfc, razonSocial: datos.razonSocial, regimen: datos.regimenFiscal, cp: datos.codigoPostal, usoCfdi: datos.usoCfdi, correo: datos.correo,
+    });
     await this.bitacora.registrar({ entidad: 'titular', entidadId: titularId, privadaId: this.privadaId, accion: 'agregar_fiscales', despues: datos });
   }
 
@@ -315,10 +320,28 @@ export class TitularesService {
       const previo = await this.m.findOneBy(Titular, { privadaId: this.privadaId, idempotencyKey: k });
       if (previo) return this.ficha(previo.id);
     }
+    // SCRUM-84: el candado `cuenta:` va antes de cualquier fila; en el ticket lo toma `CobroService.crear`.
+    await bloquearCuentas(this.m, [normalizarCelular(d.celular)]);
     return this.ficha((await this.crearInterno(d, false, k)).id);
   }
 
-  /** Alta de un titular (con vehículos y TAGs). Con `permitirCobrables`, la usa el ticket (REQ-54) y devuelve los TAGs en orden. */
+  /**
+   * SCRUM-84: un celular real lo usa un solo titular activo. Quien escribe toma antes `bloquearCuentas` del número, para que dos cajas a la vez no
+   * pasen las dos. Va aparte de `validar` y `camposDeAlta`: esas las usa el registro público, y le dirían a cualquiera qué números existen.
+   */
+  async exigirCelularLibre(celular: string | null | undefined, excepto?: string, privadaId = this.privadaId): Promise<void> {
+    const real = celularVisible(normalizarCelular(celular));
+    if (real === null) return;
+    const [otro] = await titularesConCelular(this.m, privadaId, [real], excepto);
+    if (!otro) return;
+    const mensaje = 'Ese número ya está en uso.';
+    throw new ErrorApi(409, 'CELULAR_EN_USO', mensaje, { campos: [{ campo: 'celular', codigo: 'en_uso', mensaje }], detalles: { titularId: otro.id, titular: otro.nombre } });
+  }
+
+  /**
+   * Alta de un titular (con vehículos y TAGs). Con `permitirCobrables`, la usa el ticket (REQ-54) y devuelve los TAGs en orden.
+   * Quien llama ya tiene `bloquearCuentas` de su celular.
+   */
   async crearInterno(d: CrearTitularDto, permitirCobrables: boolean, llave: string | null = null): Promise<{ id: string; tagIds: string[] }> {
     const s = this.contexto.sesion();
     const vehiculos = d.vehiculos ?? [];
@@ -336,12 +359,14 @@ export class TitularesService {
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     const numeros = tags.map((t) => t.numero);
     await bloquearNumeros(this.m, this.privadaId, numeros);
-    if (llave && numeros.length > 0) {
-      // La misma petición llegó dos veces y la otra terminó mientras esta esperaba sus números: es su alta, no un TAG repetido.
+    if (llave) {
+      // La misma petición llegó dos veces y la otra terminó mientras esta esperaba sus candados: es su alta, no un TAG ni un celular repetido.
       const previo = await this.m.findOneBy(Titular, { privadaId: this.privadaId, idempotencyKey: llave });
       if (previo) return { id: previo.id, tagIds: [] };
     }
     await this.verificarNumeros(numeros);
+    await this.altasEnEspera.exigirSinRegistrar(d.documentosAlta);
+    await this.exigirCelularLibre(d.celular);
 
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId };
     const id = randomUUID();
@@ -366,7 +391,7 @@ export class TitularesService {
     // Spec 050: los documentos y las firmas del alta, en esta transacción y con el titular ya insertado (orden: titular → ancla → lo suyo). Si faltan, 422 y
     // no queda nada; si algo falla después, vuelven a quedar en espera.
     await this.altasEnEspera.ligar(id, d.documentosAlta, { tipo: d.tipo, tenencia: d.tipo === 'residente' ? textoONulo(d.tenencia) : null, nombre: d.nombre.trim(), unidadId: unidad?.id ?? null });
-    if (fiscales?.datos) await this.escribirFiscales(id, fiscales.datos);
+    if (fiscales?.datos) await this.agregarFiscales(id, fiscales.datos);
     const tagIds: string[] = [];
     for (const t of tags) {
       tagIds.push(await this.insertarTag(id, unidad?.id ?? null, t.numero, t.vehiculoIndice === undefined ? null : vehiculoIds[t.vehiculoIndice], regla.sinCobro));
@@ -401,6 +426,9 @@ export class TitularesService {
     if (titular?.tipo === 'residente' && !titular.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
     await this.verificarNumeros(tags.map((x) => x.numero).filter((n) => exigirNumeros || NUMERO_TAG.test(n ?? '')), reutiliza);
+    if (!titular) return;
+    await this.altasEnEspera.exigirSinRegistrar(titular.documentosAlta);
+    await this.exigirCelularLibre(titular.celular);
   }
 
   private async insertarTag(titularId: string, unidadId: string | null, numero: string, vehiculoId: string | null, sinCobro: boolean): Promise<string> {
@@ -497,7 +525,7 @@ export class TitularesService {
   private async vistaPortal(t: Titular): Promise<PortalVistaDto | null> {
     const celular = celularVisible(t.celular);
     if (!this.config.residentesHabilitado || t.tipo !== 'residente' || t.estado !== 'activo' || celular === null) return null;
-    return { activadoEn: await cuentaDelPortal(this.m, celular) };
+    return { activadoEn: (await cuentaDeTitular(this.m, t.id))?.activadoEn ?? null };
   }
 
   /**
@@ -513,7 +541,9 @@ export class TitularesService {
     if (celular === null) throw new ErrorApi(422, 'SIN_CELULAR', 'El titular no tiene celular: captúralo antes de restablecer su portal.');
     const sinPortal = () => new ErrorApi(409, 'PORTAL_SIN_ACTIVAR', 'El residente no tiene contraseña del portal que restablecer.');
     if (!this.config.residentesHabilitado || t.tipo !== 'residente') throw sinPortal();
-    const r = await restablecerCuenta(this.m, celular);
+    const cuenta = await cuentaDeTitular(this.m, id);
+    if (!cuenta) throw sinPortal();
+    const r = await restablecerCuenta(this.m, cuenta.celular);
     if (r.resultado !== 'ok') throw sinPortal();
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'restablecer_portal', despues: { cuentaId: r.cuentaId, sesionesCerradas: r.sesiones } });
     return this.ficha(id);
@@ -532,7 +562,7 @@ export class TitularesService {
   // --- ediciones (supervisor y administrador) ---
 
   async editar(id: string, d: EditarTitularDto): Promise<TitularFichaDto> {
-    const actual = await this.titular(id);
+    const { actual, numeroNuevo, cambioCelular } = await this.tomarParaEditar(id, d);
     // Spec 008 (P-16, R-7): un residente que cambia de casa en una privada por casa: privada (FOR SHARE) → titular (FOR UPDATE) →
     // casa nueva (FOR SHARE) → sus TAGs.
     const cambiaCasa = !!d.unidadId && d.unidadId !== actual.unidadId;
@@ -546,6 +576,9 @@ export class TitularesService {
       if (d[k] !== undefined && !lleno(d[k]) && tenia && !campos.some((c) => c.campo === k)) campos.push({ campo: k, codigo: 'requerido', mensaje: FALTA[k] });
     }
     this.lanzar(campos);
+    // Primero el número en uso: no se pregunta por la cuenta de un número que se va a rechazar.
+    if (numeroNuevo) await this.exigirCelularLibre(numeroNuevo, id);
+    const conservar = cambioCelular ? await this.conservarCuenta(d.cuentaPortal, id) : false;
     const s = this.contexto.sesion();
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
     const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
@@ -568,7 +601,64 @@ export class TitularesService {
     const antes = Object.fromEntries(Object.keys(cambios).filter((k) => !['actualizadoEn', 'actualizadoPor', 'busqueda'].includes(k)).map((k) => [k, k === 'celular' ? celularVisible(actual.celular) : (actual as unknown as Record<string, unknown>)[k]]));
     const despues = Object.fromEntries(Object.keys(antes).map((k) => [k, (cambios as Record<string, unknown>)[k]]));
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'editar', antes, despues });
-    return this.ficha(id);
+    if (!cambioCelular) return this.ficha(id);
+    const portalCambio = await this.moverCuenta(id, cambioCelular.anterior, cambioCelular.nuevo, conservar, d.cuentaPortal);
+    return { ...(await this.ficha(id)), portalCambio };
+  }
+
+  /**
+   * SCRUM-84: con `celular` en el cuerpo, toma los candados en orden (`cuenta:` de los dos números → privada → titular) y relee al titular: si su
+   * celular, tipo o estado cambiaron entretanto, 409 `TITULAR_CAMBIO` (sin eso se pisaría el número sin mover la cuenta). `numeroNuevo`: el número
+   * real al que cambia un titular activo de cualquier tipo; `cambioCelular`: además es residente y su cuenta del portal se mueve.
+   */
+  private async tomarParaEditar(id: string, d: EditarTitularDto): Promise<{ actual: Titular; numeroNuevo: string | null; cambioCelular: { anterior: string | null; nuevo: string } | null }> {
+    const leido = await this.titular(id);
+    if (d.celular === undefined) return { actual: leido, numeroNuevo: null, cambioCelular: null };
+    const anterior = celularVisible(leido.celular);
+    const nuevo = celularVisible(normalizarCelular(d.celular));
+    const numeroNuevo = leido.estado === 'activo' && nuevo !== anterior ? nuevo : null;
+    if (numeroNuevo) await bloquearCuentas(this.m, [anterior, numeroNuevo]);
+    await modalidadBloqueada(this.m, this.privadaId);
+    const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (!actual) throw NO_ENCONTRADO();
+    if (actual.celular !== leido.celular || actual.tipo !== leido.tipo || actual.estado !== leido.estado) throw TITULAR_CAMBIO();
+    return { actual, numeroNuevo, cambioCelular: numeroNuevo && leido.tipo === 'residente' ? { anterior, nuevo: numeroNuevo } : null };
+  }
+
+  /**
+   * SCRUM-84: el único punto de la pregunta de la caja («¿es la misma persona o el número estaba mal?», pendiente del Chief). Devuelve si la cuenta
+   * del portal se conserva. Solo se exige cuando el titular está ligado a una cuenta; con el portal apagado nadie puede preguntarla y se retira.
+   */
+  private async conservarCuenta(pedido: EditarTitularDto['cuentaPortal'], id: string): Promise<boolean> {
+    // Sin liga no hay contraseña suya que llevar: aunque el número tenga una cuenta, es de otros.
+    if ((await cuentaDeTitular(this.m, id)) === null) return false;
+    if (pedido) return pedido === 'conservar';
+    if (!this.config.residentesHabilitado) return false;
+    const mensaje = 'Indica si es la misma persona.';
+    throw new ErrorApi(422, 'CUENTA_PORTAL_SIN_DECIDIR', mensaje, { campos: [{ campo: 'cuentaPortal', codigo: 'requerido', mensaje }] });
+  }
+
+  /** SCRUM-84: mueve, separa o retira la cuenta y lo deja en la bitácora, sin celulares (ni nombres de otros titulares). */
+  private async moverCuenta(id: string, anterior: string | null, nuevo: string | null, conservar: boolean, decision?: string): Promise<CambioPortal> {
+    const r = await cambiarCelularPortal(this.m, id, anterior, nuevo, conservar);
+    if (r.resultado !== 'sin_cuenta') {
+      await this.bitacora.registrar({
+        entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'cambiar_celular_portal',
+        despues: { decision: decision ?? null, resultado: r.resultado, cuentaId: r.cuentaId, cuentaAnteriorId: r.cuentaAnteriorId, sesionesCerradas: r.sesiones },
+      });
+    }
+    return r.resultado;
+  }
+
+  /** SCRUM-84: el celular con el que hoy entra al portal (residente activo), o nulo. */
+  private celularDePortal(t: Titular): string | null {
+    return t.tipo === 'residente' && t.estado === 'activo' ? celularVisible(t.celular) : null;
+  }
+
+  /** SCRUM-84: tras bloquear la fila, su número de portal tiene que ser el del candado `cuenta:` que ya se tomó. */
+  private exigirMismoPortal(leido: Titular, actual: Titular): void {
+    const celular = this.celularDePortal(actual);
+    if (celular !== null && celular !== this.celularDePortal(leido)) throw TITULAR_CAMBIO();
   }
 
   /** Cambio de casa en cobro por casa: bloquea al titular, la casa nueva y sus TAGs (en ese orden); nula si no aplica. */
@@ -588,8 +678,10 @@ export class TitularesService {
     const s = this.contexto.sesion();
     // Spec 019 (B2): candados en el orden global antes de escribir: privada FOR SHARE → titular FOR UPDATE → sus TAGs FOR UPDATE
     // ORDER BY id. Así un cobro o una suspensión en curso de estos TAGs termina antes y aquí se leen ya bloqueados.
+    await bloquearCuentas(this.m, [this.celularDePortal(t)]);
     await modalidadBloqueada(this.m, this.privadaId);
-    await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    const bloqueado = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
+    if (bloqueado) this.exigirMismoPortal(t, bloqueado);
     const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).orderBy('g.id').getMany();
     await this.m.update(Titular, { id }, { estado: 'baja', motivoBaja: d.motivo, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     const suspendidos = tags.some((x) => x.estadoAdmin !== 'cancelado' && x.suspendidoDesde);
@@ -601,6 +693,8 @@ export class TitularesService {
       await this.bitacora.registrar({ entidad: 'tag', entidadId: tag.id, privadaId: this.privadaId, accion: 'cancelar', antes: { estadoAdmin: tag.estadoAdmin }, despues: { estadoAdmin: 'cancelado' }, motivo: `Baja del titular: ${d.motivo}` });
     }
     await this.bitacora.registrar({ entidad: 'titular', entidadId: id, privadaId: this.privadaId, accion: 'baja', antes: { estado: t.estado }, despues: { estado: 'baja' }, motivo: d.motivo });
+    // SCRUM-84: un número reciclado no debe abrir los datos de quien se dio de baja.
+    if (this.celularDePortal(t)) await this.moverCuenta(id, this.celularDePortal(t), null, false);
     return this.ficha(id);
   }
 
@@ -652,9 +746,18 @@ export class TitularesService {
     // se cruzan; el INSERT con FK a `titulares` (FOR KEY SHARE) ya no espera a una conversión que espera sus TAGs.
     // Spec 008 (R-7): antes que todo, la privada FOR SHARE (orden global privada → titular → unidad → TAGs): la modalidad que lee
     // `casaParaEspejo` no cambia hasta que termine la conversión.
+    // SCRUM-84: antes van los candados `cuenta:`: el del número que tenía, si deja de ser residente, y el que se va a revisar (al quedar como
+    // residente, siempre; en los demás tipos, solo si cambia).
+    const leido = await this.titular(id);
+    const dePortal = d.tipo !== 'residente' ? this.celularDePortal(leido) : null;
+    const quedaria = lleno(d.celular) ? celularVisible(normalizarCelular(d.celular)) : celularVisible(leido.celular);
+    await bloquearCuentas(this.m, [dePortal, d.tipo === 'residente' || quedaria !== celularVisible(leido.celular) ? quedaria : null]);
     await modalidadBloqueada(this.m, this.privadaId);
     const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!actual) throw NO_ENCONTRADO();
+    if (d.tipo !== 'residente') this.exigirMismoPortal(leido, actual);
+    // El número que se revisa tiene que ser el del candado.
+    if ((d.tipo === 'residente' || lleno(d.celular)) && actual.celular !== leido.celular) throw TITULAR_CAMBIO();
     // Spec 008 (P-15, R-7): si queda como residente en una privada por casa, su casa (FOR SHARE) va entre el titular y sus TAGs.
     const casa = await this.casaParaEspejo(d.tipo, actual.estado, d.unidadId ?? actual.unidadId);
     const tags = await this.m.createQueryBuilder(Tag, 'g').setLock('pessimistic_write').where('g.titularId = :id AND g.privadaId = :p', { id, p: this.privadaId }).orderBy('g.id').getMany();
@@ -671,6 +774,8 @@ export class TitularesService {
     const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
 
     const celular = lleno(d.celular) ? normalizarCelular(d.celular) : esTelefonoProvisional(actual.celular) && !exigeTelefono(d.tipo) ? null : actual.celular;
+    // Al quedar como residente se revisa aunque no cambie: un proveedor que comparte número entraría a la cuenta del vecino.
+    if (d.tipo === 'residente' || celularVisible(celular) !== celularVisible(actual.celular)) await this.exigirCelularLibre(celular, id);
     const tenencia = d.tipo !== 'residente' ? null : d.tenencia !== undefined ? textoONulo(d.tenencia) : actual.tenencia;
     const unidadId = unidad?.id ?? actual.unidadId;
     const s = this.contexto.sesion();
@@ -685,6 +790,7 @@ export class TitularesService {
       antes: { tipo: actual.tipo, tenencia: actual.tenencia, unidadId: actual.unidadId, celular: celularVisible(actual.celular) },
       despues: { tipo: d.tipo, tenencia, unidadId, celular: celularVisible(celular) },
     });
+    if (dePortal) await this.moverCuenta(id, dePortal, null, false);
 
     // R-4/R-5: solo los TAGs cuyo `sin_cobro` cambia; los cancelados quedan intactos. Al dejar de cobrarse, `pagado_hasta` no se toca.
     const sinCobro = sinCobroDeTipo(d.tipo, await this.tarifaSiEspecial(d.tipo));
@@ -768,6 +874,7 @@ export class TitularesService {
   async completarDatos(id: string, d: CompletarTitularDto, autor?: AutorResidente): Promise<void> {
     const a = this.autoria(autor);
     if (autor && id !== autor.titularId) throw NO_ENCONTRADO();
+    if (d.celular !== undefined) await bloquearCuentas(this.m, [normalizarCelular(d.celular)]);
     // Se bloquea la fila: dos cajas que completan a la vez se serializan y la segunda ve el dato ya capturado (409).
     const actual = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: a.privadaId }).getOne();
     if (!actual) throw NO_ENCONTRADO();
@@ -785,6 +892,7 @@ export class TitularesService {
     if (yaCapturados.length > 0) {
       throw new ErrorApi(409, 'DATO_YA_CAPTURADO', 'Ese dato ya está capturado: cambiarlo lo hace un supervisor.', { detalles: { campos: yaCapturados } });
     }
+    if (d.celular !== undefined) await this.exigirCelularLibre(d.celular, id, a.privadaId);
     const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: a.actualizadoPor };
     for (const k of enviados) {
       cambios[k] = k === 'celular' ? normalizarCelular(d[k]) : k === 'correo' ? normalizarCorreo(d[k]) : textoONulo(d[k]);

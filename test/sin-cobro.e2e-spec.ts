@@ -1,5 +1,9 @@
 import { escenarioHttp } from './arnes';
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87121${String(++serie).padStart(5, '0')}`;
+
 describe('altas sin cobro: personal especial y visitas (AC-98, AC-100, REQ-109)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   const V = '/api/v1';
@@ -8,7 +12,7 @@ describe('altas sin cobro: personal especial y visitas (AC-98, AC-100, REQ-109)'
   });
   afterAll(() => e.cerrar());
 
-  const especial = (numero: string, extra: object = {}) => ({ tipo: 'personal_especial', nombre: `Especial ${numero}`, celular: '8710000050', dependenciaMotivo: 'Servicio especial demo', tags: [{ numero }], ...extra });
+  const especial = (numero: string, extra: object = {}) => ({ tipo: 'personal_especial', nombre: `Especial ${numero}`, celular: cel(), dependenciaMotivo: 'Servicio especial demo', tags: [{ numero }], ...extra });
 
   it('AC-100: caja.norte intenta dar de alta un personal especial con precio $0 y se rechaza', async () => {
     const r = await e.api('caja.norte').post(`${V}/titulares`, especial('10000051'));
@@ -52,7 +56,7 @@ describe('altas sin cobro: personal especial y visitas (AC-98, AC-100, REQ-109)'
   });
 
   it('una visita programada se da de alta con su TAG sin cobro, aunque la dé un cajero', async () => {
-    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Nueva', celular: '8710000060', tags: [{ numero: '10000045' }] });
+    const r = await e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: 'Visita Nueva', celular: cel(), tags: [{ numero: '10000045' }] });
     expect(r.status).toBe(201);
     expect(r.body.tags[0]).toMatchObject({ sinCobro: true, estadoCobranza: 'OK' });
   });

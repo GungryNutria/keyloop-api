@@ -12,6 +12,10 @@ import { conCajaInicial, contando } from './escenarios/corte';
 const V = '/api/v1';
 type Ticket = { id: string; folio: number; estado: string; totalCentavos: number; entrega?: { tipo: string; leyenda: string; deTag: boolean }; renglones: { tipo: string; cantidad: number; precioUnitarioCentavos: number; importeCentavos: number }[] };
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87122${String(++serie).padStart(5, '0')}`;
+
 describe('ticket de entrega (spec 042)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
@@ -31,7 +35,7 @@ describe('ticket de entrega (spec 042)', () => {
     const r = e.api(u).post(`${V}/titulares`, cuerpo);
     return key ? r.set('Idempotency-Key', key) : r;
   };
-  const especial = (nombre: string, ...numeros: string[]) => ({ tipo: 'personal_especial', nombre, celular: '8710000299', dependenciaMotivo: 'Vigilancia Demo', tags: numeros.map((numero) => ({ numero })) });
+  const especial = (nombre: string, ...numeros: string[]) => ({ tipo: 'personal_especial', nombre, celular: cel(), dependenciaMotivo: 'Vigilancia Demo', tags: numeros.map((numero) => ({ numero })) });
   const previa = (u: string, borrador: object) => e.api(u).post(`${V}/cobro/vista-previa`, { metodo: 'efectivo', renglones: [], ...borrador });
   const enviar = (u: string, borrador: object, total: number, key = `ent-${++llave}`) => e.api(u).post(`${V}/tickets`, { metodo: 'efectivo', renglones: [], totalEsperadoCentavos: total, ...borrador }).set('Idempotency-Key', key);
   const emitir = async (u: string, borrador: object, total: number): Promise<Ticket> => {
@@ -79,7 +83,7 @@ describe('ticket de entrega (spec 042)', () => {
   it('sin TAG no hay ticket; con dos TAGs, uno solo con los dos', async () => {
     const sin = await alta('super.norte', especial('Sin Tag'));
     expect([sin.status, sin.body.ultimosTickets]).toEqual([201, []]);
-    const dos = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita De Dos', celular: '8710000299', tags: [{ numero: '10000203' }, { numero: '10000204' }] });
+    const dos = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita De Dos', celular: cel(), tags: [{ numero: '10000203' }, { numero: '10000204' }] });
     expect(dos.body.ultimosTickets).toHaveLength(1);
     const t = await detalle(dos.body.ultimosTickets[0].id);
     expect([lineas(t), t.entrega]).toEqual([[['nuevo_tag', 2, 0, 0]], { tipo: 'visita_programada', leyenda: 'Visita programada, sin cobro', deTag: true }]);
@@ -87,7 +91,7 @@ describe('ticket de entrega (spec 042)', () => {
 
   it('un cajero no da de alta ni entrega a un especial: 403 en el alta, en el TAG adicional, en la vista previa y en el ticket, sin gastar folio', async () => {
     const antes = await foto();
-    const nuevo = { alta: { titular: { tipo: 'personal_especial', nombre: 'No Pasa', celular: '8710000299', dependenciaMotivo: 'Vigilancia Demo' }, tags: [{ numero: '10000205' }] } };
+    const nuevo = { alta: { titular: { tipo: 'personal_especial', nombre: 'No Pasa', celular: cel(), dependenciaMotivo: 'Vigilancia Demo' }, tags: [{ numero: '10000205' }] } };
     const adicional = { titularId: pedro(), alta: { tags: [{ numero: '10000205' }] } };
     for (const r of [await alta('caja.norte', especial('No Pasa', '10000205')), await e.api('caja.norte').post(`${V}/titulares/${pedro()}/tags`, { numero: '10000205' }), await previa('caja.norte', nuevo), await enviar('caja.norte', nuevo, 0), await previa('caja.norte', adicional), await enviar('caja.norte', adicional, 0)]) {
       expect([r.status, r.body.codigo]).toEqual([403, 'SIN_PERMISO']);
@@ -124,7 +128,7 @@ describe('ticket de entrega (spec 042)', () => {
     await db.query("UPDATE privadas SET metodos_pago_activos = '{tarjeta}', metodo_pago_omision = 'tarjeta' WHERE id = $1", [e.ids.privadas.norte]);
     try {
       expect((await previa('caja.norte', { titularId: pedro(), extras: { portaTag: 1 } })).body.codigo).toBe('METODO_INACTIVO');
-      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Efectivo', celular: '8710000299', tags: [{ numero: '10000211' }] })).status).toBe(201);
+      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Efectivo', celular: cel(), tags: [{ numero: '10000211' }] })).status).toBe(201);
     } finally {
       await db.query("UPDATE privadas SET metodos_pago_activos = '{efectivo,tarjeta,transferencia}', metodo_pago_omision = 'efectivo' WHERE id = $1", [e.ids.privadas.norte]);
     }
@@ -174,7 +178,7 @@ describe('ticket de entrega (spec 042)', () => {
       const sinPlastico = { titularId, alta: { tags: [{ numero: '10000220' }] } };
       for (const r of [await previa('super.norte', sinPlastico), await enviar('super.norte', sinPlastico, 0)]) expect([r.status, r.body.codigo]).toEqual([400, 'TAG_NUEVO_SIN_NUMERO']);
     }
-    const nuevo = { alta: { titular: { tipo: 'proveedor', nombre: 'Gratis No', celular: '8710000501', razonSocial: 'G SA' }, tags: [{ numero: '10000220' }] } };
+    const nuevo = { alta: { titular: { tipo: 'proveedor', nombre: 'Gratis No', celular: cel(), razonSocial: 'G SA' }, tags: [{ numero: '10000220' }] } };
     expect([(await previa('super.norte', nuevo)).status, (await enviar('super.norte', nuevo, 0)).status]).toEqual([422, 422]);
     const porta = { titularId: e.ids.titulares.ana, extras: { portaTag: 1 } };
     for (const montoCentavos of [3000, 5000]) {
@@ -219,7 +223,7 @@ describe('ticket de entrega (spec 042)', () => {
   });
 
   it('impresos: en $0 «ENTREGA DE TAG» sin método ni agradecimiento; con cobro, recibo normal con su leyenda; cambiar el tipo del titular no cambia el PDF', async () => {
-    const ficha = (await alta('super.norte', { ...especial('Rosa Impresa', '10000240'), celular: '8710000502' })).body;
+    const ficha = (await alta('super.norte', { ...especial('Rosa Impresa', '10000240'), celular: cel() })).body;
     const enCero = ficha.ultimosTickets[0].id as string;
     const conCobro = (await emitir('super.norte', { titularId: ficha.id, alta: { tags: [{ numero: '10000241' }] }, extras: { portaTag: 1 } }, 3000)).id;
     for (const f of ['80mm', 'carta']) {
@@ -259,15 +263,15 @@ describe('ticket de entrega (spec 042)', () => {
       const r = await previa('super.norte', { titularId: pedro(), alta: { tags: [{ numero: '10000250' }] } });
       expect([r.status, r.body.codigo]).toEqual([400, 'TAG_NUEVO_SIN_NUMERO']);
       expect((await alta('super.norte', especial('Con Precio', '10000251'))).body).toMatchObject({ ultimosTickets: [], tags: [{ estadoCobranza: 'SIN_PAGO' }] }); // como siempre
-      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita Igual', celular: '8710000299', tags: [{ numero: '10000252' }] })).body.ultimosTickets).toHaveLength(1);
+      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Visita Igual', celular: cel(), tags: [{ numero: '10000252' }] })).body.ultimosTickets).toHaveLength(1);
     } finally {
       await db.query('UPDATE tarifas SET mensual_personal_especial = $2 WHERE privada_id = $1', [e.ids.privadas.norte, precios.mensualPersonalEspecial]);
     }
     await db.query("UPDATE tarifas SET vigente_desde = vigente_desde + interval '50 years' WHERE privada_id = $1", [e.ids.privadas.norte]);
     try {
-      const r = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa', celular: '8710000299', tags: [{ numero: '10000253' }] });
+      const r = await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa', celular: cel(), tags: [{ numero: '10000253' }] });
       expect([r.status, r.body.codigo]).toEqual([422, 'SIN_TARIFA']);
-      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa', celular: '8710000299' })).status).toBe(201);
+      expect((await alta('caja.norte', { tipo: 'visita_programada', nombre: 'Sin Tarifa', celular: cel() })).status).toBe(201);
     } finally {
       await db.query("UPDATE tarifas SET vigente_desde = vigente_desde - interval '50 years' WHERE privada_id = $1", [e.ids.privadas.norte]);
     }
@@ -312,7 +316,7 @@ describe('las entregas en $0 no son dinero (spec 042)', () => {
     await x.cobrar(540);
     await x.cobrar(100, 'tarjeta');
     const entregar = async (numero: string) => {
-      const r = await x.e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Visita ${numero}`, celular: '8710000299', tags: [{ numero }] });
+      const r = await x.e.api('caja.norte').post(`${V}/titulares`, { tipo: 'visita_programada', nombre: `Visita ${numero}`, celular: cel(), tags: [{ numero }] });
       expect(r.status).toBe(201);
       return r.body.ultimosTickets[0] as { id: string; folio: number };
     };

@@ -234,6 +234,10 @@ export class Tag extends Operativa {
   avisadoEstado!: string | null;
 }
 
+/**
+ * SCRUM-85: cada fila es una versión y no cambia (trigger 42501), salvo `activo`: corregir inserta otra y apaga la anterior. Por eso `actualizado_en` no se
+ * mueve al apagarla: dice desde cuándo son esos datos.
+ */
 @Entity('datos_fiscales')
 export class DatosFiscales extends Operativa {
   @Column('uuid')
@@ -245,13 +249,14 @@ export class DatosFiscales extends Operativa {
   @Column('text')
   razonSocial!: string;
 
-  @Column('text')
+  /** Este y los dos siguientes solo son nulos en una versión apagada: la que dejó un ticket sin factura de antes, que no los guardaba. */
+  @Column({ type: 'text', nullable: true })
   regimen!: string;
 
-  @Column('text')
+  @Column({ type: 'text', nullable: true })
   cp!: string;
 
-  @Column('text')
+  @Column({ type: 'text', nullable: true })
   usoCfdi!: string;
 
   @Column({ type: 'text', nullable: true })

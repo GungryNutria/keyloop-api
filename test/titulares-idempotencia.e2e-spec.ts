@@ -9,6 +9,10 @@ import { escenarioHttp } from './arnes';
  */
 const V = '/api/v1';
 
+let serie = 0;
+/** SCRUM-84: dentro de la privada un celular lo usa un solo titular activo. */
+const cel = () => `87123${String(++serie).padStart(5, '0')}`;
+
 describe('POST /titulares con Idempotency-Key (spec 038 A1 a A5)', () => {
   let e: Awaited<ReturnType<typeof escenarioHttp>>;
   let db: Client;
@@ -26,7 +30,7 @@ describe('POST /titulares con Idempotency-Key (spec 038 A1 a A5)', () => {
     const p = e.api(u).post(`${V}/titulares`);
     return (llave === null ? p : p.set('Idempotency-Key', llave)).send(cuerpo);
   };
-  const proveedor = (nombre: string) => ({ tipo: 'proveedor', nombre, celular: '8710000081', razonSocial: `${nombre} SA` });
+  const proveedor = (nombre: string) => ({ tipo: 'proveedor', nombre, celular: cel(), razonSocial: `${nombre} SA` });
   const titulares = async (nombre: string) => (await db.query('SELECT id, privada_id, idempotency_key FROM titulares WHERE nombre = $1', [nombre])).rows;
   const bitacora = async (id: string) => Number((await db.query("SELECT count(*) AS n FROM bitacora WHERE entidad = 'titular' AND entidad_id = $1 AND accion = 'crear'", [id])).rows[0].n);
 
@@ -53,7 +57,7 @@ describe('POST /titulares con Idempotency-Key (spec 038 A1 a A5)', () => {
   });
 
   it('A3: la llave se busca antes de validar: un alta con TAG repetida con la misma llave devuelve la ficha, no TAG_DUPLICADO', async () => {
-    const cuerpo = { tipo: 'personal_especial', nombre: 'Idem Con TAG', celular: '8710000143', dependenciaMotivo: 'Vigilancia Demo', tags: [{ numero: '10000081' }] };
+    const cuerpo = { tipo: 'personal_especial', nombre: 'Idem Con TAG', celular: cel(), dependenciaMotivo: 'Vigilancia Demo', tags: [{ numero: '10000081' }] };
     const a = await alta('super.norte', 'alta-a3', cuerpo);
     expect([a.status, a.body.tags.map((t: { numero: string }) => t.numero)]).toEqual([201, ['10000081']]);
     const b = await alta('super.norte', 'alta-a3', cuerpo);
@@ -89,7 +93,7 @@ describe('POST /titulares con Idempotency-Key (spec 038 A1 a A5)', () => {
   });
 
   it('una alta con cuerpo inválido y llave nueva sigue dando 400 y no guarda la llave', async () => {
-    const r = await alta('caja.norte', 'alta-invalida', { tipo: 'proveedor', nombre: ' ', celular: '8710000081' });
+    const r = await alta('caja.norte', 'alta-invalida', { tipo: 'proveedor', nombre: ' ', celular: cel() });
     expect([r.status, r.body.codigo]).toEqual([400, 'VALIDACION']);
     expect((await db.query("SELECT 1 FROM titulares WHERE idempotency_key = 'alta-invalida'")).rowCount).toBe(0);
   });

@@ -43,6 +43,8 @@ import { anulacionesPendientes } from './anulacion-pendiente';
 import { devolucionesDe, plazoParaSustituir, saldoDe } from './anulado';
 import { tagsReutilizables } from './tags-reutilizables';
 import { TicketsService } from './tickets.service';
+import { bloquearCuentas } from '../../db/acceso-residente';
+import { normalizarCelular } from '../../core/contacto';
 
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 const invalido = (campo: string, mensaje: string) =>
@@ -164,8 +166,10 @@ interface Resuelto {
   entrega: EntregaTipo | null;
   /** Spec 044: los datos con que se pide la factura; nulos si no la pide. */
   factura: DatosFiscalesCompletos | null;
-  /** Spec 044: lo que se congela en el ticket: `factura` o, en un proveedor sin factura, el RFC y la razón social que imprime. */
+  /** Spec 044: la copia que se guarda en el ticket para la API anterior: `factura` o, en un proveedor sin factura, el RFC y la razón social que imprime. */
   fiscales: DatosFiscalesCompletos | Pick<DatosFiscalesCompletos, 'rfc' | 'razonSocial'> | null;
+  /** SCRUM-85: la versión que liga el ticket: con factura o de un proveedor, que imprime su RFC. Nula en la vista previa de un alta: aún no existe. */
+  datosFiscalesId: string | null;
 }
 
 /** Spec 052: lo que pide «Anular y cobrar de nuevo»: el ticket que se anula, su titular, los TAGs del borrador y el borrador como cobro que lo sustituye. */
@@ -545,11 +549,12 @@ export class CobroService {
     }
 
     // Spec 044: los datos fiscales de este momento (el titular ya está bloqueado). Con factura, completos o 422 antes de tomar folio; un proveedor los
-    // lleva en su ticket aunque no la pida (su RFC se imprime), así que también se congelan. Al cobrar se leen los guardados, ya limpios, también los
+    // lleva en su ticket aunque no la pida (su RFC se imprime), así que también se ligan. Al cobrar se leen los guardados, ya limpios, también los
     // del titular que acaba de dar de alta este ticket; en la vista previa del alta no hay titular y solo sirven para calcular.
     const guardados = d.requiereFactura || tipoTitular === 'proveedor' ? titularId ? await this.titulares.fiscalesDe(titularId) : d.alta?.titular?.datosFiscales : null;
     const factura = d.requiereFactura ? datosParaFacturar(tipoTitular, guardados, ctx.tarifa.ivaBp) : null;
     const fiscales = factura ?? (guardados ? { rfc: guardados.rfc, razonSocial: guardados.razonSocial } : null);
+    const datosFiscalesId = guardados && 'id' in guardados ? guardados.id : null;
 
     // 3. TAGs que intervienen: los existentes (de cualquier titular, para que D-8 los rechace) y los del alta.
     const tags = new Map<string, { numero: string | null; tag: TagCobro }>();
@@ -688,7 +693,7 @@ export class CobroService {
     // Spec 042: a quien no paga mensualidad no se le detiene por meses vencidos de cuando sí pagaba.
     const vencibles = altasDeExistente > 0 && !entrega ? await this.vencibles(existente as Titular, modalidad, casa, ctx, new Set(altaIds)) : [];
     const altas = alta.tags.map((x, i) => ({ ref: refAlta(i), indice: i, numero: conNumero(x.numero) ? x.numero : null }));
-    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy, sustituido, saldo: sustitucion?.saldo ?? null, entrega, factura, fiscales };
+    return { titularId, borrador, ctx, tarifaId, tags, reposiciones, altaIds, sinNumero, casa, reanudados, altasDeExistente, vencibles, altas, reanudaciones: [...reanudaciones.values()], reanudaCasa, periodo: mesHoy, sustituido, saldo: sustitucion?.saldo ?? null, entrega, factura, fiscales, datosFiscalesId };
   }
 
   /**
@@ -993,6 +998,9 @@ export class CobroService {
     const previo = await this.m.findOneBy(Ticket, { privadaId: this.privadaId, idempotencyKey: llave });
     if (previo) return this.tickets.respuesta(previo.id); // la misma llave devuelve el mismo ticket (AC-UX-6, AC-UX-7), también a una web vieja que reintenta sin `desde`
     if (d.metodo !== 'en_linea') exigirDesde(d);
+    // SCRUM-84: con un titular nuevo, el candado `cuenta:` de su celular va antes que cualquier otro. El reintento de la misma llave que esperó
+    // aquí encuentra su ticket en `resolver`, antes de revisar si el número está en uso.
+    if (d.alta?.titular) await bloquearCuentas(this.m, [normalizarCelular(d.alta.titular.celular)]);
     // El candado COMPARTIDO del cierre va antes de todo bloqueo: en un cobro en efectivo (spec 057: no entra dinero a medio cerrar o corregir) y en el que
     // sustituye a un anulado, que puede devolver lo que sobra (spec 043). Los cobros no se esperan entre sí.
     if ((d.metodo === 'efectivo' && d.totalEsperadoCentavos > 0) || d.sustituyeTicketId || d.anulaTicketId) await candadoCierreCompartido(this.m, this.privadaId);
@@ -1046,7 +1054,7 @@ export class CobroService {
         ...base, id, folio, estado: 'vigente', titularId: r.titularId as string, cajeroId: autor.usuarioId, autorSistema: autor.autorSistema, entregaTipo: r.entrega,
         // En $0 no se pagó con nada: la columna es obligatoria y va en efectivo, sin contar en ningún lado (`CUENTA`).
         metodo: calc.totalCentavos === 0 ? 'efectivo' : d.metodo,
-        referencia: d.metodo === 'efectivo' || porCobrarCentavos === 0 ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: r.factura !== null, datosFiscales: r.fiscales && { ...r.fiscales }, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
+        referencia: d.metodo === 'efectivo' || porCobrarCentavos === 0 ? null : d.referencia ?? null, observaciones: d.observaciones ?? null, requiereFactura: r.factura !== null, datosFiscalesId: r.datosFiscalesId, datosFiscales: r.fiscales && { ...r.fiscales }, tarifaId: r.tarifaId, diaInicioPeriodo: r.ctx.diaInicio,
         ajusteCentavos: calc.ajusteCentavos, ajusteMotivo: d.ajuste?.motivo ?? null,
         // Spec 006: los cobros nuevos ya no usan el catálogo; el descuento libre guarda su justificación y su detalle.
         descuentoId: null, descuentoCentavos: calc.descuentoCentavos, descuentoMotivo: r.borrador.descuento?.motivo?.trim() ?? null, descuentoDetalle: this.detalleDescuento(r.borrador),
@@ -1064,7 +1072,7 @@ export class CobroService {
       throw e;
     }
 
-    // Spec 044: la solicitud de factura nace con el ticket, con los mismos datos e importes.
+    // Spec 044: la solicitud de factura nace con el ticket, con los mismos importes. SCRUM-85: pendiente, usa los datos vigentes del titular; la copia es para la API anterior.
     if (r.factura) {
       await this.m.insert(SolicitudFactura, { ...base, ticketId: id, datosFiscales: { ...r.factura }, baseCentavos: calc.baseIvaCentavos, ivaCentavos: calc.ivaCentavos, totalCentavos: calc.totalCentavos, estado: 'pendiente' });
     }
