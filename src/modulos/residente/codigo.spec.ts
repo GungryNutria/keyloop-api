@@ -79,7 +79,7 @@ describe('enviadorWhatsapp (spec 020, T-2, AC-6)', () => {
 
 describe('enviadorPara (CODIGO_MODO)', () => {
   const base: Config = {
-    appEnv: 'development', puerto: 3000, databaseUrl: '', databaseUrlMigraciones: '', appOrigen: '', keyloopHoy: undefined, sesionInactividadHoras: 4, sesionVidaMaximaHoras: 14,
+    appEnv: 'development', correo: null, puerto: 3000, databaseUrl: '', databaseUrlMigraciones: '', appOrigen: '', keyloopHoy: undefined, sesionInactividadHoras: 4, sesionVidaMaximaHoras: 14,
     confiarProxies: 0, residentesHabilitado: true, codigoModo: 'registro', whatsapp: null,
     recordatorios: { modo: 'apagado', plantillaVence: null, plantillaVenceConAdeudo: null, plantillaPlazo: null }, residenteSesion: { inactividadDias: 7, vidaMaximaDias: 30 },
     documentos: null, documentosAltaExigir: false, firmasAltaExigir: false,

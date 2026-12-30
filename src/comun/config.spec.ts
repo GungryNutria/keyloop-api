@@ -302,4 +302,28 @@ describe('cargarConfig', () => {
     expect(cargarConfig({ ...base, DOCUMENTOS_ALMACEN: 'memoria' }).documentos).toBe('memoria');
     expect(() => cargarConfig({ ...base, APP_ENV: 'production', DOCUMENTOS_ALMACEN: 'memoria' })).toThrow(/DOCUMENTOS_ALMACEN/);
   });
+
+  it('051 E4: el correo va apagado por omisión, aunque haya datos del servidor; `smtp` los exige todos y no muestra valores', () => {
+    const smtp = { CORREO_SMTP_HOST: 'smtp.example.com', CORREO_SMTP_PUERTO: '587', CORREO_SMTP_USUARIO: 'avisos@example.com', CORREO_SMTP_CLAVE: 'clave inventada', CORREO_REMITENTE: 'avisos@example.com', CORREO_RESPONDER_A: 'oficina@example.com' };
+    expect(cargarConfig(base).correo).toBeNull();
+    expect(cargarConfig({ ...base, ...smtp }).correo).toBeNull();
+    expect(cargarConfig({ ...base, ...smtp, CORREO_MODO: 'apagado' }).correo).toBeNull();
+    expect(cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp' }).correo).toEqual({ host: 'smtp.example.com', puerto: 587, tlsDirecto: false, usuario: 'avisos@example.com', clave: 'clave inventada', remitente: 'avisos@example.com', responderA: 'oficina@example.com' });
+    expect(cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', CORREO_SMTP_PUERTO: '465' }).correo).toMatchObject({ puerto: 465, tlsDirecto: true });
+    expect(() => cargarConfig({ ...base, CORREO_MODO: 'smtp' })).toThrow(/CORREO_SMTP_HOST, CORREO_SMTP_PUERTO, CORREO_SMTP_USUARIO, CORREO_SMTP_CLAVE, CORREO_REMITENTE, CORREO_RESPONDER_A: CORREO_MODO=smtp las exige/);
+    for (const v of Object.keys(smtp)) expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', [v]: undefined })).toThrow(new RegExp(`${v}: CORREO_MODO=smtp`));
+    expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'registro' })).toThrow(/CORREO_MODO/);
+    expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', CORREO_SMTP_PUERTO: '25' })).toThrow(/CORREO_SMTP_PUERTO/);
+    for (const malo of ['avisos@example.com\r\nBcc: otra@example.com', 'a@example.com,b@example.com', 'InnovAccess <avisos@example.com>']) {
+      expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', CORREO_REMITENTE: malo })).toThrow(/CORREO_REMITENTE/);
+      expect(() => cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', CORREO_RESPONDER_A: malo })).toThrow(/CORREO_RESPONDER_A/);
+    }
+    try {
+      cargarConfig({ ...base, ...smtp, CORREO_MODO: 'smtp', CORREO_SMTP_CLAVE: 'secreta\nsegunda' });
+      throw new Error('debió fallar');
+    } catch (e) {
+      expect((e as Error).message).toContain('CORREO_SMTP_CLAVE');
+      expect((e as Error).message).not.toContain('secreta');
+    }
+  });
 });

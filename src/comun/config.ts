@@ -3,9 +3,12 @@ import { IsIn, IsOptional, Matches, validateSync } from 'class-validator';
 import { AVISO_PRIVACIDAD_VIGENTE, AvisoPrivacidad } from '../core/aviso-privacidad';
 import { TERMINOS_VIGENTES, type TerminosCondiciones } from '../core/terminos';
 import type { ConfigAlmacenS3 } from './almacen-archivos';
+import type { ConfigCorreo } from './correo';
 import type { CredencialesOpenpay, ModoPagos } from './openpay';
 
 const POSTGRES = /^postgres(ql)?:\/\/\S+$/;
+/** Una sola dirección, sin nombre, comas ni saltos de línea: va en los encabezados del correo. */
+const DIRECCION = /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
 class VariablesEntorno {
   @IsIn(['development', 'test', 'production'])
@@ -182,6 +185,37 @@ class VariablesEntorno {
   @IsIn(['true', 'false'])
   FIRMAS_ALTA_EXIGIR?: 'true' | 'false';
 
+  /** Spec 051 (E4): envío del enlace del pre-registro por correo. `apagado` por omisión; `smtp` exige todas las `CORREO_*`. */
+  @IsOptional()
+  @IsIn(['apagado', 'smtp'])
+  CORREO_MODO?: 'apagado' | 'smtp';
+
+  @IsOptional()
+  @Matches(/^[A-Za-z0-9.-]{1,253}$/, { message: 'debe ser el nombre del servidor, sin protocolo ni puerto' })
+  CORREO_SMTP_HOST?: string;
+
+  /** 465 (TLS desde el inicio) o 587 (STARTTLS obligatorio). */
+  @IsOptional()
+  @IsIn(['465', '587'])
+  CORREO_SMTP_PUERTO?: '465' | '587';
+
+  @IsOptional()
+  @Matches(/^\S+$/, { message: 'no debe llevar espacios' })
+  CORREO_SMTP_USUARIO?: string;
+
+  /** Secreto: solo en Coolify, nunca en el repo ni en el log. */
+  @IsOptional()
+  @Matches(/^[^\r\n]+$/, { message: 'no debe llevar saltos de línea' })
+  CORREO_SMTP_CLAVE?: string;
+
+  @IsOptional()
+  @Matches(DIRECCION, { message: 'debe ser una sola dirección de correo, sin nombre' })
+  CORREO_REMITENTE?: string;
+
+  @IsOptional()
+  @Matches(DIRECCION, { message: 'debe ser una sola dirección de correo, sin nombre' })
+  CORREO_RESPONDER_A?: string;
+
   /** Saltos de proxy de confianza para leer la IP real del cliente (Traefik y nginx en dev: 2). */
   @IsOptional()
   @Matches(/^\d$/, { message: 'debe ser un número de saltos de 0 a 9' })
@@ -220,6 +254,8 @@ export interface Config {
   documentosAltaExigir: boolean;
   /** Spec 050 (F2): exige las firmas en el alta. Apagada, lo que se haya firmado se liga igual, pero no se pide. */
   firmasAltaExigir: boolean;
+  /** Spec 051 (E4): buzón que manda el enlace del pre-registro; nulo: el envío está apagado. */
+  correo: ConfigCorreo | null;
 }
 
 export interface ConfigPagosEnLinea {
@@ -257,6 +293,7 @@ export interface ConfigRecordatorios {
 const WHATSAPP_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA'] as const;
 const PAGOS_REQUERIDAS = ['OPENPAY_MERCHANT_ID', 'OPENPAY_LLAVE_PRIVADA', 'OPENPAY_WEBHOOK_USUARIO', 'OPENPAY_WEBHOOK_CLAVE_SHA256'] as const;
 const DOCUMENTOS_REQUERIDAS = ['DOCUMENTOS_S3_ENDPOINT', 'DOCUMENTOS_S3_BUCKET', 'DOCUMENTOS_S3_LLAVE_ID', 'DOCUMENTOS_S3_LLAVE_SECRETA'] as const;
+const CORREO_REQUERIDAS = ['CORREO_SMTP_HOST', 'CORREO_SMTP_PUERTO', 'CORREO_SMTP_USUARIO', 'CORREO_SMTP_CLAVE', 'CORREO_REMITENTE', 'CORREO_RESPONDER_A'] as const;
 const RECORDATORIOS_REQUERIDAS = ['WHATSAPP_TOKEN', 'WHATSAPP_NUMERO_ID', 'WHATSAPP_PLANTILLA_VENCE', 'WHATSAPP_PLANTILLA_VENCE_CON_ADEUDO', 'WHATSAPP_PLANTILLA_PLAZO'] as const;
 
 /**
@@ -325,6 +362,10 @@ export function cargarConfig(
   if (vars.APP_ENV === 'production' && conS3 && Number(vars.CONFIAR_PROXIES ?? 0) < 1) {
     problemas.push('CONFIAR_PROXIES: en producción, con los documentos encendidos, es obligatoria: sin ella la firma en el celular guarda la IP del proxy y no la del cliente (2 con Traefik y nginx delante de la API)');
   }
+  // Spec 051 (AC-10, AC-24): encendido a medias no arranca. Solo se dicen los nombres, nunca los valores.
+  const correoSmtp = vars.CORREO_MODO === 'smtp';
+  const faltanCorreo = CORREO_REQUERIDAS.filter((v) => !vars[v]);
+  if (correoSmtp && faltanCorreo.length > 0) problemas.push(`${faltanCorreo.join(', ')}: CORREO_MODO=smtp las exige`);
   if (problemas.length > 0) throw new Error(`Configuración inválida: ${problemas.join('; ')}`);
   return {
     appEnv: vars.APP_ENV,
@@ -360,6 +401,17 @@ export function cargarConfig(
     documentosAltaExigir: vars.DOCUMENTOS_ALTA_EXIGIR === 'true',
     firmasAltaExigir: vars.FIRMAS_ALTA_EXIGIR === 'true',
     confiarProxies: Number(vars.CONFIAR_PROXIES ?? 0),
+    correo: correoSmtp
+      ? {
+          host: vars.CORREO_SMTP_HOST as string,
+          puerto: Number(vars.CORREO_SMTP_PUERTO),
+          tlsDirecto: vars.CORREO_SMTP_PUERTO === '465',
+          usuario: vars.CORREO_SMTP_USUARIO as string,
+          clave: vars.CORREO_SMTP_CLAVE as string,
+          remitente: vars.CORREO_REMITENTE as string,
+          responderA: vars.CORREO_RESPONDER_A as string,
+        }
+      : null,
     pagosEnLinea: {
       modo: pagosModo,
       openpay: pagosModo === 'apagado' ? null : { modo: pagosModo, merchantId: vars.OPENPAY_MERCHANT_ID as string, llavePrivada: vars.OPENPAY_LLAVE_PRIVADA as string },
