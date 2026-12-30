@@ -4542,6 +4542,30 @@
         ]
       }
     },
+    "/api/v1/reportes/mes/pdf": {
+      "get": {
+        "operationId": "ReportesController_mesPdf_v1",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
+    },
     "/api/v1/reportes/anio": {
       "get": {
         "operationId": "ReportesController_anio_v1",
@@ -4566,6 +4590,30 @@
                 }
               }
             }
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
+    },
+    "/api/v1/reportes/anio/pdf": {
+      "get": {
+        "operationId": "ReportesController_anioPdf_v1",
+        "parameters": [
+          {
+            "name": "anio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^[1-9]\\d{3}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
           }
         },
         "tags": [
