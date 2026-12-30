@@ -12,7 +12,9 @@ import { anuladosSinAutorizacionDelDia, cortesPorDia, dineroRetenidoDelDia, movi
 import { armarReporte } from './armar';
 import { armarPeriodo } from './armar-periodo';
 import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, ivaPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
+import { periodoImprimible } from './pdf/periodo-imprimible';
 import { renderizarReporte } from './pdf/renderizador';
+import { renderizarPeriodo } from './pdf/renderizador-periodo';
 import { reporteImprimible } from './pdf/reporte-imprimible';
 import type { ReportePeriodoDto } from './periodo.dto';
 import type { EfectivoEnCajaDto, ReporteCierreDto } from './reportes.dto';
@@ -126,6 +128,15 @@ export class ReportesService {
       generadoPor: usuario?.nombre ?? '',
     });
     return { datos: await renderizarReporte(imprimible), nombre: `reporte-cierre-${slug(reporte.privada.nombre)}-${reporte.fecha}.pdf` };
+  }
+
+  /** PDF carta apaisado de Mes o Año (spec 054): formatea lo que da `periodo`, no calcula nada. */
+  async pdfPeriodo(tipo: ReportePeriodoDto['tipo'], pedido: string | undefined): Promise<{ datos: Buffer; nombre: string }> {
+    const r = await this.periodo(tipo, pedido);
+    const usuario = await this.m.findOneBy(Usuario, { id: this.contexto.sesion().usuarioId });
+    const ahora = new Date();
+    const imprimible = periodoImprimible(r, { generadoEl: { fecha: fechaLocal(ahora, r.zonaHoraria), hora: horaLocal(ahora, r.zonaHoraria) }, generadoPor: usuario?.nombre ?? '' });
+    return { datos: await renderizarPeriodo(imprimible), nombre: `reporte-${tipo}-${slug(r.privada.nombre)}-${r.periodo}.pdf` };
   }
 
   private async efectivoEnCaja(c: CierreCaja, privadaId: string, tz: string): Promise<EfectivoEnCajaDto> {
