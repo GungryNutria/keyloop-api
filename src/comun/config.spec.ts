@@ -54,7 +54,7 @@ describe('cargarConfig', () => {
       expect(() => cargarConfig({ ...produccion, CODIGO_MODO: 'registro' })).toThrow(/Configuración inválida: CODIGO_MODO/);
     });
 
-    it('producción con RESIDENTES_HABILITADO=true no arranca sin CODIGO_MODO=whatsapp (spec 020, H6, AC-9)', () => {
+    it('producción con RESIDENTES_HABILITADO=true no arranca sin un CODIGO_MODO de producción escrito (spec 020, H6, AC-9)', () => {
       expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true' })).toThrow(/RESIDENTES_HABILITADO: en producción exige CODIGO_MODO=whatsapp/);
       expect(() => cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'registro' })).toThrow(/CODIGO_MODO.*RESIDENTES_HABILITADO/);
     });
@@ -140,11 +140,13 @@ describe('cargarConfig', () => {
       expect(cargarConfig({ ...base, APP_ENV: 'test', CODIGO_MODO: 'ninguno' }).codigoModo).toBe('ninguno');
     });
 
-    it('spec 031 (AC-1): producción con CODIGO_MODO=ninguno no arranca, con las rutas de residente encendidas o apagadas, con o sin WhatsApp', () => {
-      const whatsapp = { WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
-      for (const extra of [{}, { RESIDENTES_HABILITADO: 'true' }, { RESIDENTES_HABILITADO: 'false' }, whatsapp, { ...whatsapp, RESIDENTES_HABILITADO: 'true' }]) {
-        expect(() => cargarConfig({ ...produccion, ...extra, CODIGO_MODO: 'ninguno' })).toThrow(/CODIGO_MODO: el modo "ninguno" \(sin código de verificación\) no se permite en producción/);
-      }
+    it('spec 031: producción arranca con CODIGO_MODO=ninguno escrito, con el portal encendido o apagado, sin WhatsApp y con los pagos en línea apagados', () => {
+      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'ninguno' };
+      expect(cargarConfig(encendida)).toMatchObject({ residentesHabilitado: true, codigoModo: 'ninguno', whatsapp: null, pagosEnLinea: { modo: 'apagado', pagar: false } });
+      expect(cargarConfig({ ...produccion, CODIGO_MODO: 'ninguno' })).toMatchObject({ residentesHabilitado: false, codigoModo: 'ninguno' });
+      // Los textos en borrador siguen impidiendo encender
+      expect(() => cargarConfig(encendida, { ...AVISO_DEFINITIVO, borrador: true })).toThrow(/aviso de privacidad definitivo/);
+      expect(() => cargarConfig(encendida, undefined, { ...TERMINOS_PORTAL_DEFINITIVOS, borrador: true })).toThrow(/términos y condiciones definitivos/);
     });
 
     it('rechaza valores que no son los del contrato', () => {
