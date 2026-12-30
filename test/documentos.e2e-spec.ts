@@ -81,7 +81,7 @@ describe('documentos del titular (spec 045)', () => {
     expect(await lista('maria')).toEqual({ habilitado: true, acepta: ['ine', 'comprobante_domicilio', 'adicional'], requeridos: ['ine', 'comprobante_domicilio'], faltan: ['ine', 'comprobante_domicilio'], documentos: [], firmas: [], firmasPendientes: expect.any(Array), enlaceFirma: null });
     const r = await subir('caja.norte', 'maria', 'ine', [['archivo', pdf, 'INE de Maria Ejemplo.pdf']]);
     expect([r.status, r.body.faltan, r.body.documentos]).toEqual([201, ['comprobante_domicilio'], [
-      { id: expect.any(String), clase: 'ine', descripcion: null, origen: 'pdf', paginas: null, bytes: pdf.length, subidoEn: expect.any(String), subidoPor: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' } },
+      { id: expect.any(String), clase: 'ine', descripcion: null, origen: 'pdf', paginas: null, bytes: pdf.length, subidoEn: expect.any(String), subidoPor: { id: e.ids.usuarios['caja.norte'], nombre: 'caja.norte' }, enSuCelular: false },
     ]]);
     const id = r.body.documentos[0].id;
     const no = await binario('caja.norte', id);

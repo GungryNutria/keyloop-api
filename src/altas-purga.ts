@@ -1,5 +1,5 @@
 /**
- * Purga de altas en espera (spec 050, D2): lo que se subió en un alta que nunca se terminó se borra al vencer (24 h en la caja). La corre cada hora
+ * Purga de altas en espera (spec 050, D2): lo que se subió en un alta que nunca se terminó se borra al vencer (24 h en la caja, 48 h en un pre-registro). La corre cada hora
  * la tarea programada de Coolify en el contenedor de la API:
  *
  *   node dist/altas-purga.js        # cron: 15 * * * *

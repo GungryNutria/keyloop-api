@@ -1,0 +1,263 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
+import { DataSource, Not } from 'typeorm';
+import { ErrorApi } from '../../comun/error-api';
+import type { SesionActual } from '../../comun/sesion';
+import { sha256 } from '../../comun/sha256';
+import { HORAS_PRE_REGISTRO } from '../../core/documentos';
+import { AccesoResidenteDb } from '../../db/acceso-residente';
+import { ContextoSolicitud } from '../../db/contexto-solicitud';
+import { AltaEnEspera, DocumentoTitular, Unidad } from '../../db/entidades';
+import { tramosDe } from '../../db/tramo';
+import type { DocumentosAltaDto } from '../altas-en-espera/altas-en-espera.dto';
+import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
+import { BitacoraService } from '../bitacora/bitacora.service';
+import { GuardadoDocumentos } from '../documentos/guardado';
+import { cancelarCodigoDelAlta } from '../firmas/codigos';
+import { cancelarEnlaceRegistro, huellaDelCodigo } from './enlace';
+import type { CrearPreRegistroDto, EstadoPreRegistroDto, GuardarPreRegistroDto, PreRegistroCreadoDto, PreRegistroRetomadoDto, RetomarPreRegistroDto, UnidadPreRegistroDto } from './pre-registros.dto';
+import { borradorDe, RegistroService, vehiculosDe } from './registro.service';
+
+const HORA = 3600;
+/** QR por usuario en una hora, contando los nuevos de un mismo pre-registro. */
+const MAX_QR = 30;
+/** Códigos que no sirven. El código son solo 6 dígitos: lo que impide adivinarlo son estos dos topes. */
+const FALLOS_USUARIO = { ventana: 600, max: 5 };
+const FALLOS_PRIVADA = { ventana: HORA, max: 60 };
+
+const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+/** El mismo para todos los casos: no dice si el código existió. */
+const CODIGO_NO_SIRVE = () => new ErrorApi(404, 'CODIGO_NO_SIRVE', 'Ese código no sirve. Revísalo con la persona: puede estar mal escrito, haber vencido o ya haberse usado.');
+const VENCIDO = () => new ErrorApi(410, 'ALTA_VENCIDA', 'Este pre-registro venció o se canceló. Empieza otro.');
+const YA_REGISTRADA = (titularId: string) => new ErrorApi(409, 'ALTA_YA_REGISTRADA', 'Esta alta ya se registró.', { detalles: { titularId } });
+/** El correo (E4) todavía no existe. */
+const CORREO_DISPONIBLE = false;
+
+/**
+ * El pre-registro en la caja (spec 051): crear el QR, ver cómo va, retomarlo con el código de 6 dígitos, corregirlo y abrir lo que subió la persona. Es una
+ * alta en espera con `origen = 'residente'`: lo demás (subir, firmar, registrar) va por las rutas de siempre. El candado entre cajas está en
+ * `AltasEnEsperaService`. Orden: ancla FOR UPDATE → su código para firmar → su enlace.
+ */
+@Injectable()
+export class PreRegistrosService {
+  constructor(
+    private readonly contexto: ContextoSolicitud,
+    @Inject(DataSource) private readonly ds: DataSource,
+    private readonly altas: AltasEnEsperaService,
+    private readonly registro: RegistroService,
+    private readonly guardado: GuardadoDocumentos,
+    private readonly bitacora: BitacoraService,
+    private readonly limites: AccesoResidenteDb,
+  ) {}
+
+  private get m() {
+    return this.contexto.manager();
+  }
+  private get privadaId(): string {
+    return this.contexto.privadaActiva();
+  }
+
+  private tramo<T>(s: SesionActual, fn: () => Promise<T>): Promise<T> {
+    return tramosDe(this.ds, this.contexto, s)(fn);
+  }
+
+  /** El pre-registro como esté, sin comprobar quién lo tiene. 404 si es un alta de la caja. */
+  private async buscar(id: string, bloquea: boolean): Promise<{ a: AltaEnEspera; vencida: boolean }> {
+    const r = await this.altas.buscar(this.privadaId, id, bloquea);
+    if (r.a.origen !== 'residente') throw NO_ENCONTRADO();
+    return r;
+  }
+
+  private async unidad(id: string | null): Promise<UnidadPreRegistroDto | null> {
+    const u = id ? await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId }) : null;
+    return u && { id: u.id, clave: u.clave };
+  }
+
+  private anotar(a: Pick<AltaEnEspera, 'id' | 'tipo'>, accion: string, extra: object = {}): Promise<void> {
+    return this.bitacora.registrar({ entidad: 'documento', entidadId: a.id, privadaId: this.privadaId, accion, despues: { altaId: a.id, tipo: a.tipo, ...extra } });
+  }
+
+  private exigirUnidadSegunTipo(tipo: string, unidadId: string | null | undefined): void {
+    if (tipo === 'residente' && !unidadId) this.registro.lanzar([{ campo: 'unidadId', codigo: 'requerido', mensaje: 'Un residente necesita su unidad.' }]);
+    if (tipo !== 'residente' && unidadId) this.registro.lanzar([{ campo: 'unidadId', codigo: 'invalido', mensaje: 'Solo un residente lleva unidad.' }]);
+  }
+
+  // --- QR ---
+
+  async crear(s: SesionActual, d: CrearPreRegistroDto): Promise<PreRegistroCreadoDto> {
+    this.guardado.almacen();
+    this.exigirUnidadSegunTipo(d.tipo, d.unidadId);
+    await this.limitar(`pre-registro:qr:${s.usuarioId}`, HORA, MAX_QR);
+    return this.tramo(s, async () => {
+      const a = await this.altas.preparar(randomUUID(), { tipo: d.tipo, tenencia: null, nombre: null, unidadId: d.unidadId ?? null }, HORAS_PRE_REGISTRO, 'residente');
+      await this.anotar(a, 'crear_pre_registro');
+      return this.enlazar(a);
+    });
+  }
+
+  /** Otro QR del mismo pre-registro: el anterior deja de servir y lo guardado se conserva. */
+  async renovar(s: SesionActual, id: string): Promise<PreRegistroCreadoDto> {
+    this.guardado.almacen();
+    await this.limitar(`pre-registro:qr:${s.usuarioId}`, HORA, MAX_QR);
+    return this.tramo(s, async () => {
+      const { a, vencida } = await this.buscar(id, true);
+      if (a.titularId) throw YA_REGISTRADA(a.titularId);
+      if (vencida) throw VENCIDO();
+      // El código sale del token: con otro enlace, el que la persona ya tiene no serviría.
+      if (a.terminadoEn) throw new ErrorApi(409, 'PRE_REGISTRO_TERMINADO', 'La persona ya terminó. Pídele su código para retomarlo.');
+      await this.apagarEnlaces(a, s);
+      await this.anotar(a, 'renovar_pre_registro');
+      return this.enlazar(a);
+    });
+  }
+
+  private async apagarEnlaces(a: AltaEnEspera, s: SesionActual): Promise<void> {
+    await cancelarCodigoDelAlta(this.m, a.privadaId, a.id, s.usuarioId);
+    await cancelarEnlaceRegistro(this.m, a.privadaId, a.id, s.usuarioId);
+  }
+
+  private async enlazar(a: AltaEnEspera): Promise<PreRegistroCreadoDto> {
+    const token = randomBytes(32).toString('base64url');
+    const { usuarioId, empresaId } = this.contexto.sesion();
+    await this.m.query(
+      'INSERT INTO enlaces_pre_registro (empresa_id, privada_id, alta_id, creado_por, token_sha256, expira_en) SELECT $1, privada_id, id, $3, $4, expira_en FROM altas_en_espera WHERE id = $2',
+      [empresaId, a.id, usuarioId, sha256(token)],
+    );
+    return { id: a.id, token, venceEn: a.expiraEn.toISOString(), tipo: a.tipo as PreRegistroCreadoDto['tipo'], unidad: await this.unidad(a.unidadId), correoDisponible: CORREO_DISPONIBLE };
+  }
+
+  async estado(id: string): Promise<EstadoPreRegistroDto> {
+    const { a, vencida } = await this.buscar(id, false);
+    const [e]: { abierto_en: Date | null }[] = await this.m.query('SELECT abierto_en FROM enlaces_pre_registro WHERE privada_id = $1 AND alta_id = $2 ORDER BY creado_en DESC LIMIT 1', [this.privadaId, id]);
+    const abiertoEn = e?.abierto_en ?? null;
+    return {
+      id, estado: a.titularId ? 'registrado' : vencida ? 'vencido' : a.tomadoEn ? 'tomado' : a.terminadoEn ? 'terminado' : abiertoEn ? 'abierto' : 'sin_abrir',
+      venceEn: a.expiraEn.toISOString(), tipo: a.tipo as EstadoPreRegistroDto['tipo'], unidad: await this.unidad(a.unidadId),
+      abiertoEn: abiertoEn?.toISOString() ?? null, terminadoEn: a.terminadoEn?.toISOString() ?? null, tomadoPor: await this.altas.tomadoPor(a), tomadoEn: a.tomadoEn?.toISOString() ?? null, correoDisponible: CORREO_DISPONIBLE,
+    };
+  }
+
+  /**
+   * Cancelar es vencerlo ya: lo que comprueba la vigencia (subir, firmar, registrar, la purga) lo trata como muerto. Los datos se borran aquí; los archivos
+   * y las firmas, en la siguiente purga. Repetirlo no hace nada.
+   */
+  async cancelar(id: string): Promise<void> {
+    const s = this.contexto.sesion();
+    const { a, vencida } = await this.buscar(id, true);
+    if (a.titularId) throw YA_REGISTRADA(a.titularId);
+    if (!vencida && a.tomadoSesion && a.tomadoSesion !== s.sesionId) throw await this.altas.perdido(a);
+    await this.apagarEnlaces(a, s);
+    await this.m.update(AltaEnEspera, { id }, { expiraEn: () => 'LEAST(expira_en, now())', nombre: null, unidadId: null, datos: null, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    if (!vencida) await this.anotar(a, 'cancelar_pre_registro');
+  }
+
+  // --- retomar ---
+
+  /**
+   * Con el código de la persona, esta sesión lo toma. Solo cuentan para el tope los códigos que no sirven: el intento se aparta antes de buscar y se
+   * devuelve si se encontró, también cuando falta confirmar que se le quita a otra persona.
+   */
+  async retomar(s: SesionActual, d: RetomarPreRegistroDto): Promise<PreRegistroRetomadoDto> {
+    this.guardado.almacen();
+    const [usuario, privada] = [`pre-registro:codigo:${s.usuarioId}`, `pre-registro:codigo-privada:${s.privadaActivaId}`];
+    await this.limitar(usuario, FALLOS_USUARIO.ventana, FALLOS_USUARIO.max);
+    try {
+      await this.limitar(privada, FALLOS_PRIVADA.ventana, FALLOS_PRIVADA.max);
+    } catch (e) {
+      await this.limites.liberarLimite(usuario);
+      throw e;
+    }
+    let sirve = true;
+    try {
+      const r = await this.tramo(s, () => this.tomar(s, huellaDelCodigo(s.privadaActivaId as string, d.codigo), d.tomar === true));
+      sirve = r !== null;
+      if (!r) throw CODIGO_NO_SIRVE();
+      return r;
+    } finally {
+      if (sirve) for (const llave of [usuario, privada]) await this.limites.liberarLimite(llave);
+    }
+  }
+
+  private async conCodigo(huella: string): Promise<string | undefined> {
+    const [f]: { id: string }[] = await this.m.query(
+      `SELECT a.id FROM enlaces_pre_registro e JOIN altas_en_espera a ON a.id = e.alta_id
+       WHERE e.privada_id = $1 AND e.codigo_huella = $2 AND e.cancelado_en IS NULL AND a.titular_id IS NULL AND a.expira_en > now()`, [this.privadaId, huella],
+    );
+    return f?.id;
+  }
+
+  private async tomar(s: SesionActual, huella: string, aunqueLoTengaOtro: boolean): Promise<PreRegistroRetomadoDto | null> {
+    const id = await this.conCodigo(huella);
+    if (!id) return null;
+    const { a } = await this.buscar(id, true);
+    // Mientras se esperaba el candado se pudo registrar o cancelar.
+    if ((await this.conCodigo(huella)) !== id) return null;
+    if (a.tomadoPor && a.tomadoPor !== s.usuarioId && !aunqueLoTengaOtro) {
+      const por = await this.altas.tomadoPor(a);
+      throw new ErrorApi(409, 'PRE_REGISTRO_TOMADO', `${por?.nombre || 'Otra persona'} tiene abierto este pre-registro. Si lo tomas, ya no podrá guardar.`, { detalles: { por, desde: a.tomadoEn?.toISOString() ?? null } });
+    }
+    await cancelarCodigoDelAlta(this.m, a.privadaId, id, s.usuarioId);
+    await this.m.update(AltaEnEspera, { id }, { tomadoPor: s.usuarioId, tomadoSesion: s.sesionId, tomadoEn: () => 'now()', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.anotar(a, 'retomar_pre_registro', a.tomadoPor && a.tomadoPor !== s.usuarioId ? { loTenia: a.tomadoPor } : {});
+    const d = a.datos ?? {};
+    return {
+      id, venceEn: a.expiraEn.toISOString(), terminadoEn: (a.terminadoEn as Date).toISOString(), tipo: a.tipo as PreRegistroRetomadoDto['tipo'], unidad: await this.unidad(a.unidadId),
+      nombre: a.nombre, tenencia: a.tenencia as PreRegistroRetomadoDto['tenencia'], celular: d.celular ?? null, correo: d.correo ?? null, razonSocial: d.razonSocial ?? null,
+      puesto: d.puesto ?? null, alumno: d.alumno ?? null, nivel: d.nivel ?? null, escuela: d.escuela ?? null, vehiculos: d.vehiculos ?? [], documentos: await this.altas.vista(id),
+    };
+  }
+
+  /** Lo suelta con el mismo código. Si no lo tiene esta sesión, no hace nada. */
+  async soltar(id: string): Promise<void> {
+    const s = this.contexto.sesion();
+    const { a } = await this.buscar(id, true);
+    if (a.titularId || a.tomadoSesion !== s.sesionId) return;
+    await cancelarCodigoDelAlta(this.m, a.privadaId, id, s.usuarioId);
+    await this.m.update(AltaEnEspera, { id }, { tomadoPor: null, tomadoSesion: null, tomadoEn: null, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    await this.anotar(a, 'soltar_pre_registro');
+  }
+
+  // --- con el pre-registro tomado ---
+
+  /** 404 si no es un pre-registro; después, lo de toda ruta de la caja: 409 si ya se registró o no lo tiene esta sesión y 410 si venció. */
+  private async tomado(id: string, bloquea: boolean): Promise<AltaEnEspera> {
+    await this.buscar(id, bloquea);
+    return (await this.altas.vigente(this.privadaId, id, false)).a;
+  }
+
+  async guardar(id: string, d: GuardarPreRegistroDto): Promise<DocumentosAltaDto> {
+    const s = this.contexto.sesion();
+    const a = await this.tomado(id, true);
+    this.registro.lanzar([...this.registro.camposDeDatos(a.tipo, d), ...this.registro.camposDeVehiculos(d.vehiculos)]);
+    this.exigirUnidadSegunTipo(a.tipo, d.unidadId);
+    await this.altas.exigirUnidad(d.unidadId ?? null);
+    await this.m.update(AltaEnEspera, { id }, {
+      nombre: d.nombre.trim(), tenencia: a.tipo === 'residente' ? d.tenencia : null, unidadId: d.unidadId ?? null, datos: { ...borradorDe(a.tipo, d), vehiculos: vehiculosDe(d.vehiculos) },
+      actualizadoEn: new Date(), actualizadoPor: s.usuarioId,
+    });
+    return this.altas.vista(id);
+  }
+
+  /** Lo que subió la persona o la caja; lo firmado no. La apertura queda en la bitácora, ya confirmada, antes de pedir el archivo. */
+  async abrir(s: SesionActual, id: string, documentoId: string): Promise<{ flujo: Readable; bytes: number }> {
+    const almacen = this.guardado.almacen();
+    const { clave, bytes } = await this.tramo(s, async () => {
+      await this.tomado(id, false);
+      const f = await this.m.findOneBy(DocumentoTitular, { id: documentoId, altaId: id, privadaId: this.privadaId, estado: 'en_espera', origen: Not('firma') });
+      if (!f) throw NO_ENCONTRADO();
+      await this.bitacora.registrar({ entidad: 'documento', entidadId: documentoId, privadaId: this.privadaId, accion: 'abrir', despues: { altaId: id, clase: f.clase } });
+      return { clave: f.clave, bytes: f.bytes as number };
+    });
+    try {
+      return { flujo: await almacen.abrir(clave), bytes };
+    } catch (e) {
+      throw this.guardado.traducir(e);
+    }
+  }
+
+  private async limitar(llave: string, ventana: number, max: number): Promise<void> {
+    const l = await this.limites.limite(llave, ventana, max, true);
+    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEn: l.reintentarEn } });
+  }
+}

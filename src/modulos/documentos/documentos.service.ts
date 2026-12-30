@@ -60,7 +60,7 @@ export class DocumentosService {
       habilitado: true, acepta: archivosAceptados(t.tipo, t.tenencia), requeridos: archivosRequeridos(t.tipo, t.tenencia), faltan: archivosFaltantes(t.tipo, t.tenencia, filas.map((f) => f.clase)),
       documentos: filas.map((f) => ({
         id: f.id, clase: f.clase as ClaseDocumento, descripcion: f.descripcion, origen: f.origen as 'pdf' | 'fotos', paginas: f.paginas, bytes: f.bytes as number, subidoEn: (f.activoEn as Date).toISOString(),
-        subidoPor: { id: f.creadoPor as string, nombre: personas.find((p) => p.id === f.creadoPor)?.nombre ?? '' },
+        subidoPor: { id: f.creadoPor as string, nombre: personas.find((p) => p.id === f.creadoPor)?.nombre ?? '' }, enSuCelular: f.enlaceRegistroId !== null,
       })),
       ...(await firmasDe(this.m, this.textos, quienEs(t))),
       enlaceFirma: await enlaceDe(this.m, quienEs(t)),

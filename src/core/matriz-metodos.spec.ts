@@ -3,7 +3,7 @@ import { esMetodoCaja, METODOS, METODOS_CAJA, metodosDelCorte, validarConfigMeto
 
 describe('matriz de permisos', () => {
   it('tiene todas las filas de la spec y 3 columnas cada una (sin operador, REQ-2)', () => {
-    expect(ACCIONES).toHaveLength(51);
+    expect(ACCIONES).toHaveLength(52);
     for (const a of ACCIONES) expect(MATRIZ[a]).toHaveLength(3);
     expect(ROLES).toEqual(['cajero', 'supervisor', 'administrador']);
     expect(ACCIONES.filter((a) => a.startsWith('plataforma.'))).toEqual([]);
@@ -37,6 +37,11 @@ describe('matriz de permisos', () => {
   it('045: los tres roles suben documentos y recaban firmas; los abren supervisor y administrador; los elimina el administrador', () => {
     expect(ROLES.filter((r) => puede('documento.firmar', r))).toEqual(['cajero', 'supervisor', 'administrador']);
     expect((['documento.subir', 'documento.abrir', 'documento.eliminar'] as const).map((a) => ROLES.filter((r) => puede(a, r)))).toEqual([['cajero', 'supervisor', 'administrador'], ['supervisor', 'administrador'], ['administrador']]);
+  });
+
+  it('051: los tres roles abren los documentos del pre-registro que tienen tomado; en la ficha, el cajero sigue sin abrir', () => {
+    expect(ROLES.filter((r) => puede('preRegistro.abrirDocumento', r))).toEqual(['cajero', 'supervisor', 'administrador']);
+    expect(puede('documento.abrir', 'cajero')).toBe(false);
   });
 
   it('044: los tres roles capturan datos fiscales y cobran con factura; corregirlos y atender las facturas, supervisor y administrador', () => {
