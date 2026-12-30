@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { escenarioHttp } from './arnes';
+import { escenarioHttp, esperarBloqueo } from './arnes';
 
 /**
  * Spec 053: varios días seguidos de la misma caja, contra una caja física simulada (el oráculo). Cada peso entra una sola vez al saldo, y cerrar
@@ -35,18 +35,38 @@ describe('cadena de cortes (spec 053)', () => {
   let norte: string;
   let folio = 80_000;
 
-  const ticket = (fecha: string, total: number) =>
+  const ticket = (fecha: string, total: number, metodo = 'efectivo') =>
     db.query(
       `INSERT INTO tickets (empresa_id, privada_id, folio, estado, titular_id, cajero_id, tarifa_id, metodo, subtotal_centavos, extras_centavos, base_iva_centavos, iva_centavos, total_centavos, idempotency_key, creado_en)
-       SELECT $1, $2, $3, 'vigente', $4, $5, t.id, 'efectivo', $6, 0, $6, 0, $6, gen_random_uuid()::text, ($7::timestamp AT TIME ZONE $8) FROM tarifas t WHERE t.privada_id = $2 LIMIT 1`,
-      [e.ids.empresas.innovaccess, norte, ++folio, e.ids.titulares.ana, e.ids.usuarios['caja.norte'], total, `${fecha} 09:00`, TZ],
+       SELECT $1, $2, $3, 'vigente', $4, $5, t.id, $9, $6, 0, $6, 0, $6, gen_random_uuid()::text, ($7::timestamp AT TIME ZONE $8) FROM tarifas t WHERE t.privada_id = $2 LIMIT 1`,
+      [e.ids.empresas.innovaccess, norte, ++folio, e.ids.titulares.ana, e.ids.usuarios['caja.norte'], total, `${fecha} 09:00`, TZ, metodo],
     );
-  const gasto = (fecha: string, monto: number) =>
-    db.query(
+  const gasto = (fecha: string, monto: number, con: Client = db) =>
+    con.query(
       `INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, usuario_id, idempotency_key, creado_en)
        VALUES ($1, $2, $3, $4, 'Gasto de prueba', $5, gen_random_uuid()::text, ($6::timestamp AT TIME ZONE $7))`,
       [e.ids.empresas.innovaccess, norte, ++folio, monto, e.ids.usuarios['caja.norte'], `${fecha} 10:00`, TZ],
     );
+  /** Un reembolso por suspensión y una devolución de ticket, los dos por ese método. */
+  const salidas = async (fecha: string, metodo: string, reembolso: number, devolucion: number) => {
+    const { rows: [t] } = await db.query("SELECT id FROM tickets WHERE privada_id = $1 AND metodo = $2 AND (creado_en AT TIME ZONE $3)::date = $4", [norte, metodo, TZ, fecha]);
+    const { rows: [tag] } = await db.query('SELECT id FROM tags WHERE privada_id = $1 LIMIT 1', [norte]);
+    const [empresa, caja, admin] = [e.ids.empresas.innovaccess, e.ids.usuarios['caja.norte'], e.ids.usuarios['admin.demo']];
+    const { rows: [sol] } = await db.query(
+      "INSERT INTO solicitudes (empresa_id, privada_id, tipo, estado, motivo, solicitada_por, resuelta_por, resuelta_en, tag_id) VALUES ($1, $2, 'suspension', 'aprobada', 'x', $3, $4, now(), $5) RETURNING id",
+      [empresa, norte, caja, admin, tag.id],
+    );
+    await db.query(
+      `INSERT INTO reembolsos (empresa_id, privada_id, solicitud_id, tag_id, monto_centavos, sugerido_centavos, metodo, ticket_ids, desde_mes, hasta_mes, meses, solicitado_por, autorizo_por, creado_en)
+       VALUES ($1, $2, $3, $4, $5, $5, $6, ARRAY[$7]::uuid[], '2027-01-01', '2027-01-01', 1, $8, $9, ($10::timestamp AT TIME ZONE $11))`,
+      [empresa, norte, sol.id, tag.id, reembolso, metodo, t.id, caja, admin, `${fecha} 11:00`, TZ],
+    );
+    await db.query(
+      `INSERT INTO devoluciones_ticket (empresa_id, privada_id, ticket_id, tipo, ticket_nuevo_id, monto_centavos, metodo, solicitado_por, autorizo_por, creado_en)
+       VALUES ($1, $2, $3, 'sobrante', $3, $4, $5, $6, $6, ($7::timestamp AT TIME ZONE $8))`,
+      [empresa, norte, t.id, devolucion, metodo, caja, `${fecha} 12:00`, TZ],
+    );
+  };
   const dia = async (fecha: string) => (await e.api('super.norte').get(`${V}/cierres/dia?fecha=${fecha}`)).body;
   const cerrar = (cuerpo: object) => e.api('admin.demo').post(`${V}/cierres`, cuerpo);
 
@@ -83,6 +103,9 @@ describe('cadena de cortes (spec 053)', () => {
       perdido += real;
       if (i > 0 && r() < 0.25) {
         vistos.saltados++;
+        // Lo que no es efectivo no entra a la caja: el arrastre de un día sin cerrar tampoco lo cuenta.
+        await ticket(fecha, 11_100, 'tarjeta');
+        await ticket(fecha, 22_200, 'transferencia');
         continue;
       }
 
@@ -126,7 +149,7 @@ describe('cadena de cortes (spec 053)', () => {
     const [t] = (await db.query(
       `WITH c AS (SELECT * FROM cierres_caja WHERE privada_id = $1), u AS (SELECT * FROM c ORDER BY fecha DESC LIMIT 1)
        SELECT (SELECT saldo_a_continuar_centavos FROM u)::int AS saldo,
-         (100000 + (SELECT sum(total_centavos) FROM tickets WHERE privada_id = $1 AND folio > 80000 AND (creado_en AT TIME ZONE $2)::date <= (SELECT fecha FROM u))
+         (100000 + (SELECT sum(total_centavos) FROM tickets WHERE privada_id = $1 AND folio > 80000 AND metodo = 'efectivo' AND (creado_en AT TIME ZONE $2)::date <= (SELECT fecha FROM u))
           - (SELECT sum(monto_centavos) FROM gastos WHERE privada_id = $1 AND (creado_en AT TIME ZONE $2)::date <= (SELECT fecha FROM u))
           + (SELECT sum(ajuste_saldo_centavos - retiro_banco_centavos + CASE WHEN contado_desglose IS NULL THEN 0 ELSE diferencia_centavos END) FROM c))::int AS cuenta`,
       [norte, TZ],
@@ -155,6 +178,60 @@ describe('cadena de cortes (spec 053)', () => {
     const posterior = async (f: string) => (await dia(f)).efectivoPosteriorCentavos;
     expect([await posterior('2026-11-22'), await posterior('2026-11-23'), await posterior('2026-12-05'), await posterior('2026-11-18'), await posterior('2026-11-20')]).toEqual([-1_000, 1_000, 0, null, null]);
     expect((await e.api('caja.norte').get(`${V}/cierres/dia`)).body.efectivoPosteriorCentavos).toBeNull();
+  });
+
+  it('un día saltado con tarjeta y transferencia solo arrastra su efectivo, y tampoco cuentan como efectivo posterior', async () => {
+    await cerrar({ fecha: '2026-11-19', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 });
+    await ticket('2026-11-20', 30_000);
+    await ticket('2026-11-20', 11_100, 'tarjeta');
+    await ticket('2026-11-20', 22_200, 'transferencia');
+    // Igual con lo que sale: solo restan el reembolso y la devolución en efectivo.
+    await salidas('2026-11-20', 'efectivo', 1_000, 500);
+    await salidas('2026-11-20', 'transferencia', 7_700, 8_800);
+    const d21 = await dia('2026-11-21');
+    expect([d21.saldoInicial.centavos, d21.saldoInicial.diasSinCerrar]).toMatchObject([128_500, [{ fecha: '2026-11-20', efectivoCentavos: 30_000, reembolsosCentavos: 1_500, netoCentavos: 28_500 }]]);
+    expect((await dia('2026-11-19')).cierre.saldoAContinuarCentavos).toBe(100_000);
+    await db.query('DELETE FROM cierres_caja');
+    expect((await dia('2026-11-19')).efectivoPosteriorCentavos).toBe(28_500);
+  });
+
+  /**
+   * Con el candado del cierre tomado en COMPARTIDO por otra transacción (como el alta de un gasto), lanza `peticion`, espera a que se detenga,
+   * corre `mientras` y confirma. Sin candado, o si la petición lo tomara compartido, no se detendría.
+   */
+  const mientrasEspera = async <T>(peticion: () => PromiseLike<T>, mientras: (tx: Client) => Promise<unknown>): Promise<T> => {
+    const tx = new Client({ connectionString: e.base.urlAdmin });
+    await tx.connect();
+    try {
+      await tx.query('BEGIN');
+      await tx.query("SELECT pg_advisory_xact_lock_shared(hashtext('cierre:' || $1::text))", [norte]);
+      const pendiente = Promise.resolve(peticion());
+      await esperarBloqueo(db);
+      await mientras(tx);
+      await tx.query('COMMIT');
+      return await pendiente;
+    } finally {
+      await tx.end();
+    }
+  };
+
+  it('D-7: cerrar espera al gasto en curso y ya lo ve: 409 CIFRAS_CAMBIARON, sin cierre', async () => {
+    const cuerpo = { fecha: '2026-11-10', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 };
+    const r = await mientrasEspera(() => cerrar(cuerpo), (tx) => gasto('2026-11-10', 5_000, tx));
+    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'CIFRAS_CAMBIARON', { esperadoCentavos: 95_000, declaradoCentavos: 100_000 }]);
+    expect((await db.query('SELECT count(*)::int AS n FROM cierres_caja')).rows[0].n).toBe(0);
+  });
+
+  it.each(['admin.demo', 'super.norte'])('D-7: ajustar (%s) espera al cierre en curso y ya lo ve: 409 NO_ES_ULTIMO_CIERRE, sin ajuste', async (usuario) => {
+    const c = await cerrar({ fecha: '2026-11-10', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 });
+    const r = await mientrasEspera(
+      () => e.api(usuario).post(`${V}/cierres/${c.body.cierre.id}/ajuste`, { ajusteCentavos: 5_000, ajusteDesglose: enPiezas(5_000), motivo: 'Prueba' }),
+      // El cierre del 11, copia del 10.
+      (tx) => tx.query(`INSERT INTO cierres_caja SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(), 'fecha', '2026-11-11'))).* FROM cierres_caja c WHERE id = $1`, [c.body.cierre.id]),
+    );
+    expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'NO_ES_ULTIMO_CIERRE', { ultimoCierreFecha: '2026-11-11' }]);
+    const filas = await db.query("SELECT (SELECT sum(ajuste_saldo_centavos)::int FROM cierres_caja) AS ajuste, (SELECT count(*)::int FROM solicitudes WHERE tipo = 'cierre_ajuste') AS solicitudes");
+    expect(filas.rows[0]).toEqual({ ajuste: 0, solicitudes: 0 });
   });
 
   it('N2: con desglose, un gasto cancelado después del cierre no sugiere otro saldo; sin desglose, como siempre', async () => {
