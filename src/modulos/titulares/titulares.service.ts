@@ -21,6 +21,7 @@ import { Bitacora, DatosFiscales, Importacion, Marbete, Solicitud, Tag, Ticket, 
 import { autorBitacora, BitacoraService } from '../bitacora/bitacora.service';
 import { AltasEnEsperaService } from '../altas-en-espera/altas-en-espera.service';
 import { TarifasService } from '../catalogos/catalogos.service';
+import { admiteFiscalesEnBaja, corregirFiscales, exigirVisto, versionVigente } from './fiscales';
 import { espejarCasa, modalidadBloqueada, modalidadCobro, vistaCasa } from '../unidades/casa';
 import { bloquearNumeros, entregarNumero, situacionDe } from '../../db/inventario';
 import { cuentaDelPortal, restablecerCuenta } from '../../db/acceso-residente';
@@ -28,7 +29,7 @@ import { guardarAviso, leerAviso, vistaAviso } from './avisos-whatsapp';
 import { accesoPadresSuspendido, altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from './estado-tags';
 import { bloquearSuspensionTag, casaParaEspejo } from './suspension';
 import type {
-  AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, DatosFiscalesDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
+  AvisosWhatsappVistaDto, BajaDto, CambiarEstadoTagDto, ReanudarDto, CompletarTitularDto, CompletarVehiculoDto, ConvertirTipoDto, CrearTagDto, CrearTitularDto, DatosFiscalesDto, GuardarDatosFiscalesDto, CrearVehiculoDto, EditarTagDto, EditarTitularDto, EditarVehiculoDto,
   HistorialTagDto, NotaTitularDto, PortalVistaDto, TagNuevoDto, TagVistaDto, TitularFichaDto, TitularSinTelefonoDto, TipoTitularDto, VehiculoNuevoDto,
 } from './titulares.dto';
 
@@ -201,14 +202,19 @@ export class TitularesService {
     return f && { id: f.id, rfc: f.rfc, razonSocial: f.razonSocial, regimenFiscal: f.regimen, codigoPostal: f.cp, usoCfdi: f.usoCfdi, correo: f.correo };
   }
 
-  /** Spec 044: agrega el juego de datos del titular, o corrige el que tiene. Con el titular bloqueado: un cobro con factura congela uno u otro, completo. */
-  async guardarFiscales(id: string, d: DatosFiscalesDto): Promise<TitularFichaDto> {
+  /** Spec 044: agrega el juego de datos del titular, o corrige el que tiene. Con el titular bloqueado: un cobro con factura, o quien la marca hecha, usa una versión u otra, completa. */
+  async guardarFiscales(id: string, d: GuardarDatosFiscalesDto): Promise<TitularFichaDto> {
     const t = await this.m.createQueryBuilder(Titular, 't').setLock('pessimistic_write').where('t.id = :id AND t.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!t) throw NO_ENCONTRADO();
-    if (t.estado === 'baja') throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus datos de facturación.');
+    if (t.estado === 'baja' && !(await admiteFiscalesEnBaja(this.m, id))) throw new ErrorApi(409, 'TITULAR_EN_BAJA', 'El titular está dado de baja: no se pueden cambiar sus datos de facturación.');
     const { datos, campos } = this.fiscales(t.tipo, d);
     this.lanzar(campos);
-    await this.escribirFiscales(id, datos as DatosFiscalesCompletos);
+    const vigente = await versionVigente(this.m, id);
+    if (vigente) await corregirFiscales(this.m, this.bitacora, this.contexto.sesion(), vigente, datos as DatosFiscalesCompletos, d.visto);
+    else {
+      exigirVisto(null, datos as DatosFiscalesCompletos, d.visto);
+      await this.escribirFiscales(id, datos as DatosFiscalesCompletos);
+    }
     return this.ficha(id);
   }
 
