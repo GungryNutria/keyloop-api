@@ -168,13 +168,13 @@ describe('corte por denominación (spec 053: AC-1 a AC-6)', () => {
     expect((await dia('2026-11-05')).cierre).toMatchObject({ saldoAContinuarCentavos: 155_000, ajusteDesglose: piezas, saldoDesglose: [p(500, 2), p(50, 11)] });
 
     // El mismo total en otras piezas sí es un cambio; repetirlo no; y dejarlo en 0 limpia el desglose.
-    expect((await ajustar('admin.demo', id, { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)] })).body.cierre.saldoDesglose).toEqual([p(500, 3), p(50, 1)]);
-    expect((await ajustar('admin.demo', id, { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)] })).body.codigo).toBe('AJUSTE_SIN_CAMBIO');
-    const cero = await ajustar('admin.demo', id, { ajusteCentavos: 0, ajusteDesglose: [] });
+    expect((await ajustar('admin.demo', id, { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)], versionVista: 2 })).body.cierre.saldoDesglose).toEqual([p(500, 3), p(50, 1)]);
+    expect((await ajustar('admin.demo', id, { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)], versionVista: 3 })).body.codigo).toBe('AJUSTE_SIN_CAMBIO');
+    const cero = await ajustar('admin.demo', id, { ajusteCentavos: 0, ajusteDesglose: [], versionVista: 3 });
     expect([cero.status, cero.body.cierre.saldoAContinuarCentavos, cero.body.cierre.ajusteDesglose]).toEqual([201, 150_000, null]);
     // Un supervisor también puede pedir que vuelva a 0 (la solicitud guarda `{}` y al autorizarla no se pide el desglose otra vez).
-    await ajustar('admin.demo', id, { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)] });
-    const aCero = await ajustar('super.norte', id, { ajusteCentavos: 0, ajusteDesglose: [] });
+    await ajustar('admin.demo', id, { ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)], versionVista: 4 });
+    const aCero = await ajustar('super.norte', id, { ajusteCentavos: 0, ajusteDesglose: [], versionVista: 5 });
     expect((await e.api('admin.demo').post(`${V}/solicitudes/${aCero.body.ajustePendiente.solicitudId}/aprobar`, {})).status).toBe(200);
     expect((await dia('2026-11-06')).saldoInicial.centavos).toBe(150_000);
   });

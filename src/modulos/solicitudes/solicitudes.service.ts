@@ -17,7 +17,7 @@ import { PagosDb } from '../../db/pagos';
 import { varianteDevolucion } from '../../core/pago-en-linea';
 import { CierreCaja, DevolucionTicket, Gasto, Privada, Reembolso, Solicitud, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { aplicarAjusteAprobado } from '../cierres/ajuste';
+import { aplicarAjusteAprobado, movimientoDto } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
 import { exigirEfectivoEnCaja } from '../cierres/efectivo';
 import { candadoCierreCompartido, candadoCierreExclusivo, candadoSalidaEfectivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
@@ -376,7 +376,7 @@ export class SolicitudesService {
     // Spec 011 (API-4): el cierre de un `cierre_ajuste`; `ajusteCentavos` es el ajuste acumulado que quedaría, no un incremento.
     const cierreAjuste = (f: Solicitud): SolicitudDto['cierreAjuste'] => {
       const c = cierres.find((x) => x.id === f.cierreId);
-      return c ? { cierreId: c.id, cierreFecha: c.fecha, saldoCalculadoCentavos: c.saldoCalculadoCentavos, correccionCentavos: c.correccionCentavos, ajusteCentavos: f.montoCentavos as number, ...(f.ajusteDesglose ? { ajusteDesglose: filasDesglose(f.ajusteDesglose) } : {}) } : null;
+      return c ? { cierreId: c.id, cierreFecha: c.fecha, saldoCalculadoCentavos: c.saldoCalculadoCentavos, correccionCentavos: c.correccionCentavos, ajusteCentavos: f.montoCentavos as number, ...(f.ajusteDesglose ? { ajusteDesglose: filasDesglose(f.ajusteDesglose) } : {}), ...movimientoDto(f) } : null;
     };
     // Spec 019: el TAG o la casa de una `suspension`, su sugerido (solo pendientes, calculado ahora) y su reembolso (aprobadas).
     const suspensiones = filas.filter((f) => f.tipo === 'suspension');

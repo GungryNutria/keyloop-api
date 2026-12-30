@@ -34,7 +34,7 @@ export class CierresController {
    * Ajuste de saldo del último cierre: el administrador lo aplica directo; el supervisor crea una solicitud `cierre_ajuste` que autoriza
    * un administrador. 422 `MOTIVO_REQUERIDO`, `AJUSTE_SIN_CAMBIO` o, por denominación (spec 053), `DESGLOSE_INVALIDO`, `DESGLOSE_NO_COINCIDE`,
    * `DESGLOSE_REQUERIDO`, `DESGLOSE_NO_APLICA` o `AJUSTE_MAYOR_QUE_SALDO`; 422 `EFECTIVO_INSUFICIENTE` si baja el saldo a menos de lo que ya salió después (spec 057);
-   * 409 `NO_ES_ULTIMO_CIERRE`, `SOLICITUD_PENDIENTE` o, si tiene correcciones, `CIFRAS_CAMBIARON`.
+   * 409 `NO_ES_ULTIMO_CIERRE`, `SOLICITUD_PENDIENTE` o, si el cierre ya no está en `versionVista` (sin ella, 1), `CIFRAS_CAMBIARON`.
    */
   @Post(':id/ajuste')
   @Permiso('cierre.modificar')

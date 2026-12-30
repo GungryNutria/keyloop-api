@@ -1,4 +1,4 @@
-import { DENOMINACIONES, mismoDesglose, piezasDe, saldoDesglose, sumaDesglose, type Desglose } from './denominaciones';
+import { DENOMINACIONES, mismoDesglose, piezasDe, restarDesgloses, saldoDesglose, sumaDesglose, type Desglose } from './denominaciones';
 import type { Centavos } from './dinero';
 import { ErrorNegocio } from './errores';
 import { esFecha, sumarDias, type Fecha } from './meses';
@@ -207,6 +207,14 @@ function desgloseAjustado(actual: DesgloseCierre | undefined, ajusteSaldo: Centa
 /** ¿El ajuste nuevo deja el cierre igual? Con desglose también cuentan las piezas: el mismo total en otros billetes sí es un cambio. */
 export function mismoAjuste(antes: CifrasCierre, despues: CifrasCierre): boolean {
   return antes.ajusteSaldo === despues.ajusteSaldo && mismoDesglose(antes.desglose?.ajuste ?? {}, despues.desglose?.ajuste ?? {});
+}
+
+/** SCRUM-91: lo que metió (+) o quitó (−) un ajuste: el acumulado nuevo menos el que había. Las piezas, solo en un cierre con desglose. */
+export function movimientoDelAjuste(antes: CifrasCierre, despues: CifrasCierre): { movimientoCentavos: Centavos; movimientoDesglose: Desglose | null } {
+  return {
+    movimientoCentavos: despues.ajusteSaldo - antes.ajusteSaldo,
+    movimientoDesglose: despues.desglose ? restarDesgloses(despues.desglose.ajuste ?? {}, antes.desglose?.ajuste ?? {}) : null,
+  };
 }
 
 /** D-3: el día a cerrar no es futuro, no está cerrado y va después del último cierre; sin cierres, no es anterior al día en que se configuró la caja (SCRUM-82). */

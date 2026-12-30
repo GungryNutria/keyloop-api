@@ -4,7 +4,7 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import {
-  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, mismoAjuste, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre,
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, mismoAjuste, movimientoDelAjuste, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre,
   type CifrasCierre, type ResumenCierre, type SaldoInicial,
 } from '../../core/cierre';
 import { desgloseDe, filasDesglose, mismoDesglose, type Desglose } from '../../core/denominaciones';
@@ -16,7 +16,7 @@ import { CajaInicial, CierreCaja, CierreCorreccion, Privada, Solicitud, Usuario 
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreCompartido, candadoCierreExclusivo } from '../gastos/cierre-del-dia';
 import { registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
-import { aplicarAjuste, cifrasDe, exigirEfectivoDelAjuste } from './ajuste';
+import { aplicarAjuste, cifrasDe, exigirEfectivoDelAjuste, movimientoDto } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto, CorreccionDto, GuardarCorreccionDto, VistaCorreccionDto } from './cierres.dto';
 import { calcularCorreccion, cierreAnterior, correccionesDe, corregibleDe, guardarCorreccion, originalDe, saldoDe, saldoInicialCorregidoDe, siguienteCierre, vistaCorreccion } from './correccion';
 import { CAJA_SIN_CONFIGURAR, cajaInicialDe, exigirCierreSinNegativo } from './efectivo';
@@ -289,13 +289,14 @@ export class CierresService {
     await candadoCierreExclusivo(this.m, this.privadaId);
     const cierre = await this.m.findOneBy(CierreCaja, { id, privadaId: this.privadaId });
     if (!cierre) throw NO_ENCONTRADO();
-    // Spec 057: una pestaña de antes de las correcciones calcularía otro total (el ajuste no cuenta la corrección).
-    if (d.versionVista !== cierre.version && (await this.corregido(cierre))) throw CIFRAS_CAMBIARON();
+    // SCRUM-91: el ajuste es acumulado; calculado sobre un corte que ya cambió, borraría lo que guardó otra persona. Sin versión, vio el corte recién cerrado.
+    if ((d.versionVista ?? 1) !== cierre.version) throw CIFRAS_CAMBIARON();
     // Valida motivo y monto antes de las reglas de estado: un ajuste sin motivo es 422 aunque haya otro pendiente.
     const antes = cifrasDe(cierre);
     const { cifras, motivo } = ajustarSaldo(antes, d.ajusteCentavos, d.motivo, d.ajusteDesglose ? desgloseDe('ajusteDesglose', d.ajusteDesglose, true) : null);
     // Un ajuste en 0 de un cierre con desglose se guarda en la solicitud como `{}`: al autorizarlo se vuelve a exigir el desglose.
     const ajusteDesglose: Desglose | null = cifras.desglose ? cifras.desglose.ajuste ?? {} : null;
+    const movimiento = movimientoDelAjuste(antes, cifras);
     const ultimo = await this.ultimoCierre();
     if (ultimo?.id !== cierre.id) {
       throw new ErrorApi(409, 'NO_ES_ULTIMO_CIERRE', 'Solo se ajusta el último cierre.', { detalles: { ultimoCierreFecha: ultimo?.fecha ?? null } });
@@ -312,7 +313,7 @@ export class CierresService {
       // el candado exclusivo `cierre:` y sin pendiente (arriba): no hay nada que esperar ni que choque con el único parcial de pendientes.
       const solicitudId = (await this.m.insert(Solicitud, {
         empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'cierre_ajuste', ...resueltaAlNacer(s.usuarioId), cierreId: cierre.id,
-        montoCentavos: d.ajusteCentavos, ajusteDesglose, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
+        montoCentavos: d.ajusteCentavos, ajusteDesglose, ...movimiento, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
       })).identifiers[0].id as string;
       await this.bitacora.registrar({
         entidad: 'solicitud', entidadId: solicitudId, privadaId: this.privadaId, accion: 'solicitar_ajuste_cierre',
@@ -326,7 +327,7 @@ export class CierresService {
         // Sin `registro_dinero_por`: nadie "cobró" el ajuste; lo autoriza siempre un administrador (D-T5) distinto de quien lo pidió.
         solicitudId = (await this.m.insert(Solicitud, {
           empresaId: s.empresaId as string, privadaId: this.privadaId, tipo: 'cierre_ajuste', estado: 'pendiente', cierreId: cierre.id,
-          montoCentavos: d.ajusteCentavos, ajusteDesglose, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
+          montoCentavos: d.ajusteCentavos, ajusteDesglose, ...movimiento, motivo, solicitadaPor: s.usuarioId, registroDineroPor: null, creadoPor: s.usuarioId,
         })).identifiers[0].id as string;
       } catch (e) {
         if (esDuplicado(e)) throw new ErrorApi(409, 'SOLICITUD_PENDIENTE', 'Este cierre ya tiene un ajuste de saldo pendiente de autorizar.');
@@ -343,10 +344,6 @@ export class CierresService {
   }
 
   // --- corregir (spec 057) ---
-
-  private corregido(c: CierreCaja): Promise<boolean> {
-    return this.m.existsBy(CierreCorreccion, { privadaId: this.privadaId, cierreId: c.id });
-  }
 
   /** El corte que se corrige y el que recibe el cambio. */
   private async paraCorregir(id: string): Promise<{ cierre: CierreCaja; siguiente: CierreCaja | null }> {
@@ -395,7 +392,7 @@ export class CierresService {
   // --- armado ---
 
   private pendienteDto(sol: Solicitud, cierre: CierreCaja): AjustePendienteDto {
-    return { solicitudId: sol.id, cierreId: cierre.id, cierreFecha: cierre.fecha, ajusteCentavos: sol.montoCentavos as number, ...(sol.ajusteDesglose ? { ajusteDesglose: filasDesglose(sol.ajusteDesglose) } : {}) };
+    return { solicitudId: sol.id, cierreId: cierre.id, cierreFecha: cierre.fecha, ajusteCentavos: sol.montoCentavos as number, ...(sol.ajusteDesglose ? { ajusteDesglose: filasDesglose(sol.ajusteDesglose) } : {}), ...movimientoDto(sol) };
   }
 
   private async cierreDto(c: CierreCaja): Promise<CierreDto> {
@@ -405,12 +402,14 @@ export class CierresService {
     const cifras: CifrasCierre = cifrasDe(c);
     const correcciones = await correccionesDe(this.m, c);
     const saldo = saldoDe(cifras);
+    // Todo ajuste deja su solicitud (spec 035): la última aprobada es la del ajuste vigente. Uno de antes no la tiene, o no trae su movimiento.
+    const aplicada = c.motivoAjuste ? await this.m.findOne(Solicitud, { where: { privadaId: this.privadaId, cierreId: c.id, tipo: 'cierre_ajuste', estado: 'aprobada' }, order: { resueltaEn: 'DESC' } }) : null;
     return {
       id: c.id, fecha: c.fecha, contadoCentavos: cifras.contado, diferenciaCentavos: cifras.diferencia, retiroBancoCentavos: cifras.retiroBanco,
       saldoCalculadoCentavos: cifras.saldoCalculado, ajusteSaldoCentavos: cifras.ajusteSaldo, saldoAContinuarCentavos: cifras.saldoAContinuar,
       observaciones: c.observaciones, cerradoPor: persona(c.cerradoPor), cerradoEn: c.cerradoEn.toISOString(),
       ajuste: c.motivoAjuste
-        ? { motivo: c.motivoAjuste, solicitadoPor: persona(c.ajusteSolicitadoPor as string), autorizoPor: persona(c.ajusteAutorizoPor as string), en: (c.ajustadoEn as Date).toISOString() }
+        ? { motivo: c.motivoAjuste, solicitadoPor: persona(c.ajusteSolicitadoPor as string), autorizoPor: persona(c.ajusteAutorizoPor as string), en: (c.ajustadoEn as Date).toISOString(), ...movimientoDto(aplicada) }
         : null,
       contadoDesglose: cifras.desglose ? filasDesglose(cifras.desglose.contado) : null,
       retiroDesglose: cifras.desglose?.retiro ? filasDesglose(cifras.desglose.retiro) : null,

@@ -108,6 +108,31 @@ describe('corregir cortes a la vez que otra cosa (spec 057, E1)', () => {
     expect(que(await x.enFila([() => aprueba(s2), () => x.guarda(uno, c)]))).toEqual([200, '409 CIFRAS_CAMBIARON']);
     expect((await x.dia(D1)).cierre).toMatchObject({ saldoAContinuarCentavos: 410_000, corregido: false });
   });
+
+  // SCRUM-91: había $2,000; una persona metió $500 y otra $200, las dos sobre el corte recién cerrado. El segundo ajuste borraba al primero.
+  it.each([['con la versión que vieron', { versionVista: 1 }], ['sin versión', {}]])('dos ajustes a la vez, %s: uno guarda, el otro ve 409 y no borra nada', async (_, y) => {
+    const uno = await x.cierra(D1, 200_000, 0, 200_000);
+    const solicitudes = async () => (await x.db.query("SELECT monto_centavos::int AS monto, estado FROM solicitudes WHERE tipo = 'cierre_ajuste' ORDER BY creado_en")).rows;
+    expect(que(await x.enFila([() => x.ajusta(uno, 50_000, 'admin.demo', y), () => x.ajusta(uno, 20_000, 'admin.demo', y)]))).toEqual([201, '409 CIFRAS_CAMBIARON']);
+    // Al supervisor que vio lo mismo, igual: no queda una solicitud que lo borre al autorizarla.
+    expect(que([await x.ajusta(uno, 20_000, 'super.norte', y)])).toEqual(['409 CIFRAS_CAMBIARON']);
+    expect((await x.dia(D1)).cierre).toMatchObject({ version: 2, ajusteSaldoCentavos: 50_000, saldoAContinuarCentavos: 250_000 });
+    expect(await solicitudes()).toEqual([{ monto: 50_000, estado: 'aprobada' }]);
+
+    // Con las cifras nuevas entran los dos; el supervisor lo pide y el administrador lo autoriza.
+    const pide = await x.ajusta(uno, 70_000, 'super.norte', { versionVista: 2 });
+    expect(pide.status).toBe(201);
+    expect((await x.e.api('admin.demo').post(`${V}/solicitudes/${pide.body.ajustePendiente.solicitudId}/aprobar`, {})).status).toBe(200);
+    expect((await x.dia(D1)).cierre).toMatchObject({ version: 3, ajusteSaldoCentavos: 70_000, saldoAContinuarCentavos: 270_000 });
+  });
+
+  it('ajustar sin versión: pasa con el corte recién cerrado; si ya se movió, 409 y nada cambia', async () => {
+    const uno = await x.cierra(D1, 200_000, 0, 200_000);
+    expect(que([await x.ajusta(uno, 50_000)])).toEqual([201]);
+    const antes = await x.foto();
+    expect(que([await x.ajusta(uno, 20_000), await x.ajusta(uno, 20_000, 'super.norte')])).toEqual(['409 CIFRAS_CAMBIARON', '409 CIFRAS_CAMBIARON']);
+    expect(await x.foto()).toEqual(antes);
+  });
 });
 
 describe('dinero que entra o sale mientras se corrige o se cierra (spec 057, E1)', () => {

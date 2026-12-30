@@ -201,7 +201,7 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
 
     // D-6: con el ajuste pendiente no se cierra el día siguiente.
     const d6 = (await dia('super.norte', '2026-11-06')).body;
-    expect(d6.ajustePendiente).toEqual({ solicitudId: sol[0].id, cierreId: c5, cierreFecha: '2026-11-05', ajusteCentavos: 1_500 });
+    expect(d6.ajustePendiente).toEqual({ solicitudId: sol[0].id, cierreId: c5, cierreFecha: '2026-11-05', ajusteCentavos: 1_500, movimientoCentavos: 1_500, movimientoDesglose: null });
     const bloqueado = await cerrar('super.norte', { fecha: '2026-11-06', esperadoCentavos: d6.esperadoCentavos, contadoCentavos: d6.esperadoCentavos, retiroBancoCentavos: 0 });
     expect([bloqueado.status, bloqueado.body.codigo]).toEqual([409, 'AJUSTE_PENDIENTE']);
 
@@ -222,9 +222,9 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     expect((await dia('super.norte', '2026-11-06')).body).toMatchObject({ ajustePendiente: null, saldoInicial: { centavos: 29_300, desdeCierre: '2026-11-05' } });
 
     // El administrador ajusta directo; volver a 0 es un cambio válido; repetir el mismo ajuste no.
-    const directo = await ajustar('admin.demo', c5, { ajusteCentavos: 0, motivo: ' Se revisó: no hacía falta ' });
+    const directo = await ajustar('admin.demo', c5, { ajusteCentavos: 0, motivo: ' Se revisó: no hacía falta ', versionVista: 2 });
     expect([directo.status, directo.body.cierre.saldoAContinuarCentavos, directo.body.cierre.ajuste.motivo, directo.body.ajustePendiente]).toEqual([201, 27_800, 'Se revisó: no hacía falta', null]);
-    expect((await ajustar('admin.demo', c5, { ajusteCentavos: 0, motivo: 'otra vez' })).body.codigo).toBe('AJUSTE_SIN_CAMBIO');
+    expect((await ajustar('admin.demo', c5, { ajusteCentavos: 0, motivo: 'otra vez', versionVista: 3 })).body.codigo).toBe('AJUSTE_SIN_CAMBIO');
     expect((await db.query("SELECT accion FROM bitacora WHERE entidad = 'cierre' AND entidad_id = $1 ORDER BY en, id", [c5])).rows.map((x) => x.accion)).toEqual(['cerrar', 'ajustar_saldo', 'ajustar_saldo']);
   });
 
