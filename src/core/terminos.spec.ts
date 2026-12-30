@@ -15,16 +15,11 @@ describe('términos y condiciones vigentes (spec 025, T-5)', () => {
     expect(TERMINOS_VIGENTES.sha256).toMatch(SHA256_HEX);
   });
 
-  it('mientras sea borrador, es la versión provisional 2026-12-21 con el hash del archivo provisional («PROVISIONAL» + LF)', () => {
-    if (!TERMINOS_VIGENTES.borrador) return;
-    expect(TERMINOS_VIGENTES.version).toBe('2026-12-21');
-    expect(TERMINOS_VIGENTES.sha256).toBe(createHash('sha256').update('PROVISIONAL\n').digest('hex'));
-  });
-
-  it('guarda (review #104 B2): el texto definitivo es una versión nueva, nunca otro hash para la provisional', () => {
+  it('guarda (review #104 B2): el texto vigente es definitivo y es una versión nueva, nunca otro hash para la provisional', () => {
     expect(VERSION_TERMINOS_PROVISIONAL).toBe('2026-12-21');
-    if (TERMINOS_VIGENTES.borrador) return;
+    expect(TERMINOS_VIGENTES.borrador).toBe(false);
     expect(TERMINOS_VIGENTES.version).not.toBe(VERSION_TERMINOS_PROVISIONAL);
+    expect(TERMINOS_VIGENTES.sha256).not.toBe(createHash('sha256').update('PROVISIONAL\n').digest('hex'));
   });
 
   it('solo la misma versión con el mismo hash es la vigente', () => {

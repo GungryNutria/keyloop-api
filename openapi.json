@@ -16651,12 +16651,16 @@
           "enLinea": {
             "type": "number"
           },
+          "sinPromo": {
+            "type": "number"
+          },
           "total": {
             "type": "number"
           }
         },
         "required": [
           "enLinea",
+          "sinPromo",
           "total"
         ]
       },
@@ -16668,6 +16672,17 @@
             "items": {
               "type": "number",
               "nullable": true
+            }
+          },
+          "metodosMesRegalo": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "efectivo",
+                "tarjeta",
+                "transferencia"
+              ]
             }
           },
           "pGrupoDecimas": {
@@ -16686,7 +16701,13 @@
             "type": "string",
             "nullable": true
           },
+          "anualidadMesesCobrados": {
+            "type": "number"
+          },
           "pAnualEnLineaDecimas": {
+            "type": "number"
+          },
+          "pAnualSinPromoDecimas": {
             "type": "number"
           },
           "anualidades": {
@@ -16695,12 +16716,15 @@
         },
         "required": [
           "wapeDecimas",
+          "metodosMesRegalo",
           "pGrupoDecimas",
           "origenes",
           "avanceDecimas",
           "exposicionDecimas",
           "arranque",
+          "anualidadMesesCobrados",
           "pAnualEnLineaDecimas",
+          "pAnualSinPromoDecimas",
           "anualidades"
         ]
       },

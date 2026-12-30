@@ -8,7 +8,6 @@ import type { ModalidadCobro } from '../../core/casa';
 import { nivel } from '../../core/matriz';
 import { compararMeses, diferenciaMeses, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, sumarMeses } from '../../core/meses';
 import { type Tarifa as TarifaVigente, tarifaVigente } from '../../core/precios';
-import { mesesCobradosAnualidad } from '../../core/promos';
 import {
   celdasMatriz, clasificarCohorte, columnasMatriz, etiquetaConfianza, type MontosPorMetodo, proyectar, type ResultadoProyeccion, servicioNeto, totalDePrivadas,
 } from '../../core/proyeccion';
@@ -31,17 +30,16 @@ import type {
 /** Rango máximo del histórico: acota la lectura de tickets para lo cobrado real. */
 const MAX_MESES_HISTORIAL = 36;
 /**
- * Spec 025 (T-4): periodos (M − 11 a M) de los que sale pAnualEnLinea. Un año completo ve una vez a cada quien paga anualidad, sin el
+ * Spec 025 (T-4): periodos (M − 11 a M) de los que sale con qué método se pagan las anualidades (pAnualSinPromo, SCRUM-62). Un año completo ve una vez a cada quien paga anualidad, sin el
  * sesgo de la temporada (las anualidades se juntan en diciembre y enero); más atrás diluiría el pago en línea, que empezó en la 025.
  */
-const PERIODOS_ANUAL_EN_LINEA = 12;
+const PERIODOS_ANUALIDADES = 12;
 
 interface Corrida {
   privada: Privada;
   fecha: Fecha;
   mes: Mes;
   tarifaMensual: number;
-  anualidadMesesCobrados: number;
   mezcla: { ytd: MontosPorMetodo; anioAnterior: MontosPorMetodo };
   resultado: ResultadoProyeccion;
   matriz: MatrizProyeccionDto | null;
@@ -92,7 +90,7 @@ export class ProyeccionesService {
     const filas = corridas.map((c) =>
       filasDeCorrida({
         fecha: c.fecha, mes: c.mes, diaInicioPeriodo: c.privada.diaInicioPeriodo, zonaHoraria: c.privada.zonaHoraria, modalidad: c.privada.modalidadCobro as ModalidadCobro,
-        tarifaMensual: c.tarifaMensual, anualidadMesesCobrados: c.anualidadMesesCobrados, mezcla: c.mezcla, resultado: c.resultado,
+        tarifaMensual: c.tarifaMensual, mezcla: c.mezcla, resultado: c.resultado,
       }),
     );
     await this.m.insert(
@@ -124,19 +122,17 @@ export class ProyeccionesService {
     const historial = modalidad === 'por_unidad' ? await seriePorCasa(this.m, p.id) : await pagosPorPeriodo(this.m, p.id);
     const tickets = await ticketsIngreso(this.m, p.id, tz, inicio, fin);
     const mezcla = await mezclaMetodos(this.m, p.id, tz, fecha);
-    // Spec 024 (Q5): en caja la anualidad vale 11 o 12 según la promo a la fecha de la corrida; la parte que se paga en línea cobra 12
-    // (spec 025, modelo 3). Por casa no hay anualidad: p queda en 0. La promo puede no aceptar todos los métodos de caja (por omisión
-    // la tarjeta no): la proyección toma el efectivo como el método de caja (aproximación; no separa la parte que se paga con tarjeta).
-    const anualidadMesesCobrados = mesesCobradosAnualidad('efectivo', await metodosMesRegalo(this.m, p.id, fecha));
+    // SCRUM-62 (modelo 4): la anualidad vale 11 meses en la parte que se paga con un método que acepta el mes de regalo a la fecha de la
+    // corrida y 12 en el resto, según con qué se pagaron las de los últimos 12 periodos. Por casa no hay anualidad.
     const anualidades = modalidad === 'por_tag'
-      ? await anualidadesPorMetodo(this.m, p.id, tz, inicioPeriodo(sumarMeses(mes, 1 - PERIODOS_ANUAL_EN_LINEA), dia), fin)
-      : { enLinea: 0, total: 0 };
+      ? await anualidadesPorMetodo(this.m, p.id, tz, inicioPeriodo(sumarMeses(mes, 1 - PERIODOS_ANUALIDADES), dia), fin)
+      : {};
     const resultado = proyectar({
       fechaCorrida: fecha,
       diaInicio: dia,
       modalidad,
       tarifaMensual,
-      anualidadMesesCobrados,
+      metodosMesRegalo: await metodosMesRegalo(this.m, p.id, fecha),
       anualidades,
       filas,
       historial,
@@ -157,7 +153,7 @@ export class ProyeccionesService {
         filas: cohorte.map(({ f, grupo }, i) => ({ clave: f.clave, unidad: f.unidad, grupo, pagadoInicio: f.pagadoInicio as Mes, meses: celdas[i] })),
       };
     }
-    return { privada: p, fecha, mes, tarifaMensual, anualidadMesesCobrados, mezcla, resultado, matriz };
+    return { privada: p, fecha, mes, tarifaMensual, mezcla, resultado, matriz };
   }
 
   private aDto(c: Corrida): ProyeccionPrivadaDto {

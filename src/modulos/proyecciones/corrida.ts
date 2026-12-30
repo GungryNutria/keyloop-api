@@ -12,7 +12,6 @@ export interface DatosCorrida {
   zonaHoraria: string;
   modalidad: ModalidadCobro;
   tarifaMensual: number;
-  anualidadMesesCobrados: number;
   mezcla: { ytd: MontosPorMetodo; anioAnterior: MontosPorMetodo };
   resultado: ResultadoProyeccion;
 }
@@ -39,7 +38,7 @@ export function filasDeCorrida(c: DatosCorrida) {
     mezcla: { ...r.mezcla, ...c.mezcla },
     parametros: {
       version: VERSION_PARAMETROS, modelo: r.version, mes: c.mes, diaInicioPeriodo: c.diaInicioPeriodo, zonaHoraria: c.zonaHoraria,
-      modalidad: c.modalidad, tarifaMensualCentavos: c.tarifaMensual, anualidadMesesCobrados: c.anualidadMesesCobrados,
+      modalidad: c.modalidad, tarifaMensualCentavos: c.tarifaMensual,
       errorDecimas: x.errorDecimas, ...r.parametros,
     },
   }));
