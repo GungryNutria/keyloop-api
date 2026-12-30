@@ -53,9 +53,34 @@ describe('enviarCorreo', () => {
     expect(s.mensajes.flatMap((x) => x.para).filter((x) => x === 'una@example.com' || x === 'otra@example.com')).toEqual([]);
   });
 
+  it.each([
+    ['sin STARTTLS', { sinStartTls: true }, {}],
+    ['con la contraseña rechazada', { rechazaClave: true }, {}],
+    ['sin nadie escuchando', {}, { puerto: 1 }],
+  ])('%s es seguro que no salió', async (_, comportamiento, cambios) => {
+    s.comportamiento = comportamiento;
+    expect(await enviar(cambios)).toMatchObject({ ok: false, noSalio: true });
+    expect(s.mensajes).toEqual([]);
+  });
+
+  it('con un certificado que no es de confianza es seguro que no salió', async () => {
+    expect(await enviarCorreo(c, m)).toMatchObject({ ok: false, noSalio: true });
+  });
+
+  it('si el servidor corta con el mensaje ya recibido, no se da por no enviado', async () => {
+    s.comportamiento = { cortaTrasDatos: true };
+    expect(await enviar()).toMatchObject({ ok: false, noSalio: false });
+    expect(s.mensajes).toHaveLength(1);
+  });
+
+  it('cortado por el plazo, aun antes de autenticarse, no se da por no enviado', async () => {
+    s.comportamiento = { goteaSaludo: true };
+    expect(await enviar({}, { plazoMs: 500 })).toEqual({ ok: false, motivo: 'EABORT', noSalio: false });
+  }, 20_000);
+
   it('el motivo de un rechazo no lleva la dirección', async () => {
     s.comportamiento = { rechazaDestino: true };
-    expect(await enviar()).toEqual({ ok: false, motivo: 'EENVELOPE (550)' });
+    expect(await enviar()).toEqual({ ok: false, motivo: 'EENVELOPE (550)', noSalio: false });
   });
 
   it('pasado el plazo corta, aunque el servidor siga contestando, y no deja la conexión viva', async () => {

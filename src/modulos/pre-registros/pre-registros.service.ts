@@ -197,7 +197,10 @@ export class PreRegistrosService {
 
     const porDireccion = `pre-registro:correo-a:${sha256(para as string)}`;
     const porPreRegistro = `pre-registro:correo:${id}`;
-    await this.limitar(porDireccion, CORREOS_DIRECCION.ventana, CORREOS_DIRECCION.max);
+    const direccion = await this.limites.limite(porDireccion, CORREOS_DIRECCION.ventana, CORREOS_DIRECCION.max, true);
+    if (!direccion.permitido) {
+      throw new ErrorApi(429, 'CORREO_DIRECCION_LIMITE', 'A ese correo ya se intentó mandar varias veces hoy. Usa el QR u otro correo.', { detalles: { reintentarEn: direccion.reintentarEn } });
+    }
     const lugar = await this.limites.limite(porPreRegistro, CORREOS_PRE_REGISTRO.ventana, CORREOS_PRE_REGISTRO.max, true);
     if (!lugar.permitido) {
       await this.limites.liberarLimite(porDireccion);
@@ -207,10 +210,17 @@ export class PreRegistrosService {
     const r = await enviar(correoDePreRegistro({ para: para as string, privada: privada.nombre, zona: privada.zonaHoraria, origen: this.config.appOrigen, token: d.token, venceEn: a.expiraEn }));
     if (!r.ok) {
       await this.limites.liberarLimite(porPreRegistro);
+      // Una falla nuestra no debe dejar bloqueada la dirección.
+      if (r.noSalio) await this.limites.liberarLimite(porDireccion);
       this.log.warn(`No se mandó el correo de un pre-registro: ${r.motivo}`);
       throw new ErrorApi(502, 'CORREO_NO_ENVIADO', 'No se pudo mandar el correo. Intenta otra vez o usa el QR, que sigue sirviendo.');
     }
-    await this.tramo(s, () => this.anotar(a, 'enviar_correo_pre_registro'));
+    // El correo ya salió: responder un error haría que se mande otra vez.
+    try {
+      await this.tramo(s, () => this.anotar(a, 'enviar_correo_pre_registro'));
+    } catch (e) {
+      this.log.error(`El correo de un pre-registro salió pero no quedó en la bitácora (alta ${id}): ${(e as { code?: string }).code ?? 'ERROR'}`);
+    }
     return { enviadoEn: new Date().toISOString(), restantes: await this.restantes(porPreRegistro) };
   }
 

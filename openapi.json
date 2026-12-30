@@ -6454,6 +6454,12 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`CORREOS_AGOTADOS`: 3 envíos del pre-registro. `CORREO_DIRECCION_LIMITE`: 5 a esa dirección en 24 horas. `DEMASIADOS_INTENTOS`: 30 por usuario en una hora. Todos con `detalles.reintentarEn`."
+          },
+          "502": {
+            "description": "`CORREO_NO_ENVIADO`: no se confirmó el envío (no asegura que no haya llegado). El QR sigue sirviendo."
           }
         },
         "tags": [

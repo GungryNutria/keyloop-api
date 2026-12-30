@@ -3,6 +3,8 @@
  * llamador decide. No reintenta. TLS obligatorio y certificado válido.
  */
 
+import { PassThrough } from 'node:stream';
+
 export interface ConfigCorreo {
   host: string;
   puerto: number;
@@ -21,7 +23,8 @@ export interface Correo {
   html: string;
 }
 
-export type ResultadoCorreo = { ok: true } | { ok: false; motivo: string };
+/** `noSalio`: es seguro que el mensaje no se entregó (falló al conectar, cifrar o autenticar). En duda, falso. */
+export type ResultadoCorreo = { ok: true } | { ok: false; motivo: string; noSalio: boolean };
 
 /** Nulo si el envío está apagado. */
 export const ENVIADOR_CORREO = Symbol('ENVIADOR_CORREO');
@@ -35,6 +38,7 @@ export const NOMBRE_REMITENTE = 'InnovAccess';
 
 /** `ca` y `plazoMs` solo los cambian las pruebas (servidor falso con certificado propio). */
 export async function enviarCorreo(c: ConfigCorreo, m: Correo, { ca, plazoMs = PLAZO_CORREO_MS }: { ca?: string; plazoMs?: number } = {}): Promise<ResultadoCorreo> {
+  let entregando = false;
   try {
     const { createTransport } = await import('nodemailer');
     const transporte = createTransport({
@@ -49,6 +53,14 @@ export async function enviarCorreo(c: ConfigCorreo, m: Correo, { ca, plazoMs = P
       socketTimeout: plazoMs,
       dnsTimeout: CONEXION_CORREO_MS,
     });
+    // nodemailer solo lee el mensaje ya conectado, cifrado y autenticado: desde ahí no se puede asegurar que no salió.
+    transporte.use('stream', (correo, sigue) => {
+      correo.message.transform(() => {
+        entregando = true;
+        return new PassThrough();
+      });
+      sigue();
+    });
     await transporte.sendMail({
       from: { name: NOMBRE_REMITENTE, address: c.remitente },
       // Como objeto: la dirección no se vuelve a interpretar como una lista.
@@ -62,7 +74,9 @@ export async function enviarCorreo(c: ConfigCorreo, m: Correo, { ca, plazoMs = P
     });
     return { ok: true };
   } catch (e) {
-    return { ok: false, motivo: motivoDe(e) };
+    const motivo = motivoDe(e);
+    // Cortado por el plazo no se sabe dónde iba.
+    return { ok: false, motivo, noSalio: !entregando && !motivo.startsWith('EABORT') };
   }
 }
 
