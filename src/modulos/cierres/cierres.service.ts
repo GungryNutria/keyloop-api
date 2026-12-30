@@ -30,13 +30,16 @@ const sumarDias = (f: Fecha, n: number): Fecha => new Date(Date.parse(`${f}T00:0
 
 /**
  * Spec 053 (D9, mínimo privilegio): el cajero recibe las cifras del corte sin los nombres de titulares ni de quien autorizó y sin el dinero
- * retenido, que es informativo y no entra en ninguna suma. «Anulados y cobrados de nuevo sin autorización» sí la ve completa (D7).
+ * retenido, que es informativo y no entra en ninguna suma. «Anulados y cobrados de nuevo sin autorización» sí la ve completa (D7). Del ajuste
+ * no recibe nada (D6): solo el saldo real y, si hay uno pendiente, la fecha del cierre que le impide cerrar.
  */
 const paraCajero = (c: CierreDiaDto): CierreDiaDto => ({
   ...c,
   dineroRetenido: [],
   reembolsos: c.reembolsos.map((x) => ({ ...x, titularNombre: null, autorizoPor: null })),
-  cierre: c.cierre && { ...c.cierre, ajuste: null },
+  cierre: c.cierre && { ...c.cierre, ajusteSaldoCentavos: null, ajuste: null, ajusteDesglose: null },
+  ajustePendiente: c.ajustePendiente && { cierreFecha: c.ajustePendiente.cierreFecha },
+  efectivoPosteriorCentavos: null,
 });
 
 /**
@@ -76,6 +79,12 @@ export class CierresService {
   private async arrastre(tz: string, fecha: Fecha, desde: CierreCaja): Promise<SaldoInicial> {
     const dias = await netosPorDia(this.m, this.privadaId, tz, sumarDias(desde.fecha, 1), sumarDias(fecha, -1));
     return saldoInicialDelDia(fecha, { tipo: 'arrastre', ultimoCierre: { fecha: desde.fecha, saldoAContinuar: desde.saldoAContinuarCentavos }, diasSinCerrar: dias });
+  }
+
+  /** Lo que movieron en la caja los días que siguen a `dia`, hasta hoy: quien cierra un día atrasado también tiene ese dinero enfrente al contar. */
+  private async efectivoPosterior(tz: string, dia: Fecha, hoy: Fecha): Promise<number> {
+    const dias = await netosPorDia(this.m, this.privadaId, tz, sumarDias(dia, 1), hoy);
+    return dias.reduce((s, d) => s + d.efectivoCobrado - d.gastosEfectivo - (d.reembolsosEfectivo ?? 0), 0);
   }
 
   /** Spec 053 (D9): el cajero solo consulta y cierra hoy (en la zona de la privada); un día atrasado, supervisor o administrador. */
@@ -131,7 +140,9 @@ export class CierresService {
         cierre: await this.cierreDto(cierre),
         movimientosPosteriores: delta.movimientos.map((x) => ({ tipo: x.tipo, folio: x.folio, metodo: x.metodo, montoCentavos: x.montoCentavos, en: x.en, hora: x.hora, efectoCentavos: x.efectoCentavos })),
         efectoPosteriorCentavos: delta.efectoCentavos,
-        saldoConMovimientosCentavos: delta.saldoConMovimientosCentavos,
+        // Spec 053: con desglose el saldo sale de lo contado; un movimiento posterior no sugiere otro.
+        saldoConMovimientosCentavos: cierre.contadoDesglose ? cierre.saldoAContinuarCentavos : delta.saldoConMovimientosCentavos,
+        efectivoPosteriorCentavos: null,
         ajustePendiente: pendiente?.cierreId === cierre.id ? this.pendienteDto(pendiente, cierre) : null,
         esUltimoCierre: ultimo?.id === cierre.id,
       };
@@ -168,6 +179,7 @@ export class CierresService {
       movimientosPosteriores: [],
       efectoPosteriorCentavos: 0,
       saldoConMovimientosCentavos: null,
+      efectivoPosteriorCentavos: fueraDeOrden ? null : await this.efectivoPosterior(tz, dia, hoy),
       // Un ajuste pendiente (siempre del último cierre) impide cerrar el día siguiente (D-6).
       ajustePendiente: !fueraDeOrden && pendiente && ultimo ? this.pendienteDto(pendiente, ultimo) : null,
       esUltimoCierre: false,

@@ -14891,7 +14891,8 @@
             "type": "number"
           },
           "ajusteSaldoCentavos": {
-            "type": "number"
+            "type": "number",
+            "nullable": true
           },
           "saldoAContinuarCentavos": {
             "type": "number"
@@ -15039,10 +15040,7 @@
           }
         },
         "required": [
-          "solicitudId",
-          "cierreId",
-          "cierreFecha",
-          "ajusteCentavos"
+          "cierreFecha"
         ]
       },
       "CierreDiaDto": {
@@ -15139,6 +15137,10 @@
             "type": "number",
             "nullable": true
           },
+          "efectivoPosteriorCentavos": {
+            "type": "number",
+            "nullable": true
+          },
           "ajustePendiente": {
             "nullable": true,
             "type": "object",
@@ -15181,6 +15183,7 @@
           "movimientosPosteriores",
           "efectoPosteriorCentavos",
           "saldoConMovimientosCentavos",
+          "efectivoPosteriorCentavos",
           "ajustePendiente",
           "esUltimoCierre",
           "ultimoCierreFecha",
