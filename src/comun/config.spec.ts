@@ -64,7 +64,7 @@ describe('cargarConfig', () => {
     const TERMINOS_PORTAL_DEFINITIVOS = { version: '2027-01-01', sha256: 'b'.repeat(64), borrador: false };
 
     it('spec 023 (AC-11): producción con residentes encendido no arranca si el aviso de privacidad vigente es borrador; en dev sí', () => {
-      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
+      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', CONFIAR_PROXIES: '2', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
       const borrador = { ...AVISO_DEFINITIVO, borrador: true };
       expect(() => cargarConfig(encendida, borrador, TERMINOS_PORTAL_DEFINITIVOS)).toThrow(/RESIDENTES_HABILITADO: en producción exige un aviso de privacidad definitivo \(la versión vigente 2027-01-01 es borrador\)/);
       expect(cargarConfig(encendida, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS).residentesHabilitado).toBe(true);
@@ -77,7 +77,7 @@ describe('cargarConfig', () => {
     });
 
     it('spec 025 (T-5, review #104 B1): producción con residentes encendido no arranca si los términos del portal vigentes son borrador; en dev sí', () => {
-      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
+      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'whatsapp', CONFIAR_PROXIES: '2', WHATSAPP_TOKEN: 't', WHATSAPP_NUMERO_ID: '123456789', WHATSAPP_PLANTILLA: 'p' };
       const borrador = { ...TERMINOS_PORTAL_DEFINITIVOS, borrador: true };
       expect(() => cargarConfig(encendida, AVISO_DEFINITIVO, borrador)).toThrow(/RESIDENTES_HABILITADO: en producción exige unos términos y condiciones definitivos \(la versión vigente 2027-01-01 es borrador\)/);
       expect(cargarConfig(encendida, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS).residentesHabilitado).toBe(true);
@@ -98,7 +98,7 @@ describe('cargarConfig', () => {
     });
 
     it('producción arranca con residentes encendido y WhatsApp completo; idioma y versión tienen valor por omisión (AC-9)', () => {
-      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', ...WHATSAPP }, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS)).toMatchObject({
+      expect(cargarConfig({ ...produccion, RESIDENTES_HABILITADO: 'true', CONFIAR_PROXIES: '2', ...WHATSAPP }, AVISO_DEFINITIVO, TERMINOS_PORTAL_DEFINITIVOS)).toMatchObject({
         residentesHabilitado: true,
         codigoModo: 'whatsapp',
         whatsapp: { token: 'token-de-prueba', numeroId: '123456789', plantilla: 'codigo_acceso', idioma: 'es_MX', version: 'v21.0' },
@@ -141,12 +141,22 @@ describe('cargarConfig', () => {
     });
 
     it('spec 031: producción arranca con CODIGO_MODO=ninguno escrito, con el portal encendido o apagado, sin WhatsApp y con los pagos en línea apagados', () => {
-      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'ninguno' };
+      const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'ninguno', CONFIAR_PROXIES: '2' };
       expect(cargarConfig(encendida)).toMatchObject({ residentesHabilitado: true, codigoModo: 'ninguno', whatsapp: null, pagosEnLinea: { modo: 'apagado', pagar: false } });
       expect(cargarConfig({ ...produccion, CODIGO_MODO: 'ninguno' })).toMatchObject({ residentesHabilitado: false, codigoModo: 'ninguno' });
       // Los textos en borrador siguen impidiendo encender
       expect(() => cargarConfig(encendida, { ...AVISO_DEFINITIVO, borrador: true })).toThrow(/aviso de privacidad definitivo/);
       expect(() => cargarConfig(encendida, undefined, { ...TERMINOS_PORTAL_DEFINITIVOS, borrador: true })).toThrow(/términos y condiciones definitivos/);
+    });
+
+    it('spec 055: producción con el portal encendido no arranca sin CONFIAR_PROXIES o en 0, en los dos modos; apagado arranca igual', () => {
+      for (const modo of [{ CODIGO_MODO: 'ninguno' }, WHATSAPP]) {
+        const encendida = { ...produccion, RESIDENTES_HABILITADO: 'true', ...modo };
+        for (const v of [undefined, '0']) expect(() => cargarConfig({ ...encendida, CONFIAR_PROXIES: v })).toThrow(/CONFIAR_PROXIES: .*portal de residentes.*límites por IP.*2/);
+        expect(cargarConfig({ ...encendida, CONFIAR_PROXIES: '1' })).toMatchObject({ residentesHabilitado: true, confiarProxies: 1 });
+        for (const v of [undefined, '0']) expect(cargarConfig({ ...encendida, RESIDENTES_HABILITADO: 'false', CONFIAR_PROXIES: v })).toMatchObject({ residentesHabilitado: false, confiarProxies: 0 });
+      }
+      expect(cargarConfig({ ...base, RESIDENTES_HABILITADO: 'true', CODIGO_MODO: 'ninguno' }).confiarProxies).toBe(0); // fuera de producción no hace falta
     });
 
     it('rechaza valores que no son los del contrato', () => {

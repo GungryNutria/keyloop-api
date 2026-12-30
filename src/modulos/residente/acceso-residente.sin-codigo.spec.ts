@@ -64,6 +64,7 @@ describe('AccesoResidenteService: modos con y sin código (spec 031)', () => {
     const db = {
       limite: async () => ({ permitido: true, reintentarEn: 0 }),
       estadoCelular: async () => 'codigo',
+      liberarLimite: async () => undefined,
       emitirCodigo: async () => void llamadas.push('emitirCodigo'),
     };
     const enviar = jest.fn();
