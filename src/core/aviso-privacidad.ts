@@ -2,9 +2,10 @@
  * Aviso de privacidad vigente del portal del residente (spec 023, R-5, Q1 ⭐ A).
  *
  * El texto vive en keyloop-web, un archivo inmutable por versión: `src/residente/aviso-privacidad/versiones/<version>.md`,
- * con su manifiesto `versiones.ts`. Aquí solo va la versión vigente y el `sha256` de ese archivo (LF, tal cual está en git):
+ * con su manifiesto `versiones.ts`. Aquí van la versión vigente, el `sha256` de ese archivo (LF, tal cual está en git) y su
+ * copia idéntica, `src/legal/aviso_privacidad/<version>.md`, que sirve `GET /residente/documentos` (spec 055):
  * el cliente manda la versión y el hash que mostró y la API los compara con estos (409 `AVISO_DESACTUALIZADO` si no coinciden).
- * Una versión nueva es un archivo nuevo en la web, su línea en el manifiesto y este cambio, en el mismo release (la api primero).
+ * Una versión nueva es un archivo nuevo en la web, su línea en el manifiesto y, aquí, su copia y este cambio, en el mismo release (la api primero).
  *
  * `borrador`: el texto es provisional. Producción con el portal encendido no arranca con un borrador (`comun/config.ts`).
  */
@@ -19,10 +20,10 @@ export interface AvisoPrivacidad {
 export const VERSION_AVISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/;
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-/** Texto definitivo de InnovAccess (spec 023, T-4). La `2026-12-19` (borrador) queda en el historial de la web. */
+/** Texto definitivo de InnovAccess (spec 023, T-4). La `2026-12-19` (borrador) queda en el historial de la web; la `2026-12-20`, también en `src/legal`. */
 export const AVISO_PRIVACIDAD_VIGENTE: AvisoPrivacidad = {
-  version: '2026-12-20',
-  sha256: '8b05a679e9c484a43130d79422af9e58e3f42bc2a24d808f9836e7070b9d6e55',
+  version: '2026-12-29',
+  sha256: 'befd0db79bc6455b4b85a7323ec482d478ba4ef05cafa30c4d2595fda364160e',
   borrador: false,
 };
 

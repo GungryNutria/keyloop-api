@@ -63,6 +63,12 @@ export class TicketResidenteDto {
   totalCentavos!: number;
   /** Spec 025: el cargo por servicio en línea (SPEI), aparte del total; 0 en los demás. Lo pagado fue el total más el cargo. */
   cargoServicioCentavos!: number;
+  /**
+   * Spec 025: con qué se pagó un ticket cobrado en línea (`tarjeta` o `spei`, el medio del pago que lo generó); nulo en los de la caja
+   * (`metodo` dice cuál) y en los que no tienen pago en línea.
+   */
+  @ApiProperty({ enum: ['tarjeta', 'spei'], nullable: true })
+  medio!: 'tarjeta' | 'spei' | null;
 }
 
 export class PaginaTicketsResidenteDto {

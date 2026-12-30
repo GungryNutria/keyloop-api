@@ -89,6 +89,26 @@ describe('firmar los textos (spec 045)', () => {
     expect((await pedir('maria', 'ine')).status).toBe(400);
   });
 
+  it('spec 055: quien firmó el aviso 2026-12-20 sigue al corriente con el 2026-12-29 vigente', async () => {
+    e.ids.titulares.anterior = (await db.query("INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, celular) SELECT empresa_id, privada_id, 'residente', 'Firma Anterior', 'firma anterior', unidad_id, '8719400002' FROM titulares WHERE id = $1 RETURNING id", [e.ids.titulares.ana])).rows[0].id;
+    const versiones = textos.versiones('aviso_privacidad');
+    expect(versiones.map((v) => v.version)).toEqual(['2026-12-20', '2026-12-29']);
+    // Como estaba la caja antes de publicar el nuevo
+    const nuevo = versiones.pop() as TextoCargado;
+    try {
+      const l = await leer('anterior', 'aviso_privacidad');
+      expect(l.version).toBe('2026-12-20');
+      expect((await firmar('anterior', l, { clase: 'aviso_privacidad' })).status).toBe(201);
+    } finally {
+      versiones.push(nuevo);
+    }
+    const { firmas } = await estado('anterior');
+    expect(firmas).toEqual([expect.objectContaining({ clase: 'aviso_privacidad', version: '2026-12-20', alCorriente: true })]);
+    expect(await pendiente('anterior', 'aviso_privacidad')).toBeUndefined();
+    // Quien no había firmado, lee y firma el nuevo
+    expect((await leer('ana', 'aviso_privacidad')).version).toBe('2026-12-29');
+  });
+
   it('el fraccionamiento es el nombre de la privada: nunca falta, así que todo se lee, se imprime y se firma', async () => {
     expect([(await pendiente('maria')).faltanDatos, (await pendiente('maria', 'aviso_privacidad')).faltanDatos]).toEqual([[], []]);
     const { texto } = await leer('maria');

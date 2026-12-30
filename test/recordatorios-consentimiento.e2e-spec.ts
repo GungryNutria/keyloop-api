@@ -1,4 +1,4 @@
-import { AVISO_VIGENTE, CONTRASENA_F1R, escenarioHttp, escenarioResidente } from './arnes';
+import { AVISO_VIGENTE, TERMINOS_VIGENTE, CONTRASENA_F1R, escenarioHttp, escenarioResidente } from './arnes';
 
 const V = '/api/v1';
 
@@ -153,7 +153,7 @@ describe('recordatorios: consentimiento en el portal del residente (spec 021, AC
     const c = e.api(undefined, '203.0.113.79');
     await c.post(`${R}/acceso/celular`, { celular });
     const { body: v } = await c.post(`${R}/acceso/verificar`, { celular, proposito: 'activar', codigo: e.ultimoCodigo(celular) });
-    const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, verificacion: v.verificacion, contrasena: 'clave-avisos-1', aceptaAvisos: 'si' });
+    const r = await c.post(`${R}/acceso/contrasena`, { celular, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: v.verificacion, contrasena: 'clave-avisos-1', aceptaAvisos: 'si' });
     expect(r.status).toBe(400);
     expect((await e.admin.query('SELECT count(*)::int AS n FROM cuentas_residente WHERE celular = $1', [celular])).rows[0].n).toBe(0);
   });

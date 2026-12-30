@@ -240,12 +240,28 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     const t = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
     t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36000 }));
     await t.s.confirmar(ctxPago, 'webhook');
-    expect([t.cobro.crear.mock.calls.length, t.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'MONTO_DISTINTO', recibidoCentavos: 36000 }]]);
+    expect([t.cobro.crear.mock.calls.length, t.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'MONTO_DISTINTO', recibidoCentavos: 36000, pagadoEn: expect.any(Date) }]]);
     expect(t.db.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'MONTO_DISTINTO', detalle: { medio: 'spei', totalCentavos: 36000, importeCentavos: 36600, cobradoCentavos: 36000 } });
     const u = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
     u.f.remotos.set('tr1', cargoRemoto({ metodo: 'card', importeCentavos: 36600 }));
     await u.s.confirmar(ctxPago, 'webhook');
-    expect([u.cobro.crear.mock.calls.length, u.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'CARGO_DISTINTO', recibidoCentavos: 36600 }]]);
+    expect([u.cobro.crear.mock.calls.length, u.eventos[0]]).toEqual([0, ['no_aplica', { motivo: 'CARGO_DISTINTO', recibidoCentavos: 36600, pagadoEn: expect.any(Date) }]]);
+  });
+
+  it('spec 025 (frame 14): un SPEI que no se aplica guarda cuándo llegó (pagado_en, el `recibidoEn` del residente); con tarjeta no se guarda nada', async () => {
+    const llego = new Date('2026-12-05T10:20:30Z');
+    const t = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
+    t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 50_000, pagadoEn: llego }));
+    await t.s.confirmar(ctxPago, 'webhook');
+    expect(t.eventos[0]).toEqual(['no_aplica', { motivo: 'MONTO_DISTINTO', recibidoCentavos: 50_000, pagadoEn: llego }]);
+    const sinFecha = armar({ estado: 'pendiente', medio: 'spei', cargoServicioCentavos: 600 });
+    sinFecha.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 50_000, pagadoEn: null }));
+    await sinFecha.s.confirmar(ctxPago, 'webhook');
+    expect(sinFecha.eventos[0]).toEqual(['no_aplica', { motivo: 'MONTO_DISTINTO', recibidoCentavos: 50_000 }]);
+    const tarjeta = armar({ estado: 'pendiente' });
+    tarjeta.f.remotos.set('tr1', cargoRemoto({ importeCentavos: 50_000, pagadoEn: llego }));
+    await tarjeta.s.confirmar(ctxPago, 'webhook');
+    expect(tarjeta.eventos[0]).toEqual(['no_aplica', { motivo: 'MONTO_DISTINTO' }]);
   });
 
   it('spec 025, T-3 (discriminante): un SPEI con monto distinto queda por_reembolsar SIN /refund, con DEVOLUCION_MANUAL por lo que llegó', async () => {
@@ -286,7 +302,7 @@ describe('confirmación del pago en línea con el falso de la pasarela (T-3)', (
     t.f.remotos.set('tr1', cargoRemoto({ metodo: 'bank_account', importeCentavos: 36600 }));
     t.cobro.crear.mockRejectedValue(new ErrorNegocio('MES_YA_PAGADO', 'ya pagado en caja'));
     expect(await t.s.confirmar(ctxPago, 'webhook')).toBe('por_reembolsar');
-    expect(t.eventos).toEqual([['no_aplica', { motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', recibidoCentavos: 36600 }]]);
+    expect(t.eventos).toEqual([['no_aplica', { motivo: 'PAGO_YA_NO_APLICA:MES_YA_PAGADO', recibidoCentavos: 36600, pagadoEn: expect.any(Date) }]]);
     expect(t.f.reembolsos).toEqual([]);
     // T-3: la alerta es DEVOLUCION_MANUAL (ya no REEMBOLSO_FALLIDO/spei_manual) y devuelve el total más los $6 (la causa no es del residente).
     expect(t.db.alertar.mock.calls.map((c) => c[1])).toEqual([

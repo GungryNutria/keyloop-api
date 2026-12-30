@@ -3554,6 +3554,27 @@
         ]
       }
     },
+    "/api/v1/residente/documentos": {
+      "get": {
+        "operationId": "AccesoResidenteController_documentos_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosLegalesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
     "/api/v1/residente/acceso/celular": {
       "post": {
         "operationId": "AccesoResidenteController_celular_v1",
@@ -3793,6 +3814,42 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AvisoPrivacidadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YoDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
+    "/api/v1/residente/terminos": {
+      "post": {
+        "operationId": "AccesoResidenteController_aceptarTerminos_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TerminosCondicionesDto"
               }
             }
           }
@@ -14498,6 +14555,44 @@
           "omitidos"
         ]
       },
+      "DocumentoLegalDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "borrador": {
+            "type": "boolean"
+          },
+          "texto": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sha256",
+          "borrador",
+          "texto"
+        ]
+      },
+      "DocumentosLegalesDto": {
+        "type": "object",
+        "properties": {
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/DocumentoLegalDto"
+          },
+          "terminos": {
+            "$ref": "#/components/schemas/DocumentoLegalDto"
+          }
+        },
+        "required": [
+          "avisoPrivacidad",
+          "terminos"
+        ]
+      },
       "CelularDto": {
         "type": "object",
         "properties": {
@@ -14634,6 +14729,23 @@
           "sha256"
         ]
       },
+      "TerminosCondicionesDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "version",
+          "sha256"
+        ]
+      },
       "CrearContrasenaDto": {
         "type": "object",
         "properties": {
@@ -14662,6 +14774,9 @@
           },
           "avisoPrivacidad": {
             "$ref": "#/components/schemas/AvisoPrivacidadDto"
+          },
+          "terminos": {
+            "$ref": "#/components/schemas/TerminosCondicionesDto"
           }
         },
         "required": [
@@ -14722,6 +14837,21 @@
           "aceptado"
         ]
       },
+      "EstadoTerminosDto": {
+        "type": "object",
+        "properties": {
+          "vigente": {
+            "type": "string"
+          },
+          "aceptado": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "vigente",
+          "aceptado"
+        ]
+      },
       "SesionResidenteDto": {
         "type": "object",
         "properties": {
@@ -14746,6 +14876,9 @@
           },
           "avisoPrivacidad": {
             "$ref": "#/components/schemas/EstadoAvisoPrivacidadDto"
+          },
+          "terminos": {
+            "$ref": "#/components/schemas/EstadoTerminosDto"
           }
         },
         "required": [
@@ -14753,7 +14886,8 @@
           "celular",
           "titulares",
           "titularActivoId",
-          "avisoPrivacidad"
+          "avisoPrivacidad",
+          "terminos"
         ]
       },
       "CrearCuentaDto": {
@@ -14772,6 +14906,9 @@
           },
           "avisoPrivacidad": {
             "$ref": "#/components/schemas/AvisoPrivacidadDto"
+          },
+          "terminos": {
+            "$ref": "#/components/schemas/TerminosCondicionesDto"
           }
         },
         "required": [
@@ -14815,13 +14952,17 @@
           },
           "avisoPrivacidad": {
             "$ref": "#/components/schemas/EstadoAvisoPrivacidadDto"
+          },
+          "terminos": {
+            "$ref": "#/components/schemas/EstadoTerminosDto"
           }
         },
         "required": [
           "celular",
           "titulares",
           "titularActivoId",
-          "avisoPrivacidad"
+          "avisoPrivacidad",
+          "terminos"
         ]
       },
       "ElegirTitularDto": {
@@ -15436,6 +15577,14 @@
       "TicketResidenteDto": {
         "type": "object",
         "properties": {
+          "medio": {
+            "nullable": true,
+            "enum": [
+              "tarjeta",
+              "spei"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -15463,6 +15612,7 @@
           }
         },
         "required": [
+          "medio",
           "id",
           "folio",
           "estado",
@@ -19107,6 +19257,10 @@
             "type": "number",
             "nullable": true
           },
+          "recibidoEn": {
+            "type": "string",
+            "nullable": true
+          },
           "aDevolverCentavos": {
             "type": "number",
             "nullable": true
@@ -19136,6 +19290,7 @@
           "aplicadoEn",
           "reembolsadoEn",
           "recibidoCentavos",
+          "recibidoEn",
           "aDevolverCentavos",
           "claveRastreo"
         ]
@@ -19251,6 +19406,10 @@
             "type": "string",
             "nullable": true
           },
+          "tagsIncluidos": {
+            "type": "number",
+            "nullable": true
+          },
           "pago": {
             "type": "number"
           },
@@ -19277,6 +19436,7 @@
           "precioUnitarioCentavos",
           "importeCentavos",
           "fechaLimite",
+          "tagsIncluidos",
           "pago",
           "opcionAnual"
         ]

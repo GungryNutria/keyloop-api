@@ -16,9 +16,9 @@ export type Falso = ReturnType<typeof openpayFalso>;
 /**
  * Lo común de las pruebas de la confirmación (spec 020 F2, T-3): María (F1-R, por TAG) debe 10000001 y 10000002 ($360.00); hoy =
  * 2026-12-05. Cada pago se crea por el Pagar real con la pasarela falsa (que lleva el estado de los cargos «en Openpay»). `medio` (spec 025):
- * el del Pagar; por omisión `tarjeta`, el de las pruebas de la F2.
+ * el del Pagar; por omisión `tarjeta`, el de las pruebas de la F2. `escenario`: opciones extra del escenario (p. ej. `codigoModo`, spec 031).
  */
-export function piezas(f: Falso, medio: MedioPago = 'tarjeta') {
+export function piezas(f: Falso, medio: MedioPago = 'tarjeta', escenario: { codigoModo?: 'ninguno' } = {}) {
   let e!: Escenario;
   let maria = '';
   let pagadoOriginal: { id: string; pagado_hasta: string | null }[] = [];
@@ -34,7 +34,7 @@ export function piezas(f: Falso, medio: MedioPago = 'tarjeta') {
     /** Apaga la sonda en las pruebas de carrera (ahí otra petición puede estar legítimamente en un tramo mientras una espera a Openpay). */
     sondear: (x: boolean) => (sondear = x),
     async iniciar() {
-      e = await escenarioResidente({ pasarela: f.pasarela, medio });
+      e = await escenarioResidente({ pasarela: f.pasarela, medio, ...escenario });
       await e.admin.query('UPDATE privadas SET pagos_en_linea_activo = true WHERE id = $1', [e.ids.privadas.norte]);
       const r = await clienteResidenteWeb(e.app, undefined, IP).post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R });
       maria = cookieResidente(r) as string;
@@ -51,8 +51,8 @@ export function piezas(f: Falso, medio: MedioPago = 'tarjeta') {
     },
     web: () => e.web(maria, IP),
     /** Spec 025, T-2: vuelve a iniciar la sesión web de María (p. ej. después de que la API la cerró por quedarse sin titulares). */
-    async reentrar() {
-      const r = await clienteResidenteWeb(e.app, undefined, IP).post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena: CONTRASENA_F1R });
+    async reentrar(contrasena = CONTRASENA_F1R) {
+      const r = await clienteResidenteWeb(e.app, undefined, IP).post(`${R}/sesion`, { celular: CELULARES_F1R.maria, contrasena });
       maria = cookieResidente(r) as string;
     },
     /** Pagar de María (cierra antes sus abiertos, le devuelve su adeudo original y libera el límite por hora); devuelve el id del pago. */
