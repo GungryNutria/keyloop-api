@@ -291,11 +291,19 @@ describe('domicilios (spec 058, E1)', () => {
       `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular)
        SELECT empresa_id, privada_id, 'residente', 'Habitante ' || clave, 'habitante ' || lower(clave), id, 'propietario', '8730000' || lpad((row_number() OVER ())::text, 3, '0')
        FROM unidades WHERE clave ~ '^(IMAGINARIA|QUIMERA|SUPUESTA)-' AND length(interior) >= 2 AND clave <> 'SUPUESTA-1-12'`);
+    // «Calle» no cuenta, y tampoco estorba si es todo el nombre de la calle.
+    await insertar('Calle Siete', 'SIETE', n(1, 21).map((i): [string, string] => ['7', i]));
+    for (const [nombre, clave] of [['Calle', 'SOLOCALLE'], ['Casa', 'SOLOCASA'], ['Torre', 'SOLOTORRE']]) await insertar(nombre, clave, n(1, 19).map((i): [null, string] => [null, i]));
+    await db.query(
+      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular)
+       SELECT empresa_id, privada_id, 'residente', 'Habitante ' || clave, 'habitante ' || lower(clave), id, 'propietario', '8750000' || lpad((row_number() OVER ())::text, 3, '0')
+       FROM unidades WHERE clave ~ '^(SIETE|SOLO[A-Z]+)-' AND interior <> '1'`);
     const primera = async (q: string) => [q, (await buscar(q))[0]?.titulo];
     for (const [q, clave] of [
       ['calzada imaginaria c 1', 'IMAGINARIA-C-1'], ['Calzada Imaginaria, Torre C, 1', 'IMAGINARIA-C-1'], ['depto 1 torre C calzada imaginaria', 'IMAGINARIA-C-1'], ['IMAGINARIA-C-1', 'IMAGINARIA-C-1'],
       ['calzada imaginaria 31-2 1', 'IMAGINARIA-31-2-1'], ['calzada imaginaria 31-2 001', 'IMAGINARIA-31-2-1'], ['calzada imaginaria c 001', 'IMAGINARIA-C-1'], ['calzada imaginaria 07 1', 'IMAGINARIA-07-1'], ['calzada imaginaria 7 1', 'IMAGINARIA-07-1'],
       ['casa quimera 1', 'QUIMERA-1'], ['ronda supuesta 1 12', 'SUPUESTA-1-12'], ['ronda supuesta 12 1', 'SUPUESTA-12-1'], ['calzada imaginaria c 10', 'IMAGINARIA-C-10'],
+      ['siete 7 1', 'SIETE-7-1'], ['calle siete 7 1', 'SIETE-7-1'], ['siete torre 7 depto 1', 'SIETE-7-1'], ['calle 1', 'SOLOCALLE-1'], ['casa 1', 'SOLOCASA-1'], ['torre 1', 'SOLOTORRE-1'],
     ]) expect(await primera(q)).toEqual([q, `Unidad ${clave}`]);
     expect((await buscar('calzada imaginaria c 10'))[1].titulo).toBe('Habitante IMAGINARIA-C-10');
     // Lo parcial sigue con las ocupadas primero.
