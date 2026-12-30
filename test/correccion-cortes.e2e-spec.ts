@@ -1,7 +1,7 @@
 import { conContexto } from '../src/db/contexto';
 import { crearDs, textoPdf } from './arnes';
 import { conSigno, prepararCorreccion } from './escenarios/correccion';
-import { cerrarViejo } from './escenarios/corte';
+import { cerrarViejo, conCajaInicial } from './escenarios/corte';
 
 /** Spec 057, E1: corregir un corte cerrado, el último o uno anterior. Hoy = 2026-12-05. Datos inventados. */
 const V = '/api/v1';
@@ -28,7 +28,7 @@ describe('corregir cortes cerrados (spec 057, E1)', () => {
   const DE_500 = [p(500, -1)];
 
   it('AC-1: el ejemplo de 3 días sale exacto; la vista previa dice lo mismo y no escribe; contado y resumen no cambian', async () => {
-    await x.cerrar({ fecha: D1, saldoInicialCentavos: 300_000, esperadoCentavos: 300_000, contadoCentavos: 300_000, contadoDesglose: [p(500, 6)], retiroBancoCentavos: 100_000, retiroDesglose: [p(500, 2)], retiroRecibe: 'Persona Prueba' });
+    await x.cerrar(await conCajaInicial(x.db, x.norte, { fecha: D1, saldoInicialCentavos: 300_000, esperadoCentavos: 300_000, contadoCentavos: 300_000, contadoDesglose: [p(500, 6)], retiroBancoCentavos: 100_000, retiroDesglose: [p(500, 2)], retiroRecibe: 'Persona Prueba' }));
     await x.ticket(D2, 150_000);
     const dos = await x.cierra(D2, 300_000);
     await x.ticket(D3, 10_000);

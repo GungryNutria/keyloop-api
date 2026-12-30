@@ -13,7 +13,7 @@ if (!hayPsql && !process.env.CI) console.warn('Sin psql (PSQL_BIN): se omiten la
 
 const BORRA = [
   'avisos_equipo_vistos', 'avisos_equipo', 'recordatorios_envios', 'recordatorios_corridas', 'avisos_whatsapp', 'consentimientos_whatsapp', 'reembolsos', 'devoluciones_ticket', 'solicitudes', 'solicitudes_factura', 'historial_pagos_importado',
-  'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_correcciones', 'cierres_caja', 'gastos',
+  'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_correcciones', 'cierres_caja', 'cajas_iniciales', 'gastos',
   'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera', 'titulares', 'unidades', 'importaciones',
 ];
 const CONSERVA = ['calles', 'tarifas', 'ciclos_escolares', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
@@ -62,6 +62,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO historial_pagos_importado (empresa_id, privada_id, tag_id, mes, meses_pagados, importacion_id) VALUES (e, p, tag1, '2026-01-01', 1, imp);
       INSERT INTO gastos (empresa_id, privada_id, folio, monto_centavos, concepto, usuario_id, idempotency_key) VALUES (e, p, 1, 100, 'Prueba', caja, 'g1') RETURNING id INTO gas;
       INSERT INTO series_folio (empresa_id, privada_id, serie, siguiente) VALUES (e, p, 'gasto', 2);
+      INSERT INTO cajas_iniciales (empresa_id, privada_id, fecha, monto_centavos, desglose, saldo_inicial_centavos, creado_por) VALUES (e, p, '2026-02-10', 100, '{"100": 1}', 100, sup) ON CONFLICT (privada_id) DO NOTHING;
       INSERT INTO cierres_caja (empresa_id, privada_id, fecha, saldo_inicial_centavos, efectivo_cobrado_centavos, gastos_efectivo_centavos, esperado_centavos, contado_centavos, diferencia_centavos,
           retiro_banco_centavos, saldo_calculado_centavos, saldo_a_continuar_centavos, cerrado_por, resumen)
         VALUES (e, p, '2026-02-10', 0, 9000, 100, 8900, 8900, 0, 0, 8900, 8900, caja, '{"version": 1}') RETURNING id INTO cie;

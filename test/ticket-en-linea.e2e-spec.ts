@@ -5,7 +5,7 @@ import { conContexto } from '../src/db/contexto';
 import { ContextoSolicitud } from '../src/db/contexto-solicitud';
 import { CobroService, type TicketACrear } from '../src/modulos/cobro/cobro.service';
 import { escenarioHttp, textoPdf } from './arnes';
-import { contando } from './escenarios/corte';
+import { conCajaInicial, contando } from './escenarios/corte';
 
 /**
  * Spec 020 F2, T-1: el ticket que cobra el sistema (la pasarela de pago en línea), sin cajero y con método `en_linea`.
@@ -153,7 +153,7 @@ describe('ticket cobrado en línea, sin cajero (spec 020 F2, T-1)', () => {
   it('AC-13/AC-19 (discriminante): el corte del día con en_linea responde 200, lo congela en el snapshot y uno posterior sale con efecto 0', async () => {
     const abierto = await e.api('admin.demo').get(`${V}/cierres/dia?fecha=${DIA}`);
     expect([abierto.status, abierto.body.estado, abierto.body.efectivoCobradoCentavos, abierto.body.ticketsEfectivo]).toEqual([200, 'abierto', 0, 0]);
-    const cierre = await e.api('admin.demo').post(`${V}/cierres`, contando({ fecha: DIA, saldoInicialCentavos: 10_000, esperadoCentavos: 10_000, contadoCentavos: 10_000, retiroBancoCentavos: 0 }));
+    const cierre = await e.api('admin.demo').post(`${V}/cierres`, contando(await conCajaInicial(db, norte, { fecha: DIA, saldoInicialCentavos: 10_000, esperadoCentavos: 10_000, contadoCentavos: 10_000, retiroBancoCentavos: 0 })));
     expect([cierre.status, cierre.body.estado]).toEqual([201, 'cerrado']);
     const resumen = (await db.query('SELECT resumen FROM cierres_caja WHERE privada_id = $1 AND fecha = $2', [norte, DIA])).rows[0].resumen;
     expect(resumen.porMetodo.en_linea).toEqual({ tickets: 1, centavos: ticketA.totalCentavos });

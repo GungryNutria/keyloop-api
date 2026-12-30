@@ -49,8 +49,8 @@ export class FilaPeriodoDto {
 export class CortesPeriodoDto {
   diasCerrados!: number;
   /**
-   * Días anteriores a hoy y posteriores al primer cierre de la privada, sin corte y con movimiento de efectivo en la caja (cobros, gastos o
-   * devoluciones en efectivo): los mismos que arrastra el corte. 0 si la privada nunca ha cerrado. Hoy no cuenta: está en curso. Uno anterior al
+   * Días anteriores a hoy y posteriores al primer cierre de la privada (o desde que se configuró su caja; SCRUM-82), sin corte y con movimiento de efectivo en la caja (cobros, gastos o
+   * devoluciones en efectivo): los mismos que arrastra el corte. 0 si la privada nunca ha cerrado ni configurado su caja. Hoy no cuenta: está en curso. Uno anterior al
    * último cierre ya no se puede cerrar.
    */
   diasSinCerrar!: number;

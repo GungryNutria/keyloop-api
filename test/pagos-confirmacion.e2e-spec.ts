@@ -4,7 +4,7 @@ import { openpayFalso } from './openpay-falso';
 import { BASIC, R, WEBHOOK, piezas } from './pagos-piezas';
 import { PagosDb } from '../src/db/pagos';
 import { BarridoPagos } from '../src/modulos/pagos/barrido';
-import { contando } from './escenarios/corte';
+import { conCajaInicial, contando } from './escenarios/corte';
 
 describe('pago en línea: webhook y confirmación (spec 020 F2, T-3)', () => {
   const f = openpayFalso();
@@ -360,8 +360,8 @@ describe('pago en línea: concurrencia, día cerrado e interruptor (spec 020 F2,
   it('AC-13 (discriminante): con el día ya cerrado el ticket se crea igual y el corte lo muestra como movimiento posterior con efecto 0', async () => {
     const DIA = '2026-12-04';
     const id = await p.pagar('x-2');
-    const cerrar = (esperadoCentavos: number) =>
-      panel.api.post('/api/v1/cierres', contando({ fecha: DIA, saldoInicialCentavos: 10_000, esperadoCentavos, contadoCentavos: esperadoCentavos, retiroBancoCentavos: 0 }));
+    const cerrar = async (esperadoCentavos: number) =>
+      panel.api.post('/api/v1/cierres', contando(await conCajaInicial(p.e.admin, p.e.ids.privadas.norte, { fecha: DIA, saldoInicialCentavos: 10_000, esperadoCentavos, contadoCentavos: esperadoCentavos, retiroBancoCentavos: 0 })));
     let cierre = await cerrar(10_000);
     if (cierre.status === 409 && cierre.body.codigo === 'CIFRAS_CAMBIARON') cierre = await cerrar(cierre.body.detalles.esperadoCentavos);
     expect([cierre.status, cierre.body.estado]).toEqual([201, 'cerrado']);

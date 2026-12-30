@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp, esperarBloqueo } from './arnes';
-import { cerrarViejo, enPiezas, type CuerpoCierre, type Piezas } from './escenarios/corte';
+import { cerrarViejo, conCajaInicial, enPiezas, ponerCajaInicial, type CuerpoCierre, type Piezas } from './escenarios/corte';
 
 /**
  * Spec 053: varios días seguidos de la misma caja, contra una caja física simulada (el oráculo). Cada peso entra una sola vez al saldo, y cerrar
@@ -98,14 +98,15 @@ describe('cadena de cortes (spec 053)', () => {
         continue;
       }
 
+      if (i === 0) await ponerCajaInicial(db, norte, fecha, 100_000);
       const d = await dia(fecha);
-      expect([fecha, i === 0 ? null : d.esperadoCentavos]).toEqual([fecha, i === 0 ? null : libro]);
+      expect([fecha, d.esperadoCentavos]).toEqual([fecha, libro]);
       const con = r() < 0.6;
       const contado = enPiezas(fisica);
       const retiro = con ? contado.map((x) => ({ ...x, cantidad: Math.floor(r() * (x.cantidad + 1)) })).filter((x) => x.cantidad > 0) : [];
       const retirado = con ? suma(retiro) : entre(Math.min(fisica, libro) / 2);
       const cuerpo = {
-        fecha, ...(i === 0 ? { saldoInicialCentavos: 100_000 } : {}), esperadoCentavos: libro, contadoCentavos: fisica, retiroBancoCentavos: retirado, observaciones: 'Prueba',
+        fecha, esperadoCentavos: libro, contadoCentavos: fisica, retiroBancoCentavos: retirado, observaciones: 'Prueba',
       };
       const cierre = con ? await cerrar({ ...cuerpo, contadoDesglose: contado, ...(retirado > 0 ? { retiroDesglose: retiro, retiroRecibe: 'Persona Prueba' } : {}) }) : await viejo(cuerpo);
       expect([fecha, cierre.status, cierre.body.cierre?.diferenciaCentavos]).toEqual([fecha, con ? 201 : 200, perdido]);
@@ -147,7 +148,7 @@ describe('cadena de cortes (spec 053)', () => {
   });
 
   it('N1: al cerrar un día atrasado avisa del efectivo de los días que siguen; contando sin él, el siguiente cuadra', async () => {
-    await cerrar({ fecha: '2026-11-19', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 });
+    await cerrar(await conCajaInicial(db, norte, { fecha: '2026-11-19', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 }));
     await ticket('2026-11-20', 30_000);
     await ticket('2026-11-21', 50_000);
     const d20 = await dia('2026-11-20');
@@ -170,7 +171,7 @@ describe('cadena de cortes (spec 053)', () => {
   });
 
   it('un día saltado con tarjeta y transferencia solo arrastra su efectivo, y tampoco cuentan como efectivo posterior', async () => {
-    await cerrar({ fecha: '2026-11-19', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 });
+    await cerrar(await conCajaInicial(db, norte, { fecha: '2026-11-19', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 }));
     await ticket('2026-11-20', 30_000);
     await ticket('2026-11-20', 11_100, 'tarjeta');
     await ticket('2026-11-20', 22_200, 'transferencia');
@@ -205,14 +206,14 @@ describe('cadena de cortes (spec 053)', () => {
   };
 
   it('D-7: cerrar espera al gasto en curso y ya lo ve: 409 CIFRAS_CAMBIARON, sin cierre', async () => {
-    const cuerpo = { fecha: '2026-11-10', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 };
+    const cuerpo = await conCajaInicial(db, norte, { fecha: '2026-11-10', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 });
     const r = await mientrasEspera(() => cerrar(cuerpo), (tx) => gasto('2026-11-10', 5_000, tx));
     expect([r.status, r.body.codigo, r.body.detalles]).toEqual([409, 'CIFRAS_CAMBIARON', { esperadoCentavos: 95_000, declaradoCentavos: 100_000 }]);
     expect((await db.query('SELECT count(*)::int AS n FROM cierres_caja')).rows[0].n).toBe(0);
   });
 
   it.each(['admin.demo', 'super.norte'])('D-7: ajustar (%s) espera al cierre en curso y ya lo ve: 409 NO_ES_ULTIMO_CIERRE, sin ajuste', async (usuario) => {
-    const c = await cerrar({ fecha: '2026-11-10', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 });
+    const c = await cerrar(await conCajaInicial(db, norte, { fecha: '2026-11-10', saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: enPiezas(100_000), retiroBancoCentavos: 0 }));
     const r = await mientrasEspera(
       () => e.api(usuario).post(`${V}/cierres/${c.body.cierre.id}/ajuste`, { ajusteCentavos: 5_000, ajusteDesglose: enPiezas(5_000), motivo: 'Prueba' }),
       // El cierre del 11, copia del 10.
@@ -235,7 +236,7 @@ describe('cadena de cortes (spec 053)', () => {
       await gasto(f, 10_000);
     }
     const base = { esperadoCentavos: 100_000, contadoCentavos: 100_000, retiroBancoCentavos: 0 };
-    expect((await viejo({ ...base, fecha: '2026-11-10', saldoInicialCentavos: 100_000 })).status).toBe(200);
+    expect((await viejo(await conCajaInicial(db, norte, { ...base, fecha: '2026-11-10', saldoInicialCentavos: 100_000 }))).status).toBe(200);
     const con = await cerrar({ ...base, fecha: '2026-11-11', contadoDesglose: enPiezas(100_000) });
     expect(con.status).toBe(201);
     await cancelar('2026-11-10');
