@@ -243,7 +243,7 @@ export interface Config {
   sesionInactividadHoras: number;
   /** Vida máxima de una sesión en horas (P2-7: 14, cubre un turno de 11 a 21 h). */
   sesionVidaMaximaHoras: number;
-  /** Rutas `/residente/*` encendidas (REQ-R27). En producción exigen WhatsApp (spec 020, H6). */
+  /** Rutas `/residente/*` encendidas (REQ-R27). En producción exigen un `CODIGO_MODO` escrito (`whatsapp` o `ninguno`; spec 020, H6, y 031) y `CONFIAR_PROXIES`. */
   residentesHabilitado: boolean;
   /** Cómo llega el código de acceso; en producción solo `whatsapp`, `ninguno` (spec 031, sin código) o nulo (sin definir: el portal no enciende). */
   codigoModo: 'registro' | 'whatsapp' | 'ninguno' | null;
@@ -366,10 +366,10 @@ export function cargarConfig(
   const conS3 = faltanDocumentos.length === 0;
   if (!conS3 && faltanDocumentos.length < DOCUMENTOS_REQUERIDAS.length) problemas.push(`${faltanDocumentos.join(', ')}: van las cuatro DOCUMENTOS_S3_* o ninguna`);
   if (vars.DOCUMENTOS_ALMACEN && vars.APP_ENV === 'production') problemas.push('DOCUMENTOS_ALMACEN: "memoria" pierde los documentos al reiniciar y no se permite en producción');
-  // Spec 045 (G5): sin esto, todos los celulares contarían como una sola red y la evidencia de cada firma llevaría la IP del proxy. Solo con los documentos
-  // encendidos: apagados, producción arranca igual que siempre.
-  if (vars.APP_ENV === 'production' && conS3 && Number(vars.CONFIAR_PROXIES ?? 0) < 1) {
-    problemas.push('CONFIAR_PROXIES: en producción, con los documentos encendidos, es obligatoria: sin ella la firma en el celular guarda la IP del proxy y no la del cliente (2 con Traefik y nginx delante de la API)');
+  // Spec 045 (G5): sin esto, todos los celulares contarían como una sola red y la evidencia de cada firma llevaría la IP del proxy. Spec 055: también
+  // con el portal, donde todos los residentes compartirían los topes por IP. Con los dos apagados, producción arranca igual que siempre.
+  if (vars.APP_ENV === 'production' && (conS3 || habilitado) && Number(vars.CONFIAR_PROXIES ?? 0) < 1) {
+    problemas.push('CONFIAR_PROXIES: en producción, con los documentos o el portal de residentes encendidos, es obligatoria (1 o más): sin ella la API ve la IP del proxy y no la del cliente, en la evidencia de las firmas y en los límites por IP (2 con Traefik y nginx delante de la API)');
   }
   // Spec 051 (AC-10, AC-24): encendido a medias no arranca. Solo se dicen los nombres, nunca los valores.
   const correoSmtp = vars.CORREO_MODO === 'smtp';

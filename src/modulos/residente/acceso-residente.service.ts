@@ -6,6 +6,7 @@ import { ErrorApi } from '../../comun/error-api';
 import { sha256 } from '../../comun/guards';
 import type { Config } from '../../comun/config';
 import type { SesionResidente } from '../../comun/sesion';
+import { redDe } from '../../comun/red';
 import { AVISO_PRIVACIDAD_VIGENTE, esAvisoVigente } from '../../core/aviso-privacidad';
 import { normalizarCelularMx } from '../../core/contacto';
 import { sonTerminosCondicionesVigentes, TERMINOS_VIGENTES } from '../../core/terminos';
@@ -21,13 +22,18 @@ import { ENVIADOR_CODIGO, EnviadorCodigo, enmascarar } from './codigo';
 
 const REENVIO_SEGUNDOS = 60;
 const VENCE_SEGUNDOS = 600;
-const CONSULTAS = { ventana: 15 * 60, max: 30 }; // REQ-R20, por IP
+const CONSULTAS = { ventana: 15 * 60, max: 120 }; // REQ-R20 y spec 055, por IP: cuenta todas; holgado porque la web pasa por aquí también para entrar
 const ENTRADAS = { ventana: 15 * 60, max: 5 }; // REQ-R22, por celular
-/** Argon2 corre en rutas públicas: además del límite por celular, uno por IP antes de hashear. */
+/** Argon2 corre en rutas públicas: además del límite por celular, topes por IP antes de hashear. Al entrar, uno de fallos (se libera al acertar) y otro de todas las entradas. */
 const ENTRADAS_IP = { ventana: 15 * 60, max: 30 };
+const ENTRADAS_TOTAL_IP = { ventana: 15 * 60, max: 120 };
 const CONTRASENAS_IP = { ventana: 15 * 60, max: 20 };
-/** Spec 031: crear cuenta sin código. Por IP frena la creación masiva (cuenta también las que salen bien: puede estorbar tras el WiFi de la caja); por celular, quien insiste con uno. */
+/** Spec 031 y 055: crear cuenta sin código. Por IP solo cuentan los intentos que no crean la cuenta (varias personas en el WiFi de la caja no se estorban); por celular, quien insiste con uno. */
 const CREAR_IP = { ventana: 60 * 60, max: 10 };
+/** Spec 055: altas por IP (de una IPv6, su red: `redDe`). Sin código, es lo que frena la creación masiva de cuentas ajenas. */
+const ALTAS_IP = { hora: 30, dia: 60 };
+/** Spec 055: respuestas «no registrado» por IP, de `acceso/celular` y `acceso/crear` juntas: frena probar números para saber cuáles están dados de alta. */
+const NO_REGISTRADOS_IP = { hora: 40, dia: 200 };
 const CREAR_CELULAR = { ventana: 15 * 60, max: 5 };
 /** Hash de relleno: el tiempo de una contraseña incorrecta no delata si el celular tiene cuenta. */
 const HASH_RELLENO = hash('relleno-sin-uso');
@@ -112,12 +118,49 @@ export class AccesoResidenteService {
     return new ErrorApi(429, 'DEMASIADOS_ENVIOS', mensaje, { detalles: { reintentarEnSegundos: r.reintentarEn } });
   }
 
+  private demasiadosIntentos(segundos: number): ErrorApi {
+    const espera = segundos > 60 * 60 ? 'Intenta de nuevo más tarde.' : 'Espera unos minutos.';
+    return new ErrorApi(429, 'DEMASIADOS_INTENTOS', `Demasiados intentos. ${espera}`, { detalles: { reintentarEnSegundos: segundos } });
+  }
+
+  /**
+   * Aparta un lugar de la red en dos topes, por hora y en 24 h. Una llave por tope, para que cada uno sea atómico con peticiones simultáneas; si el del
+   * día rechaza, devuelve el lugar de la hora. `lleno`: el 429 si no hubo lugar (y no queda nada apartado). `liberar` devuelve los dos.
+   */
+  private async apartarIp(nombre: 'altas' | 'noreg', ip: string, topes: { hora: number; dia: number }): Promise<{ lleno: ErrorApi | null; liberar: () => Promise<void> }> {
+    const [hora, dia] = [`${nombre}:ip:${redDe(ip)}`, `${nombre}-dia:ip:${redDe(ip)}`];
+    const nada = async (): Promise<void> => undefined;
+    const h = await this.db.limite(hora, 60 * 60, topes.hora, true);
+    if (!h.permitido) return { lleno: this.demasiadosIntentos(h.reintentarEn), liberar: nada };
+    const d = await this.db.limite(dia, 24 * 60 * 60, topes.dia, true);
+    if (!d.permitido) {
+      await this.db.liberarLimite(hora);
+      return { lleno: this.demasiadosIntentos(d.reintentarEn), liberar: nada };
+    }
+    return {
+      lleno: null,
+      liberar: async () => {
+        await this.db.liberarLimite(hora);
+        await this.db.liberarLimite(dia);
+      },
+    };
+  }
+
+  /** `estadoCelular` con el tope de «no registrado» de la red: aparta el lugar antes de consultar y lo libera si el celular sí está registrado. */
+  private async estadoConTope(celular: string, ip: string) {
+    const { lleno, liberar } = await this.apartarIp('noreg', ip, NO_REGISTRADOS_IP);
+    const estado = await this.db.estadoCelular(celular);
+    if (estado !== 'no_registrado') await liberar();
+    return { estado, lleno };
+  }
+
   /** REQ-R2 (FX-R1): a dónde sigue el residente; con `codigo` ya se mandó el de activar. */
   async consultarCelular(crudo: string, ip: string): Promise<SiguientePasoDto> {
     const celular = this.celularValido(crudo);
-    const l = await this.db.limite(`consulta:ip:${ip}`, CONSULTAS.ventana, CONSULTAS.max, true);
-    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
-    const siguiente = await this.db.estadoCelular(celular);
+    await this.limitarIp(`consulta:ip:${redDe(ip)}`, CONSULTAS);
+    const { estado: siguiente, lleno } = await this.estadoConTope(celular, ip);
+    // Con el tope lleno, quien ya tiene cuenta sigue entrando; sin cuenta y no registrado dan el mismo 429, para no delatar cuáles están dados de alta.
+    if (lleno && siguiente !== 'contrasena') throw lleno;
     // Spec 031: sin código, la primera vez es `crear` (nunca emite ni manda nada) y quien olvidó su contraseña va a la caja.
     if (this.config.codigoModo === 'ninguno') {
       if (siguiente === 'codigo') return { siguiente: 'crear' };
@@ -165,7 +208,7 @@ export class AccesoResidenteService {
   /** Registra un intento de esa IP (atómico) y, si ya rebasó el tope, responde 429 sin gastar CPU en argon2. */
   private async limitarIp(llave: string, tope: { ventana: number; max: number }): Promise<void> {
     const l = await this.db.limite(llave, tope.ventana, tope.max, true);
-    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
+    if (!l.permitido) throw this.demasiadosIntentos(l.reintentarEn);
   }
 
   /** Activar crea la cuenta; recuperar cambia la contraseña y cierra todas las sesiones anteriores. En los dos casos entra con sesión nueva (FX-R2, FX-R4). */
@@ -175,7 +218,7 @@ export class AccesoResidenteService {
     this.validarContrasena(d.contrasena);
     // Spec 023 (R-2) y 025 (T-5): sin la aceptación del aviso y de los términos vigentes no hay cuenta. Antes de tocar la verificación: no se consume.
     const { aviso, terminos } = d.proposito === 'activar' ? this.documentosParaActivar(d.avisoPrivacidad, d.terminos, ip) : {};
-    await this.limitarIp(`contrasena:ip:${ip}`, CONTRASENAS_IP);
+    await this.limitarIp(`contrasena:ip:${redDe(ip)}`, CONTRASENAS_IP);
     // Una verificación inventada o vencida se rechaza sin calcular argon2; `fijarContrasena` la vuelve a comprobar y la consume.
     if (!(await this.db.verificacionVigente(celular, d.proposito, sha256(d.verificacion)))) throw new ErrorApi(422, 'VERIFICACION_INVALIDA', 'La verificación venció. Pide un código nuevo.');
     const token = randomBytes(32).toString('base64url');
@@ -189,7 +232,7 @@ export class AccesoResidenteService {
 
   /**
    * Spec 031 (`CODIGO_MODO=ninguno`): primera vez sin código. Orden: modo (404) → celular, contraseña, aviso y términos (400/409) → límites (429) →
-   * estado del celular (cuenta existente o celular sin titulares, 409/401, sin gastar argon2) → hash → una transacción con la cuenta, la
+   * estado del celular (cuenta existente o celular sin titulares, 409/401, sin gastar argon2) → tope de altas de la IP (429) → hash → una transacción con la cuenta, la
    * evidencia del aviso y de los términos (spec 025 T-5, como `acceso/contrasena`), la bitácora `activar_portal` (`sinCodigo`) de cada titular y la casilla de WhatsApp. Nunca cambia una cuenta existente.
    */
   async crearCuenta(d: CrearCuentaDto, ip: string, canal: Canal): Promise<SesionConToken> {
@@ -197,20 +240,25 @@ export class AccesoResidenteService {
     const celular = this.celularValido(d.celular);
     this.validarContrasena(d.contrasena);
     const { aviso, terminos } = this.documentosParaActivar(d.avisoPrivacidad, d.terminos, ip);
-    await this.limitarIp(`contrasena:ip:${ip}`, CONTRASENAS_IP);
-    await this.limitarIp(`crear:ip:${ip}`, CREAR_IP);
+    const llaveIp = `crear:ip:${redDe(ip)}`;
+    await this.limitarIp(llaveIp, CREAR_IP);
     const llave = `crear:${celular}`;
     const l = await this.db.limite(llave, CREAR_CELULAR.ventana, CREAR_CELULAR.max, true);
     if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEnSegundos: l.reintentarEn } });
-    const estado = await this.db.estadoCelular(celular);
+    const { estado, lleno } = await this.estadoConTope(celular, ip);
+    if (lleno) throw lleno;
     if (estado === 'no_registrado') throw SIN_TITULARES();
     if (estado === 'contrasena') throw CUENTA_YA_EXISTE_SIN_CODIGO();
+    const alta = await this.apartarIp('altas', ip, ALTAS_IP); // no se libera, aunque la creación falle
+    if (alta.lleno) throw alta.lleno;
     const token = randomBytes(32).toString('base64url');
     const porTitular = this.activarPortal(celular, canal, d.aceptaAvisos === true);
     const r = await this.db.crearCuenta(celular, await hash(d.contrasena), sha256(token), canal, this.config.residenteSesion, aviso, terminos, porTitular);
     if (r.resultado === 'no_registrado') throw SIN_TITULARES();
     if (r.resultado === 'cuenta_ya_existe') throw CUENTA_YA_EXISTE_SIN_CODIGO();
-    await this.db.liberarLimite(llave); // solo los intentos que no lograron crear cuentan
+    // Solo cuentan los intentos que no lograron crear
+    await this.db.liberarLimite(llave);
+    await this.db.liberarLimite(llaveIp);
     return this.sesionNueva(token, canal);
   }
 
@@ -250,11 +298,14 @@ export class AccesoResidenteService {
     };
   }
 
-  /** REQ-R22: 5 contraseñas incorrectas por celular en 15 minutos bloquean ese celular. */
+  /** REQ-R22: 5 contraseñas incorrectas por celular en 15 minutos bloquean ese celular. Spec 055: por IP, 30 fallos y 120 entradas en total en 15 minutos. */
   async entrar(d: EntrarResidenteDto, ip: string, canal: Canal): Promise<SesionConToken> {
     const celular = this.celularValido(d.celular);
-    await this.limitarIp(`entrar:ip:${ip}`, ENTRADAS_IP);
+    await this.limitarIp(`entrar-total:ip:${redDe(ip)}`, ENTRADAS_TOTAL_IP);
+    const llaveIp = `entrar:ip:${redDe(ip)}`;
+    await this.limitarIp(llaveIp, ENTRADAS_IP);
     const cuenta = await this.comprobarContrasena(celular, d.contrasena);
+    await this.db.liberarLimite(llaveIp); // solo cuentan los fallos: varias personas en la misma red no se estorban
     const token = randomBytes(32).toString('base64url');
     await this.db.crearSesion(cuenta.id, sha256(token), canal, this.config.residenteSesion);
     return this.sesionNueva(token, canal);
