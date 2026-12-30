@@ -104,7 +104,7 @@ describe('corte del cajero (spec 053, AC-5)', () => {
     const sinAjuste = { ajusteSaldoCentavos: null, ajuste: null, ajusteDesglose: null };
     const pide = await x.e.api('super.norte').post(`${V}/cierres/${id}/ajuste`, ajuste);
     const solicitudId = pide.body.ajustePendiente.solicitudId;
-    expect(pide.body.ajustePendiente).toEqual({ solicitudId, cierreId: id, cierreFecha: x.hoy, ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)] });
+    expect(pide.body.ajustePendiente).toEqual({ solicitudId, cierreId: id, cierreFecha: x.hoy, ajusteCentavos: 5_000, ajusteDesglose: [p(50, 1)], movimientoCentavos: 5_000, movimientoDesglose: [p(50, 1)] });
     const pendiente = await suyo();
     expect(pendiente.ajustePendiente).toEqual({ cierreFecha: x.hoy });
     expect(pendiente.cierre).toMatchObject({ ...sinAjuste, saldoAContinuarCentavos: 210_000 });

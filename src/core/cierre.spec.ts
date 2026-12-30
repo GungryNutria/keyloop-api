@@ -1,5 +1,5 @@
 import {
-  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, mismoAjuste, reembolsosDelResumen, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre, type CifrasCierre,
+  ajustarSaldo, calcularCierre, construirResumen, deltaPosterior, esperadoDelDia, mismoAjuste, movimientoDelAjuste, reembolsosDelResumen, reembolsosEnEfectivo, saldoInicialDelDia, validarFechaCierre, type CifrasCierre,
 } from './cierre';
 import { DENOMINACIONES } from './denominaciones';
 import { ErrorNegocio } from './errores';
@@ -403,5 +403,16 @@ describe('corte por denominación (spec 053)', () => {
     const c = calcularCierre(conRetiro);
     const a = ajustarSaldo(c, 5_000, 'x', { '5000': 1 }).cifras;
     expect([mismoAjuste(a, ajustarSaldo(a, 5_000, 'x', { '5000': 1 }).cifras), mismoAjuste(a, ajustarSaldo(a, 5_000, 'x', { '1000': 5 }).cifras), mismoAjuste(c, a)]).toEqual([true, false, false]);
+  });
+
+  it('SCRUM-91: el movimiento es el acumulado nuevo menos el que había, en pesos y en piezas; sin desglose, solo en pesos', () => {
+    const c = calcularCierre(conRetiro);
+    const a = ajustarSaldo(c, 5_000, 'x', { '5000': 1 }).cifras;
+    const b = ajustarSaldo(a, 1_000, 'x', { '1000': 1 }).cifras;
+    const cero = ajustarSaldo(b, 0, 'x', {}).cifras;
+    expect([movimientoDelAjuste(c, a), movimientoDelAjuste(a, b), movimientoDelAjuste(b, cero)]).toEqual([
+      { movimientoCentavos: 5_000, movimientoDesglose: { '5000': 1 } }, { movimientoCentavos: -4_000, movimientoDesglose: { '5000': -1, '1000': 1 } }, { movimientoCentavos: -1_000, movimientoDesglose: { '1000': -1 } },
+    ]);
+    expect(movimientoDelAjuste(ajustarSaldo(ANTERIOR, 500, 'x').cifras, ajustarSaldo(ANTERIOR, -200, 'x').cifras)).toEqual({ movimientoCentavos: -700, movimientoDesglose: null });
   });
 });
