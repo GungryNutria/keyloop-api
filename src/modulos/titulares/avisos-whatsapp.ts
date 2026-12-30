@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 import { consentimientoVigente } from '../../core/contacto';
 import type { AvisosWhatsappVistaDto } from './titulares.dto';
 
-/** Una fila de `avisos_whatsapp` (spec 021): la última decisión del titular y el celular con el que la tomó. */
+/** La última decisión del titular (spec 021), de `consentimientos_whatsapp`, y el celular con el que la tomó. */
 export interface FilaAviso {
   acepta: boolean;
   celular: string;
@@ -13,7 +13,7 @@ export interface FilaAviso {
 /** La decisión guardada del titular, o nula. Con el rol residente, la RLS solo deja ver la suya. */
 export async function leerAviso(m: EntityManager, titularId: string): Promise<FilaAviso | null> {
   const [f]: { acepta: boolean; celular: string; origen: 'caja' | 'portal'; actualizado_en: Date }[] = await m.query(
-    'SELECT acepta, celular, origen, actualizado_en FROM avisos_whatsapp WHERE titular_id = $1',
+    'SELECT acepta, celular, origen, en AS actualizado_en FROM consentimientos_whatsapp WHERE titular_id = $1 ORDER BY numero DESC LIMIT 1',
     [titularId],
   );
   return f ? { acepta: f.acepta, celular: f.celular, origen: f.origen, actualizadoEn: f.actualizado_en } : null;
@@ -29,7 +29,10 @@ export function vistaAviso(fila: FilaAviso | null, celularTitular: string | null
   };
 }
 
-/** Guarda la decisión (una fila por titular). Desde el portal lleva la cuenta del residente; desde la caja, el usuario. */
+/**
+ * Guarda la decisión: reescribe la fila del titular en `avisos_whatsapp` y su trigger la agrega a `consentimientos_whatsapp`. Desde el portal lleva
+ * la cuenta del residente; desde la caja, el usuario.
+ */
 export async function guardarAviso(
   m: EntityManager,
   a: { empresaId: string; privadaId: string; titularId: string; celular: string; acepta: boolean; origen: 'caja' | 'portal'; usuarioId: string | null; cuentaResidenteId: string | null },
