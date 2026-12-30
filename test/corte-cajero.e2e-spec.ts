@@ -15,6 +15,8 @@ const masDias = (f: string, n: number) => new Date(Date.parse(`${f}T00:00:00Z`) 
 describe('corte del cajero (spec 053, AC-5)', () => {
   let x: Awaited<ReturnType<typeof prepararDevoluciones>>;
   const corte = (u: string, fecha?: string) => x.e.api(u).get(`${V}/cierres/dia${fecha ? `?fecha=${fecha}` : ''}`);
+  /** No `x.lunes` (hace 47 horas): de las 23:00 a las 24:00 eso ya es ayer. */
+  const anteayer = () => masDias(x.hoy, -2);
   const cerrar = (u: string, cuerpo: object) => x.e.api(u).post(`${V}/cierres`, cuerpo);
   beforeAll(async () => {
     x = await prepararDevoluciones();
@@ -24,11 +26,11 @@ describe('corte del cajero (spec 053, AC-5)', () => {
   it('el primer cierre de la privada sigue siendo del administrador', async () => {
     const r = await cerrar('caja.norte', { fecha: x.hoy, saldoInicialCentavos: 0, esperadoCentavos: 0, contadoCentavos: 0, contadoDesglose: [], retiroBancoCentavos: 0 });
     expect([r.status, r.body.codigo]).toEqual([403, 'SIN_PERMISO']);
-    expect((await cerrar('admin.demo', { fecha: x.lunes, saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, retiroBancoCentavos: 0 })).status).toBe(201);
+    expect((await cerrar('admin.demo', { fecha: anteayer(), saldoInicialCentavos: 100_000, esperadoCentavos: 100_000, contadoCentavos: 100_000, retiroBancoCentavos: 0 })).status).toBe(201);
   });
 
   it('D9: otro día da 403 SOLO_DIA_DE_HOY al consultar y al cerrar, esté cerrado, atrasado o por venir; no se guarda nada', async () => {
-    for (const fecha of [x.lunes, masDias(x.hoy, -1), masDias(x.hoy, 1)]) {
+    for (const fecha of [anteayer(), masDias(x.hoy, -1), masDias(x.hoy, 1)]) {
       const esperado = [403, 'SOLO_DIA_DE_HOY', { fecha, hoy: x.hoy }];
       const ve = await corte('caja.norte', fecha);
       const cierra = await cerrar('caja.norte', { fecha, esperadoCentavos: 100_000, contadoCentavos: 100_000, contadoDesglose: [p(1000, 1)], retiroBancoCentavos: 0 });
