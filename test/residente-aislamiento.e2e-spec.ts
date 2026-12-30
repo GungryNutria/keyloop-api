@@ -83,7 +83,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     const vacias = [
       'empresas', 'usuarios', 'usuario_privadas', 'sesiones', 'tarifas', 'ciclos_escolares', 'descuentos', 'series_folio', 'datos_fiscales',
       'solicitudes', 'turnos', 'solicitudes_factura', 'panel_personas', 'cargas_panel', 'carga_panel_tags', 'importaciones', 'marbete_asignaciones',
-      'bitacora', 'gastos', 'cierres_caja', 'cierres_correcciones', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos', 'devoluciones_ticket',
+      'bitacora', 'gastos', 'cajas_iniciales', 'cierres_caja', 'cierres_correcciones', 'historial_pagos_importado', 'proyecciones_historial', 'reembolsos', 'devoluciones_ticket',
       'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones',
       'pagos_en_linea_alertas', 'pagos_barrido_latido', 'pagos_en_linea_devoluciones', 'promos', 'inventario_tags', 'inventario_bloques', 'documentos_titular', 'documentos_borrado_latido', 'firmas_impresiones', 'firmas_titular', 'enlaces_firma', 'altas_en_espera', 'enlaces_pre_registro', 'frases_dia', 'avisos_equipo', 'avisos_equipo_vistos',
     ];
@@ -160,7 +160,7 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
       // Spec 056: un aviso al equipo, que el residente tampoco debe ver.
       await m.query("INSERT INTO avisos_equipo (empresa_id, privada_id, creado_por, titulo, texto, roles, inicio, fin, idempotency_key) VALUES ($1, $2, $3, 'Aviso ficticio', 'Texto', '{administrador}', now(), now() + interval '1 day', 'aislamiento')", [innovaccess, norte, ids.usuarios['admin.demo']]);
       // Con el panel hay datos en esas tablas (si no, la prueba no probaría nada)
-      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cierres_caja', 'cierres_correcciones', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos', 'inventario_tags', 'inventario_bloques', 'altas_en_espera', 'avisos_equipo']) expect(await cuantas(m, t)).toBeGreaterThan(0);
+      for (const t of ['empresas', 'usuarios', 'tarifas', 'series_folio', 'datos_fiscales', 'bitacora', 'marbete_asignaciones', 'gastos', 'cajas_iniciales', 'cierres_caja', 'cierres_correcciones', 'historial_pagos_importado', 'proyecciones_historial', 'solicitudes', 'reembolsos', 'devoluciones_ticket', 'avisos_whatsapp', 'recordatorios_envios', 'recordatorios_corridas', 'pagos_en_linea', 'pagos_terminos_aceptaciones', 'promos', 'inventario_tags', 'inventario_bloques', 'altas_en_espera', 'avisos_equipo']) expect(await cuantas(m, t)).toBeGreaterThan(0);
       await comoResidente(m, ids.titulares.ana);
       for (const t of vacias) expect([t, await cuantas(m, t)]).toEqual([t, 0]);
     });

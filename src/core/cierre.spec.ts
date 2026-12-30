@@ -156,9 +156,15 @@ describe('saldo inicial arrastrado (R-3, D-2)', () => {
     expect(s.centavos).toBe(185_463);
   });
 
-  it('AC-2 primer cierre: el saldo capturado por el admin, sin arrastre', () => {
-    expect(saldoInicialDelDia('2026-12-01', { tipo: 'captura', saldoInicial: 50_000 })).toEqual({ centavos: 50_000, origen: 'captura', desdeCierre: null, diasSinCerrar: [] });
-    expect(falla(() => saldoInicialDelDia('2026-12-01', { tipo: 'captura', saldoInicial: -1 })).codigo).toBe('MONTO_INVALIDO');
+  it('SCRUM-82: sin cierre anterior, la caja inicial de Configuración (también negativa) más los días sin cerrar desde ese día, inclusive', () => {
+    const de = (fecha: string, diasSinCerrar: { fecha: string; efectivoCobrado: number; gastosEfectivo: number }[] = []) =>
+      saldoInicialDelDia(fecha, { tipo: 'configuracion', caja: { fecha: '2026-12-04', saldoInicial: -30_000 }, diasSinCerrar });
+    expect(de('2026-12-04')).toEqual({ centavos: -30_000, origen: 'configuracion', desdeCierre: null, diasSinCerrar: [] });
+    expect(de('2026-12-06', [{ fecha: '2026-12-04', efectivoCobrado: 80_000, gastosEfectivo: 10_000 }])).toMatchObject({ centavos: 40_000, origen: 'configuracion', desdeCierre: null, diasSinCerrar: [{ fecha: '2026-12-04', netoCentavos: 70_000 }] });
+    expect(() => de('2026-12-03')).toThrow(RangeError);
+    expect(() => de('2026-12-06', [{ fecha: '2026-12-03', efectivoCobrado: 1, gastosEfectivo: 0 }])).toThrow(RangeError);
+    expect(() => validarFechaCierre('2026-12-04', '2026-12-06', null, '2026-12-04')).not.toThrow();
+    expect(falla(() => validarFechaCierre('2026-12-03', '2026-12-06', null, '2026-12-04'))).toMatchObject({ codigo: 'CIERRE_FUERA_DE_ORDEN', detalles: { fecha: '2026-12-03', cajaDesde: '2026-12-04' } });
   });
 
   it('rechaza días fuera de rango, repetidos, montos inválidos y fecha no posterior al último cierre', () => {
@@ -175,12 +181,23 @@ describe('saldo inicial arrastrado (R-3, D-2)', () => {
     expect(arrastre('2026-12-07', [dia('2026-12-05', 0, 1.5)])).toThrow(RangeError);
     expect(() => saldoInicialDelDia('2026-12-07', { tipo: 'arrastre', ultimoCierre: { fecha: '2026-12-04', saldoAContinuar: 0.5 }, diasSinCerrar: [] })).toThrow(RangeError);
     expect(() => saldoInicialDelDia('2026-12-07', { tipo: 'arrastre', ultimoCierre: { fecha: 'x', saldoAContinuar: 0 }, diasSinCerrar: [] })).toThrow(RangeError);
-    expect(() => saldoInicialDelDia('2026-12-7', { tipo: 'captura', saldoInicial: 0 })).toThrow(RangeError);
+    expect(() => saldoInicialDelDia('2026-12-7', { tipo: 'configuracion', caja: { fecha: '2026-12-01', saldoInicial: 0 }, diasSinCerrar: [] })).toThrow(RangeError);
+  });
+
+  it('SCRUM-82: sin cierre anterior, la caja inicial de Configuración (también negativa) más los días sin cerrar desde ese día, inclusive', () => {
+    const de = (fecha: string, diasSinCerrar: { fecha: string; efectivoCobrado: number; gastosEfectivo: number }[] = []) =>
+      saldoInicialDelDia(fecha, { tipo: 'configuracion', caja: { fecha: '2026-12-04', saldoInicial: -30_000 }, diasSinCerrar });
+    expect(de('2026-12-04')).toEqual({ centavos: -30_000, origen: 'configuracion', desdeCierre: null, diasSinCerrar: [] });
+    expect(de('2026-12-06', [{ fecha: '2026-12-04', efectivoCobrado: 80_000, gastosEfectivo: 10_000 }])).toMatchObject({ centavos: 40_000, origen: 'configuracion', desdeCierre: null, diasSinCerrar: [{ fecha: '2026-12-04', netoCentavos: 70_000 }] });
+    expect(() => de('2026-12-03')).toThrow(RangeError);
+    expect(() => de('2026-12-06', [{ fecha: '2026-12-03', efectivoCobrado: 1, gastosEfectivo: 0 }])).toThrow(RangeError);
+    expect(() => validarFechaCierre('2026-12-04', '2026-12-06', null, '2026-12-04')).not.toThrow();
+    expect(falla(() => validarFechaCierre('2026-12-03', '2026-12-06', null, '2026-12-04'))).toMatchObject({ codigo: 'CIERRE_FUERA_DE_ORDEN', detalles: { fecha: '2026-12-03', cajaDesde: '2026-12-04' } });
   });
 });
 
 describe('snapshot resumen versionado (D-5)', () => {
-  const saldoInicial = saldoInicialDelDia('2026-12-07', { tipo: 'captura', saldoInicial: 10_000 });
+  const saldoInicial = saldoInicialDelDia('2026-12-07', { tipo: 'configuracion', caja: { fecha: '2026-12-01', saldoInicial: 10_000 }, diasSinCerrar: [] });
   const cifras: CifrasCierre = calcularCierre({ saldoInicial: 10_000, efectivoCobrado: 30_000, gastosEfectivo: 5_000, ...contado(35_000), retiroBanco: 20_000, retiroDesglose: { '20000': 1 }, retiroRecibe: 'Persona Prueba' });
   const tickets = [
     { id: 't1', folio: 1, metodo: 'efectivo' as const, totalCentavos: 10_000 },
@@ -295,7 +312,7 @@ describe('reembolsos en el cierre (spec 019, T-0 complementario)', () => {
   });
 
   it('AC-6: snapshot v2 con los reembolsos (efectivo y transferencia); sin reembolsos sigue siendo v1', () => {
-    const saldoInicial = saldoInicialDelDia('2026-12-07', { tipo: 'captura', saldoInicial: 10_000 });
+    const saldoInicial = saldoInicialDelDia('2026-12-07', { tipo: 'configuracion', caja: { fecha: '2026-12-01', saldoInicial: 10_000 }, diasSinCerrar: [] });
     const cifras = calcularCierre({ saldoInicial: 10_000, efectivoCobrado: 0, gastosEfectivo: 0, reembolsosEfectivo: 4_000, ...contado(6_000), retiroBanco: 0 });
     const reembolsos = [
       { id: 'r1', metodo: 'efectivo' as const, montoCentavos: 4_000, concepto: 'Suspensión del TAG 10000001', ticketIds: ['k1'] },

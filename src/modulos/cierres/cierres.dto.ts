@@ -65,11 +65,6 @@ export class CerrarDiaDto {
   @IsOptional() @IsString() @MaxLength(80) retiroRecibe?: string;
   /** Obligatorias desde 50 centavos de diferencia (422 `OBSERVACIONES_REQUERIDAS`). Hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) observaciones?: string;
-  /**
-   * Solo en el primer cierre de la privada (R-3), que hace un administrador: el efectivo con el que arrancó la caja. Falta en el primer
-   * cierre: 422 `SALDO_INICIAL_REQUERIDO`; si ya hay cierres: 422 `SALDO_INICIAL_NO_APLICA` (el saldo se arrastra).
-   */
-  @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) saldoInicialCentavos?: number;
 }
 
 /** Ajuste de saldo del último cierre (D-6): el administrador lo aplica directo; el supervisor crea una solicitud `cierre_ajuste`. */
@@ -181,9 +176,12 @@ export class DiaSinCerrarDto {
 
 export class SaldoInicialDto {
   centavos!: number;
-  /** `captura`: el primer cierre, capturado por un administrador; `arrastre`: el saldo a continuar del último cierre más los días sin cerrar. */
-  origen!: 'captura' | 'arrastre';
-  /** Fecha del cierre del que se arrastra; nula en `captura`. */
+  /**
+   * `captura`: el primer cierre, cuando el administrador lo capturaba al cerrar (antes de SCRUM-82); `arrastre`: el saldo a continuar del último cierre más los días sin cerrar;
+   * `configuracion` (SCRUM-82): sin cierre anterior, la caja inicial de Configuración más los días sin cerrar. Puede ser negativo.
+   */
+  origen!: 'captura' | 'arrastre' | 'configuracion';
+  /** Fecha del cierre del que se arrastra; nula en `captura` y en `configuracion`. */
   desdeCierre!: string | null;
   /** Los días sin cerrar entre ese cierre y este día (solo los que tuvieron movimientos), con su neto. */
   diasSinCerrar!: DiaSinCerrarDto[];
@@ -443,12 +441,13 @@ export class CierreDiaDto {
   hoy!: string;
   /**
    * `abierto`: se puede cerrar; `cerrado`: tiene su cierre; `fueraDeOrden`: no tiene cierre y ya hay uno posterior (o es anterior al
-   * primer cierre): solo lectura, no se cierra.
+   * primer cierre o, sin cierres, al día en que se configuró la caja): solo lectura, no se cierra.
    */
   estado!: 'abierto' | 'cerrado' | 'fueraDeOrden';
-  /** Primer cierre de la privada: lo hace un administrador capturando el saldo inicial. */
-  requiereSaldoInicial!: boolean;
-  /** Nulo si se requiere capturarlo o si el día es anterior al primer cierre. En un día cerrado, el del snapshot con `centavos` ya corregido (spec 057); al cajero, el de cuando se cerró. */
+  /** SCRUM-82: la privada tiene al menos un corte o su caja inicial en Configuración. Si no, no se cierra ni sale efectivo (422 `CAJA_SIN_CONFIGURAR`). */
+  @ApiProperty({ description: 'La privada tiene al menos un corte o su caja inicial en Configuración. Si no, no se cierra ni sale efectivo (422 `CAJA_SIN_CONFIGURAR`).' })
+  cajaConfigurada!: boolean;
+  /** Nulo si la caja no está configurada o si el día es anterior al primer cierre y a la caja inicial. En un día cerrado, el del snapshot con `centavos` ya corregido (spec 057); al cajero, el de cuando se cerró. */
   saldoInicial!: SaldoInicialDto | null;
   efectivoCobradoCentavos!: number;
   gastosEfectivoCentavos!: number;

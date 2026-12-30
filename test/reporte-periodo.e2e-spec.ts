@@ -1,7 +1,7 @@
 import { entrar, esperarBloqueo } from './arnes';
 import { prepararDevoluciones } from './escenarios/devoluciones';
 import { paginasPdf } from './pdf-paginas';
-import { contando } from './escenarios/corte';
+import { contando, ponerCajaInicial } from './escenarios/corte';
 
 /**
  * Spec 054: reportes de Mes y Año contra el de Día, que es el oráculo (MTD, YTD y el efecto posterior de cada corte). Hoy = 2026-12-14
@@ -43,10 +43,10 @@ describe('reportes de Mes y Año (spec 054)', () => {
   const mover = (id: string, local: string) => x.db.query('UPDATE tickets SET creado_en = ($2::timestamp AT TIME ZONE $3) WHERE id = $1', [id, local, TZ]);
   /** Cierra el día por la API con lo contado a `diferencia` del esperado. */
   const cerrar = async (fecha: string, diferencia: number, retiro: number, saldoInicialCentavos?: number) => {
-    const c = await x.corte(fecha);
-    const esperadoCentavos = c.esperadoCentavos ?? (saldoInicialCentavos as number) + c.efectivoCobradoCentavos - c.gastosEfectivoCentavos - c.reembolsosEfectivoCentavos;
+    if (saldoInicialCentavos !== undefined) await ponerCajaInicial(x.db, x.norte, fecha, saldoInicialCentavos);
+    const { esperadoCentavos } = await x.corte(fecha);
     const r = await x.e.api('admin.demo').post(`${V}/cierres`, contando({
-      fecha, esperadoCentavos, contadoCentavos: esperadoCentavos + diferencia, retiroBancoCentavos: retiro, ...(diferencia ? { observaciones: 'prueba' } : {}), ...(saldoInicialCentavos === undefined ? {} : { saldoInicialCentavos }),
+      fecha, esperadoCentavos, contadoCentavos: esperadoCentavos + diferencia, retiroBancoCentavos: retiro, ...(diferencia ? { observaciones: 'prueba' } : {}),
     }));
     expect([fecha, r.status, r.body.codigo]).toEqual([fecha, 201, undefined]);
   };
@@ -243,6 +243,7 @@ describe('reportes de Mes y Año (spec 054)', () => {
     // El administrador tiene las dos privadas: RLS le deja leer los cierres de Demo Norte y solo el filtro de la consulta los separa.
     const { api } = await entrar(x.e.app, 'admin.demo');
     expect((await api.put(`${V}/sesion/privada`, { privadaId: x.e.ids.privadas.sur })).status).toBeLessThan(300);
+    await x.db.query('DELETE FROM cajas_iniciales WHERE privada_id = $1', [x.e.ids.privadas.sur]); // la de la semilla: con ella sí contaría
     const r = (await api.get(`${V}/reportes/mes?mes=2026-11`)).body;
     expect([r.privada.id, r.tickets, r.cortes.diasSinCerrar, suma(r.filas, 'diasSinCerrar')]).toEqual([x.e.ids.privadas.sur, 1, 0, 0]);
   });
@@ -285,8 +286,9 @@ describe('reportes de Mes y Año (spec 054)', () => {
     expect((await mes('2026-11')).cortes.diasCerrados).toBe(2);
   });
 
-  it('una privada que nunca ha cerrado no tiene días sin cerrar', async () => {
+  it('una privada que nunca ha cerrado ni configurado su caja no tiene días sin cerrar', async () => {
     await x.db.query('DELETE FROM cierres_caja');
+    await x.db.query('DELETE FROM cajas_iniciales');
     const r = await anio('2026');
     expect([r.tickets, r.cortes.diasCerrados, r.cortes.diasSinCerrar]).toEqual([14, 0, 0]);
   });

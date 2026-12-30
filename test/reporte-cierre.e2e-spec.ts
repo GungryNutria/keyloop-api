@@ -1,7 +1,7 @@
 import { Client } from 'pg';
 import { escenarioHttp, paginasPdf } from './arnes';
 import { CONTADO, ESPERADO, ESPERADO_F1, FECHA, FOLIO_ANULADO, FOLIO_GASTO_CANCELADO, gastosF1, RETIRO, SALDO_INICIAL, ticketsF1 } from './escenarios/reporte-f1';
-import { cerrarViejo, sinCongelar } from './escenarios/corte';
+import { cerrarViejo, ponerCajaInicial, sinCongelar } from './escenarios/corte';
 
 /**
  * Spec 012: reporte de cierre (AC-1 a AC-8) con las cifras F1 del diseño (frames 14 y 17 a 19, `_generar.py`) como oráculo.
@@ -58,8 +58,9 @@ describe('reporte de cierre (spec 012: AC-1 a AC-8)', () => {
       );
     }
     // Primer cierre (011), del administrador con el saldo inicial; sin desglose, como los que ya existen (las cifras del diseño son de esa fórmula).
+    await ponerCajaInicial(db, norte, FECHA, SALDO_INICIAL);
     const c = await cerrarViejo(e.api('admin.demo'), db, {
-      fecha: FECHA, esperadoCentavos: ESPERADO, contadoCentavos: CONTADO, retiroBancoCentavos: RETIRO, observaciones: 'Faltaron 50 pesos', saldoInicialCentavos: SALDO_INICIAL,
+      fecha: FECHA, esperadoCentavos: ESPERADO, contadoCentavos: CONTADO, retiroBancoCentavos: RETIRO, observaciones: 'Faltaron 50 pesos',
     });
     expect([c.status, c.body.estado]).toEqual([200, 'cerrado']);
     await sinCongelar(db, () => db.query(`UPDATE cierres_caja SET cerrado_en = ('${FECHA} 21:03'::timestamp AT TIME ZONE $1), cerrado_por = $2 WHERE privada_id = $3`, [TZ, e.ids.usuarios['super.norte'], norte]));

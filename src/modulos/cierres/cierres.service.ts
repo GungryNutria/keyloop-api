@@ -12,14 +12,14 @@ import { sumarDias, type Fecha } from '../../core/meses';
 import { puedeAutorizar, puedeSolicitar } from '../../core/matriz';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { CierreCaja, CierreCorreccion, Privada, Solicitud, Usuario } from '../../db/entidades';
+import { CajaInicial, CierreCaja, CierreCorreccion, Privada, Solicitud, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { candadoCierreCompartido, candadoCierreExclusivo } from '../gastos/cierre-del-dia';
 import { registrarAprobacionAutomatica, resueltaAlNacer } from '../solicitudes/autoaprobacion';
 import { aplicarAjuste, cifrasDe, exigirEfectivoDelAjuste } from './ajuste';
 import type { AjusteCierreDto, AjustePendienteDto, CerrarDiaDto, CierreDiaDto, CierreDto, CorreccionDto, GuardarCorreccionDto, VistaCorreccionDto } from './cierres.dto';
 import { calcularCorreccion, cierreAnterior, correccionesDe, corregibleDe, guardarCorreccion, originalDe, saldoDe, saldoInicialCorregidoDe, siguienteCierre, vistaCorreccion } from './correccion';
-import { exigirCierreSinNegativo } from './efectivo';
+import { CAJA_SIN_CONFIGURAR, cajaInicialDe, exigirCierreSinNegativo } from './efectivo';
 import {
   anuladosSinAutorizacionDelDia, dineroRetenidoDelDia, gastosCanceladosDelDia, gastosRegistradosDelDia, movimientosPosteriores, netoEntre, netosPorDia, reembolsosDelDia, reembolsosDto, ticketsConSaldo, ticketsDelDia,
 } from './movimientos';
@@ -97,6 +97,12 @@ export class CierresService {
     return saldoInicialDelDia(fecha, { tipo: 'arrastre', ultimoCierre: { fecha: desde.fecha, saldoAContinuar: desde.saldoAContinuarCentavos }, diasSinCerrar: dias });
   }
 
+  /** SCRUM-82: sin cierre anterior, la caja inicial de Configuración más los netos de los días sin cerrar desde que se configuró. */
+  private async desdeConfiguracion(tz: string, fecha: Fecha, caja: CajaInicial): Promise<SaldoInicial> {
+    const dias = await netosPorDia(this.m, this.privadaId, tz, caja.fecha, sumarDias(fecha, -1));
+    return saldoInicialDelDia(fecha, { tipo: 'configuracion', caja: { fecha: caja.fecha, saldoInicial: caja.saldoInicialCentavos }, diasSinCerrar: dias });
+  }
+
   /** Lo que movieron en la caja los días que siguen a `dia`, hasta hoy: quien cierra un día atrasado también tiene ese dinero enfrente al contar. */
   private efectivoPosterior(tz: string, dia: Fecha, hoy: Fecha): Promise<number> {
     return netoEntre(this.m, this.privadaId, tz, dia, hoy);
@@ -129,7 +135,8 @@ export class CierresService {
     const primero = await this.m.findOne(CierreCaja, { where: { privadaId: this.privadaId }, order: { fecha: 'ASC' } });
     const pendiente = await this.pendiente();
     const cierre = await this.m.findOneBy(CierreCaja, { privadaId: this.privadaId, fecha: dia });
-    const base = { fecha: dia, hoy, ultimoCierreFecha: ultimo?.fecha ?? null, primerCierreFecha: primero?.fecha ?? null, dineroRetenido: await dineroRetenidoDelDia(this.m, this.privadaId, tz, dia),
+    const inicial = await cajaInicialDe(this.m, this.privadaId);
+    const base = { fecha: dia, hoy, cajaConfigurada: ultimo !== null || inicial !== null, ultimoCierreFecha: ultimo?.fecha ?? null, primerCierreFecha: primero?.fecha ?? null, dineroRetenido: await dineroRetenidoDelDia(this.m, this.privadaId, tz, dia),
       anuladosSinAutorizacion: await anuladosSinAutorizacionDelDia(this.m, this.privadaId, tz, dia),
     };
 
@@ -142,7 +149,6 @@ export class CierresService {
       return {
         ...base,
         estado: 'cerrado',
-        requiereSaldoInicial: false,
         // El snapshot no cambia al corregir el corte anterior (spec 057): la cifra vigente es la columna.
         saldoInicial: { ...resumen.saldoInicial, centavos: cierre.saldoInicialCentavos },
         efectivoCobradoCentavos: cierre.efectivoCobradoCentavos,
@@ -176,14 +182,13 @@ export class CierresService {
     const efectivoCobradoCentavos = efectivo.reduce((s, t) => s + t.totalCentavos, 0);
     const gastosEfectivoCentavos = gastos.reduce((s, g) => s + g.montoCentavos, 0);
     const reembolsosEfectivoCentavos = reembolsosEnEfectivo(reembolsos);
-    const fueraDeOrden = ultimo !== null && ultimo.fecha > dia;
-    // Fuera de orden se muestra con el arrastre del cierre anterior a ese día, si lo hay; antes del primer cierre no hay saldo inicial.
+    const fueraDeOrden = ultimo !== null ? ultimo.fecha > dia : inicial !== null && dia < inicial.fecha;
+    // Fuera de orden se muestra con el arrastre del cierre anterior a ese día, si lo hay; antes del primer cierre, solo desde que se configuró la caja.
     const desde = fueraDeOrden ? await this.ultimoCierre(dia) : ultimo;
-    const saldoInicial = desde ? await this.arrastre(tz, dia, desde) : null;
+    const saldoInicial = desde ? await this.arrastre(tz, dia, desde) : inicial && dia >= inicial.fecha ? await this.desdeConfiguracion(tz, dia, inicial) : null;
     return {
       ...base,
       estado: fueraDeOrden ? 'fueraDeOrden' : 'abierto',
-      requiereSaldoInicial: ultimo === null,
       saldoInicial,
       efectivoCobradoCentavos,
       gastosEfectivoCentavos,
@@ -219,7 +224,8 @@ export class CierresService {
     this.exigirDiaPermitido(d.fecha, hoy);
     if (await this.m.existsBy(CierreCaja, { privadaId: this.privadaId, fecha: d.fecha })) throw DIA_CERRADO(d.fecha);
     const ultimo = await this.ultimoCierre();
-    validarFechaCierre(d.fecha, hoy, ultimo?.fecha ?? null);
+    const inicial = ultimo === null ? await cajaInicialDe(this.m, this.privadaId) : null;
+    validarFechaCierre(d.fecha, hoy, ultimo?.fecha ?? null, inicial?.fecha ?? null);
     const pendiente = await this.pendiente();
     if (pendiente) {
       throw new ErrorApi(409, 'AJUSTE_PENDIENTE', 'El ajuste de saldo del último cierre espera la autorización de un administrador; no se puede cerrar este día todavía.', {
@@ -227,18 +233,9 @@ export class CierresService {
       });
     }
 
-    let saldoInicial: SaldoInicial;
-    if (ultimo === null) {
-      // R-3: el primer cierre lo hace un administrador, capturando el saldo inicial una sola vez.
-      if (s.rol !== 'administrador') {
-        throw new ErrorApi(403, 'SIN_PERMISO', 'El primer cierre lo hace un administrador, porque hay que capturar el saldo inicial.', { detalles: { rolRequerido: ['administrador'] } });
-      }
-      if (d.saldoInicialCentavos === undefined) throw new ErrorApi(422, 'SALDO_INICIAL_REQUERIDO', 'Es el primer cierre: captura el saldo inicial de la caja.');
-      saldoInicial = saldoInicialDelDia(d.fecha, { tipo: 'captura', saldoInicial: d.saldoInicialCentavos });
-    } else {
-      if (d.saldoInicialCentavos !== undefined) throw new ErrorApi(422, 'SALDO_INICIAL_NO_APLICA', 'El saldo inicial se arrastra del cierre anterior; solo se captura en el primer cierre.');
-      saldoInicial = await this.arrastre(tz, d.fecha, ultimo);
-    }
+    // SCRUM-82: el dinero con el que empieza la caja se cuenta en Configuración, no aquí; el primer cierre lo hace cualquiera que pueda cerrar ese día.
+    if (!ultimo && !inicial) throw CAJA_SIN_CONFIGURAR('corte');
+    const saldoInicial = ultimo ? await this.arrastre(tz, d.fecha, ultimo) : await this.desdeConfiguracion(tz, d.fecha, inicial as CajaInicial);
 
     // Una sola lectura de tickets y gastos: las sumas salen de las mismas filas que el snapshot (cuadran por construcción).
     const tickets = await ticketsDelDia(this.m, this.privadaId, tz, d.fecha);

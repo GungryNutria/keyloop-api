@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { escenarioHttp } from './arnes';
-import { cerrarViejo, contando, enPiezas, type CuerpoCierre } from './escenarios/corte';
+import { cerrarViejo, contando, enPiezas, ponerCajaInicial, type CuerpoCierre } from './escenarios/corte';
 
 /**
  * Spec 011: cierre de caja (AC-1 a AC-5). Hoy = 2026-12-05 (KEYLOOP_HOY de F1); los movimientos se fechan en noviembre con SQL para
@@ -79,10 +79,11 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
   });
 
   it('AC-3: el día abierto usa el día local (límites con zona), solo efectivo vigente y gastos registrados; primer cierre sin saldo', async () => {
+    await db.query('DELETE FROM cajas_iniciales');
     const r = await dia('super.norte', '2026-11-02');
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
-      fecha: '2026-11-02', hoy: '2026-12-05', estado: 'abierto', requiereSaldoInicial: true, saldoInicial: null,
+      fecha: '2026-11-02', hoy: '2026-12-05', estado: 'abierto', cajaConfigurada: false, saldoInicial: null,
       efectivoCobradoCentavos: 15_000, gastosEfectivoCentavos: 1_500, esperadoCentavos: null,
       ticketsEfectivo: 2, gastosRegistrados: 1, gastosCancelados: 1, cierre: null, movimientosPosteriores: [], ajustePendiente: null,
       ultimoCierreFecha: null, primerCierreFecha: null,
@@ -93,30 +94,34 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     expect((await dia('super.norte', '2026-02-30')).status).toBe(400);
   });
 
-  it('AC-2: primer cierre: solo el admin, con saldo inicial; 409 CIFRAS_CAMBIARON, 422 de retiro, observaciones y fecha futura', async () => {
+  it('AC-2: primer cierre: con la caja configurada; 409 CIFRAS_CAMBIARON, 422 de retiro, observaciones y fecha futura', async () => {
     const base = { fecha: '2026-11-02', esperadoCentavos: 63_500, contadoCentavos: 63_000, retiroBancoCentavos: 40_000, observaciones: 'Faltaron 5 pesos' };
-    const s = await cerrar('super.norte', { ...base, saldoInicialCentavos: 50_000 });
-    expect([s.status, s.body.codigo]).toEqual([403, 'SIN_PERMISO']);
-    expect((await cerrar('admin.demo', base)).body.codigo).toBe('SALDO_INICIAL_REQUERIDO');
+    // Sin la caja configurada (SCRUM-82) no cierra nadie, tampoco el administrador.
+    await db.query('DELETE FROM cajas_iniciales');
+    for (const u of ['super.norte', 'admin.demo']) {
+      const r = await cerrar(u, base);
+      expect([u, r.status, r.body.codigo, r.body.mensaje]).toEqual([u, 422, 'CAJA_SIN_CONFIGURAR', expect.stringContaining('Configuración › Caja')]);
+    }
+    await ponerCajaInicial(db, e.ids.privadas.norte, '2026-11-02', 50_000);
     const casos: [object, number, string][] = [
       [{ esperadoCentavos: 63_000 }, 409, 'CIFRAS_CAMBIARON'],
       [{ observaciones: '  ' }, 422, 'OBSERVACIONES_REQUERIDAS'],
       [{ fecha: '2026-12-06' }, 422, 'FECHA_FUTURA'],
     ];
     for (const [cambio, estado, codigo] of casos) {
-      const r = await cerrar('admin.demo', { ...base, saldoInicialCentavos: 50_000, ...cambio });
+      const r = await cerrar('admin.demo', { ...base, ...cambio });
       expect([JSON.stringify(cambio), r.status, r.body.codigo]).toEqual([JSON.stringify(cambio), estado, codigo]);
     }
-    const crudo = async (cambio: object) => (await e.api('admin.demo').post(`${V}/cierres`, { ...contando({ ...base, saldoInicialCentavos: 50_000 }), ...cambio })).body.codigo;
+    const crudo = async (cambio: object) => (await e.api('admin.demo').post(`${V}/cierres`, { ...contando(base), ...cambio })).body.codigo;
     expect(await crudo({ retiroBancoCentavos: 63_050, retiroDesglose: enPiezas(63_050) })).toBe('RETIRO_MAYOR_QUE_CONTADO');
     expect(await crudo({ contadoCentavos: -1 })).toBe('VALIDACION');
-    expect((await cerrar('admin.demo', { ...base, saldoInicialCentavos: 50_000, esperadoCentavos: 1 })).body.detalles).toEqual({ esperadoCentavos: 63_500, declaradoCentavos: 1 });
+    expect((await cerrar('admin.demo', { ...base, esperadoCentavos: 1 })).body.detalles).toEqual({ esperadoCentavos: 63_500, declaradoCentavos: 1 });
     expect(await cuantos()).toBe(0);
 
-    const ok = await cerrarViejo(e.api('admin.demo'), db, { ...base, saldoInicialCentavos: 50_000 });
+    const ok = await cerrarViejo(e.api('admin.demo'), db, base);
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({
-      estado: 'cerrado', esUltimoCierre: true, saldoInicial: { centavos: 50_000, origen: 'captura', desdeCierre: null, diasSinCerrar: [] },
+      estado: 'cerrado', esUltimoCierre: true, saldoInicial: { centavos: 50_000, origen: 'configuracion', desdeCierre: null, diasSinCerrar: [] },
       esperadoCentavos: 63_500, ticketsEfectivo: 2, gastosRegistrados: 1, gastosCancelados: 1,
       cierre: { fecha: '2026-11-02', contadoCentavos: 63_000, diferenciaCentavos: -500, retiroBancoCentavos: 40_000, saldoCalculadoCentavos: 23_500, ajusteSaldoCentavos: 0, saldoAContinuarCentavos: 23_500, observaciones: 'Faltaron 5 pesos', cerradoPor: { id: e.ids.usuarios['admin.demo'] }, ajuste: null },
       movimientosPosteriores: [], efectoPosteriorCentavos: 0, saldoConMovimientosCentavos: 23_500,
@@ -140,12 +145,11 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     const r = await dia('super.norte', '2026-11-05');
     // 23,500 + (6,000 − 2,200) del 3 (el ticket de las 23:30 del 2 no entra) = 27,300; 11-04 sin movimientos.
     expect(r.body).toMatchObject({
-      estado: 'abierto', requiereSaldoInicial: false, ultimoCierreFecha: '2026-11-02', primerCierreFecha: '2026-11-02',
+      estado: 'abierto', cajaConfigurada: true, ultimoCierreFecha: '2026-11-02', primerCierreFecha: '2026-11-02',
       saldoInicial: { centavos: 27_300, origen: 'arrastre', desdeCierre: '2026-11-02', diasSinCerrar: [{ fecha: '2026-11-03', efectivoCentavos: 6_000, gastosCentavos: 2_200, netoCentavos: 3_800 }] },
       efectivoCobradoCentavos: 1_000, gastosEfectivoCentavos: 500, esperadoCentavos: 27_800,
     });
     const cuerpo = { fecha: '2026-11-05', esperadoCentavos: 27_800, contadoCentavos: 27_800, retiroBancoCentavos: 0 };
-    expect((await cerrar('super.norte', { ...cuerpo, saldoInicialCentavos: 1 })).body.codigo).toBe('SALDO_INICIAL_NO_APLICA');
     const ok = await cerrarViejo(e.api('super.norte'), db, cuerpo);
     expect([ok.status, ok.body.cierre.diferenciaCentavos, ok.body.cierre.observaciones, ok.body.cierre.saldoAContinuarCentavos]).toEqual([200, 0, null, 27_800]);
     expect((await dia('super.norte', '2026-11-02')).body.esUltimoCierre).toBe(false);
@@ -155,7 +159,7 @@ describe('cierres de caja (spec 011: AC-1 a AC-5)', () => {
     const d3 = (await dia('super.norte', '2026-11-03')).body;
     expect([d3.estado, d3.saldoInicial.centavos, d3.esperadoCentavos]).toEqual(['fueraDeOrden', 23_500, 27_300]);
     const d1 = (await dia('super.norte', '2026-11-01')).body;
-    expect([d1.estado, d1.saldoInicial, d1.requiereSaldoInicial]).toEqual(['fueraDeOrden', null, false]);
+    expect([d1.estado, d1.saldoInicial, d1.cajaConfigurada]).toEqual(['fueraDeOrden', null, true]);
   });
 
   it('AC-5: el snapshot no cambia; anulaciones, cancelaciones y cobros después del cierre salen como movimientos posteriores (D-12)', async () => {

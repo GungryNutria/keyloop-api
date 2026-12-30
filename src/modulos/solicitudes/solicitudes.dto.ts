@@ -21,7 +21,7 @@ export class DevolucionVistaDto {
 /**
  * Errores (spec 043): 422 `ANULACION_FUERA_DE_PLAZO` (más de 48 horas desde que se emitió, en todos los roles; `detalles.hasta`), 422
  * `DEVOLUCION_REQUERIDA`, 422 `DEVOLUCION_EXCEDE` (`detalles.maximoCentavos`), 422 `METODO_REQUERIDO` y, si se aplica en el momento
- * (administrador) con la caja de hoy cerrada, 409 `DIA_CERRADO`; en efectivo y sin dinero suficiente en la caja, 422 `EFECTIVO_INSUFICIENTE`.
+ * (administrador) con la caja de hoy cerrada, 409 `DIA_CERRADO`; en efectivo y sin dinero suficiente en la caja, 422 `EFECTIVO_INSUFICIENTE` (o `CAJA_SIN_CONFIGURAR`).
  */
 export class SolicitarAnulacionDto {
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
@@ -110,13 +110,13 @@ export class AprobarDto {
   /**
    * Solo en `suspension` (spec 019; en otro tipo, 400). Sin él se aprueba sin reembolso solo si el sugerido es 0; con sugerido > 0 es
    * 422 `REEMBOLSO_REQUERIDO` (hay que decidir: el monto, o 0). Un reembolso en un día con la caja ya cerrada es 409 `DIA_CERRADO`;
-   * en efectivo y sin dinero suficiente en la caja, 422 `EFECTIVO_INSUFICIENTE` y la solicitud sigue pendiente (SCRUM-79).
+   * en efectivo y sin dinero suficiente en la caja, 422 `EFECTIVO_INSUFICIENTE` (o `CAJA_SIN_CONFIGURAR`) y la solicitud sigue pendiente (SCRUM-79).
    */
   @IsOptional() @ValidateNested() @Type(() => ReembolsoAprobarDto) reembolso?: ReembolsoAprobarDto;
   /**
    * Solo en `anulacion` (spec 043; en otro tipo, 400): corrige lo que se pidió devolver, y vale esto. Sin él vale lo pedido; en una solicitud de
    * antes de la 043, que no lo trae, es 422 `DEVOLUCION_REQUERIDA`. Aprobar no vence. Con dinero y la caja de hoy cerrada, 409 `DIA_CERRADO`;
-   * en efectivo y sin dinero suficiente en la caja, 422 `EFECTIVO_INSUFICIENTE` y la solicitud sigue pendiente (SCRUM-79).
+   * en efectivo y sin dinero suficiente en la caja, 422 `EFECTIVO_INSUFICIENTE` (o `CAJA_SIN_CONFIGURAR`) y la solicitud sigue pendiente (SCRUM-79).
    */
   @IsOptional() @ValidateNested() @Type(() => DevolucionDto) devolucion?: DevolucionDto;
 }

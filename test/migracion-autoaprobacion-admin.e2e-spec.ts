@@ -2,6 +2,7 @@ import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { AutoaprobacionAdmin1797278500000 } from '../src/db/migraciones/1797278500000-autoaprobacion-admin';
 import { CorregirCortes1797281100000 } from '../src/db/migraciones/1797281100000-corregir-cortes';
+import { CajaInicial1797281300000 } from '../src/db/migraciones/1797281300000-caja-inicial';
 import { escenarioHttp } from './arnes';
 
 /**
@@ -121,6 +122,8 @@ describe('migración de la aprobación automática del administrador (spec 035, 
   });
 
   it('sin nada autoaprobado: down → down → up; con los CHECK de vuelta la base vuelve a rechazar a quien resuelve lo suyo, también al administrador', async () => {
+    await db.query('DELETE FROM cajas_iniciales');
+    await new CajaInicial1797281300000().down(qr()); // SCRUM-82: igual
     await new CorregirCortes1797281100000().down(qr()); // spec 057: su política usa `app_es_administrador()`
     await migracion.down(qr());
     expect(await estructura()).toEqual(VIEJA);

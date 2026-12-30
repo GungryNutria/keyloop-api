@@ -1,9 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateBy, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateBy, ValidateNested } from 'class-validator';
+import { DENOMINACIONES } from '../../core/denominaciones';
 import { MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
 import { METODOS_CAJA } from '../../core/metodos-pago';
 import type { MetodoCaja } from '../../core/tipos';
+import { PiezasDto } from '../cierres/cierres.dto';
 
 /** Los de la caja (`METODOS_CAJA`): la privada nunca configura `en_linea` (spec 020 F2). */
 export type MetodoPago = MetodoCaja;
@@ -243,4 +245,41 @@ export class VistaPreviaTicketDto {
   @ApiPropertyOptional({ deprecated: true, type: String, nullable: true })
   @IsOptional()
   telefonoEmergencia?: string | null;
+}
+
+/** Constante y no `-Number.MAX_SAFE_INTEGER` en línea: el plugin de @nestjs/swagger omite la propiedad (ver `cierres.dto.ts`). */
+const MIN_CENTAVOS_CON_SIGNO = -Number.MAX_SAFE_INTEGER;
+
+export class GuardarCajaInicialDto {
+  /** Los billetes y monedas que hay ahora en la caja; vacío si no hay nada. */
+  @IsArray() @ArrayMaxSize(DENOMINACIONES.length) @ValidateNested({ each: true }) @Type(() => PiezasDto) desglose!: PiezasDto[];
+  /** La suma que vio la persona; si no es la del desglose, 422 `DESGLOSE_NO_COINCIDE`. */
+  @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) totalCentavos!: number;
+  /** `version`, `fecha` y `netoCentavos` de la consulta con la que se contó. */
+  @IsInt() @Min(0) @Max(2_147_483_647) versionVista!: number;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { context: { mensaje: 'La fecha va como AAAA-MM-DD.' } }) @IsISO8601({ strict: true }, { context: { mensaje: 'La fecha no existe.' } })
+  fechaVista!: string;
+  @IsInt() @Min(MIN_CENTAVOS_CON_SIGNO) @Max(Number.MAX_SAFE_INTEGER) netoVistoCentavos!: number;
+}
+
+/** SCRUM-82: el dinero con el que empieza la caja de la privada. */
+export class CajaInicialDto {
+  /** `sinConfigurar`; `configurada`: se puede volver a contar; `enUso`: ya hay cortes (aunque nunca se haya configurado) y no cambia. */
+  estado!: 'sinConfigurar' | 'configurada' | 'enUso';
+  /** Día local desde el que cuenta la caja: el de la primera configuración o, si no se ha configurado, hoy. */
+  fecha!: string;
+  /** Lo que se contó la última vez; nulo si no se ha configurado, igual que `desglose` y `saldoInicialCentavos`. */
+  montoCentavos!: number | null;
+  @ApiProperty({ type: () => [PiezasDto], nullable: true })
+  desglose!: PiezasDto[] | null;
+  /** Con cuánto empezó `fecha`: lo contado − lo que ya se había movido en efectivo. Puede ser negativo. */
+  @ApiProperty({ type: Number, nullable: true, description: 'Con cuánto empezó `fecha`: lo contado − lo que ya se había movido en efectivo. Puede ser negativo.' })
+  saldoInicialCentavos!: number | null;
+  /** 0 si no se ha configurado. */
+  version!: number;
+  guardadoPor!: AutorAccesoPadresDto | null;
+  guardadoEn!: string | null;
+  /** Efectivo cobrado − gastos − devoluciones en efectivo desde el inicio de `fecha` hasta ahora. */
+  @ApiProperty({ description: 'Efectivo cobrado − gastos − devoluciones en efectivo desde el inicio de `fecha` hasta ahora. Con signo.' })
+  netoCentavos!: number;
 }
