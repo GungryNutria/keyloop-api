@@ -43,17 +43,17 @@ describe('domicilios (spec 058, E1)', () => {
     const r = await agregar({ colonia: 'Las Lomas', calle: 'Prol. Jacaranda', edificio: 'Torre Álamo', interior: 'Depto 0204' });
     expect([r.status, r.body.clave]).toEqual([201, 'PROLJACARA-ALAMO-204']);
     const [colonia] = (await caja().get(`${V}/colonias`)).body;
-    expect(colonia).toEqual({ id: expect.any(String), nombre: 'Las Lomas', calles: 1 });
+    expect(colonia).toEqual({ id: expect.any(String), nombre: 'Las Lomas', calles: 1, unidades: 1, residentes: 0 });
     const [calle] = await calles(`?coloniaId=${colonia.id}`);
-    expect(calle).toEqual({ id: expect.any(String), nombre: 'Prol. Jacaranda', claveCorta: 'PROLJACARA', unidades: 1, edificios: 1, coloniaId: colonia.id, colonia: 'Las Lomas' });
+    expect(calle).toEqual({ id: expect.any(String), nombre: 'Prol. Jacaranda', claveCorta: 'PROLJACARA', unidades: 1, edificios: 1, residentes: 0, coloniaId: colonia.id, colonia: 'Las Lomas' });
     const { body } = await caja().get(`${V}/calles/${calle.id}/edificios`);
-    expect(body).toEqual({ edificios: [{ id: expect.any(String), nombre: 'Torre Álamo', dentroFraccionamiento: null, unidades: 1 }], sinEdificio: 0 });
+    expect(body).toEqual({ edificios: [{ id: expect.any(String), nombre: 'Torre Álamo', dentroFraccionamiento: null, unidades: 1, residentes: 0 }], sinEdificio: 0, residentesSinEdificio: 0 });
     const edificioId = body.edificios[0].id;
     // Elegido de las listas, y con nombres escritos de otra forma: se usan los que ya existen.
     expect((await agregar({ coloniaId: colonia.id, calleId: calle.id, edificioId, interior: '10' })).status).toBe(201);
     expect((await agregar({ colonia: ' las  LOMAS', calle: 'prol. jacaranda', edificio: 'alamo', interior: '9' })).body.clave).toBe('PROLJACARA-ALAMO-9');
     expect((await caja().get(`${V}/calles/${calle.id}/unidades?edificioId=${edificioId}`)).body.map((u: object) => ({ ...u, id: 0 }))).toEqual(
-      [['9', '9'], ['10', '10'], ['Depto 0204', '204']].map(([interior, n]) => ({ id: 0, interior, clave: `PROLJACARA-ALAMO-${n}`, conResidentes: false })),
+      [['9', '9'], ['10', '10'], ['Depto 0204', '204']].map(([interior, n]) => ({ id: 0, interior, clave: `PROLJACARA-ALAMO-${n}`, conResidentes: false, residentes: 0 })),
     );
     expect((await filas("SELECT entidad, accion FROM bitacora WHERE entidad IN ('colonia', 'edificio') OR (entidad = 'calle' AND entidad_id = $1) ORDER BY id", [calle.id]))).toEqual(['colonia', 'calle', 'edificio'].map((entidad) => ({ entidad, accion: 'crear' })));
   });
@@ -71,7 +71,7 @@ describe('domicilios (spec 058, E1)', () => {
     expect([r.status, r.body.clave]).toEqual([201, 'PRIVADAOLI-7']);
     const olivo = (await calles()).find((c) => c.nombre === 'Privada Olivo') as { id: string };
     expect((await agregar({ calleId: olivo.id, interior: '8' })).status).toBe(201);
-    expect((await caja().get(`${V}/calles/${olivo.id}/edificios`)).body).toEqual({ edificios: [], sinEdificio: 2 });
+    expect((await caja().get(`${V}/calles/${olivo.id}/edificios`)).body).toEqual({ edificios: [], sinEdificio: 2, residentesSinEdificio: 0 });
     expect((await caja().get(`${V}/calles/${olivo.id}/unidades`)).body.map((u: { interior: string }) => u.interior)).toEqual(['7', '8']);
     const antes = await cuantos();
     const obligatorio = await agregar({ calleId: calleUno, interior: '8' });

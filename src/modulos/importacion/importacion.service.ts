@@ -26,6 +26,7 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
+import { candadoDomicilios } from '../domicilios/niveles';
 import { coloniaPorNombre, edificioPorNombre } from '../unidades/edificios';
 import { datosQueConservan } from './conserva';
 import { CatalogoDomicilios, esRechazo, type NodoCasa, type PlanCalle, type PlanColonia, type PlanEdificio, type PlanUnidad, type Rechazo, type Textos } from './domicilios';
@@ -913,7 +914,7 @@ export class ImportacionService {
     const celulares = await this.cambiosDeCelular(id);
     await bloquearCuentas(this.m, celulares.flatMap((c) => [c.anterior, c.nuevo]));
     // Spec 058: el mismo candado que el alta de domicilios en la caja, también antes que cualquier fila.
-    await this.m.query("SELECT pg_advisory_xact_lock(hashtext('domicilios:' || $1::text))", [this.privadaId]);
+    await candadoDomicilios(this.m, this.privadaId);
     const modalidad = await modalidadBloqueada(this.m, this.privadaId);
     const imp = await this.m.createQueryBuilder(Importacion, 'i').setLock('pessimistic_write').where('i.id = :id AND i.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');

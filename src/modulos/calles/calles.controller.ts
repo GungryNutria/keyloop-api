@@ -1,16 +1,19 @@
 import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
-import { In, IsNull, Not } from 'typeorm';
+import { In, Not } from 'typeorm';
 import {
   CalleDto, CalleListaDto, ColoniaDto, ConsultaCallesDto, ConsultaUnidadesDto, CrearCalleDto, EdificiosDeCalleDto, EditarCalleDto, TransferenciaCalleDto, TransferirCalleDto, UnidadDeCalleDto,
   UnidadTransferidaDto,
 } from './calles.dto';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
-import { derivarUnidad, normalizarTexto } from '../../core/unidad';
+import { claveCortaLibre, derivarUnidad, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Calle, Colonia, Edificio, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { BajaNivelDto } from '../domicilios/domicilios.dto';
+import { candadoDomicilios, darDeBaja, marcarBaja, NO_ENCONTRADO } from '../domicilios/niveles';
+import { modalidadBloqueada } from '../unidades/casa';
 import { edificioPorNombre, nombresDeEdificios } from '../unidades/edificios';
 import { esUnicoDuplicado } from '../usuarios/usuarios.service';
 
@@ -18,7 +21,10 @@ const dto = (c: Pick<Calle, 'id' | 'nombre' | 'claveCorta'>, unidades: number): 
 const vistaBitacora = (c: Pick<Calle, 'id' | 'nombre' | 'claveCorta'>) => ({ id: c.id, nombre: c.nombre, claveCorta: c.claveCorta });
 /** 2 antes que 10. */
 const enOrden = (a: string, b: string): number => a.localeCompare(b, 'es', { numeric: true });
-const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+
+/** `$1`: la privada. Titulares activos por casa, y casas activas con sus titulares por calle. */
+const GENTE = "SELECT unidad_id, count(*)::int AS n FROM titulares WHERE privada_id = $1 AND estado = 'activo' AND unidad_id IS NOT NULL GROUP BY 1";
+const POR_CALLE = `SELECT c.calle_id, count(*)::int AS n, coalesce(sum(g.n), 0)::int AS r FROM unidades c LEFT JOIN (${GENTE}) g ON g.unidad_id = c.id WHERE c.privada_id = $1 AND c.estado = 'activa' GROUP BY 1`;
 
 interface Conflicto {
   unidadId: string;
@@ -55,7 +61,8 @@ export class CallesService {
   /** Spec 058: vacía si la privada no usa colonias. */
   colonias(): Promise<ColoniaDto[]> {
     return this.contexto.manager().query(
-      `SELECT o.id, o.nombre, count(c.id)::int AS calles FROM colonias o LEFT JOIN calles c ON c.colonia_id = o.id AND c.estado = 'activa'
+      `SELECT o.id, o.nombre, count(c.id)::int AS calles, coalesce(sum(u.n), 0)::int AS unidades, coalesce(sum(u.r), 0)::int AS residentes
+       FROM colonias o LEFT JOIN calles c ON c.colonia_id = o.id AND c.estado = 'activa' LEFT JOIN (${POR_CALLE}) u ON u.calle_id = c.id
        WHERE o.privada_id = $1 AND o.estado = 'activa' GROUP BY o.id ORDER BY o.nombre, o.id`,
       [this.privadaId],
     );
@@ -65,9 +72,9 @@ export class CallesService {
     const m = this.contexto.manager();
     if (coloniaId && !(await m.existsBy(Colonia, { id: coloniaId, privadaId: this.privadaId, estado: 'activa' }))) throw NO_ENCONTRADO();
     const filas = (await m.query(
-      `SELECT c.id, c.nombre, c.clave_corta AS "claveCorta", coalesce(u.n, 0) AS unidades, coalesce(e.n, 0) AS edificios, o.id AS "coloniaId", o.nombre AS colonia
+      `SELECT c.id, c.nombre, c.clave_corta AS "claveCorta", coalesce(u.n, 0) AS unidades, coalesce(e.n, 0) AS edificios, coalesce(u.r, 0) AS residentes, o.id AS "coloniaId", o.nombre AS colonia
        FROM calles c LEFT JOIN colonias o ON o.id = c.colonia_id
-         LEFT JOIN (SELECT calle_id, count(*)::int AS n FROM unidades WHERE privada_id = $1 AND estado = 'activa' GROUP BY 1) u ON u.calle_id = c.id
+         LEFT JOIN (${POR_CALLE}) u ON u.calle_id = c.id
          LEFT JOIN (SELECT calle_id, count(*)::int AS n FROM edificios WHERE privada_id = $1 AND estado = 'activa' GROUP BY 1) e ON e.calle_id = c.id
        WHERE c.privada_id = $1 AND c.estado = 'activa' AND ($2::uuid IS NULL OR c.colonia_id = $2) ORDER BY c.nombre, o.nombre, c.id`,
       [this.privadaId, coloniaId ?? null],
@@ -80,13 +87,16 @@ export class CallesService {
     await this.activa(calleId);
     const m = this.contexto.manager();
     const edificios = (await m.query(
-      `SELECT e.id, e.nombre, e.dentro_fraccionamiento AS "dentroFraccionamiento", count(u.id)::int AS unidades
+      `SELECT e.id, e.nombre, e.dentro_fraccionamiento AS "dentroFraccionamiento", count(u.id)::int AS unidades, coalesce(sum(t.n), 0)::int AS residentes
        FROM edificios e LEFT JOIN unidades u ON u.edificio_id = e.id AND u.privada_id = e.privada_id AND u.calle_id = e.calle_id AND u.estado = 'activa'
+         LEFT JOIN (${GENTE}) t ON t.unidad_id = u.id
        WHERE e.privada_id = $1 AND e.calle_id = $2 AND e.estado = 'activa' GROUP BY e.id`,
       [this.privadaId, calleId],
     )) as EdificiosDeCalleDto['edificios'];
-    const sinEdificio = await m.countBy(Unidad, { calleId, privadaId: this.privadaId, estado: 'activa', edificioId: IsNull() });
-    return { edificios: edificios.sort((a, b) => enOrden(a.nombre, b.nombre)), sinEdificio };
+    const [sueltas]: { n: number; r: number }[] = await m.query(
+      `SELECT count(*)::int AS n, coalesce(sum(t.n), 0)::int AS r FROM unidades u LEFT JOIN (${GENTE}) t ON t.unidad_id = u.id
+       WHERE u.privada_id = $1 AND u.calle_id = $2 AND u.estado = 'activa' AND u.edificio_id IS NULL`, [this.privadaId, calleId]);
+    return { edificios: edificios.sort((a, b) => enOrden(a.nombre, b.nombre)), sinEdificio: sueltas.n, residentesSinEdificio: sueltas.r };
   }
 
   /** Spec 058: las casas activas del edificio o, sin él, las de la calle que no están en uno. */
@@ -95,8 +105,8 @@ export class CallesService {
     const m = this.contexto.manager();
     if (edificioId && !(await m.existsBy(Edificio, { id: edificioId, calleId, privadaId: this.privadaId, estado: 'activa' }))) throw NO_ENCONTRADO();
     const filas = (await m.query(
-      `SELECT u.id, u.interior, u.clave, EXISTS (SELECT 1 FROM titulares t WHERE t.unidad_id = u.id AND t.estado = 'activo') AS "conResidentes"
-       FROM unidades u WHERE u.privada_id = $1 AND u.calle_id = $2 AND u.edificio_id IS NOT DISTINCT FROM $3::uuid AND u.estado = 'activa'`,
+      `SELECT u.id, u.interior, u.clave, coalesce(t.n, 0) > 0 AS "conResidentes", coalesce(t.n, 0) AS residentes
+       FROM unidades u LEFT JOIN (${GENTE}) t ON t.unidad_id = u.id WHERE u.privada_id = $1 AND u.calle_id = $2 AND u.edificio_id IS NOT DISTINCT FROM $3::uuid AND u.estado = 'activa'`,
       [this.privadaId, calleId, edificioId ?? null],
     )) as UnidadDeCalleDto[];
     return filas.sort((a, b) => enOrden(a.interior, b.interior));
@@ -104,10 +114,15 @@ export class CallesService {
 
   async crear(d: CrearCalleDto): Promise<CalleDto> {
     const s = this.contexto.sesion();
-    const nueva = { nombre: d.nombre.trim(), nombreNorm: normalizarTexto(d.nombre), claveCorta: d.claveCorta.toUpperCase() };
+    const m = this.contexto.manager();
+    await candadoDomicilios(m, this.privadaId);
+    if (d.coloniaId && !(await m.findOne(Colonia, { where: { id: d.coloniaId, privadaId: this.privadaId, estado: 'activa' }, lock: { mode: 'pessimistic_read' } }))) throw NO_ENCONTRADO();
+    // También las de baja: sus casas conservan la clave que se armó con ella.
+    const claveCorta = d.claveCorta?.toUpperCase() ?? claveCortaLibre(d.nombre, new Set((await m.find(Calle, { where: { privadaId: this.privadaId }, select: { claveCorta: true } })).map((c) => c.claveCorta)));
+    const nueva = { nombre: d.nombre.trim(), nombreNorm: normalizarTexto(d.nombre), claveCorta, coloniaId: d.coloniaId ?? null };
     try {
-      const id = (await this.contexto.manager().insert(Calle, { ...nueva, empresaId: s.empresaId as string, privadaId: s.privadaActivaId as string, creadoPor: s.usuarioId })).identifiers[0].id as string;
-      await this.bitacora.registrar({ entidad: 'calle', entidadId: id, privadaId: s.privadaActivaId, accion: 'crear', despues: vistaBitacora({ id, ...nueva }) });
+      const id = (await m.insert(Calle, { ...nueva, empresaId: s.empresaId as string, privadaId: s.privadaActivaId as string, creadoPor: s.usuarioId })).identifiers[0].id as string;
+      await this.bitacora.registrar({ entidad: 'calle', entidadId: id, privadaId: s.privadaActivaId, accion: 'crear', despues: { ...vistaBitacora({ id, ...nueva }), ...(nueva.coloniaId ? { coloniaId: nueva.coloniaId } : {}) } });
       return dto({ id, ...nueva }, 0);
     } catch (e) {
       if (esUnicoDuplicado(e)) throw new ErrorApi(409, 'CALLE_DUPLICADA', 'Ya existe una calle con ese nombre.');
@@ -118,6 +133,7 @@ export class CallesService {
   async editar(id: string, d: EditarCalleDto): Promise<CalleDto> {
     const m = this.contexto.manager();
     const s = this.contexto.sesion();
+    await candadoDomicilios(m, this.privadaId);
     // FOR UPDATE antes de contar (review 009, R-c): un alta concurrente (FOR SHARE) termina antes y se cuenta, o espera al cambio de clave corta.
     const actual = await this.activa(id, true);
     const nombre = d.nombre?.trim() ?? actual.nombre;
@@ -146,22 +162,11 @@ export class CallesService {
     return dto({ id, ...cambios }, unidades);
   }
 
-  /**
-   * Baja lógica (spec 004, R-1): solo sin unidades activas; el nombre queda libre para otra calle.
-   * La calle se bloquea FOR UPDATE (spec 009, N3): el alta de unidad la lee FOR SHARE, así que o el alta termina antes y aquí
-   * se cuenta (409), o espera a la baja y ya no encuentra la calle (404).
-   */
-  async baja(id: string): Promise<CalleDto> {
-    const s = this.contexto.sesion();
-    const actual = await this.activa(id, true);
-    const unidades = await this.unidadesActivas(id);
-    if (unidades > 0) throw new ErrorApi(409, 'CALLE_CON_UNIDADES', `La calle tiene ${unidades} unidades: no se puede eliminar.`, { detalles: { unidades } });
-    const baja = { estado: 'baja', actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
-    await this.contexto.manager().update(Calle, { id }, baja);
-    // Spec 058: sin casas activas, sus edificios están vacíos y se van con ella.
-    await this.contexto.manager().update(Edificio, { calleId: id, privadaId: this.privadaId, estado: 'activa' }, baja);
-    await this.bitacora.registrar({ entidad: 'calle', entidadId: id, privadaId: s.privadaActivaId, accion: 'baja', antes: { ...vistaBitacora(actual), estado: 'activa' }, despues: { estado: 'baja' } });
-    return dto(actual, 0);
+  /** Baja lógica (spec 004, R-1): el nombre queda libre para otra calle. Sin `incluirVacios`, solo sin casas activas; con él, reglas de la spec 058 (E4). */
+  async baja(id: string, incluirVacios?: boolean): Promise<CalleDto> {
+    const m = this.contexto.manager();
+    await darDeBaja(m, this.bitacora, this.contexto, 'calle', [id], incluirVacios);
+    return dto(await m.findOneByOrFail(Calle, { id }), 0);
   }
 
   /**
@@ -178,6 +183,9 @@ export class CallesService {
     }
     const m = this.contexto.manager();
     const s = this.contexto.sesion();
+    // Antes que cualquier fila: sin él se cruza con la importación, que escribe las calles en el orden del archivo (40P01).
+    await candadoDomicilios(m, this.privadaId);
+    await modalidadBloqueada(m, this.privadaId); // la baja del final la toma: nunca después de una casa
     const calles = await m
       .createQueryBuilder(Calle, 'c')
       .setLock('pessimistic_write')
@@ -246,6 +254,8 @@ export class CallesService {
       if (esUnicoDuplicado(e)) throw EN_CONFLICTO([]);
       throw e;
     }
+    // Los edificios que se vaciaron se van con sus casas: si se quedaran, la calle seguiría pidiendo edificio para una casa suelta (Q-43).
+    await marcarBaja(m, this.bitacora, this.contexto, 'edificio', [...new Set(nuevas.flatMap((n) => (n.edificio ? [n.edificio.id] : [])))]);
     await this.bitacora.registrar({ entidad: 'calle', entidadId: origenId, privadaId: this.privadaId, accion: 'transferir', despues: { calleDestinoId: destinoId, unidades: movidas.length } });
     if (d.darDeBaja) await this.baja(origenId);
     return {
@@ -296,13 +306,16 @@ export class CallesController {
     return this.calles.editar(id, d);
   }
 
-  /** 409 `CALLE_CON_UNIDADES` (`detalles.unidades`) si tiene unidades activas; 404 si no existe o ya está en baja. */
+  /**
+   * Sin `incluirVacios` en el cuerpo, 409 `CALLE_CON_UNIDADES` (`detalles.unidades`) si tiene unidades activas. Con él (`false` o `true`), los códigos de los demás
+   * niveles: `DOMICILIO_CON_RESIDENTES` y, con `false`, `DOMICILIO_CON_VACIOS`. 404 si no existe o ya está en baja.
+   */
   @Post(':id/baja')
   @HttpCode(200)
   @Permiso('config.administrar')
   @ApiOkResponse({ type: CalleDto })
-  baja(@Param('id', ParseUUIDPipe) id: string): Promise<CalleDto> {
-    return this.calles.baja(id);
+  baja(@Param('id', ParseUUIDPipe) id: string, @Body() d: BajaNivelDto): Promise<CalleDto> {
+    return this.calles.baja(id, d.incluirVacios);
   }
 
   /**

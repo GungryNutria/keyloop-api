@@ -12,15 +12,15 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { altasAnuladas, contextoEstado, ultimaAsignacion, vistaTag } from '../titulares/estado-tags';
 import { aplicarSuspensionCasa, bloquearSuspensionCasa } from '../titulares/suspension';
 import { cubiertoPorCasa } from '../../core/casa';
+import { puede } from '../../core/matriz';
 import type { EstadoAdmin, TipoTitular } from '../../core/tipos';
 import { ReanudarDto } from '../titulares/titulares.dto';
 import { esUnicoDuplicado } from '../usuarios/usuarios.service';
+import { candadoDomicilios, invalido as INVALIDO, NO_ENCONTRADO } from '../domicilios/niveles';
 import { modalidadCobro, vistaCasa } from './casa';
 import { coloniaPorNombre, edificioPorNombre, nombreDeEdificio } from './edificios';
 import { CambiarEstadoUnidadDto, CrearUnidadDto, EditarUnidadDto, UnidadCreadaDto, UnidadFichaDto } from './unidades.dto';
 
-const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
-const INVALIDO = (campo: string, mensaje: string) => new ErrorApi(400, 'VALIDACION', 'Hay datos inválidos en la solicitud.', { campos: [{ campo, codigo: 'invalido', mensaje }] });
 const DUPLICADA = (u: Pick<Unidad, 'id' | 'clave'>) => new ErrorApi(409, 'UNIDAD_DUPLICADA', `Ya existe la unidad ${u.clave}.`, { detalles: { existente: { id: u.id, clave: u.clave } } });
 /** El choque lo detectó la base: la transacción ya no puede leer cuál es. */
 const REPETIDA = () => new ErrorApi(409, 'UNIDAD_DUPLICADA', 'Otra persona acaba de guardar esa unidad. Intenta de nuevo.');
@@ -121,6 +121,7 @@ export class UnidadesService {
 
   /** Spec 058: como hoy (Q-43) el edificio es obligatorio, salvo en una calle nueva o que no tiene edificios. */
   private async edificioDelAlta(d: CrearUnidadDto, calle: Calle): Promise<Edificio | null> {
+    if (d.sinEdificio) return null;
     if (d.edificioId) return this.edificioDe(calle.id, d.edificioId);
     if (normalizarEdificio(d.edificio ?? '') !== '') return this.edificioPorNombre(calle.id, d.edificio as string);
     if (await this.m.existsBy(Edificio, { calleId: calle.id, privadaId: this.privadaId, estado: 'activa' })) throw INVALIDO('edificio', 'El edificio es obligatorio.');
@@ -136,7 +137,12 @@ export class UnidadesService {
     for (const [id, nombre] of [['coloniaId', 'colonia'], ['calleId', 'calle'], ['edificioId', 'edificio']] as const) {
       if (d[id] && d[nombre]?.trim()) throw INVALIDO(id, 'Elige uno de la lista o escribe uno nuevo, no los dos.');
     }
-    await this.m.query("SELECT pg_advisory_xact_lock(hashtext('domicilios:' || $1::text))", [this.privadaId]);
+    // Una casa suelta en una calle con edificios se pide a propósito, y solo el administrador (spec 058, E4).
+    if (d.sinEdificio) {
+      if (!puede('config.administrar', this.contexto.sesion().rol)) throw new ErrorApi(403, 'SIN_PERMISO', 'Solo un administrador puede agregar una casa sin edificio.');
+      if (d.edificioId || d.edificio?.trim()) throw INVALIDO('sinEdificio', 'Elige un edificio o marca sin edificio, no los dos.');
+    }
+    await candadoDomicilios(this.m, this.privadaId);
     const calle = await this.calleDe(d, await this.coloniaDe(d));
     const datos = this.datos(calle, await this.edificioDelAlta(d, calle), d.interior);
     await this.sinDuplicado(datos.clave);
@@ -165,7 +171,8 @@ export class UnidadesService {
 
   async editar(id: string, d: EditarUnidadDto): Promise<UnidadCreadaDto> {
     if (d.edificioId && d.edificio?.trim()) throw INVALIDO('edificioId', 'Elige uno de la lista o escribe uno nuevo, no los dos.');
-    const actual = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
+    await candadoDomicilios(this.m, this.privadaId);
+    const actual = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId, estado: 'activa' });
     if (!actual) throw NO_ENCONTRADO();
     // Como en el alta (Q-43): si se manda el edificio, no puede ir vacío. Las unidades importadas sin edificio siguen editables sin tocarlo.
     if (!d.edificioId && typeof d.edificio === 'string' && normalizarEdificio(d.edificio) === '') throw INVALIDO('edificio', 'El edificio es obligatorio.');
