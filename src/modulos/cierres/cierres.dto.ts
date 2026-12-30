@@ -125,6 +125,7 @@ export class CierreDto {
   /** Con `contadoDesglose`, contado − retiro (spec 053); sin él, esperado − retiro (spec 011, D-1). */
   saldoCalculadoCentavos!: number;
   /** 0 si el cierre no tiene ajuste. Nulo solo para el cajero, tenga ajuste o no. */
+  @ApiProperty({ description: '0 si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
   ajusteSaldoCentavos!: number | null;
   /** Saldo calculado + ajuste: el saldo inicial que arrastra el día siguiente. */
   saldoAContinuarCentavos!: number;
@@ -132,6 +133,7 @@ export class CierreDto {
   cerradoPor!: PersonaDto;
   cerradoEn!: string;
   /** Nulo si el cierre no tiene ajuste. También para el cajero, aunque lo tenga. */
+  @ApiProperty({ description: 'Nulo si el cierre no tiene ajuste. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
   ajuste!: AjusteAplicadoDto | null;
   /** Spec 053: lo contado por billetes y monedas, de mayor a menor; nulo en un cierre sin desglose. */
   contadoDesglose!: PiezasDto[] | null;
@@ -140,6 +142,7 @@ export class CierreDto {
   /** Quien recibió el retiro para corte; nulo en los mismos casos. */
   retiroRecibe!: string | null;
   /** Con signo; nulo si no hay ajuste o el cierre no tiene desglose, y siempre para el cajero. */
+  @ApiProperty({ description: 'Con signo; nulo si no hay ajuste o el cierre no tiene desglose. Siempre nulo para el cajero, aunque el cierre tenga ajuste.' })
   ajusteDesglose!: PiezasAjusteDto[] | null;
   /** Lo que quedó en la caja (contado − retiro + ajuste): suma `saldoAContinuarCentavos`. Nulo en un cierre sin desglose. */
   saldoDesglose!: PiezasDto[] | null;
@@ -287,13 +290,18 @@ export class AnuladosSinAutorizacionDto {
 /** Al cajero solo le llega `cierreFecha` (spec 053, D6). */
 export class AjustePendienteDto {
   /** No viene para el cajero. */
+  @ApiProperty({ description: 'No viene para el cajero.' })
   solicitudId?: string;
   /** No viene para el cajero. */
+  @ApiProperty({ description: 'No viene para el cajero.' })
   cierreId?: string;
+  @ApiProperty({ description: 'El cierre cuyo ajuste espera autorización (AAAA-MM-DD). Es lo único de esta sección que recibe el cajero.' })
   cierreFecha!: string;
   /** El ajuste acumulado que quedaría al autorizarlo. No viene para el cajero. */
+  @ApiProperty({ description: 'El ajuste acumulado que quedaría al autorizarlo. No viene para el cajero.' })
   ajusteCentavos?: number;
   /** Spec 053: ese ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero. */
+  @ApiProperty({ description: 'El ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero.' })
   ajusteDesglose?: PiezasAjusteDto[];
 }
 
@@ -345,8 +353,9 @@ export class CierreDiaDto {
   saldoConMovimientosCentavos!: number | null;
   /**
    * Spec 053: al cerrar un día atrasado, el neto de efectivo (cobros − gastos − devoluciones) de los días posteriores, hasta hoy; ese dinero ya
-   * está en la caja y no es del día que se cierra. 0 si es hoy. Nulo si el día no se puede cerrar (`cerrado`, `fueraDeOrden`) y para el cajero.
+   * está en la caja y no es del día que se cierra. Negativo si salió más de lo que entró; 0 si es hoy. Nulo si el día no se puede cerrar (`cerrado`, `fueraDeOrden`) y para el cajero.
    */
+  @ApiProperty({ description: 'Neto de efectivo (cobros − gastos − devoluciones) de los días posteriores al que se cierra, hasta hoy. Negativo si salió más de lo que entró; 0 si es hoy. Nulo si el día no se puede cerrar y siempre para el cajero.' })
   efectivoPosteriorCentavos!: number | null;
   /** El ajuste por autorizar que afecta este día: el de su cierre, o (día abierto) el del último cierre, que impide cerrar. */
   ajustePendiente!: AjustePendienteDto | null;
