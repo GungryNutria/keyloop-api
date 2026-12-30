@@ -273,7 +273,7 @@ describe('importación por domicilio (spec 058, E2)', () => {
   it('dos confirmaciones del mismo catálogo y una caja que agrega lo mismo: un solo domicilio de cada uno', async () => {
     const [a, b] = [await subir({ Domicilios: [DOM, ...CASAS] }), await subir({ Domicilios: [DOM, ...CASAS] })];
     const r = await Promise.all([confirmar(a.id), confirmar(b.id), e.api('caja.norte').post(`${V}/unidades`, { colonia: 'Los Pinos', calle: 'Avenida Ficticia', edificio: 'Torre 9', interior: '5' })]);
-    expect(r.slice(0, 2).map((x) => x.status)).toEqual([200, 200]);
+    expect(r.slice(0, 2).map((x) => [x.status, x.body.codigo]).sort()).toEqual([[200, undefined], [409, 'IMPORTACION_DESACTUALIZADA']]);
     expect([201, 409]).toContain(r[2].status);
     const repetidas = await filas(`SELECT c.colonia_id, c.nombre_norm, u.edificio_id, u.interior, count(*) FROM unidades u JOIN calles c ON c.id = u.calle_id WHERE u.estado = 'activa' GROUP BY 1, 2, 3, 4 HAVING count(*) > 1`);
     expect(repetidas).toEqual([]);

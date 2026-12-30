@@ -108,7 +108,7 @@ export class TagImportadoDto {
   estatusExcel!: string | null;
   diferencia!: boolean;
   estadoAdmin!: string;
-  /** `conservado`: el TAG tiene cobros en Keyloop y no cambia su pagado hasta ni su estado (REQ-128). */
+  /** Un TAG que ya se devolvió sale `sinCambios`, con su advertencia. `conservado`: el TAG tiene cobros en Keyloop y no cambia su pagado hasta ni su estado (REQ-128). */
   accion!: 'nueva' | 'actualizada' | 'sinCambios' | 'conservado';
 }
 
@@ -211,7 +211,7 @@ export class TagOmitidoDto {
 export class ConfirmadaDto {
   id!: string;
   estado!: string;
-  /** Los `omitidos` cuentan en `conservados` y en `sinCambios`. */
+  /** Los `omitidos` cuentan en `sinCambios`; en `conservados`, solo los TAGs que no cambiaron porque tienen cobros. */
   conteos!: ConteosDto;
   /**
    * Spec 041: TAGs del archivo que cambiaron después de la vista previa y no se escribieron: se bloquearon, se cancelaron, la caja los entregó o su
