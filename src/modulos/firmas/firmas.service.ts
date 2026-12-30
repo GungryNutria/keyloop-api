@@ -194,7 +194,7 @@ export class FirmasService {
   private async esLoMostrado(t: Firma, m: MostradoDto, nombre: string): Promise<boolean> {
     const limpio = (x: string) => x.trim().replace(/\s+/g, ' ');
     const visto = limpio(m.nombre);
-    if (visto !== limpio(nombre) && visto !== nombreIncompleto(nombre)) return false;
+    if (visto !== limpio(nombre) && (m.unidad !== undefined || visto !== nombreIncompleto(nombre))) return false;
     if (m.unidad === undefined) return true;
     const casa = t.unidadId ? await this.m.findOneBy(Unidad, { id: t.unidadId }) : null;
     return limpio(m.unidad ?? '') === limpio(casa?.clave ?? '');
