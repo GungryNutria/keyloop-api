@@ -1,9 +1,9 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 
 export class ConsultaImportacionDto {
   /** Solo para CSV: a qué hoja de la plantilla corresponde (si no, se reconoce por sus encabezados). */
-  @IsOptional() @IsIn(['Calles', 'Titulares', 'Vehiculos', 'Tags', 'Historial']) hoja?: string;
+  @IsOptional() @IsIn(['Calles', 'Domicilios', 'Titulares', 'Vehiculos', 'Tags', 'Historial']) hoja?: string;
 }
 
 export class ConteosDto {
@@ -50,7 +50,7 @@ export class ArranqueDto {
 
 /**
  * Agregados de la hoja Historial (spec 015, D-8). La unidad es la celda (un TAG en un mes); nunca trae filas por celda y no se
- * suma en `conteos`, que sigue contando filas de Calles, Titulares, Vehiculos y Tags. Reimportar reemplaza por TAG del archivo ×
+ * suma en `conteos`, que sigue contando filas de Calles, Domicilios, Titulares, Vehiculos y Tags. Reimportar reemplaza por TAG del archivo ×
  * rango de meses: lo guardado que el archivo ya no trae pasa a 0 (`aCero`).
  */
 export class HistorialResumenDto {
@@ -93,6 +93,8 @@ export class NoNormalizadaDto {
   fila!: number;
   direccion!: string;
   motivo!: string;
+  /** De quién es la fila. Solo en la respuesta de la vista previa (`POST /importaciones`); `GET /importaciones/:id` no lo trae. */
+  nombre?: string;
 }
 
 export class TagImportadoDto {
@@ -106,7 +108,7 @@ export class TagImportadoDto {
   estatusExcel!: string | null;
   diferencia!: boolean;
   estadoAdmin!: string;
-  /** `conservado`: el TAG tiene cobros en Keyloop y no cambia su pagado hasta ni su estado (REQ-128). */
+  /** Un TAG que ya se devolvió sale `sinCambios`, con su advertencia. `conservado`: el TAG tiene cobros en Keyloop y no cambia su pagado hasta ni su estado (REQ-128). */
   accion!: 'nueva' | 'actualizada' | 'sinCambios' | 'conservado';
 }
 
@@ -160,13 +162,34 @@ export class TitularesQueCambianDto {
   lista!: TitularQueCambiaDto[];
 }
 
+/** Lo que crea o cambia la hoja Domicilios en cada nivel (spec 058, E2). */
+export class DomiciliosResumenDto {
+  coloniasNuevas!: number;
+  callesNuevas!: number;
+  /** Ya existían y toman colonia o clave corta. */
+  callesActualizadas!: number;
+  edificiosNuevos!: number;
+  /** Ya existían y cambia «dentro del fraccionamiento». */
+  edificiosActualizados!: number;
+  domiciliosNuevos!: number;
+}
+
 export class ResumenImportacionDto {
   id!: string;
   conteos!: ConteosDto;
+  /** Los mismos conteos por hoja del archivo (`Calles`, `Domicilios`, `Titulares`...); solo las que traen filas. */
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { $ref: getSchemaPath(ConteosDto) } }) porHoja?: Record<string, ConteosDto>;
   errores!: ErrorFilaDto[];
   advertencias!: AdvertenciaFilaDto[];
   unidadesNuevas!: string[];
   noNormalizadas!: NoNormalizadaDto[];
+  /**
+   * Filas de Titulares que no entran por su domicilio (spec 058, E2); con más de 0 se descargan en `GET /importaciones/:id/no-coinciden.xlsx`.
+   * Ausente en las importaciones anteriores: no tienen lista.
+   */
+  noCoinciden?: number;
+  /** Solo si el archivo trae la hoja Domicilios. */
+  domicilios?: DomiciliosResumenDto;
   tags!: TagImportadoDto[];
   titularesNuevos!: number;
   /** Spec 046. Ausente al consultar una importación anterior. */
@@ -188,7 +211,7 @@ export class TagOmitidoDto {
 export class ConfirmadaDto {
   id!: string;
   estado!: string;
-  /** Los `omitidos` cuentan en `conservados` y en `sinCambios`. */
+  /** Los `omitidos` cuentan en `sinCambios`; en `conservados`, solo los TAGs que no cambiaron porque tienen cobros. */
   conteos!: ConteosDto;
   /**
    * Spec 041: TAGs del archivo que cambiaron después de la vista previa y no se escribieron: se bloquearon, se cancelaron, la caja los entregó o su

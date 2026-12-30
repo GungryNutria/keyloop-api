@@ -3592,6 +3592,7 @@
               "type": "string",
               "enum": [
                 "Calles",
+                "Domicilios",
                 "Titulares",
                 "Vehiculos",
                 "Tags",
@@ -3688,6 +3689,29 @@
         ]
       }
     },
+    "/api/v1/importaciones/{id}/no-coinciden.xlsx": {
+      "get": {
+        "operationId": "ImportacionController_noCoinciden_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Importacion"
+        ]
+      }
+    },
     "/api/v1/importaciones/{id}/confirmar": {
       "post": {
         "operationId": "ImportacionController_confirmar_v1",
@@ -3715,6 +3739,20 @@
         },
         "tags": [
           "Importacion"
+        ]
+      }
+    },
+    "/api/v1/domicilios/catalogo.xlsx": {
+      "get": {
+        "operationId": "DomiciliosController_catalogo_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Domicilios"
         ]
       }
     },
@@ -14620,12 +14658,46 @@
           },
           "motivo": {
             "type": "string"
+          },
+          "nombre": {
+            "type": "string"
           }
         },
         "required": [
           "fila",
           "direccion",
           "motivo"
+        ]
+      },
+      "DomiciliosResumenDto": {
+        "type": "object",
+        "properties": {
+          "coloniasNuevas": {
+            "type": "number"
+          },
+          "callesNuevas": {
+            "type": "number"
+          },
+          "callesActualizadas": {
+            "type": "number"
+          },
+          "edificiosNuevos": {
+            "type": "number"
+          },
+          "edificiosActualizados": {
+            "type": "number"
+          },
+          "domiciliosNuevos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "coloniasNuevas",
+          "callesNuevas",
+          "callesActualizadas",
+          "edificiosNuevos",
+          "edificiosActualizados",
+          "domiciliosNuevos"
         ]
       },
       "TagImportadoDto": {
@@ -14969,6 +15041,12 @@
       "ResumenImportacionDto": {
         "type": "object",
         "properties": {
+          "porHoja": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ConteosDto"
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -14998,6 +15076,12 @@
             "items": {
               "$ref": "#/components/schemas/NoNormalizadaDto"
             }
+          },
+          "noCoinciden": {
+            "type": "number"
+          },
+          "domicilios": {
+            "$ref": "#/components/schemas/DomiciliosResumenDto"
           },
           "tags": {
             "type": "array",
