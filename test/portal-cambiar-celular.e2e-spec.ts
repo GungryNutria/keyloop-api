@@ -43,7 +43,7 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
   /** Una cuenta que ya no es de ningún residente activo (como las que dejó la falla). */
   const huerfana = async (contrasena = 'clave-huerfana-1') => {
     const a = await conCuenta(nuevo(), contrasena);
-    await e.admin.query('UPDATE titulares SET celular = $2 WHERE id = $1', [a.id, nuevo()]);
+    await e.admin.query("UPDATE titulares SET estado = 'baja', motivo_baja = 'prueba' WHERE id = $1", [a.id]);
     return a.celular;
   };
 
@@ -279,12 +279,55 @@ describe('portal: cambiar el celular sin perder la cuenta', () => {
     expect(await ven(b)).toEqual([a.id]);
   });
 
-  it('la migración se revierte y se repite', async () => {
+  const ligas = async (id: string) =>
+    (await e.admin.query('SELECT a.celular FROM cuentas_titulares l JOIN cuentas_residente a ON a.id = l.cuenta_id WHERE l.titular_id = $1', [id])).rows.map((x) => x.celular as string);
+
+  it('la liga es por id: un alta se liga sola, el número estaba mal la quita y la baja también', async () => {
+    const a = await conCuenta();
+    const otro = await e.nuevoResidente(a.celular, 'Ligado Al Alta');
+    expect([await ligas(a.id), await ligas(otro)]).toEqual([[a.celular], [a.celular]]);
+    // Un cambio por fuera de la caja no mueve la liga: la cuenta sigue viendo al titular.
+    await e.admin.query('UPDATE titulares SET celular = $2 WHERE id = $1', [a.id, nuevo()]);
+    expect(await ven(a.celular)).toEqual([a.id, otro].sort());
+    await e.admin.query("UPDATE titulares SET estado = 'baja', motivo_baja = 'prueba' WHERE id = $1", [otro]);
+    expect(await ligas(otro)).toEqual([]);
+    const b = await conCuenta();
+    expect(await cambio(b.id, nuevo(), 'retirar')).toBe('retirada');
+    expect(await ligas(b.id)).toEqual([]);
+  });
+
+  it('quien se dio de alta a la vez que se creaba la cuenta queda ligado al entrar', async () => {
+    const a = await conCuenta();
+    await e.admin.query('DELETE FROM cuentas_titulares WHERE titular_id = $1', [a.id]);
+    expect((await entra(a.celular)).status).toBe(200);
+    expect(await ligas(a.id)).toEqual([a.celular]);
+  });
+
+  it('la app no puede leer ni escribir las ligas', async () => {
+    const app = new Client({ connectionString: e.base.urlApp });
+    await app.connect();
+    try {
+      for (const sql of ['SELECT 1 FROM cuentas_titulares', 'DELETE FROM cuentas_titulares']) await expect(app.query(sql)).rejects.toMatchObject({ code: '42501' });
+    } finally {
+      await app.end();
+    }
+  });
+
+  it('la migración se revierte y al repetirse vuelve a ligar las cuentas que ya había', async () => {
     const ds = crearDs(e.base.urlOwner);
     await ds.initialize();
     const qr = ds.createQueryRunner();
     try {
       const migracion = new CambiarCelular1797281400000();
+      const contar = async () => Number((await e.admin.query('SELECT count(*) AS n FROM cuentas_titulares')).rows[0].n);
+      const antes = await conCuenta();
+      const hay = await contar();
+      expect(hay).toBeGreaterThan(0);
+      await qr.startTransaction();
+      await migracion.down(qr);
+      await migracion.up(qr);
+      await qr.commitTransaction();
+      expect(await ligas(antes.id)).toEqual([antes.celular]);
       await qr.startTransaction();
       await migracion.down(qr);
       expect((await qr.query("SELECT to_regprocedure('residente_cambiar_celular(uuid,text,text,boolean)') AS f"))[0].f).toBeNull();
