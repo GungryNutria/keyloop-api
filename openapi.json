@@ -5926,6 +5926,182 @@
         ]
       }
     },
+    "/api/v1/altas-en-espera/{altaId}/firmas/{clase}/texto": {
+      "get": {
+        "operationId": "FirmasAltaController_texto_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "clase",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "aviso_privacidad",
+                "reglamento"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextoFirmaCajaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FirmasAlta"
+        ]
+      }
+    },
+    "/api/v1/altas-en-espera/{altaId}/firmas": {
+      "post": {
+        "operationId": "FirmasAltaController_firmar_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirmarDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosAltaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FirmasAlta"
+        ]
+      }
+    },
+    "/api/v1/altas-en-espera/{altaId}/firmas/impresion": {
+      "post": {
+        "operationId": "FirmasAltaController_imprimir_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImprimirFirmaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FirmasAlta"
+        ]
+      }
+    },
+    "/api/v1/altas-en-espera/{altaId}/firmas/papel": {
+      "post": {
+        "operationId": "FirmasAltaController_papel_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/FirmaEnPapelDto"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "archivo": {
+                        "type": "string",
+                        "format": "binary"
+                      },
+                      "fotos": {
+                        "type": "array",
+                        "maxItems": 20,
+                        "items": {
+                          "type": "string",
+                          "format": "binary"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosAltaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FirmasAlta"
+        ]
+      }
+    },
     "/api/v1/titulares/{id}/enlaces-firma": {
       "post": {
         "operationId": "EnlacesFirmaController_crear_v1",
@@ -5974,6 +6150,57 @@
         },
         "tags": [
           "EnlacesFirma"
+        ]
+      }
+    },
+    "/api/v1/altas-en-espera/{altaId}/enlaces-firma": {
+      "post": {
+        "operationId": "EnlacesFirmaAltaController_crear_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnlaceCreadoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "EnlacesFirmaAlta"
+        ]
+      },
+      "delete": {
+        "operationId": "EnlacesFirmaAltaController_cancelar_v1",
+        "parameters": [
+          {
+            "name": "altaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EnlacesFirmaAlta"
         ]
       }
     },
@@ -8330,8 +8557,8 @@
           "tipo": {
             "type": "string",
             "enum": [
-              "tags",
               "titular",
+              "tags",
               "tickets",
               "documentos"
             ]
@@ -8972,6 +9199,14 @@
           "volverAFirmar": {
             "type": "boolean"
           },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "SIN_FIRMAR",
+              "VERSION_NUEVA",
+              "DATOS_CAMBIARON"
+            ]
+          },
           "impreso": {
             "nullable": true,
             "type": "object",
@@ -8989,6 +9224,7 @@
           "version",
           "borrador",
           "volverAFirmar",
+          "motivo",
           "impreso"
         ]
       },
@@ -16488,8 +16724,8 @@
           "etiqueta": {
             "type": "string",
             "enum": [
-              "baja",
               "alta",
+              "baja",
               "media"
             ]
           },
@@ -16824,8 +17060,8 @@
           "etiqueta": {
             "type": "string",
             "enum": [
-              "baja",
               "alta",
+              "baja",
               "media"
             ]
           },
@@ -17032,8 +17268,8 @@
           "etiqueta": {
             "type": "string",
             "enum": [
-              "baja",
               "alta",
+              "baja",
               "media"
             ]
           },
@@ -19169,11 +19405,11 @@
             "type": "string"
           },
           "clase": {
-            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ]
+            ],
+            "type": "string"
           },
           "titulo": {
             "type": "string"
@@ -19237,11 +19473,11 @@
             "type": "string"
           },
           "clase": {
-            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ]
+            ],
+            "type": "string"
           },
           "version": {
             "type": "string"
@@ -19269,11 +19505,11 @@
         "type": "object",
         "properties": {
           "clase": {
-            "type": "string",
             "enum": [
               "aviso_privacidad",
               "reglamento"
-            ]
+            ],
+            "type": "string"
           }
         },
         "required": [

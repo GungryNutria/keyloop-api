@@ -26,7 +26,7 @@ export class AltaRecibe implements NestInterceptor {
 }
 
 /**
- * Spec 050: los documentos del alta, antes del cobro. La web genera el `altaId` (uuid), lo guarda en el borrador del alta, prepara la ancla con
+ * Spec 050: los documentos y las firmas (`/altas-en-espera/:altaId/firmas` y `/enlaces-firma`, en `firmas`) del alta, antes del cobro. La web genera el `altaId` (uuid), lo guarda en el borrador del alta, prepara la ancla con
  * `PUT`, sube cada documento y lo manda en `documentosAlta` al dar de alta (`POST /titulares` o `alta.titular` de `POST /tickets`). Lo que no se
  * termine se borra a las 24 horas. Errores comunes: 404 `NO_ENCONTRADO`; 409 `ALTA_YA_REGISTRADA` (`detalles.titularId`); 410 `ALTA_VENCIDA` (hay que
  * empezar con otro `altaId`); 409 `DOCUMENTOS_APAGADOS` sin el almacén (entonces el alta no los exige).
@@ -44,7 +44,7 @@ export class AltasEnEsperaController {
   }
 
   /**
-   * Lo subido y lo que falta, con la forma de la lista del titular (`firmas`, `firmasPendientes` y `enlaceFirma` van vacíos en esta entrega). Vencida
+   * Lo subido y lo que falta, con la forma de la lista del titular. Mientras se firma en un celular, basta consultarla cada 3 a 5 segundos. Vencida
    * responde 200 con `vencida: true` y `vencidos` (lo que hay que volver a subir); `PUT` y la subida a esa ancla dan 410 `ALTA_VENCIDA`.
    */
   @Get(':altaId')
@@ -86,7 +86,7 @@ export class AltasEnEsperaController {
     return this.altas.subir(s, altaId, d, archivos ?? {});
   }
 
-  /** Quita algo que se subió en esta alta (cualquiera de los tres roles), p. ej. un adicional que ya no va. 404 si no está en espera. */
+  /** Quita algo que se subió en esta alta (cualquiera de los tres roles), p. ej. un adicional que ya no va. 404 si no está en espera; 409 `DOCUMENTO_FIRMADO` si es una firma. */
   @Delete(':altaId/documentos/:documentoId')
   @Permiso('documento.subir')
   @ApiOkResponse({ type: DocumentosAltaDto })

@@ -38,8 +38,9 @@ export class HistorialService {
       this.m.find(Vehiculo, { where: { titularId }, select: { id: true, marcaModelo: true, placas: true } }),
       this.m.find(Tag, { where: { titularId }, select: { id: true, numero: true } }),
       this.m.find(Ticket, { where: { titularId }, select: { id: true, folio: true } }),
-      // Spec 050: lo que se subió en su alta, antes de que existiera, se anotó con `altaId` (también lo que se reemplazó ahí mismo).
-      this.m.query('SELECT d.id FROM documentos_titular d JOIN altas_en_espera a ON a.privada_id = d.privada_id AND a.id = d.alta_id WHERE a.privada_id = $1 AND a.titular_id = $2', [privadaId, titularId]) as Promise<{ id: string }[]>,
+      // Spec 050: lo que se subió o firmó en su alta, antes de que existiera, se anotó con `altaId` (también lo que se reemplazó ahí mismo); lo impreso y
+      // los códigos del celular, a nombre de la ancla.
+      this.m.query('SELECT d.id FROM documentos_titular d JOIN altas_en_espera a ON a.privada_id = d.privada_id AND a.id = d.alta_id WHERE a.privada_id = $1 AND a.titular_id = $2 UNION ALL SELECT id FROM altas_en_espera WHERE privada_id = $1 AND titular_id = $2', [privadaId, titularId]) as Promise<{ id: string }[]>,
     ]);
 
     // Un predicado por tipo de entidad; `tipo` elige cuáles entran. `bitacora_entidad (privada_id, entidad, entidad_id, en)` y

@@ -1,6 +1,7 @@
 import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { AltasEnEspera1797280100000 } from '../src/db/migraciones/1797280100000-altas-en-espera';
+import { FirmasEnAlta1797280700000 } from '../src/db/migraciones/1797280700000-firmas-en-alta';
 import { EnlacesFirma1797279800000 } from '../src/db/migraciones/1797279800000-enlaces-firma';
 import { Firmas1797279700000 } from '../src/db/migraciones/1797279700000-firmas';
 import { escenarioHttp } from './arnes';
@@ -31,6 +32,7 @@ describe('migración firmas (spec 045)', () => {
     await db.connect();
     // Las siguientes cambian estas tablas: primero se quitan, como al revertir de verdad.
     await owner.query('BEGIN');
+    await new FirmasEnAlta1797280700000().down(qr());
     await new AltasEnEspera1797280100000().down(qr());
     await new EnlacesFirma1797279800000().down(qr());
     await owner.query('COMMIT');
