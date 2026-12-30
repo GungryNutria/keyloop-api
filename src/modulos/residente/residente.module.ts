@@ -4,6 +4,7 @@ import { AccesoResidenteController } from './acceso-residente.controller';
 import { AccesoResidenteService } from './acceso-residente.service';
 import type { Config } from '../../comun/config';
 import { CONFIG } from '../../db/db.module';
+import { documentosLegales } from './documentos-legales.provider';
 import { ENVIADOR_CODIGO, EnviadorCodigo, enviadorRegistro, enviadorWhatsapp } from './codigo';
 import { ResidenteController } from './residente.controller';
 import { ResidenteService } from './residente.service';
@@ -34,7 +35,7 @@ export function enviadorPara(c: Config): EnviadorCodigo {
 @Module({
   imports: [TitularesModule],
   controllers: [AccesoResidenteController, ResidenteController],
-  providers: [AccesoResidenteService, ResidenteService, { provide: ENVIADOR_CODIGO, inject: [CONFIG], useFactory: (c: Config): EnviadorCodigo => enviadorPara(c) }],
+  providers: [AccesoResidenteService, ResidenteService, documentosLegales, { provide: ENVIADOR_CODIGO, inject: [CONFIG], useFactory: (c: Config): EnviadorCodigo => enviadorPara(c) }],
   exports: [AccesoResidenteService],
 })
 export class ResidenteModule {}

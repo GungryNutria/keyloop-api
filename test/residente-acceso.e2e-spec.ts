@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { appHttp, AVISO_VIGENTE, TERMINOS_VIGENTE, baseAislada, cliente, CONTRASENA_F1R, entrar, escenarioResidente } from './arnes';
 
@@ -367,6 +367,24 @@ describe('residente: acceso (spec 002, T-3)', () => {
     // Y las rutas del panel siguen sirviendo a su cookie
     expect((await caja.api.get('/api/v1/sesion')).status).toBe(200);
   });
+
+  it('spec 055 (AC-3): GET documentos, sin sesión, da el aviso y los términos vigentes; lo recibido sirve para aceptar', async () => {
+    const r = await api(undefined, '198.51.104.20').get(`${R}/documentos`);
+    expect(r.status).toBe(200);
+    const texto = expect.any(String);
+    expect(r.body).toEqual({ avisoPrivacidad: { ...AVISO_VIGENTE, borrador: expect.any(Boolean), texto }, terminos: { ...TERMINOS_VIGENTE, borrador: expect.any(Boolean), texto } });
+    // Se puede guardar, pero siempre se revalida: con el mismo ETag, 304 sin cuerpo.
+    expect([r.headers['cache-control'], r.headers.etag]).toEqual(['no-cache', expect.any(String)]);
+    const igual = await api(undefined, '198.51.104.20').get(`${R}/documentos`).set('If-None-Match', r.headers.etag);
+    expect([igual.status, igual.text]).toEqual([304, '']);
+    // La huella es la del texto que viajó: el JSON no lo cambió.
+    for (const d of [r.body.avisoPrivacidad, r.body.terminos]) expect(createHash('sha256').update(d.texto).digest('hex')).toBe(d.sha256);
+    const aceptar = ({ version, sha256 }: { version: string; sha256: string }) => ({ version, sha256 });
+    const celular = '8719000055';
+    await e.nuevoResidente(celular);
+    const { token } = await e.activar(celular, 'clave-nueva-123', '198.51.104.21', { avisoPrivacidad: aceptar(r.body.avisoPrivacidad), terminos: aceptar(r.body.terminos) });
+    expect((await api(token).get(`${R}/inicio`)).status).toBe(200);
+  });
 });
 
 describe('residente: interruptor RESIDENTES_HABILITADO (AC-R9)', () => {
@@ -382,6 +400,7 @@ describe('residente: interruptor RESIDENTES_HABILITADO (AC-R9)', () => {
         await http.post(`${R}/acceso/contrasena`, { celular: MARIA, proposito: 'activar', avisoPrivacidad: AVISO_VIGENTE, terminos: TERMINOS_VIGENTE, verificacion: 'x', contrasena: 'clave-123456' }),
         await http.post(`${R}/sesion`, { celular: MARIA, contrasena: 'clave-123456' }),
         await http.delete(`${R}/sesion`),
+        await http.get(`${R}/documentos`),
         await http.get(`${R}/yo`),
         await http.put(`${R}/sesion/titular`, { titularId: randomUUID() }),
         // Las 8 rutas de ResidenteController
