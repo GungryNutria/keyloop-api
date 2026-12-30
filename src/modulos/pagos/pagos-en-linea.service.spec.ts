@@ -11,7 +11,7 @@ import type { PropuestaDto, PropuestaRenglonDto } from '../cobro/cobro.dto';
 import type { CobroService } from '../cobro/cobro.service';
 import { ErrorNegocio } from '../../core/errores';
 import type { ConfirmacionPagos } from './confirmacion.service';
-import { PagosEnLineaService, vistaDePago } from './pagos-en-linea.service';
+import { divisionPendiente, PagosEnLineaService, vistaDePago } from './pagos-en-linea.service';
 
 /**
  * Spec 025 (ADR 0008 §2): el portal solo ofrece SPEI, pero el código de la tarjeta sigue vivo y estas pruebas también. `MEDIOS_PAGAR` se
@@ -701,5 +701,18 @@ describe('vistaDePago (T-2b)', () => {
     expect([distinto.recibidoCentavos, distinto.aDevolverCentavos]).toEqual([10_000, 10_000]);
     // Aplicado: nada que devolver.
     expect(vistaDePago(spei('aplicado', 27_600), detalle()).aDevolverCentavos).toBeNull();
+  });
+});
+
+describe('divisionPendiente (spec 025, Q-3 B)', () => {
+  const r = (tagId: string | null, hastaMes: string) => ({ tagId, hastaMes });
+
+  it('lo cubierto junta lo de los pagos anteriores con lo de este, con el mes más lejano de cada TAG', () => {
+    const desglose = { version: 1, anual: [], division: { numero: 2, de: 3 }, antes: { a: '2026-12', b: '2027-05' }, renglones: [r('b', '2027-01'), r('c', '2026-11'), r('c', '2027-11'), r(null, '2027-01')] };
+    expect(divisionPendiente(desglose)).toEqual({ anual: [], numero: 2, pagado: { a: '2026-12', b: '2027-05', c: '2027-11' } });
+  });
+
+  it('terminada la división no hay nada pendiente', () => {
+    expect(divisionPendiente({ version: 1, anual: [], division: { numero: 2, de: 2 }, renglones: [] })).toBeNull();
   });
 });
