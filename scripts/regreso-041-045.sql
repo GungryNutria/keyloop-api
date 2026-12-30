@@ -49,7 +49,7 @@ UPDATE inventario_tags i SET estado = 'entregado', motivo_bloqueo = NULL, estado
 -- pendiente queda además ligada a los datos fiscales vigentes del titular.
 SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'solicitudes_factura'::regclass AND attname = 'datos_fiscales_id' AND NOT attisdropped) AS versiones \gset
 \if :versiones
-  \set liga ', datos_fiscales_id = coalesce(f.datos_fiscales_id, (SELECT v.id FROM datos_fiscales v WHERE v.titular_id = t.titular_id AND v.activo))'
+  \set liga ', datos_fiscales_id = CASE f.estado WHEN \'pendiente\' THEN (SELECT v.id FROM datos_fiscales v WHERE v.titular_id = t.titular_id AND v.activo) ELSE f.datos_fiscales_id END'
 \else
   \set liga ''
 \endif

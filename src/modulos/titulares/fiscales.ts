@@ -24,14 +24,14 @@ export async function fiscalesGuardados(m: EntityManager, x: { datosFiscalesId: 
   return x.datosFiscales && { ...(x.datosFiscales as unknown as DatosFiscalesCompletos), id: null, actualizadoEn: null };
 }
 
-/** Si son los mismos datos: por versión o, si a alguno le falta, por su contenido. */
-export const mismosFiscales = (a: VersionFiscalDto | null, b: VersionFiscalDto | null): boolean => (a?.id && b?.id ? a.id === b.id : !!a && !!b && CAMPOS.every((c) => a[c] === b[c]));
+/** Si dicen lo mismo, aunque sean versiones distintas: corregir y luego regresar al dato de antes no es un cambio para la factura. */
+export const mismosFiscales = (a: VersionFiscalDto | null, b: VersionFiscalDto | null): boolean => !!a && !!b && CAMPOS.every((c) => (a[c] ?? null) === (b[c] ?? null));
 
 /**
- * SCRUM-85, POR CONFIRMAR con el Chief: a quien está en baja solo se le cambian los datos si tiene una factura por hacer. Es el único lugar que lo decide:
- * para volver a lo de antes, `return false`.
+ * SCRUM-85, POR CONFIRMAR con el Chief: a quien está en baja, o cambió a un tipo que no factura, solo se le cambian los datos si tiene una factura por
+ * hacer. Es el único lugar que lo decide: para volver a lo de antes, `return false`.
  */
-export async function admiteFiscalesEnBaja(m: EntityManager, titularId: string): Promise<boolean> {
+export async function admiteFiscalesSinFacturar(m: EntityManager, titularId: string): Promise<boolean> {
   const [{ hay }]: { hay: boolean }[] = await m.query(
     "SELECT EXISTS (SELECT 1 FROM solicitudes_factura f JOIN tickets t ON t.id = f.ticket_id WHERE t.titular_id = $1 AND f.estado = 'pendiente') AS hay", [titularId],
   );
