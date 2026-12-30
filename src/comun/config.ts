@@ -47,7 +47,8 @@ class VariablesEntorno {
   /**
    * Cómo llega el código de acceso (spec 020): `registro` (al log de la API; nunca en producción) o `whatsapp` (Cloud API de Meta).
    * Spec 031: `ninguno` quita el código (el residente crea su contraseña con `POST acceso/crear`; la caja la restablece). Nunca es el
-   * modo por omisión y producción no lo admite todavía.
+   * modo por omisión: hay que escribirlo. Producción lo admite por decisión del Chief (2026-12-30), que acepta que alguien pueda crear la
+   * cuenta de un celular ajeno antes que el residente.
    */
   @IsOptional()
   @IsIn(['registro', 'whatsapp', 'ninguno'])
@@ -244,7 +245,7 @@ export interface Config {
   sesionVidaMaximaHoras: number;
   /** Rutas `/residente/*` encendidas (REQ-R27). En producción exigen WhatsApp (spec 020, H6). */
   residentesHabilitado: boolean;
-  /** Cómo llega el código de acceso; en producción solo `whatsapp` o nulo (sin proveedor). `ninguno` (spec 031) solo fuera de producción. */
+  /** Cómo llega el código de acceso; en producción solo `whatsapp`, `ninguno` (spec 031, sin código) o nulo (sin definir: el portal no enciende). */
   codigoModo: 'registro' | 'whatsapp' | 'ninguno' | null;
   /** Datos de la Cloud API de WhatsApp; no nulo si WHATSAPP_TOKEN y WHATSAPP_NUMERO_ID están definidas (spec 021), sin importar `codigoModo`. */
   whatsapp: ConfigWhatsapp | null;
@@ -324,16 +325,13 @@ export function cargarConfig(
   if (vars.APP_ENV === 'production' && vars.CODIGO_MODO === 'registro') {
     problemas.push('CODIGO_MODO: el modo "registro" escribe el código en el log y no se permite en producción');
   }
-  // Spec 031: sin código de verificación solo en desarrollo hasta que el Chief autorice encenderlo en producción (entonces es un cambio aparte, aquí y en `codigoModo`).
-  if (vars.APP_ENV === 'production' && vars.CODIGO_MODO === 'ninguno') {
-    problemas.push('CODIGO_MODO: el modo "ninguno" (sin código de verificación) no se permite en producción');
-  }
   const whatsapp = vars.CODIGO_MODO === 'whatsapp';
   const faltan = WHATSAPP_REQUERIDAS.filter((v) => !vars[v]);
   if (whatsapp && faltan.length > 0) problemas.push(`${faltan.join(', ')}: CODIGO_MODO=whatsapp las exige`);
-  // H6 (spec 020): en producción las rutas de residente solo se encienden con el código por WhatsApp.
-  if (vars.APP_ENV === 'production' && habilitado && !whatsapp) {
-    problemas.push('RESIDENTES_HABILITADO: en producción exige CODIGO_MODO=whatsapp y las variables WHATSAPP_*');
+  // H6 (spec 020) y spec 031: en producción las rutas de residente solo se encienden con un modo escrito a propósito, nunca por omisión.
+  const deProduccion = whatsapp ? 'whatsapp' : vars.CODIGO_MODO === 'ninguno' ? 'ninguno' : null;
+  if (vars.APP_ENV === 'production' && habilitado && deProduccion === null) {
+    problemas.push('RESIDENTES_HABILITADO: en producción exige CODIGO_MODO=whatsapp (con las variables WHATSAPP_*) o CODIGO_MODO=ninguno');
   }
   // Spec 023 (AC-11): el portal no se enciende en producción con un aviso de privacidad provisional.
   if (vars.APP_ENV === 'production' && habilitado && aviso.borrador) {
@@ -388,7 +386,7 @@ export function cargarConfig(
     sesionInactividadHoras: Number(vars.SESION_INACTIVIDAD_HORAS ?? 4),
     sesionVidaMaximaHoras: Number(vars.SESION_VIDA_MAXIMA_HORAS ?? 14),
     residentesHabilitado: habilitado,
-    codigoModo: vars.APP_ENV === 'production' ? (whatsapp ? 'whatsapp' : null) : (vars.CODIGO_MODO ?? 'registro'),
+    codigoModo: vars.APP_ENV === 'production' ? deProduccion : (vars.CODIGO_MODO ?? 'registro'),
     whatsapp:
       vars.WHATSAPP_TOKEN && vars.WHATSAPP_NUMERO_ID
         ? {

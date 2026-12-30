@@ -22,6 +22,18 @@ export interface SesionResuelta {
   privadaActivaId: string | null;
 }
 
+interface FilaSesion {
+  sesion_id: string;
+  usuario_id: string;
+  empresa_id: string;
+  rol: Rol;
+  nombre: string;
+  privadas: string[];
+  privada_activa_id: string | null;
+}
+
+const sesionDe = (f: FilaSesion): SesionResuelta => ({ sesionId: f.sesion_id, usuarioId: f.usuario_id, empresaId: f.empresa_id, rol: f.rol, nombre: f.nombre, privadas: f.privadas, privadaActivaId: f.privada_activa_id });
+
 /**
  * Funciones SECURITY DEFINER de la migración `acceso`: entrar y resolver la sesión antes de tener contexto.
  * Cada una recibe un dato exacto y devuelve solo lo de esa fila.
@@ -51,9 +63,13 @@ export class AccesoDb {
 
   async resolverSesion(tokenSha256: string, inactividadHoras: number): Promise<SesionResuelta | null> {
     const [f] = await this.ds.query('SELECT * FROM acceso_resolver_sesion($1, make_interval(hours => $2))', [tokenSha256, inactividadHoras]);
-    return f
-      ? { sesionId: f.sesion_id, usuarioId: f.usuario_id, empresaId: f.empresa_id, rol: f.rol, nombre: f.nombre, privadas: f.privadas, privadaActivaId: f.privada_activa_id }
-      : null;
+    return f ? sesionDe(f) : null;
+  }
+
+  /** Spec 056 (E4): como `resolverSesion`, sin marcar actividad: para lo que la pantalla pregunta sola (`X-Sondeo: 1`). */
+  async sondearSesion(tokenSha256: string, inactividadHoras: number): Promise<SesionResuelta | null> {
+    const [f] = await this.ds.query('SELECT * FROM acceso_sondear_sesion($1, make_interval(hours => $2))', [tokenSha256, inactividadHoras]);
+    return f ? sesionDe(f) : null;
   }
 
   async fijarPrivada(tokenSha256: string, privadaId: string): Promise<boolean> {
