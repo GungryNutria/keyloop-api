@@ -20223,12 +20223,33 @@
           "huella"
         ]
       },
+      "MostradoDto": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "unidad": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "nombre"
+        ]
+      },
       "FirmarEnCelularDto": {
         "type": "object",
         "properties": {
           "token": {
             "type": "string",
             "maxLength": 200
+          },
+          "mostrado": {
+            "$ref": "#/components/schemas/MostradoDto"
           },
           "clase": {
             "type": "string",
