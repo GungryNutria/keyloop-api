@@ -43,6 +43,7 @@ Las rutas de negocio viven bajo `/api/v1`; `GET /api/health` queda fuera de la v
 | `CORREO_SMTP_HOST` / `CORREO_SMTP_PUERTO` | servidor de salida y puerto: `465` (TLS desde el inicio) o `587` (STARTTLS obligatorio) |
 | `CORREO_SMTP_USUARIO` / `CORREO_SMTP_CLAVE` | cuenta del buzón. La clave es secreta: solo en Coolify |
 | `CORREO_REMITENTE` / `CORREO_RESPONDER_A` | una sola dirección cada una, sin nombre (el nombre visible es siempre «InnovAccess») |
+| `FRASE_CLAVE_SHA256` | opcional, spec 056: SHA-256 (hex) de la llave con la que una tarea programada manda la frase del día; dos separados por coma para rotar. Sin ella, `PUT /api/v1/frase-del-dia` responde 404 y la web enseña las frases de reserva. Ver «Frase del día» |
 
 La configuración se valida al arrancar y falla con todos los problemas juntos. `.env*` está en `.gitignore`; solo se versiona `.env.example`.
 
@@ -193,6 +194,28 @@ Apagado hasta que exista el buzón y el Chief autorice encenderlo. La caja escri
   - tener publicada la página `/registro` de la web;
   - OK del Chief. Después, mandar uno de prueba a un correo propio desde la caja.
 - Para apagar: `CORREO_MODO=apagado` y reiniciar la API.
+
+### Frase del día (spec 056, E5)
+
+Una tarea programada de fuera manda cada mañana una frase, la misma para todas las privadas. **Nadie la revisa antes de salir.** Sin frase del día, la web enseña una de reserva.
+
+```bash
+curl -X PUT https://<dominio>/api/v1/frase-del-dia -H "Authorization: Bearer $FRASE_LLAVE" -H 'Content-Type: application/json' -d '{"texto":"Una cosa a la vez también es avanzar."}'
+```
+
+- Responde `200 { fecha, creada }`. Gana la primera del día (America/Mexico_City): repetirla da `creada: false` y no cambia nada, así que reintentar es seguro.
+- El texto lleva de 10 a 120 caracteres en una línea: letras del español, números, espacios y `. , ; : ¡ ! ¿ ? ( ) « » … % -`, sin enlaces. Lo demás da 422 `FRASE_INVALIDA`; la API no lo corrige.
+- Otros errores: 404 (sin `FRASE_CLAVE_SHA256`), 401 (llave mala) y 429 (20 llaves malas en 10 minutos desde la misma red; una buena siempre pasa).
+
+**Llave.** Son 32 bytes al azar. La genera quien despliega (`openssl rand -hex 32`) y la guarda solo como secreto de la tarea, nunca en el repo ni en el chat. En Coolify va su SHA-256, en `FRASE_CLAVE_SHA256`: `printf %s "$FRASE_LLAVE" | shasum -a 256`. Para rotarla: agrega el hash nuevo separado por coma, redeploy, cambia la llave en la tarea y quita el hash viejo. Si se filtró, quita su hash y haz redeploy de una vez.
+
+**Retirar la frase de hoy.** En la terminal del contenedor de Postgres, con el superusuario de la base:
+
+```sql
+UPDATE frases_dia SET retirada_en = now() WHERE fecha = (now() AT TIME ZONE 'America/Mexico_City')::date;
+```
+
+Debe decir `UPDATE 1`. Desde ese momento la API ya no la entrega y la tarea no puede poner otra ese día. Para deshacerlo, lo mismo con `retirada_en = NULL`. Para que entre otra ese mismo día, `DELETE FROM frases_dia` con el mismo `WHERE`.
 
 ### Altas en espera: purga (spec 050 y 051)
 

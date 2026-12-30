@@ -6947,6 +6947,64 @@
           "Registro"
         ]
       }
+    },
+    "/api/v1/frase-del-dia": {
+      "get": {
+        "operationId": "FraseController_leer_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FraseDelDiaDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Frase"
+        ]
+      },
+      "put": {
+        "operationId": "FraseController_registrar_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrarFraseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FraseRegistradaDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`FRASE_INVALIDA`: no cumple el largo o trae algo fuera de la lista permitida."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Frase"
+        ]
+      }
     }
   },
   "info": {
@@ -21423,6 +21481,48 @@
         },
         "required": [
           "clase"
+        ]
+      },
+      "FraseDelDiaDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "texto": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "fecha",
+          "texto"
+        ]
+      },
+      "RegistrarFraseDto": {
+        "type": "object",
+        "properties": {
+          "texto": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "texto"
+        ]
+      },
+      "FraseRegistradaDto": {
+        "type": "object",
+        "properties": {
+          "fecha": {
+            "type": "string"
+          },
+          "creada": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fecha",
+          "creada"
         ]
       }
     }

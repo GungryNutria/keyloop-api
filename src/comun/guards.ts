@@ -10,6 +10,8 @@ import { CONFIG } from '../db/db.module';
 import type { Config } from './config';
 import { ErrorApi } from './error-api';
 import { basicValido } from './basic-pasarela';
+import { bearerValido } from './llave';
+import { redDe } from './red';
 import { sha256 } from './sha256';
 import { leerCookie, NOMBRE_COOKIE, NOMBRE_COOKIE_RESIDENTE, SesionActual, SesionResidente, tokenResidente } from './sesion';
 
@@ -32,6 +34,7 @@ export class OrigenGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request>();
     // Spec 020 F2 (T-3): Openpay no es un navegador ni manda Origin; al webhook lo cuida `PasarelaGuard` (Basic).
     if (this.reflector.getAllAndOverride<boolean>('pasarela', [ctx.getHandler(), ctx.getClass()])) return true;
+    if (this.reflector.getAllAndOverride<boolean>('frase', [ctx.getHandler(), ctx.getClass()])) return true; // spec 056 (E5): tampoco la tarea de la frase
     // Sin la cookie del residente no hay CSRF que cuidar: el Bearer lo pone la app, nunca el navegador por su cuenta.
     if (this.reflector.getAllAndOverride<boolean>('residente', [ctx.getHandler(), ctx.getClass()]) && !leerCookie(req.headers.cookie, NOMBRE_COOKIE_RESIDENTE)) return true;
     if (ESCRITURA.has(req.method) && req.headers.origin !== this.config.appOrigen) {
@@ -54,6 +57,7 @@ export class SesionGuard implements CanActivate {
     if (this.reflector.getAllAndOverride<boolean>('publico', destinos)) return true;
     if (this.reflector.getAllAndOverride<boolean>('residente', destinos)) return true; // aquí solo vale la cookie del panel, nunca la del residente
     if (this.reflector.getAllAndOverride<boolean>('pasarela', destinos)) return true; // spec 020 F2: lo autentica `PasarelaGuard`
+    if (this.reflector.getAllAndOverride<boolean>('frase', destinos)) return true; // spec 056 (E5): lo autentica `FraseGuard`
 
     const req = ctx.switchToHttp().getRequest<Request & { sesion?: SesionActual }>();
     const token = leerCookie(req.headers.cookie, NOMBRE_COOKIE);
@@ -148,5 +152,31 @@ export class PasarelaGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request>();
     if (!basicValido(req.headers.authorization, w.usuario, w.clavesSha256)) throw new ErrorApi(401, 'NO_AUTENTICADO', 'Credenciales del webhook inválidas.');
     return true;
+  }
+}
+
+const FALLOS_FRASE = { ventana: 600, max: 20 };
+
+/**
+ * La ruta `@Frase()` (spec 056, E5): 404 sin `FRASE_CLAVE_SHA256` y 401 sin una de sus llaves; ninguna otra ruta mira esa llave. Solo cuentan los intentos
+ * malos, por red (429 a los 20 en 10 minutos): una llave buena siempre pasa. La llave y la cabecera no van a ningún registro ni error.
+ */
+@Injectable()
+export class FraseGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly limites: AccesoResidenteDb,
+    @Inject(CONFIG) private readonly config: Config,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    if (!this.reflector.getAllAndOverride<boolean>('frase', [ctx.getHandler(), ctx.getClass()])) return true;
+    const claves = this.config.fraseClavesSha256;
+    if (!claves) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+    const req = ctx.switchToHttp().getRequest<Request>();
+    if (bearerValido(req.headers.authorization, claves)) return true;
+    const l = await this.limites.limite(`frase:fallo:${redDe(req.ip ?? '')}`, FALLOS_FRASE.ventana, FALLOS_FRASE.max, true);
+    if (!l.permitido) throw new ErrorApi(429, 'DEMASIADOS_INTENTOS', 'Demasiados intentos. Espera unos minutos.', { detalles: { reintentarEn: l.reintentarEn } });
+    throw new ErrorApi(401, 'NO_AUTENTICADO', 'Llave inválida.');
   }
 }
