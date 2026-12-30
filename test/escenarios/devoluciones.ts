@@ -20,10 +20,10 @@ export interface Cifras {
 
 /**
  * Spec 043: cobros de cualquier monto exacto a Ana (un porta TAG de $30 y el resto como ajuste, sin mover ningún TAG), pasados a un día
- * anterior dentro del plazo («lunes», hace 47 horas), y las cifras del corte y del reporte de un día. Montos en pesos.
+ * anterior dentro del plazo («lunes», hace 47 horas), y las cifras del corte y del reporte de un día. Montos en pesos. `hoy`: otro día para la
+ * app, si la prueba mueve sus movimientos a mano.
  */
-export async function prepararDevoluciones() {
-  const hoy = hoyReal();
+export async function prepararDevoluciones(hoy = hoyReal()) {
   const e = await escenarioHttp(['admin.demo', 'super.norte', 'caja.norte', 'caja2.norte'], { hoy });
   const db = new Client({ connectionString: e.base.urlAdmin });
   await db.connect();

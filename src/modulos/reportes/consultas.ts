@@ -25,15 +25,18 @@ export async function datosDesde(m: EntityManager, privadaId: string, tz: string
   return fila.desde;
 }
 
-/** Lo que entró por día local y método entre `desde` y `hasta` (una consulta da DÍA, MTD, YTD y la recaudación diaria); `tickets`: los que cobraron algo. */
+/**
+ * Lo que entró por día local y método entre `desde` y `hasta` (una consulta da DÍA, MTD, YTD y la recaudación diaria). `tickets`: los que cobraron algo;
+ * `emitidos` (spec 054): los que cuenta la productividad de Día, también el que se cubrió completo con el saldo de un anulado.
+ */
 export async function ingresosPorDia(m: EntityManager, privadaId: string, tz: string, desde: Fecha, hasta: Fecha) {
-  const filas: { fecha: string; metodo: Metodo; centavos: string; tickets: number }[] = await m.query(
-    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, sum(${ENTRO()})::text AS centavos, (count(*) FILTER (WHERE ${ENTRO()} > 0))::int AS tickets
+  const filas: { fecha: string; metodo: Metodo; centavos: string; tickets: number; emitidos: number }[] = await m.query(
+    `SELECT ((creado_en AT TIME ZONE $4)::date)::text AS fecha, metodo, sum(${ENTRO()})::text AS centavos, (count(*) FILTER (WHERE ${ENTRO()} > 0))::int AS tickets, count(*)::int AS emitidos
      FROM tickets WHERE privada_id = $1 AND ${CUENTA()} AND ${ENTRE_DIAS}
      GROUP BY 1, 2 ORDER BY 1, 2`,
     [privadaId, desde, hasta, tz],
   );
-  return filas.map((f) => ({ fecha: f.fecha, metodo: f.metodo, centavos: Number(f.centavos), tickets: f.tickets }));
+  return filas.map((f) => ({ fecha: f.fecha, metodo: f.metodo, centavos: Number(f.centavos), tickets: f.tickets, emitidos: f.emitidos }));
 }
 
 /** Gastos registrados por día local entre `desde` y `hasta`. */

@@ -4454,6 +4454,68 @@
         ]
       }
     },
+    "/api/v1/reportes/mes": {
+      "get": {
+        "operationId": "ReportesController_mes_v1",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^[1-9]\\d{3}-(0[1-9]|1[0-2])$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportePeriodoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
+    },
+    "/api/v1/reportes/anio": {
+      "get": {
+        "operationId": "ReportesController_anio_v1",
+        "parameters": [
+          {
+            "name": "anio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "pattern": "^[1-9]\\d{3}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportePeriodoDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reportes"
+        ]
+      }
+    },
     "/api/v1/proyecciones": {
       "post": {
         "operationId": "ProyeccionesController_correr_v1",
@@ -15956,6 +16018,187 @@
           "ingresosDelDia",
           "gastoDiario",
           "ajustes"
+        ]
+      },
+      "CortesPeriodoDto": {
+        "type": "object",
+        "properties": {
+          "diasCerrados": {
+            "type": "number"
+          },
+          "diasSinCerrar": {
+            "type": "number"
+          },
+          "retiroCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "faltantesCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "sobrantesCentavos": {
+            "type": "number",
+            "nullable": true
+          },
+          "diasConCambios": {
+            "type": "number"
+          },
+          "efectoPosteriorCentavos": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "diasCerrados",
+          "diasSinCerrar",
+          "retiroCentavos",
+          "faltantesCentavos",
+          "sobrantesCentavos",
+          "diasConCambios",
+          "efectoPosteriorCentavos"
+        ]
+      },
+      "FilaPeriodoDto": {
+        "type": "object",
+        "properties": {
+          "clave": {
+            "type": "string"
+          },
+          "efectivoCentavos": {
+            "type": "number"
+          },
+          "tarjetaCentavos": {
+            "type": "number"
+          },
+          "transferenciaCentavos": {
+            "type": "number"
+          },
+          "enLineaCentavos": {
+            "type": "number"
+          },
+          "cobradoCentavos": {
+            "type": "number"
+          },
+          "gastosCentavos": {
+            "type": "number"
+          },
+          "devolucionesCentavos": {
+            "type": "number"
+          },
+          "netoCentavos": {
+            "type": "number"
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "cortes": {
+            "type": "number"
+          },
+          "diasSinCerrar": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "clave",
+          "efectivoCentavos",
+          "tarjetaCentavos",
+          "transferenciaCentavos",
+          "enLineaCentavos",
+          "cobradoCentavos",
+          "gastosCentavos",
+          "devolucionesCentavos",
+          "netoCentavos",
+          "tickets",
+          "cortes",
+          "diasSinCerrar"
+        ]
+      },
+      "ReportePeriodoDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "mes",
+              "anio"
+            ],
+            "type": "string"
+          },
+          "periodo": {
+            "type": "string"
+          },
+          "desde": {
+            "type": "string"
+          },
+          "hasta": {
+            "type": "string"
+          },
+          "hoy": {
+            "type": "string"
+          },
+          "enCurso": {
+            "type": "boolean"
+          },
+          "privada": {
+            "$ref": "#/components/schemas/PersonaDto"
+          },
+          "empresa": {
+            "type": "string"
+          },
+          "zonaHoraria": {
+            "type": "string"
+          },
+          "datosDesde": {
+            "type": "string",
+            "nullable": true
+          },
+          "metodos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "tarjeta",
+                "efectivo",
+                "transferencia",
+                "en_linea"
+              ]
+            }
+          },
+          "resultados": {
+            "$ref": "#/components/schemas/TablaResultadosDto"
+          },
+          "formaDePago": {
+            "$ref": "#/components/schemas/FormaDePagoPeriodoDto"
+          },
+          "tickets": {
+            "type": "number"
+          },
+          "cortes": {
+            "$ref": "#/components/schemas/CortesPeriodoDto"
+          },
+          "filas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilaPeriodoDto"
+            }
+          }
+        },
+        "required": [
+          "tipo",
+          "periodo",
+          "desde",
+          "hasta",
+          "hoy",
+          "enCurso",
+          "privada",
+          "empresa",
+          "zonaHoraria",
+          "datosDesde",
+          "metodos",
+          "resultados",
+          "formaDePago",
+          "tickets",
+          "cortes",
+          "filas"
         ]
       },
       "CorrerProyeccionDto": {
