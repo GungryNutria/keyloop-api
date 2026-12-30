@@ -19,7 +19,8 @@ import { CierreCaja, DevolucionTicket, Gasto, Privada, Reembolso, Solicitud, Tag
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { aplicarAjusteAprobado } from '../cierres/ajuste';
 import { cancelarGastoAprobado } from '../gastos/cancelacion';
-import { candadoCierreCompartido, candadoCierreExclusivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
+import { exigirEfectivoEnCaja } from '../cierres/efectivo';
+import { candadoCierreCompartido, candadoCierreExclusivo, candadoSalidaEfectivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { AnulacionTickets } from '../cobro/anulacion';
 import { decidirDevolucion, type Devolucion } from '../../core/saldo-anulacion';
 import type { Metodo } from '../../core/tipos';
@@ -71,6 +72,16 @@ export class SolicitudesService {
     return this.contexto.sesion().privadaActivaId as string;
   }
 
+  /**
+   * Los candados de devolver dinero, antes de cualquier bloqueo de fila: `cierre:` compartido y, si sale en efectivo, `efectivo:` (SCRUM-79). Sin monto no
+   * toma ninguno.
+   */
+  private async candadosDeSalida(d: { montoCentavos?: number | null; metodo?: string | null } | undefined): Promise<void> {
+    if ((d?.montoCentavos ?? 0) <= 0) return;
+    await candadoCierreCompartido(this.m, this.privadaId);
+    if (d?.metodo === 'efectivo') await candadoSalidaEfectivo(this.m, this.privadaId);
+  }
+
   // --- solicitar la anulación (cajero, supervisor o administrador solicitan) ---
 
   async solicitarAnulacion(ticketId: string, motivo: string | undefined, devolucion?: DevolucionDto): Promise<SolicitudCreadaDto> {
@@ -118,7 +129,7 @@ export class SolicitudesService {
   private async anularAlSolicitar(ticketId: string, motivo: string, devolucion: DevolucionDto | undefined): Promise<SolicitudCreadaDto> {
     const s = this.contexto.sesion();
     // Spec 043: una devolución mueve dinero del día; el candado COMPARTIDO del cierre va antes de todo bloqueo, como en un reembolso (019).
-    if ((devolucion?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
+    await this.candadosDeSalida(devolucion);
     const bloqueo = await this.anulacion.bloquear(ticketId, (t) => NO_ANULABLE(t.estado));
     const { ticket } = bloqueo;
     await this.anulacion.exigirPlazo(ticket);
@@ -199,7 +210,7 @@ export class SolicitudesService {
     const s = this.contexto.sesion();
     const casa = 'unidadId' in objetivo;
     // El candado COMPARTIDO del cierre va antes de todo bloqueo de fila, y solo con parte en caja (como `aprobar`).
-    if ((decision?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
+    await this.candadosDeSalida(decision);
     const p = await this.prepararSuspension(objetivo, motivo);
     const r = decidirReembolso(p.sugerido, decision);
     const destino = casa ? { unidadId: objetivo.unidadId } : { tagId: objetivo.tagId };
@@ -459,8 +470,9 @@ export class SolicitudesService {
     const previa = await this.m.findOneBy(Solicitud, { id, privadaId: this.privadaId });
     if (previa?.tipo === 'cierre_ajuste') await candadoCierreExclusivo(this.m, this.privadaId);
     // Spec 019: un reembolso mueve dinero del día; como el alta de un gasto, el candado COMPARTIDO del cierre va antes de todo bloqueo.
-    if (previa?.tipo === 'suspension' && (dto.reembolso?.montoCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId);
-    if (previa?.tipo === 'anulacion' && (dto.devolucion?.montoCentavos ?? previa.devolucionCentavos ?? 0) > 0) await candadoCierreCompartido(this.m, this.privadaId); // spec 043
+    if (previa?.tipo === 'suspension') await this.candadosDeSalida(dto.reembolso);
+    // Spec 043: vale lo que corrige quien aprueba; si no, lo que se pidió.
+    if (previa?.tipo === 'anulacion') await this.candadosDeSalida(dto.devolucion ?? { montoCentavos: previa.devolucionCentavos, metodo: previa.devolucionMetodo });
     if (previa?.tipo === 'gasto_cancelacion') await candadoCierreCompartido(this.m, this.privadaId); // spec 057: regresa efectivo a la caja
     const sol = await this.paraResolver(id, dto.credenciales);
     if (dto.reembolso && sol.tipo !== 'suspension') {
@@ -577,6 +589,7 @@ export class SolicitudesService {
   ): Promise<void> {
     await exigirCajaAbierta(this.m, this.privadaId, 'no se puede registrar el reembolso');
     const s = this.contexto.sesion();
+    if (r.metodo === 'efectivo') await exigirEfectivoEnCaja(this.m, this.privadaId, { montoCentavos: r.montoCentavos, rol: s.rol, tipo: 'devolucion' });
     const id = (await this.m.insert(Reembolso, {
       empresaId: s.empresaId as string, privadaId: this.privadaId, creadoPor: s.usuarioId, solicitudId: sol.id,
       tagId: 'tagId' in objetivo ? objetivo.tagId : null, unidadId: 'unidadId' in objetivo ? objetivo.unidadId : null,

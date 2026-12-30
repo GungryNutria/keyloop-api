@@ -9,7 +9,8 @@ import { GastosService } from './gastos.service';
 export class GastosController {
   constructor(private readonly gastos: GastosService) {}
 
-  /** Con `Idempotency-Key` obligatorio: la misma llave devuelve el mismo gasto. 409 `DIA_CERRADO` si la caja del día ya se cerró (011). */
+  /** Con `Idempotency-Key` obligatorio: la misma llave devuelve el mismo gasto. 409 `DIA_CERRADO` si la caja del día ya se cerró (011); 422
+   * `EFECTIVO_INSUFICIENTE` si dejaría la caja en negativo (SCRUM-79; `detalles.maximoCentavos` solo para supervisor y administrador). */
   @Post()
   @Permiso('gasto.registrar')
   @ApiOkResponse({ type: GastoDto })
