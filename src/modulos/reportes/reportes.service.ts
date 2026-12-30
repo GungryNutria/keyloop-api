@@ -3,16 +3,18 @@ import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
 import { deltaPosterior, reembolsosDelResumen, reembolsosEnEfectivo, type ResumenCierre } from '../../core/cierre';
-import type { Fecha } from '../../core/meses';
+import { ultimoDiaDelMes, type Fecha } from '../../core/meses';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CierreCaja, Empresa, Privada, Usuario } from '../../db/entidades';
-import { anuladosSinAutorizacionDelDia, dineroRetenidoDelDia, movimientosPosteriores, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
+import { anuladosSinAutorizacionDelDia, cortesPorDia, dineroRetenidoDelDia, movimientosPosteriores, primerCorte, reembolsosDelDia, reembolsosDto } from '../cierres/movimientos';
 import { armarReporte } from './armar';
+import { armarPeriodo } from './armar-periodo';
 import { ajustesDelMes, cargoServicioPorDia, datosDesde, gastosDelDia, gastosPorDia, ingresosPorDia, ivaPorDia, reembolsosPorDia, ticketsDelDia } from './consultas';
 import { renderizarReporte } from './pdf/renderizador';
 import { reporteImprimible } from './pdf/reporte-imprimible';
+import type { ReportePeriodoDto } from './periodo.dto';
 import type { EfectivoEnCajaDto, ReporteCierreDto } from './reportes.dto';
 
 /** `HH:mm` de un instante en la zona de la privada. */
@@ -78,6 +80,39 @@ export class ReportesService {
       anuladosSinAutorizacion: await anuladosSinAutorizacionDelDia(this.m, privadaId, tz, dia),
       cargoServicioPorDia: cargos,
       ivaPorDia: iva,
+    });
+  }
+
+  /** Reportes de Mes y Año (spec 054): `pedido` es AAAA-MM o AAAA; por omisión, el periodo en curso, que llega hasta hoy. El dinero, en vivo. */
+  async periodo(tipo: ReportePeriodoDto['tipo'], pedido: string | undefined): Promise<ReportePeriodoDto> {
+    const privadaId = this.contexto.sesion().privadaActivaId as string;
+    const privada = await this.m.findOneByOrFail(Privada, { id: privadaId });
+    const tz = privada.zonaHoraria;
+    const hoy = hoyEnZona(tz, this.config.keyloopHoy);
+    const actual = tipo === 'mes' ? hoy.slice(0, 7) : hoy.slice(0, 4);
+    const periodo = pedido ?? actual;
+    if (periodo > actual) throw new ErrorApi(422, 'FECHA_FUTURA', 'No se puede consultar un periodo futuro.', { detalles: { periodo, hoy } });
+    const desde = tipo === 'mes' ? `${periodo}-01` : `${periodo}-01-01`;
+    const fin = tipo === 'mes' ? ultimoDiaDelMes(periodo) : `${periodo}-12-31`;
+    const hasta = periodo === actual ? hoy : fin;
+
+    const empresa = await this.m.findOneBy(Empresa, { id: privada.empresaId });
+    // Los cortes van antes que el dinero: si alguien cierra a media lectura, el día sale abierto. Al revés, un cobro que entra entre las dos
+    // lecturas estaría en el corte y no en los tickets, y saldría una diferencia que no existe.
+    const cortes = await cortesPorDia(this.m, privadaId, desde, hasta);
+    const primero = await primerCorte(this.m, privadaId);
+    return armarPeriodo({
+      tipo, periodo, desde, hasta, hoy, cortes, primerCorte: primero,
+      privada: { id: privada.id, nombre: privada.nombre },
+      empresa: empresa?.nombre ?? '',
+      zonaHoraria: tz,
+      metodosActivos: privada.metodosPagoActivos as Metodo[],
+      datosDesde: await datosDesde(this.m, privadaId, tz),
+      ingresosPorDia: await ingresosPorDia(this.m, privadaId, tz, desde, hasta),
+      gastosPorDia: await gastosPorDia(this.m, privadaId, tz, desde, hasta),
+      reembolsosPorDia: await reembolsosPorDia(this.m, privadaId, tz, desde, hasta),
+      cargoServicioPorDia: await cargoServicioPorDia(this.m, privadaId, tz, desde, hasta),
+      ivaPorDia: await ivaPorDia(this.m, privadaId, tz, desde, hasta),
     });
   }
 
