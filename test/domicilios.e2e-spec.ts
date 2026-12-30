@@ -261,7 +261,7 @@ describe('domicilios (spec 058, E1)', () => {
     expect((await buscar('0204')).filter((x) => x.tipo === 'unidad')).toEqual([]);
 
     const ms: Record<string, number> = {};
-    for (const q of ['avenida', '20', '204', 'torre 5-1', 'avenida 007', '0012', 'vecino']) {
+    for (const q of ['avenida', '20', '204', 'torre 5-1', 'avenida 007', '0012', 'vecino', 'avenida ficticia', 'avenida ficticia 5 7']) {
       const t: number[] = [];
       for (let i = 0; i < 5; i++) {
         const t0 = process.hrtime.bigint();
@@ -272,6 +272,34 @@ describe('domicilios (spec 058, E1)', () => {
     }
     if (process.env.TEST_LOG) process.stderr.write(`búsqueda con 5,200 casas (mediana, ms): ${JSON.stringify(ms)}\n`);
     expect(Math.max(...Object.values(ms))).toBeLessThan(300);
+  });
+
+  it('la casa escrita completa va primero, vacía u ocupada: de ahí la elige el selector de la web', async () => {
+    const insertar = async (nombre: string, claveCorta: string, casas: [string | null, string][]) => {
+      const [c] = await filas('INSERT INTO calles (empresa_id, privada_id, nombre, nombre_norm, clave_corta) SELECT empresa_id, privada_id, $2, lower($2), $3 FROM calles WHERE id = $1 RETURNING id', [calleUno, nombre, claveCorta]);
+      for (const [edificio, interior] of casas) {
+        const d = derivarUnidad({ nombre, claveCorta }, edificio, interior);
+        await db.query('INSERT INTO unidades (empresa_id, privada_id, calle_id, edificio, interior, clave, busqueda) SELECT empresa_id, privada_id, id, $2, $3, $4, $5 FROM calles WHERE id = $1', [c.id, edificio, interior, d.clave, d.busqueda]);
+      }
+    };
+    const n = (de: number, a: number) => Array.from({ length: a - de + 1 }, (_, i) => String(de + i));
+    // En cada edificio, 1 a 9 vacías y 10 a 19 (o 100 a 109) ocupadas: las ocupadas llenan los 10 lugares.
+    await insertar('Calzada Imaginaria', 'IMAGINARIA', ['Torre C', '31-2', '07'].flatMap((e2) => n(1, 19).map((i): [string, string] => [e2, i])));
+    await insertar('Casa Quimera', 'QUIMERA', n(1, 19).map((i): [null, string] => [null, i]));
+    await insertar('Ronda Supuesta', 'SUPUESTA', [['1', '12'], ['12', '1'], ...n(100, 109).map((i): [string, string] => ['12', i])]);
+    await db.query(
+      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular)
+       SELECT empresa_id, privada_id, 'residente', 'Habitante ' || clave, 'habitante ' || lower(clave), id, 'propietario', '8730000' || lpad((row_number() OVER ())::text, 3, '0')
+       FROM unidades WHERE clave ~ '^(IMAGINARIA|QUIMERA|SUPUESTA)-' AND length(interior) >= 2 AND clave <> 'SUPUESTA-1-12'`);
+    const primera = async (q: string) => [q, (await buscar(q))[0]?.titulo];
+    for (const [q, clave] of [
+      ['calzada imaginaria c 1', 'IMAGINARIA-C-1'], ['Calzada Imaginaria, Torre C, 1', 'IMAGINARIA-C-1'], ['depto 1 torre C calzada imaginaria', 'IMAGINARIA-C-1'], ['IMAGINARIA-C-1', 'IMAGINARIA-C-1'],
+      ['calzada imaginaria 31-2 1', 'IMAGINARIA-31-2-1'], ['calzada imaginaria 31-2 001', 'IMAGINARIA-31-2-1'], ['calzada imaginaria c 001', 'IMAGINARIA-C-1'], ['calzada imaginaria 07 1', 'IMAGINARIA-07-1'], ['calzada imaginaria 7 1', 'IMAGINARIA-07-1'],
+      ['casa quimera 1', 'QUIMERA-1'], ['ronda supuesta 1 12', 'SUPUESTA-1-12'], ['ronda supuesta 12 1', 'SUPUESTA-12-1'], ['calzada imaginaria c 10', 'IMAGINARIA-C-10'],
+    ]) expect(await primera(q)).toEqual([q, `Unidad ${clave}`]);
+    expect((await buscar('calzada imaginaria c 10'))[1].titulo).toBe('Habitante IMAGINARIA-C-10');
+    // Lo parcial sigue con las ocupadas primero.
+    expect((await buscar('calzada imaginaria')).map((x) => x.tipo)).toEqual(Array(5).fill(['unidad', 'titular']).flat());
   });
 });
 
