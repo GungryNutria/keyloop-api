@@ -1,16 +1,18 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Ip, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Ip, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import type { Config } from '../../comun/config';
+import type { DocumentosLegales } from '../../comun/documentos-legales';
 import { Publico, Residente, SesionDeResidente, SinAviso, SinTitular, SinTransaccion } from '../../comun/decoradores';
 import { NOMBRE_COOKIE_RESIDENTE, SesionResidente, tokenResidente } from '../../comun/sesion';
 import type { Canal } from '../../db/acceso-residente';
 import { CONFIG } from '../../db/db.module';
 import {
-  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, TerminosCondicionesDto, VerificacionDto,
+  AvisoPrivacidadDto, CelularDto, CodigoEnviadoDto, CrearContrasenaDto, CrearCuentaDto, DocumentosLegalesDto, ElegirTitularDto, EntrarResidenteDto, SesionResidenteDto, SiguientePasoDto, SolicitarCodigoDto, TerminosCondicionesDto, VerificacionDto,
   VerificarCodigoDto, YoDto,
 } from './acceso-residente.dto';
 import { AccesoResidenteService, SesionConToken } from './acceso-residente.service';
+import { DOCUMENTOS_LEGALES } from './documentos-legales.provider';
 
 const OPCIONES_COOKIE = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const;
 
@@ -25,6 +27,7 @@ export class AccesoResidenteController {
   constructor(
     private readonly acceso: AccesoResidenteService,
     @Inject(CONFIG) private readonly config: Config,
+    @Inject(DOCUMENTOS_LEGALES) private readonly legales: DocumentosLegales,
   ) {}
 
   /** La web es la petición con `Origin` igual a APP_ORIGEN; sin `Origin` (la app) sigue el Bearer de siempre. */
@@ -37,6 +40,19 @@ export class AccesoResidenteController {
     if (canal === 'app') return s;
     res.cookie(NOMBRE_COOKIE_RESIDENTE, s.token, { ...OPCIONES_COOKIE, maxAge: this.config.residenteSesion.vidaMaximaDias * 86_400_000 });
     return { ...s, token: undefined };
+  }
+
+  /**
+   * Spec 055 (R-2): el aviso de privacidad y los términos y condiciones vigentes, con su texto, para leerlos también antes de tener cuenta. La
+   * app los muestra de aquí y nunca los copia: así acepta exactamente la versión que recibió. `no-cache`: se
+   * revalida siempre con el ETag, para no mostrar una versión que ya no es la vigente.
+   */
+  @Get('documentos')
+  @Publico()
+  @Header('Cache-Control', 'no-cache')
+  @ApiOkResponse({ type: DocumentosLegalesDto })
+  documentos(): DocumentosLegalesDto {
+    return this.legales;
   }
 
   @Post('acceso/celular')

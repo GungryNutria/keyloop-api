@@ -1,8 +1,8 @@
 /**
  * Términos y condiciones vigentes del portal del residente (spec 025, T-5): se aceptan al activar la cuenta, junto al aviso de privacidad,
  * y otra vez con cada versión nueva (409 `ACEPTAR_TERMINOS`). Misma mecánica que `aviso-privacidad.ts` (spec 023): el texto vive en
- * keyloop-web, un archivo inmutable por versión con su manifiesto, y aquí solo va la versión vigente y el `sha256` de ese archivo (LF, tal
- * cual está en git). El cliente manda la versión y el hash que mostró y la API los compara con estos (409 `TERMINOS_DESACTUALIZADOS`).
+ * keyloop-web, un archivo inmutable por versión con su manifiesto; aquí van la versión vigente, el `sha256` de ese archivo (LF, tal cual está
+ * en git) y su copia idéntica, `src/legal/terminos/<version>.md`, que sirve `GET /residente/documentos` (spec 055). El cliente manda la versión y el hash que mostró y la API los compara con estos (409 `TERMINOS_DESACTUALIZADOS`).
  *
  * El Pagar (spec 020 F2, T-2b) usa estos mismos términos (desde el seguimiento de la 025 ya no hay un texto aparte del pago): cada pago
  * guarda su propia evidencia en `pagos_terminos_aceptaciones`, con la versión y el hash de aquí.
@@ -27,7 +27,7 @@ export const VERSION_TERMINOS_PROVISIONAL = '2026-12-21';
 /**
  * PROVISIONAL: el texto definitivo se publica aparte. Mientras, el hash es el de un archivo cuyo contenido es exactamente `PROVISIONAL` +
  * LF (12 bytes). Para publicar el definitivo: una **versión nueva** (la fecha de publicación, distinta de `2026-12-21`), su archivo y su
- * línea en el manifiesto de keyloop-web, y aquí esa versión con su sha256 y `borrador: false`, en el mismo release que la web (la api
+ * línea en el manifiesto de keyloop-web, y aquí su copia en `src/legal/terminos` y esa versión con su sha256 y `borrador: false`, en el mismo release que la web (la api
  * primero). Todas las cuentas volverán a aceptar (409 `ACEPTAR_TERMINOS`).
  */
 export const TERMINOS_VIGENTES: TerminosCondiciones = {

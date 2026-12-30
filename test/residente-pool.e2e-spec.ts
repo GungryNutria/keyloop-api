@@ -13,7 +13,7 @@ const MARIA = '8710000001';
 
 const RUTAS: Record<string, string> = {
   'POST acceso/celular': 'publica', 'POST acceso/codigo': 'publica', 'POST acceso/verificar': 'publica', 'POST acceso/contrasena': 'publica',
-  'POST acceso/crear': 'publica', 'POST sesion': 'publica', 'DELETE sesion': 'publica',
+  'POST acceso/crear': 'publica', 'POST sesion': 'publica', 'DELETE sesion': 'publica', 'GET documentos': 'publica',
   'GET yo': 'sesion', 'POST aviso-privacidad': 'sesion', 'POST terminos': 'sesion', 'PUT sesion/titular': 'sesion',
   'GET inicio': 'sesion', 'GET tags/:id': 'sesion', 'GET vehiculos': 'sesion', 'GET perfil': 'sesion', 'GET avisos': 'sesion', 'PUT avisos': 'sesion',
   'GET logo': 'sesion', 'POST completar': 'sesion', 'POST vehiculos/:id/completar': 'sesion', 'POST cuenta/contrasena': 'sesion', 'POST cuenta/eliminar': 'sesion',

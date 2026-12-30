@@ -2,9 +2,10 @@
  * Aviso de privacidad vigente del portal del residente (spec 023, R-5, Q1 ⭐ A).
  *
  * El texto vive en keyloop-web, un archivo inmutable por versión: `src/residente/aviso-privacidad/versiones/<version>.md`,
- * con su manifiesto `versiones.ts`. Aquí solo va la versión vigente y el `sha256` de ese archivo (LF, tal cual está en git):
+ * con su manifiesto `versiones.ts`. Aquí van la versión vigente, el `sha256` de ese archivo (LF, tal cual está en git) y su
+ * copia idéntica, `src/legal/aviso_privacidad/<version>.md`, que sirve `GET /residente/documentos` (spec 055):
  * el cliente manda la versión y el hash que mostró y la API los compara con estos (409 `AVISO_DESACTUALIZADO` si no coinciden).
- * Una versión nueva es un archivo nuevo en la web, su línea en el manifiesto y este cambio, en el mismo release (la api primero).
+ * Una versión nueva es un archivo nuevo en la web, su línea en el manifiesto y, aquí, su copia y este cambio, en el mismo release (la api primero).
  *
  * `borrador`: el texto es provisional. Producción con el portal encendido no arranca con un borrador (`comun/config.ts`).
  */

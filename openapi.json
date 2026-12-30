@@ -3432,6 +3432,27 @@
         ]
       }
     },
+    "/api/v1/residente/documentos": {
+      "get": {
+        "operationId": "AccesoResidenteController_documentos_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentosLegalesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AccesoResidente"
+        ]
+      }
+    },
     "/api/v1/residente/acceso/celular": {
       "post": {
         "operationId": "AccesoResidenteController_celular_v1",
@@ -13017,6 +13038,44 @@
           "estado",
           "conteos",
           "omitidos"
+        ]
+      },
+      "DocumentoLegalDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "borrador": {
+            "type": "boolean"
+          },
+          "texto": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sha256",
+          "borrador",
+          "texto"
+        ]
+      },
+      "DocumentosLegalesDto": {
+        "type": "object",
+        "properties": {
+          "avisoPrivacidad": {
+            "$ref": "#/components/schemas/DocumentoLegalDto"
+          },
+          "terminos": {
+            "$ref": "#/components/schemas/DocumentoLegalDto"
+          }
+        },
+        "required": [
+          "avisoPrivacidad",
+          "terminos"
         ]
       },
       "CelularDto": {
