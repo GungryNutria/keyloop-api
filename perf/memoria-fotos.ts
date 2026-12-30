@@ -2,11 +2,13 @@
  * Memoria al subir documentos con 20 fotos de 12 MP (spec 045, G2), por HTTP y contra la API en un contenedor con la memoria limitada. Las fotos son
  * ruido generado aquí: no hay ninguna imagen real. Lo usa `.github/workflows/memoria.yml`, que lee el pico del contenedor.
  *
- *   BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts <subidas a la vez: 1 a 3> [progresivas|png|firmas]
+ *   BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-fotos.ts <subidas a la vez: 1 a 3> [progresivas|png|firmas|publico]
  *
  * `progresivas`: las fotos son JPEG progresivos del tamaño máximo que se acepta, y uno de 48 MP que se debe rechazar.
  * `png`: lo mismo con PNG y WebP, de un solo color para que pesen poco: en memoria ocupan igual.
  * `firmas`: a la vez que las subidas, cada persona firma el aviso de privacidad.
+ * `publico`: como `firmas`, pero la última subida es la de un pre-registro en `/registro/documentos` (spec 051): lo más que se acepta a la vez son 2 de la
+ * caja y esa; otra pública recibe 429.
  */
 import sharp from 'sharp';
 import { MAX_PIXELES_PNG_WEBP, MAX_PIXELES_PROGRESIVA } from '../src/modulos/documentos/fotos';
@@ -32,7 +34,8 @@ function foto(modo: Modo, pixeles: number, i: number): Promise<Buffer> {
 
 async function main(): Promise<void> {
   const subidas = Number(process.argv[2] ?? 1);
-  const conFirmas = process.argv[3] === 'firmas';
+  const conPublico = process.argv[3] === 'publico';
+  const conFirmas = conPublico || process.argv[3] === 'firmas';
   const modo = (conFirmas ? 'normales' : process.argv[3] ?? 'normales') as Modo;
   const json = { 'content-type': 'application/json', origin: ORIGEN };
   const exigir = async (paso: string, r: Response, estado: number) => {
@@ -63,19 +66,39 @@ async function main(): Promise<void> {
       await exigir('firmar', await fetch(ruta, { method: 'POST', headers: { ...json, cookie }, body: cuerpo }), 201);
     };
   }
+  // La persona ya puso sus datos y sube desde su celular, sin sesión.
+  let token = '';
+  if (conPublico) {
+    const ficha = await exigir('ficha', await fetch(`${BASE}${V}/titulares/${titulares[0]}`, { headers: { cookie } }), 200);
+    const { unidad } = (await ficha.json()) as { unidad: { id: string } };
+    const r = await exigir('pre-registro', await fetch(`${BASE}${V}/pre-registros`, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify({ tipo: 'residente', unidadId: unidad.id }) }), 201);
+    ({ token } = (await r.json()) as { token: string });
+    await exigir('datos', await fetch(`${BASE}${V}/registro/datos`, { method: 'POST', headers: json, body: JSON.stringify({ token, nombre: 'Persona Ficticia', celular: '8710005299', tenencia: 'propietario' }) }), 200);
+  }
+  const publica = (cuerpo: FormData) => fetch(`${BASE}${V}/registro/documentos`, { method: 'POST', headers: { origin: ORIGEN, 'x-registro-token': token }, body: cuerpo });
   const t0 = performance.now();
   // Las firmas van a media subida, cuando las fotos ya ocupan memoria.
   const firmas = Promise.all(titulares.map(async (id) => {
     await new Promise((r) => setTimeout(r, 1_500));
     await firmar(id);
   }));
-  await Promise.all(titulares.map(async (id) => {
+  const sobra = (async () => {
+    if (!conPublico) return;
+    await new Promise((r) => setTimeout(r, 1_000));
+    const otra = new FormData();
+    otra.append('clase', clase);
+    otra.append('fotos', new Blob([new Uint8Array(fotos[0])]), 'otra.jpg');
+    await exigir('otra pública', await publica(otra), 429);
+  })();
+  await Promise.all(titulares.map(async (id, i) => {
     const cuerpo = new FormData();
     cuerpo.append('clase', clase);
     fotos.forEach((f, i) => cuerpo.append('fotos', new Blob([new Uint8Array(f)]), `${i}.jpg`));
-    await exigir('subir', await subir(id, cuerpo), 201);
+    if (conPublico && i === titulares.length - 1) await exigir('subir en público', await publica(cuerpo), 200);
+    else await exigir('subir', await subir(id, cuerpo), 201);
   }));
   await firmas;
+  await sobra;
   const segundos = (performance.now() - t0) / 1000;
   if (modo !== 'normales') {
     const enorme = new FormData();
@@ -84,7 +107,7 @@ async function main(): Promise<void> {
     await exigir('rechazar la de 48 MP', await subir(titulares[0], enorme), 422);
   }
   await exigir('salud', await fetch(`${BASE}/api/health`), 200);
-  console.log(`pasa: ${subidas} × ${FOTOS} fotos${conFirmas ? ` y ${subidas} firmas` : ''}${modo === 'normales' ? '' : ` ${modo} de ${MAXIMO[modo] / 1e6} MP`} (${megas.toFixed(0)} MB cada subida) en ${segundos.toFixed(1)} s`);
+  console.log(`pasa: ${subidas} × ${FOTOS} fotos${conPublico ? ' (una pública)' : ''}${conFirmas ? ` y ${subidas} firmas` : ''}${modo === 'normales' ? '' : ` ${modo} de ${MAXIMO[modo] / 1e6} MP`} (${megas.toFixed(0)} MB cada subida) en ${segundos.toFixed(1)} s`);
 }
 
 main().catch((e: unknown) => {
