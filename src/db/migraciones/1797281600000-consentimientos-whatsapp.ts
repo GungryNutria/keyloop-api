@@ -33,7 +33,6 @@ export class ConsentimientosWhatsapp1797281600000 implements MigrationInterface 
       CONSTRAINT ${C}_pk PRIMARY KEY (id),
       CONSTRAINT ${C}_privada_fk FOREIGN KEY (empresa_id, privada_id) REFERENCES privadas (empresa_id, id),
       CONSTRAINT ${C}_titular_id_fk FOREIGN KEY (privada_id, titular_id) REFERENCES titulares (privada_id, id),
-      CONSTRAINT ${C}_usuario_fk FOREIGN KEY (empresa_id, usuario_id) REFERENCES usuarios (empresa_id, id),
       CONSTRAINT ${C}_celular_ck CHECK (celular ~ '^[0-9]{10}$'),
       CONSTRAINT ${C}_origen_ck CHECK (origen IN ('caja', 'portal')),
       CONSTRAINT ${C}_autor_ck CHECK ((origen = 'portal') = (cuenta_residente_id IS NOT NULL)))`);
@@ -76,6 +75,9 @@ export class ConsentimientosWhatsapp1797281600000 implements MigrationInterface 
     END $$`);
     await q.query('ALTER TABLE avisos_whatsapp FORCE ROW LEVEL SECURITY');
     await q.query(`ALTER TABLE ${C} FORCE ROW LEVEL SECURITY`);
+    // Al final y sin validar lo anterior: `avisos_whatsapp.actualizado_por` no tiene llave, y un autor que no exista no debe impedir que la API arranque.
+    await q.query(`ALTER TABLE ${C} DROP CONSTRAINT IF EXISTS ${C}_usuario_fk`);
+    await q.query(`ALTER TABLE ${C} ADD CONSTRAINT ${C}_usuario_fk FOREIGN KEY (empresa_id, usuario_id) REFERENCES usuarios (empresa_id, id) NOT VALID`);
   }
 
   public async down(q: QueryRunner): Promise<void> {

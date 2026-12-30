@@ -89,6 +89,25 @@ describe('migración consentimientos de WhatsApp (SCRUM-85, etapa 8a)', () => {
     expect([await historial(), await esquema(), await avisos()]).toEqual(antes);
   });
 
+  it('un autor que no existe no detiene la migración y su fila se conserva; una decisión nueva con ese autor da 23503', async () => {
+    const { titulares, empresas, privadas } = e.ids;
+    const NADIE = '00000000-0000-4000-8000-000000000404';
+    const decide = (titular: string) => db.query(
+      "INSERT INTO avisos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen, actualizado_por) VALUES ($1, $2, $3, '8710000004', true, 'caja', $4)",
+      [empresas.innovaccess, privadas.norte, titular, NADIE],
+    );
+    await correr('down');
+    await decide(titulares.jose);
+    await correr('up');
+    await correr('up');
+    expect(await historial(titulares.jose)).toEqual([expect.objectContaining({ acepta: true, origen: 'caja', usuario_id: NADIE })]);
+    expect((await esquema()).find((x) => x.n === 'consentimientos_whatsapp_usuario_fk')?.d).toMatch(/NOT VALID$/);
+
+    const antes = [await historial(), await avisos()];
+    await expect(decide(titulares.jardines)).rejects.toMatchObject({ code: '23503', constraint: 'consentimientos_whatsapp_usuario_fk' });
+    expect([await historial(), await avisos()]).toEqual(antes);
+  });
+
   it('cada decisión agrega una fila; volver a escribir la misma (restaurar un respaldo) no', async () => {
     const maria = e.ids.titulares.maria;
     await decidir(db, maria, true);
