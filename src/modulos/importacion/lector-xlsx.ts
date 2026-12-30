@@ -20,7 +20,7 @@ import { ErrorApi } from '../../comun/error-api';
 export const LIMITES = {
   /** Filas con datos entre todas las hojas de la plantilla (o en el CSV). */
   filas: 250_000,
-  /** De esas, las de Calles, Titulares, Vehiculos y Tags: el análisis guarda mucho más por cada una que por una de Historial. */
+  /** De esas, las de Calles, Domicilios, Titulares, Vehiculos y Tags: el análisis guarda mucho más por cada una que por una de Historial. */
   filasCatalogo: 30_000,
   /** Suma del ancho de las filas, hasta su última celda con valor. */
   celdas: 2_000_000,
@@ -60,7 +60,7 @@ const invalido = (mensaje: string): ErrorApi => new ErrorApi(400, 'ARCHIVO_INVAL
 const COMO_DIVIDIR = 'Si lo divides, parte la hoja Historial en bloques de meses seguidos, sin repetir un mes entre archivos, o deja todas las filas de cada TAG en un solo archivo; cortada de otra forma se pierden meses guardados.';
 export const demasiadasFilas = (): ErrorApi => invalido(`El archivo trae más de ${LIMITES.filas.toLocaleString('en-US')} filas. ${COMO_DIVIDIR}`);
 export const demasiadoCatalogo = (): ErrorApi =>
-  invalido(`El archivo trae más de ${LIMITES.filasCatalogo.toLocaleString('en-US')} filas entre Calles, Titulares, Vehiculos y Tags: divídelo por titulares, cada uno con sus vehículos y sus TAGs en el mismo archivo.`);
+  invalido(`El archivo trae más de ${LIMITES.filasCatalogo.toLocaleString('en-US')} filas entre Calles, Domicilios, Titulares, Vehiculos y Tags: divídelo por titulares, cada uno con sus vehículos y sus TAGs en el mismo archivo.`);
 export const demasiadasCeldas = (): ErrorApi => invalido(`El archivo trae demasiadas celdas: quita las columnas que no son de la plantilla. ${COMO_DIVIDIR}`);
 const demasiadoGrande = (): ErrorApi => invalido(`El archivo de Excel es demasiado grande al descomprimirse: deja solo las hojas y columnas de la plantilla. ${COMO_DIVIDIR}`);
 

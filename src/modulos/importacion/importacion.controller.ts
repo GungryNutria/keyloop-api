@@ -9,9 +9,8 @@ import { ErrorApi } from '../../comun/error-api';
 import { CatalogosModule } from '../catalogos/catalogos.controller';
 import { ConfirmadaDto, ConsultaImportacionDto, ImportacionFilaDto, ResumenImportacionDto } from './importacion.dto';
 import { ImportacionService } from './importacion.service';
+import { escribirNoCoinciden, XLSX } from './listas-xlsx';
 import { construirPlantilla } from './plantilla';
-
-const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /** Importar es del administrador (matriz: usuarios, roles e importación). */
 @Controller('importaciones')
@@ -19,7 +18,7 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export class ImportacionController {
   constructor(private readonly importacion: ImportacionService) {}
 
-  /** La plantilla con las hojas Calles, Titulares, Vehiculos, Tags e Historial (spec 015). */
+  /** La plantilla con las hojas Calles, Domicilios, Titulares, Vehiculos, Tags e Historial (spec 015). */
   @Get('plantilla')
   async plantilla(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
     res.set({ 'Content-Type': XLSX, 'Content-Disposition': 'attachment; filename="plantilla-innovaccess.xlsx"' });
@@ -49,6 +48,14 @@ export class ImportacionController {
     return this.importacion.ver(id);
   }
 
+  /** Spec 058 (E2): las filas de Titulares que no entran por su domicilio, con su motivo y sus TAGs. 404 en las importaciones anteriores. */
+  @Get(':id/no-coinciden.xlsx')
+  async noCoinciden(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const datos = await escribirNoCoinciden(await this.importacion.noCoinciden(id));
+    res.set({ 'Content-Type': XLSX, 'Content-Disposition': 'attachment; filename="no-coinciden.xlsx"' });
+    return new StreamableFile(datos);
+  }
+
   /** Guarda todo en una transacción (por lotes de 1,000): si algo falla, no queda nada. */
   @Post(':id/confirmar')
   @HttpCode(200)
@@ -58,5 +65,19 @@ export class ImportacionController {
   }
 }
 
-@Module({ imports: [CatalogosModule], controllers: [ImportacionController], providers: [ImportacionService], exports: [ImportacionService] })
+@Controller('domicilios')
+export class DomiciliosController {
+  constructor(private readonly importacion: ImportacionService) {}
+
+  /** Spec 058 (E2): los domicilios activos de la privada con sus ids, para llenar `domicilio_id`. Los ids son de este ambiente. */
+  @Get('catalogo.xlsx')
+  @Permiso('config.administrar')
+  async catalogo(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const datos = await this.importacion.catalogo();
+    res.set({ 'Content-Type': XLSX, 'Content-Disposition': 'attachment; filename="domicilios.xlsx"' });
+    return new StreamableFile(datos);
+  }
+}
+
+@Module({ imports: [CatalogosModule], controllers: [ImportacionController, DomiciliosController], providers: [ImportacionService], exports: [ImportacionService] })
 export class ImportacionModule {}

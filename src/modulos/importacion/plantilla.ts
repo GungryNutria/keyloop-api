@@ -3,13 +3,15 @@ import { ErrorApi } from '../../comun/error-api';
 import { normalizarTexto } from '../../core/unidad';
 import { demasiadasCeldas, demasiadasFilas, demasiadoCatalogo, HojaLeida, leerHojas, LIMITES, MAX_COLUMNAS } from './lector-xlsx';
 
-export type Hoja = 'Calles' | 'Titulares' | 'Vehiculos' | 'Tags' | 'Historial';
+export type Hoja = 'Calles' | 'Domicilios' | 'Titulares' | 'Vehiculos' | 'Tags' | 'Historial';
 
 /** La plantilla de importación (REQ-42): una hoja por tipo de dato; `*` marca las columnas obligatorias. */
 export const PLANTILLA: Record<Hoja, { columnas: string[]; obligatorias: string[] }> = {
-  Calles: { columnas: ['nombre', 'clave_corta'], obligatorias: ['nombre', 'clave_corta'] },
+  Calles: { columnas: ['nombre', 'clave_corta', 'colonia'], obligatorias: ['nombre', 'clave_corta'] },
+  // Spec 058 (E2): el catálogo de colonias, calles, edificios y casas. Opcional; se puede volver a subir y lo que ya existe conserva su id.
+  Domicilios: { columnas: ['colonia', 'calle', 'edificio', 'interior', 'dentro_fraccionamiento'], obligatorias: ['calle', 'interior'] },
   Titulares: {
-    columnas: ['clave_externa', 'tipo', 'nombre', 'celular', 'correo', 'calle', 'edificio', 'interior', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios'],
+    columnas: ['clave_externa', 'tipo', 'nombre', 'celular', 'correo', 'calle', 'edificio', 'interior', 'tenencia', 'razon_social', 'con_factura', 'escuela', 'puesto', 'alumno', 'nivel', 'dependencia_motivo', 'comentarios', 'colonia', 'domicilio_id'],
     obligatorias: ['clave_externa', 'tipo', 'nombre'],
   },
   // Campos opcionales (2026-11-27): el vehículo solo exige su titular (marca y placas se advierten si faltan las dos); `marca_modelo` de Tags solo liga el TAG a un vehículo sin placas.
@@ -18,6 +20,9 @@ export const PLANTILLA: Record<Hoja, { columnas: string[]; obligatorias: string[
   // Spec 015 (R-1, D-4): meses pagados por TAG y mes, solo conteos. Opcional; un archivo con solo esta hoja es válido.
   Historial: { columnas: ['tag', 'mes', 'meses_pagados'], obligatorias: ['tag', 'mes', 'meses_pagados'] },
 };
+
+/** Otros nombres con los que se reconoce una columna: los de la lista de domicilios que se descarga. */
+const ALIAS: Partial<Record<Hoja, Record<string, string>>> = { Domicilios: { departamento: 'interior', dentro: 'dentro_fraccionamiento', dentro_del_fraccionamiento: 'dentro_fraccionamiento' } };
 
 export const HOJAS = Object.keys(PLANTILLA) as Hoja[];
 
@@ -86,7 +91,7 @@ function leerCsv(contenido: string): string[][] {
 }
 
 function aFilas(hoja: Hoja, tabla: string[][]): FilaLeida[] {
-  const columnas = Array.from(tabla[0], (x) => encabezado(x ?? ''));
+  const columnas = Array.from(tabla[0], (x) => ALIAS[hoja]?.[encabezado(x ?? '')] ?? encabezado(x ?? ''));
   const faltan = PLANTILLA[hoja].obligatorias.filter((c) => !columnas.includes(c));
   if (faltan.length > 0) {
     throw new ErrorApi(400, 'ARCHIVO_INVALIDO', `A la hoja ${hoja} le faltan columnas: ${faltan.join(', ')}.`, { campos: faltan.map((c) => ({ campo: `${hoja}.${c}`, codigo: 'falta', mensaje: 'Falta la columna.' })) });
@@ -162,8 +167,9 @@ async function leerFilas(datos: Buffer, nombre: string, hojaCsv?: string): Promi
 export async function construirPlantilla(): Promise<Buffer> {
   const libro = new ExcelJS.Workbook();
   const ejemplos: Record<Hoja, string[]> = {
-    Calles: ['Calle Uno', 'UNO'],
-    Titulares: ['R-0001', 'residente', 'María Ejemplo', '8710000001', '', 'Calle Uno', 'Torre B', '204', 'propietario', '', '', '', '', '', '', '', ''],
+    Calles: ['Calle Uno', 'UNO', ''],
+    Domicilios: ['', 'Calle Uno', 'Torre B', '204', 'Sí'],
+    Titulares: ['R-0001', 'residente', 'María Ejemplo', '8710000001', '', 'Calle Uno', 'Torre B', '204', 'propietario', '', '', '', '', '', '', '', '', '', ''],
     Vehiculos: ['R-0001', 'Auto Demo', 'ABC-123-A'],
     Tags: ['10000001', 'R-0001', 'ABC-123-A', '2026-11', 'OK', ''],
     Historial: ['10000001', '2025-10', '1'],

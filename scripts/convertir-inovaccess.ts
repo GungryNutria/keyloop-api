@@ -566,7 +566,7 @@ export async function convertir(entrada: Buffer, opciones: Opciones = {}): Promi
 
   const salida = new ExcelJS.Workbook();
   const datos: Record<string, (string | number)[][]> = { Calles: callesFilas, Titulares: titulares, Vehiculos: vehiculosFilas, Tags: tagsFilas, Historial: historialFilas };
-  for (const h of opciones.soloHistorial ? (['Historial'] as const) : HOJAS) {
+  for (const h of opciones.soloHistorial ? (['Historial'] as const) : HOJAS.filter((x) => x in datos)) { // sin Domicilios: el catálogo se carga aparte (spec 058)
     const ws = salida.addWorksheet(h);
     ws.addRow(PLANTILLA[h].columnas);
     datos[h].forEach((f) => ws.addRow(f));

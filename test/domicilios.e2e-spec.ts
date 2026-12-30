@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs';
 import { Client } from 'pg';
 import { derivarUnidad } from '../src/core/unidad';
 import { conContexto } from '../src/db/contexto';
@@ -191,30 +190,6 @@ describe('domicilios (spec 058, E1)', () => {
       await db.query('UPDATE unidades SET edificio = $2 WHERE id = $1', [u.id, u.edificio]);
       await db.query('ALTER TABLE unidades ENABLE TRIGGER unidades_edificio_liga');
     }
-  });
-
-  it('la importación de hoy no elige entre dos calles iguales y conserva la colonia de la que actualiza', async () => {
-    const importar = async (hojas: Record<string, string[][]>) => {
-      const libro = new ExcelJS.Workbook();
-      for (const [nombre, datos] of Object.entries(hojas)) libro.addWorksheet(nombre).addRows(datos);
-      return admin().enviarArchivo(`${V}/importaciones`, Buffer.from(await libro.xlsx.writeBuffer()), 'domicilios.xlsx');
-    };
-    const titular = (clave: string, calle: string, celular: string) => [clave, 'residente', `Persona ${clave}`, celular, calle, 'Torre N', '1', 'propietario'];
-    const TIT = ['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia'];
-    const antes = await cuantos();
-    const r = await importar({
-      Calles: [['nombre', 'clave_corta'], ['Privada Olivo', 'PRIVADAOLI'], ['Prol. Jacaranda', 'PJ']],
-      Titulares: [TIT, titular('D-1', 'Privada Olivo', '8710000911'), titular('D-2', 'Prol. Jacaranda', '8710000912')],
-    });
-    expect(r.body.errores.map((x: { hoja: string; fila: number; columna: string }) => [x.hoja, x.fila, x.columna])).toEqual([['Calles', 3, 'nombre'], ['Titulares', 3, 'calle']]);
-    const bien = await importar({ Calles: [['nombre', 'clave_corta'], ['PRIVADA OLIVO', 'PRIVADAOLI']], Titulares: [TIT, titular('D-1', 'Privada Olivo', '8710000911')] });
-    await db.query("UPDATE calles SET clave_corta = 'PRIVADAOLI' WHERE nombre_norm = 'privada olivo'");
-    expect((await admin().post(`${V}/importaciones/${bien.body.id}/confirmar`)).status).toBe(200);
-    expect(await cuantos()).toEqual({ ...antes, edificios: antes.edificios + 1, unidades: antes.unidades + 1 });
-    const olivo = (await calles()).find((c) => c.nombre === 'Privada Olivo') as { id: string; colonia: string; unidades: number };
-    expect([olivo.colonia, olivo.unidades]).toEqual(['Las Lomas', 3]);
-    const { edificios } = (await caja().get(`${V}/calles/${olivo.id}/edificios`)).body;
-    expect((await caja().get(`${V}/calles/${olivo.id}/unidades?edificioId=${edificios[0].id}`)).body).toMatchObject([{ clave: 'PRIVADAOLI-N-1', conResidentes: true }]);
   });
 
   it('dar de baja una calle vacía se lleva sus edificios vacíos, y mover sus casas conserva «dentro del fraccionamiento»', async () => {

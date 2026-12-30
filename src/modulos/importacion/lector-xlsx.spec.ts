@@ -136,7 +136,7 @@ describe('lector de xlsx por filas: mismo resultado que cargar el libro entero',
   });
 
   it('la plantilla, un libro con fechas de 1904 y uno con fórmulas compartidas', async () => {
-    expect(await igual(await construirPlantilla())).toHaveLength(5);
+    expect(await igual(await construirPlantilla())).toHaveLength(6);
     const con1904 = await armar((l) => {
       l.properties.date1904 = true;
       l.addWorksheet('Tags').addRows([['numero', 'titular', 'pagado_hasta'], ['10000001', 'R-1', new Date('2026-11-01T00:00:00Z')]]);
@@ -235,8 +235,8 @@ describe('csv: sin cambios', () => {
       { hoja: 'Tags', fila: 4, v: { numero: '2', titular: 'R', placas: '', pagado_hasta: '', estatus: '', marca_modelo: '' } },
     ]);
     expect(await leer('nombre,clave_corta,nombre\nvieja,U,nueva\nvieja,,\n"Calle\nDos",D')).toEqual([
-      { hoja: 'Calles', fila: 2, v: { nombre: 'nueva', clave_corta: 'U' } },
-      { hoja: 'Calles', fila: 4, v: { nombre: '', clave_corta: 'D' } },
+      { hoja: 'Calles', fila: 2, v: { nombre: 'nueva', clave_corta: 'U', colonia: '' } },
+      { hoja: 'Calles', fila: 4, v: { nombre: '', clave_corta: 'D', colonia: '' } },
     ]);
     expect(await leer('')).toBe('El archivo está vacío.');
     expect(await leer('a,b\n1,2')).toBe('No se reconoce el tipo de datos del CSV por sus encabezados.');
