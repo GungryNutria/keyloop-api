@@ -1,15 +1,18 @@
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, ParseUUIDPipe, Post, Put, Res, StreamableFile } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse, ApiProduces } from '@nestjs/swagger';
+import { ApiBadGatewayResponse, ApiCreatedResponse, ApiOkResponse, ApiProduces, ApiTooManyRequestsResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
+import type { Config } from '../../comun/config';
+import { ENVIADOR_CORREO, type EnviadorCorreo, enviarCorreo } from '../../comun/correo';
 import { Permiso, Sesion, SinTransaccion } from '../../comun/decoradores';
 import type { SesionActual } from '../../comun/sesion';
+import { CONFIG } from '../../db/db.module';
 import { AltasEnEsperaModule } from '../altas-en-espera/altas-en-espera.controller';
 import { DocumentosAltaDto } from '../altas-en-espera/altas-en-espera.dto';
 import { DocumentosModule } from '../documentos/documentos.controller';
 import { entregarArchivo } from '../documentos/entrega';
 import { FirmasModule } from '../firmas/firmas.controller';
 import { TitularesModule } from '../titulares/titulares.controller';
-import { CrearPreRegistroDto, EstadoPreRegistroDto, GuardarPreRegistroDto, PreRegistroCreadoDto, PreRegistroRetomadoDto, RetomarPreRegistroDto } from './pre-registros.dto';
+import { CorreoPreRegistroDto, CrearPreRegistroDto, EnviarCorreoPreRegistroDto, EstadoPreRegistroDto, GuardarPreRegistroDto, PreRegistroCreadoDto, PreRegistroRetomadoDto, RetomarPreRegistroDto } from './pre-registros.dto';
 import { PreRegistrosService } from './pre-registros.service';
 import { RegistroController, RegistroRecibe } from './registro.controller';
 import { RegistroPublicoService } from './registro-publico.service';
@@ -65,6 +68,23 @@ export class PreRegistrosController {
     return this.preRegistros.renovar(s, id);
   }
 
+  /**
+   * Manda por correo el enlace del QR que está en pantalla; el QR sigue sirviendo y se puede repetir. Con `correoDisponible: false` responde 404.
+   * 400 `VALIDACION`. 409 `PRE_REGISTRO_TERMINADO` si la persona ya tiene su código. 410 `ENLACE_NO_VIGENTE` si el `token` ya no es el del enlace vivo
+   * (hubo otro QR). 429 `CORREOS_AGOTADOS` después de 3 envíos del pre-registro; 429 `CORREO_DIRECCION_LIMITE` con 5 a una misma
+   * dirección en 24 horas; 429 `DEMASIADOS_INTENTOS` con 30 intentos por usuario en una hora. 502 `CORREO_NO_ENVIADO` si no se confirmó el envío: no
+   * asegura que no haya llegado.
+   */
+  @Post(':id/correo')
+  @HttpCode(200)
+  @SinTransaccion()
+  @ApiOkResponse({ type: CorreoPreRegistroDto })
+  @ApiTooManyRequestsResponse({ description: '`CORREOS_AGOTADOS`: 3 envíos del pre-registro. `CORREO_DIRECCION_LIMITE`: 5 a esa dirección en 24 horas. `DEMASIADOS_INTENTOS`: 30 por usuario en una hora. Todos con `detalles.reintentarEn`.' })
+  @ApiBadGatewayResponse({ description: '`CORREO_NO_ENVIADO`: no se confirmó el envío (no asegura que no haya llegado). El QR sigue sirviendo.' })
+  correo(@Sesion() s: SesionActual, @Param('id', ParseUUIDPipe) id: string, @Body() d: EnviarCorreoPreRegistroDto): Promise<CorreoPreRegistroDto> {
+    return this.preRegistros.enviarCorreo(s, id, d);
+  }
+
   /** Guarda lo que la caja corrigió. La respuesta trae lo que falta: si cambió el nombre o la unidad, hay que firmar otra vez (`DATOS_CAMBIARON`). */
   @Put(':id')
   @ApiOkResponse({ type: DocumentosAltaDto })
@@ -96,5 +116,9 @@ export class PreRegistrosController {
   }
 }
 
-@Module({ imports: [AltasEnEsperaModule, DocumentosModule, FirmasModule, TitularesModule], controllers: [PreRegistrosController, RegistroController], providers: [PreRegistrosService, RegistroService, RegistroPublicoService, RegistroRecibe], exports: [RegistroService] })
+@Module({ imports: [AltasEnEsperaModule, DocumentosModule, FirmasModule, TitularesModule], controllers: [PreRegistrosController, RegistroController], providers: [
+  PreRegistrosService, RegistroService, RegistroPublicoService, RegistroRecibe,
+  // Nulo con `CORREO_MODO=apagado`: de ahí sale `correoDisponible`.
+  { provide: ENVIADOR_CORREO, inject: [CONFIG], useFactory: ({ correo }: Config): EnviadorCorreo | null => (correo ? (m) => enviarCorreo(correo, m) : null) },
+], exports: [RegistroService] })
 export class PreRegistrosModule {}

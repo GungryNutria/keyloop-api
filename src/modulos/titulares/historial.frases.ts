@@ -118,6 +118,7 @@ export function frase(f: FilaBitacora, c: ContextoFrase): string {
     case 'documento/terminar_pre_registro': return 'Pre-registro terminado en su celular';
     case 'documento/retomar_pre_registro': return 'Pre-registro retomado en la caja';
     case 'documento/soltar_pre_registro': return 'Pre-registro: la caja lo soltó';
+    case 'documento/enviar_correo_pre_registro': return 'Pre-registro: enlace enviado por correo';
     case 'documento/cancelar_pre_registro': return 'Pre-registro cancelado';
     case 'documento/eliminar': return `Documento eliminado${clase(despues)}`;
     case 'documento/descargar': return 'Documento descargado';

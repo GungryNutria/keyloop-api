@@ -6478,6 +6478,52 @@
         ]
       }
     },
+    "/api/v1/pre-registros/{id}/correo": {
+      "post": {
+        "operationId": "PreRegistrosController_correo_v1",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnviarCorreoPreRegistroDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorreoPreRegistroDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`CORREOS_AGOTADOS`: 3 envíos del pre-registro. `CORREO_DIRECCION_LIMITE`: 5 a esa dirección en 24 horas. `DEMASIADOS_INTENTOS`: 30 por usuario en una hora. Todos con `detalles.reintentarEn`."
+          },
+          "502": {
+            "description": "`CORREO_NO_ENVIADO`: no se confirmó el envío (no asegura que no haya llegado). El QR sigue sirviendo."
+          }
+        },
+        "tags": [
+          "PreRegistros"
+        ]
+      }
+    },
     "/api/v1/pre-registros/{id}/toma": {
       "delete": {
         "operationId": "PreRegistrosController_soltar_v1",
@@ -20498,6 +20544,38 @@
           "tomadoPor",
           "tomadoEn",
           "correoDisponible"
+        ]
+      },
+      "EnviarCorreoPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "correo": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[\\w-]{43}$"
+          }
+        },
+        "required": [
+          "correo",
+          "token"
+        ]
+      },
+      "CorreoPreRegistroDto": {
+        "type": "object",
+        "properties": {
+          "enviadoEn": {
+            "type": "string"
+          },
+          "restantes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "enviadoEn",
+          "restantes"
         ]
       },
       "GuardarPreRegistroDto": {
