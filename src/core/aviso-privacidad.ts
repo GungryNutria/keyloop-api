@@ -20,10 +20,10 @@ export interface AvisoPrivacidad {
 export const VERSION_AVISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$/;
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-/** Texto definitivo de InnovAccess (spec 023, T-4). La `2026-12-19` (borrador) queda en el historial de la web. */
+/** Texto definitivo de InnovAccess (spec 023, T-4). La `2026-12-19` (borrador) queda en el historial de la web; la `2026-12-20`, también en `src/legal`. */
 export const AVISO_PRIVACIDAD_VIGENTE: AvisoPrivacidad = {
-  version: '2026-12-20',
-  sha256: '8b05a679e9c484a43130d79422af9e58e3f42bc2a24d808f9836e7070b9d6e55',
+  version: '2026-12-29',
+  sha256: 'befd0db79bc6455b4b85a7323ec482d478ba4ef05cafa30c4d2595fda364160e',
   borrador: false,
 };
 

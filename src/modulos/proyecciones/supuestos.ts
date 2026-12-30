@@ -1,3 +1,6 @@
+import { METODOS } from '../../core/metodos-pago';
+import { aplicaConMetodo } from '../../core/promos';
+import type { Metodo } from '../../core/tipos';
 import { porcentaje } from '../reportes/pdf/reporte-imprimible';
 import type { FilaGuardada } from './pdf/proyeccion-imprimible';
 
@@ -38,19 +41,36 @@ export function supuestosDeCorrida(primeras: FilaSupuestos[], varias: boolean): 
   ];
 }
 
+const NOMBRE_METODO: Record<Metodo, string> = { efectivo: 'efectivo', tarjeta: 'tarjeta', transferencia: 'transferencia', en_linea: 'en línea' };
+const alguno = (metodos: readonly Metodo[]): string => new Intl.ListFormat('es', { type: 'disjunction' }).format(metodos.map((m) => NOMBRE_METODO[m]));
+
 /**
- * Spec 025 (T-4, modelo 3): la parte de las anualidades que se paga en línea, siempre a 12 meses. Solo si alguna privada cobra por TAG
- * (por casa no hay anualidad) y su corrida la trae: una corrida del modelo 2 se reimprime con sus supuestos de entonces.
+ * Cuánto vale la anualidad y con qué muestra. Solo si alguna privada cobra por TAG (por casa no hay anualidad) y su corrida lo trae: una
+ * corrida guardada se reimprime con los supuestos de su modelo (SCRUM-62, modelo 4: la parte que paga con un método sin mes de regalo;
+ * spec 025, modelo 3: solo la parte en línea; modelo 2: ninguno).
  */
 function supuestoAnualidad(primeras: FilaSupuestos[], varias: boolean): string | null {
   const conAnual = primeras.filter((f) => f.parametros.modalidad === 'por_tag' && f.parametros.pAnualEnLineaDecimas !== undefined);
   if (conAnual.length === 0) return null;
+  if (conAnual.some((f) => f.parametros.pAnualSinPromoDecimas !== undefined)) return supuestoAnualidadPorMetodo(conAnual, varias);
   if (varias) return 'Anualidad: en línea vale siempre 12 meses, sin promo; la parte que se paga en línea se mide en cada privada con sus anualidades de los últimos 12 periodos.';
   const { anualidadMesesCobrados: amc, pAnualEnLineaDecimas: p, anualidades: a } = conAnual[0].parametros;
   const caja = `Anualidad: en caja vale ${amc ?? 12} meses y en línea siempre 12, sin promo.`;
   return a === undefined || a.total === 0
     ? `${caja} No hubo anualidades en los últimos 12 periodos: se suponen todas en caja.`
     : `${caja} Se supone que el ${porcentaje(p as number)} se paga en línea (${a.enLinea} de ${a.total} en los últimos 12 periodos).`;
+}
+
+function supuestoAnualidadPorMetodo(conAnual: FilaSupuestos[], varias: boolean): string {
+  if (varias) return 'Anualidad: vale 11 meses si se paga con un método que acepta el mes de regalo vigente y 12 si no; cuántas pagan 12 se mide en cada privada con sus anualidades de los últimos 12 periodos.';
+  const { pAnualSinPromoDecimas: p = 0, anualidades: a, metodosMesRegalo: regalo = [] } = conAnual[0].parametros;
+  if (regalo.length === 0) return 'Anualidad: vale 12 meses con cualquier método; el mes de regalo no está vigente.';
+  // En línea nunca lleva la promo: siempre está en `resto`.
+  const resto = METODOS.filter((m) => !aplicaConMetodo(regalo, m));
+  const vale = `Anualidad: por el mes de regalo vale 11 meses con ${alguno(regalo)} y 12 ${resto.length > 1 ? 'con ' : ''}${alguno(resto)}.`;
+  return a === undefined || a.total === 0
+    ? `${vale} No hubo anualidades en los últimos 12 periodos: se supone que todas llevan el mes de regalo.`
+    : `${vale} Se supone que el ${porcentaje(p)} paga 12 (${a.sinPromo} de ${a.total} en los últimos 12 periodos).`;
 }
 
 /**

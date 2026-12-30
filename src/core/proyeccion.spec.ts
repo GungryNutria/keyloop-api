@@ -1,5 +1,6 @@
 import { estadoCobranza } from './estado-cobranza';
 import { type Mes, rangoMeses, sumarMeses } from './meses';
+import { METODOS_CAJA } from './metodos-pago';
 import {
   celdasMatriz,
   clasificarCohorte,
@@ -54,8 +55,8 @@ const entrada = (filas: FilaConPagos[], extra: Partial<EntradaProyeccion> = {}):
   diaInicio: 10,
   modalidad: 'por_tag',
   tarifaMensual: TARIFA,
-  anualidadMesesCobrados: 11,
-  anualidades: { enLinea: 0, total: 0 },
+  metodosMesRegalo: METODOS_CAJA,
+  anualidades: {},
   filas: filas.map(({ pagos: _, ...f }) => f),
   historial: {
     arranque: null,
@@ -97,8 +98,8 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
 
     it('X, Z, probable, rango, error y confianza por horizonte coinciden con el oráculo', () => {
       expect(r.mes).toBe(M);
-      // Spec 025: la anualidad mezcla la parte en línea (12) ⇒ modelo 3; sin anualidades en línea da lo mismo que el 2.
-      expect(r.version).toBe(3);
+      // SCRUM-62: la anualidad mezcla la parte sin mes de regalo (12) ⇒ modelo 4; sin anualidades en la muestra da lo mismo que el 2.
+      expect(r.version).toBe(4);
       expect(r.meses.map((m) => m.mes)).toEqual(['2026-12', '2027-01', '2027-02']);
       expect(valores(r)).toEqual([
         [1_450_000, 1_250_000, 1_242_941, 1_200_951, 1_250_000, 34, 541],
@@ -112,8 +113,11 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
         avanceDecimas: 161,
         exposicionDecimas: 440,
         arranque: null,
+        anualidadMesesCobrados: 11,
+        metodosMesRegalo: ['efectivo', 'tarjeta', 'transferencia'],
         pAnualEnLineaDecimas: 0,
-        anualidades: { enLinea: 0, total: 0 },
+        pAnualSinPromoDecimas: 0,
+        anualidades: { enLinea: 0, sinPromo: 0, total: 0 },
       });
     });
 
@@ -265,7 +269,7 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
     // = 11.1 aunque la mezcla tuviera tarjeta: el discriminante es que con tarjeta en la mezcla siga valiendo 11 y con 12, 12.
     expect(proyectar(entrada(casas)).meses[0].xCentavos).toBe(12 * TARIFA);
     expect(proyectar(entrada(casas, { mezcla: { ytd: { tarjeta: 100_000 }, anioAnterior: {} } })).meses[0].xCentavos).toBe(12 * TARIFA);
-    expect(proyectar(entrada(casas, { anualidadMesesCobrados: 12 })).meses[0].xCentavos).toBe(13 * TARIFA);
+    expect(proyectar(entrada(casas, { metodosMesRegalo: [] })).meses[0].xCentavos).toBe(13 * TARIFA);
   });
 
   it('el avance del periodo baja la probabilidad de lo que falta por cobrar en M (D-5)', () => {
@@ -371,15 +375,15 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
     ];
 
     it('p = 0 da lo mismo que el modelo 2, sin anualidades o con todas en caja', () => {
-      for (const anualidades of [{ enLinea: 0, total: 0 }, { enLinea: 0, total: 7 }]) {
+      for (const anualidades of [{}, { efectivo: 4, tarjeta: 1, transferencia: 2 }]) {
         const r = correr(anualidades);
         expect(cifras(r)).toEqual(MODELO_2);
-        expect([r.version, r.parametros.pAnualEnLineaDecimas, r.parametros.anualidades]).toEqual([3, 0, anualidades]);
+        expect([r.version, r.parametros.pAnualEnLineaDecimas, r.parametros.anualidades]).toEqual([4, 0, { enLinea: 0, sinPromo: 0, total: 'efectivo' in anualidades ? 7 : 0 }]);
       }
     });
 
     it('p = 1: la anualidad vale 12 tarifas aunque la promo esté vigente (el pago en línea no lleva promo)', () => {
-      const r = correr({ enLinea: 5, total: 5 });
+      const r = correr({ en_linea: 5 });
       expect(cifras(r)).toEqual([
         [1_550_000, 1_350_000, 1_342_763, 33, 537],
         [152_145, 152_145, 147_803, 47, 483],
@@ -388,12 +392,12 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
       expect(r.parametros.pAnualEnLineaDecimas).toBe(1000);
       // Una sola anualidad de 12 y un mensual: con p = 1, 12 + 1 tarifas (con p = 0 serían 11 + 1).
       const dos = [fila('U1', '2026-11', [p('2024-12', 12), p('2025-12', 12)]), fila('U2', '2026-11', mensual('2025-06', '2026-11'))];
-      expect(proyectar(entrada(dos, { anualidades: { enLinea: 3, total: 3 } })).meses[0].xCentavos).toBe(13 * TARIFA);
-      expect(proyectar(entrada(dos, { anualidades: { enLinea: 0, total: 3 } })).meses[0].xCentavos).toBe(12 * TARIFA);
+      expect(proyectar(entrada(dos, { anualidades: { en_linea: 3 } })).meses[0].xCentavos).toBe(13 * TARIFA);
+      expect(proyectar(entrada(dos, { anualidades: { efectivo: 3 } })).meses[0].xCentavos).toBe(12 * TARIFA);
     });
 
     it('p = 1/4 (1 de 4 en línea): la mezcla 11 + 1 × 0.25 del oráculo', () => {
-      const r = correr({ enLinea: 1, total: 4 });
+      const r = correr({ en_linea: 1, efectivo: 3 });
       expect(cifras(r)).toEqual([
         [1_475_000, 1_275_000, 1_267_897, 34, 540],
         [152_011, 152_011, 147_670, 48, 486],
@@ -403,10 +407,49 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
     });
 
     it('sin la promo (amc = 12) y en por_unidad, p no cambia nada', () => {
-      const sinPromo = (anualidades: EntradaProyeccion['anualidades']) => cifras(correr(anualidades, { anualidadMesesCobrados: 12 }));
-      expect(sinPromo({ enLinea: 4, total: 4 })).toEqual(sinPromo({ enLinea: 0, total: 0 }));
+      const sinPromo = (anualidades: EntradaProyeccion['anualidades']) => cifras(correr(anualidades, { metodosMesRegalo: [] }));
+      expect(sinPromo({ en_linea: 4 })).toEqual(sinPromo({}));
       const casas = (anualidades: EntradaProyeccion['anualidades']) => cifras(correr(anualidades, { modalidad: 'por_unidad' }));
-      expect(casas({ enLinea: 4, total: 4 })).toEqual(casas({ enLinea: 0, total: 0 }));
+      expect(casas({ en_linea: 4 })).toEqual(casas({}));
+    });
+
+    describe('métodos que el mes de regalo no acepta (SCRUM-62, modelo 4)', () => {
+      const SIN_TARJETA = { metodosMesRegalo: ['efectivo', 'transferencia'] } as const;
+      const MUESTRA = { efectivo: 2, transferencia: 1, tarjeta: 1 };
+
+      it('la parte pagada con tarjeta cobra 12: 1 de 4 da las cifras del oráculo con p = 1/4', () => {
+        const r = correr(MUESTRA, SIN_TARJETA);
+        expect(cifras(r)).toEqual(cifras(correr({ en_linea: 1, efectivo: 3 })));
+        expect(cifras(r)[0].slice(0, 2)).toEqual([1_475_000, 1_275_000]);
+        expect(r.parametros).toMatchObject({
+          anualidadMesesCobrados: 11, metodosMesRegalo: ['efectivo', 'transferencia'], pAnualEnLineaDecimas: 0, pAnualSinPromoDecimas: 250,
+          anualidades: { enLinea: 0, sinPromo: 1, total: 4 },
+        });
+      });
+
+      it('en línea se suma a los de caja que no la aceptan', () => {
+        const { parametros } = correr({ efectivo: 2, tarjeta: 1, en_linea: 1 }, SIN_TARJETA);
+        expect([parametros.pAnualEnLineaDecimas, parametros.pAnualSinPromoDecimas, parametros.anualidades]).toEqual([250, 500, { enLinea: 1, sinPromo: 2, total: 4 }]);
+      });
+
+      it('no depende del efectivo: si solo acepta tarjeta, la parte con tarjeta cobra 11 y el resto 12', () => {
+        const r = correr(MUESTRA, { metodosMesRegalo: ['tarjeta'] });
+        expect([r.parametros.anualidadMesesCobrados, r.parametros.pAnualSinPromoDecimas]).toEqual([11, 750]);
+        expect(r.meses[0].xCentavos).toBe(1_525_000);
+      });
+
+      it('sin historial y con la promo vigente se suponen todas a 11, sin importar los métodos', () => {
+        for (const metodosMesRegalo of [['efectivo', 'transferencia'], ['tarjeta']] as const) expect(cifras(correr({}, { metodosMesRegalo }))).toEqual(MODELO_2);
+      });
+
+      it('con la promo apagada vale 12 con cualquier muestra: las cifras de antes, de p = 1', () => {
+        const antes = cifras(correr({ en_linea: 5 }));
+        for (const muestra of [{}, MUESTRA, { efectivo: 9 }]) {
+          const r = correr(muestra, { metodosMesRegalo: [] });
+          expect(cifras(r)).toEqual(antes);
+          expect(r.parametros.anualidadMesesCobrados).toBe(12);
+        }
+      });
     });
   });
 
@@ -473,12 +516,8 @@ describe('proyección de ingresos (spec 014, T-1a)', () => {
       { diaInicio: 1.5 },
       { tarifaMensual: -1 },
       { yCentavos: 0.5 },
-      { anualidadMesesCobrados: 13 },
-      { anualidadMesesCobrados: -1 },
-      { anualidadMesesCobrados: 1.5 },
-      { anualidades: { enLinea: -1, total: 0 } },
-      { anualidades: { enLinea: 0, total: 1.5 } },
-      { anualidades: { enLinea: 2, total: 1 } },
+      { anualidades: { en_linea: -1 } },
+      { anualidades: { tarjeta: 1.5 } },
     ];
     for (const m of malas) expect(() => proyectar(entrada([A], m))).toThrow(RangeError);
     for (const meses of [0, 1.5, 1201]) expect(() => proyectar(entrada([fila('m', '2026-11', [p('2026-11', meses)])]))).toThrow('meses inválidos en m');

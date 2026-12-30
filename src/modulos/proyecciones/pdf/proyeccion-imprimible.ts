@@ -3,6 +3,7 @@ import {
   etiquetaConfianza, type FuenteMezcla, type MesProyectado, type MetodoReparto, type MontosPorMetodo, repartoPorMetodo, type ResultadoProyeccion,
   totalDePrivadas,
 } from '../../../core/proyeccion';
+import type { MetodoCaja } from '../../../core/tipos';
 import type { MetodoGrafica } from '../../reportes/pdf/graficas';
 import { dinero, fechaCorta, mesCorto, porcentaje, RAYA } from '../../reportes/pdf/reporte-imprimible';
 import { supuestosDeCorrida } from '../supuestos';
@@ -38,7 +39,10 @@ export interface FilaGuardada {
     anualidadMesesCobrados?: number;
     /** Spec 025 (modelo 3); las corridas del modelo 2 no lo traen y se imprimen sin ese supuesto. */
     pAnualEnLineaDecimas?: number;
-    anualidades?: { enLinea: number; total: number };
+    anualidades?: { enLinea: number; sinPromo?: number; total: number };
+    /** SCRUM-62 (modelo 4); las corridas del modelo 3 no los traen y conservan su frase de la anualidad en línea. */
+    pAnualSinPromoDecimas?: number;
+    metodosMesRegalo?: readonly MetodoCaja[];
   };
 }
 
