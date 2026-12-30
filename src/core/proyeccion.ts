@@ -2,6 +2,8 @@ import type { ModalidadCobro } from './casa';
 import type { Centavos } from './dinero';
 import type { HistorialPagos } from './historial-pagos';
 import { diasEntre, diferenciaMeses, esFecha, type Fecha, inicioPeriodo, type Mes, normalizarMes, periodoDe, rangoMeses, sumarMeses } from './meses';
+import { METODOS } from './metodos-pago';
+import { aplicaConMetodo, MESES_ANUALIDAD } from './promos';
 import { dividirRedondeando, enteroNoNegativo, formaDePago, porcentajeDecimas } from './reporte-cierre';
 import type { EstadoAdmin, Metodo, MetodoCaja } from './tipos';
 
@@ -17,8 +19,10 @@ import type { EstadoAdmin, Metodo, MetodoCaja } from './tipos';
 /**
  * 2 desde la spec 024: la anualidad vale amc tarifas (11 con el mes de regalo, 12 sin él), sin la proporción de tarjeta de la D-3.
  * 3 desde la spec 025 (T-4): la anualidad en línea siempre cobra 12, así que vale amc + (12 − amc)·pAnualEnLinea; con p = 0 es la 2.
+ * 4 desde SCRUM-62: p es la parte de las anualidades pagadas con un método que el mes de regalo vigente no acepta (en línea incluido):
+ * amc + (12 − amc)·pAnualSinPromo. Si la promo acepta los tres métodos de caja, o sin promo, es la 3.
  */
-export const VERSION_MODELO = 3;
+export const VERSION_MODELO = 4;
 
 /** Probabilidad de pago inicial por grupo, sin historial (Q2). */
 export const P_INICIAL = { al_corriente: 0.94, atraso: 0.7 } as const;
@@ -66,15 +70,15 @@ export interface EntradaProyeccion {
   /** `mensual_residente` en `por_tag`, `mensual_unidad` en `por_unidad` (D-3, D-8). */
   tarifaMensual: Centavos;
   /**
-   * Meses que cobra la anualidad a la fecha de la corrida (spec 024, Q5): 11 con la promo del mes de regalo vigente, 12 sin ella. Lo
-   * resuelve quien llama (`promoVigente`); cambia la D-3 de la 014, que la mezclaba con la proporción de tarjeta.
+   * Métodos de caja con los que el mes de regalo aplica a la fecha de la corrida (`metodosVigentes`, specs 024 y 033); vacío si está
+   * apagado o fuera de fechas. Con alguno, la anualidad cobra 11 meses si se paga con uno de ellos y 12 si no; vacío, siempre 12.
    */
-  anualidadMesesCobrados: number;
+  metodosMesRegalo: readonly MetodoCaja[];
   /**
-   * Spec 025 (T-4): anualidades (renglones `anual`) cobradas a residentes en la ventana que elige quien llama, y cuántas de ellas en
-   * línea (`metodo = 'en_linea'`, siempre 12 meses y sin promo). pAnualEnLinea = enLinea / total; sin anualidades, 0 (= modelo 2).
+   * Anualidades (renglones `anual`) cobradas a residentes por método, en la ventana que elige quien llama. De ellas sale la parte que no
+   * lleva el mes de regalo (SCRUM-62). Sin anualidades es 0: con la promo vigente se suponen todas a 11, lo que nunca infla lo proyectado.
    */
-  anualidades: { enLinea: number; total: number };
+  anualidades: Partial<Record<Metodo, number>>;
   /** Una fila por TAG (o casa); un id repetido es RangeError (la regla de la primera fila es de la importación, 015). */
   filas: readonly FilaProyeccion[];
   /**
@@ -141,10 +145,16 @@ export interface ResultadoProyeccion {
     avanceDecimas: number;
     exposicionDecimas: number;
     arranque: Mes | null;
-    /** Spec 025: proporción de anualidades pagadas en línea, en décimas (modelo 3; las corridas del modelo 2 no la traen). */
+    /** Meses que cobra la anualidad con un método que acepta el mes de regalo: 11 con la promo vigente, 12 sin ella (spec 024). */
+    anualidadMesesCobrados: number;
+    /** Métodos con los que el mes de regalo aplica a la fecha de la corrida; vacío si no está vigente (modelo 4). */
+    metodosMesRegalo: readonly MetodoCaja[];
+    /** Spec 025: proporción de anualidades pagadas en línea, en décimas (informativa desde el modelo 4). */
     pAnualEnLineaDecimas: number;
-    /** Las anualidades de las que sale `pAnualEnLineaDecimas`. */
-    anualidades: { enLinea: number; total: number };
+    /** SCRUM-62 (modelo 4): proporción de anualidades pagadas con un método sin mes de regalo, en línea incluido, en décimas. */
+    pAnualSinPromoDecimas: number;
+    /** La muestra de la que salen las dos proporciones. */
+    anualidades: { enLinea: number; sinPromo: number; total: number };
   };
 }
 
@@ -335,8 +345,8 @@ interface Patron {
 }
 
 /**
- * Meses de tarifa que cuesta un pago de `meses`; la anualidad (12, solo `por_tag`) = amc + (12 − amc)·pAnualEnLinea (spec 025; la 024
- * la dejó en amc y antes la D-3 sumaba (12−amc)·pTarjeta).
+ * Meses de tarifa que cuesta un pago de `meses`; la anualidad (12, solo `por_tag`) = amc + (12 − amc)·pAnualSinPromo (SCRUM-62; la
+ * 025 solo contaba en línea, la 024 la dejó en amc y antes la D-3 sumaba (12−amc)·pTarjeta).
  */
 type Tarifador = (meses: number) => number;
 
@@ -515,12 +525,7 @@ function validar(e: EntradaProyeccion): void {
   if (!Number.isInteger(e.diaInicio) || e.diaInicio < 1 || e.diaInicio > 28) throw new RangeError('diaInicio debe ser un entero de 1 a 28');
   enteroNoNegativo('tarifaMensual', e.tarifaMensual);
   enteroNoNegativo('yCentavos', e.yCentavos);
-  if (!Number.isInteger(e.anualidadMesesCobrados) || e.anualidadMesesCobrados < 0 || e.anualidadMesesCobrados > 12) {
-    throw new RangeError('anualidadMesesCobrados debe ser un entero de 0 a 12');
-  }
-  enteroNoNegativo('anualidades.enLinea', e.anualidades.enLinea);
-  enteroNoNegativo('anualidades.total', e.anualidades.total);
-  if (e.anualidades.enLinea > e.anualidades.total) throw new RangeError('anualidades.enLinea no puede pasar de anualidades.total');
+  for (const m of METODOS) enteroNoNegativo(`anualidades.${m}`, e.anualidades[m] ?? 0);
 }
 
 /**
@@ -582,11 +587,12 @@ export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
   }
 
   const mz = elegirMezcla(e.mezcla);
-  // Spec 024: la cuota de la anualidad en caja la resuelve quien llama (con efectivo); no depende de la mezcla.
-  // Spec 025: en línea la anualidad nunca lleva la promo; la parte de las anualidades que se paga así cobra los 12 meses.
-  const amc = e.anualidadMesesCobrados;
-  const pAnual = e.anualidades.total > 0 ? e.anualidades.enLinea / e.anualidades.total : 0;
-  const anual = amc + (12 - amc) * pAnual;
+  // SCRUM-62: la parte de las anualidades que se paga con un método sin mes de regalo (en línea nunca lo lleva) cobra los 12 meses.
+  const amc = e.metodosMesRegalo.length > 0 ? MESES_ANUALIDAD - 1 : MESES_ANUALIDAD;
+  const contar = (metodos: readonly Metodo[]): number => metodos.reduce((s, m) => s + (e.anualidades[m] ?? 0), 0);
+  const anualidades = { enLinea: contar(['en_linea']), sinPromo: contar(METODOS.filter((m) => !aplicaConMetodo(e.metodosMesRegalo, m))), total: contar(METODOS) };
+  const proporcion = (parte: number): number => (anualidades.total > 0 ? parte / anualidades.total : 0);
+  const anual = amc + (MESES_ANUALIDAD - amc) * proporcion(anualidades.sinPromo);
   const cuota: Tarifador = (q) => (q === 12 && e.modalidad === 'por_tag' ? anual : q);
 
   const ini = inicioPeriodo(mes, e.diaInicio);
@@ -661,8 +667,11 @@ export function proyectar(e: EntradaProyeccion): ResultadoProyeccion {
       avanceDecimas: decimas(avance),
       exposicionDecimas: decimas(exposicion),
       arranque: e.historial.arranque,
-      pAnualEnLineaDecimas: decimas(pAnual),
-      anualidades: { enLinea: e.anualidades.enLinea, total: e.anualidades.total },
+      anualidadMesesCobrados: amc,
+      metodosMesRegalo: [...e.metodosMesRegalo],
+      pAnualEnLineaDecimas: decimas(proporcion(anualidades.enLinea)),
+      pAnualSinPromoDecimas: decimas(proporcion(anualidades.sinPromo)),
+      anualidades,
     },
   };
 }

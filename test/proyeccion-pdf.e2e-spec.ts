@@ -34,7 +34,7 @@ function entrada(n: number, semilla: number, extra: Partial<EntradaProyeccion> =
     }
   }
   return {
-    fechaCorrida: '2026-12-05', diaInicio: 1, modalidad: 'por_tag', tarifaMensual: 9000, anualidadMesesCobrados: 11, anualidades: { enLinea: 3, total: 10 }, filas,
+    fechaCorrida: '2026-12-05', diaInicio: 1, modalidad: 'por_tag', tarifaMensual: 9000, metodosMesRegalo: ['efectivo', 'transferencia'], anualidades: { efectivo: 5, tarjeta: 2, en_linea: 3 }, filas,
     historial: { arranque: '2025-01', pagos }, yCentavos: 450_000, mezcla: { ytd: { efectivo: 700_000, tarjeta: 200_000, transferencia: 100_000 }, anioAnterior: {} }, ...extra,
   };
 }
@@ -42,7 +42,7 @@ function entrada(n: number, semilla: number, extra: Partial<EntradaProyeccion> =
 function privada(nombre: string, e: EntradaProyeccion): CorridaGuardada['privadas'][number] {
   const filas = filasDeCorrida({
     fecha: e.fechaCorrida, mes: M, diaInicioPeriodo: e.diaInicio, zonaHoraria: 'America/Monterrey', modalidad: e.modalidad, tarifaMensual: e.tarifaMensual,
-    anualidadMesesCobrados: e.anualidadMesesCobrados, mezcla: e.mezcla, resultado: proyectar(e),
+    mezcla: e.mezcla, resultado: proyectar(e),
   });
   // Ida y vuelta por JSON, como el jsonb guardado.
   return { nombre, filas: JSON.parse(JSON.stringify(filas)) as FilaGuardada[] };
