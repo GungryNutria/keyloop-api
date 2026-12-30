@@ -17,8 +17,25 @@ export class SerieFolio {
   siguiente!: number;
 }
 
+/** Nivel opcional sobre la calle (spec 058). `baja` = no se lista; su nombre queda libre. */
+@Entity('colonias')
+export class Colonia extends Operativa {
+  @Column('text')
+  nombre!: string;
+
+  @Column('text')
+  nombreNorm!: string;
+
+  @Column({ type: 'text', default: 'activa' })
+  estado!: string;
+}
+
 @Entity('calles')
 export class Calle extends Operativa {
+  /** Nula si la privada no usa colonias o aún no se le asigna. */
+  @Column({ type: 'uuid', nullable: true })
+  coloniaId!: string | null;
+
   @Column('text')
   nombre!: string;
 
@@ -29,6 +46,27 @@ export class Calle extends Operativa {
   claveCorta!: string;
 
   /** `baja` = eliminada (spec 004): no se lista ni se usa para unidades nuevas; su nombre queda libre. */
+  @Column({ type: 'text', default: 'activa' })
+  estado!: string;
+}
+
+/** Edificio de una calle (spec 058): de aquí sale el nombre que se muestra, nunca de `unidades.edificio`. */
+@Entity('edificios')
+export class Edificio extends Operativa {
+  @Column('uuid')
+  calleId!: string;
+
+  @Column('text')
+  nombre!: string;
+
+  /** `normalizarEdificio(nombre)`: único por calle entre los activos. */
+  @Column('text')
+  nombreNorm!: string;
+
+  /** Dentro del fraccionamiento: sí, no o sin capturar. */
+  @Column({ type: 'boolean', nullable: true })
+  dentroFraccionamiento!: boolean | null;
+
   @Column({ type: 'text', default: 'activa' })
   estado!: string;
 }

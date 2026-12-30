@@ -8,6 +8,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Calle, Tag, Titular, Unidad } from '../../db/entidades';
 import { contextoEstado, resumenDeTags } from '../titulares/estado-tags';
+import { nombresDeEdificios } from '../unidades/edificios';
 import { ConsultaBusquedaDto, EstadoBusqueda, RespuestaBusquedaDto, ResultadoBusquedaDto, TipoResultado } from './busqueda.dto';
 import { coincidencias } from './coincidencias-sql';
 import { sqlEstadoTag } from './suspension-sql';
@@ -102,22 +103,28 @@ export class BusquedaService {
       for (const f of filas) agregar({ tipo: 'titular', id: f.id, titulo: f.nombre, coincide: 'nombre', exacta: false, score: normalizarTexto(f.nombre).startsWith(c.texto) ? 50 : 45, titularId: f.id });
     }
 
-    // Unidad (clave o texto) y sus titulares (REQ-113).
+    // Unidad (clave o texto) y sus titulares (REQ-113). Spec 058: primero la escrita completa, vacía u ocupada (el selector de casas de la web
+    // elige de aquí); luego las ocupadas, cada una seguida de su gente; las demás vacías, al final de todo, para que no tapen a las personas.
     if (c.unidad) {
-      const unidades: { id: string; clave: string }[] = await m.query(
-        `SELECT u.id, u.clave FROM unidades u WHERE u.privada_id = $1 AND ${c.unidad.sql('$2')} ORDER BY u.clave LIMIT ${MAXIMO}`,
-        [p, c.unidad.valor],
+      const unidades: { id: string; clave: string; ocupada: boolean; completa: boolean }[] = await m.query(
+        `SELECT u.id, u.clave, u.ocupada, u.completa FROM (
+           SELECT u.id, u.clave, EXISTS (SELECT 1 FROM titulares t WHERE t.unidad_id = u.id AND ($3::boolean OR t.estado = 'activo')) AS ocupada,
+             ${c.completa?.sql('$4') ?? 'false'} AS completa, u.busqueda
+           FROM unidades u WHERE u.privada_id = $1 AND ${c.unidad.sql('$2')}
+         ) u ORDER BY u.completa DESC, CASE WHEN u.completa THEN ${c.enOrden?.sql('$5') ?? 'false'} END DESC, u.ocupada DESC, u.clave LIMIT ${MAXIMO}`,
+        [p, c.unidad.valor, incluirBajas, ...(c.completa && c.enOrden ? [c.completa.valor, c.enOrden.valor] : [])],
       );
+      const puntos = new Map(unidades.map((u, i) => [u.id, u.completa ? 110 - i / 100 : u.ocupada ? 55 - i / 100 : 10]));
       // Con `estado` la unidad no se lista (no es un titular); sí sus habitantes que cumplen el filtro.
       for (const u of conEstado ? [] : unidades) {
-        agregar({ tipo: 'unidad', id: u.id, titulo: `Unidad ${u.clave}`, coincide: 'unidad', exacta: false, score: 55, titularId: null });
+        agregar({ tipo: 'unidad', id: u.id, titulo: `Unidad ${u.clave}`, coincide: 'unidad', exacta: false, score: puntos.get(u.id) as number, titularId: null });
       }
-      if (unidades.length > 0) {
-        const habitantes: { id: string; nombre: string }[] = await m.query(
-          `SELECT t.id, t.nombre FROM titulares t WHERE t.privada_id = $1 AND t.unidad_id = ANY ($2::uuid[]) AND ($3::boolean OR t.estado = 'activo') AND ($4::uuid[] IS NULL OR t.id = ANY ($4)) ORDER BY t.nombre`,
+      if (unidades.some((u) => u.ocupada)) {
+        const habitantes: { id: string; nombre: string; unidad_id: string }[] = await m.query(
+          `SELECT t.id, t.nombre, t.unidad_id FROM titulares t WHERE t.privada_id = $1 AND t.unidad_id = ANY ($2::uuid[]) AND ($3::boolean OR t.estado = 'activo') AND ($4::uuid[] IS NULL OR t.id = ANY ($4)) ORDER BY t.nombre`,
           [p, unidades.map((u) => u.id), incluirBajas, conEstado],
         );
-        for (const t of habitantes) agregar({ tipo: 'titular', id: t.id, titulo: t.nombre, coincide: 'unidad', exacta: false, score: 54, titularId: t.id });
+        for (const t of habitantes) agregar({ tipo: 'titular', id: t.id, titulo: t.nombre, coincide: 'unidad', exacta: false, score: (puntos.get(t.unidad_id) as number) - 0.005, titularId: t.id });
       }
     }
 
@@ -167,6 +174,7 @@ export class BusquedaService {
     const titulares = ids.length ? await m.find(Titular, { where: { id: In(ids) } }) : [];
     const unidades = titulares.some((t) => t.unidadId) ? await m.find(Unidad, { where: { id: In(titulares.map((t) => t.unidadId).filter((x): x is string => !!x)) } }) : [];
     const calles = unidades.length ? await m.find(Calle, { where: { id: In(unidades.map((u) => u.calleId)) } }) : [];
+    const edificios = await nombresDeEdificios(m, unidades);
     const tags = ids.length ? await m.find(Tag, { where: { titularId: In(ids) } }) : [];
     const ce = await contextoEstado(m, p, this.config);
     return elegidos.map((c) => {
@@ -182,7 +190,7 @@ export class BusquedaService {
         titularId: c.titularId,
         titularNombre: t?.nombre ?? null,
         tipoTitular: t?.tipo ?? null,
-        domicilio: u ? [calles.find((x) => x.id === u.calleId)?.nombre, u.edificio, u.interior].filter(Boolean).join(', ') : null,
+        domicilio: u ? [calles.find((x) => x.id === u.calleId)?.nombre, u.edificioId && edificios.get(u.edificioId), u.interior].filter(Boolean).join(', ') : null,
         numeroDeTags: resumen.total,
         tagsEnSuspender: resumen.enSuspender,
         tagsMorosos: resumen.morosos,

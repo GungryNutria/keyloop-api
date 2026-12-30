@@ -1,18 +1,23 @@
-import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
-import { In, Not } from 'typeorm';
-import { CalleDto, CrearCalleDto, EditarCalleDto, TransferenciaCalleDto, TransferirCalleDto, UnidadTransferidaDto } from './calles.dto';
+import { In, IsNull, Not } from 'typeorm';
+import {
+  CalleDto, CalleListaDto, ColoniaDto, ConsultaCallesDto, ConsultaUnidadesDto, CrearCalleDto, EdificiosDeCalleDto, EditarCalleDto, TransferenciaCalleDto, TransferirCalleDto, UnidadDeCalleDto,
+  UnidadTransferidaDto,
+} from './calles.dto';
 import { Permiso } from '../../comun/decoradores';
 import { ErrorApi } from '../../comun/error-api';
-import { normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
+import { derivarUnidad, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Calle, Unidad } from '../../db/entidades';
+import { Calle, Colonia, Edificio, Unidad } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { UnidadesModule, UnidadesService } from '../unidades/unidades.controller';
+import { edificioPorNombre, nombresDeEdificios } from '../unidades/edificios';
 import { esUnicoDuplicado } from '../usuarios/usuarios.service';
 
 const dto = (c: Pick<Calle, 'id' | 'nombre' | 'claveCorta'>, unidades: number): CalleDto => ({ id: c.id, nombre: c.nombre, claveCorta: c.claveCorta, unidades });
 const vistaBitacora = (c: Pick<Calle, 'id' | 'nombre' | 'claveCorta'>) => ({ id: c.id, nombre: c.nombre, claveCorta: c.claveCorta });
+/** 2 antes que 10. */
+const enOrden = (a: string, b: string): number => a.localeCompare(b, 'es', { numeric: true });
 const NO_ENCONTRADO = () => new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
 
 interface Conflicto {
@@ -29,7 +34,6 @@ export class CallesService {
   constructor(
     private readonly contexto: ContextoSolicitud,
     private readonly bitacora: BitacoraService,
-    private readonly unidades: UnidadesService,
   ) {}
 
   private get privadaId(): string {
@@ -48,18 +52,54 @@ export class CallesService {
     return this.contexto.manager().countBy(Unidad, { calleId, privadaId: this.privadaId, estado: 'activa' });
   }
 
-  async listar(): Promise<CalleDto[]> {
+  /** Spec 058: vacía si la privada no usa colonias. */
+  colonias(): Promise<ColoniaDto[]> {
+    return this.contexto.manager().query(
+      `SELECT o.id, o.nombre, count(c.id)::int AS calles FROM colonias o LEFT JOIN calles c ON c.colonia_id = o.id AND c.estado = 'activa'
+       WHERE o.privada_id = $1 AND o.estado = 'activa' GROUP BY o.id ORDER BY o.nombre, o.id`,
+      [this.privadaId],
+    );
+  }
+
+  async listar({ coloniaId, detalle }: ConsultaCallesDto): Promise<CalleListaDto[]> {
     const m = this.contexto.manager();
-    const filas = await m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' }, order: { nombre: 'ASC' } });
-    const conteos = await m
-      .createQueryBuilder(Unidad, 'u')
-      .select('u.calleId', 'calleId')
-      .addSelect('COUNT(*)::int', 'n')
-      .where('u.privadaId = :p AND u.estado = :e', { p: this.privadaId, e: 'activa' })
-      .groupBy('u.calleId')
-      .getRawMany<{ calleId: string; n: number }>();
-    const porCalle = new Map(conteos.map((x) => [x.calleId, Number(x.n)]));
-    return filas.map((c) => dto(c, porCalle.get(c.id) ?? 0));
+    if (coloniaId && !(await m.existsBy(Colonia, { id: coloniaId, privadaId: this.privadaId, estado: 'activa' }))) throw NO_ENCONTRADO();
+    const filas = (await m.query(
+      `SELECT c.id, c.nombre, c.clave_corta AS "claveCorta", coalesce(u.n, 0) AS unidades, coalesce(e.n, 0) AS edificios, o.id AS "coloniaId", o.nombre AS colonia
+       FROM calles c LEFT JOIN colonias o ON o.id = c.colonia_id
+         LEFT JOIN (SELECT calle_id, count(*)::int AS n FROM unidades WHERE privada_id = $1 AND estado = 'activa' GROUP BY 1) u ON u.calle_id = c.id
+         LEFT JOIN (SELECT calle_id, count(*)::int AS n FROM edificios WHERE privada_id = $1 AND estado = 'activa' GROUP BY 1) e ON e.calle_id = c.id
+       WHERE c.privada_id = $1 AND c.estado = 'activa' AND ($2::uuid IS NULL OR c.colonia_id = $2) ORDER BY c.nombre, o.nombre, c.id`,
+      [this.privadaId, coloniaId ?? null],
+    )) as Required<CalleListaDto>[];
+    return coloniaId || detalle ? filas : filas.map((c) => dto(c, c.unidades));
+  }
+
+  /** Spec 058: los edificios activos de la calle con sus casas activas, y cuántas casas no están en uno. */
+  async edificios(calleId: string): Promise<EdificiosDeCalleDto> {
+    await this.activa(calleId);
+    const m = this.contexto.manager();
+    const edificios = (await m.query(
+      `SELECT e.id, e.nombre, e.dentro_fraccionamiento AS "dentroFraccionamiento", count(u.id)::int AS unidades
+       FROM edificios e LEFT JOIN unidades u ON u.edificio_id = e.id AND u.privada_id = e.privada_id AND u.calle_id = e.calle_id AND u.estado = 'activa'
+       WHERE e.privada_id = $1 AND e.calle_id = $2 AND e.estado = 'activa' GROUP BY e.id`,
+      [this.privadaId, calleId],
+    )) as EdificiosDeCalleDto['edificios'];
+    const sinEdificio = await m.countBy(Unidad, { calleId, privadaId: this.privadaId, estado: 'activa', edificioId: IsNull() });
+    return { edificios: edificios.sort((a, b) => enOrden(a.nombre, b.nombre)), sinEdificio };
+  }
+
+  /** Spec 058: las casas activas del edificio o, sin él, las de la calle que no están en uno. */
+  async unidadesDe(calleId: string, edificioId?: string): Promise<UnidadDeCalleDto[]> {
+    await this.activa(calleId);
+    const m = this.contexto.manager();
+    if (edificioId && !(await m.existsBy(Edificio, { id: edificioId, calleId, privadaId: this.privadaId, estado: 'activa' }))) throw NO_ENCONTRADO();
+    const filas = (await m.query(
+      `SELECT u.id, u.interior, u.clave, EXISTS (SELECT 1 FROM titulares t WHERE t.unidad_id = u.id AND t.estado = 'activo') AS "conResidentes"
+       FROM unidades u WHERE u.privada_id = $1 AND u.calle_id = $2 AND u.edificio_id IS NOT DISTINCT FROM $3::uuid AND u.estado = 'activa'`,
+      [this.privadaId, calleId, edificioId ?? null],
+    )) as UnidadDeCalleDto[];
+    return filas.sort((a, b) => enOrden(a.interior, b.interior));
   }
 
   async crear(d: CrearCalleDto): Promise<CalleDto> {
@@ -95,8 +135,10 @@ export class CallesService {
     }
     // La búsqueda de la unidad incluye el nombre de la calle; se arma igual que en el alta de la unidad.
     if (cambios.nombre !== actual.nombre) {
-      for (const u of await m.find(Unidad, { where: { calleId: id, privadaId: this.privadaId }, order: { id: 'ASC' } })) {
-        const busqueda = normalizarTexto(`${cambios.nombre} ${normalizarEdificio(u.edificio ?? '')} ${normalizarInterior(u.interior)}`);
+      const unidades = await m.find(Unidad, { where: { calleId: id, privadaId: this.privadaId }, order: { id: 'ASC' } });
+      const nombres = await nombresDeEdificios(m, unidades);
+      for (const u of unidades) {
+        const { busqueda } = derivarUnidad(cambios, u.edificioId && nombres.get(u.edificioId), u.interior);
         if (busqueda !== u.busqueda) await m.update(Unidad, { id: u.id }, { busqueda });
       }
     }
@@ -114,14 +156,18 @@ export class CallesService {
     const actual = await this.activa(id, true);
     const unidades = await this.unidadesActivas(id);
     if (unidades > 0) throw new ErrorApi(409, 'CALLE_CON_UNIDADES', `La calle tiene ${unidades} unidades: no se puede eliminar.`, { detalles: { unidades } });
-    await this.contexto.manager().update(Calle, { id }, { estado: 'baja', actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+    const baja = { estado: 'baja', actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
+    await this.contexto.manager().update(Calle, { id }, baja);
+    // Spec 058: sin casas activas, sus edificios están vacíos y se van con ella.
+    await this.contexto.manager().update(Edificio, { calleId: id, privadaId: this.privadaId, estado: 'activa' }, baja);
     await this.bitacora.registrar({ entidad: 'calle', entidadId: id, privadaId: s.privadaActivaId, accion: 'baja', antes: { ...vistaBitacora(actual), estado: 'activa' }, despues: { estado: 'baja' } });
     return dto(actual, 0);
   }
 
   /**
    * Spec 009 (R-1 a R-3): mueve todas las unidades activas a otra calle, todo o nada. Orden de bloqueo: las dos calles
-   * FOR UPDATE por id y luego las unidades FOR UPDATE por id; el alta de unidad toma la calle FOR SHARE y espera.
+   * FOR UPDATE por id, sus edificios FOR UPDATE por id y luego las unidades FOR UPDATE por id; el alta de unidad toma la calle FOR SHARE y espera.
+   * Cada casa toma en el destino el edificio del mismo nombre; si no existe, se crea (spec 058).
    * Los titulares, TAGs y tickets apuntan a la unidad por id: no se tocan.
    */
   async transferir(id: string, d: TransferirCalleDto): Promise<TransferenciaCalleDto> {
@@ -141,6 +187,12 @@ export class CallesService {
     const origen = calles.find((c) => c.id === origenId);
     const destino = calles.find((c) => c.id === destinoId);
     if (!origen || !destino) throw NO_ENCONTRADO();
+    const edificios = await m
+      .createQueryBuilder(Edificio, 'e')
+      .setLock('pessimistic_write')
+      .where('e.calleId IN (:...ids) AND e.privadaId = :p', { ids: [origenId, destinoId], p: this.privadaId })
+      .orderBy('e.id')
+      .getMany();
     const aMover = await m
       .createQueryBuilder(Unidad, 'u')
       .setLock('pessimistic_write')
@@ -149,11 +201,11 @@ export class CallesService {
       .getMany();
 
     // Clave y búsqueda con la misma lógica del alta y la edición de la unidad.
-    const nuevas: { u: Unidad; clave: string; busqueda: string }[] = [];
-    for (const u of aMover) {
-      const { clave, busqueda } = await this.unidades.datos(destinoId, u.edificio, u.interior);
-      nuevas.push({ u, clave, busqueda });
-    }
+    const porId = new Map(edificios.map((x) => [x.id, x]));
+    const nuevas = aMover.map((u) => {
+      const edificio = u.edificioId ? (porId.get(u.edificioId) as Edificio) : null;
+      return { u, edificio, ...derivarUnidad(destino, edificio?.nombre, u.interior) };
+    });
 
     // Choques (P3 = todo o nada): contra todas las claves de la privada, también las de unidades en baja (el único no es
     // parcial), sin contar las que se mueven; y dentro del propio lote.
@@ -169,10 +221,20 @@ export class CallesService {
     }
     if (conflictos.length) throw EN_CONFLICTO(conflictos);
 
+    const enDestino = new Map(edificios.filter((x) => x.calleId === destinoId && x.estado === 'activa').map((x) => [x.nombreNorm, x]));
+    for (const { edificio: x } of nuevas) {
+      if (!x || enDestino.has(x.nombreNorm)) continue;
+      const nuevo = await edificioPorNombre(m, this.bitacora, {
+        empresaId: destino.empresaId, privadaId: this.privadaId, calleId: destinoId, nombre: x.nombre, usuarioId: s.usuarioId, dentroFraccionamiento: x.dentroFraccionamiento,
+      });
+      enDestino.set(x.nombreNorm, nuevo);
+    }
+
     const movidas: UnidadTransferidaDto[] = [];
     try {
       for (const n of nuevas) {
-        await m.update(Unidad, { id: n.u.id }, { calleId: destinoId, clave: n.clave, busqueda: n.busqueda, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
+        const edificio = n.edificio && (enDestino.get(n.edificio.nombreNorm) as Edificio);
+        await m.update(Unidad, { id: n.u.id }, { calleId: destinoId, edificioId: edificio?.id ?? null, edificio: edificio?.nombre ?? null, clave: n.clave, busqueda: n.busqueda, actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
         await this.bitacora.registrar({
           entidad: 'unidad', entidadId: n.u.id, privadaId: this.privadaId, accion: 'editar',
           antes: { clave: n.u.clave, calleId: origenId }, despues: { clave: n.clave, calleId: destinoId },
@@ -201,9 +263,23 @@ export class CallesController {
 
   @Get()
   @Permiso('ticket.cobrar')
-  @ApiOkResponse({ type: [CalleDto] })
-  listar(): Promise<CalleDto[]> {
-    return this.calles.listar();
+  @ApiOkResponse({ type: [CalleListaDto] })
+  listar(@Query() q: ConsultaCallesDto): Promise<CalleListaDto[]> {
+    return this.calles.listar(q);
+  }
+
+  @Get(':id/edificios')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: EdificiosDeCalleDto })
+  edificios(@Param('id', ParseUUIDPipe) id: string): Promise<EdificiosDeCalleDto> {
+    return this.calles.edificios(id);
+  }
+
+  @Get(':id/unidades')
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: [UnidadDeCalleDto] })
+  unidades(@Param('id', ParseUUIDPipe) id: string, @Query() q: ConsultaUnidadesDto): Promise<UnidadDeCalleDto[]> {
+    return this.calles.unidadesDe(id, q.edificioId);
   }
 
   @Post()
@@ -243,5 +319,17 @@ export class CallesController {
   }
 }
 
-@Module({ imports: [UnidadesModule], controllers: [CallesController], providers: [CallesService] })
+@Controller('colonias')
+export class ColoniasController {
+  constructor(private readonly calles: CallesService) {}
+
+  @Get()
+  @Permiso('ticket.cobrar')
+  @ApiOkResponse({ type: [ColoniaDto] })
+  listar(): Promise<ColoniaDto[]> {
+    return this.calles.colonias();
+  }
+}
+
+@Module({ controllers: [CallesController, ColoniasController], providers: [CallesService] })
 export class CallesModule {}
