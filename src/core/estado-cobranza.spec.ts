@@ -3,7 +3,7 @@ import { atrasoAlCorte, desfaseCorte, desfaseVencimiento, entraEnCarga, estadoCo
 import { periodoDe, rangoMeses, sumarDias } from './meses';
 
 const e = (pagadoHasta: string | null, hoy = HOY, sinCobro = false) =>
-  estadoCobranza({ pagadoHasta, sinCobro, hoy, mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0 });
+  estadoCobranza({ pagadoHasta, sinCobro, hoy, mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0, calendario: null });
 
 describe('estado de cobranza', () => {
   it('AC-47: F1 al 2026-12-05 con gracia 1 y N = 7', () => {
@@ -20,7 +20,7 @@ describe('estado de cobranza', () => {
   });
 
   it('avisa cuando faltan N días o menos para vencer', () => {
-    const con = (diasAviso: number) => estadoCobranza({ pagadoHasta: '2026-12', sinCobro: false, hoy: '2026-11-20', mesesGracia: 1, diasAviso, diaInicio: 1, diasParaPagar: 0 });
+    const con = (diasAviso: number) => estadoCobranza({ pagadoHasta: '2026-12', sinCobro: false, hoy: '2026-11-20', mesesGracia: 1, diasAviso, diaInicio: 1, diasParaPagar: 0, calendario: null });
     // spec 007 (D-8): vence el 2027-01-01 inclusive, así que faltan 42 días (antes 41 y 40)
     expect(con(42)).toBe('AVISAR');
     expect(con(41)).toBe('OK');
@@ -53,7 +53,7 @@ describe('estado de cobranza', () => {
   // D-7/D-8: con D = 15 el día 15 sigue al corriente y el 16 ya es atraso (el texto original de AC-3 tenía 2027-02-15 = SUSPENDER).
   it('spec 007, AC-3: casos fijos anclados al día de inicio (gracia 1, aviso 7)', () => {
     const d = (pagadoHasta: string, hoy: string, diaInicio: number, mesesGracia = 1) =>
-      estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia, diasAviso: 7, diaInicio, diasParaPagar: 0 });
+      estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia, diasAviso: 7, diaInicio, diasParaPagar: 0, calendario: null });
     expect(d('2026-12', '2027-01-14', 15)).toBe('AVISAR');
     expect(d('2026-12', '2027-02-14', 15)).toBe('MOROSO');
     expect(d('2026-12', '2027-01-15', 15)).toBe('AVISAR');
@@ -72,7 +72,7 @@ describe('estado de cobranza', () => {
       for (let i = 0; i < 520; i += 3) {
         const hoy = sumarDias('2026-01-20', i);
         for (const dia of [1, 2, 15, 28]) {
-          const e = (h: string, di: number) => estadoCobranza({ pagadoHasta: p, sinCobro: false, hoy: h, mesesGracia: 1, diasAviso: 7, diaInicio: di, diasParaPagar: 0 });
+          const e = (h: string, di: number) => estadoCobranza({ pagadoHasta: p, sinCobro: false, hoy: h, mesesGracia: 1, diasAviso: 7, diaInicio: di, diasParaPagar: 0, calendario: null });
           expect(e(hoy, dia)).toBe(e(sumarDias(hoy, 1 - dia), 1));
           if (dia === 15 && e(hoy, 15) !== e(hoy, 1)) distintosDe1++;
         }
@@ -84,18 +84,18 @@ describe('estado de cobranza', () => {
   it('desfaseVencimiento: el día de inicio, también con día 1 (D-7)', () => {
     expect([1, 2, 15, 28].map(desfaseVencimiento)).toEqual([1, 2, 15, 28]);
     // con día 1: al corriente el 1 de enero quien pagó diciembre; atrasado desde el 2
-    const d1 = (hoy: string) => estadoCobranza({ pagadoHasta: '2026-12', sinCobro: false, hoy, mesesGracia: 0, diasAviso: 7, diaInicio: 1, diasParaPagar: 0 });
+    const d1 = (hoy: string) => estadoCobranza({ pagadoHasta: '2026-12', sinCobro: false, hoy, mesesGracia: 0, diasAviso: 7, diaInicio: 1, diasParaPagar: 0, calendario: null });
     expect([d1('2027-01-01'), d1('2027-01-02')]).toEqual(['AVISAR', 'SUSPENDER']);
   });
 
   it('spec 007: AVISAR dentro del periodo pagado, aunque el mes calendario ya sea el siguiente', () => {
     expect(periodoDe('2027-01-10', 15)).toBe('2026-12');
-    expect(estadoCobranza({ pagadoHasta: '2026-12', sinCobro: false, hoy: '2027-01-10', mesesGracia: 1, diasAviso: 0, diaInicio: 15, diasParaPagar: 0 })).toBe('AVISAR');
+    expect(estadoCobranza({ pagadoHasta: '2026-12', sinCobro: false, hoy: '2027-01-10', mesesGracia: 1, diasAviso: 0, diaInicio: 15, diasParaPagar: 0, calendario: null })).toBe('AVISAR');
   });
 
   describe('spec 017: días para pagar (D-1)', () => {
     const n = (pagadoHasta: string | null, hoy: string, diasParaPagar: number, diaInicio = 15, mesesGracia = 0) =>
-      estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia, diasAviso: 7, diaInicio, diasParaPagar });
+      estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia, diasAviso: 7, diaInicio, diasParaPagar, calendario: null });
 
     it('desfaseCorte = D + N; con N = 0 es desfaseVencimiento', () => {
       expect([desfaseCorte(15, 10), desfaseCorte(1, 27), desfaseCorte(28, 0)]).toEqual([25, 28, 28]);
@@ -119,7 +119,7 @@ describe('estado de cobranza', () => {
     it('con gracia 1 el corte se recorre un periodo; atrasoAlCorte cuenta en hoy − (D + N)', () => {
       expect(['2026-12-25', '2026-12-26'].map((h) => n('2026-10', h, 10, 15, 1))).toEqual(['MOROSO', 'SUSPENDER']);
       expect(n('2026-10', '2026-12-16', 0, 15, 1)).toBe('SUSPENDER');
-      expect([atrasoAlCorte({ pagadoHasta: '2026-11', hoy: '2026-12-25', diaInicio: 15, diasParaPagar: 10 }), atrasoAlCorte({ pagadoHasta: '2026-11-01', hoy: '2026-12-26', diaInicio: 15, diasParaPagar: 10 })]).toEqual([0, 1]);
+      expect([atrasoAlCorte({ pagadoHasta: '2026-11', hoy: '2026-12-25', diaInicio: 15, diasParaPagar: 10, calendario: null }), atrasoAlCorte({ pagadoHasta: '2026-11-01', hoy: '2026-12-26', diaInicio: 15, diasParaPagar: 10, calendario: null })]).toEqual([0, 1]);
     });
 
     it('N solo cambia SUSPENDER por MOROSO: OK, AVISAR y SIN_PAGO quedan igual que con N = 0', () => {

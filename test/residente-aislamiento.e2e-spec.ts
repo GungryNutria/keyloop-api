@@ -204,6 +204,21 @@ describe('residente: aislamiento en la base (AC-R1, AC-UX-R17)', () => {
     });
   });
 
+  it('SCRUM-92: el residente lee el calendario de cobro de su privada, no el de otra, y no lo escribe', async () => {
+    const { sur } = ids.privadas;
+    await probar(ds, { ...admin, privadas: [norte, sur] }, async (m) => {
+      await m.query('INSERT INTO calendarios_cobro (empresa_id, privada_id, aplica_desde) SELECT $1, unnest($2::uuid[]), $3', [innovaccess, [norte, sur], '2027-01-01']);
+      await m.query('INSERT INTO calendario_dias (empresa_id, privada_id, fecha) SELECT $1, unnest($2::uuid[]), $3', [innovaccess, [norte, sur], '2027-03-29']);
+      await m.query("SELECT set_config('app.privadas', $1, true)", [`{${norte}}`]);
+      await comoResidente(m, ids.titulares.ana);
+      for (const t of ['calendarios_cobro', 'calendario_dias']) expect(await m.query(`SELECT privada_id FROM ${t}`)).toEqual([{ privada_id: norte }]);
+      await expect(m.query('UPDATE calendarios_cobro SET version = 2')).rejects.toThrow(/row-level security/);
+    });
+    for (const sql of ["INSERT INTO calendarios_cobro (empresa_id, privada_id) VALUES ($1, $2)", "INSERT INTO calendario_dias (empresa_id, privada_id, fecha) VALUES ($1, $2, '2027-03-29')"]) {
+      await expect(probarResidente(ids.titulares.ana, (m) => m.query(sql, [innovaccess, norte]))).rejects.toThrow(/row-level security/);
+    }
+  });
+
   it('spec 021: el residente lee y escribe solo su consentimiento de avisos por WhatsApp; no borra', async () => {
     const consentimiento = (titularId: string, celular: string) => (m: EntityManager) =>
       m.query("INSERT INTO avisos_whatsapp (empresa_id, privada_id, titular_id, celular, acepta, origen, cuenta_residente_id) VALUES ($1, $2, $3, $4, true, 'portal', $5)", [innovaccess, norte, titularId, celular, cuenta]);

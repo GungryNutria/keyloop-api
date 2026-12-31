@@ -12,6 +12,7 @@ import { mesesDeRegalo, piezasDeRegalo } from '../../core/promos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Solicitud, SolicitudFactura, Tag, Ticket, TicketRenglon, Titular, Unidad, Usuario } from '../../db/entidades';
+import { calendarioDe } from '../calendario/calendario';
 import { CUENTA, ENTRO, entroDe } from '../cierres/dinero-ticket';
 import { fiscalesGuardados, mismosFiscales, versionVigente, vistaVersion } from '../titulares/fiscales';
 import { vistaTagsCubiertos } from '../unidades/casa';
@@ -125,7 +126,8 @@ export class TicketsService {
 
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar });
+    const calendario = await calendarioDe(this.m, p.id);
+    const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario });
     const estado = (pagadoHasta: string | null) => estadoCobranza(entrada(pagadoHasta));
     const etiqueta = (pagadoHasta: string | null) => suspension(entrada(pagadoHasta));
     // Spec 036: la reactivación que llevó el cobro, de lo guardado en el renglón (`suspendido_desde_anterior` y `pagado_hasta_suspendido`).

@@ -2,6 +2,7 @@ import { Client } from 'pg';
 import type { QueryRunner } from 'typeorm';
 import { AutoaprobacionAdmin1797278500000 } from '../src/db/migraciones/1797278500000-autoaprobacion-admin';
 import { CorregirCortes1797281100000 } from '../src/db/migraciones/1797281100000-corregir-cortes';
+import { CalendarioCobro1797282200000 } from '../src/db/migraciones/1797282200000-calendario-cobro';
 import { CajaInicial1797281300000 } from '../src/db/migraciones/1797281300000-caja-inicial';
 import { escenarioHttp } from './arnes';
 
@@ -122,6 +123,8 @@ describe('migración de la aprobación automática del administrador (spec 035, 
   });
 
   it('sin nada autoaprobado: down → down → up; con los CHECK de vuelta la base vuelve a rechazar a quien resuelve lo suyo, también al administrador', async () => {
+    // SCRUM-92: sus políticas usan `app_es_administrador()`. Lee la función que parcha, así que necesita las filas, como en TypeORM.
+    await new CalendarioCobro1797282200000().down({ query: async (sql: string) => (await owner.query(sql)).rows } as unknown as QueryRunner);
     await db.query('DELETE FROM cajas_iniciales');
     await new CajaInicial1797281300000().down(qr()); // SCRUM-82: igual
     await new CorregirCortes1797281100000().down(qr()); // spec 057: su política usa `app_es_administrador()`

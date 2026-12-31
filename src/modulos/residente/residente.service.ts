@@ -4,6 +4,7 @@ import { IsNull } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { ErrorApi } from '../../comun/error-api';
 import { hoyEnZona } from '../../comun/hoy';
+import type { Calendario } from '../../core/calendario';
 import { celularVisible } from '../../core/contacto';
 import { estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { venceEl } from '../../core/fechas-cobranza';
@@ -14,6 +15,7 @@ import type { TitularResidente } from '../../db/acceso-residente';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Logo, Marbete, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
+import { calendarioDe } from '../calendario/calendario';
 import { AutorResidente, TitularesService } from '../titulares/titulares.service';
 import { leerAviso, vistaAviso } from '../titulares/avisos-whatsapp';
 import { limitePago } from './limite-pago';
@@ -59,9 +61,9 @@ export class ResidenteService {
   }
 
   /** El estado de cobranza se calcula al leer, con la gracia, el aviso, el día de inicio del periodo y los días para pagar de la privada (REQ-R7, REQ-R25, spec 007 y 017). */
-  private vistaTag(t: Tag, p: Privada, vehiculos: readonly Vehiculo[]): TagResidenteDto {
+  private vistaTag(t: Tag, p: Privada, calendario: Calendario | null, vehiculos: readonly Vehiculo[]): TagResidenteDto {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
-    const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+    const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario };
     // Spec 019: un TAG recién reanudado pasado el corte cuenta como dentro de la ventana de pago mientras corra el periodo en que se
     // reanudó; si no paga, pasa a SUSPENDER el día en que inicia el periodo siguiente (ese es su `suspendeEl`).
     const reanudado = reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo);
@@ -93,9 +95,10 @@ export class ResidenteService {
   /** Los TAGs del titular sin los cancelados (REQ-R7), del más urgente al menos. */
   private async tags(p: Privada, vehiculos: readonly Vehiculo[]): Promise<TagResidenteDto[]> {
     const filas = await this.m.find(Tag, { where: { titularId: this.titularElegido.id }, order: { numero: 'ASC' } });
+    const calendario = await calendarioDe(this.m, p.id);
     return filas
       .filter((t) => t.estadoAdmin !== 'cancelado')
-      .map((t) => this.vistaTag(t, p, vehiculos))
+      .map((t) => this.vistaTag(t, p, calendario, vehiculos))
       .sort((a, b) => urgencia(a) - urgencia(b) || a.numero.localeCompare(b.numero));
   }
 
@@ -146,7 +149,7 @@ export class ResidenteService {
        GROUP BY k.id ORDER BY k.folio DESC LIMIT 3`,
       [t.id, p.zonaHoraria],
     );
-    return { ...this.vistaTag(t, p, vehiculos), unidad: unidad?.clave ?? null, ultimosPagos: pagos.map((x) => ({ mes: x.hasta, folio: Number(x.folio), fecha: x.fecha })) };
+    return { ...this.vistaTag(t, p, await calendarioDe(this.m, p.id), vehiculos), unidad: unidad?.clave ?? null, ultimosPagos: pagos.map((x) => ({ mes: x.hasta, folio: Number(x.folio), fecha: x.fecha })) };
   }
 
   private async vistaVehiculos(): Promise<VehiculoResidenteDto[]> {

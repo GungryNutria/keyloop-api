@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { Client } from 'pg';
+import { diasAlCorte, type TipoDia } from '../src/core/calendario';
 import { DIA_MAXIMO_CORTE, suspension } from '../src/core/estado-cobranza';
 import { suspendeEl } from '../src/core/fechas-cobranza';
 import { sumarDias } from '../src/core/meses';
@@ -62,8 +63,8 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
       for (let n = 0; d + n <= DIA_MAXIMO_CORTE; n += 1) {
         for (const g of [0, 1, 2]) {
           for (const p of ['2026-11', '2026-12', '2027-01', '2028-01']) {
-            const suspende = suspendeEl(p, g, d, n);
-            const moroso = suspendeEl(p, g + 1, d, n);
+            const suspende = suspendeEl(p, g, d, n, null);
+            const moroso = suspendeEl(p, g + 1, d, n, null);
             for (const h of [sumarDias(suspende, -1), suspende, sumarDias(moroso, -1), moroso, sumarDias(moroso, 400)]) filas.push({ p, s: false, h, g, d, n });
             filas.push({ p, s: true, h: moroso, g, d, n });
           }
@@ -77,11 +78,23 @@ describe('suspension (spec 017, D-3): hoy 2026-12-26, primer corte', () => {
       [filas.map((f) => (f.p ? `${f.p}-01` : null)), filas.map((f) => f.s), filas.map((f) => f.h), filas.map((f) => f.g), filas.map((f) => f.d), filas.map((f) => f.n)],
     );
     const fallas = filas.flatMap((f, i) => {
-      const ts = suspension({ pagadoHasta: f.p, sinCobro: f.s, hoy: f.h, mesesGracia: f.g, diasAviso: 7, diaInicio: f.d, diasParaPagar: f.n });
+      const ts = suspension({ pagadoHasta: f.p, sinCobro: f.s, hoy: f.h, mesesGracia: f.g, diasAviso: 7, diaInicio: f.d, diasParaPagar: f.n, calendario: null });
       return ts === r.rows[i].s ? [] : [`${f.d}/${f.n} g${f.g} ${f.p} ${f.s} ${f.h}: TS ${ts} SQL ${r.rows[i].s}`];
     });
     expect(fallas).toEqual([]);
     expect(new Set(r.rows.map((x: { s: string | null }) => x.s))).toEqual(new Set([null, 'SUSPENDIDO', 'MOROSO']));
+  });
+
+  it('SCRUM-92: el SQL de la búsqueda con `diasAlCorte` = suspension() con el calendario, cada día de febrero a abril de 2027', async () => {
+    const calendario = { aplicaDesde: '2027-01', dias: new Map([['2027-03-01', 'inhabil'], ['2027-03-29', 'posponer'], ['2027-03-30', 'inhabil']] as [string, TipoDia][]) };
+    const filas = Array.from({ length: 89 }, (_, i) => sumarDias('2027-02-01', i)).flatMap((h) => [0, 1].flatMap((g) => ['2026-11', '2026-12', '2027-01', '2027-02'].map((p) => ({ h, g, p }))));
+    const expr = sqlSuspension({ pagadoHasta: 'x.p', sinCobro: 'false', hoy: 'x.h', gracia: 'x.g', aviso: '7', dia: '15', diasPagar: 'x.n' });
+    const r = await db.query(`SELECT ${expr} AS s FROM unnest($1::date[], $2::date[], $3::int[], $4::int[]) WITH ORDINALITY AS x(p, h, g, n, i) ORDER BY x.i`, [
+      filas.map((f) => `${f.p}-01`), filas.map((f) => f.h), filas.map((f) => f.g), filas.map((f) => diasAlCorte(f.h, 15, 10, calendario)),
+    ]);
+    const ts = filas.map((f) => suspension({ pagadoHasta: f.p, sinCobro: false, hoy: f.h, mesesGracia: f.g, diasAviso: 7, diaInicio: 15, diasParaPagar: 10, calendario }));
+    expect(r.rows.map((x: { s: string | null }) => x.s)).toEqual(ts);
+    expect(new Set(ts)).toEqual(new Set([null, 'SUSPENDIDO', 'MOROSO']));
   });
 
   it('ficha: 1 corte sin pagar = SUSPENDIDO, 2 o más = MOROSO; fuera de SUSPENDER la etiqueta es nula', async () => {

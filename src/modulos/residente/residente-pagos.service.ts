@@ -8,6 +8,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { PagosDb } from '../../db/pagos';
 import { Privada, Tag, Ticket, Titular, Unidad } from '../../db/entidades';
+import { calendarioDe } from '../calendario/calendario';
 import type { MetodoDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
 import { PdfService } from '../cobro/pdf/pdf.service';
@@ -48,7 +49,7 @@ export class ResidentePagosService {
     const p = await this.m.findOneByOrFail(Privada, { id: t.privadaId });
     // Con su RLS: sus TAGs y su casa, para la fecha límite de pago de cada concepto (D1 del Chief).
     const [tags, unidad] = await Promise.all([this.m.find(Tag, { where: { titularId: t.id } }), t.unidadId ? this.m.findOneBy(Unidad, { id: t.unidadId }) : null]);
-    const reglas = { hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+    const reglas = { hoy: hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario: await calendarioDe(this.m, p.id) };
     return this.contexto.ejecutarSistema(this.m, { empresaId: t.empresaId, privadaId: t.privadaId }, async () => {
       const propuesta = await this.cobro.propuesta(t.id);
       const borrador = borradorDeAdeudo(propuesta, p.metodoPagoOmision as MetodoDto);

@@ -3,6 +3,9 @@ import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { Privada, Ticket, TicketRenglon, Titular } from '../../db/entidades';
 import { TicketsService } from './tickets.service';
 
+/** SCRUM-92: sin calendario de cobro (el corte fijo). */
+jest.mock('../calendario/calendario', () => ({ calendarioDe: async () => null }));
+
 /**
  * Spec 033 (D-2): dos renglones `porta_tag` empatan por tipo y el orden en que la base los devuelve no está definido. El detalle del
  * ticket pone primero el regalado (precio de tarifa e importe 0), como la vista previa, sea cual sea el orden de las filas.
