@@ -7,7 +7,7 @@ import type { Mes } from './meses';
 /** Spec 026: candado de TAG nuevo para titulares con algo vencido (R1 a R5). */
 describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
   // Como Demo Norte en F1: D = 1, N = 0, un mes de gracia, hoy 2026-12-05 (periodo en curso 2026-12).
-  const F1: ContextoVencido = { hoy: '2026-12-05', diaInicio: 1, diasParaPagar: 0, mesesGracia: 1, diasAviso: 7 };
+  const F1: ContextoVencido = { hoy: '2026-12-05', diaInicio: 1, diasParaPagar: 0, calendario: null, mesesGracia: 1, diasAviso: 7 };
   const estado = (pagadoHasta: string | null, ctx: ContextoVencido = F1) => estadoCobranza({ ...ctx, pagadoHasta, sinCobro: false });
   const tag = (pagadoHasta: string | null, ctx: ContextoVencido = F1, extra: Partial<CuentaVencible> = {}): CuentaVencible => ({
     tipo: 'tag', id: 'tag-1', etiqueta: '10000002', pagadoHasta, estado: estado(pagadoHasta, ctx), ...extra,
@@ -68,7 +68,7 @@ describe('candado de TAG nuevo con adeudo vencido (spec 026)', () => {
 
   it('R5: el último mes vencido sigue la regla de cobranza (con día de inicio D = 15)', () => {
     // Periodo en curso 2026-11 (corre del 15-nov al 15-dic); hoy 20-dic ya es 2026-12 y, sin días para pagar ni gracia, está vencido.
-    const d15: ContextoVencido = { hoy: '2026-12-20', diaInicio: 15, diasParaPagar: 0, mesesGracia: 0, diasAviso: 7 };
+    const d15: ContextoVencido = { hoy: '2026-12-20', diaInicio: 15, diasParaPagar: 0, calendario: null, mesesGracia: 0, diasAviso: 7 };
     expect(vencidoSinCubrir(tag('2026-10-01', d15), d15)).toEqual(expect.objectContaining({ desde: '2026-11', hasta: '2026-12', meses: 2 }));
     const d15Plazo: ContextoVencido = { ...d15, diasParaPagar: 10 };
     expect(vencidoSinCubrir(tag('2026-10-01', d15Plazo), d15Plazo)).toEqual(expect.objectContaining({ desde: '2026-11', hasta: '2026-11', meses: 1 }));

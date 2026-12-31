@@ -25,17 +25,18 @@ export function sqlSuspension(c: ColumnasSuspension): string {
 
 /**
  * El estado hoy de un TAG activo (`g`, con su privada `pr`) para filtrar titulares: lo usan el filtro `estado` de `GET /busqueda` y la lista de
- * `GET /titulares` (spec 056). `hoy` es la expresión SQL de la fecha.
+ * `GET /titulares` (spec 056). `hoy` es la expresión SQL de la fecha y `diasPagar` la de los días para pagar de hoy (`diasAlCorte`, con el corte
+ * recorrido por el calendario): va como parámetro, nunca `privadas.dias_para_pagar`, que daría un corte distinto al de la ficha (SCRUM-92).
  * - `suspendido` (spec 019): con suspensión vigente (lo suspendió un supervisor o administrador).
  * - `moroso`: cualquier SUSPENDER, desde el primer corte (decisión del Chief del 2026-12-18), sin suspensión vigente. Un reanudado en su
  *   periodo no es Moroso aunque haya pasado el corte (`reanudado_vigente`).
  * - `sinPagos`: nunca ha pagado (SIN_PAGO).
  * Cambia junto con `resumenDeTags` (`titulares/estado-tags.ts`): `test/titulares-lista.e2e-spec.ts` compara las dos.
  */
-export function sqlEstadoTag(hoy: string): { moroso: string; suspendido: string; sinPagos: string } {
+export function sqlEstadoTag(hoy: string, diasPagar: string): { moroso: string; suspendido: string; sinPagos: string } {
   const suspendido = `suspendido_vigente(g.suspendido_desde, ${hoy}, pr.dia_inicio_periodo)`;
   const reanudado = `reanudado_vigente(g.reanudado_periodo, g.pagado_hasta, ${hoy}, pr.dia_inicio_periodo)`;
-  const etiqueta = sqlSuspension({ pagadoHasta: 'g.pagado_hasta', sinCobro: 'g.sin_cobro', hoy, gracia: 'pr.meses_gracia', aviso: 'pr.dias_aviso', dia: 'pr.dia_inicio_periodo', diasPagar: 'pr.dias_para_pagar' });
+  const etiqueta = sqlSuspension({ pagadoHasta: 'g.pagado_hasta', sinCobro: 'g.sin_cobro', hoy, gracia: 'pr.meses_gracia', aviso: 'pr.dias_aviso', dia: 'pr.dia_inicio_periodo', diasPagar });
   return {
     suspendido,
     moroso: `(NOT ${suspendido} AND NOT ${reanudado} AND (${etiqueta}) IN ('SUSPENDIDO', 'MOROSO'))`,

@@ -3,6 +3,9 @@ import type { ContextoSolicitud } from '../../db/contexto-solicitud';
 import type { BitacoraService } from '../bitacora/bitacora.service';
 import { ConfiguracionService } from './configuracion.service';
 
+/** SCRUM-92: sin calendario de cobro (el corte fijo). */
+jest.mock('../calendario/calendario', () => ({ calendarioDe: async () => null }));
+
 const PRIVADA = {
   id: 'priv-1', nombre: 'Demo', mesesGracia: 1, diasAviso: 7, diaInicioPeriodo: 1, diasParaPagar: 0, modalidadCobro: 'por_tag', formatoTicket: 'carta',
   textoAgradecimiento: null, textoPublicitario: null, telefonoEmergencia: '8710000099', categoriasCarga: {}, topeVigenciaEscolarMeses: 12,

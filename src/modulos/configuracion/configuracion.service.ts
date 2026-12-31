@@ -4,14 +4,16 @@ import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
 import { CONFIG } from '../../db/db.module';
 import { ErrorApi } from '../../comun/error-api';
+import { corteMuyTarde, type TipoDia, ultimoDiaDePago } from '../../core/calendario';
 import { diasParaPagarValidos, MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
 import { corteDelPeriodo } from '../../core/fechas-cobranza';
-import { periodoDe } from '../../core/meses';
+import { normalizarMes, periodoDe } from '../../core/meses';
 import { validarConfigMetodos } from '../../core/metodos-pago';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { Logo, Privada } from '../../db/entidades';
+import { CalendarioCobro, DiaCalendario, Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { calendarioDe, errorCorteMuyTarde } from '../calendario/calendario';
 import { TELEFONO_EMERGENCIA_TICKET } from '../cobro/pdf/ticket-imprimible';
 import { metodosMesRegalo, metodosPortaTagGratis } from '../promos/promos.service';
 import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
@@ -19,7 +21,7 @@ import type { ConfiguracionDto, EditarConfiguracionDto, ImpactoModalidadDto, Ini
 
 const TIPOS = ['residente', 'proveedor', 'escolar', 'visita_programada', 'personal_especial'];
 
-type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'inicializacionCasas' | 'recordatoriosDisponibles' | 'portaTagGratis' | 'portaTagGratisMetodos' | 'mesRegaloMetodos'>;
+type Base = Omit<ConfiguracionDto, 'logo' | 'zonaHoraria' | 'hoy' | 'periodoEnCurso' | 'corteDelPeriodo' | 'ultimoDiaPago' | 'calendarioActivo' | 'inicializacionCasas' | 'recordatoriosDisponibles' | 'portaTagGratis' | 'portaTagGratisMetodos' | 'mesRegaloMetodos'>;
 const vista = (p: Privada): Base => ({
   privadaId: p.id,
   nombre: p.nombre,
@@ -69,14 +71,18 @@ export class ConfiguracionService {
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const portaTag = await metodosPortaTagGratis(m, p.id, hoy);
     const mesRegalo = await metodosMesRegalo(m, p.id, hoy);
-    // Spec 017 (D-10): el corte del periodo en curso sale del núcleo (día 1 del periodo + D + N; no depende de la gracia).
+    // Spec 017 (D-10): el corte del periodo en curso sale del núcleo (día 1 del periodo + D + N, recorrido por el calendario; no depende de la gracia).
+    const calendario = await calendarioDe(m, p.id);
+    const corte = corteDelPeriodo(hoy, p.diaInicioPeriodo, p.diasParaPagar, calendario);
     return {
       ...vista(p),
       logo: { origen: propio ? 'privada' : empresa ? 'empresa' : null },
       zonaHoraria: p.zonaHoraria,
       hoy,
       periodoEnCurso: periodoDe(hoy, p.diaInicioPeriodo),
-      corteDelPeriodo: corteDelPeriodo(hoy, p.diaInicioPeriodo, p.diasParaPagar),
+      corteDelPeriodo: corte,
+      ultimoDiaPago: ultimoDiaDePago(corte, calendario),
+      calendarioActivo: calendario !== null,
       recordatoriosDisponibles: this.config.recordatorios.modo !== 'apagado',
       // Spec 033: la cajera no lee `GET /promos` (es del administrador); se entera por aquí.
       portaTagGratis: portaTag.length > 0,
@@ -104,6 +110,7 @@ export class ConfiguracionService {
         campos: [{ campo: 'diasParaPagar', codigo: 'invalido', mensaje: MENSAJE_DIAS_PARA_PAGAR }],
       });
     }
+    if (cambios.diaInicioPeriodo !== undefined || cambios.diasParaPagar !== undefined) await this.exigirCorteATiempo(actual.id, cambios);
     if (dto.formatoTicket !== undefined) cambios.formatoTicket = dto.formatoTicket;
     if (dto.textoAgradecimiento !== undefined) cambios.textoAgradecimiento = dto.textoAgradecimiento;
     if (dto.textoPublicitario !== undefined) cambios.textoPublicitario = dto.textoPublicitario;
@@ -170,6 +177,19 @@ export class ConfiguracionService {
       return { ...(await this.completa(nueva)), inicializacionCasas: inicializacion };
     }
     return this.completa(nueva);
+  }
+
+  /** SCRUM-92: mover el corte fijo puede dejarlo antes de una racha de días marcados que lo recorrería demasiado. Con la privada bloqueada, como al guardar días. */
+  private async exigirCorteATiempo(privadaId: string, cambios: Partial<Privada>): Promise<void> {
+    const m = this.contexto.manager();
+    await bloquearPrivada(m, privadaId);
+    const p = { ...(await this.privada()), ...cambios };
+    const fila = await m.findOneBy(CalendarioCobro, { privadaId });
+    if (!fila) return;
+    const dias = await m.find(DiaCalendario, { where: { privadaId, retiradoEn: IsNull() }, select: { id: true, fecha: true, tipo: true } });
+    const aplicaDesde = fila.aplicaDesde && normalizarMes(fila.aplicaDesde);
+    const tarde = corteMuyTarde(hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), p.diaInicioPeriodo, p.diasParaPagar, new Map(dias.map((d) => [d.fecha, d.tipo as TipoDia])), aplicaDesde);
+    if (tarde) throw errorCorteMuyTarde(tarde);
   }
 
   /** P-13: cuántas casas tienen TAGs disparejos si se activa el cobro por casa; no escribe nada. */

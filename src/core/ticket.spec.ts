@@ -12,7 +12,7 @@ const ctx: ContextoCobro = {
   metodosActivos: ['efectivo', 'tarjeta'],
   topeVigenciaEscolarMeses: 12,
   diaInicio: 1,
-  diasParaPagar: 0,
+  diasParaPagar: 0, calendario: null,
   mesRegalo: [],
   portaTagGratis: [],
 };

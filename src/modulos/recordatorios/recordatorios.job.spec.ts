@@ -6,6 +6,9 @@ import type { ResultadoAviso } from './enviador-aviso';
 import * as envios from './envios';
 import { RecordatoriosJob } from './recordatorios.job';
 
+/** SCRUM-92: sin calendario de cobro (el corte fijo). */
+jest.mock('../calendario/calendario', () => ({ calendarioDe: async () => null }));
+
 // Sin el cobro real (pdfkit es ESM) ni la base: el SQL de `envios.ts` se prueba en la integración.
 jest.mock('../cobro/cobro.service', () => ({ CobroService: class {} }));
 jest.mock('./envios');

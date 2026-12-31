@@ -26,6 +26,7 @@ import { CONFIG } from '../../db/db.module';
 import { CicloEscolar, DescuentoDetalle, DevolucionTicket, Privada, Solicitud, SolicitudFactura, Tag, Ticket, TicketRenglon, Titular, Unidad } from '../../db/entidades';
 import { bloquearNumeros, cambiarNumero, entregarNumero, soltarAsignacion } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { calendarioDe } from '../calendario/calendario';
 import { exigirEfectivoEnCaja } from '../cierres/efectivo';
 import { candadoCierreCompartido, candadoSalidaEfectivo, exigirCajaAbierta } from '../gastos/cierre-del-dia';
 import { TarifasService } from '../catalogos/catalogos.service';
@@ -229,6 +230,7 @@ export class CobroService {
         topeVigenciaEscolarMeses: p.topeVigenciaEscolarMeses,
         diaInicio: p.diaInicioPeriodo,
         diasParaPagar: p.diasParaPagar,
+        calendario: await calendarioDe(this.m, p.id),
         // Spec 024: manda la fecha del cobro (hoy en la zona de la privada) y el método del ticket (el núcleo cruza los dos). Si cambia
         // entre la vista previa y el ticket (o el ticket llega con otro método), 409 TOTAL_CAMBIO.
         mesRegalo: await metodosMesRegalo(this.m, p.id, hoy),
@@ -296,7 +298,7 @@ export class CobroService {
     const porAutorizar = await anulacionesPendientes(this.m, this.privadaId, tags.map((t) => t.id), unidad?.id ?? null);
     const anulacionDe = (tagId: string) => porAutorizar.find((x) => x.tagId === tagId);
     const casaPorAutorizar = unidad ? porAutorizar.find((x) => x.unidadId === unidad.id) : undefined;
-    const contextoProp = { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar };
+    const contextoProp = { hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, ciclos, topeVigenciaEscolarMeses: ctx.topeVigenciaEscolarMeses, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar, calendario: ctx.calendario };
     let items = proponerCobro(tags.filter((t) => !cubiertos.has(t.id) && !suspendidos.has(t.id) && !anulacionDe(t.id)).map(paraPropuesta), contextoProp);
     if (reanudaTag || reanudaCasa) {
       // Spec 036: lo que se reactiva más solo lo que el titular debe (sin el "todos si nadie debe" de la propuesta normal).
@@ -328,9 +330,9 @@ export class CobroService {
               unidadId: unidad.id, clave: unidad.clave, pagadoHasta: pagadoCasa ? normalizarMes(pagadoCasa) : null,
               estadoActual: reanudaCasa ? cuota.estado : estadoConReanudacion(cuota.estado, reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio)),
               suspensionActual: reanudaCasa
-                ? suspension({ pagadoHasta: pagadoCasa, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar })
+                ? suspension({ pagadoHasta: pagadoCasa, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar, calendario: ctx.calendario })
                 : suspensionConReanudacion(
-                  suspension({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+                  suspension({ pagadoHasta: unidad.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar, calendario: ctx.calendario }),
                   reanudadoVigente(unidad.reanudadaPeriodo, unidad.pagadoHasta, ctx.hoy, ctx.diaInicio),
                 ),
               desdeMes: cuota.desde, meses: cuota.meses, precioUnitarioCentavos: ctx.tarifa.mensualUnidad ?? 0,
@@ -349,7 +351,7 @@ export class CobroService {
         return {
           tagId: i.tagId, numero: i.numero, estadoActual: estadoConReanudacion(i.estado, reanudado),
           suspensionActual: suspensionConReanudacion(
-            suspension({ pagadoHasta: base.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar }),
+            suspension({ pagadoHasta: base.pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar, calendario: ctx.calendario }),
             reanudado,
           ),
           esquema: i.esquema, desdeMes: i.desde, meses: i.meses,
@@ -772,7 +774,7 @@ export class CobroService {
    */
   private async vencibles(titular: Titular, modalidad: ModalidadCobro, casa: Resuelto['casa'], ctx: ContextoCobro, deEsteTicket: Set<string>): Promise<CuentaVencible[]> {
     const tipo = titular.tipo as TipoTitular;
-    const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });
+    const entrada = (pagadoHasta: string | null) => ({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar, calendario: ctx.calendario });
     const estado = (pagadoHasta: string | null, reanudado: string | null) =>
       estadoConReanudacion(estadoCobranza(entrada(pagadoHasta)), reanudadoVigente(reanudado, pagadoHasta, ctx.hoy, ctx.diaInicio));
     const cuentas: CuentaVencible[] = [];
@@ -798,7 +800,7 @@ export class CobroService {
       const pagado = c.tipo === 'tag' ? calc.tags.find((t) => t.tagId === c.id) : calc.casa?.unidadId === c.id ? calc.casa : undefined;
       return pagado ? { ...c, trasCobro: { pagadoHasta: pagado.pagadoHastaNuevo, estado: pagado.estadoNuevo } } : c;
     });
-    verificarAltaSinVencidos(r.altasDeExistente, cuentas, { hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar });
+    verificarAltaSinVencidos(r.altasDeExistente, cuentas, { hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar, calendario: r.ctx.calendario });
   }
 
   /**
@@ -919,7 +921,7 @@ export class CobroService {
 
   /** Entrada de la regla de cobranza con un pagado hasta y el contexto de la privada (los estados del ticket van sin `sinCobro`). */
   private entradaEstado(pagadoHasta: string | null, r: Resuelto) {
-    return { pagadoHasta, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar };
+    return { pagadoHasta, sinCobro: false, hoy: r.ctx.hoy, mesesGracia: r.ctx.mesesGracia, diasAviso: r.ctx.diasAviso, diaInicio: r.ctx.diaInicio, diasParaPagar: r.ctx.diasParaPagar, calendario: r.ctx.calendario };
   }
 
   /** Spec 019: la reanudación vigente con el pagado hasta anterior al ticket (capa encima de `estado_cobranza`). */

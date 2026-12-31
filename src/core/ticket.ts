@@ -1,3 +1,4 @@
+import type { Calendario } from './calendario';
 import { Centavos, ivaCentavos } from './dinero';
 import { ErrorNegocio } from './errores';
 import { estadoCobranza } from './estado-cobranza';
@@ -106,6 +107,8 @@ export interface ContextoCobro {
   diaInicio: number;
   /** `privadas.dias_para_pagar` (spec 017): el corte a SUSPENDER es el día D + N. */
   diasParaPagar: number;
+  /** El calendario de cobro activo (SCRUM-92); nulo: corte fijo. */
+  calendario: Calendario | null;
   /**
    * Spec 024: métodos de pago con los que la promo del mes de regalo de la privada aplica en `hoy` (`metodosVigentes`); vacío si está
    * apagada o fuera de fechas. Aplica solo si el método del ticket está aquí.
@@ -462,7 +465,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
   if (borrador.entrega && total > 0) verificarMetodoActivo(borrador.metodo, ctx.metodosActivos); // en $0 no hay método que revisar
 
   const estadoTras = (pagadoHasta: Mes): EstadoCobranza =>
-    estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });
+    estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar, calendario: ctx.calendario });
   return {
     renglones: [...(lineaCuota ? [lineaCuota] : []), ...lineasTag, ...lineasExtra],
     subtotalCentavos: subtotal,
@@ -485,6 +488,7 @@ export function calcularTicket(borrador: BorradorTicket, ctx: ContextoCobro): Ti
         diasAviso: ctx.diasAviso,
         diaInicio: ctx.diaInicio,
         diasParaPagar: ctx.diasParaPagar,
+        calendario: ctx.calendario,
       }),
     })),
     ...(lineaCuota

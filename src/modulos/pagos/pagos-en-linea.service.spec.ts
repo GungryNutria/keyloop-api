@@ -13,6 +13,9 @@ import { ErrorNegocio } from '../../core/errores';
 import type { ConfirmacionPagos } from './confirmacion.service';
 import { divisionPendiente, PagosEnLineaService, vistaDePago } from './pagos-en-linea.service';
 
+/** SCRUM-92: sin calendario de cobro (el corte fijo). */
+jest.mock('../calendario/calendario', () => ({ calendarioDe: async () => null }));
+
 /**
  * Spec 025 (ADR 0008 §2): el portal solo ofrece SPEI, pero el código de la tarjeta sigue vivo y estas pruebas también. `MEDIOS_PAGAR` se
  * sustituye por un arreglo que cada suite fija (`usarMedio`): el servicio lo lee en cada pago.

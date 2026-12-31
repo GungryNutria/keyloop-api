@@ -22,7 +22,7 @@ describe('periodoQueVence', () => {
     for (const d of [1, 5, 15, 28]) {
       for (const hoy of ['2026-12-01', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-28', '2026-12-29', '2026-12-31', '2027-02-28']) {
         const periodo = periodoQueVence(hoy, d);
-        const reglas = { sinCobro: false, hoy, mesesGracia: 1, diasAviso: 7, diaInicio: d, diasParaPagar: 0 };
+        const reglas = { sinCobro: false, hoy, mesesGracia: 1, diasAviso: 7, diaInicio: d, diasParaPagar: 0, calendario: null };
         expect([d, hoy, estadoCobranza({ ...reglas, pagadoHasta: sumarMeses(periodo, -1) })]).toEqual([d, hoy, 'AVISAR']);
         expect([d, hoy, estadoCobranza({ ...reglas, pagadoHasta: periodo })]).toEqual([d, hoy, 'OK']);
         expect([d, hoy, estadoCobranza({ ...reglas, pagadoHasta: sumarMeses(periodo, -2) })]).toEqual([d, hoy, 'MOROSO']);

@@ -103,7 +103,7 @@ describe('«Por vencer» solo en los días de aviso (spec 022, N-b; V6/V7)', () 
         for (let i = 0; i < 62; i++) {
           const hoy = new Date(Date.UTC(2026, 11, 1 + i)).toISOString().slice(0, 10);
           const tag = { id: 'g', titularId: 't', pagadoHasta: `${sumarMeses(periodoQueVence(hoy, d), -1)}-01`, sinCobro: false, estadoAdmin: 'activo', suspendidoDesde: null, reanudadoPeriodo: null };
-          const reglas = { hoy, mesesGracia: 1, diasAviso: 7, diaInicio: d, diasParaPagar: 0, avisoVenceDias: dias, avisoPlazoActivo: false, avisoPlazoDias: 2, modalidad: 'por_tag' as const };
+          const reglas = { hoy, mesesGracia: 1, diasAviso: 7, diaInicio: d, diasParaPagar: 0, calendario: null, avisoVenceDias: dias, avisoPlazoActivo: false, avisoPlazoDias: 2, modalidad: 'por_tag' as const };
           const aviso1 = seleccionar([titular], [tag], consentimientos, reglas).candidatos.some((c) => c.tipo === 'vence' && c.periodo === periodoQueVence(hoy, d));
           expect([d, dias, hoy, enAvisoDeVence(hoy, d, dias)]).toEqual([d, dias, hoy, aviso1]);
         }
@@ -151,7 +151,7 @@ describe('el Pagar cobra en línea (spec 020 F2, T-2)', () => {
 describe('AC-A1: conAnualidad (spec 025, T-2)', () => {
   const HOY = '2026-12-21';
   const ctx: ContextoCobro = {
-    tarifa: TARIFA_NORTE, hoy: HOY, mesesGracia: 1, diasAviso: 7, metodosActivos: ['en_linea', 'efectivo'], topeVigenciaEscolarMeses: 12, diaInicio: 1, diasParaPagar: 0,
+    tarifa: TARIFA_NORTE, hoy: HOY, mesesGracia: 1, diasAviso: 7, metodosActivos: ['en_linea', 'efectivo'], topeVigenciaEscolarMeses: 12, diaInicio: 1, diasParaPagar: 0, calendario: null,
     // La promo del mes de regalo vigente: en línea igual cobra 12 (spec 024).
     mesRegalo: METODOS_CAJA,
     // Spec 033: el Pagar no lleva extras, así que la promo del porta TAG vigente tampoco le toca nada (el total es el mismo).

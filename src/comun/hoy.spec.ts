@@ -10,14 +10,14 @@ describe('hoyEnZona y el corte del periodo', () => {
     const hoyMx = hoyEnZona('America/Mexico_City');
     const hoyUtc = hoyEnZona('UTC');
     expect([hoyMx, hoyUtc]).toEqual(['2026-12-25', '2026-12-26']);
-    expect(corteDelPeriodo(hoyMx, 15, 10)).toBe('2026-12-26');
-    expect([hoyMx >= corteDelPeriodo(hoyMx, 15, 10), hoyUtc >= corteDelPeriodo(hoyUtc, 15, 10)]).toEqual([false, true]);
+    expect(corteDelPeriodo(hoyMx, 15, 10, null)).toBe('2026-12-26');
+    expect([hoyMx >= corteDelPeriodo(hoyMx, 15, 10, null), hoyUtc >= corteDelPeriodo(hoyUtc, 15, 10, null)]).toEqual([false, true]);
   });
 
   it('el cambio de periodo también sigue a la zona: a la 01:30 del 15-dic en CDMX ya corre el periodo de diciembre; en Tijuana aún es 14 (noviembre)', () => {
     jest.useFakeTimers({ now: new Date('2026-12-15T07:30:00Z') }); // 14-dic 23:30 en Tijuana, 15-dic 01:30 en CDMX
     expect([hoyEnZona('America/Tijuana'), hoyEnZona('America/Mexico_City')]).toEqual(['2026-12-14', '2026-12-15']);
-    expect([corteDelPeriodo(hoyEnZona('America/Tijuana'), 15, 10), corteDelPeriodo(hoyEnZona('America/Mexico_City'), 15, 10)]).toEqual(['2026-11-26', '2026-12-26']);
+    expect([corteDelPeriodo(hoyEnZona('America/Tijuana'), 15, 10, null), corteDelPeriodo(hoyEnZona('America/Mexico_City'), 15, 10, null)]).toEqual(['2026-11-26', '2026-12-26']);
   });
 
   it('KEYLOOP_HOY (fuera de producción) manda sobre el reloj', () => {

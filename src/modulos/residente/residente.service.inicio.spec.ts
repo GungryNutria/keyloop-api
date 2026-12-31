@@ -5,6 +5,9 @@ import { Privada, Titular } from '../../db/entidades';
 import type { TitularesService } from '../titulares/titulares.service';
 import { ResidenteService } from './residente.service';
 
+/** SCRUM-92: sin calendario de cobro (el corte fijo). */
+jest.mock('../calendario/calendario', () => ({ calendarioDe: async () => null }));
+
 const T = { id: 'tit-1', empresaId: 'emp', privadaId: 'priv', privadaNombre: 'Demo Norte', unidad: null, nombre: 'María Ejemplo' };
 const BASE = { APP_ENV: 'development', DATABASE_URL: 'postgres://a:x@h/k', DATABASE_URL_MIGRACIONES: 'postgres://o:x@h/k', APP_ORIGEN: 'https://keyloop.example' };
 const LLAVES = {

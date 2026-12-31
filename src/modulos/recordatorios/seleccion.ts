@@ -1,3 +1,4 @@
+import { ultimoDiaDePago } from '../../core/calendario';
 import { cubiertoPorCasa, type ModalidadCobro } from '../../core/casa';
 import { celularVisible, consentimientoVigente } from '../../core/contacto';
 import { estadoCobranza } from '../../core/estado-cobranza';
@@ -91,7 +92,7 @@ function avisosDe(pagadoHasta: string | null, suspendidoDesde: string | null, re
   const vence = venceEl(pagadoHasta, r.diaInicio);
   const avisos: Aviso[] = [];
   if ((estado === 'OK' || estado === 'AVISAR') && enVentana(r.hoy, vence, r.avisoVenceDias)) {
-    avisos.push({ tipo: 'vence', periodo, venceEl: vence, ultimoDia: sumarDias(suspendeEl(pagadoHasta, r.mesesGracia, r.diaInicio, r.diasParaPagar), -1) });
+    avisos.push({ tipo: 'vence', periodo, venceEl: vence, ultimoDia: ultimoDiaDePago(suspendeEl(pagadoHasta, r.mesesGracia, r.diaInicio, r.diasParaPagar, r.calendario), r.calendario) });
   }
   if (r.avisoPlazoActivo && estado === 'MOROSO') {
     const ultimoDia = ultimoDiaPago({ pagadoHasta, sinCobro: false, reanudado: reanudadoPeriodo }, r);

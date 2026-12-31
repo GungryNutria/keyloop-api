@@ -963,6 +963,169 @@
         ]
       }
     },
+    "/api/v1/configuracion/calendario": {
+      "get": {
+        "operationId": "CalendarioController_leer_v1",
+        "parameters": [
+          {
+            "name": "anio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 2020,
+              "maximum": 2100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarioDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calendario"
+        ]
+      },
+      "put": {
+        "operationId": "CalendarioController_guardar_v1",
+        "parameters": [
+          {
+            "name": "anio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 2020,
+              "maximum": 2100,
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardarCalendarioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarioDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calendario"
+        ]
+      }
+    },
+    "/api/v1/configuracion/calendario/pdf": {
+      "get": {
+        "operationId": "CalendarioController_pdf_v1",
+        "parameters": [
+          {
+            "name": "anio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 2020,
+              "maximum": 2100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Calendario"
+        ]
+      }
+    },
+    "/api/v1/configuracion/calendario/otras-privadas": {
+      "get": {
+        "operationId": "CalendarioController_otras_v1",
+        "parameters": [
+          {
+            "name": "anio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 2020,
+              "maximum": 2100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CalendarioDeOtraPrivadaDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calendario"
+        ]
+      }
+    },
+    "/api/v1/configuracion/calendario/vista-previa": {
+      "post": {
+        "operationId": "CalendarioController_vistaPrevia_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambioCalendarioDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VistaPreviaCalendarioDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Calendario"
+        ]
+      }
+    },
     "/api/v1/calles": {
       "get": {
         "operationId": "CallesController_listar_v1",
@@ -8448,6 +8611,12 @@
           "corteDelPeriodo": {
             "type": "string"
           },
+          "ultimoDiaPago": {
+            "type": "string"
+          },
+          "calendarioActivo": {
+            "type": "boolean"
+          },
           "portaTagGratis": {
             "type": "boolean"
           },
@@ -8496,6 +8665,8 @@
           "modalidadCobro",
           "periodoEnCurso",
           "corteDelPeriodo",
+          "ultimoDiaPago",
+          "calendarioActivo",
           "portaTagGratis",
           "recordatoriosActivos",
           "recordatoriosHora",
@@ -8854,6 +9025,349 @@
           "versionVista",
           "fechaVista",
           "netoVistoCentavos"
+        ]
+      },
+      "DiaCalendarioDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "inhabil",
+              "posponer"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          },
+          "editable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tipo",
+          "id",
+          "fecha",
+          "motivo",
+          "editable"
+        ]
+      },
+      "MesCalendarioDto": {
+        "type": "object",
+        "properties": {
+          "periodo": {
+            "type": "string"
+          },
+          "inicio": {
+            "type": "string"
+          },
+          "corteBase": {
+            "type": "string"
+          },
+          "corte": {
+            "type": "string"
+          },
+          "ultimoDiaPago": {
+            "type": "string"
+          },
+          "recorrido": {
+            "type": "number"
+          },
+          "editable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "periodo",
+          "inicio",
+          "corteBase",
+          "corte",
+          "ultimoDiaPago",
+          "recorrido",
+          "editable"
+        ]
+      },
+      "CalendarioDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "aplicaDesde": {
+            "type": "string",
+            "nullable": true
+          },
+          "hoy": {
+            "type": "string"
+          },
+          "anio": {
+            "type": "number"
+          },
+          "notas": {
+            "type": "string",
+            "nullable": true
+          },
+          "dias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaCalendarioDto"
+            }
+          },
+          "mesAnterior": {
+            "$ref": "#/components/schemas/MesCalendarioDto"
+          },
+          "meses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MesCalendarioDto"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "aplicaDesde",
+          "hoy",
+          "anio",
+          "notas",
+          "dias",
+          "mesAnterior",
+          "meses"
+        ]
+      },
+      "DiaDeOtraPrivadaDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "inhabil",
+              "posponer"
+            ],
+            "type": "string"
+          },
+          "fecha": {
+            "type": "string"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "tipo",
+          "fecha",
+          "motivo"
+        ]
+      },
+      "CalendarioDeOtraPrivadaDto": {
+        "type": "object",
+        "properties": {
+          "privadaId": {
+            "type": "string"
+          },
+          "nombre": {
+            "type": "string"
+          },
+          "dias": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaDeOtraPrivadaDto"
+            }
+          }
+        },
+        "required": [
+          "privadaId",
+          "nombre",
+          "dias"
+        ]
+      },
+      "DiaPorAgregarDto": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "enum": [
+              "inhabil",
+              "posponer"
+            ],
+            "type": "string",
+            "default": "inhabil"
+          },
+          "fecha": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "motivo": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 60
+          }
+        },
+        "required": [
+          "fecha"
+        ]
+      },
+      "CambioCalendarioDto": {
+        "type": "object",
+        "properties": {
+          "versionVista": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "agregar": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaPorAgregarDto"
+            }
+          },
+          "quitar": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "activar": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "versionVista",
+          "agregar",
+          "quitar"
+        ]
+      },
+      "CambioDeCorteDto": {
+        "type": "object",
+        "properties": {
+          "periodo": {
+            "type": "string"
+          },
+          "corteAntes": {
+            "type": "string"
+          },
+          "corte": {
+            "type": "string"
+          },
+          "ultimoDiaPagoAntes": {
+            "type": "string"
+          },
+          "ultimoDiaPago": {
+            "type": "string"
+          },
+          "cuentas": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "periodo",
+          "corteAntes",
+          "corte",
+          "ultimoDiaPagoAntes",
+          "ultimoDiaPago",
+          "cuentas"
+        ]
+      },
+      "VistaPreviaCalendarioDto": {
+        "type": "object",
+        "properties": {
+          "cuentas": {
+            "type": "number",
+            "description": "La suma de `cambios[].cuentas`."
+          },
+          "version": {
+            "type": "number"
+          },
+          "hoy": {
+            "type": "string"
+          },
+          "aplicaDesde": {
+            "type": "string",
+            "nullable": true
+          },
+          "cambios": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CambioDeCorteDto"
+            }
+          }
+        },
+        "required": [
+          "cuentas",
+          "version",
+          "hoy",
+          "aplicaDesde",
+          "cambios"
+        ]
+      },
+      "CorteVistoDto": {
+        "type": "object",
+        "properties": {
+          "periodo": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          },
+          "corte": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "periodo",
+          "corte"
+        ]
+      },
+      "GuardarCalendarioDto": {
+        "type": "object",
+        "properties": {
+          "versionVista": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "agregar": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaPorAgregarDto"
+            }
+          },
+          "quitar": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "activar": {
+            "type": "boolean"
+          },
+          "cambiosVistos": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorteVistoDto"
+            }
+          },
+          "notas": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 600,
+            "pattern": "^[\\x20-\\x7E\\xA0-\\xFF\\r\\n]*$"
+          }
+        },
+        "required": [
+          "versionVista",
+          "agregar",
+          "quitar",
+          "cambiosVistos"
         ]
       },
       "CalleListaDto": {
