@@ -1108,6 +1108,13 @@ export class ImportacionService {
       return id;
     };
     const porId = new Map(previas.map((c) => [c.id, c]));
+    // La vista previa ya rechaza cambiar la clave corta de una calle con casas; aquí, las que se agregaron después de ella.
+    const otraClave = plan.calles.filter((c) => c.accion !== 'sinCambios' && !c.generada).flatMap((c) => {
+      const coloniaId = idColonia(coloniaDe(c, c.nombreNorm));
+      const actual = c.id ? porId.get(c.id) : previas.find((x) => x.nombreNorm === c.nombreNorm && x.coloniaId === coloniaId);
+      return actual && actual.claveCorta !== c.claveCorta ? [actual.id] : [];
+    });
+    if (otraClave.length > 0 && (await this.m.existsBy(Unidad, { privadaId, calleId: In(otraClave), estado: 'activa' }))) throw DOMICILIO_CAMBIO();
     for (const c of plan.calles.filter((x) => x.id && x.accion !== 'sinCambios').sort((a, b) => ((a.id as string) < (b.id as string) ? -1 : 1))) {
       const coloniaId = idColonia(c.colonia ?? null);
       const choca = previas.some((x) => x.id !== c.id && x.nombreNorm === c.nombreNorm && x.coloniaId === coloniaId);

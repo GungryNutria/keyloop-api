@@ -547,30 +547,24 @@ describe('configurar domicilios (spec 058, E4)', () => {
     });
 
     it('importación y «Mover unidades» por la API, a la vez: las dos terminan', async () => {
-      const [a, b] = [await calle('Calle Primera', 'PRI'), await calle('Calle Segunda', 'SEG')];
-      const [x1, x2] = [await edificio(a, 'T1'), await edificio(b, 'T2')];
-      await casa(a, x1, '1');
-      await casa(b, x2, '1');
-      const libro = async (n: number) => {
+      await colonia('Las Lomas');
+      const vistos: string[] = [];
+      for (let n = 0; n < 6; n++) {
+        // Dos calles sin colonia que el archivo pone en una: la importación escribe las dos, en orden contrario al de los ids, que es como se cruzaban.
+        const nombres = new Map([[await calle(`Calle Primera ${n}`, `PR${n}`), 'Primera'], [await calle(`Calle Segunda ${n}`, `SE${n}`), 'Segunda']]);
+        const [a, b] = [...nombres.keys()].sort();
+        for (const id of [a, b]) await casa(id, await edificio(id, `T${nombres.get(id)}`), '1');
         const l = new ExcelJS.Workbook();
-        // En orden contrario al de los ids, que es como se cruzaban.
-        const orden = [a, b].sort().reverse().map((id) => (id === a ? ['Calle Primera', `PR${n}`] : ['Calle Segunda', `SE${n}`]));
-        l.addWorksheet('Calles').addRows([['nombre', 'clave_corta'], ...orden]);
-        l.addWorksheet('Titulares').addRows([['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia'], ...Array.from({ length: 30 }, (_, i) => [`I-${n}-${i}`, 'residente', `Persona ${i}`, '', 'Calle Primera', 'T1', String(100 + n * 30 + i), 'propietario'])]);
-        return Buffer.from(await l.xlsx.writeBuffer());
-      };
-      for (let n = 0; n < 4; n++) {
-        const imp = await admin().enviarArchivo(`${V}/importaciones`, await libro(n), 'calles.xlsx');
-        expect([imp.status, imp.body.porHoja.Calles.actualizadas]).toEqual([201, 2]); // las dos calles se escriben: ahí se cruzaban
+        l.addWorksheet('Domicilios').addRows([['colonia', 'calle', 'edificio', 'interior'], ...[b, a].flatMap((id) => Array.from({ length: 30 }, (_, i) => ['Las Lomas', `Calle ${nombres.get(id)} ${n}`, 'Torre Q', String(100 + i)]))]);
+        const imp = await admin().enviarArchivo(`${V}/importaciones`, Buffer.from(await l.xlsx.writeBuffer()), 'calles.xlsx');
+        expect([imp.status, imp.body.errores, imp.body.domicilios.callesActualizadas]).toEqual([201, [], 2]);
         const [de, hacia] = n % 2 ? [b, a] : [a, b];
-        const [conf, tr] = await Promise.all([admin().post(`${V}/importaciones/${imp.body.id}/confirmar`).then((x) => x), admin().post(`${V}/calles/${de}/transferir`, { calleDestinoId: hacia }).then((x) => x)]);
-        expect([conf.status, tr.status].every((s) => [200, 409].includes(s))).toBe(true);
-        await db.query("DELETE FROM titulares WHERE clave_externa LIKE 'I-%'");
-        // Importar otra clave corta no rehace la clave de las casas que ya estaban (así era antes de E4): aquí se alinean para revisar solo el cruce.
-        for (const u of await filas('SELECT u.id, u.interior, u.edificio, c.nombre, c.clave_corta FROM unidades u JOIN calles c ON c.id = u.calle_id WHERE c.id = ANY ($1::uuid[])', [[a, b]])) {
-          await db.query('UPDATE unidades SET clave = $2 WHERE id = $1', [u.id, derivarUnidad({ nombre: u.nombre, claveCorta: u.clave_corta }, u.edificio, u.interior).clave]);
-        }
+        const pedir = [() => admin().post(`${V}/importaciones/${imp.body.id}/confirmar`).then((x) => x), () => admin().post(`${V}/calles/${de}/transferir`, { calleDestinoId: hacia }).then((x) => x)];
+        const r2 = await Promise.all((n % 3 ? pedir : pedir.reverse()).map((f) => f()));
+        vistos.push(...r2.map((x) => `${x.status} ${x.body.codigo ?? ''}`.trim()));
       }
+      // «Mover unidades» puede chocar con las casas que la importación acaba de crear en las dos calles.
+      expect(vistos.filter((x) => !['200', '409 UNIDADES_EN_CONFLICTO'].includes(x))).toEqual([]);
     });
   });
 
