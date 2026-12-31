@@ -1,4 +1,4 @@
-import { ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
+import { ApiExtraModels, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 
 export class ConsultaImportacionDto {
@@ -162,6 +162,14 @@ export class TitularesQueCambianDto {
   lista!: TitularQueCambiaDto[];
 }
 
+/** Los conteos de una hoja del archivo. */
+export class ConteosHojaDto {
+  nuevas!: number;
+  actualizadas!: number;
+  sinCambios!: number;
+  conError!: number;
+}
+
 /** Lo que crea o cambia la hoja Domicilios en cada nivel (spec 058, E2). */
 export class DomiciliosResumenDto {
   coloniasNuevas!: number;
@@ -174,11 +182,12 @@ export class DomiciliosResumenDto {
   domiciliosNuevos!: number;
 }
 
+@ApiExtraModels(ConteosHojaDto)
 export class ResumenImportacionDto {
   id!: string;
   conteos!: ConteosDto;
-  /** Los mismos conteos por hoja del archivo (`Calles`, `Domicilios`, `Titulares`...); solo las que traen filas. */
-  @ApiPropertyOptional({ type: 'object', additionalProperties: { $ref: getSchemaPath(ConteosDto) } }) porHoja?: Record<string, ConteosDto>;
+  /** Los conteos por hoja del archivo (`Calles`, `Domicilios`, `Titulares`...); solo las que traen filas. */
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { $ref: getSchemaPath(ConteosHojaDto) } }) porHoja?: Record<string, ConteosHojaDto>;
   errores!: ErrorFilaDto[];
   advertencias!: AdvertenciaFilaDto[];
   unidadesNuevas!: string[];

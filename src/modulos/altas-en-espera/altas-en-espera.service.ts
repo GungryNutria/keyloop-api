@@ -99,9 +99,10 @@ export class AltasEnEsperaService {
     return { ...a, ...datos };
   }
 
-  /** 404 si la unidad no es de la privada. */
+  /** 404 si la unidad no es de la privada o está en baja. FOR SHARE: una baja en curso termina antes, y una que llega después ya cuenta esta alta (spec 058). */
   async exigirUnidad(unidadId: string | null): Promise<void> {
-    if (unidadId && !(await this.m.existsBy(Unidad, { id: unidadId, privadaId: this.privadaId }))) throw NO_ENCONTRADO();
+    if (!unidadId) return;
+    if (!(await this.m.findOne(Unidad, { where: { id: unidadId, privadaId: this.privadaId, estado: 'activa' }, lock: { mode: 'pessimistic_read' } }))) throw NO_ENCONTRADO();
   }
 
   async prepararEnCaja(altaId: string, d: PrepararAltaDto, horas: number): Promise<DocumentosAltaDto> {

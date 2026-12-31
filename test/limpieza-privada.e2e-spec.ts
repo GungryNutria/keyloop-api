@@ -1,8 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
 import ExcelJS from 'exceljs';
 import { Client } from 'pg';
-import { escenarioHttp, esperarBloqueo } from './arnes';
+import { appHttp, baseAislada, entrar, escenarioHttp, esperarBloqueo, idsF1 } from './arnes';
 
 type Fila = (string | number)[];
 const SCRIPT = join(__dirname, '..', 'scripts', 'limpieza-privada.sql');
@@ -335,5 +337,101 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
     expect(correr({ privada: norte, confirmar: 'BORRAR' }).codigo).toBe(0);
     expect(filas(await foto({ solo: norte }), 'tags')).toBe(0);
     expect(await foto({ menos: norte })).toEqual(antesDeRepetir);
+  });
+});
+
+/** El bloque de «Restaurar · A» tal cual está en la guía, contra un respaldo de verdad: si la guía y la base se separan, falla aquí y no en producción. */
+(hayPsql || process.env.CI ? describe : describe.skip)('scripts/limpieza-privada.md, «Restaurar · A»', () => {
+  const GUIA = readFileSync(join(__dirname, '..', 'scripts', 'limpieza-privada.md'), 'utf8');
+  /** No regresan, como dice la guía. */
+  const TEMPORALES = ['enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera'];
+
+  it.each(['la casa', 'la calle con todo adentro'])('se dio de baja %s: devuelve la privada como estaba, respeta el catálogo y dice qué casas en baja tienen residentes', async (que) => {
+    const conCalle = que !== 'la casa';
+    const ids = idsF1();
+    const base = await baseAislada();
+    const respaldo = `${new URL(base.urlAdmin).pathname.slice(1)}_r`;
+    const carpeta = mkdtempSync(join(tmpdir(), 'restaurar-'));
+    const { norte, sur } = ids.privadas;
+    const maestra = new Client({ connectionString: process.env.TEST_PG_ADMIN_URL_USADA });
+    let db = new Client({ connectionString: base.urlAdmin });
+    let app: Awaited<ReturnType<typeof appHttp>> | undefined;
+    await maestra.connect();
+    await db.connect();
+    const huella = async (tabla: string, columnas = 'x') =>
+      (await db.query(`SELECT count(*) || ' ' || md5(coalesce(string_agg((${columnas})::text, '|' ORDER BY (${columnas})::text), '')) AS h FROM "${tabla}" x WHERE privada_id = $1`, [norte])).rows[0].h as string;
+    const foto = async () => {
+      const res: Record<string, string> = { casas: await huella('unidades', 'x.id, x.pagado_hasta, x.suspendida_desde, x.reanudada_periodo') };
+      for (const t of BORRA.filter((x) => !TEMPORALES.includes(x))) res[t] = await huella(t);
+      return res;
+    };
+    try {
+      for (const p of [norte, sur]) await llenar(db, p, ids.usuarios['caja.ambas'], ids.usuarios['admin.demo']);
+      await db.query("UPDATE unidades SET pagado_hasta = '2026-03-01', suspendida_desde = '2026-05-01', reanudada_periodo = '2026-02-01' WHERE clave = 'VIE-A-9'");
+      const antes = await foto();
+      const [{ id: casa, edificio_id: edificio, calle_id: calle }] = (await db.query("SELECT id, edificio_id, calle_id FROM unidades WHERE clave = 'VIE-A-9' AND privada_id = $1", [norte])).rows;
+
+      // El respaldo ya restaurado (paso 3). Copiar la base evita depender de la versión de `pg_dump`.
+      await db.end();
+      await maestra.query(`CREATE DATABASE "${respaldo}" TEMPLATE "${new URL(base.urlAdmin).pathname.slice(1)}" OWNER keyloop_owner`);
+      db = new Client({ connectionString: base.urlAdmin });
+      await db.connect();
+      expect(spawnSync(PSQL, ['-X', '-d', base.urlAdmin, '-v', `privada=${norte}`, '-v', 'confirmar=BORRAR', '-f', SCRIPT], { encoding: 'utf8' }).status).toBe(0);
+
+      // Después del respaldo, en el panel: se da de baja la casa (ya vacía), se renombra su edificio y se agrega otra.
+      app = await appHttp(base.urlApp);
+      const { api } = await entrar(app, 'admin.demo');
+      await api.put(`${V}/sesion/privada`, { privadaId: norte });
+      const nombre = await api.patch(`${V}/edificios/${edificio}`, { nombre: 'Torre Nueva' });
+      const baja = conCalle ? await api.post(`${V}/calles/${calle}/baja`, { incluirVacios: true }) : await api.post(`${V}/unidades/${casa}/baja`);
+      const otraCalle = (await api.post(`${V}/calles`, { nombre: 'Calle Agregada', claveCorta: 'AGR' })).body.id;
+      const nueva = await api.post(`${V}/unidades`, { calleId: otraCalle, edificio: 'Torre Q', interior: '10' });
+      expect([baja.status, nombre.status, nueva.status]).toEqual([200, 200, 201]);
+
+      const bloque = /\*\*A\. Solo la privada\*\*[\s\S]*?```bash\n([\s\S]*?)```/.exec(GUIA)?.[1] ?? '';
+      expect(bloque).toContain('keyloop_respaldo');
+      const url = new URL(base.urlAdmin);
+      const restaurar = () => spawnSync('bash', ['-c', bloque.replaceAll('keyloop_respaldo', respaldo).replaceAll('/tmp/restaurar-privada.sql', join(carpeta, 'restaurar.sql'))], {
+        encoding: 'utf8',
+        env: {
+          ...process.env, PGCLIENTENCODING: 'UTF8', PGHOST: url.hostname, PGPORT: url.port || '5432', PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password), BD: url.pathname.slice(1), PRIVADA: norte,
+          PATH: isAbsolute(PSQL) ? `${dirname(PSQL)}:${process.env.PATH}` : process.env.PATH,
+        },
+      });
+      const r = restaurar();
+      expect([r.status, r.stderr]).toEqual([0, '']);
+      expect(r.stdout).toContain('RESTAURADA');
+      expect(r.stdout).toMatch(new RegExp(`${casa}\\s*\\|\\s*VIE-NUEVA-9\\s*\\|\\s*1\\s*\\|\\s*Calle Vieja\\s*\\|\\s*VIE\\s*\\|\\s*${conCalle ? 'baja' : 'activa'}\\s`));
+      const { casas, ...tablas } = await foto();
+      const { casas: casasAntes, ...tablasAntes } = antes;
+      expect(tablas).toEqual(tablasAntes);
+      await db.query('BEGIN');
+      await db.query('DELETE FROM unidades WHERE id = $1', [nueva.body.id]);
+      expect([casas === casasAntes, await huella('unidades', 'x.id, x.pagado_hasta, x.suspendida_desde, x.reanudada_periodo')]).toEqual([false, casasAntes]); // solo sobra la nueva
+      await db.query('ROLLBACK');
+
+      // Lo que indica la guía: agregarla otra vez la reactiva, con su id, lo pagado y la suspensión.
+      let destino = { calleId: calle as string, edificio: 'Torre Nueva' };
+      if (conCalle) {
+        const creada = await api.post(`${V}/calles`, { nombre: 'Calle Vieja', claveCorta: 'VIE' });
+        expect([creada.status, creada.body.claveCorta]).toEqual([201, 'VIE']);
+        destino = { ...destino, calleId: creada.body.id };
+      }
+      const otra = await api.post(`${V}/unidades`, { ...destino, interior: '9' });
+      expect([otra.status, otra.body.id]).toEqual([201, casa]);
+      expect((await db.query('SELECT estado, pagado_hasta::text AS p, suspendida_desde::text AS s, reanudada_periodo::text AS r FROM unidades WHERE id = $1', [casa])).rows).toEqual([{ estado: 'activa', p: '2026-03-01', s: '2026-05-01', r: '2026-02-01' }]);
+
+      // Sobre una privada que ya tiene datos no cambia nada.
+      const llena = await foto();
+      expect(restaurar().status).not.toBe(0);
+      expect(await foto()).toEqual(llena);
+    } finally {
+      await app?.close();
+      await db.end();
+      await maestra.query(`DROP DATABASE IF EXISTS "${respaldo}" WITH (FORCE)`);
+      await maestra.end();
+      await base.destruir();
+      rmSync(carpeta, { recursive: true, force: true });
+    }
   });
 });

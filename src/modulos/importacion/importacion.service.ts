@@ -26,9 +26,10 @@ import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
+import { candadoDomicilios } from '../domicilios/niveles';
 import { coloniaPorNombre, edificioPorNombre } from '../unidades/edificios';
 import { datosQueConservan } from './conserva';
-import { CatalogoDomicilios, esRechazo, type NodoCasa, type PlanCalle, type PlanColonia, type PlanEdificio, type PlanUnidad, type Rechazo, type Textos } from './domicilios';
+import { CatalogoDomicilios, esRechazo, type Existentes, type NodoCasa, type PlanCalle, type PlanColonia, type PlanEdificio, type PlanUnidad, type Rechazo, type Textos } from './domicilios';
 import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
 import { escribirCatalogo, type FilaCatalogo } from './listas-xlsx';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
@@ -913,7 +914,7 @@ export class ImportacionService {
     const celulares = await this.cambiosDeCelular(id);
     await bloquearCuentas(this.m, celulares.flatMap((c) => [c.anterior, c.nuevo]));
     // Spec 058: el mismo candado que el alta de domicilios en la caja, también antes que cualquier fila.
-    await this.m.query("SELECT pg_advisory_xact_lock(hashtext('domicilios:' || $1::text))", [this.privadaId]);
+    await candadoDomicilios(this.m, this.privadaId);
     const modalidad = await modalidadBloqueada(this.m, this.privadaId);
     const imp = await this.m.createQueryBuilder(Importacion, 'i').setLock('pessimistic_write').where('i.id = :id AND i.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
@@ -1106,7 +1107,16 @@ export class ImportacionService {
       if (!id) throw DOMICILIO_CAMBIO();
       return id;
     };
+    // La colonia que ya existía es la misma: no otra que tomó su nombre.
+    if (plan.calles.some((c) => c.accion !== 'sinCambios' && c.coloniaId && idColonia(c.colonia ?? null) !== c.coloniaId)) throw DOMICILIO_CAMBIO();
     const porId = new Map(previas.map((c) => [c.id, c]));
+    // La vista previa ya rechaza cambiar la clave corta de una calle con casas; aquí, las que se agregaron después de ella.
+    const otraClave = plan.calles.filter((c) => c.accion !== 'sinCambios' && !c.generada).flatMap((c) => {
+      const coloniaId = idColonia(coloniaDe(c, c.nombreNorm));
+      const actual = c.id ? porId.get(c.id) : previas.find((x) => x.nombreNorm === c.nombreNorm && x.coloniaId === coloniaId);
+      return actual && actual.claveCorta !== c.claveCorta ? [actual.id] : [];
+    });
+    if (otraClave.length > 0 && (await this.m.existsBy(Unidad, { privadaId, calleId: In(otraClave), estado: 'activa' }))) throw DOMICILIO_CAMBIO();
     for (const c of plan.calles.filter((x) => x.id && x.accion !== 'sinCambios').sort((a, b) => ((a.id as string) < (b.id as string) ? -1 : 1))) {
       const coloniaId = idColonia(c.colonia ?? null);
       const choca = previas.some((x) => x.id !== c.id && x.nombreNorm === c.nombreNorm && x.coloniaId === coloniaId);
@@ -1135,16 +1145,29 @@ export class ImportacionService {
       for (const c of await this.m.createQueryBuilder(Calle, 'c').setLock('pessimistic_read').where("c.id = ANY (:ids) AND c.estado = 'activa'", { ids }).orderBy('c.id').getMany()) calles.set(llaveDe(c), c);
       if ([...usadas].some((k) => !calles.has(k))) throw DOMICILIO_CAMBIO();
     }
-    const calleDe = (x: { colonia?: string | null; calleNorm: string }) => calles.get(llave(coloniaDe(x, x.calleNorm), x.calleNorm)) as Calle;
+    const calleDe = (x: Existentes & { colonia?: string | null; calleNorm: string }): Calle => {
+      const calle = calles.get(llave(coloniaDe(x, x.calleNorm), x.calleNorm)) as Calle;
+      if (x.calleId && x.calleId !== calle.id) throw DOMICILIO_CAMBIO(); // otra calle tomó su nombre
+      return calle;
+    };
+    const conocidos = [...new Set([...(plan.edificios ?? []), ...plan.unidades].flatMap((x) => x.edificioId ?? []))];
+    const existentes = new Map((conocidos.length === 0 ? [] : await this.m.createQueryBuilder(Edificio, 'e').setLock('pessimistic_read')
+      .where("e.id = ANY (:conocidos) AND e.privada_id = :privadaId AND e.estado = 'activa'", { conocidos, privadaId }).orderBy('e.id').getMany()).map((e) => [e.id, e]));
     const edificios = new Map<string, Edificio>();
-    const edificioDe = async (calle: Calle, nombre: string, dentroFraccionamiento: boolean | null = null): Promise<Edificio> => {
+    // Solo se crea el que tampoco existía en la vista previa: el que se movió, se renombró, se juntó o se dio de baja no reaparece en su lugar anterior.
+    const edificioDe = async (calle: Calle, nombre: string, edificioId: string | null | undefined, dentroFraccionamiento: boolean | null = null): Promise<Edificio> => {
+      if (edificioId) {
+        const e = existentes.get(edificioId);
+        if (!e || e.calleId !== calle.id || e.nombreNorm !== normalizarEdificio(nombre)) throw DOMICILIO_CAMBIO();
+        return e;
+      }
       const k = `${calle.id}|${normalizarEdificio(nombre)}`;
       const e = edificios.get(k) ?? (await edificioPorNombre(this.m, this.bitacora, { ...quien, calleId: calle.id, nombre, dentroFraccionamiento }));
       edificios.set(k, e);
       return e;
     };
     for (const p of plan.edificios ?? []) {
-      const e = await edificioDe(calleDe(p), p.nombre, p.dentro);
+      const e = await edificioDe(calleDe(p), p.nombre, p.edificioId, p.dentro);
       if (p.dentro === null || e.dentroFraccionamiento === p.dentro) continue;
       await this.m.update(Edificio, { id: e.id }, { dentroFraccionamiento: p.dentro, actualizadoEn: new Date(), actualizadoPor: usuarioId });
       await this.bitacora.registrar({ entidad: 'edificio', entidadId: e.id, privadaId, accion: 'editar', antes: { dentroFraccionamiento: e.dentroFraccionamiento }, despues: { dentroFraccionamiento: p.dentro } });
@@ -1152,7 +1175,7 @@ export class ImportacionService {
     const nuevas: { clave: string; valores: { calleId: string; edificioId: string | null; edificio: string | null; interior: string; clave: string; busqueda: string } }[] = [];
     for (const u of plan.unidades) {
       const calle = calleDe(u);
-      const edificio = normalizarEdificio(u.edificio ?? '') ? await edificioDe(calle, u.edificio as string) : null;
+      const edificio = normalizarEdificio(u.edificio ?? '') ? await edificioDe(calle, u.edificio as string, u.edificioId) : null;
       // Se deriva de lo que hay ahora: si la calle tiene otra clave corta que en la vista previa, manda la suya.
       nuevas.push({ clave: u.clave, valores: { calleId: calle.id, edificioId: edificio?.id ?? null, edificio: edificio?.nombre ?? null, interior: u.interior, ...derivarUnidad(calle, edificio?.nombre, u.interior) } });
     }
