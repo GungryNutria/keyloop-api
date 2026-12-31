@@ -68,6 +68,7 @@ describe('mover domicilios (spec 058, E4)', () => {
     for (const malo of [
       mover([{ origen: uno, destino: uno }]), mover([{ origen: uno, destino: colonia('A') }]), mover([{ origen: uno, destino: edificio('A/Uno/T1') }]), mover([{ origen: uno, destino: colonia('B') }, { origen: uno, destino: calle('A/Dos') }]),
       mover([{ origen: uno, destino: calle('A/Dos') }, { origen: calle('A/Dos'), destino: colonia('B') }]), mover([{ origen: uno, destino: calle('A/Dos') }], [], calle('A/Dos')), mover([{ origen: edificio('A/Uno/T1'), destino: uno }]),
+      mover([{ origen: edificio('A/Uno/T1'), destino: calle('A/Dos') }], [], edificio('A/Uno/T1')), mover([{ origen: uno, destino: colonia('B') }], [], uno),
     ]) expect(() => simular(c, malo)).toThrow(MovimientoInvalido);
   });
 });

@@ -73,6 +73,8 @@ describe('configurar domicilios (spec 058, E4)', () => {
     });
     expect(malas).toEqual([]);
     expect(await filas("SELECT t.nombre FROM titulares t JOIN unidades u ON u.id = t.unidad_id WHERE t.estado = 'activo' AND u.estado = 'baja'")).toEqual([]);
+    expect(await filas(`SELECT 'edificio' AS n, e.nombre FROM edificios e JOIN calles c ON c.id = e.calle_id WHERE e.estado = 'activa' AND c.estado = 'baja'
+      UNION ALL SELECT 'calle', c.nombre FROM calles c JOIN colonias o ON o.id = c.colonia_id WHERE c.estado = 'activa' AND o.estado = 'baja'`)).toEqual([]);
     expect(await filas(`SELECT u.clave FROM unidades u JOIN calles c ON c.id = u.calle_id LEFT JOIN edificios e ON e.id = u.edificio_id LEFT JOIN colonias o ON o.id = c.colonia_id
       WHERE u.estado = 'activa' AND 'baja' IN (c.estado, e.estado, o.estado)`)).toEqual([]);
     } finally {
@@ -119,7 +121,7 @@ describe('configurar domicilios (spec 058, E4)', () => {
     const cuerpoPrevia = { movimientos: cuerpoMover.movimientos };
     const rutas: [string, string, object][] = [
       ['post', 'colonias', { nombre: 'X' }], ['patch', `colonias/${o}`, { nombre: 'X' }], ['post', `colonias/${o}/baja`, {}], ['post', `calles/${calleUno}/edificios`, { nombre: 'X' }], ['patch', `edificios/${a}`, { nombre: 'X' }], ['post', `edificios/${a}/baja`, {}],
-      ['post', `unidades/${u}/baja`, {}], ['post', 'unidades/baja-vacias', { unidadIds: [u] }], ['post', 'domicilios/mover/vista-previa', cuerpoPrevia], ['post', 'domicilios/mover', cuerpoMover],
+      ['patch', `unidades/${u}`, { interior: '2' }], ['post', `unidades/${u}/baja`, {}], ['post', 'unidades/baja-vacias', { unidadIds: [u] }], ['post', 'domicilios/mover/vista-previa', cuerpoPrevia], ['post', 'domicilios/mover', cuerpoMover],
     ];
     const antes = await foto();
     const pedir = (quien: string, m: string, ruta: string, d: object) => (m === 'post' ? e.api(quien).post(`${V}/${ruta}`, d) : e.api(quien).patch(`${V}/${ruta}`, d));
@@ -235,7 +237,7 @@ describe('configurar domicilios (spec 058, E4)', () => {
       const enBaja = await cobrar('en-baja');
       expect([enBaja.status, enBaja.body.codigo]).toEqual([404, 'NO_ENCONTRADO']);
       expect((await e.api('super.norte').patch(`${V}/titulares/${e.ids.titulares.maria}`, { unidadId: u })).status).toBe(404);
-      expect((await e.api('super.norte').patch(`${V}/unidades/${u}`, { interior: '2' })).status).toBe(404);
+      expect((await admin().patch(`${V}/unidades/${u}`, { interior: '2' })).status).toBe(404);
       expect((await filas('SELECT unidad_id FROM titulares WHERE id = $1', [e.ids.titulares.maria]))[0].unidad_id).toBe(casaMaria);
       // Lo mismo, con la casa otra vez activa, entra: el 404 era por la casa.
       await ok(caja().post(`${V}/unidades`, { calleId: calleUno, edificioId: a, interior: '1' }));
@@ -390,6 +392,36 @@ describe('configurar domicilios (spec 058, E4)', () => {
       ]) expect([d, (await admin().post(`${V}/domicilios/mover/vista-previa`, d)).status]).toEqual([d, 400]);
       expect((await admin().post(`${V}/domicilios/mover`, { movimientos: [mov(r('edificio', b), r('calle', x))] })).status).toBe(400); // sin huella
       expect((await admin().post(`${V}/domicilios/mover/vista-previa`, { movimientos: [mov(r('calle', c), r('calle', x))] })).status).toBe(404); // origen en baja
+    });
+
+    it('dar de baja lo mismo que se mueve hacia arriba dejaría a su gente en algo que ya no existe: 400 y nada cambia', async () => {
+      const [o, p] = [await colonia('Las Lomas'), await colonia('Los Pinos')];
+      const [c, c2] = [await calle('Calle Dos', 'DOS', o), await calle('Calle Tres', 'TRE')];
+      const a = await edificio(c, 'Torre A');
+      await vecino(await casa(c, a, '1'));
+      const antes = await foto();
+      for (const d of [{ movimientos: [mov(r('edificio', a), r('calle', c2))], darDeBaja: r('edificio', a) }, { movimientos: [mov(r('calle', c), r('colonia', p))], darDeBaja: r('calle', c) }]) {
+        const { huella } = await previa({ movimientos: d.movimientos });
+        for (const x of [await admin().post(`${V}/domicilios/mover/vista-previa`, d), await aplicar(d, huella)]) {
+          expect([d.darDeBaja.nivel, x.status, x.body.codigo, x.body.campos]).toEqual([d.darDeBaja.nivel, 400, 'VALIDACION', [{ campo: 'darDeBaja.id', codigo: 'invalido', mensaje: 'No se puede dar de baja lo mismo que se mueve.' }]]);
+        }
+      }
+      expect(await foto()).toEqual(antes);
+    });
+
+    it('juntar no cambia la fecha de las casas en baja: al agregar una que estaba en baja en los dos lados, regresa la última que se dio de baja', async () => {
+      const [a, b] = [await edificio(calleUno, 'Torre X'), await edificio(calleUno, 'Torre Y')];
+      const [vieja, ultima] = [await casa(calleUno, a, '1'), await casa(calleUno, b, '1')];
+      await ok(admin().post(`${V}/unidades/baja-vacias`, { unidadIds: [vieja, ultima] }));
+      await db.query("UPDATE unidades SET actualizado_en = '2026-01-01', pagado_hasta = '2025-01-01' WHERE id = $1", [vieja]);
+      await db.query("UPDATE unidades SET actualizado_en = '2026-02-01', pagado_hasta = '2026-01-01' WHERE id = $1", [ultima]);
+      const viva = await casa(calleUno, a, '2');
+      const [{ en }] = await filas('SELECT actualizado_en::text AS en FROM unidades WHERE id = $1', [viva]);
+      await mover({ movimientos: [mov(r('edificio', a), r('edificio', b))] });
+      const fechas = await filas('SELECT id, clave, actualizado_en::text AS en FROM unidades WHERE id = ANY ($1::uuid[]) ORDER BY actualizado_en', [[vieja, ultima, viva]]);
+      expect(fechas.map((x) => [x.id, x.clave, x.en.slice(0, 7)])).toEqual([[vieja, 'UNO-Y-1', '2026-01'], [ultima, 'UNO-Y-1', '2026-02'], [viva, 'UNO-Y-2', expect.any(String)]]);
+      expect(fechas[2].en).not.toBe(en);
+      expect((await ok(admin().post(`${V}/unidades`, { calleId: calleUno, edificioId: b, interior: '1' }))).id).toBe(ultima);
     });
 
     it('dos edificios intercambian claves en el mismo envío', async () => {
