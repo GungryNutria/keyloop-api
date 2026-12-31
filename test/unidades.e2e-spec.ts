@@ -74,16 +74,17 @@ describe('calles y unidades (AC-102, AC-103, REQ-111 a REQ-113)', () => {
     expect(r.body.unidad).toEqual({ id: nueva.id, clave: 'UNO-C-301' });
     const unidad = await e.api('caja.norte').get(`${V}/unidades/${nueva.id}`);
     expect(unidad.body.titulares.map((t: { nombre: string; tags: { numero: string }[] }) => [t.nombre, t.tags.map((x) => x.numero)])).toEqual([['Ana Prueba', ['10000003']]]);
-    // editar la clave de una unidad: S A, sin repetir otra
-    expect((await e.api('caja.norte').patch(`${V}/unidades/${nueva.id}`, { interior: '302' })).status).toBe(403);
-    expect((await e.api('super.norte').patch(`${V}/unidades/${nueva.id}`, { interior: '302' })).body.clave).toBe('UNO-C-302');
+    // editar la clave de una unidad: solo A (spec 058, E4), sin repetir otra
+    for (const u of ['caja.norte', 'super.norte']) expect([u, (await e.api(u).patch(`${V}/unidades/${nueva.id}`, { interior: '302' })).status]).toEqual([u, 403]);
+    await e.api('admin.demo').put(`${V}/sesion/privada`, { privadaId: e.ids.privadas.norte }); // estaba en Demo Sur
+    expect((await e.api('admin.demo').patch(`${V}/unidades/${nueva.id}`, { interior: '302' })).body.clave).toBe('UNO-C-302');
     // Q-43: el edificio no puede quedar vacío al editar, igual que en el alta; sin mandarlo, no se toca
     for (const edificio of ['', '   ']) {
-      const vacio = await e.api('super.norte').patch(`${V}/unidades/${nueva.id}`, { edificio });
+      const vacio = await e.api('admin.demo').patch(`${V}/unidades/${nueva.id}`, { edificio });
       expect([vacio.status, vacio.body.campos?.[0]?.campo]).toEqual([400, 'edificio']);
     }
     expect((await e.api('super.norte').get(`${V}/unidades/${nueva.id}`)).body.clave).toBe('UNO-C-302');
-    const choca = await e.api('super.norte').patch(`${V}/unidades/${nueva.id}`, { edificio: 'Torre B', interior: '204' });
+    const choca = await e.api('admin.demo').patch(`${V}/unidades/${nueva.id}`, { edificio: 'Torre B', interior: '204' });
     expect([choca.status, choca.body.codigo]).toEqual([409, 'UNIDAD_DUPLICADA']);
   });
 

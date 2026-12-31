@@ -346,7 +346,8 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
   /** No regresan, como dice la guía. */
   const TEMPORALES = ['enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera'];
 
-  it('devuelve la privada como estaba, respeta lo que cambió en el catálogo y dice qué casas en baja tienen residentes', async () => {
+  it.each(['la casa', 'la calle con todo adentro'])('se dio de baja %s: devuelve la privada como estaba, respeta el catálogo y dice qué casas en baja tienen residentes', async (que) => {
+    const conCalle = que !== 'la casa';
     const ids = idsF1();
     const base = await baseAislada();
     const respaldo = `${new URL(base.urlAdmin).pathname.slice(1)}_r`;
@@ -381,9 +382,10 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       app = await appHttp(base.urlApp);
       const { api } = await entrar(app, 'admin.demo');
       await api.put(`${V}/sesion/privada`, { privadaId: norte });
-      const baja = await api.post(`${V}/unidades/${casa}/baja`);
       const nombre = await api.patch(`${V}/edificios/${edificio}`, { nombre: 'Torre Nueva' });
-      const nueva = await api.post(`${V}/unidades`, { calleId: calle, edificioId: edificio, interior: '10' });
+      const baja = conCalle ? await api.post(`${V}/calles/${calle}/baja`, { incluirVacios: true }) : await api.post(`${V}/unidades/${casa}/baja`);
+      const otraCalle = (await api.post(`${V}/calles`, { nombre: 'Calle Agregada', claveCorta: 'AGR' })).body.id;
+      const nueva = await api.post(`${V}/unidades`, { calleId: otraCalle, edificio: 'Torre Q', interior: '10' });
       expect([baja.status, nombre.status, nueva.status]).toEqual([200, 200, 201]);
 
       const bloque = /\*\*A\. Solo la privada\*\*[\s\S]*?```bash\n([\s\S]*?)```/.exec(GUIA)?.[1] ?? '';
@@ -399,7 +401,7 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       const r = restaurar();
       expect([r.status, r.stderr]).toEqual([0, '']);
       expect(r.stdout).toContain('RESTAURADA');
-      expect(r.stdout).toMatch(new RegExp(`${casa}\\s*\\|\\s*VIE-NUEVA-9\\s*\\|\\s*1\\s`));
+      expect(r.stdout).toMatch(new RegExp(`${casa}\\s*\\|\\s*VIE-NUEVA-9\\s*\\|\\s*1\\s*\\|\\s*Calle Vieja\\s*\\|\\s*VIE\\s*\\|\\s*${conCalle ? 'baja' : 'activa'}\\s`));
       const { casas, ...tablas } = await foto();
       const { casas: casasAntes, ...tablasAntes } = antes;
       expect(tablas).toEqual(tablasAntes);
@@ -409,7 +411,13 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       await db.query('ROLLBACK');
 
       // Lo que indica la guía: agregarla otra vez la reactiva, con su id, lo pagado y la suspensión.
-      const otra = await api.post(`${V}/unidades`, { calleId: calle, edificioId: edificio, interior: '9' });
+      let destino = { calleId: calle as string, edificio: 'Torre Nueva' };
+      if (conCalle) {
+        const creada = await api.post(`${V}/calles`, { nombre: 'Calle Vieja', claveCorta: 'VIE' });
+        expect([creada.status, creada.body.claveCorta]).toEqual([201, 'VIE']);
+        destino = { ...destino, calleId: creada.body.id };
+      }
+      const otra = await api.post(`${V}/unidades`, { ...destino, interior: '9' });
       expect([otra.status, otra.body.id]).toEqual([201, casa]);
       expect((await db.query('SELECT estado, pagado_hasta::text AS p, suspendida_desde::text AS s, reanudada_periodo::text AS r FROM unidades WHERE id = $1', [casa])).rows).toEqual([{ estado: 'activa', p: '2026-03-01', s: '2026-05-01', r: '2026-02-01' }]);
 

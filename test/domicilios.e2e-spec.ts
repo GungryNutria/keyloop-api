@@ -151,7 +151,8 @@ describe('domicilios (spec 058, E1)', () => {
   it('PATCH /unidades: elige otro edificio de la lista, y al cambiar solo de calle conserva el nombre del edificio', async () => {
     const id = (await agregar({ calleId: calleUno, edificio: 'Torre P', interior: '1' })).body.id;
     const { edificios } = (await caja().get(`${V}/calles/${calleUno}/edificios`)).body as { edificios: { id: string; nombre: string }[] };
-    const editar = (d: object) => e.api('super.norte').patch(`${V}/unidades/${id}`, d);
+    const editar = (d: object) => admin().patch(`${V}/unidades/${id}`, d);
+    for (const u of ['caja.norte', 'super.norte']) expect([u, (await e.api(u).patch(`${V}/unidades/${id}`, { interior: '2' })).status]).toEqual([u, 403]);
     expect((await editar({ edificioId: edificios.find((x) => x.nombre === 'Torre S')?.id })).body).toEqual({ id, clave: 'UNO-S-1' });
     const otra = (await admin().post(`${V}/calles`, { nombre: 'Calle Destino', claveCorta: 'DES' })).body.id;
     expect((await editar({ calleId: otra })).body.clave).toBe('DES-S-1');

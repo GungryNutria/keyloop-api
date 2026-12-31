@@ -283,8 +283,9 @@ export class UnidadesController {
     return this.unidades.reanudarDirecto(id, d);
   }
 
+  /** Solo el administrador: la caja agrega, el administrador edita (spec 058, E4). */
   @Patch(':id')
-  @Permiso('titular.editar')
+  @Permiso('config.administrar')
   @ApiOkResponse({ type: UnidadCreadaDto })
   editar(@Param('id', ParseUUIDPipe) id: string, @Body() d: EditarUnidadDto): Promise<UnidadCreadaDto> {
     return this.unidades.editar(id, d);

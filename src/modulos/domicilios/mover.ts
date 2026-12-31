@@ -175,6 +175,8 @@ export function simular(catalogo: Catalogo, pedido: PedidoMover, juntarTodo = fa
   if (pedido.darDeBaja) {
     existe(pedido.darDeBaja);
     if (pedido.movimientos.some((m) => m.destino.id === pedido.darDeBaja?.id)) throw new MovimientoInvalido('darDeBaja.id', 'No se puede dar de baja el destino.');
+    // Lo que se mueve hacia arriba conserva a su gente adentro: darlo de baja la dejaría en un domicilio que ya no existe.
+    if (pedido.movimientos.some((m) => m.origen.id === pedido.darDeBaja?.id && m.destino.nivel !== m.origen.nivel)) throw new MovimientoInvalido('darDeBaja.id', 'No se puede dar de baja lo mismo que se mueve.');
   }
 
   const movimientos = pedido.movimientos.map(({ origen, destino }, i): MovimientoVisto => {

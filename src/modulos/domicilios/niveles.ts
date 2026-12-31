@@ -89,7 +89,7 @@ export async function marcarBaja(m: EntityManager, bitacora: BitacoraService, co
 
 /**
  * Guarda la clave y la búsqueda nuevas de varias casas ya bloqueadas. El único de claves se revisa fila por fila: si una toma la clave que otra del mismo
- * grupo está dejando, primero se sueltan todas.
+ * grupo está dejando, primero se sueltan todas. Una casa en baja conserva su fecha: si hay dos iguales, se reactiva la que se dio de baja al último.
  */
 export async function reescribirCasas(m: EntityManager, casas: readonly { id: string; edificio: string | null; antes: string; clave: string; busqueda: string }[], usuarioId: string): Promise<void> {
   if (!casas.length) return;
@@ -97,7 +97,8 @@ export async function reescribirCasas(m: EntityManager, casas: readonly { id: st
   const dejan = new Set(cambian.map((c) => c.antes));
   if (cambian.some((c) => dejan.has(c.clave))) await m.query("UPDATE unidades SET clave = '~' || id WHERE id = ANY ($1::uuid[])", [cambian.map((c) => c.id)]);
   await m.query(
-    `UPDATE unidades u SET clave = n.clave, busqueda = n.busqueda, edificio = n.edificio, actualizado_en = now(), actualizado_por = $5
+    `UPDATE unidades u SET clave = n.clave, busqueda = n.busqueda, edificio = n.edificio,
+       actualizado_en = CASE u.estado WHEN 'activa' THEN now() ELSE u.actualizado_en END, actualizado_por = CASE u.estado WHEN 'activa' THEN $5::uuid ELSE u.actualizado_por END
      FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[]) AS n (id, clave, busqueda, edificio) WHERE u.id = n.id`,
     [casas.map((c) => c.id), casas.map((c) => c.clave), casas.map((c) => c.busqueda), casas.map((c) => c.edificio), usuarioId],
   );

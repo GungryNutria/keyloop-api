@@ -163,6 +163,8 @@ Va en una transacción: con cualquier error no cambia nada.
   como están, y cada titular vuelve a su misma casa, con el domicilio que tenga hoy.
 - **Si una casa se dio de baja después del respaldo**, sus residentes regresan a ella y sigue en baja. El bloque las lista al final en `casa_en_baja_con_residentes`;
   con `(0 rows)` no hay nada que hacer. Agrega cada una otra vez desde el panel con la misma calle, edificio y casa: es la misma, con su mismo id, lo pagado y la suspensión.
+  **Si `calle_estado` dice `baja`, primero crea la calle** en Configuración con el mismo nombre, su misma colonia y **exactamente la `clave_corta` de la lista**. Si la caja la
+  crea al agregar la casa, recibe otra clave corta: sale una casa nueva, sin lo pagado ni la suspensión, y sus residentes se quedan en la otra. Si ya hay una calle activa con ese nombre y otra clave corta, no agregues la casa: pide ayuda.
 - **Si una casa del respaldo ya no existe** se detiene con `casas del respaldo que ya no existen` y sus id, sin restaurar nada. El sistema nunca borra casas (solo las
   da de baja, y esas sí existen): alguien la borró a mano. Averigua qué pasó antes de seguir; la opción B sí la recupera.
 - **No regresan** los enlaces de firma y de pre-registro ni las altas en espera, que son temporales: se vuelven a generar en la caja. La bitácora tampoco se revierte.
@@ -209,8 +211,9 @@ SQL
 } > /tmp/restaurar-privada.sql
 psql -X -q -v ON_ERROR_STOP=1 -d "$BD" -f /tmp/restaurar-privada.sql
 echo RESTAURADA
-psql -X -v ON_ERROR_STOP=1 -d "$BD" -c "SELECT u.id, u.clave AS casa_en_baja_con_residentes, count(*) AS residentes FROM public.titulares t JOIN public.unidades u ON u.id = t.unidad_id
-  WHERE t.privada_id = '$PRIVADA' AND t.estado = 'activo' AND u.estado = 'baja' GROUP BY u.id, u.clave ORDER BY u.clave"
+psql -X -v ON_ERROR_STOP=1 -d "$BD" -c "SELECT u.id, u.clave AS casa_en_baja_con_residentes, count(*) AS residentes, c.nombre AS calle, c.clave_corta, c.estado AS calle_estado, o.nombre AS colonia
+  FROM public.titulares t JOIN public.unidades u ON u.id = t.unidad_id JOIN public.calles c ON c.id = u.calle_id LEFT JOIN public.colonias o ON o.id = c.colonia_id
+  WHERE t.privada_id = '$PRIVADA' AND t.estado = 'activo' AND u.estado = 'baja' GROUP BY u.id, u.clave, c.id, o.id ORDER BY u.clave"
 FIN
 ```
 
