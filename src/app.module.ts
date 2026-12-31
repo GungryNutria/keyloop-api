@@ -13,6 +13,7 @@ import { SolicitudesModule } from './modulos/solicitudes/solicitudes.controller'
 import { CargaPanelModule } from './modulos/carga-panel/carga-panel.controller';
 import { ImportacionModule } from './modulos/importacion/importacion.controller';
 import { CatalogosModule } from './modulos/catalogos/catalogos.controller';
+import { CalendarioModule } from './modulos/calendario/calendario.controller';
 import { ConfiguracionModule } from './modulos/configuracion/configuracion.controller';
 import { BitacoraModule } from './modulos/bitacora/bitacora.module';
 import { ResidenteModule } from './modulos/residente/residente.module';
@@ -37,7 +38,7 @@ import { PromosModule } from './modulos/promos/promos.controller';
 import { AvisosEquipoModule } from './modulos/avisos-equipo/avisos-equipo.controller';
 
 @Module({
-  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule, PagosEnLineaModule, PromosModule, InventarioModule, FacturasModule, DocumentosModule, AltasEnEsperaModule, FirmasModule, PreRegistrosModule, AvisosEquipoModule, FraseModule],
+  imports: [DbModule, SaludModule, AuthModule, BitacoraModule, UsuariosModule, PrivadasModule, CatalogosModule, ConfiguracionModule, CalendarioModule, CallesModule, UnidadesModule, TitularesModule, CobroModule, BusquedaModule, SolicitudesModule, CargaPanelModule, ImportacionModule, ResidenteModule, ResidentePagosModule, GastosModule, CierresModule, ReportesModule, ProyeccionesModule, RecordatoriosModule, PagosEnLineaModule, PromosModule, InventarioModule, FacturasModule, DocumentosModule, AltasEnEsperaModule, FirmasModule, PreRegistrosModule, AvisosEquipoModule, FraseModule],
   providers: [
     // El orden importa: origen (CSRF), sesión y permiso del panel (las rutas @Residente(), @Pasarela() y @Frase() se los saltan), guard de residente,
     // guard de la pasarela (Basic del webhook) y el de la frase del día (su llave); después la transacción con el contexto de RLS.

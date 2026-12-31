@@ -14,6 +14,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CargaPanel, CargaPanelTag, PanelPersona, Privada, Tag, Titular, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { calendarioDe } from '../calendario/calendario';
 import { CambioCargaDto, CargaDto, CargaGeneradaDto, ResumenCargaDto, TotalOrganizacionDto } from './carga-panel.dto';
 import { escribirCarga, EXTENSION_CARGA, TIPO_ARCHIVO_CARGA } from './escritor-xlsx';
 import { instanteDeLaBase, modalidadBloqueada } from '../unidades/casa';
@@ -40,8 +41,9 @@ export class CargaPanelService {
   private async calcular() {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    const calendario = await calendarioDe(this.m, p.id);
     // Spec 028: con el switch de padres encendido, los padres vigentes salen; la regla de cobranza no cambia.
-    const tags = (await tagsVigentes(this.m, p, hoy)).filter((x) => !fueraPorAccesoPadres(p.padresSuspendidos, x));
+    const tags = (await tagsVigentes(this.m, p, hoy, calendario)).filter((x) => !fueraPorAccesoPadres(p.padresSuspendidos, x));
     const personas = await this.m.find(PanelPersona, { where: { privadaId: this.privadaId } });
     const guardadas = p.categoriasCarga as Partial<CategoriasCarga>;
     const categorias: CategoriasCarga = {
@@ -87,7 +89,7 @@ export class CargaPanelService {
     const reemplazos = salenIds.length ? await this.m.find(Tag, { where: { reponeATagId: In(salenIds) }, select: { id: true, numero: true, reponeATagId: true } }) : [];
     const entran: CambioCargaDto[] = datosNuevos.map((t) => ({ tagId: t.id, numero: t.numero, titular: nombre(t.titularId), motivo: motivoEntrada(t.creadoEn, porId.get(t.titularId) as Titular, anterior, puestosAntes.get(t.titularId)), suspension: null, reemplazadoPor: null }));
     const salen: CambioCargaDto[] = datosSalen.map((t) => {
-      const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+      const entrada = { pagadoHasta: t.pagadoHasta, sinCobro: t.sinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario };
       const estado = estadoConReanudacion(estadoCobranza(entrada), reanudadoVigente(t.reanudadoPeriodo, t.pagadoHasta, hoy, p.diaInicioPeriodo));
       const reemplazo = t.estadoAdmin === 'cancelado' && t.motivoEstado === 'reposición' ? reemplazos.find((x) => x.reponeATagId === t.id) : undefined;
       const motivo = reemplazo ? 'REPOSICION' : t.estadoAdmin === 'cancelado' ? 'CANCELADO' : t.estadoAdmin === 'pendiente_activar' ? 'PENDIENTE_ACTIVAR'

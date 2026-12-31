@@ -7,6 +7,7 @@ import type { ContextoSistema } from '../../db/contexto';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Tag, Titular, Unidad } from '../../db/entidades';
 import { TareaDb, type PrivadaTarea } from '../../db/tarea';
+import { calendarioDe } from '../calendario/calendario';
 import type { MetodoDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
 import { ENVIADOR_AVISO, type EnviadorAviso, type PlantillaAviso } from './enviador-aviso';
@@ -138,7 +139,7 @@ export class RecordatoriosJob {
       modalidad === 'por_unidad' ? m.find(Unidad, { where: { estado: 'activa' } }) : Promise.resolve([] as Unidad[]),
     ]);
     const sel = seleccionar(titulares, tags, new Map(consentimientos.map((c) => [c.titular_id, { acepta: c.acepta, celular: c.celular }])), {
-      hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar,
+      hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario: await calendarioDe(m, p.id),
       avisoVenceDias: p.avisoVenceDias, avisoPlazoActivo: p.avisoPlazoActivo, avisoPlazoDias: p.avisoPlazoDias, modalidad,
     }, casas);
     const avisos: Aviso[] = [];

@@ -2,6 +2,7 @@ import type { EntityManager } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
 import { fueraPorAccesoPadres } from '../../core/acceso-padres';
+import type { Calendario } from '../../core/calendario';
 import { adeudoPrevio } from '../../core/conversion';
 import { entraEnCarga, estadoCobranza, suspension } from '../../core/estado-cobranza';
 import { diferenciaMeses, normalizarMes, periodoDe } from '../../core/meses';
@@ -10,6 +11,7 @@ import { estadoConReanudacion, reanudadoVigente, suspendidoVigente, suspensionCo
 import type { EstadoAdmin, EstadoCobranza, Suspension } from '../../core/tipos';
 import { Privada, Tag, Ticket, Titular, Vehiculo } from '../../db/entidades';
 import { In } from 'typeorm';
+import { calendarioDe } from '../calendario/calendario';
 import type { TagVistaDto } from './titulares.dto';
 
 export interface ContextoEstado {
@@ -20,6 +22,8 @@ export interface ContextoEstado {
   diaInicio: number;
   /** `privadas.dias_para_pagar` (spec 017). */
   diasParaPagar: number;
+  /** El calendario de cobro activo (SCRUM-92); nulo: corte fijo. */
+  calendario: Calendario | null;
   /** `privadas.padres_suspendidos` (spec 028). */
   padresSuspendidos: boolean;
 }
@@ -27,7 +31,8 @@ export interface ContextoEstado {
 /** Hoy y las reglas de vigencia de la privada activa (con su día de inicio del periodo, spec 007, y sus días para pagar, spec 017). */
 export async function contextoEstado(m: EntityManager, privadaId: string, config: Config): Promise<ContextoEstado> {
   const p = await m.findOneByOrFail(Privada, { id: privadaId });
-  return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, padresSuspendidos: p.padresSuspendidos };
+  const calendario = await calendarioDe(m, privadaId);
+  return { hoy: hoyEnZona(p.zonaHoraria, config.keyloopHoy), mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario, padresSuspendidos: p.padresSuspendidos };
 }
 
 /**
@@ -70,7 +75,7 @@ export async function altasAnuladas(m: EntityManager, tags: readonly Tag[]): Pro
 export function estadoConReanudado(
   x: { pagadoHasta: string | null; sinCobro: boolean; reanudado: string | null }, c: ContextoEstado,
 ): { estado: EstadoCobranza; suspension: Suspension | null } {
-  const entrada = { pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar };
+  const entrada = { pagadoHasta: x.pagadoHasta, sinCobro: x.sinCobro, hoy: c.hoy, mesesGracia: c.mesesGracia, diasAviso: c.diasAviso, diaInicio: c.diaInicio, diasParaPagar: c.diasParaPagar, calendario: c.calendario };
   const reanudado = reanudadoVigente(x.reanudado, x.pagadoHasta, c.hoy, c.diaInicio);
   return { estado: estadoConReanudacion(estadoCobranza(entrada), reanudado), suspension: suspensionConReanudacion(suspension(entrada), reanudado) };
 }

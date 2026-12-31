@@ -6,6 +6,9 @@ import type { PdfService } from '../cobro/pdf/pdf.service';
 import type { PagosDb } from '../../db/pagos';
 import { ResidentePagosService } from './residente-pagos.service';
 
+/** SCRUM-92: sin calendario de cobro (el corte fijo). */
+jest.mock('../calendario/calendario', () => ({ calendarioDe: async () => null }));
+
 // Sin el cobro ni pdfkit (ESM) reales: solo importa lo que el servicio les pide.
 jest.mock('../cobro/cobro.service', () => ({ CobroService: class {} }));
 jest.mock('../cobro/pdf/pdf.service', () => ({ PdfService: class {} }));

@@ -14,7 +14,7 @@ for (let d = 1; d <= 28; d += 1) for (let n = 0; d + n <= DIA_MAXIMO_CORTE; n +=
 const PAGADOS = ['2026-11', '2026-12', '2027-01', '2028-01'];
 
 const entrada = (pagadoHasta: string | null, hoy: string, mesesGracia: number, diaInicio: number, diasParaPagar: number, sinCobro = false) =>
-  ({ pagadoHasta, sinCobro, hoy, mesesGracia, diasAviso: 7, diaInicio, diasParaPagar });
+  ({ pagadoHasta, sinCobro, hoy, mesesGracia, diasAviso: 7, diaInicio, diasParaPagar, calendario: null });
 const etiqueta = (pagadoHasta: string | null, hoy: string, mesesGracia: number, diaInicio: number, diasParaPagar: number): Suspension | null =>
   suspension(entrada(pagadoHasta, hoy, mesesGracia, diaInicio, diasParaPagar));
 
@@ -49,8 +49,8 @@ describe('spec 017, D-3: suspension (SUSPENDIDO / MOROSO)', () => {
     for (const [d, n] of PARES) {
       for (const p of PAGADOS) {
         for (const g of [0, 1, 2]) {
-          const suspende = suspendeEl(p, g, d, n);
-          const moroso = suspendeEl(p, g + 1, d, n);
+          const suspende = suspendeEl(p, g, d, n, null);
+          const moroso = suspendeEl(p, g + 1, d, n, null);
           const caso = `${d}/${n} ${p} g${g}`;
           if (etiqueta(p, sumarDias(suspende, -1), g, d, n) !== null) fallas.push(`${caso}: antes de ${suspende}`);
           for (const k of [0, 1, 15]) if (etiqueta(p, sumarDias(suspende, k), g, d, n) !== 'SUSPENDIDO') fallas.push(`${caso}: ${suspende} +${k}`);
@@ -73,7 +73,7 @@ describe('spec 017, D-3: suspension (SUSPENDIDO / MOROSO)', () => {
             const e = entrada(p, hoy, g, d, n);
             const est = estadoCobranza(e);
             const s = suspension(e);
-            const esperado = est !== 'SUSPENDER' ? null : atrasoAlCorte({ hoy, diaInicio: d, diasParaPagar: n, pagadoHasta: p as string }) - g >= 2 ? 'MOROSO' : 'SUSPENDIDO';
+            const esperado = est !== 'SUSPENDER' ? null : atrasoAlCorte({ hoy, diaInicio: d, diasParaPagar: n, calendario: null, pagadoHasta: p as string }) - g >= 2 ? 'MOROSO' : 'SUSPENDIDO';
             if (s !== esperado) fallas.push(`${d}/${n} ${p} g${g} ${hoy}: ${est} ${s}`);
             if (s === 'MOROSO') morosos++;
           }

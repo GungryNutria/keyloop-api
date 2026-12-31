@@ -235,10 +235,10 @@ export function medioDelPagar(medio: MedioPago): void {
  * enciende el pago en línea en modo sandbox con ese falso en lugar de Openpay; sin ella, el modo queda apagado. `medio` (spec 025): el del
  * Pagar con la pasarela (por omisión `tarjeta`, el de las pruebas de la F2). `poolMax`: el tamaño del pool de la app (AC-27).
  */
-export async function appResidente(urlApp: string, opciones: { habilitado?: boolean; pasarela?: PasarelaPagos; poolMax?: number; medio?: MedioPago; codigoModo?: 'ninguno' } = {}) {
+export async function appResidente(urlApp: string, opciones: { habilitado?: boolean; pasarela?: PasarelaPagos; poolMax?: number; medio?: MedioPago; codigoModo?: 'ninguno'; hoy?: string } = {}) {
   if (opciones.pasarela) medioDelPagar(opciones.medio ?? 'tarjeta');
   Object.assign(process.env, {
-    APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: '2026-12-05',
+    APP_ENV: 'test', DATABASE_URL: urlApp, DATABASE_URL_MIGRACIONES: urlApp, APP_ORIGEN: ORIGEN, KEYLOOP_HOY: opciones.hoy ?? '2026-12-05',
     RESIDENTES_HABILITADO: opciones.habilitado === false ? 'false' : 'true', CONFIAR_PROXIES: '1',
   });
   // Spec 031: `CODIGO_MODO` solo se fija si la prueba lo pide (`ninguno`); si no, queda sin definir (el modo por omisión de las pruebas).
@@ -317,7 +317,7 @@ export const TERMINOS_VIGENTE = { version: TERMINOS_VIGENTES.version, sha256: TE
 export const CUERPO_PAGAR = { terminos: { version: TERMINOS_VIGENTES.version } };
 
 /** Base aislada con F1 + F1-R, app de residentes encendida y una conexión de superusuario para preparar o envejecer datos. */
-export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos; medio?: MedioPago; codigoModo?: 'ninguno'; poolMax?: number } = {}) {
+export async function escenarioResidente(opciones: { pasarela?: PasarelaPagos; medio?: MedioPago; codigoModo?: 'ninguno'; poolMax?: number; hoy?: string } = {}) {
   const base = await baseAislada();
   const ds = crearDs(base.urlApp, 2);
   await ds.initialize();

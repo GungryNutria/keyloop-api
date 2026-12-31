@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { type Calendario, diasAlCorte } from '../src/core/calendario';
 import { estadoCobranza } from '../src/core/estado-cobranza';
 import { dsApp } from './arnes';
 
@@ -21,7 +22,7 @@ describe('función SQL estado_cobranza equivale al núcleo', () => {
 
   type Fila = { pagado: string | null; sin: boolean; hoy: string; gracia: number; aviso: number };
   const core = (f: Fila, diaInicio: number, diasParaPagar = 0) =>
-    estadoCobranza({ pagadoHasta: f.pagado, sinCobro: f.sin, hoy: f.hoy, mesesGracia: f.gracia, diasAviso: f.aviso, diaInicio, diasParaPagar });
+    estadoCobranza({ pagadoHasta: f.pagado, sinCobro: f.sin, hoy: f.hoy, mesesGracia: f.gracia, diasAviso: f.aviso, diaInicio, diasParaPagar, calendario: null });
 
   it('AC-1 (spec 007, D-7): la sobrecarga de 6 con día 1 = la de 5 evaluada en hoy − 1, y el núcleo con día 1 coincide', async () => {
     const filas: (Fila & { sql5: string; sql5ayer: string; sql6: string })[] = await ds.query(`
@@ -73,9 +74,29 @@ describe('función SQL estado_cobranza equivale al núcleo', () => {
     ];
     for (const [p, hoy, esperado] of casos) expect([p, hoy, await e(p, hoy)]).toEqual([p, hoy, esperado]);
     for (const [p, hoy] of casos) {
-      const core17 = estadoCobranza({ pagadoHasta: p, sinCobro: false, hoy, mesesGracia: 0, diasAviso: 7, diaInicio: 15, diasParaPagar: 10 });
+      const core17 = estadoCobranza({ pagadoHasta: p, sinCobro: false, hoy, mesesGracia: 0, diasAviso: 7, diaInicio: 15, diasParaPagar: 10, calendario: null });
       expect([p, hoy, core17]).toEqual([p, hoy, await e(p, hoy)]);
     }
+  });
+
+  it('SCRUM-92: con el calendario, la sobrecarga de 7 con `diasAlCorte` = el núcleo, todos los días de 2027 a marzo de 2028; aguanta N hasta 54', async () => {
+    const racha = (dia: string, n: number) => Array.from({ length: n }, (_, i) => new Date(Date.parse(dia) + i * 86_400_000).toISOString().slice(0, 10));
+    const cals: Calendario[] = [[], ['2027-01-26', '2027-01-27', '2027-03-29', '2027-05-26'], [...racha('2027-02-01', 28), ...racha('2027-12-20', 27)]].map((x) => ({ aplicaDesde: '2027-01', inhabiles: new Set(x) }));
+    const dias: string[] = (await ds.query("SELECT to_char(h, 'YYYY-MM-DD') AS h FROM generate_series(date '2027-01-01', date '2028-03-31', interval '1 day') h")).map((x: { h: string }) => x.h);
+    const casos = cals.flatMap((calendario) => [[15, 10], [1, 0], [1, 27], [18, 10], [28, 0]].flatMap(([d, n]) => dias.map((hoy) => ({ hoy, d, n, k: diasAlCorte(hoy, d, n, calendario), calendario }))));
+    expect(Math.max(...casos.map((c) => c.k))).toBeGreaterThan(27); // fuera de lo que admite la columna
+    const filas: { i: number; pagado: string; g: number; e: string }[] = await ds.query(
+      `SELECT x.i::int AS i, to_char(p, 'YYYY-MM-DD') AS pagado, g, estado_cobranza(p::date, false, x.h, g, 7, x.d, x.k) AS e
+       FROM unnest($1::date[], $2::int[], $3::int[]) WITH ORDINALITY AS x(h, d, k, i), (VALUES (0), (1)) gs(g),
+            generate_series(date_trunc('month', x.h) - interval '4 months', date_trunc('month', x.h), interval '1 month') p`,
+      [casos.map((c) => c.hoy), casos.map((c) => c.d), casos.map((c) => c.k)],
+    );
+    expect(filas.length).toBe(casos.length * 10);
+    const fallas = filas.filter((f) => {
+      const c = casos[f.i - 1];
+      return f.e !== estadoCobranza({ pagadoHasta: f.pagado, sinCobro: false, hoy: c.hoy, mesesGracia: f.g, diasAviso: 7, diaInicio: c.d, diasParaPagar: c.n, calendario: c.calendario });
+    });
+    expect(fallas).toEqual([]);
   });
 
   it('los casos de AC-47 en SQL', async () => {

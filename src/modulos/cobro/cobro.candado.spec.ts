@@ -19,7 +19,7 @@ import type { AnulacionTickets } from './anulacion';
  */
 const SESION = { usuarioId: 'u-1', empresaId: 'emp-1', privadaActivaId: 'priv-1', rol: 'cajero', privadas: ['priv-1'] } as unknown as SesionActual;
 // Como F1: hoy 2026-12-05, D = 1, N = 0, gracia 1 (periodo en curso 2026-12; pagado hasta sep ⇒ oct y nov vencidos).
-const CTX = { hoy: '2026-12-05', mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0 } as ContextoCobro;
+const CTX = { hoy: '2026-12-05', mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0, calendario: null } as ContextoCobro;
 
 type Privado = {
   vencibles(titular: Titular, modalidad: string, casa: unknown, ctx: ContextoCobro, deEsteTicket: Set<string>): Promise<CuentaVencible[]>;

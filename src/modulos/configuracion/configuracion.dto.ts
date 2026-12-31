@@ -156,10 +156,17 @@ export class ConfiguracionDto {
   /** Periodo de cobro en curso (AAAA-MM) según `hoy` y `diaInicioPeriodo`; la web lo usa en lugar del mes del navegador (spec 007, R-7). */
   periodoEnCurso!: string;
   /**
-   * Día del corte del periodo en curso (AAAA-MM-DD; spec 017, D-10): el día 1 del periodo en curso + D + N. Desde ese día quien no
+   * Día del corte del periodo en curso (AAAA-MM-DD; spec 017, D-10): el día 1 del periodo en curso + D + N, recorrido si `calendarioActivo`. Desde ese día quien no
    * pagó el periodo ya no entra en la carga al panel; la web avisa que ya se puede descargar la carga del periodo.
    */
   corteDelPeriodo!: string;
+  /**
+   * SCRUM-92: último día para pagar en la oficina antes de `corteDelPeriodo`: con calendario activo, ni domingo ni inhábil; sin él, el día anterior al
+   * corte. Puede ser anterior a hoy.
+   */
+  ultimoDiaPago!: string;
+  /** SCRUM-92: el corte se recorre por fin de semana y días inhábiles (`GET /configuracion/calendario`). */
+  calendarioActivo!: boolean;
   /**
    * Spec 033: la promo del porta TAG gratis aplica hoy en la privada (encendida y con `hoy` dentro de sus fechas). La caja marca desde
    * el inicio el porta TAG de cada TAG nuevo; la vista previa trae el valor al momento (`VistaPreviaDto.portaTagGratis`) y corrige a

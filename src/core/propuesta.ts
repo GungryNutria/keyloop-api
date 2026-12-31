@@ -1,3 +1,4 @@
+import type { Calendario } from './calendario';
 import { estadoCobranza } from './estado-cobranza';
 import { periodoQueVence } from './fechas-cobranza';
 import { diferenciaMeses, Fecha, Mes, normalizarMes, periodoDe, siguienteMes, sumarMeses } from './meses';
@@ -35,6 +36,8 @@ export interface ContextoPropuesta {
   diaInicio: number;
   /** `privadas.dias_para_pagar` (spec 017): el corte a SUSPENDER es el día D + N. */
   diasParaPagar: number;
+  /** El calendario de cobro activo (SCRUM-92); nulo: corte fijo. */
+  calendario: Calendario | null;
 }
 
 /**
@@ -60,6 +63,7 @@ export function proponerCobro(tags: readonly TagParaPropuesta[], ctx: ContextoPr
         diasAviso: ctx.diasAviso,
         diaInicio: ctx.diaInicio,
         diasParaPagar: ctx.diasParaPagar,
+        calendario: ctx.calendario,
       }),
     }))
     .sort((a, b) => a.t.numero.localeCompare(b.t.numero));
@@ -105,8 +109,8 @@ export interface PropuestaCuotaCasa {
  * Cuota de la casa propuesta (spec 008, R-5): del mes siguiente al pagado por la casa hasta el periodo en curso (al menos uno);
  * sin pagos, el periodo en curso. El estado es el de la casa, con la misma regla (y el mismo día de inicio) que un TAG.
  */
-export function proponerCuotaCasa(pagadoHasta: Mes | Fecha | null, ctx: Pick<ContextoPropuesta, 'hoy' | 'mesesGracia' | 'diasAviso' | 'diaInicio' | 'diasParaPagar'>): PropuestaCuotaCasa {
-  const estado = estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar });
+export function proponerCuotaCasa(pagadoHasta: Mes | Fecha | null, ctx: Pick<ContextoPropuesta, 'hoy' | 'mesesGracia' | 'diasAviso' | 'diaInicio' | 'diasParaPagar' | 'calendario'>): PropuestaCuotaCasa {
+  const estado = estadoCobranza({ pagadoHasta, sinCobro: false, hoy: ctx.hoy, mesesGracia: ctx.mesesGracia, diasAviso: ctx.diasAviso, diaInicio: ctx.diaInicio, diasParaPagar: ctx.diasParaPagar, calendario: ctx.calendario });
   const mesHoy = periodoDe(ctx.hoy, ctx.diaInicio);
   if (pagadoHasta === null) return { estado, desde: mesHoy, meses: 1 };
   const desde = siguienteMes(normalizarMes(pagadoHasta));

@@ -7,6 +7,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { CargaPanel, Privada, Usuario } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { calendarioDe } from '../calendario/calendario';
 import { type FilaTag, tagsVigentes } from '../carga-panel/tags-vigentes';
 import { bloquearPrivada, instanteDeLaBase } from '../unidades/casa';
 import type { AccesoPadresDto, AfectaAccesoPadresDto } from './configuracion.dto';
@@ -40,7 +41,8 @@ export class AccesoPadresService {
   }
 
   private async afecta(p: Privada): Promise<AfectaAccesoPadresDto> {
-    const padres = (await tagsVigentes(this.contexto.manager(), p, hoyEnZona(p.zonaHoraria, this.config.keyloopHoy))).filter(esPadreDeFamilia);
+    const m = this.contexto.manager();
+    const padres = (await tagsVigentes(m, p, hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), await calendarioDe(m, p.id))).filter(esPadreDeFamilia);
     const titulares = (xs: FilaTag[]): number => new Set(xs.map((x) => x.titular_id)).size;
     return { titulares: titulares(padres), tags: padres.length, sinPuesto: titulares(padres.filter((x) => x.puesto === null)) };
   }

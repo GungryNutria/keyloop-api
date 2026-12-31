@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { In, Not } from 'typeorm';
 import type { Config } from '../../comun/config';
+import { diasAlCorte } from '../../core/calendario';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Tag, Titular, Unidad } from '../../db/entidades';
@@ -36,14 +37,14 @@ export class ListaTitularesService {
     const tamano = d.tamano ?? 25;
     const ce = await contextoEstado(m, privadaId, this.config);
 
-    const params: unknown[] = [privadaId, ce.hoy];
+    const params: unknown[] = [privadaId, ce.hoy, diasAlCorte(ce.hoy, ce.diaInicio, ce.diasParaPagar, ce.calendario)];
     const param = (valor: unknown) => `$${params.push(valor)}`;
     const texto = coincidencias(d.q ?? '');
     const filtros = [
       ...(d.tipo ? [`t.tipo = ${param(d.tipo)}`] : []),
       ...(texto ? [`(${sqlTitularCoincide(texto, '$1', param)})`] : []),
     ].map((x) => ` AND ${x}`).join('');
-    const tag = sqlEstadoTag('$2::date');
+    const tag = sqlEstadoTag('$2::date', '$3::int');
     const elegidos = d.estado ? `b.${d.estado}` : 'true';
     const orden = `${COLUMNA[d.orden ?? 'nombre']} ${d.direccion === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, b.id`;
 

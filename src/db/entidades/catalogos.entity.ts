@@ -122,6 +122,38 @@ export class CicloEscolar extends Operativa {
   retiradoEn!: Date | null;
 }
 
+/** SCRUM-92: el calendario de cobro de una privada (una fila); sin `aplicaDesde` está capturado pero el corte sigue fijo. */
+@Entity('calendarios_cobro')
+export class CalendarioCobro extends Operativa {
+  /** Día 1 del primer periodo cuyo corte se recorre. */
+  @Column({ type: 'date', nullable: true })
+  aplicaDesde!: string | null;
+
+  /** Sube con cada guardado: detecta a dos personas a la vez. */
+  @Column({ type: 'int', default: 1 })
+  version!: number;
+
+  /** El pie del PDF: una nota por renglón. */
+  @Column({ type: 'text', nullable: true })
+  notas!: string | null;
+}
+
+/** SCRUM-92: un día en que la oficina cierra, además de los domingos (que no se guardan). Quitarlo llena `retiradoEn`; no se borra. */
+@Entity('dias_inhabiles')
+export class DiaInhabil extends Operativa {
+  @Column('date')
+  fecha!: string;
+
+  @Column({ type: 'text', nullable: true })
+  motivo!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  retiradoEn!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  retiradoPor!: string | null;
+}
+
 @Entity('descuentos')
 export class Descuento extends Operativa {
   @Column('text')

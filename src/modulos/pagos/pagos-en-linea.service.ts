@@ -18,6 +18,7 @@ import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
 import { Privada, Tag, Titular, Unidad } from '../../db/entidades';
 import { PagosDb, type DetallePago, type PagoEnLinea } from '../../db/pagos';
+import { calendarioDe } from '../calendario/calendario';
 import type { BorradorCon, PropuestaDto, VistaPreviaDto } from '../cobro/cobro.dto';
 import { CobroService } from '../cobro/cobro.service';
 import { ultimoDiaPago } from '../residente/limite-pago';
@@ -234,9 +235,10 @@ export class PagosEnLineaService {
       // Con su RLS y antes del contexto de sistema (que cambia el rol de toda la transacción): sus TAGs y su casa, para la fecha límite.
       const tags = await m.find(Tag, { where: { titularId: t.id } });
       const unidad = titular.unidadId ? await m.findOneBy(Unidad, { id: titular.unidadId }) : null;
+      const calendario = await calendarioDe(m, p.id);
       const c = await this.calcular(m, t, p, anual);
       const opciones = await this.opcionesAnual(m, t, c);
-      const reglas = { hoy: c.hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+      const reglas = { hoy: c.hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario };
       const vista = aPagarDeVista(c.variante, c.periodo, c.vistaCompleta, venceEl(sumarMeses(c.periodo, -1), p.diaInicioPeriodo), (tagId) => {
         // El estado es el de la propuesta (con la capa de reanudación); la fecha del MOROSO, la del adeudo del residente.
         const estado = (tagId ? c.propuesta.renglones.find((x) => x.tagId === tagId)?.estadoActual : c.propuesta.cuotaCasa?.estadoActual) as APagarDto['renglones'][number]['estadoCobranza'];

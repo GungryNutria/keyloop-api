@@ -2,7 +2,7 @@ import { TELEFONO_PROVISIONAL } from '../../core/contacto';
 import { destinatarioDeCasa, seleccionar, type CasaSeleccion, type ReglasRecordatorio, type TagSeleccion, type TitularSeleccion } from './seleccion';
 
 /** D = 1, N = 0, gracia 1; hoy 30-dic-2026. Al corriente hasta dic vence el 1-ene; debiendo nov, el último día para pagar es el 1-ene. */
-const R: ReglasRecordatorio = { hoy: '2026-12-30', mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0, avisoVenceDias: 3, avisoPlazoActivo: true, avisoPlazoDias: 2, modalidad: 'por_tag' };
+const R: ReglasRecordatorio = { hoy: '2026-12-30', mesesGracia: 1, diasAviso: 7, diaInicio: 1, diasParaPagar: 0, calendario: null, avisoVenceDias: 3, avisoPlazoActivo: true, avisoPlazoDias: 2, modalidad: 'por_tag' };
 const titular = (id: string, extra: Partial<TitularSeleccion> = {}): TitularSeleccion => ({ id, estado: 'activo', celular: `87100000${id.slice(-2)}`, tipo: 'residente', unidadId: null, creadoEn: new Date('2026-01-01T00:00:00Z'), ...extra });
 const tag = (id: string, titularId: string, pagadoHasta: string | null, extra: Partial<TagSeleccion> = {}): TagSeleccion => ({
   id, titularId, pagadoHasta, sinCobro: false, estadoAdmin: 'activo', suspendidoDesde: null, reanudadoPeriodo: null, ...extra,
@@ -22,6 +22,16 @@ describe('seleccionar (spec 021, T-3)', () => {
       sinCelular: 0,
       noAceptan: 0,
     });
+  });
+
+  it('SCRUM-92: con el calendario, los dos avisos dicen el último día con la oficina abierta antes del corte recorrido', () => {
+    const a = titular('t-01');
+    const de = (hoy: string, pagado: string) => {
+      const r = { ...R, hoy, mesesGracia: 0, diaInicio: 15, diasParaPagar: 10, calendario: { aplicaDesde: '2027-01', inhabiles: new Set(['2027-02-27']) } };
+      return seleccionar([a], [tag('g1', 't-01', pagado)], acepta(a), r).candidatos.map((c) => [c.tipo, c.ultimoDia]);
+    };
+    // El corte fijo es el viernes 26; recorrido, el lunes 1 de marzo. El sábado 27 está cerrado.
+    expect([de('2027-02-12', '2027-01-01'), de('2027-02-24', '2027-01-01'), de('2027-02-27', '2027-01-01')]).toEqual([[['vence', '2027-02-26']], [['plazo', '2027-02-26']], []]);
   });
 
   it('fuera de la ventana no hay aviso: un día antes de que abra, y ya pasado el límite', () => {

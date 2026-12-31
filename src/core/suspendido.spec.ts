@@ -149,7 +149,7 @@ describe('suspender y reanudar (spec 019)', () => {
 
     it('después del corte de H sin pagarlo (SUSPENDER con P = H − 1) tampoco; dentro de la ventana D+1..D+N sí', () => {
       // D = 15, N = 10, gracia 0, P = 2026-11, H = 2026-12: el 20-dic está en la ventana (MOROSO), el 26-dic ya pasó el corte.
-      const estado = (hoy: string) => estadoCobranza({ pagadoHasta: '2026-11', sinCobro: false, hoy, mesesGracia: 0, diasAviso: 7, diaInicio: 15, diasParaPagar: 10 });
+      const estado = (hoy: string) => estadoCobranza({ pagadoHasta: '2026-11', sinCobro: false, hoy, mesesGracia: 0, diasAviso: 7, diaInicio: 15, diasParaPagar: 10, calendario: null });
       expect(estado('2026-12-20')).toBe('MOROSO');
       expect(estado('2026-12-26')).toBe('SUSPENDER');
       expect(rechazoSuspension({ ...base, estadoCobranza: estado('2026-12-20') })).toBeNull();
