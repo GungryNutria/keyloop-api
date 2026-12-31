@@ -1,5 +1,5 @@
 import { Body, Controller, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { ApiOkResponse } from '@nestjs/swagger';
+import { ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import { Permiso } from '../../comun/decoradores';
 import { ColoniaDto, EdificioDto } from '../calles/calles.dto';
 import {
@@ -30,6 +30,7 @@ export class ConfigurarDomiciliosController {
   /** 409 `DOMICILIO_CON_RESIDENTES` o, sin `incluirVacios`, 409 `DOMICILIO_CON_VACIOS` (`detalles: {calles, edificios, domicilios}`). */
   @Post('colonias/:id/baja')
   @HttpCode(200)
+  @ApiBody({ type: BajaNivelDto, required: false })
   @ApiOkResponse({ type: BajaHechaDto })
   bajaColonia(@Param('id', ParseUUIDPipe) id: string, @Body() d: BajaNivelDto): Promise<BajaHechaDto> {
     return this.domicilios.baja('colonia', id, d.incluirVacios);
@@ -51,6 +52,7 @@ export class ConfigurarDomiciliosController {
 
   @Post('edificios/:id/baja')
   @HttpCode(200)
+  @ApiBody({ type: BajaNivelDto, required: false })
   @ApiOkResponse({ type: BajaHechaDto })
   bajaEdificio(@Param('id', ParseUUIDPipe) id: string, @Body() d: BajaNivelDto): Promise<BajaHechaDto> {
     return this.domicilios.baja('edificio', id, d.incluirVacios);

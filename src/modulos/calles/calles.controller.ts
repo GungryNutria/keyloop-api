@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { ApiOkResponse } from '@nestjs/swagger';
+import { ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import { In, Not } from 'typeorm';
 import {
   CalleDto, CalleListaDto, ColoniaDto, ConsultaCallesDto, ConsultaUnidadesDto, CrearCalleDto, EdificiosDeCalleDto, EditarCalleDto, TransferenciaCalleDto, TransferirCalleDto, UnidadDeCalleDto,
@@ -313,6 +313,7 @@ export class CallesController {
   @Post(':id/baja')
   @HttpCode(200)
   @Permiso('config.administrar')
+  @ApiBody({ type: BajaNivelDto, required: false })
   @ApiOkResponse({ type: CalleDto })
   baja(@Param('id', ParseUUIDPipe) id: string, @Body() d: BajaNivelDto): Promise<CalleDto> {
     return this.calles.baja(id, d.incluirVacios);
