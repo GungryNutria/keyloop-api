@@ -10,23 +10,30 @@ export interface PlanCalle {
   /** Los tres faltan en los planes anteriores a la E2, que no distinguían colonias. */
   colonia?: string | null;
   id?: string | null;
+  /** La colonia que ya existía en la vista previa; nula si es nueva o no tiene. Falta en los planes anteriores a la E4. */
+  coloniaId?: string | null;
   /** Ya existía sin colonia y toma la del archivo; conserva id, clave corta y casas. */
   asignar?: boolean;
   /** Salió de la hoja Domicilios: si al confirmar ya existe, se usa como esté. */
   generada?: boolean;
 }
+/**
+ * Lo que ya existía en la vista previa (nulo: no existía): al confirmar debe seguir activo, en su lugar y con su nombre, o se vuelve a subir.
+ * Faltan en los planes anteriores a la E4.
+ */
+export interface Existentes { calleId?: string | null; edificioId?: string | null }
 /** Solo los de la hoja Domicilios que son nuevos o a los que les cambia `dentro`. */
-export interface PlanEdificio { colonia: string | null; calleNorm: string; nombre: string; dentro: boolean | null }
-export interface PlanUnidad { clave: string; calleNorm: string; colonia?: string | null; edificio: string | null; interior: string; busqueda: string }
+export interface PlanEdificio extends Existentes { colonia: string | null; calleNorm: string; nombre: string; dentro: boolean | null }
+export interface PlanUnidad extends Existentes { clave: string; calleNorm: string; colonia?: string | null; edificio: string | null; interior: string; busqueda: string }
 
-export interface Rechazo { columna: 'domicilio_id' | 'colonia' | 'calle' | 'edificio' | 'interior' | 'dentro_fraccionamiento'; motivo: string }
+export interface Rechazo { columna: 'domicilio_id' | 'colonia' | 'calle' | 'clave_corta' | 'edificio' | 'interior' | 'dentro_fraccionamiento'; motivo: string }
 export const esRechazo = (x: object): x is Rechazo => 'motivo' in x;
 
 export interface Textos { colonia: string; calle: string; edificio: string; interior: string }
 
 export const CALLE_REPETIDA = 'Hay más de una calle con ese nombre: escribe la colonia.';
 
-interface NodoEdificio { nombre: string; norm: string; dentro: boolean | null; nuevo: boolean; plan: PlanEdificio | null }
+interface NodoEdificio { id: string | null; nombre: string; norm: string; dentro: boolean | null; nuevo: boolean; plan: PlanEdificio | null }
 interface NodoCalle { id: string | null; nombre: string; norm: string; clave: string; colonia: string | null; edificios: Map<string, NodoEdificio>; plan: PlanCalle | null }
 export interface NodoCasa { id: string | null; clave: string; activa: boolean; calle: NodoCalle; edificioNorm: string; edificio: string | null; interior: string }
 
@@ -45,7 +52,7 @@ export class CatalogoDomicilios {
   /** Cuántos edificios existentes cambian «dentro». */
   private readonly cambios = { edificios: 0 };
 
-  private readonly colonias = new Map<string, { nombre: string; activa: boolean }>();
+  private readonly colonias = new Map<string, { id: string | null; nombre: string; activa: boolean }>();
   private readonly calles = new Map<string, NodoCalle[]>();
   private readonly callesEnBaja: Set<string>;
   private readonly edificiosEnBaja = new Set<string>();
@@ -58,7 +65,7 @@ export class CatalogoDomicilios {
 
   constructor(d: { colonias: readonly Colonia[]; calles: readonly Calle[]; edificios: readonly Edificio[]; unidades: readonly Unidad[] }) {
     const nombreColonia = new Map(d.colonias.map((c) => [c.id, c.nombreNorm]));
-    for (const c of d.colonias) if (c.estado === 'activa' || !this.colonias.get(c.nombreNorm)?.activa) this.colonias.set(c.nombreNorm, { nombre: c.nombre, activa: c.estado === 'activa' });
+    for (const c of d.colonias) if (c.estado === 'activa' || !this.colonias.get(c.nombreNorm)?.activa) this.colonias.set(c.nombreNorm, { id: c.id, nombre: c.nombre, activa: c.estado === 'activa' });
     const nodos = new Map<string, NodoCalle>();
     for (const c of d.calles) {
       const nodo: NodoCalle = { id: c.id, nombre: c.nombre, norm: c.nombreNorm, clave: c.claveCorta, colonia: c.coloniaId ? nombreColonia.get(c.coloniaId) ?? null : null, edificios: new Map(), plan: null };
@@ -69,7 +76,7 @@ export class CatalogoDomicilios {
     this.clavesCortas = new Set(d.calles.map((c) => c.claveCorta)); // también las de baja: sus casas conservan la clave que se armó con ella
     const edificios = new Map(d.edificios.map((e) => [e.id, e]));
     for (const e of d.edificios) {
-      if (e.estado === 'activa') nodos.get(e.calleId)?.edificios.set(e.nombreNorm, { nombre: e.nombre, norm: e.nombreNorm, dentro: e.dentroFraccionamiento, nuevo: false, plan: null });
+      if (e.estado === 'activa') nodos.get(e.calleId)?.edificios.set(e.nombreNorm, { id: e.id, nombre: e.nombre, norm: e.nombreNorm, dentro: e.dentroFraccionamiento, nuevo: false, plan: null });
       else this.edificiosEnBaja.add(`${e.calleId}|${e.nombreNorm}`);
     }
     for (const u of d.unidades) {
@@ -135,7 +142,7 @@ export class CatalogoDomicilios {
   private tomarCalle(u: { calle: NodoCalle; asignar: boolean } | null, nombre: string, colonia: string, claveCorta: string | null): NodoCalle {
     const coloniaNorm = normalizarTexto(colonia) || null;
     if (coloniaNorm && !this.colonias.has(coloniaNorm)) {
-      this.colonias.set(coloniaNorm, { nombre: colonia.trim(), activa: true });
+      this.colonias.set(coloniaNorm, { id: null, nombre: colonia.trim(), activa: true });
       this.planColonias.set(coloniaNorm, { nombre: colonia.trim(), nombreNorm: coloniaNorm });
     }
     if (u) {
@@ -168,6 +175,9 @@ export class CatalogoDomicilios {
       this.tomarCalle(null, nombre, colonia, claveCorta);
       return 'nueva';
     }
+    // Como en la pantalla Calles: la clave de cada casa se armó con la clave corta. Con otra, el archivo no encontraría esas casas y crearía otras sin lo pagado.
+    const casas = u.calle.clave === claveCorta ? 0 : [...(this.casas.get(u.calle)?.values() ?? [])].flat().filter((c) => c.activa).length;
+    if (casas > 0) return { columna: 'clave_corta', motivo: `La calle tiene ${casas} ${casas === 1 ? 'casa' : 'casas'} con la clave corta ${u.calle.clave}: no se puede cambiar. Escribe ${u.calle.clave}.` };
     const accion: Accion = u.asignar || u.calle.clave !== claveCorta ? 'actualizada' : 'sinCambios';
     const calle = this.tomarCalle(u, nombre, colonia, claveCorta);
     // Como siempre: con otra clave corta también toma el nombre como viene escrito.
@@ -202,7 +212,7 @@ export class CatalogoDomicilios {
     let cambia = u?.asignar === true && calle.id !== null;
     if (nombreEdificio) {
       let e = calle.edificios.get(edificioNorm);
-      if (!e) calle.edificios.set(edificioNorm, (e = { nombre: nombreEdificio, norm: edificioNorm, dentro: null, nuevo: true, plan: null }));
+      if (!e) calle.edificios.set(edificioNorm, (e = { id: null, nombre: nombreEdificio, norm: edificioNorm, dentro: null, nuevo: true, plan: null }));
       const cambiaDentro = dentro !== null && e.dentro !== dentro;
       if (cambiaDentro) e.dentro = dentro;
       if (!e.plan && (e.nuevo || cambiaDentro)) {
@@ -232,7 +242,11 @@ export class CatalogoDomicilios {
   }
 
   plan(): { colonias: PlanColonia[]; calles: PlanCalle[]; edificios: PlanEdificio[]; unidades: PlanUnidad[] } {
-    for (const [p, calle] of this.deCalle) p.colonia = calle.colonia;
+    for (const c of this.planCalles) c.coloniaId = c.colonia ? this.colonias.get(c.colonia)?.id ?? null : null;
+    for (const [p, calle] of this.deCalle) {
+      const edificio = normalizarEdificio(('nombre' in p ? p.nombre : p.edificio) ?? '');
+      Object.assign(p, { colonia: calle.colonia, calleId: calle.id, edificioId: calle.edificios.get(edificio)?.id ?? null });
+    }
     return { colonias: [...this.planColonias.values()], calles: this.planCalles, edificios: this.planEdificios, unidades: [...this.planUnidades.values()] };
   }
 

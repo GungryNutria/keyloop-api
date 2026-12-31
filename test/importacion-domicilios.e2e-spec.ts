@@ -257,6 +257,34 @@ describe('importación por domicilio (spec 058, E2)', () => {
     expect(await filas("SELECT t.clave_externa AS c, u.clave FROM titulares t JOIN unidades u ON u.id = t.unidad_id WHERE t.clave_externa LIKE 'V-%' ORDER BY 1")).toEqual([{ c: 'V-1', clave: 'EXT-Z-1' }, { c: 'V-2', clave: 'UNO-B-204' }]);
   });
 
+  it('clave corta en la hoja Calles: con casas no se cambia, ni en la vista previa ni si se agregaron después; sin casas sí', async () => {
+    const [{ id: uno }] = await filas("SELECT id FROM calles WHERE clave_corta = 'UNO' AND privada_id = $1", [e.ids.privadas.norte]);
+    await db.query("UPDATE privadas SET modalidad_cobro = 'por_unidad' WHERE id = $1", [e.ids.privadas.norte]);
+    const antes = await foto();
+    const hojas = { Calles: [['nombre', 'clave_corta'], ['Calle Uno', 'NVA']], Titulares: [TIT, persona('C-1', { calle: 'Calle Uno', edificio: 'B', interior: '204' })] };
+    const p = await subir(hojas);
+    expect([p.errores, p.porHoja.Calles, p.unidadesNuevas]).toEqual([
+      [{ hoja: 'Calles', fila: 2, columna: 'clave_corta', motivo: 'La calle tiene 2 casas con la clave corta UNO: no se puede cambiar. Escribe UNO.' }], { nuevas: 0, actualizadas: 0, sinCambios: 0, conError: 1 }, [],
+    ]);
+    expect(await foto()).toEqual(antes);
+    // Lo demás del archivo entra, y a la casa que ya estaba.
+    expect((await confirmar(p.id)).status).toBe(200);
+    expect(await filas("SELECT u.clave, u.calle_id FROM titulares t JOIN unidades u ON u.id = t.unidad_id WHERE t.clave_externa = 'C-1'")).toEqual([{ clave: 'UNO-B-204', calle_id: uno }]);
+
+    // Sin casas sí se puede; si entre la vista previa y confirmar alguien agrega una, no se guarda nada.
+    const vacia = (await admin().post(`${V}/calles`, { nombre: 'Calle Vacía', claveCorta: 'VAC' })).body.id;
+    const corta = async () => (await filas('SELECT clave_corta FROM calles WHERE id = $1', [vacia]))[0].clave_corta;
+    await importar({ Calles: [['nombre', 'clave_corta'], ['Calle Vacía', 'VA2']] });
+    expect(await corta()).toBe('VA2');
+    const [tarde, nueva] = [await subir({ Calles: [['nombre', 'clave_corta'], ['Calle Vacía', 'VA3']] }), await subir({ Calles: [['nombre', 'clave_corta'], ['Calle Reciente', 'RE1']] })];
+    await admin().post(`${V}/unidades`, { calleId: vacia, interior: '1' });
+    const reciente = (await admin().post(`${V}/calles`, { nombre: 'Calle Reciente', claveCorta: 'RE9' })).body.id;
+    await admin().post(`${V}/unidades`, { calleId: reciente, interior: '1' });
+    const antes2 = await foto();
+    for (const x of [tarde, nueva]) expect((await confirmar(x.id)).body.codigo).toBe('DOMICILIO_CAMBIO');
+    expect(await foto()).toEqual(antes2);
+  });
+
   it('AC-10 y colonias en Calles: sin colonias crea la casa como siempre; la misma calle cabe en dos colonias', async () => {
     const p = await importar({ Titulares: [TIT, persona('L-1', { calle: 'Calle Uno', edificio: 'Torre Q', interior: '08' })], Tags: [TAGS, ['20000031', 'L-1', '2026-11']] });
     expect([p.errores, p.unidadesNuevas, p.noCoinciden]).toEqual([[], ['UNO-Q-8'], 0]);
@@ -270,11 +298,31 @@ describe('importación por domicilio (spec 058, E2)', () => {
     expect(await filas("SELECT o.nombre, c.clave_corta FROM calles c JOIN colonias o ON o.id = c.colonia_id WHERE c.nombre = 'Paseo Doble' ORDER BY 1")).toEqual([{ nombre: 'Las Lomas', clave_corta: 'PD1' }, { nombre: 'Los Pinos', clave_corta: 'PD2' }]);
   });
 
-  it('dos confirmaciones del mismo catálogo y una caja que agrega lo mismo: un solo domicilio de cada uno', async () => {
+  it.each(['las importaciones', 'la caja'])('dos confirmaciones del mismo catálogo y una caja que agrega lo mismo, primero %s: un solo domicilio de cada uno', async (primero) => {
     const [a, b] = [await subir({ Domicilios: [DOM, ...CASAS] }), await subir({ Domicilios: [DOM, ...CASAS] })];
-    const r = await Promise.all([confirmar(a.id), confirmar(b.id), e.api('caja.norte').post(`${V}/unidades`, { colonia: 'Los Pinos', calle: 'Avenida Ficticia', edificio: 'Torre 9', interior: '5' })]);
-    expect(r.slice(0, 2).map((x) => [x.status, x.body.codigo]).sort()).toEqual([[200, undefined], [409, 'IMPORTACION_DESACTUALIZADA']]);
-    expect([201, 409]).toContain(r[2].status);
+    const pedir = {
+      a: () => confirmar(a.id).then((x) => x), b: () => confirmar(b.id).then((x) => x),
+      caja: () => e.api('caja.norte').post(`${V}/unidades`, { colonia: 'Los Pinos', calle: 'Avenida Ficticia', edificio: 'Torre 9', interior: '5' }).then((x) => x),
+    };
+    // Las tres esperan el mismo candado, que Postgres da en orden de llegada: el cruce es de verdad y siempre el mismo.
+    const tx = new Client({ connectionString: e.base.urlAdmin });
+    await tx.connect();
+    await tx.query('BEGIN');
+    await tx.query("SELECT pg_advisory_xact_lock(hashtext('domicilios:' || $1::text))", [e.ids.privadas.norte]);
+    const r: Record<string, ReturnType<typeof pedir.a>> = {};
+    for (const [n, k] of (primero === 'la caja' ? ['caja', 'a', 'b'] as const : ['a', 'b', 'caja'] as const).entries()) {
+      r[k] = pedir[k]();
+      await esperarBloqueo(db, n + 1);
+    }
+    await tx.query('COMMIT');
+    await tx.end();
+    const ver = async (k: string) => { const x = await r[k]; return [x.status, x.body.codigo]; };
+    if (primero === 'la caja') {
+      // La caja se quedó con la clave corta que la vista previa le daba a otra calle: no se guarda nada y hay que volver a subir.
+      expect([await ver('caja'), await ver('a'), await ver('b')]).toEqual([[201, undefined], [409, 'DOMICILIO_CAMBIO'], [409, 'DOMICILIO_CAMBIO']]);
+      expect(await filas('SELECT nombre_norm FROM colonias')).toEqual([{ nombre_norm: 'los pinos' }]);
+      await importar({ Domicilios: [DOM, ...CASAS] });
+    } else expect([await ver('a'), await ver('b'), await ver('caja')]).toEqual([[200, undefined], [409, 'IMPORTACION_DESACTUALIZADA'], [409, 'UNIDAD_DUPLICADA']]);
     const repetidas = await filas(`SELECT c.colonia_id, c.nombre_norm, u.edificio_id, u.interior, count(*) FROM unidades u JOIN calles c ON c.id = u.calle_id WHERE u.estado = 'activa' GROUP BY 1, 2, 3, 4 HAVING count(*) > 1`);
     expect(repetidas).toEqual([]);
     expect(await filas("SELECT nombre_norm, count(*)::int AS n FROM colonias GROUP BY 1 ORDER BY 1")).toEqual([{ nombre_norm: 'las lomas', n: 1 }, { nombre_norm: 'los pinos', n: 1 }]);

@@ -235,8 +235,14 @@ export class TitularesService {
     await this.bitacora.registrar({ entidad: 'titular', entidadId: titularId, privadaId: this.privadaId, accion: 'agregar_fiscales', despues: datos });
   }
 
-  private async unidadDePrivada(id: string): Promise<Unidad> {
-    const u = await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId });
+  /**
+   * La casa que se le asigna a alguien: activa y FOR SHARE, para que una baja en curso termine antes (spec 058, E4). `actual`: la que ya tiene, que no se
+   * revisa (la web la manda en toda edición).
+   */
+  private async unidadDePrivada(id: string, actual?: string | null): Promise<Unidad> {
+    const u = id === actual
+      ? await this.m.findOneBy(Unidad, { id, privadaId: this.privadaId })
+      : await this.m.findOne(Unidad, { where: { id, privadaId: this.privadaId, estado: 'activa' }, lock: { mode: 'pessimistic_read' } });
     if (!u) throw NO_ENCONTRADO();
     return u;
   }
@@ -580,7 +586,7 @@ export class TitularesService {
     if (numeroNuevo) await this.exigirCelularLibre(numeroNuevo, id);
     const conservar = cambioCelular ? await this.conservarCuenta(d.cuentaPortal, id) : false;
     const s = this.contexto.sesion();
-    const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
+    const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId, actual.unidadId) : null;
     const cambios: Partial<Titular> = { actualizadoEn: new Date(), actualizadoPor: s.usuarioId };
     if (d.nombre !== undefined) cambios.nombre = (d.nombre as string).trim();
     if (d.conFactura !== undefined && d.conFactura !== null) cambios.conFactura = d.conFactura;
@@ -771,7 +777,7 @@ export class TitularesService {
     if (lleno(d.tenencia) && !TENENCIAS.includes(d.tenencia)) campos.push({ campo: 'tenencia', codigo: 'invalido', mensaje: 'La tenencia es propietario o inquilino.' });
     if (d.tipo === 'residente' && !d.unidadId && !actual.unidadId) campos.push({ campo: 'unidadId', codigo: 'invalido', mensaje: 'Un residente necesita su unidad.' });
     this.lanzar(campos);
-    const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId) : null;
+    const unidad = d.unidadId ? await this.unidadDePrivada(d.unidadId, actual.unidadId) : null;
 
     const celular = lleno(d.celular) ? normalizarCelular(d.celular) : esTelefonoProvisional(actual.celular) && !exigeTelefono(d.tipo) ? null : actual.celular;
     // Al quedar como residente se revisa aunque no cambie: un proveedor que comparte número entraría a la cuenta del vecino.
@@ -944,7 +950,7 @@ export class TitularesService {
   async editarTag(id: string, d: EditarTagDto): Promise<TitularFichaDto> {
     const tag = await this.m.findOneBy(Tag, { id, privadaId: this.privadaId });
     if (!tag) throw NO_ENCONTRADO();
-    if (d.unidadId) await this.unidadDePrivada(d.unidadId);
+    if (d.unidadId) await this.unidadDePrivada(d.unidadId, tag.unidadId);
     if (d.vehiculoId && !(await this.m.existsBy(Vehiculo, { id: d.vehiculoId, privadaId: this.privadaId, titularId: tag.titularId }))) throw NO_ENCONTRADO();
     const cambios = { ...(d.unidadId ? { unidadId: d.unidadId } : {}), ...(d.vehiculoId ? { vehiculoId: d.vehiculoId } : {}) };
     await this.m.update(Tag, { id }, { ...cambios, actualizadoEn: new Date(), actualizadoPor: this.contexto.sesion().usuarioId });

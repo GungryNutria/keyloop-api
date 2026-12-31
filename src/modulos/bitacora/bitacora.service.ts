@@ -62,6 +62,13 @@ export class BitacoraService {
     });
   }
 
+  /** Muchos eventos del usuario del panel en pocas sentencias (mover o dar de baja miles de casas, spec 058). */
+  async registrarVarios(eventos: readonly Pick<EventoBitacora, 'entidad' | 'entidadId' | 'accion' | 'antes' | 'despues' | 'privadaId'>[]): Promise<void> {
+    const { usuarioId } = this.contexto.autor();
+    const comun = { empresaId: this.contexto.empresaActiva(), usuarioId };
+    for (let i = 0; i < eventos.length; i += 500) await this.contexto.manager().insert(Bitacora, eventos.slice(i, i + 500).map((e) => ({ ...comun, ...e }) as object));
+  }
+
   /** Eventos de la privada activa y de la empresa; RLS limita además a la empresa y a las privadas permitidas. */
   async listar(q: ConsultaBitacoraDto): Promise<PaginaBitacoraDto> {
     const pagina = q.pagina ?? 1;
