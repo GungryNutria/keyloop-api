@@ -1,4 +1,5 @@
 import type { EntityManager } from 'typeorm';
+import { type Calendario, diasAlCorte } from '../../core/calendario';
 import type { TagDeCarga } from '../../core/carga-panel';
 import type { Privada } from '../../db/entidades';
 
@@ -15,8 +16,8 @@ export interface FilaTag {
  * Los TAGs que la cobranza deja en la carga, en el orden de la carga. No aplica el switch de padres (spec 028): eso lo decide
  * `core/acceso-padres` sobre este resultado, para excluirlos (la carga) o contarlos (`GET /configuracion/acceso-padres`).
  */
-export function tagsVigentes(m: EntityManager, p: Privada, hoy: string): Promise<FilaTag[]> {
-  // Entran los TAGs activos en OK, AVISAR o MOROSO: la función SQL (7 argumentos, con el día de inicio y los días para pagar; spec 017) es la misma regla que `core/estado-cobranza`.
+export function tagsVigentes(m: EntityManager, p: Privada, hoy: string, calendario: Calendario | null): Promise<FilaTag[]> {
+  // Entran los TAGs activos en OK, AVISAR o MOROSO: la función SQL (7 argumentos, con el día de inicio y los días para pagar de hoy, recorridos por el calendario; specs 017 y SCRUM-92) es la misma regla que `core/estado-cobranza`.
   // Spec 019: sin suspensión vigente (`suspendido_vigente` = `core/suspendido#suspendidoVigente`); un reanudado en su periodo entra
   // aunque haya pasado el corte (`reanudado_vigente` = `reanudadoVigente`: SUSPENDER cuenta como la ventana de pago).
   return m.query(
@@ -27,6 +28,6 @@ export function tagsVigentes(m: EntityManager, p: Privada, hoy: string): Promise
          AND NOT suspendido_vigente(g.suspendido_desde, $2::date, $5)
        ORDER BY CASE t.tipo WHEN 'residente' THEN 1 WHEN 'proveedor' THEN 2 WHEN 'escolar' THEN 3 WHEN 'visita_programada' THEN 4 ELSE 5 END,
                 t.nombre, t.id, g.numero`,
-    [p.id, hoy, p.mesesGracia, p.diasAviso, p.diaInicioPeriodo, p.diasParaPagar],
+    [p.id, hoy, p.mesesGracia, p.diasAviso, p.diaInicioPeriodo, diasAlCorte(hoy, p.diaInicioPeriodo, p.diasParaPagar, calendario)],
   );
 }

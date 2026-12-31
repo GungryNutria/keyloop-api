@@ -23,6 +23,7 @@ import { Calle, Colonia, Edificio, Importacion, Privada, Tag, Titular, Unidad, V
 import { type MotivoBloqueo, TEXTO_MOTIVO } from '../../core/inventario';
 import { bloquearNumeros, candadoInventario, registrarImportados, type SituacionNumero, situacionDe } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
+import { calendarioDe } from '../calendario/calendario';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
@@ -300,6 +301,7 @@ export class ImportacionService {
   private async analizar(filas: FilaLeida[]): Promise<{ resumen: Resumen; plan: Plan; noCoinciden: NoCoincide[] }> {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
+    const calendario = await calendarioDe(this.m, p.id);
     const { tipos: tiposSinCobro, hayTarifa } = await this.tiposSinCobro();
     const errores: ErrorFila[] = [];
     const advertencias: ErrorFila[] = [];
@@ -672,7 +674,7 @@ export class ImportacionService {
       cuenta(f, accion);
       plan.tags.push({ numero, titular, placas, marcaModelo: marca, pagadoHasta, estatus, estadoAdmin: estadoAdminArchivo, motivoEstado: estatus ? motivoDesdeEstatus(estatus) : null, accion, ...(suelto ? { yaDevuelto: true } : {}), ...(previo?.estadoAdmin === 'cancelado' && estadoAdmin === 'activo' ? { reactiva: true } : {}), ...(pasaASinCobro && !cambiaCobro && !otrosCambios ? { soloSinCobro: true } : {}) });
       // REQ-101: el estado que calcula Keyloop junto al capturado; SACAR y CANCELAR son estados administrativos, no de cobranza.
-      const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: previo ? previo.sinCobro || pasaASinCobro : tipoSinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar };
+      const entradaEstado = { pagadoHasta: pagadoFinal, sinCobro: previo ? previo.sinCobro || pasaASinCobro : tipoSinCobro, hoy, mesesGracia: p.mesesGracia, diasAviso: p.diasAviso, diaInicio: p.diaInicioPeriodo, diasParaPagar: p.diasParaPagar, calendario };
       if (tipoTitular(titular) === 'personal_especial' && !tipoSinCobro && !entradaEstado.sinCobro && estadoAdmin !== 'cancelado') especialesConCobro.push(f);
       const estadoKeyloop = estadoCobranza(entradaEstado);
       const comparable = estatus !== null && ['OK', 'AVISAR', 'MOROSO', 'SUSPENDER'].includes(estatus);

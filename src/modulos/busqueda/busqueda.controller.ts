@@ -3,6 +3,7 @@ import { ApiOkResponse } from '@nestjs/swagger';
 import { In } from 'typeorm';
 import type { Config } from '../../comun/config';
 import { Permiso } from '../../comun/decoradores';
+import { diasAlCorte } from '../../core/calendario';
 import { normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
@@ -143,11 +144,12 @@ export class BusquedaService {
     const m = this.contexto.manager();
     const p = this.contexto.sesion().privadaActivaId as string;
     const ce = await contextoEstado(m, p, this.config);
-    const condicion = sqlEstadoTag('$2::date')[estado];
+    const condicion = sqlEstadoTag('dia.hoy', 'dia.dias')[estado];
     const filas: { titular_id: string }[] = await m.query(
-      `SELECT DISTINCT g.titular_id FROM tags g JOIN privadas pr ON pr.id = g.privada_id
+      // Los parámetros van en `dia`: `suspendido` no usa los días para pagar y Postgres rechaza un parámetro sin usar.
+      `SELECT DISTINCT g.titular_id FROM tags g JOIN privadas pr ON pr.id = g.privada_id CROSS JOIN (SELECT $2::date AS hoy, $3::int AS dias) dia
        WHERE g.privada_id = $1 AND g.estado_admin = 'activo' AND ${condicion}`,
-      [p, ce.hoy],
+      [p, ce.hoy, diasAlCorte(ce.hoy, ce.diaInicio, ce.diasParaPagar, ce.calendario)],
     );
     return filas.map((f) => f.titular_id);
   }

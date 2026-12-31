@@ -1,3 +1,4 @@
+import { type Calendario, diasAlCorte } from './calendario';
 import { diasEntre, diferenciaMeses, Fecha, Mes, normalizarMes, sumarDias, ultimoDiaDelMes } from './meses';
 import type { EstadoAdmin, EstadoCobranza, Suspension } from './tipos';
 
@@ -48,11 +49,14 @@ export interface EntradaEstado {
   diaInicio: number;
   /** `privadas.dias_para_pagar` (N ≥ 0, D + N ≤ 28; spec 017): días desde el inicio del periodo antes del corte. */
   diasParaPagar: number;
+  /** El calendario de cobro activo de la privada, que recorre el corte (SCRUM-92); nulo: corte fijo. Obligatorio para que nadie lo olvide. */
+  calendario: Calendario | null;
 }
 
-/** Periodos de atraso evaluados en el corte (hoy − (D + N)): lo que decide MOROSO contra SUSPENDER (spec 017, D-1). */
-export function atrasoAlCorte(e: Pick<EntradaEstado, 'hoy' | 'diaInicio' | 'diasParaPagar'> & { pagadoHasta: Mes | Fecha }): number {
-  return diferenciaMeses(normalizarMes(e.pagadoHasta), normalizarMes(sumarDias(e.hoy, -desfaseCorte(e.diaInicio, e.diasParaPagar))));
+/** Periodos de atraso evaluados en el corte (hoy − (D + N), con N recorrido por el calendario): lo que decide MOROSO contra SUSPENDER (spec 017, D-1). */
+export function atrasoAlCorte(e: Pick<EntradaEstado, 'hoy' | 'diaInicio' | 'diasParaPagar' | 'calendario'> & { pagadoHasta: Mes | Fecha }): number {
+  const dias = diasAlCorte(e.hoy, e.diaInicio, e.diasParaPagar, e.calendario);
+  return diferenciaMeses(normalizarMes(e.pagadoHasta), normalizarMes(sumarDias(e.hoy, -desfaseCorte(e.diaInicio, dias))));
 }
 
 /**

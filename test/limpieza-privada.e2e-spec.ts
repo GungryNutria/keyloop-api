@@ -16,7 +16,7 @@ const BORRA = [
   'proyecciones_historial', 'carga_panel_tags', 'cargas_panel', 'panel_personas', 'ticket_renglones', 'tags', 'inventario_tags', 'inventario_bloques', 'tickets', 'turnos', 'cierres_correcciones', 'cierres_caja', 'cajas_iniciales', 'gastos',
   'datos_fiscales', 'marbete_asignaciones', 'marbetes', 'vehiculos', 'enlaces_firma', 'enlaces_pre_registro', 'altas_en_espera', 'titulares', 'importaciones',
 ];
-const CONSERVA = ['colonias', 'calles', 'edificios', 'unidades', 'tarifas', 'ciclos_escolares', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
+const CONSERVA = ['colonias', 'calles', 'edificios', 'unidades', 'tarifas', 'ciclos_escolares', 'calendarios_cobro', 'dias_inhabiles', 'descuentos', 'promos', 'logos', 'series_folio', 'usuario_privadas', 'bitacora'];
 const V = '/api/v1';
 
 async function xlsx(hojas: Record<string, Fila[]>): Promise<Buffer> {
@@ -88,6 +88,8 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       INSERT INTO recordatorios_corridas (empresa_id, privada_id, fecha) VALUES (e, p, '2026-02-10') RETURNING id INTO cor;
       INSERT INTO recordatorios_envios (empresa_id, privada_id, titular_id, corrida_id, tipo, periodo, celular, unidad_id) VALUES (e, p, tit, cor, 'vence', '2026-02-01', '8710000088', uni);
       IF NOT EXISTS (SELECT 1 FROM ciclos_escolares WHERE privada_id = p) THEN INSERT INTO ciclos_escolares (empresa_id, privada_id, nombre, inicio, fin) VALUES (e, p, '2026-2027', '2026-08-01', '2027-07-31'); END IF;
+      INSERT INTO calendarios_cobro (empresa_id, privada_id, aplica_desde) VALUES (e, p, '2026-02-01');
+      INSERT INTO dias_inhabiles (empresa_id, privada_id, fecha, motivo) VALUES (e, p, '2026-02-02', 'Demo');
       IF NOT EXISTS (SELECT 1 FROM descuentos WHERE privada_id = p) THEN INSERT INTO descuentos (empresa_id, privada_id, nombre, tipo, valor, aplica_a) VALUES (e, p, 'Demo', 'monto', 1, 'mensualidades'); END IF;
       INSERT INTO promos (empresa_id, privada_id, tipo, metodos) SELECT e, p, 'mes_regalo', '{efectivo,transferencia}' WHERE NOT EXISTS (SELECT 1 FROM promos WHERE privada_id = p);
       INSERT INTO logos (empresa_id, privada_id, logo_color, logo_mono, tipo_original) VALUES (e, p, '\\x01', '\\x02', 'png');
