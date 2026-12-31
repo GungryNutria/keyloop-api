@@ -86,7 +86,7 @@ jobs:
           # Una copia por límite: cada corrida importa sobre la base recién sembrada.
           for libro in actual tope; do for mb in 512 384; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_${libro}_$mb TEMPLATE keyloop OWNER keyloop_owner"; done; done
           for libro in actual tope; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_cambiado_$libro TEMPLATE keyloop OWNER keyloop_owner"; done
-          for caso in progresivas png firmas publico; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_$caso TEMPLATE keyloop OWNER keyloop_owner"; done
+          for caso in progresivas png firmas publico domicilios; do docker exec kl-db psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE keyloop_$caso TEMPLATE keyloop OWNER keyloop_owner"; done
 
       - name: Importar con cada límite
         run: |
@@ -136,6 +136,21 @@ jobs:
             docker rm -f kl-api-otra
           done
           exit "$falla"
+
+      - name: Catálogo de domicilios y residentes por id (spec 058)
+        run: |
+          docker run -d --name kl-api-dom --network keyloop-perf --memory=512m --memory-swap=512m -p 3100:3000 --env-file "$RUNNER_TEMP/api.env" \
+            -e "DATABASE_URL=postgres://keyloop_app:app@kl-db:5432/keyloop_domicilios" keyloop-api-perf
+          for i in $(seq 60); do curl -sf http://localhost:3100/api/health && break; sleep 1; done
+          bien=0
+          BASE=http://localhost:3100 npx ts-node --transpile-only perf/memoria-importacion.ts --domicilios > salida.txt 2>&1 || bien=1
+          cat salida.txt
+          pico=$(docker exec kl-api-dom cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+          docker inspect -f 'OOMKilled={{.State.OOMKilled}} estado={{.State.Status}}' kl-api-dom
+          docker logs --tail 5 kl-api-dom
+          echo "5,200 domicilios y 6,000 titulares por id (512 MB): $([ "$bien" = 0 ] && echo pasa || echo 'no pasa'), pico $((pico / 1048576)) MB" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker rm -f kl-api-dom
+          if [ "$bien" != 0 ] || [ "$pico" = 0 ] || [ "$((pico / 1048576))" -gt "$PICO_MAXIMO_MB" ]; then echo "::error::domicilios: pico $((pico / 1048576)) MB (máximo $PICO_MAXIMO_MB)"; exit 1; fi
 
       - name: Fotos de documentos (spec 045)
         run: |

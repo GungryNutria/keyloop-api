@@ -19,16 +19,18 @@ import type { TipoTitular } from '../../core/tipos';
 import { derivarUnidad, normalizarEdificio, normalizarInterior, normalizarTexto } from '../../core/unidad';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
 import { CONFIG } from '../../db/db.module';
-import { Calle, Edificio, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
+import { Calle, Colonia, Edificio, Importacion, Privada, Tag, Titular, Unidad, Vehiculo } from '../../db/entidades';
 import { type MotivoBloqueo, TEXTO_MOTIVO } from '../../core/inventario';
 import { bloquearNumeros, candadoInventario, registrarImportados, type SituacionNumero, situacionDe } from '../../db/inventario';
 import { BitacoraService } from '../bitacora/bitacora.service';
 import { TarifasService } from '../catalogos/catalogos.service';
 import { contextoEstado } from '../titulares/estado-tags';
 import { bloquearUnidades, inicializarCasas, modalidadBloqueada } from '../unidades/casa';
-import { edificioPorNombre, nombresDeEdificios } from '../unidades/edificios';
+import { coloniaPorNombre, edificioPorNombre } from '../unidades/edificios';
 import { datosQueConservan } from './conserva';
+import { CatalogoDomicilios, esRechazo, type NodoCasa, type PlanCalle, type PlanColonia, type PlanEdificio, type PlanUnidad, type Rechazo, type Textos } from './domicilios';
 import { arranquePrivada, ticketsEnArranque } from './historial-pagos';
+import { escribirCatalogo, type FilaCatalogo } from './listas-xlsx';
 import { ESTATUS_CONOCIDOS, FilaLeida, Hoja, leerArchivo } from './plantilla';
 
 const LOTE = 1000;
@@ -44,13 +46,14 @@ const placasNorm = (p: string): string => p.toLowerCase().replace(/[^a-z0-9]/g, 
 const vacio = (x: string | null | undefined): string | null => (x === undefined || x === null || x.trim() === '' ? null : x.trim());
 /** El TAG que se actualiza tiene al menos un renglón en un ticket vigente (dentro del `ON CONFLICT` de `tags`). */
 const CON_COBROS = "EXISTS (SELECT 1 FROM ticket_renglones r JOIN tickets t ON t.id = r.ticket_id WHERE r.tag_id = tags.id AND t.estado = 'vigente')";
-const CALLE_REPETIDA = 'Hay más de una calle con ese nombre: la importación aún no distingue colonias.';
-/** Los nombres que tienen dos o más calles activas, una por colonia (spec 058). Hasta la E2 la importación no las distingue: no elige una. */
-const repetidas = (calles: readonly Calle[]): Set<string> => {
-  const vistas = new Set<string>();
-  return new Set(calles.map((c) => c.nombreNorm).filter((n) => vistas.size === vistas.add(n).size));
-};
+const DOMICILIO_CAMBIO = () => new ErrorApi(409, 'DOMICILIO_CAMBIO', 'Un domicilio del archivo cambió después de la vista previa: no se guardó nada. Vuelve a subir el archivo.');
+/** Lo que vio la vista previa ya no es lo guardado: otra importación se confirmó después. No se guarda nada. */
+const DESACTUALIZADA = (otra: Importacion) =>
+  new ErrorApi(409, 'IMPORTACION_DESACTUALIZADA', 'Después de esta vista previa se guardó otra importación: no se guardó nada. Vuelve a subir el archivo para ver qué cambiaría ahora.', {
+    detalles: { importacionId: otra.id, archivoNombre: otra.archivoNombre, confirmadaEn: otra.confirmadaEn?.toISOString() ?? null },
+  });
 const SI = new Set(['si', 'sí', 'true', '1', 'con factura', 'con']);
+const NO = new Set(['no', 'false', '0']);
 
 /** Cómo guarda la confirmación cada campo de una persona que ya existe (`CAMPOS_IMPORTADOS`), en el `ON CONFLICT` de `titulares`. */
 const ASIGNAR: Record<(typeof CAMPOS_IMPORTADOS)[number]['guarda'], (columna: string) => string[]> = {
@@ -70,13 +73,13 @@ export interface ErrorFila {
   motivo: string;
 }
 
-interface PlanCalle { nombre: string; nombreNorm: string; claveCorta: string; accion: Accion }
-interface PlanUnidad { clave: string; calleNorm: string; edificio: string | null; interior: string; busqueda: string }
 interface PlanTitular {
   claveExterna: string;
   /** Titular de Keyloop al que corresponde la fila (por clave o por ancla de TAG), o nulo si es nuevo (REQ-128). */
   existenteId: string | null;
-  tipo: string; nombre: string; celular: string | null; correo: string | null; unidadClave: string | null; tenencia: string | null;
+  tipo: string; nombre: string; celular: string | null; correo: string | null; tenencia: string | null;
+  /** La casa: por su id si ya existe (spec 058, E2) o, si la crea este archivo, por su clave. Los planes anteriores solo traen la clave. */
+  unidadId?: string | null; unidadClave: string | null;
   razonSocial: string | null; conFactura: boolean; escuela: string | null; puesto: string | null; alumno: string | null; nivel: string | null;
   dependenciaMotivo: string | null; comentarios: string | null; busqueda: string; accion: Accion;
 }
@@ -100,7 +103,14 @@ interface PlanTag {
 const adminDe = (t: PlanTag): { estadoAdmin: 'activo' | 'cancelado'; motivoEstado: 'sacado' | null } =>
   t.estadoAdmin === 'sacado' ? { estadoAdmin: 'cancelado', motivoEstado: 'sacado' } : { estadoAdmin: t.estadoAdmin, motivoEstado: t.motivoEstado ?? null };
 /** `historial`: plan compacto de la hoja Historial (spec 015, D-8); ausente en las importaciones anteriores a la 015. */
-export interface Plan { calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[]; historial?: PlanHistorial | null }
+export interface Plan {
+  /** Ausentes en los planes anteriores a la E2 de la spec 058. */
+  colonias?: PlanColonia[]; edificios?: PlanEdificio[];
+  calles: PlanCalle[]; unidades: PlanUnidad[]; titulares: PlanTitular[]; vehiculos: PlanVehiculo[]; tags: PlanTag[]; historial?: PlanHistorial | null;
+}
+
+/** Una fila de Titulares que no entra por su domicilio (spec 058, E2): de aquí sale la lista que se descarga. */
+export interface NoCoincide { fila: number; clave: string; nombre: string; domicilio: string; domicilioId: string | null; motivo: string; tags: string[] }
 
 /** Agregados de la hoja Historial (spec 015, D-8): por celda TAG × mes, nunca filas; no se suman en `conteos`. */
 export interface ResumenHistorial {
@@ -145,6 +155,7 @@ export interface TitularQueCambia {
   titularId: string; fila: number; reconocidoPor: 'clave' | 'tag'; tag: string | null; tagAjeno: string | null; otraPersona: boolean; enBaja: boolean;
   campos: CampoConDetalle[]; otrosDatos: OtroDato[]; conserva: DatoConservado[]; antes: DatosTitular; despues: DatosTitular;
 }
+export interface ResumenDomicilios { coloniasNuevas: number; callesNuevas: number; callesActualizadas: number; edificiosNuevos: number; edificiosActualizados: number; domiciliosNuevos: number }
 export interface Resumen {
   conteos: ConteosResumen;
   porHoja: Record<string, Conteos>;
@@ -153,6 +164,10 @@ export interface Resumen {
   advertencias: ErrorFila[];
   unidadesNuevas: string[];
   noNormalizadas: { fila: number; direccion: string; motivo: string }[];
+  /** Filas de Titulares que no entran por su domicilio (spec 058, E2); ausente en las importaciones anteriores. */
+  noCoinciden: number;
+  /** Solo si el archivo trae la hoja Domicilios: lo que crea o cambia en cada nivel. */
+  domicilios?: ResumenDomicilios;
   /** Una fila por TAG con lo que tendrá (REQ-101, AC-55). */
   tags: { numero: string; titular: string; pagadoHasta: string | null; estadoKeyloop: string; estatusExcel: string | null; diferencia: boolean; estadoAdmin: string; accion: AccionTag }[];
   diferenciasEstatus: { porTag: number; totales: { excel: Record<string, number>; keyloop: Record<string, number> } };
@@ -173,6 +188,23 @@ function elegirVehiculo<T extends VehiculoLista>(lista: T[], placas: string | nu
   const candidatos = lista.filter((v) => v.placas === null && normalizarTexto(v.marcaModelo ?? '') === normalizarTexto(marca));
   return candidatos.length === 1 ? candidatos[0] : undefined;
 }
+
+/**
+ * Empareja los vehículos del archivo con los que ya tiene el titular: por placas y, si no, por marca (con placas solo completa uno sin placas). Lo que no
+ * sale en el resultado es nuevo.
+ */
+function emparejarVehiculos<T extends VehiculoLista>(lista: readonly T[], suyos: readonly Vehiculo[]): { pares: Map<T, Vehiculo>; libres: Vehiculo[] } {
+  const libres = [...suyos];
+  const pares = new Map<T, Vehiculo>();
+  const tomar = (e: T, v: Vehiculo | undefined) => { if (v) { pares.set(e, v); libres.splice(libres.indexOf(v), 1); } };
+  for (const e of lista.filter((x) => x.placas)) tomar(e, libres.find((x) => x.placasNorm !== null && x.placasNorm === placasNorm(e.placas as string)));
+  for (const e of lista.filter((x) => !pares.has(x))) {
+    tomar(e, libres.find((x) => normalizarTexto(x.marcaModelo ?? '') === normalizarTexto(e.marcaModelo ?? '') && (e.placas ? x.placas === null : true)));
+  }
+  return { pares, libres };
+}
+const accionVehiculo = (e: VehiculoLista, v: VehiculoLista | undefined): Accion =>
+  !v ? 'nueva' : (e.marcaModelo ?? v.marcaModelo) === v.marcaModelo && (e.placas ?? v.placas) === v.placas ? 'sinCambios' : 'actualizada';
 
 /** Importación de calles, titulares, vehículos y TAGs desde la plantilla (REQ-39 a REQ-43, REQ-45, REQ-101, REQ-127, REQ-128). */
 interface CambioCelular {
@@ -200,17 +232,21 @@ export class ImportacionService {
     return this.contexto.sesion().privadaActivaId as string;
   }
 
-  async vistaPrevia(datos: Buffer, nombre: string, hojaCsv?: string): Promise<{ id: string } & Resumen> {
+  async vistaPrevia(datos: Buffer, nombre: string, hojaCsv?: string): Promise<{ id: string; noNormalizadas: (Resumen['noNormalizadas'][number] & { nombre?: string })[] } & Resumen> {
     const s = this.contexto.sesion();
     const filas = await leerArchivo(datos, nombre, hojaCsv);
-    const { resumen, plan } = await this.analizar(filas);
+    // Antes de leer lo guardado: si otra se confirma mientras tanto, esta ya nace vieja.
+    const confirmadasAntes = await this.m.countBy(Importacion, { privadaId: this.privadaId, estado: 'confirmada' });
+    const { resumen, plan, noCoinciden } = await this.analizar(filas);
     const id = (await this.m.insert(Importacion, ({
       empresaId: s.empresaId as string, privadaId: this.privadaId, archivoNombre: nombre, archivoSha256: createHash('sha256').update(datos).digest('hex'),
-      estado: 'vista_previa', conteos: resumen.conteos as unknown as Record<string, unknown>, resultado: { resumen, plan } as unknown as Record<string, unknown>,
+      estado: 'vista_previa', conteos: resumen.conteos as unknown as Record<string, unknown>, resultado: { resumen, plan, noCoinciden, confirmadasAntes } as unknown as Record<string, unknown>,
       creadaPor: s.usuarioId, creadoPor: s.usuarioId,
     }) as object)).identifiers[0].id as string;
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'vista_previa', despues: { archivo: nombre, ...resumen.conteos, ...(resumen.historial ? { historial: bitacoraHistorial(resumen.historial) } : {}) } });
-    return { id, ...resumen };
+    // El nombre va solo en esta respuesta: `ver` no deja bitácora y el resumen guardado no lo lleva.
+    const nombres = new Map(noCoinciden.map((x) => [x.fila, x.nombre]));
+    return { id, ...resumen, noNormalizadas: resumen.noNormalizadas.map((x) => ({ ...x, nombre: nombres.get(x.fila) })) };
   }
 
   async ver(id: string): Promise<{ id: string; estado: string; archivoNombre: string; creadaEn: string; confirmadaEn: string | null; conteos: ConteosResumen } & Partial<Resumen>> {
@@ -218,6 +254,28 @@ export class ImportacionService {
     if (!i) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     const resumen = (i.resultado as { resumen?: Resumen } | null)?.resumen;
     return { id: i.id, estado: i.estado, archivoNombre: i.archivoNombre, creadaEn: i.creadoEn.toISOString(), confirmadaEn: i.confirmadaEn?.toISOString() ?? null, conteos: i.conteos as unknown as ConteosResumen, ...resumen };
+  }
+
+  async catalogo(): Promise<Buffer> {
+    const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
+    const filas: FilaCatalogo[] = await this.m.query(
+      `SELECT o.nombre AS colonia, c.nombre AS calle, e.nombre AS edificio, u.interior AS departamento, u.id AS domicilio_id, o.id AS colonia_id, c.id AS calle_id, e.id AS edificio_id
+       FROM unidades u JOIN calles c ON c.id = u.calle_id LEFT JOIN colonias o ON o.id = c.colonia_id LEFT JOIN edificios e ON e.id = u.edificio_id
+       WHERE u.privada_id = $1 AND u.estado = 'activa'`, [this.privadaId],
+    );
+    const orden = new Intl.Collator('es', { numeric: true });
+    const de = (f: FilaCatalogo) => [f.colonia ?? '', f.calle, f.edificio ?? '', f.departamento];
+    filas.sort((a, b) => de(a).reduce((r, x, i) => r || orden.compare(x, de(b)[i]), 0));
+    return escribirCatalogo(filas, p.nombre, hoyEnZona(p.zonaHoraria, this.config.keyloopHoy));
+  }
+
+  /** Las filas que no entraron por su domicilio, para descargarlas. Tiene nombres: queda en la bitácora quién la bajó. */
+  async noCoinciden(id: string): Promise<NoCoincide[]> {
+    const i = await this.m.findOneBy(Importacion, { id, privadaId: this.privadaId });
+    const lista = (i?.resultado as { noCoinciden?: NoCoincide[] } | null | undefined)?.noCoinciden;
+    if (!lista) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+    await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'exportar', despues: { lista: 'no_coinciden', filas: lista.length } });
+    return lista;
   }
 
   async listar(): Promise<{ id: string; estado: string; archivoNombre: string; creadaEn: string; creadaPor: string; conteos: ConteosResumen }[]> {
@@ -239,7 +297,7 @@ export class ImportacionService {
 
   // --- análisis (no escribe nada) ---
 
-  private async analizar(filas: FilaLeida[]): Promise<{ resumen: Resumen; plan: Plan }> {
+  private async analizar(filas: FilaLeida[]): Promise<{ resumen: Resumen; plan: Plan; noCoinciden: NoCoincide[] }> {
     const p = await this.m.findOneByOrFail(Privada, { id: this.privadaId });
     const hoy = hoyEnZona(p.zonaHoraria, this.config.keyloopHoy);
     const { tipos: tiposSinCobro, hayTarifa } = await this.tiposSinCobro();
@@ -259,8 +317,10 @@ export class ImportacionService {
     };
     const cuenta = (f: FilaLeida, a: AccionTag) => contar(f.hoja, a === 'nueva' ? 'nuevas' : a === 'actualizada' ? 'actualizadas' : 'sinCambios');
 
-    const [calles, unidades, titulares, tags, vehiculos, conCobros] = await Promise.all([
-      this.m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' } }), // las calles en baja no se reutilizan (spec 004, R-1)
+    const [colonias, calles, edificios, unidades, titulares, tags, vehiculos, conCobros] = await Promise.all([
+      this.m.find(Colonia, { where: { privadaId: this.privadaId } }),
+      this.m.find(Calle, { where: { privadaId: this.privadaId } }), // las calles en baja no se reutilizan (spec 004, R-1): `CatalogoDomicilios`
+      this.m.find(Edificio, { where: { privadaId: this.privadaId } }),
       this.m.find(Unidad, { where: { privadaId: this.privadaId } }),
       this.m.find(Titular, { where: { privadaId: this.privadaId } }),
       this.m.find(Tag, { where: { privadaId: this.privadaId, asignacionActual: true } }), // spec 041: un número, su asignación actual
@@ -271,10 +331,9 @@ export class ImportacionService {
         [this.privadaId],
       ) as Promise<{ id: string }[]>,
     ]);
-    const callesDb = new Map(calles.map((c) => [c.nombreNorm, c]));
-    const callesRepetidas = repetidas(calles);
+    const catalogo = new CatalogoDomicilios({ colonias, calles, edificios, unidades });
     const unidadesDb = new Map(unidades.filter((u) => u.estado === 'activa').map((u) => [u.clave, u])); // la clave solo es única entre las activas
-    const edificiosDb = await nombresDeEdificios(this.m, unidades);
+    const edificiosDb = new Map(edificios.map((e) => [e.id, e.nombre]));
     const titularesDb = new Map(titulares.filter((t) => t.claveExterna).map((t) => [t.claveExterna as string, t]));
     const tagsDb = new Map(tags.map((t) => [t.numero, t]));
     // Spec 041: los números que ya no tiene nadie (devueltos o bloqueados), con quien los tuvo al final.
@@ -289,31 +348,34 @@ export class ImportacionService {
 
     const plan: Plan = { calles: [], unidades: [], titulares: [], vehiculos: [], tags: [] };
 
-    // Calles
-    const callesArchivo = new Map<string, string>(); // nombreNorm -> claveCorta
+    // Calles y domicilios (spec 058, E2): el catálogo del archivo. Lo que ya existe conserva su id; lo que falte en el archivo no se toca.
+    const filasDomicilios = por('Domicilios');
+    catalogo.anotarColonias(por('Calles'), 'nombre');
+    catalogo.anotarColonias(filasDomicilios, 'calle');
     const vistasCalle = new Set<string>();
     for (const f of por('Calles')) {
       const nombre = vacio(f.v.nombre);
       const clave = vacio(f.v.clave_corta);
       if (!nombre) { contar(f.hoja, 'conError'); falla(f, 'nombre', 'El nombre es obligatorio.'); continue; }
       if (!clave || !/^[A-Za-z0-9]{1,10}$/.test(clave)) { contar(f.hoja, 'conError'); falla(f, 'clave_corta', 'La clave corta son de 1 a 10 letras o números.'); continue; }
-      const norm = normalizarTexto(nombre);
-      if (vistasCalle.has(norm)) { contar(f.hoja, 'conError'); falla(f, 'nombre', 'La calle está repetida en el archivo.'); continue; }
-      vistasCalle.add(norm);
-      if (callesRepetidas.has(norm)) { contar(f.hoja, 'conError'); falla(f, 'nombre', CALLE_REPETIDA); continue; }
-      const previa = callesDb.get(norm);
-      const accion: Accion = !previa ? 'nueva' : previa.claveCorta === clave.toUpperCase() ? 'sinCambios' : 'actualizada';
-      cuenta(f, accion);
-      callesArchivo.set(norm, clave.toUpperCase());
-      plan.calles.push({ nombre, nombreNorm: norm, claveCorta: clave.toUpperCase(), accion });
+      const k = `${normalizarTexto(f.v.colonia ?? '')}|${normalizarTexto(nombre)}`;
+      if (vistasCalle.has(k)) { contar(f.hoja, 'conError'); falla(f, 'nombre', 'La calle está repetida en el archivo.'); continue; }
+      vistasCalle.add(k);
+      const r = catalogo.calleDeHoja(nombre, clave.toUpperCase(), f.v.colonia ?? '');
+      if (typeof r !== 'string') { contar(f.hoja, 'conError'); falla(f, r.columna === 'calle' ? 'nombre' : r.columna, r.motivo); continue; }
+      cuenta(f, r);
     }
-    const claveDeCalle = (norm: string): string | undefined => callesArchivo.get(norm) ?? callesDb.get(norm)?.claveCorta;
+    this.domiciliosDelArchivo(filasDomicilios, catalogo, { falla, avisa, contar, cuenta });
+    plan.calles = catalogo.planCalles;
+    const claveDeCalle = (norm: string): string | undefined => catalogo.calleUnica(norm)?.clave;
 
     // Titulares. La identidad (REQ-128): por clave y, si no existe, por el ancla de sus TAGs.
     const numerosPorClave = new Map<string, string[]>();
+    const tagsPorClave = new Map<string, string[]>(); // los que trae el archivo, existan o no
     for (const f of por('Tags')) {
       const clave = vacio(f.v.titular);
       const numero = vacio(f.v.numero);
+      if (clave && numero) tagsPorClave.set(clave, [...(tagsPorClave.get(clave) ?? []), numero]);
       if (clave && numero && tagsDb.has(numero)) numerosPorClave.set(clave, [...(numerosPorClave.get(clave) ?? []), numero]);
     }
     const noNormalizadas: Resumen['noNormalizadas'] = [];
@@ -327,7 +389,7 @@ export class ImportacionService {
       if (c) enElArchivo.set(c, (enElArchivo.get(c) ?? 0) + 1);
     }
     const unidadPorId = new Map(unidades.map((u) => [u.id, u]));
-    const nombreCalle = new Map([...calles.map((c) => [c.nombreNorm, c.nombre] as const), ...plan.calles.map((c) => [c.nombreNorm, c.nombre] as const)]);
+    const nombreCalle = new Map([...calles.filter((c) => c.estado === 'activa').map((c) => [c.nombreNorm, c.nombre] as const), ...plan.calles.map((c) => [c.nombreNorm, c.nombre] as const)]);
     const callePorId = new Map(calles.map((c) => [c.id, c.nombreNorm]));
     /** La dirección de una casa, del sistema o del archivo; sin su calle a la mano, su clave. */
     const direccionDe = (clave: string | null): string | null => {
@@ -337,7 +399,10 @@ export class ImportacionService {
       const calle = nombreCalle.get((u ? callePorId.get(u.calleId) : nueva?.calleNorm) ?? '');
       return calle ? domicilio(calle, (u ? u.edificioId && edificiosDb.get(u.edificioId) : nueva?.edificio) || null, (u ?? nueva)?.interior ?? '') : clave;
     };
-    const unidadesNuevas = new Map<string, PlanUnidad>();
+    const unidadesNuevas = catalogo.planUnidades;
+    const noCoinciden: NoCoincide[] = [];
+    /** Claves cuya fila no entró por su domicilio: tampoco entran sus vehículos ni sus TAGs, aunque la persona ya exista. */
+    const rechazadas = new Set<string>();
     const titularesValidos = new Map<string, { tipo: string; existenteId: string | null }>(); // claveExterna -> tipo que tendrá y titular de Keyloop
     for (const f of por('Titulares')) {
       const v = f.v;
@@ -373,33 +438,47 @@ export class ImportacionService {
       if (vacio(v.puesto) && !PUESTOS.includes(normalizarTexto(v.puesto))) falla(f, 'puesto', 'El puesto es padre de familia o docente.');
       // Unidad: la dirección se normaliza y se relaciona con el catálogo de calles (REQ-111).
       let unidadClave: string | null = null;
-      const direccion = [v.calle, v.edificio, v.interior].filter((x) => vacio(x)).join(' / ');
+      let unidadId: string | null = null;
+      const direccion = [v.colonia, v.calle, v.edificio, v.interior].filter((x) => vacio(x)).join(' / ');
+      const sinDomicilio = noNormalizadas.length;
+      const rechaza = (columna: Rechazo['columna'], motivo: string, enLista = motivo) => {
+        noNormalizadas.push({ fila: f.fila, direccion, motivo: enLista });
+        falla(f, columna, motivo);
+      };
       // Solo el residente exige su domicilio (REQ-52, REQ-112). En los demás tipos la unidad es opcional: sin calle e interior se importa sin domicilio.
       const domicilioCompleto = vacio(v.calle) && normalizarInterior(v.interior ?? '') !== '';
-      if (tipo !== 'residente' && !domicilioCompleto && (vacio(v.calle) || vacio(v.interior))) {
-        avisa(f, vacio(v.calle) ? 'interior' : 'calle', "Sin calle y depto o casa completos: se importa sin domicilio.");
-      }
-      if (tipo === 'residente' || domicilioCompleto) {
-        const claveCalle = vacio(v.calle) ? claveDeCalle(normalizarTexto(v.calle)) : undefined;
-        if (!vacio(v.calle)) {
-          noNormalizadas.push({ fila: f.fila, direccion, motivo: 'Falta la calle.' });
-          falla(f, 'calle', 'Un residente necesita su calle.');
-        } else if (!claveCalle) {
-          noNormalizadas.push({ fila: f.fila, direccion, motivo: 'La calle no está en el catálogo.' });
-          falla(f, 'calle', 'La calle no está en el catálogo.');
-        } else if (callesRepetidas.has(normalizarTexto(v.calle))) {
-          noNormalizadas.push({ fila: f.fila, direccion, motivo: CALLE_REPETIDA });
-          falla(f, 'calle', CALLE_REPETIDA);
-        } else if (normalizarInterior(v.interior ?? '') === '') {
-          noNormalizadas.push({ fila: f.fila, direccion, motivo: 'Falta el depto o casa.' });
-          falla(f, 'interior', 'El depto o casa es obligatorio.');
-        } else {
-          const { clave, busqueda } = derivarUnidad({ nombre: v.calle, claveCorta: claveCalle }, v.edificio, v.interior);
-          unidadClave = clave;
-          if (!unidadesDb.has(unidadClave) && !unidadesNuevas.has(unidadClave)) {
-            unidadesNuevas.set(unidadClave, { clave: unidadClave, calleNorm: normalizarTexto(v.calle), edificio: vacio(v.edificio), interior: v.interior.trim(), busqueda });
+      const domicilioId = vacio(v.domicilio_id);
+      // Spec 058 (E2): con id, o en una privada con colonias, el domicilio debe estar en el catálogo. Sin colonias, lo de siempre: crea la casa que falta.
+      const estricto = domicilioId !== null || vacio(v.colonia) !== null || catalogo.conColonias;
+      const tomar = (casa: NodoCasa | Rechazo) => {
+        if (esRechazo(casa)) return rechaza(casa.columna, casa.motivo);
+        unidadClave = casa.clave;
+        unidadId = casa.id;
+      };
+      if (domicilioId !== null) tomar(catalogo.porDomicilioId(domicilioId, v as unknown as Textos));
+      else {
+        if (tipo !== 'residente' && !domicilioCompleto && (vacio(v.calle) || vacio(v.interior))) {
+          avisa(f, vacio(v.calle) ? 'interior' : 'calle', "Sin calle y depto o casa completos: se importa sin domicilio.");
+        }
+        if (tipo === 'residente' || domicilioCompleto) {
+          const claveCalle = vacio(v.calle) ? claveDeCalle(normalizarTexto(v.calle)) : undefined;
+          if (!vacio(v.calle)) rechaza('calle', 'Un residente necesita su calle.', 'Falta la calle.');
+          else if (!estricto && !claveCalle) rechaza('calle', 'La calle no está en el catálogo.');
+          else if (normalizarInterior(v.interior ?? '') === '') rechaza('interior', 'El depto o casa es obligatorio.', 'Falta el depto o casa.');
+          else if (estricto) tomar(catalogo.porTextos(v as unknown as Textos));
+          else {
+            const { clave, busqueda } = derivarUnidad({ nombre: v.calle, claveCorta: claveCalle as string }, v.edificio, v.interior);
+            unidadClave = clave;
+            unidadId = unidadesDb.get(clave)?.id ?? null;
+            if (unidadId === null && !unidadesNuevas.has(clave)) {
+              catalogo.crearComoAntes({ clave, calleNorm: normalizarTexto(v.calle), edificio: vacio(v.edificio), interior: v.interior.trim(), busqueda });
+            }
           }
         }
+      }
+      if (noNormalizadas.length > sinDomicilio) {
+        noCoinciden.push({ fila: f.fila, clave: claveExterna, nombre: v.nombre.trim(), domicilio: direccion, domicilioId, motivo: noNormalizadas[sinDomicilio].motivo, tags: tagsPorClave.get(claveExterna) ?? [] });
+        if (estricto && !titularesValidos.has(claveExterna)) rechazadas.add(claveExterna);
       }
       // Identidad: clave, y si no existe en Keyloop, el titular dueño de sus TAGs.
       let previo = titularesDb.get(claveExterna);
@@ -413,7 +492,9 @@ export class ImportacionService {
         }
       }
       if (previo && errores.length === antes && titularesUsados.has(previo.id)) falla(f, 'clave_externa', `Otra fila del archivo ya corresponde a ${previo.nombre}, que ya está en el sistema.`);
-      const unidadPrevia = previo?.unidadId ? unidadPorId.get(previo.unidadId)?.clave ?? null : null;
+      const casaPrevia = previo?.unidadId ? unidadPorId.get(previo.unidadId) : undefined;
+      // Otra casa activa puede tener la misma clave que la suya en baja: son distintas.
+      const unidadPrevia = casaPrevia ? (casaPrevia.estado === 'activa' ? casaPrevia.clave : `${casaPrevia.clave} (dada de baja)`) : null;
       const enBaja = previo?.estado === 'baja';
       const conserva = (previo && conservan.get(previo.id)) ?? [];
       const tagAjeno = previo && !porTag ? (numerosPorClave.get(claveExterna) ?? []).find((n) => (tagsDb.get(n) as Tag).titularId !== previo?.id) ?? null : null;
@@ -471,7 +552,7 @@ export class ImportacionService {
       const final = valoresFinales(archivo, actual);
       const { casa, ...delArchivo } = archivo;
       const fila = {
-        ...delArchivo, unidadClave: casa, conFactura: final.conFactura, existenteId: previo?.id ?? null, tipo, busqueda: normalizarTexto(`${final.nombre} ${final.razonSocial ?? ''} ${final.alumno ?? ''} ${final.celular ?? ''}`), accion: 'nueva',
+        ...delArchivo, unidadId, unidadClave: casa, conFactura: final.conFactura, existenteId: previo?.id ?? null, tipo, busqueda: normalizarTexto(`${final.nombre} ${final.razonSocial ?? ''} ${final.alumno ?? ''} ${final.celular ?? ''}`), accion: 'nueva',
       } as PlanTitular;
       if (previo) {
         const { campos, otrosDatos } = camposQueCambian(actual, final);
@@ -485,18 +566,19 @@ export class ImportacionService {
       titularesValidos.set(claveExterna, { tipo: previo?.tipo ?? tipo, existenteId: previo?.id ?? null });
       plan.titulares.push(fila);
     }
-    plan.unidades = [...unidadesNuevas.values()];
-    const existeTitular = (clave: string): boolean => titularesValidos.has(clave) || titularesDb.has(clave);
+    Object.assign(plan, catalogo.plan());
+    const existeTitular = (clave: string): boolean => titularesValidos.has(clave) || (titularesDb.has(clave) && !rechazadas.has(clave));
+    const sinTitular = (clave: string): string => (rechazadas.has(clave) ? 'Su titular no entró: revisa su domicilio.' : 'El titular no está en el archivo ni en el sistema.');
     const tipoTitular = (clave: string): string => titularesValidos.get(clave)?.tipo ?? titularesDb.get(clave)?.tipo ?? 'residente';
     /** El titular de Keyloop de una clave del archivo (nulo si es nuevo). */
     const idDeClave = (clave: string): string | null => (titularesValidos.has(clave) ? titularesValidos.get(clave)?.existenteId ?? null : titularesDb.get(clave)?.id ?? null);
 
     // Vehículos: primero se validan, después se emparejan por titular (placas y, si no hay, titular, marca y orden; REQ-128).
     const vistos = new Set<string>();
-    const entradas = new Map<string, { f: FilaLeida; marca: string | null; placas: string | null }[]>();
+    const entradas = new Map<string, { f: FilaLeida; marcaModelo: string | null; placas: string | null }[]>();
     for (const f of por('Vehiculos')) {
       const titular = vacio(f.v.titular) as string;
-      if (!existeTitular(titular)) { contar(f.hoja, 'conError'); falla(f, 'titular', 'El titular no está en el archivo ni en el sistema.'); continue; }
+      if (!existeTitular(titular)) { contar(f.hoja, 'conError'); falla(f, 'titular', sinTitular(titular)); continue; }
       const marca = vacio(f.v.marca_modelo);
       const placas = vacio(f.v.placas);
       if (!marca && !placas) { avisa(f, 'marca_modelo', 'El vehículo no trae marca ni placas: no se importa.'); continue; }
@@ -505,29 +587,18 @@ export class ImportacionService {
         if (vistos.has(k)) { contar(f.hoja, 'conError'); falla(f, 'placas', 'El vehículo está repetido en el archivo.'); continue; }
         vistos.add(k);
       }
-      entradas.set(titular, [...(entradas.get(titular) ?? []), { f, marca, placas }]);
+      entradas.set(titular, [...(entradas.get(titular) ?? []), { f, marcaModelo: marca, placas }]);
     }
     const finales = new Map<string, (VehiculoLista & { id: string | null })[]>(); // los vehículos que tendrá cada titular del archivo
     for (const [titular, lista] of entradas) {
-      const libres = [...(vehiculosDeTitular.get(idDeClave(titular) ?? '') ?? [])];
-      const pares = new Map<(typeof lista)[number], Vehiculo>();
-      const tomar = (e: (typeof lista)[number], v: Vehiculo) => { pares.set(e, v); libres.splice(libres.indexOf(v), 1); };
-      for (const e of lista.filter((x) => x.placas)) {
-        const v = libres.find((x) => x.placasNorm !== null && x.placasNorm === placasNorm(e.placas as string));
-        if (v) tomar(e, v);
-      }
-      for (const e of lista.filter((x) => !pares.has(x))) {
-        // Con placas solo completa un vehículo sin placas; sin placas se reconoce por su marca.
-        const v = libres.find((x) => normalizarTexto(x.marcaModelo ?? '') === normalizarTexto(e.marca ?? '') && (e.placas ? x.placas === null : true));
-        if (v) tomar(e, v);
-      }
+      const { pares, libres } = emparejarVehiculos(lista, vehiculosDeTitular.get(idDeClave(titular) ?? '') ?? []);
       const resultado: (VehiculoLista & { id: string | null })[] = [];
       for (const e of lista) {
         const v = pares.get(e);
-        const accion: Accion = !v ? 'nueva' : (e.marca ?? v.marcaModelo) === v.marcaModelo && (e.placas ?? v.placas) === v.placas ? 'sinCambios' : 'actualizada';
+        const accion = accionVehiculo(e, v);
         cuenta(e.f, accion);
-        plan.vehiculos.push({ titular, marcaModelo: e.marca, placas: e.placas, existenteId: v?.id ?? null, accion });
-        resultado.push({ id: v?.id ?? null, marcaModelo: e.marca ?? v?.marcaModelo ?? null, placas: e.placas ?? v?.placas ?? null });
+        plan.vehiculos.push({ titular, marcaModelo: e.marcaModelo, placas: e.placas, existenteId: v?.id ?? null, accion });
+        resultado.push({ id: v?.id ?? null, marcaModelo: e.marcaModelo ?? v?.marcaModelo ?? null, placas: e.placas ?? v?.placas ?? null });
       }
       finales.set(titular, [...resultado, ...libres.map((v) => ({ id: v.id, marcaModelo: v.marcaModelo, placas: v.placas }))]);
     }
@@ -547,7 +618,7 @@ export class ImportacionService {
       if (!/^\d{8}$/.test(numero)) falla(f, 'numero', 'El TAG debe tener exactamente 8 dígitos.');
       else if (numerosVistos.has(numero)) falla(f, 'numero', 'El TAG está repetido en el archivo.');
       numerosVistos.add(numero);
-      if (!existeTitular(titular)) falla(f, 'titular', 'El titular no está en el archivo ni en el sistema.');
+      if (!existeTitular(titular)) falla(f, 'titular', sinTitular(titular));
       let pagadoHasta: string | null = null;
       if (vacio(f.v.pagado_hasta)) {
         const crudo = f.v.pagado_hasta.trim();
@@ -609,7 +680,7 @@ export class ImportacionService {
       if (estatus) totalesExcel[estatus] = (totalesExcel[estatus] ?? 0) + 1;
       const columna = estadoParaTotales(estatus, estadoKeyloop, etiqueta);
       totalesKeyloop[columna] = (totalesKeyloop[columna] ?? 0) + 1;
-      resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && !coincideEstatusExcel(estatus, estadoKeyloop, etiqueta), estadoAdmin, accion });
+      resumenTags.push({ numero, titular, pagadoHasta: pagadoFinal, estadoKeyloop, estatusExcel: estatus, diferencia: comparable && !coincideEstatusExcel(estatus, estadoKeyloop, etiqueta), estadoAdmin, accion: suelto ? 'sinCambios' : accion });
     }
 
     // Un solo aviso, en la primera fila: la causa es de la privada, no de cada TAG.
@@ -623,7 +694,10 @@ export class ImportacionService {
     let historial: ResumenHistorial | undefined;
     if (filasHistorial.length > 0) {
       const tagsDelArchivo = new Set(plan.tags.map((t) => t.numero));
-      const v = validarHistorial(filasHistorial.map((f) => ({ fila: f.fila, tag: f.v.tag, mes: f.v.mes, meses: f.v.meses_pagados })), (n) => tagsDb.has(n) || tagsDelArchivo.has(n));
+      // A quien no entró por su domicilio tampoco se le cambia el historial de sus TAGs.
+      const idsRechazados = new Set([...rechazadas].map((c) => titularesDb.get(c)?.id));
+      const fuera = new Set([...[...rechazadas].flatMap((c) => tagsPorClave.get(c) ?? []).filter((n) => !tagsDelArchivo.has(n)), ...tags.filter((t) => idsRechazados.has(t.titularId)).map((t) => t.numero)]);
+      const v = validarHistorial(filasHistorial.map((f) => ({ fila: f.fila, tag: f.v.tag, mes: f.v.mes, meses: f.v.meses_pagados })), (n) => !fuera.has(n) && (tagsDb.has(n) || tagsDelArchivo.has(n)));
       const a = await arranquePrivada(this.m, this.privadaId);
       const rango = rangoHistorial(v.celdas);
       const guardado = new Map<string, Map<Mes, number>>();
@@ -653,6 +727,10 @@ export class ImportacionService {
       };
     }
 
+    // Los TAGs que de verdad quedaron fuera.
+    const entran = new Set(plan.tags.map((t) => t.numero));
+    for (const x of noCoinciden) x.tags = x.tags.filter((n) => !entran.has(n));
+
     const conteos: ConteosResumen = { nuevas: 0, actualizadas: 0, sinCambios: 0, conError: 0, conAdvertencia: 0, conservados: resumenTags.filter((t) => t.accion === 'conservado').length };
     for (const c of Object.values(porHoja)) (['nuevas', 'actualizadas', 'sinCambios', 'conError'] as const).forEach((k) => (conteos[k] += c[k]));
     // Las advertencias de una fila con error no cuentan: esa fila no se importa.
@@ -661,13 +739,64 @@ export class ImportacionService {
     const advertenciasValidas = advertencias.filter((x) => !conError.has(llave(x)));
     conteos.conAdvertencia = new Set(advertenciasValidas.map(llave)).size;
     const resumen: Resumen = {
-      conteos, porHoja, errores, advertencias: advertenciasValidas, unidadesNuevas: plan.unidades.map((u) => u.clave), noNormalizadas, tags: resumenTags,
+      conteos, porHoja, errores, advertencias: advertenciasValidas, unidadesNuevas: plan.unidades.map((u) => u.clave), noNormalizadas, noCoinciden: noCoinciden.length,
+      ...(filasDomicilios.length > 0 ? { domicilios: catalogo.resumen() } : {}), tags: resumenTags,
       diferenciasEstatus: { porTag: resumenTags.filter((t) => t.diferencia).length, totales: { excel: totalesExcel, keyloop: totalesKeyloop } },
       titularesNuevos: plan.titulares.filter((t) => t.accion === 'nueva').length,
       titularesQueCambian: { total: queCambian.length, otraPersona: queCambian.filter((t) => t.otraPersona).length, lista: queCambian },
       ...(historial ? { historial } : {}),
     };
-    return { resumen, plan };
+    return { resumen, plan, noCoinciden };
+  }
+
+  /** La hoja Domicilios (spec 058, E2): colonia, calle, edificio y casa, sin adivinar ni reactivar. */
+  private domiciliosDelArchivo(
+    filas: readonly FilaLeida[], catalogo: CatalogoDomicilios,
+    x: { falla: (f: FilaLeida, c: string, m: string) => boolean; avisa: (f: FilaLeida, c: string, m: string) => void; contar: (h: Hoja, c: keyof Conteos) => void; cuenta: (f: FilaLeida, a: Accion) => void },
+  ): void {
+    const usaColonias = catalogo.conColonias || filas.some((f) => vacio(f.v.colonia));
+    const edificioDe = (v: Record<string, string>) => `${normalizarTexto(v.colonia)}|${normalizarTexto(v.calle)}|${normalizarEdificio(v.edificio)}`;
+    const dentroDe = (v: Record<string, string>): boolean | null | undefined => {
+      const t = normalizarTexto(v.dentro_fraccionamiento);
+      return t === '' ? null : SI.has(t) ? true : NO.has(t) ? false : undefined;
+    };
+    // «Dentro del fraccionamiento» es del edificio: si el archivo dice las dos cosas, no se elige una.
+    const dichos = new Map<string, Set<boolean>>();
+    for (const { v } of filas) {
+      const d = dentroDe(v);
+      if (typeof d === 'boolean') dichos.set(edificioDe(v), (dichos.get(edificioDe(v)) ?? new Set()).add(d));
+    }
+    const vistas = new Set<string>();
+    let avisoDentro = false;
+    const avisadas = new Set<string>();
+    for (const f of filas) {
+      const { v } = f;
+      const rechazo = ((): Rechazo | null => {
+        if (!vacio(v.calle)) return { columna: 'calle', motivo: 'La calle es obligatoria.' };
+        if (normalizarInterior(v.interior) === '') return { columna: 'interior', motivo: 'El depto o casa es obligatorio.' };
+        const k = `${edificioDe(v)}|${normalizarInterior(v.interior)}`;
+        if (vistas.has(k)) return { columna: 'interior', motivo: 'El domicilio está repetido en el archivo.' };
+        vistas.add(k);
+        if (dentroDe(v) === undefined) return { columna: 'dentro_fraccionamiento', motivo: 'Dentro del fraccionamiento es Sí o No.' };
+        const conEdificio = normalizarEdificio(v.edificio) !== '';
+        if (conEdificio && (dichos.get(edificioDe(v))?.size ?? 0) > 1) return { columna: 'dentro_fraccionamiento', motivo: 'El archivo trae Sí y No para el mismo edificio.' };
+        const r = catalogo.domicilioDeHoja(v as unknown as Textos, dentroDe(v) as boolean | null, usaColonias);
+        if (esRechazo(r)) return r;
+        x.cuenta(f, r.accion);
+        if (!conEdificio && dentroDe(v) !== null && !avisoDentro) {
+          avisoDentro = true;
+          x.avisa(f, 'dentro_fraccionamiento', 'Dentro del fraccionamiento se guarda en el edificio: en las casas sin edificio no se guarda.');
+        }
+        if (r.calleEnBaja && !avisadas.has(normalizarTexto(v.calle))) {
+          avisadas.add(normalizarTexto(v.calle));
+          x.avisa(f, 'calle', 'Hay una calle con ese nombre dada de baja: no se reactiva, se crea otra.');
+        }
+        return null;
+      })();
+      if (!rechazo) continue;
+      x.contar(f.hoja, 'conError');
+      x.falla(f, rechazo.columna, rechazo.motivo);
+    }
   }
 
   // --- confirmar: una sola transacción (la de la petición), por lotes ---
@@ -739,6 +868,43 @@ export class ImportacionService {
     }
   }
 
+  /** Con el candado del catálogo tomado: ninguna otra importación se confirmó desde que se leyó lo guardado para esta vista previa. */
+  private async exigirVigente(imp: Importacion, confirmadasAntes?: number): Promise<void> {
+    const confirmadas = { privadaId: this.privadaId, estado: 'confirmada' };
+    const ultima = await this.m.findOne(Importacion, { where: confirmadas, order: { confirmadaEn: 'DESC' }, select: { id: true, archivoNombre: true, confirmadaEn: true } });
+    if (!ultima) return;
+    // Las vistas previas de antes de este cambio no guardaron el conteo: valen las fechas.
+    const vieja = confirmadasAntes === undefined ? (ultima.confirmadaEn as Date) > imp.creadoEn : (await this.m.countBy(Importacion, confirmadas)) !== confirmadasAntes;
+    if (vieja) throw DESACTUALIZADA(ultima);
+  }
+
+  /**
+   * Un vehículo que la vista previa daba por nuevo y la caja registró mientras tanto se empareja con la misma regla, en vez de duplicarse. Los que la
+   * vista previa ya había emparejado no se vuelven a usar.
+   */
+  private async emparejarAlConfirmar(plan: Plan, idsTitular: ReadonlyMap<string, string>): Promise<{ total: number; actualizados: number }> {
+    const res = { total: 0, actualizados: 0 };
+    const porTitular = new Map<string, PlanVehiculo[]>();
+    for (const v of plan.vehiculos.filter((x) => x.accion === 'nueva')) {
+      const id = idsTitular.get(v.titular);
+      if (id) porTitular.set(id, [...(porTitular.get(id) ?? []), v]);
+    }
+    if (porTitular.size === 0) return res;
+    const usados = new Set(plan.vehiculos.flatMap((v) => v.existenteId ?? []));
+    const suyos = new Map<string, Vehiculo[]>();
+    for (const v of await this.m.find(Vehiculo, { where: { privadaId: this.privadaId, titularId: In([...porTitular.keys()]) }, order: { creadoEn: 'ASC', id: 'ASC' } })) {
+      if (!usados.has(v.id)) suyos.set(v.titularId, [...(suyos.get(v.titularId) ?? []), v]);
+    }
+    for (const [id, existentes] of suyos) {
+      for (const [v, existente] of emparejarVehiculos(porTitular.get(id) as PlanVehiculo[], existentes).pares) {
+        Object.assign(v, { existenteId: existente.id, accion: accionVehiculo(v, existente) });
+        res.total++;
+        if (v.accion === 'actualizada') res.actualizados++;
+      }
+    }
+    return res;
+  }
+
   async confirmar(id: string): Promise<{ id: string; estado: string; conteos: ConteosResumen; omitidos: TagOmitido[] }> {
     const s = this.contexto.sesion();
     // Spec 008 (R-7): la privada FOR SHARE es el primer bloqueo (orden global privada → titular → unidad → TAGs); la modalidad no
@@ -746,11 +912,14 @@ export class ImportacionService {
     // SCRUM-84: los candados `cuenta:` de los celulares que cambian van antes que cualquier otro.
     const celulares = await this.cambiosDeCelular(id);
     await bloquearCuentas(this.m, celulares.flatMap((c) => [c.anterior, c.nuevo]));
+    // Spec 058: el mismo candado que el alta de domicilios en la caja, también antes que cualquier fila.
+    await this.m.query("SELECT pg_advisory_xact_lock(hashtext('domicilios:' || $1::text))", [this.privadaId]);
     const modalidad = await modalidadBloqueada(this.m, this.privadaId);
     const imp = await this.m.createQueryBuilder(Importacion, 'i').setLock('pessimistic_write').where('i.id = :id AND i.privadaId = :p', { id, p: this.privadaId }).getOne();
     if (!imp) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
     if (imp.estado !== 'vista_previa') throw new ErrorApi(409, 'IMPORTACION_RESUELTA', 'Esta importación ya se confirmó.', { detalles: { estado: imp.estado } });
-    const { plan } = imp.resultado as unknown as { plan: Plan };
+    const { plan, confirmadasAntes } = imp.resultado as unknown as { plan: Plan; confirmadasAntes?: number };
+    await this.exigirVigente(imp, confirmadasAntes);
     const base = { empresaId: s.empresaId as string, privadaId: this.privadaId };
     let lote = 0;
     const lotes = async <T>(items: T[], escribir: (parte: T[]) => Promise<void>) => {
@@ -759,9 +928,6 @@ export class ImportacionService {
         await escribir(items.slice(i, i + LOTE));
       }
     };
-    // `indexPredicate`: el único de calles es parcial (solo activas, spec 004) y ON CONFLICT debe nombrar su predicado.
-    const crear = <T extends object>(clase: new () => T, valores: object[], actualizar: string[], conflicto: string[], indexPredicate?: string) =>
-      this.m.createQueryBuilder().insert().into(clase).values(valores as never[]).orUpdate(actualizar, conflicto, { indexPredicate }).execute();
     /** INSERT ... ON CONFLICT con expresiones en el SET (COALESCE: un vacío del archivo no borra lo que ya hay). */
     const upsert = async (tabla: string, columnas: string[], filas: unknown[][], conflicto: string, cambios: string[], predicado?: string) => {
       const params: unknown[] = [];
@@ -769,30 +935,8 @@ export class ImportacionService {
       await this.m.query(`INSERT INTO ${tabla} (${columnas.join(', ')}) VALUES ${valores} ON CONFLICT (${conflicto})${predicado ? ` WHERE ${predicado}` : ''} DO UPDATE SET ${cambios.join(', ')}`, params);
     };
 
-    // 1. Calles. La que ya existe conserva su colonia: el único la incluye (spec 058).
-    const callesPlan = new Set([...plan.calles, ...plan.unidades].map((x) => ('nombreNorm' in x ? x.nombreNorm : x.calleNorm)));
-    const activas = () => this.m.find(Calle, { where: { privadaId: this.privadaId, estado: 'activa' } });
-    const previas = await activas();
-    if ([...repetidas(previas)].some((n) => callesPlan.has(n))) throw new ErrorApi(409, 'CALLE_REPETIDA', `${CALLE_REPETIDA} Vuelve a subir el archivo.`);
-    const coloniaDe = new Map(previas.map((c) => [c.nombreNorm, c.coloniaId]));
-    await lotes(plan.calles.filter((c) => c.accion !== 'sinCambios'), (parte) =>
-      crear(Calle, parte.map((c) => ({ ...base, coloniaId: coloniaDe.get(c.nombreNorm) ?? null, nombre: c.nombre, nombreNorm: c.nombreNorm, claveCorta: c.claveCorta, creadoPor: s.usuarioId })), ['clave_corta', 'nombre'], ['privada_id', 'colonia_id', 'nombre_norm'], "estado = 'activa'").then(() => undefined),
-    );
-    const idsCalle = new Map((await activas()).map((c) => [c.nombreNorm, c.id]));
-    // 2. Edificios y unidades
-    const edificios = new Map<string, Edificio>();
-    const llave = (u: PlanUnidad) => `${u.calleNorm}|${normalizarEdificio(u.edificio ?? '')}`;
-    for (const u of plan.unidades) {
-      if (!u.edificio || edificios.has(llave(u))) continue;
-      edificios.set(llave(u), await edificioPorNombre(this.m, this.bitacora, { ...base, calleId: idsCalle.get(u.calleNorm) as string, nombre: u.edificio, usuarioId: s.usuarioId }));
-    }
-    await lotes(plan.unidades, (parte) =>
-      this.m.createQueryBuilder().insert().into(Unidad).values(parte.map((u) => {
-        const edificio = edificios.get(llave(u));
-        return { ...base, calleId: idsCalle.get(u.calleNorm) as string, edificioId: edificio?.id ?? null, edificio: edificio?.nombre ?? null, interior: u.interior, clave: u.clave, busqueda: u.busqueda, creadoPor: s.usuarioId };
-      })).orIgnore().execute().then(() => undefined),
-    );
-    const idsUnidad = new Map((await this.m.find(Unidad, { where: { privadaId: this.privadaId, estado: 'activa' } })).map((u) => [u.clave, u.id]));
+    // 1 y 2. Colonias, calles, edificios y casas
+    const casaDe = await this.escribirDomicilios(plan, { ...base, usuarioId: s.usuarioId }, lotes);
     const tomados = await this.tomarCelulares(plan, celulares);
     await this.soltarEnUso(plan);
     const mueven = tomados.filter((c) => plan.titulares.some((t) => t.existenteId === c.id && t.celular !== null));
@@ -806,7 +950,7 @@ export class ImportacionService {
         ['empresa_id', 'privada_id', 'tipo', 'busqueda', 'creado_por', 'importacion_id', ...CAMPOS_IMPORTADOS.map((c) => c.columna)],
         parte.map((t) => {
           const valor: Partial<Record<(typeof CAMPOS_IMPORTADOS)[number]['campo'], unknown>> = {
-            ...t, celular: t.celular ?? (exigeTelefono(t.tipo) ? TELEFONO_PROVISIONAL : null), casa: t.unidadClave ? idsUnidad.get(t.unidadClave) ?? null : null,
+            ...t, celular: t.celular ?? (exigeTelefono(t.tipo) ? TELEFONO_PROVISIONAL : null), casa: casaDe(t),
           };
           return [base.empresaId, base.privadaId, t.tipo, t.busqueda, s.usuarioId, id, ...CAMPOS_IMPORTADOS.map((c) => valor[c.campo] ?? null)];
         }),
@@ -833,7 +977,12 @@ export class ImportacionService {
     const casas = modalidad === 'por_unidad'
       ? await bloquearUnidades(this.m, this.privadaId, [...new Set(titularesPrivada.filter((t) => t.claveExterna && delArchivo.has(t.claveExterna) && tipoDe.get(t.id) === 'residente' && t.unidadId).map((t) => t.unidadId as string))])
       : [];
+    // Spec 058 (E2): las casas de todas las filas siguen activas. Después de los titulares, como en todo el sistema.
+    const destino = [...new Set(plan.titulares.map(casaDe).filter((x): x is string => x !== null))];
+    const vivas: { estado: string }[] = destino.length ? await this.m.query('SELECT estado FROM unidades WHERE privada_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR SHARE', [this.privadaId, destino]) : [];
+    if (vivas.length < destino.length || vivas.some((u) => u.estado !== 'activa')) throw DOMICILIO_CAMBIO();
     // 4. Vehículos: los emparejados se completan (sin borrar), los demás son nuevos
+    const yaEstaban = await this.emparejarAlConfirmar(plan, idsTitular);
     const nuevos = plan.vehiculos.filter((v) => v.accion === 'nueva');
     // Orden explícito: cada vehículo nuevo lleva un `creado_en` creciente (en el orden del archivo), así el "orden dentro del titular" no depende del UUID.
     const inicio = Date.now();
@@ -916,14 +1065,113 @@ export class ImportacionService {
     const omitidasPrevia = (imp.resultado as unknown as { resumen: Resumen }).resumen.historial?.omitidas;
     const historial = plan.historial && omitidasPrevia ? await this.escribirHistorial(plan.historial, omitidasPrevia, id, base, s.usuarioId, lotes, new Set(omitidos.filter((x) => x.motivo !== CANCELADO).map((x) => x.numero))) : null;
 
+    // «Se conservaron porque tienen cobros»: solo los que los tienen. Los omitidos cuentan en `sinCambios` y salen con su motivo.
+    const conservados = plan.tags.filter((t) => t.accion === 'conservado' && !seOmite.has(t.numero)).map((t) => t.numero);
+    const [{ n: siguenConCobro }]: { n: number }[] = await this.m.query(`SELECT count(*)::int AS n FROM tags WHERE privada_id = $1 AND numero = ANY ($2) AND asignacion_actual AND ${CON_COBROS}`, [this.privadaId, conservados]);
     const previos = (imp.resultado as unknown as { resumen: Resumen }).resumen.conteos;
     const conteos: ConteosResumen = {
-      ...previos, nuevas: previos.nuevas - nuevasOmitidas, actualizadas: previos.actualizadas - nuevosConservados - yaNoCambian + cambianAhora,
-      sinCambios: previos.sinCambios + nuevosConservados + nuevasOmitidas + yaNoCambian - cambianAhora, conservados: previos.conservados + nuevosConservados + nuevasOmitidas,
+      ...previos, nuevas: previos.nuevas - nuevasOmitidas - yaEstaban.total, actualizadas: previos.actualizadas - nuevosConservados - yaNoCambian + cambianAhora + yaEstaban.actualizados,
+      sinCambios: previos.sinCambios + nuevosConservados + nuevasOmitidas + yaNoCambian - cambianAhora + yaEstaban.total - yaEstaban.actualizados, conservados: conservadosAhora.size + siguenConCobro,
     };
     await this.m.update(Importacion, { id }, { estado: 'confirmada', conteos: conteos as never, confirmadaEn: new Date(), actualizadoEn: new Date(), actualizadoPor: s.usuarioId });
     await this.bitacora.registrar({ entidad: 'importacion', entidadId: id, privadaId: this.privadaId, accion: 'confirmar', despues: { archivo: imp.archivoNombre, ...conteos, ...(historial ? { historial } : {}), ...(cambiaronDespues.length > 0 ? { omitidos: cambiaronDespues } : {}) } });
     return { id, estado: 'confirmada', conteos, omitidos: cambiaronDespues };
+  }
+
+  /**
+   * Escribe el catálogo del plan (spec 058) y devuelve la casa de cada titular. Lo que ya existe se busca otra vez y conserva su id; lo que otra persona
+   * agregó igual mientras tanto se usa. Si algo del plan ya no está (renombrado, movido o en baja) es 409 y no se guarda nada.
+   */
+  private async escribirDomicilios(
+    plan: Plan, quien: { empresaId: string; privadaId: string; usuarioId: string }, lotes: <T>(items: T[], escribir: (parte: T[]) => Promise<void>) => Promise<void>,
+  ): Promise<(t: PlanTitular) => string | null> {
+    const { empresaId, privadaId, usuarioId } = quien;
+    const base = { empresaId, privadaId };
+    const colonias = new Map((await this.m.find(Colonia, { where: { privadaId, estado: 'activa' } })).map((c) => [c.nombreNorm, c.id]));
+    for (const c of plan.colonias ?? []) if (!colonias.has(c.nombreNorm)) colonias.set(c.nombreNorm, (await coloniaPorNombre(this.m, this.bitacora, { ...quien, nombre: c.nombre })).id);
+    const normDe = new Map([...colonias].map(([norm, id]) => [id, norm]));
+    const llave = (colonia: string | null, norm: string) => `${colonia ?? ''}|${norm}`;
+    const activas = () => this.m.find(Calle, { where: { privadaId, estado: 'activa' } });
+    const previas = await activas();
+    // Un plan anterior a la E2 no dice la colonia: vale la única calle con ese nombre, y si ya hay dos se vuelve a subir.
+    const coloniaDe = (x: { colonia?: string | null }, norm: string): string | null => {
+      if (x.colonia !== undefined) return x.colonia;
+      const iguales = previas.filter((c) => c.nombreNorm === norm);
+      if (iguales.length > 1) throw DOMICILIO_CAMBIO();
+      return iguales[0]?.coloniaId ? normDe.get(iguales[0].coloniaId) ?? null : null;
+    };
+    const idColonia = (norm: string | null): string | null => {
+      if (norm === null) return null;
+      const id = colonias.get(norm);
+      if (!id) throw DOMICILIO_CAMBIO();
+      return id;
+    };
+    const porId = new Map(previas.map((c) => [c.id, c]));
+    for (const c of plan.calles.filter((x) => x.id && x.accion !== 'sinCambios').sort((a, b) => ((a.id as string) < (b.id as string) ? -1 : 1))) {
+      const coloniaId = idColonia(c.colonia ?? null);
+      const choca = previas.some((x) => x.id !== c.id && x.nombreNorm === c.nombreNorm && x.coloniaId === coloniaId);
+      const [, n]: [unknown, number] = choca || !porId.has(c.id as string) ? [null, 0] : await this.m.query(
+        `UPDATE calles SET colonia_id = $3, clave_corta = $4, nombre = $5, actualizado_en = now(), actualizado_por = $6
+         WHERE id = $1 AND privada_id = $2 AND estado = 'activa' AND nombre_norm = $7 AND (colonia_id IS NOT DISTINCT FROM $3 OR ($8 AND colonia_id IS NULL))`,
+        [c.id, privadaId, coloniaId, c.claveCorta, c.nombre, usuarioId, c.nombreNorm, c.asignar === true],
+      );
+      if (n === 0) throw DOMICILIO_CAMBIO();
+      if (c.asignar) await this.bitacora.registrar({ entidad: 'calle', entidadId: c.id as string, privadaId, accion: 'editar', antes: { coloniaId: null }, despues: { coloniaId } });
+    }
+    // Las de la hoja Calles, como siempre: si alguien la creó mientras tanto, toma la clave del archivo. Las de Domicilios usan la que ya esté.
+    for (const generada of [false, true]) {
+      await lotes(plan.calles.filter((c) => !c.id && c.accion !== 'sinCambios' && !!c.generada === generada), async (parte) => {
+        const q = this.m.createQueryBuilder().insert().into(Calle).values(parte.map((c) => ({ ...base, coloniaId: idColonia(coloniaDe(c, c.nombreNorm)), nombre: c.nombre, nombreNorm: c.nombreNorm, claveCorta: c.claveCorta, creadoPor: usuarioId })));
+        // El único de calles es parcial (solo activas, spec 004) y ON CONFLICT debe nombrar su predicado.
+        await (generada ? q.orIgnore() : q.orUpdate(['clave_corta', 'nombre'], ['privada_id', 'colonia_id', 'nombre_norm'], { indexPredicate: "estado = 'activa'" })).execute();
+      });
+    }
+    const calles = new Map<string, Calle>();
+    if (plan.unidades.length + (plan.edificios?.length ?? 0) > 0) {
+      const usadas = new Set([...plan.unidades, ...(plan.edificios ?? [])].map((x) => llave(coloniaDe(x, x.calleNorm), x.calleNorm)));
+      const llaveDe = (c: Calle) => llave(c.coloniaId ? normDe.get(c.coloniaId) ?? '?' : null, c.nombreNorm);
+      const ids = (await activas()).filter((c) => usadas.has(llaveDe(c))).map((c) => c.id);
+      // FOR SHARE, como el alta en la caja: una baja o un traslado en curso termina antes.
+      for (const c of await this.m.createQueryBuilder(Calle, 'c').setLock('pessimistic_read').where("c.id = ANY (:ids) AND c.estado = 'activa'", { ids }).orderBy('c.id').getMany()) calles.set(llaveDe(c), c);
+      if ([...usadas].some((k) => !calles.has(k))) throw DOMICILIO_CAMBIO();
+    }
+    const calleDe = (x: { colonia?: string | null; calleNorm: string }) => calles.get(llave(coloniaDe(x, x.calleNorm), x.calleNorm)) as Calle;
+    const edificios = new Map<string, Edificio>();
+    const edificioDe = async (calle: Calle, nombre: string, dentroFraccionamiento: boolean | null = null): Promise<Edificio> => {
+      const k = `${calle.id}|${normalizarEdificio(nombre)}`;
+      const e = edificios.get(k) ?? (await edificioPorNombre(this.m, this.bitacora, { ...quien, calleId: calle.id, nombre, dentroFraccionamiento }));
+      edificios.set(k, e);
+      return e;
+    };
+    for (const p of plan.edificios ?? []) {
+      const e = await edificioDe(calleDe(p), p.nombre, p.dentro);
+      if (p.dentro === null || e.dentroFraccionamiento === p.dentro) continue;
+      await this.m.update(Edificio, { id: e.id }, { dentroFraccionamiento: p.dentro, actualizadoEn: new Date(), actualizadoPor: usuarioId });
+      await this.bitacora.registrar({ entidad: 'edificio', entidadId: e.id, privadaId, accion: 'editar', antes: { dentroFraccionamiento: e.dentroFraccionamiento }, despues: { dentroFraccionamiento: p.dentro } });
+    }
+    const nuevas: { clave: string; valores: { calleId: string; edificioId: string | null; edificio: string | null; interior: string; clave: string; busqueda: string } }[] = [];
+    for (const u of plan.unidades) {
+      const calle = calleDe(u);
+      const edificio = normalizarEdificio(u.edificio ?? '') ? await edificioDe(calle, u.edificio as string) : null;
+      // Se deriva de lo que hay ahora: si la calle tiene otra clave corta que en la vista previa, manda la suya.
+      nuevas.push({ clave: u.clave, valores: { calleId: calle.id, edificioId: edificio?.id ?? null, edificio: edificio?.nombre ?? null, interior: u.interior, ...derivarUnidad(calle, edificio?.nombre, u.interior) } });
+    }
+    await lotes(nuevas, (parte) => this.m.createQueryBuilder().insert().into(Unidad).values(parte.map((u) => ({ ...base, ...u.valores, creadoPor: usuarioId }))).orIgnore().updateEntity(false).execute().then(() => undefined));
+    const casas = await this.m.find(Unidad, { where: { privadaId, estado: 'activa' }, select: { id: true, clave: true, calleId: true, edificioId: true, interior: true } });
+    const porClave = new Map(casas.map((u) => [u.clave, u]));
+    const idsNuevas = new Map<string, string>();
+    for (const { clave, valores } of nuevas) {
+      const u = porClave.get(valores.clave);
+      if (!u || u.calleId !== valores.calleId || u.edificioId !== valores.edificioId) throw DOMICILIO_CAMBIO(); // la clave ya es de otro domicilio
+      idsNuevas.set(clave, u.id);
+    }
+    return (t) => {
+      if (t.unidadId) return t.unidadId;
+      if (!t.unidadClave) return null;
+      const id = idsNuevas.get(t.unidadClave) ?? porClave.get(t.unidadClave)?.id;
+      if (!id) throw DOMICILIO_CAMBIO();
+      return id;
+    };
   }
 
   /**

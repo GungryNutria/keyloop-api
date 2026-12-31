@@ -1,7 +1,7 @@
 import { type EntityManager, In } from 'typeorm';
 import { ErrorApi } from '../../comun/error-api';
-import { normalizarEdificio } from '../../core/unidad';
-import { Edificio, type Unidad } from '../../db/entidades';
+import { normalizarEdificio, normalizarTexto } from '../../core/unidad';
+import { Colonia, Edificio, type Unidad } from '../../db/entidades';
 import type { BitacoraService } from '../bitacora/bitacora.service';
 
 /** El nombre del edificio de cada casa, por id de edificio (spec 058). Es la única fuente: `unidades.edificio` no se lee. */
@@ -43,4 +43,22 @@ export async function edificioPorNombre(m: EntityManager, bitacora: BitacoraServ
   const edificio = await buscar();
   if (!edificio) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
   return edificio;
+}
+
+/** La colonia activa con ese nombre; si no existe la crea, con la misma regla que `edificioPorNombre`. */
+export async function coloniaPorNombre(m: EntityManager, bitacora: BitacoraService, c: { empresaId: string; privadaId: string; nombre: string; usuarioId: string }): Promise<Colonia> {
+  const nombre = c.nombre.trim();
+  const nombreNorm = normalizarTexto(nombre);
+  const buscar = () => m.findOne(Colonia, { where: { privadaId: c.privadaId, nombreNorm, estado: 'activa' }, lock: { mode: 'pessimistic_read' } });
+  const previa = await buscar();
+  if (previa) return previa;
+  const [creada]: { id: string }[] = await m.query(
+    `INSERT INTO colonias (empresa_id, privada_id, nombre, nombre_norm, creado_por) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (privada_id, nombre_norm) WHERE estado = 'activa' DO NOTHING RETURNING id`,
+    [c.empresaId, c.privadaId, nombre, nombreNorm, c.usuarioId],
+  );
+  if (creada) await bitacora.registrar({ entidad: 'colonia', entidadId: creada.id, privadaId: c.privadaId, accion: 'crear', despues: { nombre } });
+  const colonia = await buscar();
+  if (!colonia) throw new ErrorApi(404, 'NO_ENCONTRADO', 'No se encontró lo que buscas.');
+  return colonia;
 }

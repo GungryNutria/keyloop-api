@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs';
 import { Client } from 'pg';
 import { derivarUnidad } from '../src/core/unidad';
 import { conContexto } from '../src/db/contexto';
@@ -193,30 +192,6 @@ describe('domicilios (spec 058, E1)', () => {
     }
   });
 
-  it('la importación de hoy no elige entre dos calles iguales y conserva la colonia de la que actualiza', async () => {
-    const importar = async (hojas: Record<string, string[][]>) => {
-      const libro = new ExcelJS.Workbook();
-      for (const [nombre, datos] of Object.entries(hojas)) libro.addWorksheet(nombre).addRows(datos);
-      return admin().enviarArchivo(`${V}/importaciones`, Buffer.from(await libro.xlsx.writeBuffer()), 'domicilios.xlsx');
-    };
-    const titular = (clave: string, calle: string, celular: string) => [clave, 'residente', `Persona ${clave}`, celular, calle, 'Torre N', '1', 'propietario'];
-    const TIT = ['clave_externa', 'tipo', 'nombre', 'celular', 'calle', 'edificio', 'interior', 'tenencia'];
-    const antes = await cuantos();
-    const r = await importar({
-      Calles: [['nombre', 'clave_corta'], ['Privada Olivo', 'PRIVADAOLI'], ['Prol. Jacaranda', 'PJ']],
-      Titulares: [TIT, titular('D-1', 'Privada Olivo', '8710000911'), titular('D-2', 'Prol. Jacaranda', '8710000912')],
-    });
-    expect(r.body.errores.map((x: { hoja: string; fila: number; columna: string }) => [x.hoja, x.fila, x.columna])).toEqual([['Calles', 3, 'nombre'], ['Titulares', 3, 'calle']]);
-    const bien = await importar({ Calles: [['nombre', 'clave_corta'], ['PRIVADA OLIVO', 'PRIVADAOLI']], Titulares: [TIT, titular('D-1', 'Privada Olivo', '8710000911')] });
-    await db.query("UPDATE calles SET clave_corta = 'PRIVADAOLI' WHERE nombre_norm = 'privada olivo'");
-    expect((await admin().post(`${V}/importaciones/${bien.body.id}/confirmar`)).status).toBe(200);
-    expect(await cuantos()).toEqual({ ...antes, edificios: antes.edificios + 1, unidades: antes.unidades + 1 });
-    const olivo = (await calles()).find((c) => c.nombre === 'Privada Olivo') as { id: string; colonia: string; unidades: number };
-    expect([olivo.colonia, olivo.unidades]).toEqual(['Las Lomas', 3]);
-    const { edificios } = (await caja().get(`${V}/calles/${olivo.id}/edificios`)).body;
-    expect((await caja().get(`${V}/calles/${olivo.id}/unidades?edificioId=${edificios[0].id}`)).body).toMatchObject([{ clave: 'PRIVADAOLI-N-1', conResidentes: true }]);
-  });
-
   it('dar de baja una calle vacía se lleva sus edificios vacíos, y mover sus casas conserva «dentro del fraccionamiento»', async () => {
     const [de, a] = [(await admin().post(`${V}/calles`, { nombre: 'Calle Origen', claveCorta: 'ORI' })).body.id, (await admin().post(`${V}/calles`, { nombre: 'Calle Llegada', claveCorta: 'LLE' })).body.id];
     const id = (await agregar({ calleId: de, edificio: 'Torre M', interior: '1' })).body.id;
@@ -291,11 +266,19 @@ describe('domicilios (spec 058, E1)', () => {
       `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular)
        SELECT empresa_id, privada_id, 'residente', 'Habitante ' || clave, 'habitante ' || lower(clave), id, 'propietario', '8730000' || lpad((row_number() OVER ())::text, 3, '0')
        FROM unidades WHERE clave ~ '^(IMAGINARIA|QUIMERA|SUPUESTA)-' AND length(interior) >= 2 AND clave <> 'SUPUESTA-1-12'`);
+    // «Calle» no cuenta, y tampoco estorba si es todo el nombre de la calle.
+    await insertar('Calle Siete', 'SIETE', n(1, 21).map((i): [string, string] => ['7', i]));
+    for (const [nombre, clave] of [['Calle', 'SOLOCALLE'], ['Casa', 'SOLOCASA'], ['Torre', 'SOLOTORRE']]) await insertar(nombre, clave, n(1, 19).map((i): [null, string] => [null, i]));
+    await db.query(
+      `INSERT INTO titulares (empresa_id, privada_id, tipo, nombre, busqueda, unidad_id, tenencia, celular)
+       SELECT empresa_id, privada_id, 'residente', 'Habitante ' || clave, 'habitante ' || lower(clave), id, 'propietario', '8750000' || lpad((row_number() OVER ())::text, 3, '0')
+       FROM unidades WHERE clave ~ '^(SIETE|SOLO[A-Z]+)-' AND interior <> '1'`);
     const primera = async (q: string) => [q, (await buscar(q))[0]?.titulo];
     for (const [q, clave] of [
       ['calzada imaginaria c 1', 'IMAGINARIA-C-1'], ['Calzada Imaginaria, Torre C, 1', 'IMAGINARIA-C-1'], ['depto 1 torre C calzada imaginaria', 'IMAGINARIA-C-1'], ['IMAGINARIA-C-1', 'IMAGINARIA-C-1'],
       ['calzada imaginaria 31-2 1', 'IMAGINARIA-31-2-1'], ['calzada imaginaria 31-2 001', 'IMAGINARIA-31-2-1'], ['calzada imaginaria c 001', 'IMAGINARIA-C-1'], ['calzada imaginaria 07 1', 'IMAGINARIA-07-1'], ['calzada imaginaria 7 1', 'IMAGINARIA-07-1'],
       ['casa quimera 1', 'QUIMERA-1'], ['ronda supuesta 1 12', 'SUPUESTA-1-12'], ['ronda supuesta 12 1', 'SUPUESTA-12-1'], ['calzada imaginaria c 10', 'IMAGINARIA-C-10'],
+      ['siete 7 1', 'SIETE-7-1'], ['calle siete 7 1', 'SIETE-7-1'], ['siete torre 7 depto 1', 'SIETE-7-1'], ['calle 1', 'SOLOCALLE-1'], ['casa 1', 'SOLOCASA-1'], ['torre 1', 'SOLOTORRE-1'],
     ]) expect(await primera(q)).toEqual([q, `Unidad ${clave}`]);
     expect((await buscar('calzada imaginaria c 10'))[1].titulo).toBe('Habitante IMAGINARIA-C-10');
     // Lo parcial sigue con las ocupadas primero.

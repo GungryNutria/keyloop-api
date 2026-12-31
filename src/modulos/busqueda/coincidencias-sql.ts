@@ -3,6 +3,9 @@ import { normalizarTexto } from '../../core/unidad';
 /** Palabras que describen la dirección pero no están en el texto normalizado de la unidad. */
 const PALABRAS_DE_DIRECCION = new Set(['torre', 'edificio', 'edif', 'depto', 'dpto', 'departamento', 'casa', 'int', 'interior']);
 
+/** Tampoco cuenta para saber si el domicilio está completo, porque «Calle Siete» se escribe «siete»; al buscar sí se compara, porque está en el texto. */
+const NO_CUENTAN = new Set([...PALABRAS_DE_DIRECCION, 'calle']);
+
 /** Una condición con un solo parámetro: `sql` recibe su marcador (`$2`) y `valor` es lo que se le pasa. */
 export interface Condicion {
   sql: (marcador: string) => string;
@@ -33,9 +36,9 @@ export interface Coincidencias {
   nombre: Condicion | null;
   /** Clave o texto de la unidad. */
   unidad: Condicion | null;
-  /** De las que coinciden en `unidad`, la escrita completa (spec 058): las mismas palabras de su domicilio, en cualquier orden, o su clave. */
+  /** De las que coinciden en `unidad`, la escrita completa (spec 058): las mismas palabras de su domicilio, en cualquier orden y sin contar «calle», «torre» o «casa», o su clave. */
   completa: Condicion | null;
-  /** De las completas, la que además va en el orden escrito («1 12» es edificio 1, casa 12). */
+  /** De las completas, más alto la que va en el orden escrito («1 12» es edificio 1, casa 12) y, sobre ella, la idéntica («casa 5» es la calle Casa, no la calle «Calle»). */
   enOrden: Condicion | null;
 }
 
@@ -54,13 +57,15 @@ export function coincidencias(q: string): Coincidencias | null {
   const conCeros = /^0\d{3,}$/.test(texto);
   const deDomicilio = (x: string) => `(^|[^a-z0-9ñ])${conCeros || !/^\d/.test(x) ? x : `0*${x.replace(/^0+(?=\d)/, '')}`}`;
   const tagCompleto = digitos.length === 8;
-  const descriptivas = [...PALABRAS_DE_DIRECCION].join('|');
+  const descriptivas = [...NO_CUENTAN].join('|');
   const entre = `[^a-z0-9ñ]+((${descriptivas})[^a-z0-9ñ]+)*`;
-  const enteras = deUnidad.map((x) => `${deDomicilio(x)}($|[^a-z0-9ñ])`);
-  const sueltas = deUnidad.map((x) => deDomicilio(x).replace('(^|[^a-z0-9ñ])', ''));
-  const seguidas = `^((${descriptivas})[^a-z0-9ñ]+)*${sueltas.join(entre)}$`;
-  // Una casa tiene al menos calle y número: una sola palabra nunca es un domicilio completo.
-  const esDomicilio = deUnidad.length > 1;
+  const cuentan = palabras.filter((x) => !NO_CUENTAN.has(x));
+  const enteras = cuentan.map((x) => `${deDomicilio(x)}($|[^a-z0-9ñ])`);
+  const suelta = (x: string) => deDomicilio(x).replace('(^|[^a-z0-9ñ])', '');
+  const seguidas = `^((${descriptivas})[^a-z0-9ñ]+)*${cuentan.map(suelta).join(entre)}$`;
+  const literal = `^${palabras.map(suelta).join('[^a-z0-9ñ]+')}$`;
+  // Una casa tiene al menos calle y número: una sola palabra nunca es un domicilio completo. «Casa 5» sí lo es si la calle se llama Casa.
+  const esDomicilio = palabras.length > 1 && cuentan.length > 0;
   return {
     texto, compacto, digitos, tagCompleto,
     tag: !/^\d{4,8}$/.test(digitos) || !soloDigitos ? null : tagCompleto
@@ -75,9 +80,9 @@ export function coincidencias(q: string): Coincidencias | null {
     completa: esDomicilio ? {
       sql: (n) => `(lower(u.clave) ~ (${n}::text[])[1] OR (u.busqueda ~ ALL ((${n}::text[])[2:])
         AND regexp_count(u.busqueda, '(^|[^a-z0-9ñ])(?!(${descriptivas})($|[^a-z0-9ñ]))[a-z0-9ñ]') = cardinality(${n}::text[]) - 1))`,
-      valor: [`^${sueltas.join('[^a-z0-9ñ]+')}$`, ...enteras],
+      valor: [literal, ...enteras],
     } : null,
-    enOrden: esDomicilio ? { sql: (n) => `u.busqueda ~ ${n}`, valor: seguidas } : null,
+    enOrden: esDomicilio ? { sql: (n) => `(u.busqueda ~ (${n}::text[])[1])::int + (u.busqueda ~ (${n}::text[])[2])::int`, valor: [seguidas, literal] } : null,
   };
 }
 

@@ -79,8 +79,8 @@ describe('importar con TAGs ajenos, bloqueados y devueltos (specs 041 y 046)', (
     expect(hecha.omitidos).toEqual([{ numero: '82000002', motivo: 'Está bloqueado (perdido). Quita el bloqueo en Inventario.' }, { numero: '82000003', motivo: 'Ya se devolvió en Inventario: se conserva así.' }]);
     const [{ despues }] = (await db.query("SELECT despues FROM bitacora WHERE entidad = 'importacion' AND entidad_id = $1 AND accion = 'confirmar'", [r.id])).rows;
     expect(despues.omitidos).toEqual(hecha.omitidos);
-    // Los conteos no se mueven: el que ya estaba devuelto venía contado como conservado y el bloqueado pasa de nuevo a conservado.
-    expect([hecha.conteos.nuevas, hecha.conteos.conservados]).toEqual([r.conteos.nuevas - 1, r.conteos.conservados + 1]);
+    // El bloqueado pasa de nuevo a sin cambios; ninguno tiene cobros, así que ninguno cuenta como conservado.
+    expect([hecha.conteos.nuevas, r.conteos.conservados, hecha.conteos.conservados]).toEqual([r.conteos.nuevas - 1, 0, 0]);
     expect((await db.query("SELECT numero, estado FROM inventario_tags WHERE numero IN ('82000001', '82000003') AND privada_id = $1 ORDER BY numero", [e.ids.privadas.norte])).rows.map((x) => x.estado)).toEqual(['libre', 'libre']);
     expect(await Promise.all(['10000003', '10000001', '10000420', '82000001', '82000002', '82000003'].map(quienTiene))).toEqual([['Importada Nueve'], ['María Ejemplo'], [], [], [], []]);
     expect((await db.query("SELECT nombre FROM titulares WHERE clave_externa IN ('X-9', 'P-1') ORDER BY nombre")).rows).toEqual([{ nombre: 'Importada Nueve' }, { nombre: 'Persona Distinta' }]);

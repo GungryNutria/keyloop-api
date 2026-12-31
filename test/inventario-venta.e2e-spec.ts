@@ -298,7 +298,7 @@ describe('importación e inventario (spec 041, I2)', () => {
     }
     const antes = await estado();
     const otra = await subir(archivo, [{ hoja: 'Tags', fila: 4, columna: 'numero', motivo: 'Está bloqueado (perdido). Quita el bloqueo en Inventario.' }]);
-    expect(otra.tags.map((t) => [t.numero, t.accion])).toEqual([['81000001', 'sinCambios'], ['81000002', 'conservado'], ['10000400', 'sinCambios']]);
+    expect(otra.tags.map((t) => [t.numero, t.accion])).toEqual([['81000001', 'sinCambios'], ['81000002', 'sinCambios'], ['10000400', 'sinCambios']]);
     expect(otra.advertencias.map((a) => a.motivo)).toEqual(expect.arrayContaining(['El TAG 81000002 ya se devolvió en Inventario: se conserva así.']));
     await confirmar(otra.id);
     expect(await estado()).toEqual(antes);
@@ -311,7 +311,7 @@ describe('importación e inventario (spec 041, I2)', () => {
     const vista = await subir(await libro([['81000010', 'IMP-1', '2026-12', 'OK']])); // lo reactivaría
     expect(vista.tags[0].accion).toBe('actualizada');
     expect((await e.api('super.norte').post(`${V}/inventario/tags/81000010/estado`, { accion: 'devolver' })).status).toBe(200);
-    expect(await confirmar(vista.id)).toMatchObject({ conservados: 1 });
+    expect(await confirmar(vista.id)).toMatchObject({ conservados: 0, sinCambios: 3 });
     expect(await fila()).toEqual([{ nombre: 'Importado Uno', estado: 'cancelado', actual: false }]);
     await confirmar((await subir(await libro([['81000010', 'IMP-2', '2026-12', 'OK']]))).id);
     expect(await fila()).toEqual([{ nombre: 'Importado Uno', estado: 'cancelado', actual: false }, { nombre: 'Importado Dos', estado: 'activo', actual: true }]);
@@ -356,7 +356,7 @@ describe('importación e inventario (spec 041, I2)', () => {
       { numero: '10000430', motivo: 'Está bloqueado (perdido). Quita el bloqueo en Inventario.' }, { numero: '10000431', motivo: 'La caja lo entregó a Ana Prueba después de la vista previa.' },
       { numero: '10000432', motivo: 'La caja lo entregó a Importado Uno después de la vista previa.' },
     ]);
-    expect([conteos.nuevas, conteos.conservados]).toEqual([1, 3]);
+    expect([conteos.nuevas, conteos.conservados]).toEqual([1, 0]); // ninguno se conservó «porque tiene cobros»: salen en `omitidos`
     expect(await foto()).toEqual(antes);
     expect(await inventarioDe('10000430')).toEqual({ estado: 'bloqueado', motivo: 'perdido' });
     expect((await db.query("SELECT count(*)::int AS n FROM tags WHERE numero = '10000430'")).rows[0].n).toBe(0);

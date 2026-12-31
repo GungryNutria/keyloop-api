@@ -285,6 +285,9 @@ async function llenar(db: Client, privada: string, cajero: string, supervisor: s
       Historial: [['tag', 'mes', 'meses_pagados'], ['10000777', '2026-01', 1], ['10000777', '2026-02', 1], ['10000777', '2026-11', 1]],
     });
     const subir = async () => (await e.api('admin.demo').enviarArchivo(`${V}/importaciones`, archivo, 'buena.xlsx')).body;
+    // Esta privada tiene colonias: la casa del archivo debe estar ya en el catálogo (spec 058, E2).
+    await db.query(`INSERT INTO unidades (empresa_id, privada_id, calle_id, interior, clave, busqueda)
+      SELECT empresa_id, privada_id, id, '5', 'UNO-5', 'calle uno 5' FROM calles WHERE privada_id = $1 AND clave_corta = 'UNO'`, [norte]);
     // El problema: el TAG es de otro titular y el ticket de prueba de febrero recorta el historial.
     const choca = await subir();
     expect(choca.tags.map((t: { numero: string; accion: string }) => [t.numero, t.accion])).toEqual([['10000777', 'conservado']]);
