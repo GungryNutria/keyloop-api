@@ -81,7 +81,7 @@ describe('función SQL estado_cobranza equivale al núcleo', () => {
 
   it('SCRUM-92: con el calendario, la sobrecarga de 7 con `diasAlCorte` = el núcleo, todos los días de 2027 a marzo de 2028; aguanta N hasta 54', async () => {
     const racha = (dia: string, n: number) => Array.from({ length: n }, (_, i) => new Date(Date.parse(dia) + i * 86_400_000).toISOString().slice(0, 10));
-    const cals: Calendario[] = [[], ['2027-01-26', '2027-01-27', '2027-03-29', '2027-05-26'], [...racha('2027-02-01', 28), ...racha('2027-12-20', 27)]].map((x) => ({ aplicaDesde: '2027-01', inhabiles: new Set(x) }));
+    const cals: Calendario[] = [[], ['2027-01-26', '2027-01-27', '2027-03-29', '2027-05-26'], [...racha('2027-02-01', 28), ...racha('2027-12-20', 27)]].map((x) => ({ aplicaDesde: '2027-01', dias: new Map(x.map((f, i) => [f, i % 2 ? 'posponer' : 'inhabil'])) }));
     const dias: string[] = (await ds.query("SELECT to_char(h, 'YYYY-MM-DD') AS h FROM generate_series(date '2027-01-01', date '2028-03-31', interval '1 day') h")).map((x: { h: string }) => x.h);
     const casos = cals.flatMap((calendario) => [[15, 10], [1, 0], [1, 27], [18, 10], [28, 0]].flatMap(([d, n]) => dias.map((hoy) => ({ hoy, d, n, k: diasAlCorte(hoy, d, n, calendario), calendario }))));
     expect(Math.max(...casos.map((c) => c.k))).toBeGreaterThan(27); // fuera de lo que admite la columna

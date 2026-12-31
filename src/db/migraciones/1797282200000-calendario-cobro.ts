@@ -3,19 +3,19 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 /**
  * Calendario de cobro de cada privada (SCRUM-92). Solo agrega: sin filas, o con `aplica_desde` nulo, el corte sigue siendo el fijo.
  * - `calendarios_cobro`: una fila por privada; `aplica_desde` (día 1) es el primer periodo cuyo corte se recorre. `version` detecta a dos personas a la vez.
- * - `dias_inhabiles`: los días en que la oficina cierra. Quitar uno es llenar `retirado_en`; lo demás no cambia (GRANT por columnas). Los domingos no se guardan.
+ * - `calendario_dias`: los días marcados. `inhabil`: la oficina no abre; `posponer`: abre, pero ese día no se hace corte (solo de lunes a jueves: los demás nunca lo hay). Quitar uno es llenar `retirado_en`; lo demás no cambia (GRANT por columnas). Los domingos no se guardan.
  * - Escribe solo el administrador (42501 a los demás). El residente SÍ lee las dos en su privada: el portal calcula su fecha con su propio acceso.
  * - `copiar_configuracion` copia desde cuándo aplica y los días de hoy en adelante, sin las notas. Se parcha sobre la definición vigente; si el texto
  *   esperado no está, la migración falla.
  * `down` falla con 55000 si hay calendarios: se perderían días capturados.
  */
-const TABLAS = ['dias_inhabiles', 'calendarios_cobro'];
+const TABLAS = ['calendario_dias', 'calendarios_cobro'];
 const ANTES = 'FROM descuentos WHERE privada_id = origen;';
 const COPIA = `
         INSERT INTO calendarios_cobro (empresa_id, privada_id, aplica_desde)
           SELECT empresa_id, destino, aplica_desde FROM calendarios_cobro WHERE privada_id = origen;
-        INSERT INTO dias_inhabiles (empresa_id, privada_id, fecha, motivo)
-          SELECT d.empresa_id, destino, d.fecha, d.motivo FROM dias_inhabiles d JOIN privadas o ON o.id = d.privada_id
+        INSERT INTO calendario_dias (empresa_id, privada_id, fecha, tipo, motivo)
+          SELECT d.empresa_id, destino, d.fecha, d.tipo, d.motivo FROM calendario_dias d JOIN privadas o ON o.id = d.privada_id
           WHERE d.privada_id = origen AND d.retirado_en IS NULL AND d.fecha >= (now() AT TIME ZONE o.zona_horaria)::date;`;
 
 async function parcharCopia(q: QueryRunner, de: string, a: string): Promise<void> {
@@ -40,18 +40,20 @@ export class CalendarioCobro1797282200000 implements MigrationInterface {
       CONSTRAINT calendarios_cobro_actualizado_por_fk FOREIGN KEY (empresa_id, actualizado_por) REFERENCES usuarios (empresa_id, id),
       CONSTRAINT calendarios_cobro_aplica_ck CHECK (extract(day FROM aplica_desde) = 1),
       CONSTRAINT calendarios_cobro_notas_ck CHECK (char_length(notas) BETWEEN 1 AND 600))`);
-    await q.query(`CREATE TABLE dias_inhabiles (${comunes},
-      fecha date NOT NULL, motivo text, retirado_en timestamptz, retirado_por uuid,
-      CONSTRAINT dias_inhabiles_pk PRIMARY KEY (id),
-      CONSTRAINT dias_inhabiles_calendario_fk FOREIGN KEY (empresa_id, privada_id) REFERENCES calendarios_cobro (empresa_id, privada_id),
-      CONSTRAINT dias_inhabiles_creado_por_fk FOREIGN KEY (empresa_id, creado_por) REFERENCES usuarios (empresa_id, id),
-      CONSTRAINT dias_inhabiles_retirado_por_fk FOREIGN KEY (empresa_id, retirado_por) REFERENCES usuarios (empresa_id, id),
-      CONSTRAINT dias_inhabiles_domingo_ck CHECK (extract(isodow FROM fecha) <> 7),
-      CONSTRAINT dias_inhabiles_motivo_ck CHECK (char_length(motivo) BETWEEN 1 AND 60),
-      CONSTRAINT dias_inhabiles_retirado_ck CHECK ((retirado_en IS NULL) = (retirado_por IS NULL)))`);
-    await q.query('CREATE UNIQUE INDEX dias_inhabiles_fecha_uq ON dias_inhabiles (privada_id, fecha) WHERE retirado_en IS NULL');
+    await q.query(`CREATE TABLE calendario_dias (${comunes},
+      fecha date NOT NULL, tipo text NOT NULL DEFAULT 'inhabil', motivo text, retirado_en timestamptz, retirado_por uuid,
+      CONSTRAINT calendario_dias_pk PRIMARY KEY (id),
+      CONSTRAINT calendario_dias_calendario_fk FOREIGN KEY (empresa_id, privada_id) REFERENCES calendarios_cobro (empresa_id, privada_id),
+      CONSTRAINT calendario_dias_creado_por_fk FOREIGN KEY (empresa_id, creado_por) REFERENCES usuarios (empresa_id, id),
+      CONSTRAINT calendario_dias_retirado_por_fk FOREIGN KEY (empresa_id, retirado_por) REFERENCES usuarios (empresa_id, id),
+      CONSTRAINT calendario_dias_domingo_ck CHECK (extract(isodow FROM fecha) <> 7),
+      CONSTRAINT calendario_dias_tipo_ck CHECK (tipo IN ('inhabil', 'posponer')),
+      CONSTRAINT calendario_dias_posponer_ck CHECK (tipo <> 'posponer' OR extract(isodow FROM fecha) <= 4),
+      CONSTRAINT calendario_dias_motivo_ck CHECK (char_length(motivo) BETWEEN 1 AND 60),
+      CONSTRAINT calendario_dias_retirado_ck CHECK ((retirado_en IS NULL) = (retirado_por IS NULL)))`);
+    await q.query('CREATE UNIQUE INDEX calendario_dias_fecha_uq ON calendario_dias (privada_id, fecha) WHERE retirado_en IS NULL');
     await q.query('GRANT SELECT, INSERT, UPDATE (aplica_desde, version, notas, actualizado_en, actualizado_por) ON calendarios_cobro TO keyloop_app');
-    await q.query('GRANT SELECT, INSERT, UPDATE (retirado_en, retirado_por, actualizado_en, actualizado_por) ON dias_inhabiles TO keyloop_app');
+    await q.query('GRANT SELECT, INSERT, UPDATE (retirado_en, retirado_por, actualizado_en, actualizado_por) ON calendario_dias TO keyloop_app');
     const operativa = 'empresa_id = app_empresa() AND privada_id = ANY(app_privadas())';
     const nada = 'NOT app_es_residente()';
     for (const t of TABLAS) {

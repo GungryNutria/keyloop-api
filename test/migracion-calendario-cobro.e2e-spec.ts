@@ -19,7 +19,7 @@ describe('migración calendario de cobro (SCRUM-92)', () => {
       throw y;
     }
   };
-  const TABLAS = "('calendarios_cobro', 'dias_inhabiles')";
+  const TABLAS = "('calendarios_cobro', 'calendario_dias')";
   const esquema = async () => (await db.query(
     `SELECT conrelid::regclass || '.' || conname AS n, pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid::regclass::text IN ${TABLAS}
      UNION ALL SELECT tablename || '.' || policyname, cmd || permissive || coalesce(qual, '') || coalesce(with_check, '') FROM pg_policies WHERE tablename IN ${TABLAS}
@@ -45,10 +45,10 @@ describe('migración calendario de cobro (SCRUM-92)', () => {
 
   it('ida y vuelta: el esquema, la copia de configuración y los datos quedan iguales; sin ella no queda rastro', async () => {
     const antes = [await esquema(), await copia(), await datos()];
-    expect(antes[1]).toContain('dias_inhabiles');
+    expect(antes[1]).toContain('calendario_dias');
     await correr('down');
     expect(await esquema()).toEqual([]);
-    expect(await copia()).not.toMatch(/calendarios_cobro|dias_inhabiles/);
+    expect(await copia()).not.toMatch(/calendarios_cobro|calendario_dias/);
     expect(await datos()).toEqual(antes[2]);
     await correr('up');
     expect([await esquema(), await copia(), await datos()]).toEqual(antes);
@@ -60,10 +60,12 @@ describe('migración calendario de cobro (SCRUM-92)', () => {
     const antes = [await esquema(), await copia()];
     await expect(correr('down')).rejects.toMatchObject({ code: '55000' });
     expect([await esquema(), await copia()]).toEqual(antes);
-    const dia = (fecha: string) => db.query('INSERT INTO dias_inhabiles (empresa_id, privada_id, fecha) SELECT empresa_id, id, $2 FROM privadas WHERE id = $1', [norte, fecha]);
+    const dia = (fecha: string) => db.query('INSERT INTO calendario_dias (empresa_id, privada_id, fecha) SELECT empresa_id, id, $2 FROM privadas WHERE id = $1', [norte, fecha]);
     await expect(dia('2027-02-28')).rejects.toMatchObject({ code: '23514' });
     await dia('2027-03-01');
     await expect(dia('2027-03-01')).rejects.toMatchObject({ code: '23505' });
+    await expect(db.query("UPDATE calendario_dias SET tipo = 'otro'")).rejects.toMatchObject({ code: '23514' });
+    await expect(db.query("INSERT INTO calendario_dias (empresa_id, privada_id, fecha, tipo) SELECT empresa_id, id, '2027-03-05', 'posponer' FROM privadas WHERE id = $1", [norte])).rejects.toMatchObject({ code: '23514', constraint: 'calendario_dias_posponer_ck' });
     await expect(db.query("UPDATE calendarios_cobro SET aplica_desde = '2027-02-02'")).rejects.toMatchObject({ code: '23514' });
   });
 });

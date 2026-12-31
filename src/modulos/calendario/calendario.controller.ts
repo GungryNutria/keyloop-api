@@ -1,21 +1,33 @@
-import { Body, Controller, Get, HttpCode, Module, Post, Put, Query } from '@nestjs/common';
-import { ApiOkResponse } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Module, Post, Put, Query, Res, StreamableFile } from '@nestjs/common';
+import { ApiOkResponse, ApiProduces } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Permiso } from '../../comun/decoradores';
 import {
   CalendarioDeOtraPrivadaDto, CalendarioDto, CambioCalendarioDto, ConsultaCalendarioDto, GuardarCalendarioDto, VistaPreviaCalendarioDto,
 } from './calendario.dto';
+import { ConfiguracionModule } from '../configuracion/configuracion.controller';
 import { CalendarioService } from './calendario.service';
 
 @Controller('configuracion/calendario')
 export class CalendarioController {
   constructor(private readonly calendario: CalendarioService) {}
 
-  /** SCRUM-92: los días inhábiles y los cortes de la privada activa en el año. Lo leen los tres roles. */
+  /** SCRUM-92: los días marcados y los cortes de la privada activa en el año. Lo leen los tres roles. */
   @Get()
   @Permiso('ticket.cobrar')
   @ApiOkResponse({ type: CalendarioDto })
   leer(@Query() q: ConsultaCalendarioDto): Promise<CalendarioDto> {
     return this.calendario.leer(q.anio);
+  }
+
+  /** El calendario guardado del año en una hoja carta. Sin activar dice «BORRADOR, sin activar» y enseña los cortes como quedarían al activarlo hoy. */
+  @Get('pdf')
+  @Permiso('ticket.cobrar')
+  @ApiProduces('application/pdf')
+  async pdf(@Query() q: ConsultaCalendarioDto, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const { datos, nombre } = await this.calendario.pdf(q.anio);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${nombre}"`, 'Cache-Control': 'private, no-store' });
+    return new StreamableFile(datos);
   }
 
   /** Los días de las otras privadas del administrador en el año, para llenar el borrador de esta. Solo salen las que tienen alguno. No copia nada. */
@@ -49,5 +61,5 @@ export class CalendarioController {
   }
 }
 
-@Module({ controllers: [CalendarioController], providers: [CalendarioService] })
+@Module({ imports: [ConfiguracionModule], controllers: [CalendarioController], providers: [CalendarioService] })
 export class CalendarioModule {}

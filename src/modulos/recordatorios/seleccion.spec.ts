@@ -27,7 +27,7 @@ describe('seleccionar (spec 021, T-3)', () => {
   it('SCRUM-92: con el calendario, los dos avisos dicen el último día con la oficina abierta antes del corte recorrido', () => {
     const a = titular('t-01');
     const de = (hoy: string, pagado: string) => {
-      const r = { ...R, hoy, mesesGracia: 0, diaInicio: 15, diasParaPagar: 10, calendario: { aplicaDesde: '2027-01', inhabiles: new Set(['2027-02-27']) } };
+      const r = { ...R, hoy, mesesGracia: 0, diaInicio: 15, diasParaPagar: 10, calendario: { aplicaDesde: '2027-01', dias: new Map([['2027-02-27', 'inhabil' as const]]) } };
       return seleccionar([a], [tag('g1', 't-01', pagado)], acepta(a), r).candidatos.map((c) => [c.tipo, c.ultimoDia]);
     };
     // El corte fijo es el viernes 26; recorrido, el lunes 1 de marzo. El sábado 27 está cerrado.
