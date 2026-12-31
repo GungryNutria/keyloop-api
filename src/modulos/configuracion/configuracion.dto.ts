@@ -161,11 +161,11 @@ export class ConfiguracionDto {
    */
   corteDelPeriodo!: string;
   /**
-   * SCRUM-92: último día para pagar en la oficina antes de `corteDelPeriodo`: con calendario activo, ni domingo ni inhábil; sin él, el día anterior al
+   * SCRUM-92: último día para pagar en la oficina antes de `corteDelPeriodo`: con calendario activo, ni domingo ni día `inhabil`; sin él, el día anterior al
    * corte. Puede ser anterior a hoy.
    */
   ultimoDiaPago!: string;
-  /** SCRUM-92: el corte se recorre por fin de semana y días inhábiles (`GET /configuracion/calendario`). */
+  /** SCRUM-92: el corte se recorre por fin de semana y días marcados (`GET /configuracion/calendario`). */
   calendarioActivo!: boolean;
   /**
    * Spec 033: la promo del porta TAG gratis aplica hoy en la privada (encendida y con `hoy` dentro de sus fechas). La caja marca desde

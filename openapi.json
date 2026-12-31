@@ -1035,6 +1035,31 @@
         ]
       }
     },
+    "/api/v1/configuracion/calendario/pdf": {
+      "get": {
+        "operationId": "CalendarioController_pdf_v1",
+        "parameters": [
+          {
+            "name": "anio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 2020,
+              "maximum": 2100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Calendario"
+        ]
+      }
+    },
     "/api/v1/configuracion/calendario/otras-privadas": {
       "get": {
         "operationId": "CalendarioController_otras_v1",
@@ -9002,9 +9027,16 @@
           "netoVistoCentavos"
         ]
       },
-      "DiaInhabilDto": {
+      "DiaCalendarioDto": {
         "type": "object",
         "properties": {
+          "tipo": {
+            "enum": [
+              "inhabil",
+              "posponer"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -9020,6 +9052,7 @@
           }
         },
         "required": [
+          "tipo",
           "id",
           "fecha",
           "motivo",
@@ -9081,10 +9114,10 @@
             "type": "string",
             "nullable": true
           },
-          "inhabiles": {
+          "dias": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/DiaInhabilDto"
+              "$ref": "#/components/schemas/DiaCalendarioDto"
             }
           },
           "mesAnterior": {
@@ -9103,7 +9136,7 @@
           "hoy",
           "anio",
           "notas",
-          "inhabiles",
+          "dias",
           "mesAnterior",
           "meses"
         ]
@@ -9111,6 +9144,13 @@
       "DiaDeOtraPrivadaDto": {
         "type": "object",
         "properties": {
+          "tipo": {
+            "enum": [
+              "inhabil",
+              "posponer"
+            ],
+            "type": "string"
+          },
           "fecha": {
             "type": "string"
           },
@@ -9120,6 +9160,7 @@
           }
         },
         "required": [
+          "tipo",
           "fecha",
           "motivo"
         ]
@@ -9133,7 +9174,7 @@
           "nombre": {
             "type": "string"
           },
-          "inhabiles": {
+          "dias": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DiaDeOtraPrivadaDto"
@@ -9143,12 +9184,20 @@
         "required": [
           "privadaId",
           "nombre",
-          "inhabiles"
+          "dias"
         ]
       },
       "DiaPorAgregarDto": {
         "type": "object",
         "properties": {
+          "tipo": {
+            "enum": [
+              "inhabil",
+              "posponer"
+            ],
+            "type": "string",
+            "default": "inhabil"
+          },
           "fecha": {
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"

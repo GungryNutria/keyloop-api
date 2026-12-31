@@ -4,17 +4,16 @@ import type { Config } from '../../comun/config';
 import { hoyEnZona } from '../../comun/hoy';
 import { CONFIG } from '../../db/db.module';
 import { ErrorApi } from '../../comun/error-api';
-import { corteMuyTarde, ultimoDiaDePago } from '../../core/calendario';
+import { corteMuyTarde, type TipoDia, ultimoDiaDePago } from '../../core/calendario';
 import { diasParaPagarValidos, MENSAJE_DIAS_PARA_PAGAR } from '../../core/estado-cobranza';
 import { corteDelPeriodo } from '../../core/fechas-cobranza';
 import { normalizarMes, periodoDe } from '../../core/meses';
 import { validarConfigMetodos } from '../../core/metodos-pago';
 import type { Metodo } from '../../core/tipos';
 import { ContextoSolicitud } from '../../db/contexto-solicitud';
-import { CalendarioCobro, DiaInhabil, Logo, Privada } from '../../db/entidades';
+import { CalendarioCobro, DiaCalendario, Logo, Privada } from '../../db/entidades';
 import { BitacoraService } from '../bitacora/bitacora.service';
-import { calendarioDe } from '../calendario/calendario';
-import { errorCorteMuyTarde } from '../calendario/calendario.service';
+import { calendarioDe, errorCorteMuyTarde } from '../calendario/calendario';
 import { TELEFONO_EMERGENCIA_TICKET } from '../cobro/pdf/ticket-imprimible';
 import { metodosMesRegalo, metodosPortaTagGratis } from '../promos/promos.service';
 import { bloquearPrivada, bloquearUnidades, contarDisparejas, inicializarCasas } from '../unidades/casa';
@@ -180,16 +179,16 @@ export class ConfiguracionService {
     return this.completa(nueva);
   }
 
-  /** SCRUM-92: mover el corte fijo puede dejarlo antes de una racha de días inhábiles que lo recorrería demasiado. Con la privada bloqueada, como al guardar días. */
+  /** SCRUM-92: mover el corte fijo puede dejarlo antes de una racha de días marcados que lo recorrería demasiado. Con la privada bloqueada, como al guardar días. */
   private async exigirCorteATiempo(privadaId: string, cambios: Partial<Privada>): Promise<void> {
     const m = this.contexto.manager();
     await bloquearPrivada(m, privadaId);
     const p = { ...(await this.privada()), ...cambios };
     const fila = await m.findOneBy(CalendarioCobro, { privadaId });
     if (!fila) return;
-    const dias = await m.find(DiaInhabil, { where: { privadaId, retiradoEn: IsNull() }, select: { id: true, fecha: true } });
+    const dias = await m.find(DiaCalendario, { where: { privadaId, retiradoEn: IsNull() }, select: { id: true, fecha: true, tipo: true } });
     const aplicaDesde = fila.aplicaDesde && normalizarMes(fila.aplicaDesde);
-    const tarde = corteMuyTarde(hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), p.diaInicioPeriodo, p.diasParaPagar, new Set(dias.map((d) => d.fecha)), aplicaDesde);
+    const tarde = corteMuyTarde(hoyEnZona(p.zonaHoraria, this.config.keyloopHoy), p.diaInicioPeriodo, p.diasParaPagar, new Map(dias.map((d) => [d.fecha, d.tipo as TipoDia])), aplicaDesde);
     if (tarde) throw errorCorteMuyTarde(tarde);
   }
 

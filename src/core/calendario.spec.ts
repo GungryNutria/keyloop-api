@@ -1,11 +1,11 @@
 import {
-  type Calendario, corteDe, corteMuyTarde, cortesQueCambian, diasAlCorte, diaDeLaSemana, esDomingo, MAXIMO_RECORRIDO, periodosEditables, periodosEntre, primerPeriodoQueAplica, ultimoDiaDePago,
+  type Calendario, corteDe, corteMuyTarde, cortesQueCambian, diasAlCorte, diaDeLaSemana, esDomingo, MAXIMO_RECORRIDO, periodosEditables, periodosEntre, primerPeriodoQueAplica, type TipoDia, ultimoDiaDePago,
 } from './calendario';
 import { atrasoAlCorte, diasParaPagarValidos, estadoCobranza } from './estado-cobranza';
 import { corteDelPeriodo, suspendeEl } from './fechas-cobranza';
 import { sumarDias, sumarMeses } from './meses';
 
-const cal = (inhabiles: string[] = [], aplicaDesde = '2026-01'): Calendario => ({ aplicaDesde, inhabiles: new Set(inhabiles) });
+const cal = (inhabiles: string[] = [], aplicaDesde = '2026-01'): Calendario => ({ aplicaDesde, dias: new Map(inhabiles.map((f) => [f, 'inhabil'])) });
 const corte = (periodo: string, ...inhabiles: string[]) => corteDe(periodo, 15, 10, cal(inhabiles));
 const estado = (pagadoHasta: string, hoy: string, calendario: Calendario | null, mesesGracia = 0, diaInicio = 15, diasParaPagar = 10) =>
   estadoCobranza({ pagadoHasta, sinCobro: false, hoy, mesesGracia, diasAviso: 7, diaInicio, diasParaPagar, calendario });
@@ -54,6 +54,20 @@ describe('calendario de cobro (SCRUM-92): el corte', () => {
 
   it('el último día para pagar brinca domingo e inhábiles; el sábado cuenta', () => {
     expect([ultimoDiaDePago('2027-03-01', cal()), ultimoDiaDePago('2027-03-01', cal(['2027-02-27'])), esDomingo('2027-02-28'), diaDeLaSemana('2027-02-27')]).toEqual(['2027-02-27', '2027-02-26', true, 6]);
+  });
+
+  it('agosto (el 25 es miércoles): posponer el jueves 26 pasa el corte al lunes 30 y se paga hasta el sábado 28; inhábil, igual', () => {
+    const de = (...marcas: [string, TipoDia][]) => {
+      const c: Calendario = { aplicaDesde: '2027-01', dias: new Map(marcas) };
+      return [corteDe('2027-08', 15, 10, c), ultimoDiaDePago(corteDe('2027-08', 15, 10, c), c)];
+    };
+    expect(de()).toEqual(['2027-08-26', '2027-08-25']);
+    expect(de(['2027-08-26', 'posponer'])).toEqual(['2027-08-30', '2027-08-28']);
+    expect(de(['2027-08-26', 'inhabil'])).toEqual(['2027-08-30', '2027-08-28']);
+    // Difieren en el sábado 28: si no abre, el último día para pagar es el viernes.
+    expect(de(['2027-08-26', 'posponer'], ['2027-08-28', 'inhabil'])).toEqual(['2027-08-30', '2027-08-27']);
+    // Y en el lunes 30: los dos pasan el corte al martes 31, pero solo pospuesto se paga ese lunes.
+    expect([de(['2027-08-26', 'posponer'], ['2027-08-30', 'inhabil']), de(['2027-08-26', 'posponer'], ['2027-08-30', 'posponer'])]).toEqual([['2027-08-31', '2027-08-28'], ['2027-08-31', '2027-08-30']]);
   });
 
   // La regla contra una referencia escrita aparte, para todo D/N válido, 26 meses con un bisiesto, 0 y 1 de gracia y cinco calendarios.
@@ -117,17 +131,21 @@ describe('calendario de cobro (SCRUM-92): los cambios', () => {
   });
 
   it('cortesQueCambian: solo los periodos que se mueven, desde el que puede ir recorriéndose', () => {
-    expect(cortesQueCambian('2027-02-27', 15, 10, cal(), cal(['2027-03-01', '2027-04-27']))).toEqual([{ periodo: '2027-02', antes: '2027-03-01', despues: '2027-03-02' }]);
+    expect(cortesQueCambian('2027-02-27', 15, 10, cal(), cal(['2027-03-01', '2027-04-27']))).toEqual([{ periodo: '2027-02', corteAntes: '2027-03-01', corte: '2027-03-02', ultimoDiaPagoAntes: '2027-02-27', ultimoDiaPago: '2027-02-27' }]);
     expect(cortesQueCambian('2027-02-27', 15, 10, null, null)).toEqual([]);
     expect(cortesQueCambian('2027-02-27', 15, 10, null, cal([], '2027-03')).slice(0, 2)).toEqual([
-      { periodo: '2027-03', antes: '2027-03-26', despues: '2027-03-29' }, { periodo: '2027-06', antes: '2027-06-26', despues: '2027-06-28' },
+      { periodo: '2027-03', corteAntes: '2027-03-26', corte: '2027-03-29', ultimoDiaPagoAntes: '2027-03-25', ultimoDiaPago: '2027-03-27' },
+      // El lunes 26 no se mueve, pero el domingo 25 la oficina no abre.
+      { periodo: '2027-04', corteAntes: '2027-04-26', corte: '2027-04-26', ultimoDiaPagoAntes: '2027-04-25', ultimoDiaPago: '2027-04-24' },
     ]);
+    // Un corte que ya llegó no cambia, tampoco al activar.
+    expect(cortesQueCambian('2027-04-27', 15, 10, null, cal([], '2027-05'))[0].periodo).toBe('2027-06');
     const p = periodosEditables('2027-02-27', 15, 10);
     expect([p[0], p[p.length - 1], periodosEntre('2027-12', '2028-01'), periodosEditables('2027-02-25', 15, 10)[0]]).toEqual(['2027-02', '2029-02', ['2027-12', '2028-01'], '2027-01']);
   });
 
   it(`un corte se recorre a lo más ${MAXIMO_RECORRIDO} días, también antes de activar`, () => {
-    const racha = (n: number) => new Set(Array.from({ length: n }, (_, i) => sumarDias('2027-05-26', i)));
+    const racha = (n: number) => new Map(Array.from({ length: n }, (_, i) => [sumarDias('2027-05-26', i), i % 2 ? 'posponer' : 'inhabil'] as [string, TipoDia]));
     // 26-may (miércoles) + 14 = 9-jun (miércoles)
     expect([corteMuyTarde('2027-02-27', 15, 10, racha(14), '2027-01'), corteMuyTarde('2027-02-27', 15, 10, racha(14), null)]).toEqual([null, null]);
     const tarde = { periodo: '2027-05', corteBase: '2027-05-26', corte: '2027-06-10' };

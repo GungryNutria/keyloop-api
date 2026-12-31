@@ -138,11 +138,15 @@ export class CalendarioCobro extends Operativa {
   notas!: string | null;
 }
 
-/** SCRUM-92: un día en que la oficina cierra, además de los domingos (que no se guardan). Quitarlo llena `retiradoEn`; no se borra. */
-@Entity('dias_inhabiles')
-export class DiaInhabil extends Operativa {
+/** SCRUM-92: un día marcado: la oficina cierra o ese día no se hace corte. Los domingos, siempre cerrados, no se guardan. Quitarlo llena `retiradoEn`; no se borra. */
+@Entity('calendario_dias')
+export class DiaCalendario extends Operativa {
   @Column('date')
   fecha!: string;
+
+  /** `inhabil` o `posponer` (`core/calendario.ts#TipoDia`). */
+  @Column({ type: 'text', default: 'inhabil' })
+  tipo!: string;
 
   @Column({ type: 'text', nullable: true })
   motivo!: string | null;

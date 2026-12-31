@@ -25,7 +25,7 @@ const mes = (b: { meses: Mes[] }, periodo: string) => b.meses.find((m) => m.peri
 /** Un calendario ya activo, como lo dejaría un guardado anterior. */
 const activar = async (db: Client, privada: string, inhabiles: string[] = [], aplicaDesde = '2027-01-01') => {
   await db.query('INSERT INTO calendarios_cobro (empresa_id, privada_id, aplica_desde) SELECT empresa_id, id, $2 FROM privadas WHERE id = $1', [privada, aplicaDesde]);
-  await db.query('INSERT INTO dias_inhabiles (empresa_id, privada_id, fecha) SELECT empresa_id, id, unnest($2::date[]) FROM privadas WHERE id = $1', [privada, inhabiles]);
+  await db.query('INSERT INTO calendario_dias (empresa_id, privada_id, fecha) SELECT empresa_id, id, unnest($2::date[]) FROM privadas WHERE id = $1', [privada, inhabiles]);
 };
 
 describe('AC-6: las consultas que deciden el servicio dan el mismo estado el mismo día', () => {
@@ -148,7 +148,7 @@ describe('guardar el calendario', () => {
   const leer = async (anio = 2027) => (await admin().get(`${RUTA}?anio=${anio}`)).body;
   const previa = (b: object) => admin().post(`${RUTA}/vista-previa`, { agregar: [], quitar: [], ...b });
   /** Vista previa y guardar, como la web. */
-  const guardar = async (b: { agregar?: { fecha: string; motivo?: string | null }[]; quitar?: string[]; activar?: boolean; notas?: string | null }) => {
+  const guardar = async (b: { agregar?: { fecha: string; tipo?: string; motivo?: string | null }[]; quitar?: string[]; activar?: boolean; notas?: string | null }) => {
     const { notas, ...cambio } = { agregar: [], quitar: [], versionVista: (await leer()).version as number, ...b };
     const v = await previa(cambio);
     expect([v.status, v.status === 200 ? null : v.body]).toEqual([200, null]);
@@ -174,7 +174,7 @@ describe('guardar el calendario', () => {
 
   it('sin nada guardado: versión 0, los 12 cortes fijos y la configuración sin calendario; marcar días sin activar no mueve ningún corte', async () => {
     const b = await leer();
-    expect(b).toMatchObject({ version: 0, aplicaDesde: null, hoy: '2027-02-20', anio: 2027, notas: null, inhabiles: [] });
+    expect(b).toMatchObject({ version: 0, aplicaDesde: null, hoy: '2027-02-20', anio: 2027, notas: null, dias: [] });
     expect(b.mesAnterior).toMatchObject({ periodo: '2026-12', corte: '2026-12-26', editable: false });
     expect(b.meses).toHaveLength(12);
     expect(b.meses[1]).toEqual({ periodo: '2027-02', inicio: '2027-02-15', corteBase: '2027-02-26', corte: '2027-02-26', ultimoDiaPago: '2027-02-25', recorrido: 0, editable: true });
@@ -185,7 +185,7 @@ describe('guardar el calendario', () => {
 
     const { r, vista } = await guardar({ agregar: [{ fecha: '2027-03-29', motivo: '  Puente   de prueba ' }] });
     expect([r.status, vista.cambios, r.body.version, r.body.aplicaDesde]).toEqual([200, [], 1, null]);
-    expect(r.body.inhabiles).toEqual([{ id: expect.any(String), fecha: '2027-03-29', motivo: 'Puente de prueba', editable: true }]);
+    expect(r.body.dias).toEqual([{ id: expect.any(String), fecha: '2027-03-29', tipo: 'inhabil', motivo: 'Puente de prueba', editable: true }]);
     expect(mes(r.body, '2027-03').corte).toBe('2027-03-26');
     expect((await conf()).calendarioActivo).toBe(false);
   });
@@ -206,7 +206,7 @@ describe('guardar el calendario', () => {
     const [b, ...mas] = await bitacora();
     expect(mas).toEqual([]);
     expect(b.antes).toMatchObject({ aplicaDesde: null, notas: null });
-    expect(b.despues).toMatchObject({ aplicaDesde: '2027-02', agregados: [{ fecha: '2027-03-29', motivo: null }], quitados: [] });
+    expect(b.despues).toMatchObject({ aplicaDesde: '2027-02', agregados: [{ fecha: '2027-03-29', tipo: 'inhabil', motivo: null }], quitados: [] });
     expect(b.despues.cortes[0]).toEqual({ periodo: '2027-02', corte: '2027-03-01' });
   });
 
@@ -227,7 +227,7 @@ describe('guardar el calendario', () => {
     const { r, vista } = await guardar({ agregar: [{ fecha: '2027-03-01' }] });
     expect([r.status, vista.cambios.map((c: Mes) => [c.periodo, c.corte])]).toEqual([200, [['2027-02', '2027-03-02']]]);
     expect([antes, await estadoDe('10000001')]).toEqual(['MOROSO', 'MOROSO']);
-    const pasado = r.body.inhabiles.find((d: { fecha: string }) => d.fecha === '2027-02-25');
+    const pasado = r.body.dias.find((d: { fecha: string }) => d.fecha === '2027-02-25');
     expect(pasado.editable).toBe(false);
     for (const cambio of [{ agregar: [{ fecha: '2027-02-27' }] }, { agregar: [{ fecha: '2027-02-26' }] }, { quitar: [pasado.id] }, { agregar: [{ fecha: '2029-03-01' }] }]) {
       const x = await previa({ versionVista: 2, ...cambio });
@@ -249,7 +249,7 @@ describe('guardar el calendario', () => {
     expect(antes[0]).toBe('SUSPENDER');
     expect((await guardar({ agregar: [{ fecha: '2027-03-02' }, { fecha: '2027-03-03' }] })).vista.cambios).toEqual([]);
     expect(await estados()).toEqual(antes);
-    const { r } = await guardar({ quitar: [(await leer()).inhabiles.find((d: { fecha: string }) => d.fecha === '2027-03-29').id] });
+    const { r } = await guardar({ quitar: [(await leer()).dias.find((d: { fecha: string }) => d.fecha === '2027-03-29').id] });
     expect([r.status, mes(r.body, '2027-03').corte]).toEqual([200, '2027-03-29']);
     expect(await estados()).toEqual(antes);
   });
@@ -267,7 +267,7 @@ describe('guardar el calendario', () => {
       const rs = await Promise.all(dos);
       expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
       expect(rs.find((r) => r.status === 409)?.body.codigo).toBe('CALENDARIO_CAMBIO');
-      expect([(await leer()).version, (await leer()).inhabiles.length, (await bitacora()).length]).toEqual([version + 1, version + 1, version + 1]);
+      expect([(await leer()).version, (await leer()).dias.length, (await bitacora()).length]).toEqual([version + 1, version + 1, version + 1]);
     }
   });
 
@@ -294,14 +294,17 @@ describe('guardar el calendario', () => {
     expect([r.status, r.body.codigo, (await leer()).version]).toEqual([409, 'CALENDARIO_CAMBIO', 0]);
   });
 
-  it('cambiar el motivo es quitar y agregar; lo que no se puede guardar dice por qué', async () => {
+  it('un día se puede quitar y marcar en la misma petición; lo que no se puede guardar dice por qué', async () => {
     const { r } = await guardar({ agregar: [{ fecha: '2027-03-29', motivo: 'Uno' }] });
-    const id = r.body.inhabiles[0].id;
-    expect((await guardar({ quitar: [id], agregar: [{ fecha: '2027-03-29', motivo: 'Dos' }] })).r.body.inhabiles).toEqual([{ id: expect.any(String), fecha: '2027-03-29', motivo: 'Dos', editable: true }]);
+    const id = r.body.dias[0].id;
+    const dos = await guardar({ quitar: [id], agregar: [{ fecha: '2027-03-29', motivo: 'Dos' }] });
+    expect(dos.r.body.dias).toEqual([{ id: expect.any(String), fecha: '2027-03-29', tipo: 'inhabil', motivo: 'Dos', editable: true }]);
     const racha = Array.from({ length: 17 }, (_, i) => new Date(Date.UTC(2027, 4, 26 + i))).filter((d) => d.getUTCDay() !== 0).map((d) => ({ fecha: d.toISOString().slice(0, 10) }));
     const casos: [object, number, string][] = [
       [{ agregar: [{ fecha: '2027-03-28' }] }, 400, 'VALIDACION'], // domingo
-      [{ agregar: [{ fecha: '2027-03-29' }] }, 400, 'VALIDACION'], // ya marcado
+      [{ agregar: [{ fecha: '2027-04-01', tipo: 'otro' }] }, 400, 'VALIDACION'],
+      ...['2027-04-02', '2027-04-03', '2027-04-04'].map((fecha): [object, number, string] => [{ agregar: [{ fecha, tipo: 'posponer' }] }, 400, 'VALIDACION']), // viernes a domingo
+      [{ agregar: [{ fecha: '2027-04-02' }, { fecha: '2027-04-03' }] }, 200, ''], // inhábil sí, en viernes y sábado
       [{ agregar: [{ fecha: '2027-04-01' }, { fecha: '2027-04-01' }] }, 400, 'VALIDACION'],
       [{ agregar: [{ fecha: '2027-02-30' }] }, 400, 'VALIDACION'],
       [{ quitar: [id] }, 400, 'VALIDACION'], // ya se quitó
@@ -310,10 +313,52 @@ describe('guardar el calendario', () => {
     ];
     for (const [cambio, estado, codigo] of casos) {
       const x = await previa({ versionVista: 2, ...cambio });
-      expect([cambio, x.status, x.body.codigo]).toEqual([cambio, estado, codigo]);
+      expect([cambio, x.status, x.body.codigo ?? '']).toEqual([cambio, estado, codigo]);
     }
     const notas = await admin().put(RUTA, { versionVista: 2, agregar: [], quitar: [], cambiosVistos: [], notas: 'a\n'.repeat(9) });
     expect([notas.status, notas.body.codigo]).toEqual([400, 'VALIDACION']);
+  });
+
+  it('el ejemplo del dueño: posponer el jueves 26 de agosto pasa el corte al lunes 30; el sábado 28 es el último día para pagar', async () => {
+    await activar(db, e.ids.privadas.norte);
+    const agosto = async () => { const m = mes(await leer(), '2027-08'); return [m.corte, m.ultimoDiaPago]; };
+    expect(await agosto()).toEqual(['2027-08-26', '2027-08-25']);
+    const { vista } = await guardar({ agregar: [{ fecha: '2027-08-26', tipo: 'posponer', motivo: 'Corte pospuesto' }] });
+    expect(vista.cambios).toEqual([{ periodo: '2027-08', corteAntes: '2027-08-26', corte: '2027-08-30', ultimoDiaPagoAntes: '2027-08-25', ultimoDiaPago: '2027-08-28', cuentas: 0 }]);
+    expect(await agosto()).toEqual(['2027-08-30', '2027-08-28']);
+
+    // Cambiar el tipo: solo se vuelve a marcar, en un guardado; conserva el motivo y deja la historia.
+    const inhabil = await guardar({ agregar: [{ fecha: '2027-08-26', tipo: 'inhabil' }] });
+    expect([inhabil.vista.cambios, await agosto()]).toEqual([[], ['2027-08-30', '2027-08-28']]);
+    expect(inhabil.r.body.dias).toEqual([{ id: expect.any(String), fecha: '2027-08-26', tipo: 'inhabil', motivo: 'Corte pospuesto', editable: true }]);
+    expect((await db.query('SELECT tipo, retirado_en IS NULL AS vigente FROM calendario_dias WHERE fecha = $1 ORDER BY creado_en', ['2027-08-26'])).rows).toEqual([{ tipo: 'posponer', vigente: false }, { tipo: 'inhabil', vigente: true }]);
+    const repetida = await admin().put(`${RUTA}?anio=2027`, inhabil.cuerpo);
+    expect([repetida.status, repetida.body]).toEqual([200, inhabil.r.body]);
+
+    // Los tipos difieren en el sábado: cerrado, se paga hasta el viernes, y el corte no se mueve.
+    const sabado = await guardar({ agregar: [{ fecha: '2027-08-28', tipo: 'inhabil' }] });
+    expect(sabado.vista.cambios).toEqual([{ periodo: '2027-08', corteAntes: '2027-08-30', corte: '2027-08-30', ultimoDiaPagoAntes: '2027-08-28', ultimoDiaPago: '2027-08-27', cuentas: 0 }]);
+    // Y el lunes 30: los dos pasan el corte al martes, pero solo pospuesto se paga ese lunes.
+    await guardar({ agregar: [{ fecha: '2027-08-30', tipo: 'inhabil' }] });
+    expect(await agosto()).toEqual(['2027-08-31', '2027-08-27']);
+    await guardar({ agregar: [{ fecha: '2027-08-30', tipo: 'posponer' }] });
+    expect(await agosto()).toEqual(['2027-08-31', '2027-08-30']);
+    // Marcar otra vez lo mismo no escribe.
+    const { version } = await leer();
+    expect((await guardar({ agregar: [{ fecha: '2027-08-30', tipo: 'posponer' }] })).r.body.version).toBe(version);
+  });
+
+  it('el año completo en un solo guardado y sin activar: los cortes siguen fijos hasta activarlo', async () => {
+    hoy('2026-12-20');
+    // Todos los jueves pospuestos y todos los sábados cerrados, con el motivo más largo.
+    const agregar = Array.from({ length: 365 }, (_, i) => new Date(Date.UTC(2027, 0, 1 + i))).filter((d) => [4, 6].includes(d.getUTCDay()))
+      .map((d) => ({ fecha: d.toISOString().slice(0, 10), tipo: d.getUTCDay() === 4 ? 'posponer' : 'inhabil', motivo: 'ñ'.repeat(60) }));
+    expect(agregar).toHaveLength(104);
+    const { r } = await guardar({ agregar });
+    expect([r.status, r.body.version, r.body.dias.length, r.body.aplicaDesde]).toEqual([200, 1, 104, null]);
+    expect(r.body.meses.every((m: Mes) => m.corte === m.corteBase)).toBe(true);
+    const activo = (await guardar({ activar: true })).r.body;
+    expect([activo.version, activo.aplicaDesde, mes(activo, '2027-08').corte, mes(activo, '2027-08').ultimoDiaPago]).toEqual([2, '2026-12', '2027-08-30', '2027-08-27']);
   });
 
   it('cambiar D o N no puede dejar un corte más de 14 días tarde', async () => {
@@ -330,11 +375,11 @@ describe('guardar el calendario', () => {
     const sur = e.ids.privadas.sur;
     await activar(db, sur, ['2027-04-01', '2027-02-01']);
     await guardar({ activar: true, agregar: [{ fecha: '2027-03-29' }] });
-    expect((await db.query('SELECT version, (SELECT count(*)::int FROM dias_inhabiles WHERE privada_id = $1) AS dias FROM calendarios_cobro WHERE privada_id = $1', [sur])).rows).toEqual([{ version: 1, dias: 2 }]);
-    expect((await leer()).inhabiles.map((d: { fecha: string }) => d.fecha)).toEqual(['2027-03-29']);
+    expect((await db.query('SELECT version, (SELECT count(*)::int FROM calendario_dias WHERE privada_id = $1) AS dias FROM calendarios_cobro WHERE privada_id = $1', [sur])).rows).toEqual([{ version: 1, dias: 2 }]);
+    expect((await leer()).dias.map((d: { fecha: string }) => d.fecha)).toEqual(['2027-03-29']);
     // Copiar de otra privada: se leen sus días; la activa no sale.
     const otras = await admin().get(`${RUTA}/otras-privadas?anio=2027`);
-    expect(otras.body).toEqual([{ privadaId: sur, nombre: expect.any(String), inhabiles: [{ fecha: '2027-02-01', motivo: null }, { fecha: '2027-04-01', motivo: null }] }]);
+    expect(otras.body).toEqual([{ privadaId: sur, nombre: expect.any(String), dias: [{ fecha: '2027-02-01', tipo: 'inhabil', motivo: null }, { fecha: '2027-04-01', tipo: 'inhabil', motivo: null }] }]);
     expect((await admin().get(`${RUTA}/otras-privadas?anio=2028`)).body).toEqual([]);
 
     const cambio = { versionVista: 1, agregar: [], quitar: [] };
@@ -347,13 +392,13 @@ describe('guardar el calendario', () => {
     for (const rol of ['supervisor', 'cajero']) {
       const ctx = { empresaId, privadas: [norte], privadaId: norte, rol } as never;
       for (const sql of [
-        'UPDATE calendarios_cobro SET version = 9', "UPDATE dias_inhabiles SET actualizado_en = now()",
-        `INSERT INTO dias_inhabiles (empresa_id, privada_id, fecha) VALUES ('${empresaId}', '${norte}', '2027-05-03')`,
+        'UPDATE calendarios_cobro SET version = 9', "UPDATE calendario_dias SET actualizado_en = now()",
+        `INSERT INTO calendario_dias (empresa_id, privada_id, fecha) VALUES ('${empresaId}', '${norte}', '2027-05-03')`,
       ]) await expect(probar(ds, ctx, (m) => m.query(sql))).rejects.toMatchObject({ driverError: { code: '42501' } });
     }
     // Ni el administrador cambia la fecha de un día ni borra: solo lo retira.
     const ctx = { empresaId, privadas: [norte], privadaId: norte, rol: 'administrador' } as never;
-    for (const sql of ["UPDATE dias_inhabiles SET fecha = '2027-05-03'", 'DELETE FROM dias_inhabiles', 'DELETE FROM calendarios_cobro']) {
+    for (const sql of ["UPDATE calendario_dias SET fecha = '2027-05-03'", 'DELETE FROM calendario_dias', 'DELETE FROM calendarios_cobro']) {
       await expect(probar(ds, ctx, (m) => m.query(sql))).rejects.toMatchObject({ driverError: { code: '42501' } });
     }
   });
@@ -361,12 +406,14 @@ describe('guardar el calendario', () => {
   it('una privada nueva que copia la configuración recibe desde cuándo aplica y los días de hoy en adelante, sin las notas', async () => {
     // La copia es SQL: usa el reloj de la base, no KEYLOOP_HOY.
     const [{ ayer, manana }] = (await db.query("SELECT to_char((now() AT TIME ZONE zona_horaria)::date - 7, 'YYYY-MM-DD') AS ayer, to_char((now() AT TIME ZONE zona_horaria)::date + 7, 'YYYY-MM-DD') AS manana FROM privadas WHERE id = $1", [e.ids.privadas.norte])).rows;
-    const habil = (f: string) => (new Date(`${f}T00:00:00Z`).getUTCDay() === 0 ? new Date(Date.parse(f) + 86_400_000).toISOString().slice(0, 10) : f);
+    // De viernes a domingo no se puede posponer: el lunes siguiente.
+    const habil = (f: string): string => ([0, 5, 6].includes(new Date(`${f}T00:00:00Z`).getUTCDay()) ? habil(new Date(Date.parse(f) + 86_400_000).toISOString().slice(0, 10)) : f);
     await activar(db, e.ids.privadas.norte, [habil(ayer), habil(manana)]);
+    await db.query("UPDATE calendario_dias SET tipo = 'posponer'");
     await db.query("UPDATE calendarios_cobro SET notas = 'Nota de Norte', version = 5");
     const r = await admin().post(`${V}/privadas`, { nombre: 'Copia Demo', organizacionCarga: 'COPIA', zonaHoraria: 'America/Monterrey', folioInicial: 1, modalidadCobro: 'por_tag', copiarConfiguracionDe: e.ids.privadas.norte });
     expect(r.status).toBe(201);
-    const copia = (await db.query("SELECT aplica_desde::text, version, notas, (SELECT array_agg(d.fecha::text) FROM dias_inhabiles d WHERE d.privada_id = c.privada_id) AS dias FROM calendarios_cobro c WHERE privada_id = $1", [r.body.id])).rows;
-    expect(copia).toEqual([{ aplica_desde: '2027-01-01', version: 1, notas: null, dias: [habil(manana)] }]);
+    const copia = (await db.query("SELECT aplica_desde::text, version, notas, (SELECT array_agg(d.fecha || ' ' || d.tipo) FROM calendario_dias d WHERE d.privada_id = c.privada_id) AS dias FROM calendarios_cobro c WHERE privada_id = $1", [r.body.id])).rows;
+    expect(copia).toEqual([{ aplica_desde: '2027-01-01', version: 1, notas: null, dias: [`${habil(manana)} posponer`] }]);
   });
 });

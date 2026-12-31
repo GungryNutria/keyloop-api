@@ -1,16 +1,20 @@
 import { diasEntre, Fecha, Mes, normalizarMes, sumarDias, sumarMeses } from './meses';
 
 /*
- * Calendario de cobro (SCRUM-92): el corte (primer día sin servicio) no cae en viernes, sábado, domingo ni en un día inhábil de la
+ * Calendario de cobro (SCRUM-92): el corte (primer día sin servicio) no cae en viernes, sábado, domingo ni en un día marcado de la
  * privada; se recorre al siguiente lunes a jueves hábil. ÚNICO punto de la regla: el SQL no la conoce, recibe `diasAlCorte` como sus días para pagar.
  * Solo se mueve el corte: el vencimiento, los periodos y lo que cobra un ticket no dependen de esto.
  */
 
+/** `inhabil`: la oficina no abre. `posponer`: abre y se puede pagar, pero ese día no se hace corte. El corte no cae en ninguno de los dos. */
+export const TIPOS_DIA = ['inhabil', 'posponer'] as const;
+export type TipoDia = (typeof TIPOS_DIA)[number];
+
 export interface Calendario {
   /** Primer periodo al que se le aplica; los anteriores siguen con el corte fijo. */
   aplicaDesde: Mes;
-  /** Días en que la oficina cierra, sin los domingos (siempre cerrados). */
-  inhabiles: ReadonlySet<Fecha>;
+  /** Los días marcados y su tipo, sin los domingos (siempre cerrados). */
+  dias: ReadonlyMap<Fecha, TipoDia>;
 }
 
 /** Lo más que se puede recorrer un corte al guardar. La cuenta de `diasAlCorte` aguanta hasta 27. */
@@ -21,6 +25,9 @@ export function diaDeLaSemana(f: Fecha): number {
   return new Date(`${f}T00:00:00Z`).getUTCDay();
 }
 
+/** De viernes a domingo nunca hay corte, sin que nadie marque nada. */
+export const sinCorteDeCajon = (f: Fecha): boolean => [0, 5, 6].includes(diaDeLaSemana(f));
+
 export const esDomingo = (f: Fecha): boolean => diaDeLaSemana(f) === 0;
 
 /** El corte fijo de un periodo, sin recorrer (spec 017): el día 1 de su mes + D + N. */
@@ -28,13 +35,12 @@ export function corteBase(periodo: Mes | Fecha, diaInicio: number, diasParaPagar
   return sumarDias(`${normalizarMes(periodo)}-01`, diaInicio + diasParaPagar);
 }
 
-/** Primer día sin servicio del periodo: desde `corteBase`, el primero de lunes a jueves que no sea inhábil. Sin calendario, `corteBase`. */
+/** Primer día sin servicio del periodo: desde `corteBase`, el primero de lunes a jueves sin marcar. Sin calendario, `corteBase`. */
 export function corteDe(periodo: Mes | Fecha, diaInicio: number, diasParaPagar: number, cal: Calendario | null): Fecha {
   let dia = corteBase(periodo, diaInicio, diasParaPagar);
   if (cal === null || normalizarMes(periodo) < cal.aplicaDesde) return dia;
   for (;;) {
-    const semana = diaDeLaSemana(dia);
-    if (semana >= 1 && semana <= 4 && !cal.inhabiles.has(dia)) return dia;
+    if (!sinCorteDeCajon(dia) && !cal.dias.has(dia)) return dia;
     dia = sumarDias(dia, 1);
   }
 }
@@ -49,10 +55,10 @@ export function diasAlCorte(hoy: Fecha, diaInicio: number, diasParaPagar: number
   return diasParaPagar + diasEntre(corteBase(periodo, diaInicio, diasParaPagar), corteDe(periodo, diaInicio, diasParaPagar, cal));
 }
 
-/** Último día con la oficina abierta antes del corte (el sábado abre; el domingo y los inhábiles, no). Sin calendario, el anterior al corte. */
+/** Último día con la oficina abierta antes del corte (el sábado y los `posponer` abren; el domingo y los `inhabil`, no). Sin calendario, el anterior al corte. */
 export function ultimoDiaDePago(corte: Fecha, cal: Calendario | null): Fecha {
   let dia = sumarDias(corte, -1);
-  while (cal !== null && (esDomingo(dia) || cal.inhabiles.has(dia))) dia = sumarDias(dia, -1);
+  while (cal !== null && (esDomingo(dia) || cal.dias.get(dia) === 'inhabil')) dia = sumarDias(dia, -1);
   return dia;
 }
 
@@ -75,8 +81,8 @@ export const MESES_EDITABLES = 24;
  * El primer corte que se recorrería más de `MAXIMO_RECORRIDO` días, o nulo. Revisa del último periodo cuyo corte fijo ya llegó al último que alcanzan
  * los días editables, y como si el calendario ya aplicara: lo capturado antes de activar debe servir al activar.
  */
-export function corteMuyTarde(hoy: Fecha, diaInicio: number, diasParaPagar: number, inhabiles: ReadonlySet<Fecha>, aplicaDesde: Mes | null): { periodo: Mes; corteBase: Fecha; corte: Fecha } | null {
-  const cal = { aplicaDesde: aplicaDesde ?? primerPeriodoQueAplica(hoy, diaInicio, diasParaPagar), inhabiles };
+export function corteMuyTarde(hoy: Fecha, diaInicio: number, diasParaPagar: number, dias: Calendario['dias'], aplicaDesde: Mes | null): { periodo: Mes; corteBase: Fecha; corte: Fecha } | null {
+  const cal = { aplicaDesde: aplicaDesde ?? primerPeriodoQueAplica(hoy, diaInicio, diasParaPagar), dias };
   for (const periodo of periodosEditables(hoy, diaInicio, diasParaPagar)) {
     const base = corteBase(periodo, diaInicio, diasParaPagar);
     const corte = corteDe(periodo, diaInicio, diasParaPagar, cal);
@@ -92,13 +98,18 @@ export function periodosEditables(hoy: Fecha, diaInicio: number, diasParaPagar: 
 
 export interface CambioDeCorte {
   periodo: Mes;
-  antes: Fecha;
-  despues: Fecha;
+  corteAntes: Fecha;
+  corte: Fecha;
+  ultimoDiaPagoAntes: Fecha;
+  ultimoDiaPago: Fecha;
 }
 
-/** Los cortes que cambian al pasar de un calendario a otro, por periodo. */
+/** Los periodos con el corte por llegar a los que les cambia el corte o el último día para pagar (cerrar el sábado anterior mueve solo el segundo). */
 export function cortesQueCambian(hoy: Fecha, diaInicio: number, diasParaPagar: number, antes: Calendario | null, despues: Calendario | null): CambioDeCorte[] {
   return periodosEditables(hoy, diaInicio, diasParaPagar)
-    .map((periodo) => ({ periodo, antes: corteDe(periodo, diaInicio, diasParaPagar, antes), despues: corteDe(periodo, diaInicio, diasParaPagar, despues) }))
-    .filter((c) => c.antes !== c.despues);
+    .map((periodo) => {
+      const [corteAntes, corte] = [antes, despues].map((c) => corteDe(periodo, diaInicio, diasParaPagar, c));
+      return { periodo, corteAntes, corte, ultimoDiaPagoAntes: ultimoDiaDePago(corteAntes, antes), ultimoDiaPago: ultimoDiaDePago(corte, despues) };
+    })
+    .filter((c) => c.corte > hoy && (c.corteAntes !== c.corte || c.ultimoDiaPagoAntes !== c.ultimoDiaPago));
 }

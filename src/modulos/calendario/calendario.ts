@@ -1,5 +1,6 @@
 import type { EntityManager } from 'typeorm';
-import type { Calendario } from '../../core/calendario';
+import { ErrorApi } from '../../comun/error-api';
+import { type Calendario, MAXIMO_RECORRIDO, type TipoDia } from '../../core/calendario';
 import { normalizarMes } from '../../core/meses';
 
 /**
@@ -7,11 +8,16 @@ import { normalizarMes } from '../../core/meses';
  * cobranza lo pide aquí, una vez por petición. Funciona con cualquier rol que lea la privada, también el residente y el de sistema.
  */
 export async function calendarioDe(m: EntityManager, privadaId: string): Promise<Calendario | null> {
-  const [fila]: { aplica_desde: string; inhabiles: string[] }[] = await m.query(
+  const [fila]: { aplica_desde: string; dias: Record<string, TipoDia> }[] = await m.query(
     `SELECT c.aplica_desde::text AS aplica_desde,
-       ARRAY(SELECT d.fecha::text FROM dias_inhabiles d WHERE d.privada_id = c.privada_id AND d.retirado_en IS NULL) AS inhabiles
+       (SELECT coalesce(json_object_agg(d.fecha, d.tipo), '{}') FROM calendario_dias d WHERE d.privada_id = c.privada_id AND d.retirado_en IS NULL) AS dias
      FROM calendarios_cobro c WHERE c.privada_id = $1 AND c.aplica_desde IS NOT NULL`,
     [privadaId],
   );
-  return fila ? { aplicaDesde: normalizarMes(fila.aplica_desde), inhabiles: new Set(fila.inhabiles) } : null;
+  return fila ? { aplicaDesde: normalizarMes(fila.aplica_desde), dias: new Map(Object.entries(fila.dias)) } : null;
+}
+
+/** 422: lo da guardar días y también cambiar el día de inicio o los días para pagar. */
+export function errorCorteMuyTarde(x: { periodo: string; corteBase: string; corte: string }): ErrorApi {
+  return new ErrorApi(422, 'CORTE_MUY_TARDE', `Con esos días, un corte se recorrería más de ${MAXIMO_RECORRIDO} días. Quita alguno.`, { detalles: x });
 }
