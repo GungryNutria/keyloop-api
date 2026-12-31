@@ -19,7 +19,7 @@ export interface PlanCalle {
 export interface PlanEdificio { colonia: string | null; calleNorm: string; nombre: string; dentro: boolean | null }
 export interface PlanUnidad { clave: string; calleNorm: string; colonia?: string | null; edificio: string | null; interior: string; busqueda: string }
 
-export interface Rechazo { columna: 'domicilio_id' | 'colonia' | 'calle' | 'edificio' | 'interior' | 'dentro_fraccionamiento'; motivo: string }
+export interface Rechazo { columna: 'domicilio_id' | 'colonia' | 'calle' | 'clave_corta' | 'edificio' | 'interior' | 'dentro_fraccionamiento'; motivo: string }
 export const esRechazo = (x: object): x is Rechazo => 'motivo' in x;
 
 export interface Textos { colonia: string; calle: string; edificio: string; interior: string }
@@ -168,6 +168,9 @@ export class CatalogoDomicilios {
       this.tomarCalle(null, nombre, colonia, claveCorta);
       return 'nueva';
     }
+    // Como en la pantalla Calles: la clave de cada casa se armó con la clave corta. Con otra, el archivo no encontraría esas casas y crearía otras sin lo pagado.
+    const casas = u.calle.clave === claveCorta ? 0 : [...(this.casas.get(u.calle)?.values() ?? [])].flat().filter((c) => c.activa).length;
+    if (casas > 0) return { columna: 'clave_corta', motivo: `La calle tiene ${casas} ${casas === 1 ? 'casa' : 'casas'} con la clave corta ${u.calle.clave}: no se puede cambiar. Escribe ${u.calle.clave}.` };
     const accion: Accion = u.asignar || u.calle.clave !== claveCorta ? 'actualizada' : 'sinCambios';
     const calle = this.tomarCalle(u, nombre, colonia, claveCorta);
     // Como siempre: con otra clave corta también toma el nombre como viene escrito.
