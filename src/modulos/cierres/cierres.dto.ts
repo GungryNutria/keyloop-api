@@ -81,8 +81,9 @@ export class AjusteCierreDto {
   /** Obligatorio (si falta o va vacío, 422 `MOTIVO_REQUERIDO`), hasta 300 caracteres. */
   @IsOptional() @IsString() @MaxLength(300) motivo?: string;
   /**
-   * Spec 057: el `cierre.version` que se vio. Si el cierre tiene correcciones, falta o es otro: 409 `CIFRAS_CAMBIARON`. El ajuste no cuenta la
-   * corrección: es lo que debe haber − (`saldoDesglose` sin el ajuste actual).
+   * El `cierre.version` que se vio. Si el cierre ya cambió (otro ajuste o una corrección), 409 `CIFRAS_CAMBIARON`: consúltalo otra vez y calcula
+   * de nuevo. Si falta, cuenta como 1, el cierre recién hecho. El ajuste no cuenta la corrección (spec 057): es lo que debe haber −
+   * (`saldoDesglose` sin el ajuste actual).
    */
   @IsOptional() @IsInt() @Min(1) versionVista?: number;
 }
@@ -194,6 +195,12 @@ export class AjusteAplicadoDto {
   /** El administrador que lo aplicó o autorizó. */
   autorizoPor!: PersonaDto;
   en!: string;
+  /** SCRUM-91: lo que metió (+) o quitó (−) el último ajuste; `ajusteSaldoCentavos` es el acumulado. Puede ser 0 si solo cambió unas piezas por otras. */
+  @ApiProperty({ description: 'Lo que metió (+) o quitó (−) el último ajuste, no el acumulado; 0 si solo cambió unas piezas por otras. Nulo si se hizo antes de guardarse este dato.' })
+  movimientoCentavos!: number | null;
+  /** Las piezas de ese movimiento. */
+  @ApiProperty({ description: 'Las piezas de ese movimiento, con signo. Nulo en los mismos casos y en un cierre sin desglose.' })
+  movimientoDesglose!: PiezasAjusteDto[] | null;
 }
 
 /** Spec 057: una corrección ya hecha. */
@@ -410,6 +417,12 @@ export class AjustePendienteDto {
   /** Spec 053: ese ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero. */
   @ApiProperty({ description: 'El ajuste por billetes y monedas; solo si el cierre tiene desglose. No viene para el cajero.' })
   ajusteDesglose?: PiezasAjusteDto[];
+  /** SCRUM-91: lo que mete (+) o quita (−) esta solicitud; `ajusteCentavos` es el acumulado. */
+  @ApiProperty({ description: 'Lo que mete (+) o quita (−) esta solicitud, no el acumulado; 0 si solo cambia unas piezas por otras. Nulo si se pidió antes de guardarse este dato. No viene para el cajero.' })
+  movimientoCentavos?: number | null;
+  /** Las piezas de ese movimiento. */
+  @ApiProperty({ description: 'Las piezas de ese movimiento, con signo. Nulo en los mismos casos y en un cierre sin desglose. No viene para el cajero.' })
+  movimientoDesglose?: PiezasAjusteDto[] | null;
 }
 
 /** Spec 057: las cifras sin las correcciones de este corte ni la del anterior (el ajuste sí cuenta). */
